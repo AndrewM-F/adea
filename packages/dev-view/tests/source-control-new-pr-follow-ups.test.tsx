@@ -131,3 +131,69 @@ test('merge when ready uses a method the repository allows', async () => {
   expect(notices).toEqual(['Pull request created.'])
   dispose()
 })
+
+const field = () => document.querySelector<HTMLTextAreaElement>('#dev-scm-new-body')!
+
+test('a description survives closing the dialog, and Cancel or creating drops it', async () => {
+  // Regression: Escape, or a press beside the dialog, threw a written description away.
+  let closed = 0
+  const client = {
+    branches: async () => [{ name: 'main' }, { name: 'dana/widgets' }],
+    compare: async () => ({
+      aheadBy: 1,
+      behindBy: 0,
+      commitCount: 1,
+      changedFiles: 1,
+      additions: 1,
+      deletions: 0,
+    }),
+    createPullRequest: async () => ({ id: 'gh:acme/widgets#7', reconciled: false }),
+  }
+  const open = async (repoId = 'repo-kept') => {
+    const dispose = render(
+      () => (
+        <NewPullRequestDialog
+          open
+          repoId={repoId}
+          repoLabel="acme / widgets"
+          providerName="GitHub"
+          client={client as never}
+          onClose={() => (closed += 1)}
+          onCreated={() => (closed += 1)}
+          notify={() => {}}
+        />
+      ),
+      document.body
+    )
+    await until(() => createButton()?.disabled === false, 'the dialog ready to create')
+    return dispose
+  }
+  const write = (text: string) => {
+    field().value = text
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  let dispose = await open()
+  write('Why this change')
+  dispose()
+  // Another repository starts empty.
+  dispose = await open('repo-other')
+  expect(field().value).toBe('')
+  dispose()
+  dispose = await open()
+  expect(field().value).toBe('Why this change')
+  ;[...document.querySelectorAll('button')]
+    .find((button) => button.textContent?.trim() === 'Cancel')!
+    .click()
+  await until(() => closed === 1, 'the dialog asked to close')
+  dispose()
+  dispose = await open()
+  expect(field().value).toBe('')
+  write('Second try')
+  createButton()!.click()
+  await until(() => closed === 2, 'the pull request created')
+  dispose()
+  dispose = await open()
+  expect(field().value).toBe('')
+  dispose()
+})

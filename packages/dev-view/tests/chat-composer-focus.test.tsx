@@ -57,3 +57,42 @@ test('the message box takes the focus of a Stop button that goes away', async ()
     host.remove()
   }
 })
+
+const snapshot = (texts: readonly string[]) => ({
+  status: 'ready',
+  snapshot: {
+    items: texts.map((text) => ({ id: text, text, state: 'queued' })),
+    delivery: { state: 'idle' },
+  },
+})
+
+test('the message box takes the focus of a queued message that is removed', async () => {
+  const [view, setView] = createSignal(snapshot(['run the tests']))
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ChatComposer
+        conversation={conversation as never}
+        createPasteBlockId={() => 'block-1'}
+        onSend={() => undefined}
+        followUps={{ view, remove: async () => true } as never}
+      />
+    ),
+    host
+  )
+  try {
+    flush()
+    const remove = host.querySelector<HTMLButtonElement>('[data-chat-follow-ups] li button')!
+    remove.focus()
+    expect(document.activeElement === remove).toBe(true)
+    setView(snapshot([]))
+    flush()
+    expect(remove.isConnected).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(document.activeElement === host.querySelector('textarea')).toBe(true)
+  } finally {
+    dispose()
+    host.remove()
+  }
+})

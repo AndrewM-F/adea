@@ -1,4 +1,5 @@
 import { muxAnimatedWebp, type WebpFrame } from './home-webp-mux'
+import { createLazyModule } from './lazy-module'
 
 /**
  * Converts a Home background upload to WebP on this device. Pictures become a
@@ -63,13 +64,11 @@ function canvasFor(width: number, height: number) {
   return { canvas, context }
 }
 
-let encoder: Promise<(data: ImageData) => Promise<ArrayBuffer>> | undefined
-function loadEncoder() {
-  encoder ??= import('@jsquash/webp/encode').then(
+const encoder = createLazyModule(() =>
+  import('@jsquash/webp/encode').then(
     (module) => (data: ImageData) => module.default(data, { quality: QUALITY })
   )
-  return encoder
-}
+)
 
 async function encodeStill(
   source: CanvasImageSource,
@@ -78,7 +77,7 @@ async function encodeStill(
 ): Promise<Uint8Array> {
   const { context } = canvasFor(width, height)
   context.drawImage(source, 0, 0, width, height)
-  const encode = await loadEncoder()
+  const encode = await encoder.load()
   return new Uint8Array(await encode(context.getImageData(0, 0, width, height)))
 }
 

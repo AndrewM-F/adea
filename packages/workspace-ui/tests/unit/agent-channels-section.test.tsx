@@ -129,8 +129,11 @@ describe('Customize › Channels', () => {
     await until(() => buttonIn(root, 'Try again') !== undefined, 'the retry')
     expect(root.textContent).not.toContain('Checking…')
     refuse = false
+    buttonIn(root, 'Try again')!.focus()
     buttonIn(root, 'Try again')!.click()
     await until(() => row(root, 'telegram')?.textContent?.includes('Ready') ?? false, 'listed')
+    // Try again went away with focus on it: the channels take it.
+    await until(() => root.contains(document.activeElement), 'focus')
   })
 
   test('pairs Discord with a code, and never reads Ready before a verified reply', async () => {
@@ -171,9 +174,17 @@ describe('Customize › Channels', () => {
     const root = mount(service)
     await until(() => row(root, 'slack')?.textContent?.includes('Ready') ?? false)
     expect(row(root, 'slack').textContent).toContain('@octy · Adea')
-    buttonIn(row(root, 'slack'), 'Disconnect')!.click()
+    const disconnect = buttonIn(row(root, 'slack'), 'Disconnect')!
+    expect(disconnect.getAttribute('aria-label')).toBe('Disconnect Slack')
+    disconnect.focus()
+    disconnect.click()
     await until(() => row(root, 'slack').textContent?.includes('Not connected') ?? false)
     expect(calls).toEqual(['revoke:binding-slack'])
+    // Disconnect is gone: focus is on the same row's Connect.
+    await until(
+      () => document.activeElement?.getAttribute('aria-label') === 'Connect Slack',
+      'focus on Connect'
+    )
     expect(row(root, 'telegram').textContent).toContain('Ready')
   })
 

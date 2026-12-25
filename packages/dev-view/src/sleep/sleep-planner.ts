@@ -30,6 +30,8 @@ export type SleepPlanRun = Readonly<{
   alongside?: boolean
   startedAt?: string
   pendingApprovals?: number
+  /** The agent waits on a question of its own: shown as awaiting input, yet mid-turn. */
+  pendingQuestion?: true
 }>
 
 /** The exact identity a sleep request names; the host refuses it when anything moved. */
@@ -87,6 +89,7 @@ export function sleepCandidateFor(
     return { reason: 'This agent cannot reopen its conversation, so it stays awake.' }
   if (run.state === 'awaiting_approval' || (run.pendingApprovals ?? 0) > 0)
     return { reason: 'The agent is waiting for your approval.' }
+  if (run.pendingQuestion) return { reason: 'The agent is waiting for your answer.' }
   if (run.state !== 'awaiting_input') return { reason: 'The agent is busy.', busy: true }
   return {
     runtimeSessionId: session.id,

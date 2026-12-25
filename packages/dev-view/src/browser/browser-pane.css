@@ -122,9 +122,10 @@
 .dev-browser__viewport {
   position: relative;
   display: flex;
-  /* A tool or the cookie import opened in a short pane may take most of it. */
+  /* A tool or the cookie import opened in a short pane may take most of it. The page gets what
+     they leave, whatever its own size: a free size of 900px must not squeeze them. */
   min-height: min(8rem, 25%);
-  flex: 1 1 auto;
+  flex: 1 1 0;
   align-items: flex-start;
   justify-content: center;
   overflow: hidden;
@@ -172,6 +173,9 @@
 /* Free size at a fixed zoom: the page is drawn at its own size and the pane scrolls around it. */
 .dev-browser__viewport[data-zoomed] {
   overflow: auto;
+  /* The page's auto margins centre a small page. Centring here as well would push the left of a
+     page wider than the pane past the scroll's start, where nothing reaches it. */
+  justify-content: flex-start;
 }
 
 .dev-browser__viewport[data-zoomed] .dev-browser__page {
@@ -183,8 +187,10 @@
   margin: auto;
 }
 
+/* An outline, not an inset shadow: a canvas paints its frame over its own inset shadow. */
 .dev-browser__page:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--ring);
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .dev-browser__viewport-state {
@@ -374,6 +380,15 @@
  * description and buttons spilled under the next row, whose hover background then hid them. */
 .dev-devices__list > * {
   flex-shrink: 0;
+}
+
+/* Hints and the responsive button start on the line their headings start on. */
+.dev-devices__list > .dev-terminal-muted {
+  margin-inline: 0.5rem;
+}
+
+.dev-devices__list > .dev-browser__actions {
+  padding-inline: 0.5rem;
 }
 
 /* A described device row anchors its content to the top of the row, which left

@@ -1138,6 +1138,25 @@ describe('Git mode between two checkouts', () => {
     a.runtime.stop()
   })
 
+  test('a project that is a folder of a larger checkout takes commits of copied work too', async () => {
+    const { rootA, rootB } = checkouts()
+    put(rootA, 'packages/app/main.ts', 'one\n')
+    commitAll(rootA, 'app')
+    git(rootB, 'pull', '-q')
+    const [appA, appB] = [join(rootA, 'packages/app'), join(rootB, 'packages/app')]
+    const a = machineA(appA, machineB(appB))
+    const pair = await pairUp(a, 'git')
+    put(appA, 'main.ts', 'two\n')
+    put(appA, 'new.ts', 'two\n')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    commitAll(rootA, 'done')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect((await listed(a, pair.pairId)).issues).toEqual([])
+    expect(git(rootB, 'status', '--porcelain')).toBe('')
+    expect(git(rootB, 'stash', 'list')).toBe('')
+    a.runtime.stop()
+  })
+
   test('a new pair takes over work in progress without a conflict copy', async () => {
     const { rootA, rootB } = checkouts()
     put(rootA, 'more.txt', 'one\n')

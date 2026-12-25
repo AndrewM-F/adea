@@ -19,6 +19,9 @@ const failures: Readonly<Record<string, string>> = {
   unavailable: 'Home backup is unavailable. Open the Home on this computer and try again.',
 }
 
+/** The shortest passphrase the backup is encrypted with. */
+const MIN_PASSPHRASE = 12
+
 export function HomeBackupSettings(props: {
   workspaceId: string
   service: WorkspaceHomeBackupService
@@ -51,8 +54,11 @@ export function HomeBackupSettings(props: {
 
   onSettled(() => void loadHistory())
 
+  const resting = (mode: 'export' | 'restore') =>
+    busy() || passphrase().length < MIN_PASSPHRASE || (mode === 'restore' && !file())
+
   async function run(mode: 'export' | 'restore') {
-    if (busy()) return
+    if (resting(mode)) return
     const chosen = file()
     if (mode === 'restore' && !chosen) return
     const workspaceId = props.workspaceId
@@ -113,19 +119,23 @@ export function HomeBackupSettings(props: {
       title="Home backup"
       description="Move Home conversations, lead history, and retained Dev transcripts with an encrypted file. Keep the passphrase so you can restore it."
     >
-      <SettingsRow label="Backup passphrase">
+      <SettingsRow label="Backup passphrase" help={`At least ${MIN_PASSPHRASE} characters.`}>
         <Input
           type="password"
           autocomplete="off"
           value={passphrase()}
-          minlength={12}
+          minlength={MIN_PASSPHRASE}
           maxlength={256}
-          disabled={busy()}
+          readonly={busy()}
           onInput={(event) => setPassphrase(event.currentTarget.value)}
         />
       </SettingsRow>
       <SettingsRow label="Export Home" help="Downloads one encrypted file from this computer.">
-        <Button disabled={busy() || passphrase().length < 12} onClick={() => void run('export')}>
+        {/* Not `disabled`: running it clears the passphrase, and it keeps its keyboard focus. */}
+        <Button
+          aria-disabled={resting('export') ? 'true' : undefined}
+          onClick={() => void run('export')}
+        >
           Download backup
         </Button>
       </SettingsRow>
@@ -141,7 +151,7 @@ export function HomeBackupSettings(props: {
         help="Project folders and running sessions must be connected again."
       >
         <Button
-          disabled={busy() || !file() || passphrase().length < 12}
+          aria-disabled={resting('restore') ? 'true' : undefined}
           onClick={() => void run('restore')}
         >
           Restore backup

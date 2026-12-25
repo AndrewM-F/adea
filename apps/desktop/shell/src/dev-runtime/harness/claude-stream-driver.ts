@@ -26,6 +26,10 @@
 // so a tool never runs because nobody was asked (adea#402: a Compare candidate's Write was declined with no
 // approval shown). Only what Claude itself reported is mapped.
 //
+// A question Claude asks the person comes the same way, as its `AskUserQuestion` tool. It is held and
+// handed on as a `question_request` update, and the person's answers go back as that tool's input
+// (adea#504); unobserved or unreadable, it is refused, so Claude never reads an answer nobody gave.
+//
 // Claude's own settings are isolated (adea-ai/adea#262): `--setting-sources` is pinned to none of
 // the user, project or local settings files and `--strict-mcp-config` drops every MCP server Adea
 // did not pass, so a hook, MCP server or allow rule in the person's Claude settings has no effect.
@@ -48,6 +52,10 @@ import {
   processEndedFailure,
   type ClaudeLimitState,
 } from './provider-failure'
+import type {
+  RuntimeQuestion,
+  RuntimeQuestionAnswer,
+} from '../../../../../../packages/types/src/dev-runtime-interactions'
 import { isRecord } from '../../is-record'
 
 type Json = Record<string, unknown>
@@ -62,6 +70,8 @@ type Connection = {
   closing: boolean
   /** `can_use_tool` requests held for the person, by the id the host knows them by. */
   permissions: Map<string, HeldToolUse>
+  /** `AskUserQuestion` requests held for the person's answers, by the same ids. */
+  questions: Map<string, HeldToolUse>
   /** What the open turn has said about its usage windows and sign-in, for its result (#420). */
   limits: ClaudeLimitState
 }
@@ -268,6 +278,84 @@ function claudeToolCall(request: Json): Json {
   }
 }
 
+const ASK_TOOL = 'AskUserQuestion'
+/** What Claude's tool allows is less; these are the event contract's own bounds. */
+const MAX_QUESTIONS = 32
+const MAX_OPTIONS = 32
+
+const bounded = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= max
+
+/**
+ * The questions of an `AskUserQuestion` input, or undefined when they cannot be shown whole or an
+ * answer could not be told apart: Claude reads answers by the question's own text and the option's
+ * own label, so both must be unique. The ids are the positions, never Claude's words.
+ */
+export function claudeQuestions(input: Json): readonly RuntimeQuestion[] | undefined {
+  const asked = input['questions']
+  if (!Array.isArray(asked) || asked.length < 1 || asked.length > MAX_QUESTIONS) return undefined
+  const texts = new Set<string>()
+  const questions: RuntimeQuestion[] = []
+  for (const [index, entry] of asked.entries()) {
+    if (!isRecord(entry) || !bounded(entry['question'], 4096)) return undefined
+    const { question: prompt, options } = entry as { question: string; options?: unknown }
+    if (texts.has(prompt)) return undefined
+    texts.add(prompt)
+    const base = { id: `q${index}`, prompt, required: true }
+    if (options === undefined || (Array.isArray(options) && options.length === 0)) {
+      questions.push({ ...base, kind: 'text' })
+      continue
+    }
+    if (!Array.isArray(options) || options.length > MAX_OPTIONS) return undefined
+    const labels = new Set<string>()
+    const choices: { id: string; label: string; description?: string }[] = []
+    for (const [position, option] of options.entries()) {
+      if (!isRecord(option) || !bounded(option['label'], 512)) return undefined
+      const { label, description } = option as { label: string; description?: unknown }
+      if (labels.has(label)) return undefined
+      labels.add(label)
+      const described = typeof description === 'string' && description.trim() !== ''
+      if (described && description.length > 2048) return undefined
+      choices.push({ id: `o${position}`, label, ...(described ? { description } : {}) })
+    }
+    questions.push({
+      ...base,
+      kind: 'choice',
+      multiple: entry['multiSelect'] === true,
+      options: choices,
+      // Claude's own picker always offers "Other", with the person's own words as the answer.
+      allowText: true,
+    })
+  }
+  return questions
+}
+
+/**
+ * The input `AskUserQuestion` runs with once answered: Claude's own questions, and each answer
+ * under its question's text, as the label chosen (several joined with `, `) or the person's words.
+ */
+function answeredInput(input: Json, answers: readonly RuntimeQuestionAnswer[]): Json | undefined {
+  const asked = input['questions'] as readonly Json[]
+  const given: [string, string][] = []
+  for (const answer of answers) {
+    if ('skipped' in answer) continue
+    const question = asked[Number(answer.questionId.slice(1))]
+    if (!question) return undefined
+    if ('text' in answer) {
+      given.push([question['question'] as string, answer.text])
+      continue
+    }
+    const options = question['options'] as readonly Json[]
+    const labels = answer.optionIds.map((id) => options[Number(id.slice(1))]?.['label'])
+    if (labels.some((label) => typeof label !== 'string')) return undefined
+    given.push([question['question'] as string, labels.join(', ')])
+  }
+  // Built from entries: a question's text is Claude's, and could be `__proto__`.
+  return given.length > 0
+    ? { ...input, questions: asked, answers: Object.fromEntries(given) }
+    : undefined
+}
+
 export function createClaudeStreamDriver(
   options: Readonly<{
     /** The argv for one spawn; the launch's model and level become Claude's own flags. */
@@ -334,6 +422,20 @@ export function createClaudeStreamDriver(
     }
     const input = isRecord(request['input']) ? request['input'] : {}
     const held = claudePermissionRequestId(requestId)
+    if (request['tool_name'] === ASK_TOOL) {
+      const questions = claudeQuestions(input)
+      if (held !== undefined && questions && connection.subscribers.size > 0) {
+        if (connection.questions.has(held)) return
+        connection.questions.set(held, { requestId, input })
+        emit(connection, { sessionUpdate: 'question_request', requestId: held, questions })
+        return
+      }
+      answerToolUse(connection, requestId, {
+        allow: false,
+        message: 'The person could not be shown this question. Ask it in your reply instead.',
+      })
+      return
+    }
     // Held for the person only while the host observes this connection.
     if (held !== undefined && connection.subscribers.size > 0) {
       // A repeated request while one is held is the same request; it is not asked twice.
@@ -356,6 +458,7 @@ export function createClaudeStreamDriver(
     if (connection.closed) return
     connection.closed = true
     connection.permissions.clear()
+    connection.questions.clear()
     // A turn still open when the process ends is closed as failed, so the run never hangs. Nobody
     // knows whether Claude ran its prompt, so it is never resent as if it had not (#420).
     for (; connection.turnsOpen > 0; connection.turnsOpen -= 1)
@@ -389,7 +492,10 @@ export function createClaudeStreamDriver(
           }
           if (isRecord(message) && message['type'] === 'control_cancel_request') {
             const held = claudePermissionRequestId(message['request_id'])
-            if (held !== undefined && connection.permissions.delete(held))
+            if (
+              held !== undefined &&
+              (connection.permissions.delete(held) || connection.questions.delete(held))
+            )
               emit(connection, { sessionUpdate: 'permission_withdrawn', requestId: held })
             continue
           }
@@ -477,6 +583,7 @@ export function createClaudeStreamDriver(
         closed: false,
         closing: false,
         permissions: new Map(),
+        questions: new Map(),
         limits: newClaudeLimitState(),
       }
       watchHarnessEnd({
@@ -561,6 +668,21 @@ export function createClaudeStreamDriver(
       )
       return { ok: true, outcome: input.decision === 'allow' ? 'allow_once' : 'reject_once' }
     },
+    answerQuestion(input) {
+      const connection = connections.get(input.connectionId)
+      const held = connection?.questions.get(input.requestId)
+      if (!connection || !held) return { ok: false }
+      connection.questions.delete(input.requestId)
+      const answered = input.answers && answeredInput(held.input, input.answers)
+      answerToolUse(
+        connection,
+        held.requestId,
+        answered
+          ? { allow: true, input: answered }
+          : { allow: false, message: 'The person did not answer this question.' }
+      )
+      return { ok: true }
+    },
   }
 }
 
@@ -599,6 +721,10 @@ export function createFamilyDriver(
     answerPermission(input) {
       const driver = forConnection(input.connectionId)
       return driver.answerPermission ? driver.answerPermission(input) : { ok: false }
+    },
+    answerQuestion(input) {
+      const driver = forConnection(input.connectionId)
+      return driver.answerQuestion ? driver.answerQuestion(input) : { ok: false }
     },
   }
 }

@@ -1,8 +1,10 @@
+import { matchesSearch } from '@adea-ai/ui/lib/text'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ArrowLeft, ArrowRight, Check, Download, GripVertical, Plus, Search } from '@lucide/solid'
-import { createEffect, createSignal, For, lazy, Loading, Show } from 'solid-js'
+import { createEffect, createSignal, For, Loading, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { Dynamic } from '@solidjs/web'
 import type { AppPackage, AppPackagesLibraryService, AppPackagesState } from './app-packages'
 import type { AppPackagesControls } from './app-packages-section'
@@ -10,6 +12,7 @@ import type { CortanaAddOnLibraryService } from './cortana-add-on'
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
   enabledWorkspaceApps,
+  opensView,
   findWorkspaceApp,
   orderedWorkspaceApps,
   type WorkspaceApp,
@@ -93,9 +96,11 @@ function AppLibraryTile(props: {
           class="absolute -top-1.5 -end-1.5"
           aria-label={`${props.enabled ? 'Disable' : 'Enable'} ${props.app.name}`}
           tooltip={
-            props.enabled
-              ? `Remove ${props.app.name} from your sidebar`
-              : `Add ${props.app.name} to your sidebar`
+            !opensView(props.app)
+              ? `Turn ${props.app.name} ${props.enabled ? 'off' : 'on'}`
+              : props.enabled
+                ? `Remove ${props.app.name} from your sidebar`
+                : `Add ${props.app.name} to your sidebar`
           }
           onClick={(event) => props.onSetEnabled(props.app.id, !props.enabled, event.currentTarget)}
         >
@@ -114,7 +119,7 @@ function AppLibraryTile(props: {
         </Show>
       </div>
       <Show
-        when={props.enabled}
+        when={props.enabled && opensView(props.app)}
         fallback={
           <span class="workspace-app-library__tile-name" title={props.app.name}>
             {props.app.name}
@@ -249,7 +254,7 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
     (packages()?.apps ?? []).filter((candidate) => candidate.installed && candidate.updateAvailable)
       .length
   const enabledIds = () => new Set(enabledWorkspaceApps(props.preferences).map((app) => app.id))
-  const matchesText = (text: string) => text.toLowerCase().includes(search().trim().toLowerCase())
+  const matchesText = (text: string) => matchesSearch(text, search())
   const matches = (app: WorkspaceApp) => matchesText(`${app.name} ${app.description}`)
   // The grid follows the complete stored order, including hidden entries.
   // Filtering changes only what is rendered; it never replaces the order with
@@ -457,9 +462,7 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
       </div>
       <footer class="workspace-app-library__footer">
         <p>Drag to reorder.</p>
-        <p class="workspace-app-library__footer-note">
-          Plugins, skills and connectors live in Plugins.
-        </p>
+        <p class="workspace-app-library__footer-note">Skills for your agents live in Plugins.</p>
       </footer>
       <p class="visually-hidden" role="status" aria-live="polite">
         {announcement()}

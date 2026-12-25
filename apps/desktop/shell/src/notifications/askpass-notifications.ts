@@ -23,11 +23,14 @@ export function requestNativeAskpassNotification(
   if (!api || typeof api.showNotification !== 'function')
     return { status: 'unavailable', reason: 'api_missing' }
   try {
-    api.showNotification({
-      title: 'ADEA',
-      body: ASKPASS_NOTIFICATION_BODY,
-      ...(options.sound === false ? { silent: true } : {}),
-    })
+    api.showNotification(
+      {
+        title: 'ADEA',
+        body: ASKPASS_NOTIFICATION_BODY,
+        ...(options.sound === false ? { silent: true } : {}),
+      },
+      { kind: 'machines' }
+    )
     return { status: 'requested' }
   } catch {
     return { status: 'unavailable', reason: 'request_failed' }

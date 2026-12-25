@@ -72,6 +72,7 @@ export type AgentWorkspaceService = Readonly<{
     | 'reviewMachineApprovals'
     | 'deepLink'
     | 'onConsumeDeepLink'
+    | 'onConversationShown'
     | 'onOpenProject'
     | 'onOpenSettingsSection'
     | 'onBootstrapFallbackChange'

@@ -56,6 +56,7 @@ import {
   createNotificationPermission,
   type NotificationPermission,
 } from './notifications/notification-permission'
+import type { NoticeTarget } from './notifications/desktop-notices'
 import type { NativeNotificationApi } from './notifications/harness-run-notifications'
 import { readNotificationPreferences } from './notifications/notification-preferences'
 import type { CompletionSoundPlayer } from './notifications/completion-sound'
@@ -176,15 +177,33 @@ export function isAuthorizationUrlOn(url: string, cloudOrigin: string): boolean 
   }
 }
 
+const MAIL_LINK_FIELDS: ReadonlySet<string> = new Set(['to', 'cc', 'bcc', 'subject', 'body'])
+
+/**
+ * A mail link that only fills in a message: no other field (some mail programs attach a file one
+ * names), no control character that could add a header, and nothing raw that could end the argument
+ * a mail program is started with.
+ */
+function isPlainMailLink(link: URL): boolean {
+  if (/[\s"\\<>|^`]/.test(link.href)) return false
+  if (/\p{Cc}/u.test(decodeURIComponent(link.pathname))) return false
+  return [...link.searchParams].every(([field, value]) => {
+    const name = field.toLowerCase()
+    const text = name === 'body' ? value.replace(/[\r\n\t]/g, '') : value
+    return MAIL_LINK_FIELDS.has(name) && !/\p{Cc}/u.test(text)
+  })
+}
+
 /**
  * External-link handoff guard: the window's window.open cannot leave the
  * app, so feedback, help, and source links route through the shell. Only
- * plain credential-free web links are openable — scheme handlers (file:,
- * javascript:, custom app schemes) are refused.
+ * plain credential-free web links and mail links are openable — other scheme
+ * handlers (file:, javascript:, custom app schemes) are refused.
  */
 export function isExternalOpenableUrl(url: string): boolean {
   try {
     const parsed = new URL(url)
+    if (parsed.protocol === 'mailto:') return isPlainMailLink(parsed)
     return (
       (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
       parsed.username === '' &&
@@ -395,6 +414,8 @@ export function createCommandSurface(
      */
     notificationApi?: NativeNotificationApi
     onChatPresentation?: (focusedSessionId: string | undefined, windowId: string) => void
+    /** The Agent conversation a window shows, or none; a hint like `onChatPresentation`. */
+    onConversationPresentation?: (channelId: string | undefined, windowId: string) => void
     /** The workspace memory store; production shares one instance with the
      *  Dev Runtime launch path. Defaults to a store over this data dir. */
     memory?: MemoryStore
@@ -454,7 +475,9 @@ export function createCommandSurface(
      * desktop-session-refresh.ts), so the rotated credential is saved by the shell and shared by
      * every window. Absent, the command is refused and the window refreshes on its own.
      */
-    sessionRefresher?: Readonly<{ refresh(presented: unknown): Promise<unknown> }>
+    sessionRefresher?: Readonly<{
+      refresh(presented: unknown, refused?: boolean): Promise<unknown>
+    }>
     /** The running app version (`adea_app_version`); defaults to the package version. */
     appVersion?: string
     /**
@@ -527,6 +550,8 @@ export function createCommandSurface(
     loginItem?: LoginItem
     /** The prompt link the OS opened (adea#398, prompt-link-inbox.ts), taken once by the page. */
     promptLinks?: Readonly<{ take(): string | null }>
+    /** Where the clicked system notice opens (notifications/desktop-notices.ts), taken once. */
+    noticeOpens?: Readonly<{ take(): NoticeTarget | null }>
     /**
      * Appearance › Follow system theme (`system_theme_snapshot`, system-theme.ts): the desktop's
      * theme on Linux. Absent, the command answers that there is none to follow.
@@ -588,6 +613,7 @@ export function createCommandSurface(
       | 'review'
       | 'install'
       | 'update'
+      | 'reinstall'
       | 'installedVersion'
       | 'activate'
       | 'mappedLanes'
@@ -950,6 +976,29 @@ export function createCommandSurface(
     return updated.ok ? updated.value : refuseCortana(updated)
   }
 
+  // Replaces a damaged add-on with exactly the reviewed tag. What was there, memory included, is
+  // moved to the dated folder this answers with; a release that fails puts it back.
+  async function reinstallCortanaRelease(args?: Record<string, unknown>) {
+    const { cortana } = cortanaOwner('cortana_add_on_unavailable')
+    const approved = args?.approvedPermissions
+    if (typeof args?.tag !== 'string' || !Array.isArray(approved))
+      throw new Error('permissions_not_approved')
+    const approvedPermissions = approved.filter((item): item is string => typeof item === 'string')
+    const reinstalled = await withCortanaRelease(
+      { release: { tag: args.tag }, artifact: true },
+      options?.cortanaFeed ?? {},
+      async ({ signedManifest, artifactPath }) => {
+        const result = await cortana.reinstall({
+          signedManifest,
+          artifactPath: artifactPath as string,
+          approvedPermissions,
+        })
+        return result.ok ? result.value : refuseCortana(result)
+      }
+    )
+    return reinstalled.ok ? reinstalled.value : refuseCortana(reinstalled)
+  }
+
   // With `offerMemoryExport`, Cortana's memories go to a new file in the folder the owner picked
   // before anything is removed; a failed export removes nothing.
   async function uninstallCortana(args?: Record<string, unknown>) {
@@ -1026,7 +1075,9 @@ export function createCommandSurface(
     desktop_user_session_refresh: (args) => {
       const refresher = options?.sessionRefresher
       if (!refresher) throw new Error('desktop_session_refresh_unavailable')
-      return Promise.resolve(finishAuth(null)).then(() => refresher.refresh(args?.session))
+      return Promise.resolve(finishAuth(null)).then(() =>
+        refresher.refresh(args?.session, args?.refused === true)
+      )
     },
     desktop_auth_attempt_load: () => readAuth(() => authStore.loadAuthorizationAttempt()),
     desktop_auth_attempt_save: (args) => {
@@ -1276,6 +1327,8 @@ export function createCommandSurface(
     // Every window hears of a link; only the main one, which comes forward, takes it.
     desktop_prompt_link_take: (_args, windowId) =>
       windowId === 'main' ? (options?.promptLinks?.take() ?? null) : null,
+    desktop_notice_open_take: (_args, windowId) =>
+      windowId === 'main' ? (options?.noticeOpens?.take() ?? null) : null,
     // Why a sign-in did not finish after its callback arrived: a reason code and HTTP status only.
     desktop_auth_note_failure: (args) => {
       ;(options?.log ?? ((line: string) => console.error(line)))(desktopSignInFailureLine(args))
@@ -1554,6 +1607,16 @@ export function createCommandSurface(
       )
       return null
     },
+    desktop_conversation_presentation: (args, windowId) => {
+      const candidate = args?.channelId
+      options?.onConversationPresentation?.(
+        typeof candidate === 'string' && candidate.length > 0 && candidate.length <= 128
+          ? candidate
+          : undefined,
+        windowId
+      )
+      return null
+    },
     // A request for this workspace's keys waits on this machine; the person answers in the app
     // after comparing both fingerprints.
     relay_approvals_list: () => options?.relayApprovals?.list() ?? [],
@@ -1765,6 +1828,7 @@ export function createCommandSurface(
     cortana_add_on_review: (args) => reviewCortanaRelease(args),
     cortana_add_on_install: (args) => installCortanaRelease(args),
     cortana_add_on_update: (args) => updateCortanaRelease(args),
+    cortana_add_on_reinstall: (args) => reinstallCortanaRelease(args),
     // This workspace's Cortana project on this machine, if it was mapped, and the one a new
     // mapping starts from. Mappings survive deactivate; uninstall removes them.
     cortana_add_on_mapping: () => {

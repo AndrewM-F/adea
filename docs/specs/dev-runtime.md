@@ -318,6 +318,29 @@ Remote is a location, not a mode. The shared contract is
   provider's `reconcile`, run when the host starts and before each create,
   removes it once `sbx ls --json` answers and only then drops the record, and
   the same session's next create refuses until it is gone.
+- Sandboxes are kept apart from this computer's tools and from each other's
+  projects. Every create passes `--static-mcp none`: sbx's MCP gateway otherwise
+  lets the guest attach any server registered on this computer, outside its
+  network policy. A person still adds one with `sbx mcp load`. Claude Code's
+  folder (`~/.claude`: sign-in, settings, hooks and chats) is shared by the
+  sandboxes of one project only, under `sandboxes/claude-projects`. A sandbox
+  made before this keeps its mounts until it is deleted; a warm one is never
+  claimed.
+- A `worktree` source is a clone too: the guest mounts neither the session's host
+  worktree nor the project's git folder. Its commits are fetched into
+  `refs/adea/sandboxes/<name>/<branch>` and the host worktree is moved to them,
+  with no hook run, when a Source control read or commit finds a new one, and
+  when the sandbox stops, restarts or is deleted. The worktree is left alone when
+  the person's own changes are in the way, when it has commits of its own, or
+  when it is on another branch; the commits then wait under that ref. Changes not
+  committed in the guest stay there, and the project keeps a copy of them as one
+  commit under `refs/adea/sandboxes/<name>/unsaved`: made after a Source control
+  read (at most every 15 seconds) and at each stop, without touching the guest's
+  index, branches or files. It leaves out ignored files, work inside submodules,
+  and untracked files when they are over 200 MB together. When the sandbox was
+  removed outside ADEA the session names that ref; it goes once the files are
+  committed, or a delete saved them. A sandbox made before this keeps its mounts
+  until it is deleted.
 - A locked review (adea#452) is `dev.session.create` with `executionMode:
   'sandbox'` and `access: 'locked_read_only'`. The host refuses it
   (`unsupported_capability`, nothing recorded) unless `lockedReviewCapability`
@@ -326,10 +349,8 @@ Remote is a location, not a mode. The shared contract is
   version that proves every guarantee. A host no device run qualified is
   unsupported. A locked session is always a
   fresh `--clone` (the source is sbx's read-only mount), never a warm sandbox,
-  never the shared Claude Code folder, with Claude Code's kit alone and an empty
-  `GH_TOKEN` (sbx puts a placeholder in every guest) and `--static-mcp none`
-  (sbx's MCP gateway otherwise lets the guest attach any server registered on
-  this computer, outside its network policy). Before it is used, ADEA
+  never the project's Claude Code folder, with Claude Code's kit alone and an empty
+  `GH_TOKEN` (sbx puts a placeholder in every guest). Before it is used, ADEA
   reads sbx's network policy and denies, for this sandbox only, every host it
   allows other than `LOCKED_REVIEW_HOSTS` (Claude Code's model API and sign-in):
   forges, package registries, other model providers and the relay behind a
@@ -462,7 +483,8 @@ Remote is a location, not a mode. The shared contract is
   confirms, Settings › Archived sessions reads `dev.session.get
   { includeWork: true }`: `RuntimeSession.work` counts the guest's uncommitted
   and untracked files and commits (`unknown` when the guest does not answer; none
-  for a folder or worktree source, whose files stay on this computer),
+  for a folder source, whose files stay on this computer, and no commits the
+  host worktree of a `worktree` source already has),
   read with the sandbox started for the read and stopped again, and the
   confirmation names them.
 - A closed Worktree session is always archived, never deleted, whatever its
@@ -480,7 +502,8 @@ Remote is a location, not a mode. The shared contract is
   push-state blockers waived only because the work was saved and the branch,
   with its commits, stays; never with `delete_branch`). A part that cannot be
   saved refuses the delete, and so does a submodule with changes: a diff names
-  its commit, not its work. `RuntimeSession.work` names the `environment` and
+  its commit, not its work. After Remove project the folder is no longer ADEA's:
+  Delete removes the session only. `RuntimeSession.work` names the `environment` and
   the `savedTo` folder, which the confirmation and the outcome show. Closing a
   worktree's row or tab in the Dev view (Archive, Close, ×, Alt+Shift+W)
   closes its sessions; a row with no session archives the worktree itself.
@@ -503,8 +526,8 @@ Remote is a location, not a mode. The shared contract is
   index in the selected Sandbox checkout. The host requires the guest generation,
   checkout, index fingerprint and branch observed by Source Control. The guest
   uses Git's index lock and a private index copy, then atomically replaces the real
-  index. Git runs normal commit hooks in the guest. A linked Worktree source must
-  resolve its Git metadata under the repository's mounted common directory.
+  index. Git runs normal commit hooks in the guest. A Worktree sandbox from
+  before its clone must resolve its Git metadata under the repository's mounted common directory.
 
 ### Local and Worktree providers (adea#327, adea#328)
 
@@ -1294,6 +1317,7 @@ type RepoInspection = {
   headRef?: string
   headSha?: string
   dirty: boolean
+  insideGitRoot?: string // a plain folder inside a Git repository: that repository's root
   observedAt: string
 }
 type WorktreeOperation = {
@@ -1799,7 +1823,8 @@ would hide them all. The identity is saved twice (`local.json` and
 `local-copy.json`); a damaged or missing file is made again from the copy. On a
 device without a copy yet, the ids still readable in the damaged file are used
 only when a project store named by the digest of exactly that scope exists.
-Otherwise a new identity is made and the damaged file is kept. The scope is never
+Otherwise a new identity is made at that same start and the damaged file is kept.
+Nothing sealed for the old identity opens under the new one. The scope is never
 guessed from the project stores alone: they do not say which of them belongs to
 the signed-out device and which to a workspace that needs a membership proof.
 
@@ -2217,7 +2242,8 @@ that drives `archived → restoring → restored` and set/clear
 `RuntimeSession.archived`. Session archive is navigation/history metadata: it
 removes the session from the active list, never stops a terminal, harness,
 browser, device, or process, and never deletes worktree data. Worktree archive
-(`dev.worktree.archive`) remains a separate decision.
+(`dev.worktree.archive`) remains a separate decision. Unarchive refuses a session
+whose project was removed: no list would show it again.
 
 Because archive and rename are navigation metadata, they accept any
 `expectedGeneration` from 1 to the session's current generation: a harness
@@ -2316,7 +2342,8 @@ going past a limit is refused `limit_exceeded`. `dev.sessionGroup.delete` takes
 the projects: each group lists its members with their status and project, the
 group's status is its members' combined status, and a member the client cannot
 see now (archived, deleted, or on a machine that is offline) is counted, not
-named. Groups are local to the runtime node that stores them; they are not
+named. A session joins a group from Add to group in its row's menu or its tab's.
+Groups are local to the runtime node that stores them; they are not
 synced through the cloud and are not tied to Octy tasks yet.
 
 ### Historical CP Pi child references
@@ -2542,7 +2569,13 @@ through a synthetic bridge and verifies presentation clearing while attaching
 and on disposal; this is separate from native notification delivery.
 
 The desktop shell derives notification intents from the canonical
-`RunHistoryStore.list()` snapshot. It seeds a baseline after host composition
+`RunHistoryStore.list()` snapshot, in which a run held by a question alone reads
+`awaiting_input` (`presentedRuns`). A run that waits for its next message is
+`awaiting_input` as well: the snapshot marks it with how its last turn ended, and
+a finished turn is told as finished (the Turn finished switch, the completion
+sound, quiet hours), never as a question. A turn the person stopped, a harness
+that only started, and the later exit of a program whose turn was told already
+tell nothing. It seeds a baseline after host composition
 and compares snapshots only after the harness has durably recorded a
 `run.status` transition, published as `dev.harness.updated` with
 `kind: 'run.status'`. The store targets 200 retained records by dropping old
@@ -2550,6 +2583,26 @@ terminal runs; active runs are never evicted, so this is not a hard snapshot
 size ceiling. The notification path owns no second run index or event watcher. It advances
 the baseline even when focus suppresses a request or the native request fails,
 so a transition is never replayed later as a new alert.
+
+While ADEA is in front with a session selected, no transition notifies: the
+sidebar's dot and the bell's count tell the person there. A wait
+(`awaiting_input`, `awaiting_approval`) of a session that was not the one on
+screen is held. Once no ADEA window has had the focus for two seconds, one held
+wait is told, an approval first; each further time ADEA is left tells one more.
+A wait that ended, or whose session a window has shown since, is dropped. Held
+waits (`held-waits.ts`) outlive the Dev Runtime host, which is composed again
+around sign-in; one of another account or workspace waits until that is back. A
+question of Octy or an agent follows the same rule by its conversation: the page
+reports the one on screen (`desktop_conversation_presentation`, a hint per
+window like the session's), and a question in any other is held. A
+finish or an error held back in front is not told later.
+
+The kind switches, quiet hours and the bound on frequent notices in Settings ›
+Notifications are this computer's own. They decide what this computer shows and
+nothing else: the same event still goes to the person's phones and browsers
+(`phones`, a destination with `ownChoices`), where Adea applies each device's
+switches and its quiet hours in its own time zone. An agent's own switches apply
+to every destination.
 
 Only the mounted desktop Chat host may report its canonical conversation
 session, and the Dev surface may report its currently selected canonical
@@ -2570,6 +2623,33 @@ prompts, tool output, and paths never reach the OS notification request. A
 successful `Utils.showNotification` call returns no delivery receipt, so the
 shell records only that the API call returned. An absent or throwing API is a
 silent typed unavailable outcome. This path never claims OS delivery.
+
+On Linux a click on a notice brings the main window forward, also when it was
+minimized, and opens what the notice is about: the session, the agent's
+conversation, or Settings › Machines for a waiting password
+(`apps/desktop/shell/src/notifications/desktop-notices.ts`). The shell keeps the place; no identifier reaches the OS. How a click is known
+differs, since Electrobun 2.0.5 reports none:
+
+- macOS: a click only brings ADEA forward, as macOS does by itself. Matching a
+  click to its notice needs native code that has not run on a Mac yet, so the
+  delegate ADEA installs answers `willPresentNotification` and nothing else.
+- Linux: the shell runs `notify-send --action=default=Open`, which prints the
+  click. A `notify-send` without actions (libnotify before 0.7.10) refuses the
+  option, and Electrobun's plain call posts the notice, without a click. No other
+  failure posts again: a notification service without buttons shows the notice and
+  still makes `notify-send` fail. Each `notify-send` runs until its notice is
+  clicked or gone, for an hour at most, and ends when ADEA quits. Whether the
+  window may take the focus is the desktop's decision.
+- Windows: Electrobun's balloon handler takes the click and removes the icon.
+  Nothing reaches the shell and ADEA is not activated, so a click does nothing.
+
+ADEA being activated soon after a notice is never read as a click on it: the
+person may have come for something else, and opening the notice's session would
+replace the work on screen. The page takes the place once with
+`desktop_notice_open_take` (main window only), announced as
+`desktop-notice-open`. A place older than a minute, of a closed session, or of
+another account or workspace is not opened. A summary of several updates names
+no place.
 
 Settings › Notifications shows whether the OS lets these notifications through
 (`notifications_status`), opens the fixed notifications pane
@@ -2748,7 +2828,12 @@ files stay byte-identical on disk and the v2 partition starts empty. A stored
 v2 record that carries `groups`, a project `name`, or `groupIds`, a scope
 mismatch, a malformed payload, or an unsupported format/schema version fails
 closed with `corrupt_state` and retains an unread database copy for recovery;
-the original database is never replaced by a recovery copy. The app
+the original database is never replaced by a recovery copy. A store of a
+newer version answers `unsupported_version` and its message says to update Adea.
+One session row that is not JSON or does not decode hides only that session: it
+stays in the store as it is, its owner history is kept, and no new remote session
+attaches while such a row exists. A row of another scope still refuses the whole
+store. The app
 still starts then, without a Dev Runtime host: `desktop_dev_runtime_status`
 answers `corrupt_state` or `unsupported_version`, every Dev Runtime command is refused, and
 chats, tasks and settings keep working. Each partition has
@@ -2771,7 +2856,9 @@ binds a project to an **authorized root bookmark**: the canonical root is
 resolved fail-closed through the roots authority inside the host — a
 client-supplied path never reaches the register — and a second binding for the
 same bookmark is refused with `identity_mismatch` instead of silently
-duplicating. `dev.project.update` patches only binding fields (preferred
+duplicating. A linked worktree, a submodule (a `.git` file) or a bare repository
+is refused with `not_git_repo` and what to add instead, since no session could
+start in it. `dev.project.update` patches only binding fields (preferred
 runtime node, default base ref, bootstrap workflow, default harness, execution
 mode); a `name`
 or `groupIds` key is an unknown key the body decoder refuses.
@@ -3214,7 +3301,7 @@ type DevOperation =
   | `dev.connections.${'get' | 'setGitHosting' | 'setHarnessAccount'}`
   | `dev.worktree.${'list' | 'create' | 'retryBootstrap' | 'lease' | 'releaseLease' | 'mergePlan' | 'mergeCommit' | 'archive' | 'unarchive' | 'cleanupPlan' | 'cleanupCommit' | 'cleanupResume' | 'cleanupJobs'}`
   | `dev.terminal.${'create' | 'attach' | 'detach' | 'input' | 'resize' | 'signal' | 'terminate' | 'search' | 'list' | 'shellProfiles'}`
-  | `dev.session.${'create' | 'get' | 'list' | 'launchDefault' | 'launchHarness' | 'resumeHarness' | 'restoreCheckpoint' | 'cancelHarness' | 'answerHarnessApproval' | 'events' | 'transferInput' | 'archive' | 'unarchive'}`
+  | `dev.session.${'create' | 'get' | 'list' | 'launchDefault' | 'launchHarness' | 'resumeHarness' | 'restoreCheckpoint' | 'cancelHarness' | 'answerHarnessApproval' | 'answerHarnessQuestion' | 'events' | 'transferInput' | 'archive' | 'unarchive'}`
   | `dev.harness.${'install' | 'installStatus' | 'acpConnect' | 'acpConnections' | 'acpClose' | 'preferences' | 'preferenceUpdate' | 'preferenceReset' | 'runStatus' | 'runs'}`
   | `dev.harness.accountProfiles.${'list' | 'create' | 'delete'}`
   | `dev.files.${'list' | 'stat' | 'read' | 'write' | 'create' | 'rename' | 'delete' | 'copy' | 'search' | 'openExternal' | 'readStream' | 'writeStream' | 'renameOverwritePlan' | 'renameOverwriteCommit' | 'deleteTreePlan' | 'deleteTreeCommit' | 'copyTreePlan' | 'copyTreeCommit'}`
@@ -3703,7 +3790,7 @@ audit classification, and deny-by-default tests in the same change.
 | `dev.action`                 | `list`, `approve`, `configure`, `run`, `cancel`, `runs`                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `dev.taskFolder`             | `plan`, `create`, `list`, `review`, `archive`, `removePreview`, `remove` (adea#401)                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `dev.terminal`               | `create`, `attach`, `detach`, `input`, `resize`, `signal`, `terminate`, `search`, `list`, `shellProfiles`, `pathComplete`                                                                                                                                                                                                                                                                                                                                                                       |
-| `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `answerHarnessApproval`, `events`, `transferInput`, `archive`, `unarchive`, `sleep`, `wake`, `attachRemote`, `delete`, `history`, `followUps`, `rename`, `restoreCheckpoint`, `steer`                                                                                                                                                    |
+| `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `answerHarnessApproval`, `answerHarnessQuestion`, `events`, `transferInput`, `archive`, `unarchive`, `sleep`, `wake`, `attachRemote`, `delete`, `history`, `followUps`, `rename`, `restoreCheckpoint`, `steer`                                                                                                                           |
 | `dev.sessionGroup`           | `list`, `put`, `delete`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `dev.summary`                | `workspaces`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `dev.harness`                | `install`, `installStatus`, `acpConnect`, `acpConnections`, `acpClose`, `preferences`, `preferenceUpdate`, `preferenceReset`, `runStatus`, `runs`, `accountProfiles.list`, `accountProfiles.create`, `accountProfiles.delete`, `signIn`, `updateCheck`, `update`, `deviceDefault`, `deviceDefaultUpdate`, `inventory`, `inventoryRefresh`, `launchDefaults`, `launchDefaultsUpdate`                                                                                                             |
@@ -4371,8 +4458,9 @@ response eligibility. Caller aliases and session-resolver callbacks cannot
 rewrite previously validated questions, choices or outcomes.
 
 Eligibility is deliberately fail-closed: outside the closed list of response
-commands (the Pi lead's relay answers, and `dev.harness.approval-answer` for a
-local harness's permission request, see "Harness permission requests"), the
+commands (the Pi lead's relay answers, `dev.harness.approval-answer` for a
+local harness's permission request, see "Harness permission requests", and
+`dev.harness.question-answer` for its own question, see the same section), the
 only admitted fact is `{ eligible: false, reason: 'response_unavailable' }`. `eligible: true`, caller
 authority fields, missing reasons, or a claimed callback cannot create
 permission. Positive eligibility and dispatch require the separately owned
@@ -4416,6 +4504,17 @@ A structured harness on the ACP lane asks the client before it runs a tool
   nobody answers within `HARNESS_APPROVAL_TIMEOUT_MS` (ten minutes). Held requests live in memory only, so the next start records one an
   earlier app process still held as expired when it ends that run. A request the
   event log cannot admit is refused at once.
+- A question a harness asks the person (Claude Code's `AskUserQuestion`, adea#504)
+  is held by the same authority on the same terms. It is recorded as
+  `question.requested` with `eligibility.command` `dev.harness.question-answer`,
+  and the run projects it as `pendingQuestion` while it waits.
+  `dev.session.answerHarnessQuestion` takes the session, generation, run,
+  `questionRequestId` and `answers`, which the host checks against the questions
+  it recorded before the driver hands them on. An answer never settles a
+  permission request, and only a person can give one: Octy is refused, as for
+  approvals. A question nobody answered is recorded `question.expired` and the
+  harness is told so. A harness without a structured question, or one running in
+  a terminal, is answered in the terminal.
 
 `packages/types/tests/dev-runtime-interactions.test.ts` pins the schema and
 wire boundary; `apps/desktop/tests/dev-runtime-interactions.test.ts` pins host
@@ -5035,7 +5134,9 @@ OSC sequences in the stream are unauthenticated hints from the program. The
 renderer accepts an OSC 52 clipboard write of up to 1 MiB, never answers an OSC
 52 read, and blanks OSC 52 from a controlled machine's terminal; cwd and
 prompt-marker hints only improve display and never carry authority. Agent
-status comes from OSC 7501 as reported by Core, never from guessed output.
+status comes from OSC 7501 as reported by Core, never from guessed output. A
+request a program reports from its prompt, with no `working` between, counts as
+a new one: the run passes `working`, so it is recorded and notified.
 
 ### SSH machines
 
@@ -5242,7 +5343,8 @@ then every peer but this machine's own keys is refused.
   machine's grants only. `dev.machine.grantSet` (`{ grantId, target, access }`) gives one of this
   machine's controllers `view` or `full` on an SSH machine this computer added, or changes it;
   `dev.machine.grantRevoke` with a target grant's id turns it off, and revoking a controller here
-  revokes its grants on SSH machines too.
+  revokes its grants on SSH machines too. `dev.machine.remove` revokes every grant on the SSH
+  machine it removes, so another host added under the same name starts with none.
 - Octy as a controller (Settings › Machines › Octy): the workspace's Octy holds a grant of its own
   on each machine, kept under `octy:<workspace>` (`peerKind: 'octy'`, label `Octy`) whichever
   machine runs it. The machine that runs Octy signs with an Octy key of its own per workspace
@@ -5544,7 +5646,9 @@ own scope, `channel_unauthorized` otherwise).
   (`x-adea-relay-handover: 1`, only while its last socket still works), and the relay then lets the
   last socket finish the requests it already carried: it gets nothing new and ends once they are
   answered or time out. Without the header the last socket ends at once and its open requests fail,
-  since a machine that lost its connection answers none of them. Revoking the machine ends both.
+  since a machine that lost its connection answers none of them. Revoking the machine ends both. A
+  machine that slept takes a new socket as soon as it wakes: the one from before may look open and
+  carry nothing.
 - The Dev sidebar lists each such machine's projects as rows named "{project} on {machine}" with the
   machine's host mark, and their live sessions as leaves; a machine with no project keeps a bare
   row. While a machine does not answer, its rows stay as it last listed them, and nothing else in the
@@ -5564,8 +5668,8 @@ own scope, `channel_unauthorized` otherwise).
   neither is replayed. A new session is `dev.session.create` in a ready checkout, then
   `dev.session.launchDefault` with the machine's default harness in a terminal, fenced on the
   generation the create returned. The machine refuses three things even under a `full` grant.
-  Octy's grant (`octy:{workspace}`) may not answer a permission prompt, because a person answers
-  those. A follow-up may not carry `attachmentIds`, because attachments are uploads on the
+  Octy's grant (`octy:{workspace}`) may not answer a permission prompt,
+  because a person answers those. A follow-up may not carry `attachmentIds`, because attachments are uploads on the
   machine itself. A grant that was revoked or narrowed to `view` refuses the next request before
   the Dev Runtime sees it.
 - A request may carry an `idempotencyKey` of 1–96 printable ASCII characters, which a follow-up
@@ -5988,7 +6092,9 @@ file, or a layout that is not recognised, the chip says `jj`.
 
 #### Adea and Shell (PS1)
 
-A device preference picks the view, Adea by default. The Adea view is laid out
+A device preference picks the view new terminals start in, Adea by default. A
+terminal keeps the view its shell started in, also after an app restart, because
+the wrapper clears the prompt (or leaves it) at that start. The Adea view is laid out
 like a coding agent's CLI: no top bar, output flowing from the top of the grid
 until it fills and then scrolling, a fixed input at the bottom, and the bottom
 toolbar under it. When a CLI agent runs, its own input replaces Adea's and the
@@ -6110,9 +6216,10 @@ replacement is declined while the session is not the one on show or has ended
 (a shell that exits at once), when the pane says "This terminal has ended."
 Without `dev.terminal.manage` the pane says so too. A create the runtime refuses
 is shown as an error toast carrying the runtime's reason, never only announced.
-`dev.terminal.create` and a harness launch refuse a worktree whose root no
-longer exists on disk with `not_found` ("Project folder is missing: <path>")
-before Core is asked to spawn there. A harness launch, resume, or ACP connect
+`dev.session.create`, `dev.terminal.create`, and a harness launch refuse a
+worktree whose root no longer exists on disk with `not_found` ("Project folder
+is missing: <path>") before a session is recorded or Core is asked to spawn
+there; the git operations refuse with the same words. A harness launch, resume, or ACP connect
 also re-validates the root bookmark of the worktree's repository and refuses
 with `unauthorized_root` when the access was revoked ("Folder access was
 removed: <path>") or the root was swapped for a symlink or another folder
@@ -6412,7 +6519,8 @@ on through worktrees, with no primary checkout.
   while any of the clone's worktree records is not `cleaned` or git still
   lists a registered worktree, re-runs the managed proof, saves the clone as
   `<data>/dev-runtime/worktrees/handoff/<repoId>.bundle` when it has commits no
-  remote has (a deleted session keeps its branch here; a failed save refuses
+  remote has (a deleted session keeps its branch here; a commit only a tag names
+  counts, and every stash is saved as `refs/adea/stash/<n>`; a failed save refuses
   with `cleanup_blocked`), and quarantines the
   bare clone into the managed root's owner-only trash
   (`managed-repos/.adea-worktree-trash`, identity-proven on both sides of the
@@ -6665,7 +6773,8 @@ triple (`unauthorized` otherwise):
 
 - `dev.connections.get {}` — the active partition's document (version 0 and
   no bindings when never written) plus the harness families this node can
-  launch (discovered inventory families, Pi first).
+  launch (discovered inventory families, Pi first), detected again (`probe:
+  'none'`) before the reply unless a scan ended within the last second.
 - `dev.connections.setGitHosting { host, credentialRefId | null, expectedVersion }`
   — `host` must be a bare lowercase hostname (`invalid_state`); the version
   must equal the document's (`stale_version` with `currentVersion`). A non-null
@@ -6807,7 +6916,8 @@ share). Any other family refuses `capability_unavailable`.
   starts: `not_found` (unknown), `identity_mismatch` (another family),
   `auth_required` (signed out). Only a terminal launch can carry it
   (`capability_unavailable` otherwise: the structured lane would run on the
-  system sign-in). The home reaches that terminal child, the native-config
+  system sign-in). A Sandbox session refuses it the same way: its harness runs
+  on the sign-in made in the guest. The home reaches that terminal child, the native-config
   probe and folder trust only; the run and `run.created` record the profile
   id, never the path. The tool's variables that name another credential
   (API keys, tokens, a cloud provider; `provider-credential-env.ts`) are left
@@ -6918,7 +7028,10 @@ has no primary record, and neither does a managed bare clone (a remote-only
 project has worktrees only). New session in a folder repository first looks at
 it again (`dev.repo.inspect` with `refresh`): one that became a Git repository
 since it was added gets its record and the session starts, and one that is
-still a plain folder says so. The record's `projectId` is the repository's first
+still a plain folder says so. A plain folder inside a Git repository (a package
+of a monorepo) is told to add that repository's folder instead, never to run
+`git init`: the inspection names it as `insideGitRoot`. Files says that it shows
+projects that are the main folder of a Git repository. The record's `projectId` is the repository's first
 bound project; `provenance` is `external` (Adea did not create it), so every
 ownership-gated path already fails closed for it.
 
@@ -7092,7 +7205,12 @@ configuration; there is no second configuration owner. Version 1:
   `TMPDIR`, `LANG`, `SHELL`, `USER` plus the approved names). Stop
   (`dev.action.cancel { worktreeId, runId }`) sends the group `SIGTERM`, then
   `SIGKILL` after 5 seconds; when the program exits, anything it left in its
-  group is killed. Quitting Adea stops them all the same way. Non-dev runs stop
+  group is killed. Quitting Adea sends them all `SIGTERM`, on Electrobun's
+  `before-quit`: the process then ends natively, without `exit` listeners or
+  anything asynchronous (`apps/desktop/shell/src/shell-exit.ts`). A quit that a
+  `before-quit` handler refuses stops nothing. A quit by signal takes the same
+  path: Electrobun hears `SIGINT` and `SIGTERM`, and on Linux the shell passes
+  `SIGHUP` on (`apps/desktop/shell/src/hangup-signal.ts`). Non-dev runs stop
   after their timeout (default 15 minutes)
   or past 10 MiB of output; dev runs have no default timeout and keep only the
   newest output. `dev.action.runs { worktreeId }` returns the newest 20 runs
@@ -9056,11 +9174,14 @@ closed to `undefined`; the consuming UI owns polling cadence.
 The shell may request a generic desktop notification when a canonical durable
 `run.status` transition enters `awaiting_input`, `awaiting_approval`, or
 `completed`. It compares the durable run snapshot before and after the event;
-initial composition and non-status events do not notify. The selected
+an approval asked beside an open question, or a question beside an approval,
+leaves the run's state as it was and is told once from its own `run.waiting`
+event; initial composition and other events do not notify. The selected
 non-archived runtime session is an ephemeral presentation hint sent through
 the signed legacy invoke channel. It is revalidated against the current
 authenticated host projection, and never grants input authority. A focused
-desktop window with a selected runtime session suppresses notifications. The native
+desktop window with a selected runtime session holds notifications back (see
+"Desktop Chat presentation notifications" for the waits told once ADEA is left). The native
 request contains only the fixed title `Adea` and body
 `A conversation needs your attention.` — no IDs, display names, prompts,
 paths, or tool output. A missing or throwing host API is ignored after the
@@ -9097,7 +9218,11 @@ generation) with canonical uint64 `seq`; dedupe on
 event is an ignored duplicate and a different event under the same key is
 `idempotency_conflict`; bounded retention (oldest dropped first per session in
 generation-aware order — 1,000 events/session, 5,000/scope); reads are bounded ascending windows
-(page maximum 500, default 100). The host appends `session.*`/`run.*`
+(page maximum 500, default 100). A line of the log or of the run history that cannot be read is
+passed over, and the file is kept whole as `.corrupt-<time>` before a compaction drops the line. The
+session whose event was on it gives up what came before the gap, so no reader takes the rest for the
+whole conversation and an approval asked for before it cannot be answered. A damaged header still
+refuses the whole file. The host appends `session.*`/`run.*`
 lifecycle facts (session created via the register's publishes; run
 created/starting/resumed/cancelled; observed status transitions) as
 `authoritative` host events with `workspace_metadata` classification; harness
@@ -9217,6 +9342,13 @@ Navigation permits `http`/`https` only. Resolve and revalidate DNS/IP before
 connection and after redirects; block cloud metadata, loopback privileged
 routes, Unix sockets, private/LAN ranges unless the selected target is a proven
 Adea-owned loopback service on that runtime node. Redirects repeat policy.
+A server running in one of a Local or Worktree session's own terminals is such a
+service for that session's lanes, and for no other session's: at every hop to
+`localhost`, `127.0.0.1` or `[::1]` the host looks at the listeners again and
+applies the rules of the session's port inventory, `[::1]` included. A port that
+another program also listens on, a Sandbox session's port, ports 80 and 443, and
+every other local address stay refused. The pane's Ports list opens such a
+server in the lane shown.
 Policy is provider-controlled, never engine-controlled: the lane engine must
 obtain admission from the provider before opening every connection — the
 initial URL and every redirect target — and may connect only to the freshly
@@ -9409,6 +9541,8 @@ engine checks and bounds every event, then sends their CDP calls in order
 without awaiting each reply. A wheel is a CDP `mouseWheel` with the real
 pixel delta (line and page deltas converted by the pane). Smooth scrolling is
 off in the lane so one wheel moves the page by its whole delta in one frame.
+At a fixed zoom whose page is larger than the pane, a wheel moves the pane around
+the page first and reaches the page once the pane is at its edge.
 
 A browser `video` frame may carry `page`: the page's scroll offset and scale
 from the screencast metadata, the document's scrollable size from
@@ -9920,7 +10054,10 @@ auth is the user's `gh` CLI context, and Adea stores no GitHub token.
   the UI) and reports a branch already up to date or conflicts; GitHub's
   `viewerCanUpdateBranch` reflects up-to-date branch protection, not
   permission, so it gates nothing and GitHub refuses a viewer who cannot push. Each commit re-reads the PR and refuses
-  `stale_version` when the head moved. The worktree-local
+  `stale_version` when the head moved. A plan keeps its blockers, and the commit
+  of a `mergePlan`, `autoMergePlan` or `syncBranchPlan` that has any refuses with
+  the first one's code before anything is written, on GitHub and on GitLab; the
+  way past a blocker is a new plan. The worktree-local
   `updateBranchPlan` above is unchanged.
 - **#423 extensions.** `mergePlan` takes `deleteBranch`: after a verified
   merge the host deletes the head branch only when it lives in the base
@@ -10414,7 +10551,9 @@ Clean-up review composes existing authorities and adds none:
   - a stoppable foreign row that holds a port or is over the memory alert.
 - Pre-selected: those Adea launches unless they are leaking, and those
   archived worktrees once their plan has no blockers. Leaking servers,
-  protected rows, and foreign rows are never pre-selected.
+  protected rows, and foreign rows are never pre-selected. A later reading of
+  the machine pre-selects only what is new to the open review, so a choice
+  already made stands.
 - When the review opens, each archived worktree is planned through
   `dev.worktree.cleanupPlan` with `quarantine_worktree` and
   `unregister_worktree` (branch kept); a plan with blockers is listed under
@@ -10852,7 +10991,8 @@ from the agents' own transcripts, never billing truth, and the report says so (`
   report's `generatedAt`), expired entries are evicted, a running scan is joined (Refresh too),
   and a finished one is rescanned on Refresh. Turning Usage off aborts any scan still running:
   the child is killed and its partial output dropped. `dev.resources.usage` waits at most 2 s for
-  stale sources and then serves the cache.
+  stale sources and then serves the cache; the open Agents & usage tab asks again while a figure
+  has expired. A figure reads Stale only when it had expired as it was read.
 - **Parsing.** Strict against the pinned version's unified shape; a drifted field or the legacy
   `{type,data}` shape is `invalid_state`, never a partial report. Rows are capped at 400 (oldest
   dropped, counted in `omittedRows`). Token counts and micro-dollar costs travel as decimal strings.

@@ -994,6 +994,9 @@ describe('test suite boundaries', () => {
       'process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version'
     )
     expect(electrobunConfig).toContain("'build/update-helper.js': 'update-helper.js'")
+    // The licences the app's own and bundled code asks to travel with it.
+    expect(electrobunConfig).toContain("'../../../LICENSE': 'LICENSE'")
+    expect(electrobunConfig).toContain("'../../../NOTICE': 'NOTICE'")
   })
 
   test('keeps the Electrobun icon source the release lane builds from', () => {

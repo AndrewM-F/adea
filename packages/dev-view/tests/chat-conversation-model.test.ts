@@ -2026,6 +2026,19 @@ describe('registry cost', () => {
   })
 })
 
+const harnessQuestion = (command: string) =>
+  event({
+    kind: 'question.requested',
+    harnessRunId: 'run-1',
+    classification: 'workspace_private',
+    payload: {
+      schemaVersion: 1,
+      requestId: 'acp:conn:1:claude:q',
+      eligibility: { eligible: true, command },
+      questions: [{ id: 'q0', kind: 'text', prompt: 'Which target?', required: true }],
+    },
+  } as Partial<RuntimeEvent>)
+
 // A local harness's permission request (`dev.harness.approval-answer`) is answered through the
 // host op with the request's own ids and digest; the surface never names an option.
 describe('answering a harness approval', () => {
@@ -2080,6 +2093,38 @@ describe('answering a harness approval', () => {
         resource: { kind: 'runtime_session', id: current.id, generation: 1 },
       },
     ])
+  })
+
+  test('sends the answers to a question the host marked answerable, and refuses any other', async () => {
+    const current = session()
+    const commands: Array<{ operation: string; body: unknown }> = []
+    const service = fakeService(async (command) => {
+      const hierarchy = hierarchyReply(command.operation)
+      if (hierarchy) return hierarchy
+      if (command.operation === 'dev.session.list')
+        return ok(command.operation, { items: [current], observedAt: '2026-09-22T10:00:00Z' })
+      commands.push({ operation: command.operation, body: command.body })
+      return ok(command.operation, {})
+    })
+    const model = createChatConversationModel(service, SCOPE)
+    await model.attach(current.id)
+    const answers = [{ questionId: 'q0', text: 'Staging' }]
+    await model.answerQuestion(harnessQuestion('dev.harness.question-answer'), answers)
+    expect(commands).toEqual([
+      {
+        operation: 'dev.session.answerHarnessQuestion',
+        body: {
+          runtimeSessionId: current.id,
+          expectedGeneration: 1,
+          harnessRunId: 'run-1',
+          questionRequestId: 'acp:conn:1:claude:q',
+          answers,
+        },
+      },
+    ])
+    await expect(
+      model.answerQuestion(harnessQuestion('pi-durable.lead.question-answer'), answers)
+    ).rejects.toMatchObject({ code: 'capability_unavailable' })
   })
 
   test('refuses a request this host did not mark answerable here, or from another generation', async () => {

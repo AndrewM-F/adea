@@ -149,7 +149,7 @@ export type {
   GithubRepoContext,
   GithubRegistrarInput,
 } from './register-support'
-import { devError } from '../dev-error'
+import { devError, refuseBlocked } from '../dev-error'
 import { sha256Text } from '../sha256-text'
 
 export function registerGithubRuntime(input: GithubRegistrarInput): {
@@ -1643,6 +1643,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         headSha: pr.headSha,
         method,
         ...(deleteBranch ? { deleteBranch } : {}),
+        blockers,
       })
       const entry: PlanEntry = {
         kind: 'pr-merge',
@@ -1650,6 +1651,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         headSha: pr.headSha,
         method,
         deleteBranch,
+        blockers,
         expiresAt: now() + PLAN_TTL_MS,
         digest,
       }
@@ -1683,6 +1685,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
           'stale_version',
           'the pull request head moved on since the merge plan was made'
         )
+      refuseBlocked(entry.blockers)
       const merged = await ghJson(
         apiArgs(DEFAULT_HOST, `repos/${parts.owner}/${parts.repo}/pulls/${parts.number}/merge`, [
           '--method',

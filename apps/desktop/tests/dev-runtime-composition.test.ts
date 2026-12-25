@@ -429,7 +429,7 @@ describe('dev runtime composition', () => {
       writeFileSync(identityFile, saved.slice(0, -30), { mode: 0o600 })
       expect(await start()).toEqual(scope)
 
-      // Ids that name no store here are not believed, and nothing new quietly takes their place.
+      // Ids that name no store here are not believed: a new identity is used, and the file is kept.
       rmSync(copy)
       for (const name of kept) rmSync(join(identityFile, '..', name), { force: true })
       for (const name of readdirSync(join(identityFile, '..')))
@@ -438,7 +438,15 @@ describe('dev runtime composition', () => {
       writeFileSync(identityFile, saved.replace(scope.accountId, flipped).slice(0, -30), {
         mode: 0o600,
       })
-      await expect(start()).rejects.toThrow('retained unread')
+      const fresh = await start()
+      expect(fresh.accountId).not.toBe(scope.accountId)
+      expect(fresh.accountId).not.toBe(flipped)
+      expect(await start()).toEqual(fresh)
+      expect(
+        readdirSync(join(identityFile, '..')).filter((name) =>
+          name.startsWith('local.json.corrupt-')
+        )
+      ).toHaveLength(1)
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

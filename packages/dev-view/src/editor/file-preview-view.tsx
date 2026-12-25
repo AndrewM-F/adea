@@ -5,6 +5,7 @@
  */
 import { For, Match, Show, Switch, createMemo, createSignal, createEffect } from 'solid-js'
 import type { JSX } from '@solidjs/web'
+import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import {
   Table,
   TableBody,
@@ -31,36 +32,44 @@ export type FilePreviewProps = Readonly<{
 export function FilePreview(props: FilePreviewProps): JSX.Element {
   const name = () => props.relativePath.slice(props.relativePath.lastIndexOf('/') + 1)
   return (
-    <div class="dev-preview" data-preview-kind={props.kind} aria-label={`Preview: ${name()}`}>
-      <Switch>
-        <Match when={props.kind === 'image' && props.url}>
-          {(url) => <img class="dev-preview__image" src={url()} alt={name()} />}
-        </Match>
-        <Match when={props.kind === 'svg'}>
-          <SvgPreview text={props.text} name={name()} />
-        </Match>
-        <Match when={props.kind === 'pdf' && props.url}>
-          {(url) => (
-            <object
-              class="dev-preview__pdf"
-              data={url()}
-              type="application/pdf"
-              aria-label={name()}
-            >
-              <p class="dev-empty-state">No PDF viewer here</p>
-            </object>
-          )}
-        </Match>
-        <Match when={props.kind === 'markdown'}>
-          <div class="dev-preview__doc">
-            <RichText text={props.text} />
-          </div>
-        </Match>
-        <Match when={props.kind === 'table'}>
-          <TablePreview text={props.text} relativePath={props.relativePath} />
-        </Match>
-      </Switch>
-    </div>
+    // ScrollArea takes focus: the macOS app and Safari cannot scroll it by key otherwise.
+    <ScrollArea
+      orientation="both"
+      class="flex flex-1 flex-col"
+      role="region"
+      aria-label={`Preview: ${name()}`}
+    >
+      <div class="dev-preview" data-preview-kind={props.kind}>
+        <Switch>
+          <Match when={props.kind === 'image' && props.url}>
+            {(url) => <img class="dev-preview__image" src={url()} alt={name()} />}
+          </Match>
+          <Match when={props.kind === 'svg'}>
+            <SvgPreview text={props.text} name={name()} />
+          </Match>
+          <Match when={props.kind === 'pdf' && props.url}>
+            {(url) => (
+              <object
+                class="dev-preview__pdf"
+                data={url()}
+                type="application/pdf"
+                aria-label={name()}
+              >
+                <p class="dev-empty-state">No PDF viewer here</p>
+              </object>
+            )}
+          </Match>
+          <Match when={props.kind === 'markdown'}>
+            <div class="dev-preview__doc">
+              <RichText text={props.text} />
+            </div>
+          </Match>
+          <Match when={props.kind === 'table'}>
+            <TablePreview text={props.text} relativePath={props.relativePath} />
+          </Match>
+        </Switch>
+      </div>
+    </ScrollArea>
   )
 }
 

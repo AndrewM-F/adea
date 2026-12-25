@@ -9,8 +9,9 @@ import {
 import { pendingLeadApprovals } from '@adea-ai/workspace-ui/lead-approval-decision'
 import { reportUnreadableLeadTurn } from '@adea-ai/workspace-ui/lead-turn-unreadable'
 
+import { recordLeadJobs } from './home-lead-read'
 import { offlineNow } from './offline/status'
-import { remoteClient } from './remote-client'
+import { remoteClient, remoteUserId } from './remote-client'
 import { connectRemoteWorkspace, type RemoteWorkspaceAccess } from './remote-relay'
 import { RemoteSignedOutError } from './remote-machines'
 
@@ -161,6 +162,7 @@ export async function workspaceTurns(
       )
       return Promise.all(
         live.map(async (turn) => {
+          recordLeadJobs(client, workspace.id, turn.intentId)
           const read = { workspace, channel: { id: channel.id, title: channel.title } }
           // Only the machine knows that a request ran out: it moves the turn on without an event,
           // and Adea's record of the turn follows once someone reads it there. A status that can't
@@ -196,6 +198,27 @@ export async function workspaceTurns(
   return { turns: turns.map((turn) => ({ ...turn, machineNames })), failure, unread }
 }
 
+/**
+ * Whether someone else decides what waits in this workspace: only its owner does, as the
+ * conversation says. Not known reads as no, since the machine checks every decision anyway.
+ */
+async function decidedByAnother(
+  workspace: Readonly<{ id: string; isPersonal?: boolean }>
+): Promise<boolean> {
+  if (workspace.isPersonal) return false
+  const [userId, read] = await Promise.all([
+    remoteUserId(),
+    remoteClient()
+      .listWorkspaceMembers(workspace.id)
+      .catch(() => undefined),
+  ])
+  return (
+    userId !== undefined &&
+    read !== undefined &&
+    !read.members.some((member) => member.userId === userId && member.role === 'owner')
+  )
+}
+
 /** Approvals are only ever shown as they are now, so without the server there are none to show. */
 export class RemoteOfflineError extends Error {}
 
@@ -209,11 +232,13 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
     if (offlineNow()) throw new RemoteOfflineError('Offline')
     const read = await Promise.all(
       workspaces.map(async (workspace) => {
-        let unread = false
-        const access = await connectRemoteWorkspace(workspace).catch((): RemoteWorkspaceAccess => {
-          unread = true
-          return 'no_machine'
-        })
+        let unreached: unknown
+        const access = await connectRemoteWorkspace(workspace).catch(
+          (error: unknown): RemoteWorkspaceAccess => {
+            if (!refused(error, 403, 404)) unreached = error
+            return 'no_machine'
+          }
+        )
         const { turns, failure, ...found }: WorkspaceTurns =
           access === 'connected'
             ? await workspaceTurns(workspace).catch((error: unknown) => ({
@@ -221,20 +246,34 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
                 ...(refused(error, 403, 404) ? {} : { failure: error }),
               }))
             : { turns: [] }
+        // The members are read only where something waits.
+        const theirs =
+          turns.some((turn) => pendingLeadApprovals(turn.events).length > 0) &&
+          (await decidedByAnother(workspace))
         const status: RemoteWorkspaceStatus = {
           workspaceId: workspace.id,
           workspaceName: workspace.name,
           isPersonal: workspace.isPersonal === true,
           access,
         }
-        return { status, turns, failure, unread: unread || found.unread === true }
+        return {
+          status,
+          turns: theirs ? [] : turns,
+          failure,
+          unreached,
+          unread: unreached !== undefined || found.unread === true,
+        }
       })
     )
     // The lists above may have come from what is kept here; an approval must not.
     if (offlineNow()) throw new RemoteOfflineError('Offline')
     const approvals = remoteApprovals(read.flatMap((entry) => entry.turns))
     // What was found still shows; finding nothing says "nothing waits" only when all of it was read.
-    const failures = read.flatMap((entry) => entry.failure ?? [])
+    // A failed connection holds back no workspace that connected or asks to approve this browser.
+    const asks = read.some((entry) => entry.status.access !== 'no_machine')
+    const failures = read.flatMap(
+      (entry) => entry.failure ?? (asks ? undefined : entry.unreached) ?? []
+    )
     const failure = failures.find((error) => refused(error, 401)) ?? failures[0]
     if (failure && (approvals.length === 0 || refused(failure, 401))) throw failure
     return {

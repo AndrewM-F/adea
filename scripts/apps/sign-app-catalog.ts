@@ -99,6 +99,7 @@ function writeSigned(
     const check = verifyCatalog(signed, {
       source: catalog.source,
       keys: [key],
+      everyEntry: true,
     })
     if (!check.ok) return yield* fail(`the signed catalog does not verify: ${check.code}`)
     yield* hostSync(() => writeFileDurably(out, `${canonicalJson(signed)}\n`))
@@ -135,6 +136,7 @@ function readPrevious(
       source: previous.catalog?.source ?? '',
       keys,
       now: Math.min(signedAt, Date.now()),
+      everyEntry: true,
     })
     if (!checked.ok) return yield* fail(`the previous catalog does not verify: ${checked.code}`)
     return checked.value.catalog
@@ -156,7 +158,7 @@ function signCatalog(args: readonly string[]): Signing<void> {
     if (!input) return yield* fail('missing <catalog.json>')
     const signing = yield* signer(args)
     const body = yield* hostSync(() => JSON.parse(readFileSync(input, 'utf8')) as CatalogBody)
-    const check = verifyCatalog(body, { source: body?.source ?? '', keys: [] })
+    const check = verifyCatalog(body, { source: body?.source ?? '', keys: [], everyEntry: true })
     if (!check.ok) return yield* fail(`the catalog body does not verify: ${check.code}`)
     const previousPath = yield* optional(args, '--previous')
     if (!previousPath) return yield* writeSigned(body, signing, args)

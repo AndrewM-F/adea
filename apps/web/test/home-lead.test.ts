@@ -12,12 +12,8 @@ import {
   recordedTitles,
 } from '../../../packages/workspace-ui/tests/unit/toast-recorder'
 import type { ChannelSummary } from '@adea-ai/types'
-import {
-  leadApprovalItems,
-  leadWaitsIn,
-  readHomeLeadApprovals,
-  type HomeLeadHeld,
-} from '../src/lib/home-lead'
+import { leadApprovalItems, leadUnread, leadWaitsIn, type HomeLeadHeld } from '../src/lib/home-lead'
+import { readHomeLeadApprovals } from '../src/lib/home-lead-read'
 import { homeAnswer, homeApprovalOpen, homeData } from '../src/lib/home-data'
 
 const digest = `sha256:${'a'.repeat(64)}`
@@ -348,6 +344,15 @@ describe('lead approvals across the workspace', () => {
     expect(leadWaitsIn(read, 'w1')).toBe(waits)
     expect(leadWaitsIn(read, 'w2')).toEqual([])
     expect(leadWaitsIn(undefined, undefined)).toEqual([])
+  })
+
+  test('a first read that failed is unread, in its own workspace only', () => {
+    expect(leadUnread(undefined, 'w1', 'w1')).toBe(true)
+    expect(leadUnread(undefined, 'w1', 'w2')).toBe(false)
+    expect(leadUnread({ workspaceId: 'w2', waits: [] }, 'w1', 'w1')).toBe(true)
+    // What an earlier read found stays.
+    expect(leadUnread({ workspaceId: 'w1', waits: [] }, 'w1', 'w1')).toBe(false)
+    expect(leadUnread(undefined, undefined, undefined)).toBe(false)
   })
 
   test('answers inline with the turn, the approval and its digest; clicking opens the chat', () => {

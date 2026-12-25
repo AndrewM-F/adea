@@ -59,6 +59,7 @@ function deviceSyncBadge(
     case 'failed':
       return { label: 'Not synced', variant: 'destructive' }
     case 'synced':
+      if (status.refused) return { label: 'Not all synced', variant: 'warning' }
       return status.conflicts > 0
         ? {
             label: status.conflicts === 1 ? '1 conflict' : `${status.conflicts} conflicts`,
@@ -68,22 +69,19 @@ function deviceSyncBadge(
   }
 }
 
-/** The kinds of data a device can sync. Only the folder's files sync today. */
+/** What a syncing device sends (pi-device/sync/index.ts). One switch turns on all three. */
 const syncKinds = [
   {
     label: 'Files in the synced folder',
     description: 'On whenever this computer syncs.',
-    available: true,
   },
   {
     label: 'Session history',
-    description: 'Agent conversations and their threads.',
-    available: false,
+    description: "This workspace's conversations with Octy and your other agents on this computer.",
   },
   {
     label: 'Artifacts',
-    description: 'Documents, images and other outputs your agents made.',
-    available: false,
+    description: 'Every file in ~/Adea/Artifacts.',
   },
 ] as const
 
@@ -317,7 +315,7 @@ function DeviceSyncControls(props: {
                       onClick={() =>
                         void act(
                           () => props.service.chooseFolder?.(),
-                          "Couldn't change the synced folder."
+                          "Couldn't use that folder. Pick another one."
                         )
                       }
                     >
@@ -342,17 +340,7 @@ function DeviceSyncControls(props: {
               <For each={syncKinds}>
                 {(kind) => (
                   <SettingsRow label={kind.label} description={kind.description}>
-                    <div class="flex items-center gap-2">
-                      <Show when={!kind.available}>
-                        <Badge variant="secondary">Coming soon</Badge>
-                      </Show>
-                      <Switch
-                        checked={kind.available && on()}
-                        disabled
-                        aria-label={kind.available ? kind.label : `${kind.label}, coming soon`}
-                        children={false}
-                      />
-                    </div>
+                    <Switch checked={on()} disabled aria-label={kind.label} children={false} />
                   </SettingsRow>
                 )}
               </For>
@@ -419,6 +407,14 @@ function deviceSyncStateToast(
         title: `Approve this computer on another of your machines to start syncing. Open ADEA there and check that the request shows ${status.approval?.fingerprint ?? ''}.`,
       }
     case 'synced':
+      if (status.refused)
+        return withAction(
+          {
+            tone: 'warning',
+            title: 'Some changes could not sync to your other machines.',
+          },
+          actions.revealAction
+        )
       return status.conflicts > 0
         ? withAction(
             {

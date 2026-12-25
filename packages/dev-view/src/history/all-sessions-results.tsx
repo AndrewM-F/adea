@@ -27,6 +27,7 @@ import {
   type SessionGroup,
 } from './all-sessions-model'
 import type { AllSessionsScan } from './all-sessions-scan'
+import { focusReturn } from '../focus-return'
 import { EntryList, ResultRow } from './history-parts'
 import { keepEqual } from '../source-control-app/model/keep-equal'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -77,6 +78,7 @@ function ResumeConfirm(props: {
   })
   onSettled(() => cancel?.focus())
   const start = async () => {
+    const keepPlace = focusReturn(() => cancel)
     setPhase('starting')
     try {
       await props.onResume(target)
@@ -90,6 +92,7 @@ function ResumeConfirm(props: {
           : 'the runtime did not accept the request.'
       )
       setPhase('failed')
+      keepPlace()
     }
   }
   const heading = `Resume “${target.title}”?`
@@ -193,6 +196,8 @@ export function AllSessionsResults(props: {
   onRetry?: (() => void) | undefined
 }): JSX.Element {
   const [confirming, setConfirming] = createSignal<ResumeTarget>()
+  // The confirmation takes focus; closing it goes back to the Resume that opened it.
+  let backToResume: (() => void) | undefined
   // Rebuilt whenever the bound session streams; unchanged groups and rows keep
   // their objects, so only what changed is drawn again.
   const view = createMemo((previous: AllSessionsView | undefined) => {
@@ -302,7 +307,14 @@ export function AllSessionsResults(props: {
                                   group={shown()}
                                   recent={current().mode === 'recent'}
                                   bound={id === props.boundSessionId}
-                                  onResume={props.onResume ? setConfirming : undefined}
+                                  onResume={
+                                    props.onResume
+                                      ? (target) => {
+                                          backToResume = focusReturn(() => undefined)
+                                          setConfirming(target)
+                                        }
+                                      : undefined
+                                  }
                                 />
                                 <Show when={props.onResume && confirmingIn(shown())}>
                                   {(target) => (
@@ -310,7 +322,10 @@ export function AllSessionsResults(props: {
                                       target={target()}
                                       nowMs={props.nowMs}
                                       onResume={props.onResume!}
-                                      onClose={() => setConfirming(undefined)}
+                                      onClose={() => {
+                                        setConfirming(undefined)
+                                        backToResume?.()
+                                      }}
                                     />
                                   )}
                                 </Show>

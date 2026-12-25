@@ -250,8 +250,9 @@ export type LocalAgentOptions = Readonly<{
    * Background updates (adea#439): a turn that needs input, finished or failed, and a task Octy
    * started that is ready for review. Each carries a stable source id; delivery decides whether it
    * notifies or only stays in history. The message in the conversation is the in-app record.
+   * `waiting` says whether the turn still asks the person something.
    */
-  activity?: (event: ActivityEvent) => void
+  activity?: (event: ActivityEvent, waiting: () => boolean) => void
   /** An agent's message joined this conversation, which the window may not have open. */
   conversationChanged?: (channelId: string) => void
   /**
@@ -464,6 +465,8 @@ function isFollowed(turn: Pick<StoredLeadTurn, 'restored' | 'status'>): boolean 
 
 /** How long the host may hold one read of a followed turn's events (the contract's bound is 8 s). */
 const TURN_FOLLOW_WAIT_MS = 7_000
+/** A turn that waits again sooner than this still waits for the same answer. */
+const WAIT_AGAIN_MS = 5_000
 /** The least time between two of those reads, while events stream or the host is away (doubling). */
 const TURN_FOLLOW_INTERVAL_MS = 1_000
 const TURN_FOLLOW_RETRIES = 6
@@ -1031,7 +1034,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   /** Hands one background update to delivery; presentation never affects the turn itself. */
   function announce(
-    turn: Pick<StoredLeadTurn, 'agentId' | 'channelId' | 'messageId'>,
+    turn: Pick<StoredLeadTurn, 'agentId' | 'channelId' | 'intentId' | 'messageId'>,
     id: string,
     kind: ActivityKind,
     startedByPerson: boolean
@@ -1048,7 +1051,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
       // this machine's own workspace to open.
       if (binding && binding.workspaceId !== workspaceId) return
       const agentId = agentOfTurn(turn, store.channel(turn.channelId))?.id
-      options.activity({
+      const waiting = () => {
+        const latest = store.leadTurn(turn.intentId)
+        return latest?.status.state === 'awaiting_input' && isOpen(latest)
+      }
+      const event: ActivityEvent = {
         id,
         kind,
         source: 'agent',
@@ -1056,16 +1063,36 @@ export function createLocalAgent(options: LocalAgentOptions) {
         ...(agentId ? { agentId } : {}),
         startedByPerson,
         link: { workspaceId, channelId: turn.channelId, messageId: turn.messageId },
-      })
+      }
+      options.activity(event, waiting)
     } catch {
       // A failed notification never fails the turn's own record.
     }
   }
 
+  /** What each turn was last announced to wait for, by turn, attempt and state. */
+  const waits = new Map<string, Readonly<{ id: string; at: number }>>()
+
+  /**
+   * The id of one wait for the person. A turn that ran since it last waited asks something new, so
+   * that wait has an id of its own; an answer from before the question, landing after it, does not
+   * make one.
+   */
+  function waitId(id: string, before: StoredLeadTurn): string {
+    const at = now().getTime()
+    const last = waits.get(id)
+    const { state, observedAt } = before.status
+    const ran = state === 'running' || state === 'starting'
+    const again = ran && typeof observedAt === 'string' && (!last || at - last.at >= WAIT_AGAIN_MS)
+    const wait = again ? `${id}:${observedAt}` : (last?.id ?? id)
+    waits.set(id, { id: wait, at })
+    return wait
+  }
+
   /**
    * Saves a turn's status and announces a real change of state: the same state read again after a
-   * reconnect is not a change. The id names the turn, its attempt and the state, so a replay of one
-   * transition is one event.
+   * reconnect is not a change. The id names the turn, its attempt and the state, and which wait it
+   * is, so a replay of one transition is one event.
    */
   function saveTurnStatus(intentId: string, status: Record<string, unknown>) {
     const before = store.leadTurn(intentId)
@@ -1087,7 +1114,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
         : typeof status.dispatchId === 'string'
           ? status.dispatchId
           : 'none'
-    announce(before, `lead:${intentId}:${attempt}:${kind}`, kind, true)
+    const id = `lead:${intentId}:${attempt}:${kind}`
+    announce(before, kind === 'awaiting_input' ? waitId(id, before) : id, kind, true)
   }
 
   /** An archived conversation never comes back: nothing more of its turns is shown or announced. */

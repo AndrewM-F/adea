@@ -63,6 +63,12 @@ or agent host:
   `<data folder>/local-agent/archive`, owner-only and read-only, and records its digest. It is copied
   again only when the store has changed, and one copy is kept. The store itself is never written,
   moved or deleted. A store from an older layout is brought up to date in the copy alone.
+- When a new copy cannot be made (a full disk, a damaged or missing store), the last copy keeps
+  being served, also after a restart. With no earlier copy, a store with a damaged part is copied as
+  it is, and the conversations beside the damage stay readable.
+- What the last copy has and a replaced store does not is kept in every new copy.
+- What is not sound in one message (its seal's binding, status, sender or mentions) is left out of
+  that message; the messages around it are served.
 - Message bodies are opened on the device, with the key it already holds. Each message is served with
   `text`: what it says, or null when it was deleted, has only a status, or can't be opened with this
   device's key. The export route keeps the original seals.

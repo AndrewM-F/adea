@@ -5,7 +5,7 @@
 // setup continues with the machine that is ready; a project listed finishes the setup. The DOM is
 // registered before the components load because Solid's browser build decides what it is when it
 // is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type {
   DevCommand,
@@ -26,7 +26,7 @@ const { DevOnboarding } = await import('../../src/dev-onboarding/dev-onboarding'
 const { MachinesStage } = await import('../../src/dev-onboarding/machines-stage')
 const { ExecutionStage, executionReadiness, modeChoices } =
   await import('../../src/dev-onboarding/execution-stage')
-const { agentStatus, bulkInstallable, needsCheck } =
+const { AgentsStage, agentStatus, bulkInstallable, needsCheck } =
   await import('../../src/dev-onboarding/agents-stage')
 const { addProjectAdapter, firstProjectCaption } =
   await import('../../src/dev-onboarding/first-project')
@@ -144,7 +144,7 @@ describe('setup progress (model)', () => {
     state = model.advanceDevOnboarding(state, 'skipped')
     state = model.advanceDevOnboarding(state, 'skipped')
     expect(model.discoveryTips(state).map((tip) => tip.stage)).toEqual(['execution', 'agents'])
-    expect(model.discoveryText(state)).toContain('Settings › Machines › Agents')
+    expect(model.discoveryText(state)).toContain('Settings › Machines › Harnesses')
   })
 
   test('a machine being picked keeps the focus when the machines are read again', () => {
@@ -318,6 +318,53 @@ describe('the setup screen', () => {
     ).toBe(true)
     click(container, 'Continue')
     expect(storage.saved().machines).toEqual(['local', 'direct:box'])
+  })
+
+  test('a machine keeps its checkbox, and the focus on it, as the list is read again', async () => {
+    // The poll runs when the test says so.
+    let poll: (() => void) | undefined
+    const realSetInterval = globalThis.setInterval
+    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((
+      run: () => void,
+      ms: number
+    ) => {
+      if (ms !== 4_000) return realSetInterval(run, ms)
+      poll = run
+      return 0
+    }) as never)
+    try {
+      let reads = 0
+      const { local } = localPrefs()
+      const container = mount(() => (
+        <DevOnboarding
+          local={local}
+          storage={memoryStorage({
+            ...model.initialDevOnboarding,
+            status: 'in_progress',
+            stage: 'machines',
+          })}
+          fallback={<p />}
+          firstProject={addProjectAdapter({ onAddProject: () => undefined })}
+          listTargets={async () => {
+            reads += 1
+            return [
+              target('local'),
+              { ...target('ssh:devbox'), reach: reads > 1 ? 'unreachable' : 'reachable' },
+            ]
+          }}
+          prerequisites={createPrerequisiteFleet({ port: () => undefined })}
+        />
+      ))
+      const row = () => container.querySelectorAll<HTMLElement>('[data-machine-id]')[1]
+      await waitFor(() => row() !== undefined, 'machines')
+      const box = row()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+      box.focus()
+      poll!()
+      await waitFor(() => row()?.textContent?.includes('Offline') === true, 'the second read')
+      expect(document.activeElement).toBe(box)
+    } finally {
+      interval.mockRestore()
+    }
   })
 
   test('a reload on How or Agents checks every chosen machine, not only this computer', async () => {
@@ -643,8 +690,13 @@ describe('How do you want to work? (per-machine failures)', () => {
       'both machines read'
     )
     // Approved installs run per machine; This computer's fails, and a toast names it.
+    const install = button(container, "Install what's needed")!
+    install.focus()
     click(container, "Install what's needed")
+    // The browser drops focus from a control as it is disabled; happy-dom leaves it.
+    install.blur()
     await waitFor(() => recordedTitles().includes('Setup did not finish on This computer.'), 'fail')
+    expect(document.activeElement).toBe(install)
     expect(calls).toEqual(['install:local'])
     expect(row('direct:box').dataset.readiness).toBe('ready')
     // Continue works with the one ready machine.
@@ -723,6 +775,50 @@ describe('Which agents do you use?', () => {
     expect(bulkInstallable(controller, ['local', 'direct:a', 'direct:b'])).toEqual([
       { harnessId: 'claude-code', name: 'Claude Code', machines: ['local', 'direct:a'] },
     ])
+  })
+})
+
+const both = (entries: unknown[]) => ({
+  local: view('local', entries),
+  'direct:a': view('direct:a', entries),
+})
+
+describe('focus among the agents to install', () => {
+  test('goes to the next one as an install lands, then to Continue', async () => {
+    const codex = { ...claude('available'), harnessId: 'codex', displayName: 'Codex' }
+    const [views, setViews] = createSignal<Record<string, unknown>>(
+      both([claude('available'), codex])
+    )
+    const controller = {
+      view: () => views().local,
+      viewFor: (id: string) => views()[id],
+      installer: () => undefined,
+      load: async () => undefined,
+      select: () => undefined,
+      install: async () => undefined,
+    } as never
+    const container = mount(() => (
+      <AgentsStage
+        targets={[target('local'), target('direct:a')]}
+        controller={controller}
+        onDone={() => undefined}
+        onSkip={() => undefined}
+        onBack={() => undefined}
+      />
+    ))
+    const press = (name: string) => {
+      button(container, name)!.focus()
+      click(container, name)
+    }
+    press('Install Claude Code on all')
+    setViews(both([claude('installed'), codex]))
+    flush()
+    expect(button(container, 'Install Claude Code on all')).toBeUndefined()
+    expect(document.activeElement).toBe(button(container, 'Install Codex on all')!)
+    press('Install Codex on all')
+    setViews(both([claude('installed'), { ...codex, state: 'installed' }]))
+    flush()
+    expect(document.activeElement).toBe(button(container, 'Continue')!)
   })
 })
 

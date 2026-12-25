@@ -122,6 +122,8 @@ export function SettingsSearchField(props: {
         aria-activedescendant={results().length > 0 ? optionId(active()) : undefined}
         onInput={(event) => update(event.currentTarget.value)}
         onKeyDown={(event) => {
+          // While an input method composes, its keys choose or drop a candidate.
+          if (event.isComposing || event.keyCode === 229) return
           if (event.key === 'Escape' && query() !== '') {
             // Clears the field; a second Escape closes Settings as usual.
             event.preventDefault()

@@ -323,3 +323,29 @@ test("this machine's conversations refresh when an agent's message lands, on its
   flush()
   expect(second.listeners.size).toBe(0)
 })
+
+test('a client that renews its sign-in asks once more when a stream ends as revoked', () => {
+  const before = reconnects.length
+  const cleanup = createRoot((dispose) => {
+    useWorkspaceEventStream({
+      fetchImpl: async () => new Response(null),
+      url: '/events',
+      workspaceId: 'retired',
+    })
+    return dispose
+  })
+  flush()
+  const report = diagnose.get('retired')!
+  try {
+    report({ event: 'connected' })
+    report({ event: 'stopped', reason: 'session-revoked' })
+    expect(reconnects.slice(before)).toEqual(['retired'])
+    // The request it made was refused, or the membership ended: that is final.
+    report({ event: 'stopped', reason: 'http-401' })
+    report({ event: 'stopped', reason: 'membership-revoked' })
+    expect(reconnects.slice(before)).toEqual(['retired'])
+  } finally {
+    cleanup()
+    flush()
+  }
+})

@@ -557,6 +557,37 @@ describe('async keyring durability', () => {
     const next = await createSecretsKeychainPort({ secrets: api })
     expect(next.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toBe(JSON.stringify(SESSION))
   })
+
+  test('a sign-in behind a locked keyring is never reported cleared', async () => {
+    const account = DESKTOP_AUTH_ACCOUNTS.userSession
+    const slot = `${DESKTOP_AUTH_SERVICE}/${account}`
+    const { api, items } = fakeSecrets({ [slot]: JSON.stringify(SESSION) })
+    // As gnome-keyring does it: locked, it reads as empty, deletes nothing and refuses a write.
+    let locked = false
+    const port = await createSecretsKeychainPort({
+      secrets: {
+        get: async (item) => (locked ? null : api.get(item)),
+        set: async (item) => {
+          if (locked) throw new Error('Cannot create an item in a locked collection')
+          await api.set(item)
+        },
+        delete: async (item) => (locked ? false : api.delete!(item)),
+      },
+    })
+    locked = true
+    port.delete(account)
+    await expect(port.flushed()).rejects.toThrow(/credential store unavailable/)
+    expect(items.has(slot)).toBe(true)
+
+    // Removed by another program meanwhile: nothing is left to clear, and nothing extra stays.
+    locked = false
+    const next = await createSecretsKeychainPort({ secrets: api })
+    items.clear()
+    next.delete(account)
+    await next.flushed()
+    expect(next.get(account)).toBeUndefined()
+    expect(items.size).toBe(0)
+  })
 })
 
 test('sign out reports keyring refusal to the renderer', async () => {

@@ -44,6 +44,7 @@ import {
 } from './lane-registry'
 import {
   evaluateNavigation,
+  isLoopbackHostname,
   type AdeaOwnedService,
   type LaneHostAddress,
   type NavigationDecisionCode,
@@ -245,6 +246,8 @@ export type BrowserProvidersInput = Readonly<{
   resolveDns: (hostname: string) => Promise<readonly LaneHostAddress[]>
   /** Proven Adea-owned loopback services on this runtime node. */
   ownedServices: () => readonly AdeaOwnedService[]
+  /** Servers running in one session's terminals, observed now. Only that session's lanes open them. */
+  sessionServices?: (runtimeSessionId: string) => Promise<readonly AdeaOwnedService[]>
   /** Live lane engine seam; absent engines fail typed-unavailable. */
   engine?: LaneEngine
   screenshotRecorder: ScreenshotRecorder
@@ -475,7 +478,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     const decision = evaluateNavigation({
       url: targetUrl,
       resolvedAddresses: resolved,
-      ownedServices: input.ownedServices(),
+      ownedServices: await servicesFor(laneId, parsed),
     })
     if (!decision.allowed)
       return refused(
@@ -492,6 +495,15 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     }
   }
 
+  /** What the lane may open on this machine. A public address needs no look at the processes. */
+  async function servicesFor(laneId: string, hop: URL): Promise<readonly AdeaOwnedService[]> {
+    const owned = input.ownedServices()
+    if (!input.sessionServices || !isLoopbackHostname(hop.hostname)) return owned
+    const { runtimeSessionId } = input.lanes.get(laneId)
+    const own = await input.sessionServices(runtimeSessionId).catch(() => [])
+    return [...owned, ...own]
+  }
+
   function resolveFor(hop: URL): Promise<readonly LaneHostAddress[]> {
     return input.resolveDns(hop.hostname).catch(() => [] as LaneHostAddress[])
   }
@@ -506,7 +518,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     const decision = evaluateNavigation({
       url,
       resolvedAddresses: resolved,
-      ownedServices: input.ownedServices(),
+      ownedServices: await servicesFor(laneId, hop),
     })
     if (!decision.allowed)
       return refused(

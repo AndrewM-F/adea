@@ -28,6 +28,8 @@ export type DesktopSessionRefreshResult =
  * second window starting does not rotate it again.
  */
 const DESKTOP_SESSION_REUSE_MS = 10 * 60_000
+/** The same when Adea has just refused a request made with it: windows refused together share one. */
+const DESKTOP_SESSION_REFUSED_REUSE_MS = 30_000
 
 export function createDesktopSessionRefresher(options: {
   cloudOrigin: string | undefined
@@ -60,7 +62,7 @@ export function createDesktopSessionRefresher(options: {
     }
   }
 
-  async function refreshStored(): Promise<DesktopSessionRefreshResult> {
+  async function refreshStored(refused: boolean): Promise<DesktopSessionRefreshResult> {
     const current = stored()
     // Nothing readable in the store now (a sign-out meanwhile, or a keyring hiccup): unchecked.
     if (!current) return { status: 'offline' }
@@ -69,7 +71,7 @@ export function createDesktopSessionRefresher(options: {
       refreshed &&
       refreshed.sessionId === current.sessionId &&
       refreshed.credential === current.credential &&
-      now() - refreshed.at < reuseMs
+      now() - refreshed.at < (refused ? DESKTOP_SESSION_REFUSED_REUSE_MS : reuseMs)
     )
       return { status: 'authenticated', session: current }
     if (!options.cloudOrigin) return { status: 'offline' }
@@ -127,9 +129,10 @@ export function createDesktopSessionRefresher(options: {
     /**
      * Refreshes the saved session for a window that loaded `presented` from the store. When the
      * store already holds a newer credential for it (another window or an earlier page load
-     * refreshed it), that one is the answer and nothing is rotated.
+     * refreshed it), that one is the answer and nothing is rotated. `refused`: Adea has refused a
+     * request made with it since, so a refresh made minutes ago no longer answers for it.
      */
-    refresh(presented: unknown): Promise<DesktopSessionRefreshResult> {
+    refresh(presented: unknown, refused = false): Promise<DesktopSessionRefreshResult> {
       const asked = decodeDesktopSession(presented)
       if (!asked) return Promise.resolve({ status: 'refused', reason: 'invalid' })
       let current: DesktopSession | null
@@ -141,7 +144,7 @@ export function createDesktopSessionRefresher(options: {
       if (current && current.credential !== asked.credential) {
         return Promise.resolve(replacement(current))
       }
-      inFlight ??= refreshStored()
+      inFlight ??= refreshStored(refused)
         .catch((): DesktopSessionRefreshResult => ({ status: 'offline' }))
         .finally(() => {
           inFlight = undefined

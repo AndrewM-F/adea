@@ -26,6 +26,7 @@ import {
   Loading,
   onSettled,
   Show,
+  untrack,
   useContext,
   type Accessor,
   type Component,
@@ -41,7 +42,8 @@ export type AppRegionName = 'main' | 'sidebar' | 'utilities'
 type Loaded = { component?: Component; failure?: string }
 
 // One import per view loader for the life of the page: remounts reuse the finished import, and
-// a loader two apps share (Tasks beside Agent and Virtual) loads, and draws, as one view.
+// a loader two apps share (Tasks beside Agent and Virtual) loads, and draws, as one view. A failed
+// import is not kept: the next mount, or the connection coming back, loads it again.
 const loaded = new Map<AppViewLoader, ReturnType<typeof createSignal<Loaded>>>()
 const started = new Map<AppViewLoader, Promise<void>>()
 
@@ -62,6 +64,7 @@ function preloadView(loader: AppViewLoader | undefined): Promise<void> {
   const state = viewState(loader)
   let promise = started.get(loader)
   if (!promise) {
+    if (untrack(state[0]).failure !== undefined) state[1]({})
     promise = Promise.resolve()
       .then(loader)
       .then(
@@ -69,6 +72,7 @@ function preloadView(loader: AppViewLoader | undefined): Promise<void> {
           state[1]({ component })
         },
         (error: unknown) => {
+          started.delete(loader)
           state[1]({ failure: errorText(error) })
         }
       )
@@ -93,22 +97,30 @@ export type AppViewProps = Readonly<{
   load: AppViewLoader | undefined
   /** Shown while the view loads; the whole-view LoadingBar by default. */
   loading?: () => JSX.Element
+  /** Shown when the view failed, for the reason given; an empty state by default. */
+  failed?: (reason: string) => JSX.Element
 }>
 
 /**
  * One lazy view of an app (a region, a Home widget, a Settings page, a utility pane) under the
  * app's host. A view that fails to load, or throws while it draws, shows an empty state with the
- * reason instead of taking the frame down with it, so one broken app never breaks the shell.
+ * reason instead of taking the frame down with it, so one broken app never breaks the shell. One
+ * that failed to load is loaded again when it is opened again.
  */
 export function AppView(props: AppViewProps) {
   const installed = () => (props.app as Partial<RegisteredApp>).origin === 'installed'
   const state = (): Loaded =>
     props.load ? viewState(props.load)[0]() : { failure: `it has no ${props.view} view` }
-  const failed = (reason: string) => (
-    <EmptyState title={`${props.app.name} couldn't open`} detail={reason} announceAs="alert" />
-  )
+  const load = () => void preloadView(props.load)
+  const failed = (reason: string) =>
+    props.failed?.(reason) ?? (
+      <EmptyState title={`${props.app.name} couldn't open`} detail={reason} announceAs="alert" />
+    )
   onSettled(() => {
-    void preloadView(props.load)
+    load()
+    // Only a view that failed has anything to load again.
+    window.addEventListener('online', load)
+    return () => window.removeEventListener('online', load)
   })
   return (
     <AppHostProvider host={props.host}>

@@ -7,6 +7,7 @@ import {
   isStale,
   readRemoteCheckouts,
   RemoteDevError,
+  remoteDevAgents,
   remoteDevApprovals,
   remoteDevCheckouts,
   remoteDevSessions,
@@ -172,6 +173,28 @@ describe('remote control of a session', () => {
     expect(new RemoteDevError('moved', { code: 'stale_generation' }).code).toBe('stale_generation')
     expect(new RemoteDevError('no detail').code).toBeUndefined()
   })
+})
+
+const foundAgent = (id: string, health: string, code: string) =>
+  ({
+    id,
+    family: id,
+    displayName: id,
+    health,
+    eligibility: { eligible: false, blockers: [{ code, message: `${id} is blocked` }] },
+  }) as never
+
+test('an agent the machine has found but not run yet can be started; a signed-out or broken one cannot', () => {
+  const rows = remoteDevAgents([
+    foundAgent('broken', 'unhealthy', 'unavailable'),
+    foundAgent('signed-out', 'healthy', 'auth_required'),
+    foundAgent('unchecked', 'degraded', 'unavailable'),
+  ])
+  expect(rows.map((row) => [row.name, row.blocked])).toEqual([
+    ['unchecked', undefined],
+    ['broken', 'broken is blocked'],
+    ['signed-out', 'signed-out is blocked'],
+  ])
 })
 
 test('a machine with more worktrees than one page holds shows them all, without the archived ones', async () => {

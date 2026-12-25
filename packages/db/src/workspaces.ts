@@ -15,6 +15,7 @@ import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { mintControlPlaneIdentifier } from './control-plane-identifiers'
 import { isEntityId } from './entity-id'
 import { revokeWorkspaceGuestShares } from './guest-share-revocation'
+import { revokeMemberGrants } from './member-revocation'
 import { workspaceEventsWaiting } from './event-log'
 import { withdrawSimAccess } from './sim-allowlist'
 import { appendWorkspaceEvent } from './transactions'
@@ -577,6 +578,14 @@ export async function removeWorkspaceMembership(
     // A former member no longer shows this workspace's conversations to guests (#409).
     if (removed.length === 1)
       await revokeWorkspaceGuestShares(transaction, workspaceId, principal.userId)
+    // Nor do the invitations they sent let anyone in, or the machines they paired here stay trusted.
+    if (removed.length === 1)
+      await revokeMemberGrants(transaction, {
+        now: new Date(),
+        reason: 'membership removed',
+        userId: principal.userId,
+        workspaceId,
+      })
     return removed.length === 1
   })
 }
@@ -1037,7 +1046,9 @@ export async function updateWorkspace(
       })
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
-      .for('update')
+      // Not FOR UPDATE: whoever revokes this membership holds it and appends events, whose foreign
+      // key reads this row.
+      .for('no key update')
       .limit(1)
     if (!current) throw new Error('Workspace unavailable')
     const membership = await lockWorkspaceMembership(

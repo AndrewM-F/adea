@@ -9,6 +9,7 @@ import type { AgentSummary } from '@adea-ai/types'
 import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -206,6 +207,8 @@ export function MessagingConnectDialog(
   props: Readonly<{
     provider: MessagingProvider
     agents: readonly AgentSummary[]
+    /** The Agent to start on; the first one when absent. */
+    agentId?: string | undefined
     service: MessagingConnectionsService
     onClose: () => void
     /** A change was made. It can land after the person closed the dialog on it. */
@@ -215,10 +218,18 @@ export function MessagingConnectDialog(
   const activityText = (activity: MessagingActivity | undefined) =>
     activity ? messagingActivityLabel(props.provider, activity) : 'Checking the connection…'
   const name = () => MESSAGING_PROVIDER_NAMES[props.provider]
-  // The first Agent (the lead) is only the starting choice; the picker owns it after that.
-  const [agentId, setAgentId] = createSignal(untrack(() => props.agents[0]?.id ?? ''))
+  // The given or first Agent (the lead) is only the starting choice; the picker owns it after that.
+  const [agentId, setAgentId] = createSignal(
+    untrack(() => props.agentId ?? props.agents[0]?.id ?? '')
+  )
   const [pairing, setPairing] = createSignal<MessagingPairing>()
-  const [busy, setBusy] = createSignal(false)
+  const [busy, setBusySignal] = createSignal(false)
+  let body: HTMLDivElement | undefined
+  // Connecting or disconnecting swaps the token form and the bot's row for each other: focus goes
+  // to the first thing to do in what replaced the pressed button.
+  const setBusy = keepFocusWhile(setBusySignal, () =>
+    body?.querySelector<HTMLElement>('form input, section a, section button:not(:disabled)')
+  )
   const [error, setError] = createSignal<string>()
   const [state, setState] = createSignal<MessagingConnections>()
   const [loadFailed, setLoadFailed] = createSignal(false)
@@ -234,7 +245,13 @@ export function MessagingConnectDialog(
       const next = await props.service.list(id)
       if (revision === loadRevision) {
         setLoadFailed(false)
-        if (JSON.stringify(next) !== JSON.stringify(state())) setState(next)
+        // A link or code that has just run out is no longer offered.
+        const ranOut = (latest: MessagingConnections | undefined) =>
+          latest !== undefined &&
+          rows(latest).some((row) => !row.paired && row.activity === 'expired')
+        const before = state()
+        if (before && ranOut(next) && !ranOut(before)) setPairing(undefined)
+        if (JSON.stringify(next) !== JSON.stringify(before)) setState(next)
       }
     } catch {
       if (revision === loadRevision) setLoadFailed(true)
@@ -306,7 +323,7 @@ export function MessagingConnectDialog(
       class="max-w-lg"
       size="fit"
     >
-      <div class="flex flex-col gap-4">
+      <div ref={(element) => (body = element)} class="flex flex-col gap-4">
         <Show when={props.agents.length > 1}>
           <FormField label="Agent">
             <NativeSelect

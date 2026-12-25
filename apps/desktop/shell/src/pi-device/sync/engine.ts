@@ -338,6 +338,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     delete item.base
     delete item.made
     delete item.pendingCheckpointDelete
+    delete item.removing
     item.deletedAt ??= now().toISOString()
   }
 
@@ -582,6 +583,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     item.dataKey = winner.dataKey
     delete item.base
     delete item.made
+    delete item.removing
     delete item.deletedAt
   }
 
@@ -666,7 +668,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       const seen = item.path ? writes.onDisk(item.path) : undefined
       // A local change not sent yet wins the file until it is sent and folded. One made since the
       // fold is based on what the folder held, not on what just arrived.
-      if (await locallyModified(writes, item)) {
+      const removed = item.removing && !folded.current && seen === undefined
+      if (!removed && (await locallyModified(writes, item))) {
         item.base ??= parentsFor(item)
         continue
       }
@@ -696,16 +699,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       // A losing version not in the folder yet (this device's own until it is settled below or in a
       // later round, another's whose download failed): a change of the winner made before it is there
       // must not replace it unseen.
-      if (item.path && !item.made) {
-        const placed = new Set([
-          ...(item.copies ?? []).map((copy) => copy.entryId),
-          ...(item.resolved ?? []),
-        ])
-        const unseen = new Set(
-          folded.conflicts.flatMap(({ entryId }) => (placed.has(entryId) ? [] : [entryId]))
-        )
-        if (unseen.size > 0) item.made = headIds(item).filter((entryId) => !unseen.has(entryId))
-      }
+      if (item.path && !item.made) keepUnseen(item, folded.conflicts)
       // A conflict that ended leaves its copy as an ordinary file.
       const live = new Set(folded.conflicts.map((version) => version.entryId))
       item.copies = item.copies?.filter((copy) => live.has(copy.entryId))
@@ -822,7 +816,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           const { bytes, sha256 } = await readAndHash(folder, item.path, file.size)
           // The edit is already the item's winning version: a queued write of it landed after
           // a lost answer or a restart. Sending it again on the old base would fork the item.
-          const landed = foldSyncItems(item.heads).get(item.itemId)?.current
+          const folded = foldSyncItems(item.heads).get(item.itemId)
+          const landed = folded?.current
           if (
             sha256 !== item.sha256 &&
             landed?.plaintextSha256 === sha256 &&
@@ -832,6 +827,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
             item.objectId = landed.objectId
             item.dataKey = landed.dataKey
             delete item.base
+            delete item.made
+            // A version it landed beside is not in the folder before the next pull.
+            keepUnseen(item, folded!.conflicts)
           } else if (sha256 !== item.sha256) {
             item.sent = (
               await sync.putObject('files', item.itemId, bytes, {
@@ -841,10 +839,11 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
               })
             ).entryId
             delete item.base
+            delete item.made
             sent = true
           }
+          // Saved again unchanged, the file still came from what `made` names.
           record(item, file, sha256)
-          delete item.made
         }
       } catch (error) {
         log(codeOf(error))
@@ -909,6 +908,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     // The folded heads and the cursor are saved before any file is written: a file changed in
     // place by a step that never finished is then recognised as the version that landed.
     current.cursor = pulled.cursor
+    noteRemovals(current)
     // A turn first: a save after a large fold serializes every item it changed.
     await nextTurn()
     save()
@@ -1220,6 +1220,32 @@ function createPacer() {
 }
 
 const headIds = (item: SyncedItem) => item.heads.map((head) => head.entryId)
+
+/**
+ * With losing versions that are not in the folder yet, records the other heads as what the file
+ * came from, so a change made before they are there does not replace them unseen.
+ */
+function keepUnseen(item: SyncedItem, conflicts: readonly SyncItemVersion[]) {
+  const placed = new Set([
+    ...(item.copies ?? []).map((copy) => copy.entryId),
+    ...(item.resolved ?? []),
+  ])
+  const unseen = new Set(conflicts.flatMap(({ entryId }) => (placed.has(entryId) ? [] : [entryId])))
+  if (unseen.size > 0) item.made = headIds(item).filter((entryId) => !unseen.has(entryId))
+}
+
+/**
+ * Notes on each unchanged file whose item is deleted in the log that the next step removes it. The
+ * note is on disk before the file goes, so after a crash in between a missing file is that removal,
+ * not a delete by the person, which would also replace an edit still to come back as a copy.
+ */
+function noteRemovals(current: PiSyncState) {
+  for (const item of Object.values(current.items)) {
+    if (!item.path || !item.heads.some((head) => head.kind === 'delete')) continue
+    if (item.base || foldSyncItems(item.heads).get(item.itemId)?.current) delete item.removing
+    else item.removing = true
+  }
+}
 
 /** The heads a local change replaces: what the file it was made on came from. */
 const parentsFor = (item: SyncedItem) =>

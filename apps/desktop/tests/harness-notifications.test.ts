@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { HarnessRun } from '../../../packages/types/src/dev-runtime'
+import type { ActivityDelivery } from '../shell/src/notifications/activity-delivery'
+import {
+  announceAgentUpdate,
+  createHeldWaits,
+  heldRun,
+} from '../shell/src/notifications/held-waits'
 import {
   createHarnessRunNotificationPublisher,
   requestNativeChatNotification,
@@ -158,6 +164,268 @@ describe('canonical run-status notification publisher', () => {
   })
 })
 
+describe('a wait held back while ADEA is in front', () => {
+  const ON_SCREEN = '00000000-0000-4000-8000-000000000011'
+  const OTHER = '00000000-0000-4000-8000-000000000012'
+
+  function shell() {
+    const runs = new Map<string, HarnessRun>()
+    const view = {
+      focused: true,
+      shown: ON_SCREEN as string | undefined,
+      scopeKey: 'runtime:mine',
+      off: undefined as string | undefined,
+    }
+    const told: string[] = []
+    const deliver: ActivityDelivery['deliver'] = (event) => {
+      if (view.off === event.kind) return []
+      told.push(`${event.kind} ${event.link.runtimeSessionId}`)
+      return [{ destination: 'native', status: 'sent', reason: 'decision_needed' }]
+    }
+    const waits = createHeldWaits({ windowFocused: () => view.focused, settleMs: 5 })
+    const compose = () =>
+      createHarnessRunNotificationPublisher({
+        readRuns: () => [...runs.values()],
+        windowFocused: () => view.focused,
+        focusedSessionId: () => view.shown,
+        request: (intent) => told.push(`at once ${intent.kind}`),
+        hold: (intent) =>
+          waits.hold(
+            intent.runtimeSessionId,
+            heldRun(intent, {
+              scopeKey: 'runtime:mine',
+              current: () => ({
+                runs: view.scopeKey === 'runtime:mine' ? [...runs.values()] : [],
+                scopeKey: view.scopeKey,
+              }),
+              deliver,
+            })
+          ),
+        release: waits.seen,
+      })
+    let publisher = compose()
+    let version = 0
+    const set = (sessionId: string, state: HarnessRun['state']) =>
+      runs.set(sessionId, {
+        ...run(state, ++version),
+        id: `run-${sessionId}`,
+        runtimeSessionId: sessionId,
+      })
+    for (const id of [ON_SCREEN, SESSION_ID, OTHER]) set(id, 'working')
+    publisher.seed()
+    return {
+      waits,
+      publish: (payload: unknown) => publisher.onPublishedEvent('dev.harness.updated', payload),
+      told,
+      /** As signing in does. */
+      recompose() {
+        publisher.dispose()
+        publisher = compose()
+        publisher.seed()
+      },
+      view,
+      present: set,
+      step(sessionId: string, state: HarnessRun['state']) {
+        set(sessionId, state)
+        publisher.onPublishedEvent('dev.harness.updated', { kind: 'run.status' })
+      },
+      async leave() {
+        view.focused = false
+        waits.windowLeft()
+        await Bun.sleep(20)
+      },
+    }
+  }
+
+  test('is told once the window goes to the back, and only once', async () => {
+    const adea = shell()
+    adea.step(SESSION_ID, 'awaiting_input')
+    expect(adea.told).toEqual([])
+    await adea.leave()
+    expect(adea.told).toEqual([`awaiting_input ${SESSION_ID}`])
+    await adea.leave()
+    expect(adea.told).toHaveLength(1)
+  })
+
+  test('is not told when it was on screen, was looked at since, or ended', async () => {
+    const adea = shell()
+    adea.step(ON_SCREEN, 'awaiting_approval')
+    adea.step(SESSION_ID, 'awaiting_input')
+    adea.step(OTHER, 'awaiting_input')
+    adea.waits.seen(SESSION_ID)
+    adea.step(OTHER, 'working')
+    await adea.leave()
+    expect(adea.told).toEqual([])
+  })
+
+  test('is not told when another ADEA window takes the focus', async () => {
+    const adea = shell()
+    adea.step(SESSION_ID, 'awaiting_input')
+    adea.view.focused = false
+    adea.waits.windowLeft()
+    adea.view.focused = true
+    await Bun.sleep(20)
+    expect(adea.told).toEqual([])
+  })
+
+  test('is forgotten when it ends, so a later wait told while away is not told again', async () => {
+    const adea = shell()
+    adea.step(SESSION_ID, 'awaiting_approval')
+    adea.step(OTHER, 'awaiting_input')
+    await adea.leave()
+    // Answered from a phone; the agent then asks once more, with ADEA still at the back.
+    adea.step(OTHER, 'working')
+    adea.step(OTHER, 'awaiting_input')
+    const told = [`awaiting_approval ${SESSION_ID}`, 'at once awaiting_input']
+    expect(adea.told).toEqual(told)
+    // The person comes back to something else and leaves again.
+    await adea.leave()
+    expect(adea.told).toEqual(told)
+  })
+
+  test('a question and an approval asked beside each other are told as the approval', async () => {
+    for (const first of ['question', 'approval'] as const) {
+      const adea = shell()
+      adea.step(SESSION_ID, first === 'question' ? 'awaiting_input' : 'awaiting_approval')
+      const asked = first === 'question' ? 'approval' : 'question'
+      adea.present(SESSION_ID, 'awaiting_approval')
+      adea.publish({
+        kind: 'run.waiting',
+        harnessRunId: `run-${SESSION_ID}`,
+        asked,
+      })
+      await adea.leave()
+      expect(adea.told).toEqual([`awaiting_approval ${SESSION_ID}`])
+    }
+  })
+
+  test('several waits make one notice each time ADEA is left, an approval first', async () => {
+    const adea = shell()
+    adea.step(SESSION_ID, 'awaiting_approval')
+    adea.step(OTHER, 'awaiting_input')
+    await adea.leave()
+    expect(adea.told).toEqual([`awaiting_approval ${SESSION_ID}`])
+    await adea.leave()
+    expect(adea.told.at(-1)).toBe(`awaiting_input ${OTHER}`)
+  })
+
+  test('outlives the Dev Runtime host, which is made again around sign-in', async () => {
+    const adea = shell()
+    adea.step(SESSION_ID, 'awaiting_input')
+    adea.recompose()
+    await adea.leave()
+    expect(adea.told).toEqual([`awaiting_input ${SESSION_ID}`])
+  })
+
+  test("is kept, untold, while another account's work is open", async () => {
+    const adea = shell()
+    adea.step(SESSION_ID, 'awaiting_input')
+    adea.view.scopeKey = 'runtime:other'
+    await adea.leave()
+    expect(adea.told).toEqual([])
+    adea.view.scopeKey = 'runtime:mine'
+    await adea.leave()
+    expect(adea.told).toEqual([`awaiting_input ${SESSION_ID}`])
+  })
+
+  test('of a kind that was turned off does not use up the notice', async () => {
+    const adea = shell()
+    adea.step(SESSION_ID, 'awaiting_approval')
+    adea.step(OTHER, 'awaiting_input')
+    adea.view.off = 'awaiting_approval'
+    await adea.leave()
+    expect(adea.told).toEqual([`awaiting_input ${OTHER}`])
+  })
+
+  test('a finish held back stays in ADEA', async () => {
+    const adea = shell()
+    adea.step(SESSION_ID, 'completed')
+    await adea.leave()
+    expect(adea.told).toEqual([])
+  })
+})
+
+describe("an agent's question that arrives while ADEA is in front", () => {
+  function shell() {
+    const view = { focused: true, shown: 'channel-other' as string | undefined, waiting: true }
+    const told: string[] = []
+    const held = createHeldWaits({ windowFocused: () => view.focused, settleMs: 5 })
+    return {
+      view,
+      told,
+      held,
+      update: (kind: 'awaiting_input' | 'completed') =>
+        announceAgentUpdate(
+          {
+            id: `lead:1:${kind}`,
+            kind,
+            source: 'agent',
+            scopeKey: 'local:w',
+            link: { workspaceId: 'w', channelId: 'channel-octy' },
+          },
+          () => view.waiting,
+          {
+            held,
+            windowFocused: () => view.focused,
+            conversationOnScreen: () => view.shown,
+            deliver: (event) => {
+              // As the policy does: nothing interrupts while ADEA is in front.
+              if (view.focused) return []
+              told.push(event.kind)
+              return [{ destination: 'native', status: 'sent', reason: 'decision_needed' }]
+            },
+          }
+        ),
+      async leave() {
+        view.focused = false
+        held.windowLeft()
+        await Bun.sleep(20)
+      },
+    }
+  }
+
+  test('is told once ADEA is left, when its conversation was never on screen', async () => {
+    const adea = shell()
+    adea.update('awaiting_input')
+    expect(adea.told).toEqual([])
+    await adea.leave()
+    await adea.leave()
+    expect(adea.told).toEqual(['awaiting_input'])
+  })
+
+  test('is not told when it was on screen, was opened since, or was answered', async () => {
+    const reading = shell()
+    reading.view.shown = 'channel-octy'
+    reading.update('awaiting_input')
+    await reading.leave()
+    expect(reading.told).toEqual([])
+
+    const opened = shell()
+    opened.update('awaiting_input')
+    opened.held.seen('channel-octy')
+    await opened.leave()
+    expect(opened.told).toEqual([])
+
+    const answered = shell()
+    answered.update('awaiting_input')
+    answered.view.waiting = false
+    await answered.leave()
+    expect(answered.told).toEqual([])
+  })
+
+  test('is told at once while ADEA is in the back; a finish in front stays in ADEA', async () => {
+    const away = shell()
+    away.view.focused = false
+    away.update('awaiting_input')
+    expect(away.told).toEqual(['awaiting_input'])
+
+    const front = shell()
+    front.update('completed')
+    await front.leave()
+    expect(front.told).toEqual([])
+  })
+})
+
 describe('native notification text and sound', () => {
   const intentFor = (kind: 'awaiting_input' | 'awaiting_approval' | 'completed' | 'failed') => ({
     id: 'run',
@@ -185,37 +453,5 @@ describe('native notification text and sound', () => {
     requestNativeChatNotification(api, intentFor('completed'), { sound: true })
     requestNativeChatNotification(api, intentFor('completed'), { sound: false })
     expect(requests.map((request) => request.silent)).toEqual([undefined, true])
-  })
-
-  test('the publisher delivers only the kinds that are turned on, read at each event', () => {
-    let current = [run('working', 1)]
-    let enabled = new Set<'completed' | 'failed' | 'awaiting_approval' | 'awaiting_input'>([
-      'completed',
-    ])
-    const seen: string[] = []
-    const publisher = createHarnessRunNotificationPublisher({
-      readRuns: () => current,
-      windowFocused: () => false,
-      focusedSessionId: () => undefined,
-      enabledKinds: () => enabled,
-      request: (intent) => seen.push(intent.kind),
-    })
-    publisher.seed()
-    const step = (state: HarnessRun['state'], version: number) => {
-      current = [run(state, version)]
-      publisher.onPublishedEvent('dev.harness.updated', { kind: 'run.status' })
-    }
-    step('awaiting_approval', 2)
-    step('working', 3)
-    step('failed', 4)
-    expect(seen).toEqual([])
-    enabled = new Set(['failed', 'awaiting_approval'])
-    step('working', 5)
-    step('failed', 6)
-    step('working', 7)
-    step('awaiting_approval', 8)
-    step('working', 9)
-    step('completed', 10)
-    expect(seen).toEqual(['failed', 'awaiting_approval'])
   })
 })

@@ -27,13 +27,23 @@ import {
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { RefreshCw, X } from '@lucide/solid'
-import { createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onSettled,
+  Show,
+  untrack,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { DevRuntimeService } from '../platform'
 import { createPoll } from '../polling'
 import { readWorktreeBase, type WorktreeBase } from './model/agent-worktrees'
 import type { AgentChoices, AgentTarget } from './model/agent-switch'
+import { focusWasDropped } from '../focus-return'
 import {
   candidateFailureLabel,
   cleanUpCandidate,
@@ -578,6 +588,18 @@ function comparisonLive(evidence: readonly CandidateEvidence[] | undefined): boo
   return evidence?.some((item) => LIVE_STATUSES.has(item.status)) ?? false
 }
 
+// A candidate's buttons are off while one of them works and leave once it is done, which puts the
+// focus on the dialog itself: it goes back to that candidate.
+const focusCandidate = (index: number) =>
+  setTimeout(() => {
+    if (!focusWasDropped() && !document.activeElement?.matches('[role="dialog"]')) return
+    const usable = 'button:not(:disabled)'
+    const button =
+      document.querySelector<HTMLElement>(`[data-comparison-row="${index}"] ${usable}`) ??
+      document.querySelector<HTMLElement>(`[data-comparison-view] ${usable}`)
+    button?.focus()
+  }, 0)
+
 function ComparisonView(props: {
   id: string
   model: ComparisonDialogProps['model']
@@ -611,6 +633,23 @@ function ComparisonView(props: {
       setReading(false)
     }
   }
+  // A candidate gets on by itself, out of sight of a screen reader: say it as its status changes.
+  const [announcement, setAnnouncement] = createSignal('')
+  createEffect(evidence, (items, before) => {
+    const moved = items?.filter((item) => {
+      const last = before?.find(({ candidate }) => candidate.index === item.candidate.index)
+      return last !== undefined && last.status !== item.status
+    })
+    if (moved?.length)
+      setAnnouncement(
+        moved
+          .map(
+            ({ candidate, statusLabel }) =>
+              `Candidate ${candidate.index + 1}, ${candidate.agent.harness}: ${statusLabel}`
+          )
+          .join('. ')
+      )
+  })
   // The first read starts once the view is mounted: a signal written while the component body
   // runs is a write in an owned scope, which Solid 2 refuses, and the table stayed on its skeleton.
   onSettled(() => void refresh())
@@ -623,8 +662,8 @@ function ComparisonView(props: {
     { immediate: false }
   )
 
-  const act = async (label: string, run: () => Promise<void>) => {
-    setPending(label)
+  const act = async (action: string, index: number, run: () => Promise<void>) => {
+    setPending(`${action}:${index}`)
     setNotice(undefined)
     try {
       await run()
@@ -633,11 +672,12 @@ function ComparisonView(props: {
     } finally {
       setPending(undefined)
       await refresh()
+      focusCandidate(index)
     }
   }
 
   const cleanUp = (item: CandidateEvidence) =>
-    act(`cleanup:${item.candidate.index}`, async () => {
+    act('cleanup', item.candidate.index, async () => {
       const current = record()
       if (!current) return
       await cleanUpCandidate(
@@ -660,6 +700,9 @@ function ComparisonView(props: {
     >
       {(current) => (
         <div class="flex flex-col gap-3" data-comparison-view={current().id}>
+          <p role="status" class="sr-only">
+            {announcement()}
+          </p>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex min-w-0 flex-1 basis-48 flex-col">
               <Text variant="label">
@@ -704,6 +747,8 @@ function ComparisonView(props: {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {/* Keyed: the table is read again every few seconds while a candidate works, and a new row
+                      would drop the focus on its buttons. */}
                   <For each={items()} keyed={(item) => item.candidate.index}>
                     {(item) => (
                       <TableRow data-comparison-row={item().candidate.index}>
@@ -776,7 +821,7 @@ function ComparisonView(props: {
                                   size="sm"
                                   disabled={pending() !== undefined}
                                   onClick={() =>
-                                    void act(`open:${item().candidate.index}`, async () =>
+                                    void act('open', item().candidate.index, async () =>
                                       props.onOpen(await props.model.attach(id()))
                                     )
                                   }
@@ -800,7 +845,7 @@ function ComparisonView(props: {
                                 data-comparison-stop={item().candidate.index}
                                 disabled={pending() !== undefined}
                                 onClick={() =>
-                                  void act(`stop:${item().candidate.index}`, () =>
+                                  void act('stop', item().candidate.index, () =>
                                     stopCandidate(
                                       { model: props.model, runtime: props.runtime },
                                       current(),
@@ -932,7 +977,10 @@ function ComparisonView(props: {
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => setCleanup(undefined)}
+                        onClick={() => {
+                          setCleanup(undefined)
+                          focusCandidate(item().candidate.index)
+                        }}
                       >
                         Keep it
                       </Button>

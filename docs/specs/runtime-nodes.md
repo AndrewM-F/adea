@@ -73,6 +73,7 @@ Pairing is a signed exchange in three steps:
    ```text
    adea-runtime-node-pairing:v1:<kind>:<workspaceId>:<challengeId>:<nonce>
    adea-runtime-node-rotation:v1:<runtimeNodeId>:<challengeId>:<nonce>
+   adea-runtime-node-rotation-approval:v1:<runtimeNodeId>:<challengeId>:<nonce>:<signingFingerprint>:<encryptionFingerprint>
    adea-runtime-node-proof:v1:<runtimeNodeId>:<challengeId>:<nonce>
    ```
 
@@ -128,12 +129,24 @@ another workspace's hosts.
 (`rotateRuntimeNodeKeys`): the new keys are inserted and marked verified, and
 only then are the previous keys retired. A failed or interrupted rotation
 leaves the old key working, so a node can always be recovered with the key it
-still holds. The proof must be made by the key the node _presents as its new
-signing key_, so a rotation that swaps in a new key while signing with the key
-being retired is refused; the replacement has to prove possession of itself.
+still holds.
+
+A rotation carries two signatures over one challenge, and both must verify:
+
+- `signature`, the rotation message signed by the key the node _presents as its
+  new signing key_: the replacement proves possession of itself.
+- `currentKeySignature`, the rotation-approval message signed by the node's
+  _current_ signing key. It names the fingerprints of both keys that take over,
+  so the approval covers those keys and no others.
+
+The current key is checked again under the node's row lock
+(`approvedByFingerprint`), so a key another rotation has just retired approves
+nothing. A user's session alone never replaces a node's keys: a node that has
+lost its signing key is revoked and paired again as a new identity. No shipped
+client rotates keys yet.
 
 **Rotation is per role.** A rotation that presents the current signing key
-proves with it and replaces only the command-encryption key; that key's version
+makes both signatures with it and replaces only the command-encryption key; that key's version
 increments and the node's identity is unchanged. That path exists because an
 X25519 key can be replaced without re-establishing who the node is, and it is
 why the signing-key version is the field to compare when asking "did the
@@ -147,6 +160,13 @@ non-revoked node with a verified active signing key and returns that key's
 fingerprint for audit. A revoked node is also refused a new challenge, so a
 stale client cannot keep proving liveness for something the workspace has
 disowned.
+
+**Leaving a workspace revokes too** (`revokeMemberGrants`): removing a membership
+revokes every machine that person paired in that workspace, and deleting an
+account revokes every machine it paired anywhere, each in the same transaction
+and with a `runtime_node.revoked` event per node. Unused pairing challenges the
+person opened go with them, and a pairing already in flight is waited for, so its
+node is revoked as well. A person who joins again pairs the machine again.
 
 **Forgetting is a hidden revocation, not a delete** (`forgetRuntimeNode`,
 `POST .../runtime-nodes/:id/forget`, same `runtime.invoke` permission as revoke):

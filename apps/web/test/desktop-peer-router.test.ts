@@ -352,6 +352,111 @@ describe('commands for machines this app controls', () => {
     }
   )
 
+  test('keys typed just before a pane is closed still go, before those of the pane opened next', async () => {
+    const host = shell(() => [machine('live')])
+    const held = Promise.withResolvers<void>()
+    const typed: string[] = []
+    const router = createPeerRouter({
+      execute: async (command) => {
+        const body = command.body as { peerOperation?: string; body?: { data?: string } }
+        if (body.peerOperation === 'peer.terminal.write') {
+          typed.push(atob(body.body!.data!))
+          await held.promise
+        }
+        return host.execute(command)
+      },
+      self: () => SELF,
+      sleep: async () => undefined,
+    })
+    const pane = async () => {
+      const input = await router.execute(
+        buildDevCommand({
+          operation: 'dev.terminal.input',
+          scope: PEER,
+          resource: { kind: 'terminal', id: 't1', generation: 2 },
+          body: { terminalId: 't1', expectedGeneration: 2, direction: 'write', fromSequence: '0' },
+        })
+      )
+      if (!input.ok) throw new Error('input grant refused')
+      const socket = router
+        .streams(undefined)
+        .connect(input.value as DevStreamGrant, { onFrame: () => {}, onClose: () => {} })
+      const type = (text: string) =>
+        socket.send({
+          type: 'input',
+          sequence: '0',
+          generation: 2,
+          bytes: new TextEncoder().encode(text),
+        })
+      return { socket, type }
+    }
+    const left = await pane()
+    left.type('git ')
+    while (typed.length < 1) await Bun.sleep(1)
+    left.type('push\r')
+    left.socket.close(1000, 'disposed')
+    const next = await pane()
+    next.type('ls\r')
+    held.resolve()
+    while (left.socket.bufferedAmount + next.socket.bufferedAmount > 0) await Bun.sleep(1)
+    expect(typed).toEqual(['git ', 'push\r', 'ls\r'])
+  })
+
+  test('keys that fail after their pane was closed are said once; before that the pane says it', async () => {
+    const host = shell(() => [machine('live')])
+    let answer = Promise.withResolvers<never>()
+    const writes: unknown[] = []
+    const lost: string[] = []
+    const router = createPeerRouter({
+      execute: async (command) => {
+        if ((command.body as { peerOperation?: string }).peerOperation !== 'peer.terminal.write')
+          return host.execute(command)
+        writes.push(command.body)
+        return answer.promise
+      },
+      self: () => SELF,
+      sleep: async () => undefined,
+      onTypingLost: (message) => lost.push(message),
+    })
+    for (const closedFirst of [true, false]) {
+      answer = Promise.withResolvers<never>()
+      writes.length = 0
+      const input = await router.execute(
+        buildDevCommand({
+          operation: 'dev.terminal.input',
+          scope: PEER,
+          resource: { kind: 'terminal', id: 't1', generation: 2 },
+          body: { terminalId: 't1', expectedGeneration: 2, direction: 'write', fromSequence: '0' },
+        })
+      )
+      if (!input.ok) throw new Error('input grant refused')
+      const errors: DevStreamFrame[] = []
+      const socket = router.streams(undefined).connect(input.value as DevStreamGrant, {
+        onFrame: (frame) => {
+          if (frame.type === 'error') errors.push(frame)
+        },
+        onClose: () => {},
+      })
+      const type = (text: string) =>
+        socket.send({
+          type: 'input',
+          sequence: '0',
+          generation: 2,
+          bytes: new TextEncoder().encode(text),
+        })
+      type('git ')
+      while (writes.length < 1) await Bun.sleep(1)
+      type('push\r')
+      if (closedFirst) socket.close(1000, 'disposed')
+      answer.reject(new Error('connection lost'))
+      while (socket.bufferedAmount > 0) await Bun.sleep(1)
+      // What was queued behind it is not sent out of place.
+      expect(writes).toHaveLength(1)
+      expect(errors).toHaveLength(closedFirst ? 0 : 1)
+      expect(lost).toEqual(['ADEA could not confirm whether the keystrokes reached the terminal.'])
+    }
+  })
+
   test('a terminal on the machine streams through reads and writes there', async () => {
     const host = shell(() => [machine('live')])
     let loseWriteReply = false

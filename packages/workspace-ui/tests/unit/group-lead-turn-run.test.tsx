@@ -78,6 +78,54 @@ test('a group turn read back later waits for the person', async () => {
   expect(prepared).toEqual([])
 })
 
+test('a group turn asked long ago says it waits for the person, not that it is preparing', async () => {
+  const addressing = {
+    askedHere: () => false,
+    audienceEpoch: () => 1,
+    cancelStates: () => ({}),
+    currentUserId: () => 'me',
+    intents: () => [],
+    leadTurnHost: {
+      channelId: () => 'channel-1',
+      client: { getLeadTurnStatus: async () => ({ leadTurn: admitted }) },
+      workspaceId: 'workspace-1',
+    },
+    qualify: () => ({ label: 'Octy' }),
+    readAddressRequest: async () => ({
+      outcomes: [{ agentId: 'octy', status: 'admitted', turnId: 'turn-1' }],
+    }),
+    refresh: () => undefined,
+    requestRevision: () => 0,
+    turns: () => [
+      {
+        addresserUserId: 'me',
+        agentId: 'octy',
+        causalId: 'turn:message-1',
+        createdAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+        dispatched: true,
+        dispatchRevision: 1,
+        id: 'turn-1',
+        leadTurnIntentId: 'intent-1',
+        parentTurnId: null,
+        state: 'dispatching',
+        triggerMessageId: 'message-1',
+      } as unknown as ApiAddressedTurn,
+    ],
+    unavailable: () => false,
+  } as unknown as GroupAddressing
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => <MessageTurns addressing={addressing} hasRequest messageId="message-1" />,
+    root
+  )
+  const run = () => root.querySelector('[data-group-lead-turn]')
+  await until(() => Boolean(run()?.querySelector('button')), 'the turn controls')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(run()?.textContent).not.toContain('Preparing')
+  expect(run()?.textContent).toContain('Review to try again')
+})
+
 test('a re-read of the group’s turns keeps the controls the person is using', async () => {
   const turn = {
     addresserUserId: 'me',

@@ -3,6 +3,25 @@ import { describe, expect, test } from 'bun:test'
 import { createBrowserSettingsProvider, normalizeWorkspacePreferences } from '../../src/preferences'
 
 describe('workspace preferences boundary', () => {
+  test('two browser tabs that change different settings keep both', async () => {
+    const values = new Map<string, string>()
+    const provider = createBrowserSettingsProvider({
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => void values.set(key, value),
+    })
+    // Settings sends what changed where the provider takes it, else everything it read.
+    const tab = async () => {
+      const shown = await provider.load()
+      return (change: Partial<typeof shown>) =>
+        provider.update ? provider.update(change) : provider.save({ ...shown, ...change })
+    }
+    const [first, second] = [await tab(), await tab()]
+    await first({ notifyFinished: false })
+    const stored = await second({ notifyErrors: false })
+    expect(stored).toMatchObject({ notifyFinished: false, notifyErrors: false })
+    expect(await provider.load()).toEqual(stored)
+  })
+
   test('normalizes untrusted persisted values to the supported M2 shape', () => {
     expect(
       normalizeWorkspacePreferences({
@@ -10,6 +29,7 @@ describe('workspace preferences boundary', () => {
         dictationLocale: ' en-US ',
         notifyApprovals: false,
         notifyFinished: 'yes',
+        // Removed: an old saved choice is dropped, whatever it was.
         privateNotificationPreviews: true,
         windowOpacity: 'glassy',
         windowTransparency: 0.9,
@@ -27,7 +47,6 @@ describe('workspace preferences boundary', () => {
       completionSound: 'chime',
       quietHours: { enabled: false, from: '22:00', to: '07:00', timeZone: '' },
       agentNotifications: {},
-      privateNotificationPreviews: true,
       windowOpacity: 'glassy',
       windowTransparency: 0.9,
       windowGlass: 0.6,
@@ -58,7 +77,6 @@ describe('workspace preferences boundary', () => {
       notifyErrors: false,
       notificationSound: false,
       completionSound: 'bell',
-      privateNotificationPreviews: false,
       windowOpacity: 'opaque',
       windowTransparency: null,
       windowGlass: null,

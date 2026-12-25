@@ -18,12 +18,14 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { SettingsRow, SettingsSection as Section } from '@adea-ai/ui/components/composites/settings'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
-import { createSignal, For, lazy, Loading, onCleanup, onSettled, Show } from 'solid-js'
+import { createSignal, For, Loading, onCleanup, onSettled, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { CapabilityList } from './capability-card'
 import { DeviceSyncSettings } from './device-sync-settings'
 import { KeyboardShortcutsSettings } from './keyboard-shortcuts-settings'
 import { PromptTemplatesSettings } from './prompt-templates-ui'
+import { focusSettingsSection, keepSettingsFocus } from './settings-focus'
 import { keyedRows } from './keyed-rows'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
@@ -335,6 +337,16 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
   onCleanup(() => {
     disposed = true
   })
+  let marker: HTMLDivElement | undefined
+  onSettled(() => {
+    const page = marker?.closest<HTMLElement>('[role="tabpanel"]')
+    return page ? keepSettingsFocus(page) : undefined
+  })
+  /** Opens another section from this one; the pressed button goes, so focus takes the section's entry. */
+  const selectSection = (section: SettingsSection) => {
+    props.onSelectSection(section)
+    focusSettingsSection(section)
+  }
 
   const topAgentRows = keyedRows(
     () => props.agents.slice(0, 5),
@@ -347,7 +359,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
     try {
       setCapabilities(await props.services.capabilities.snapshot({ force }))
     } catch {
-      setCapabilities(undefined)
+      // The last report stays; it carries its age.
+      if (!disposed)
+        notifyError('Could not check capabilities. Try again.', { key: 'capabilities' })
     } finally {
       setCapabilitiesBusy(false)
     }
@@ -361,7 +375,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       })
       .catch(() => {
         if (disposed) return
-        setSaveState('error')
         notifyError('Couldn’t load settings. Try again.', { key: 'settings-load' })
       })
     if (props.section === 'machine-permissions') void refreshCapabilities(false)
@@ -464,8 +477,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
   }
   const save = async (next: WorkspacePreferences) => {
     const saved = await preferenceSaver.save(next)
-    // The choice stays on screen for the next save to retry, so the failure has to be said.
-    if (!saved && !disposed && saveOutcome === 'error')
+    // The choice stays on screen for the next save to retry, so the failure has to be said; also
+    // once Settings is closed, where an unknown outcome has no other place to show.
+    if (!saved && (saveOutcome === 'error' || (disposed && saveOutcome === 'unknown')))
       notifyError('Couldn’t save settings. Try again.', { key: 'settings-save' })
     return saved
   }
@@ -505,13 +519,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
   const saveAppIcon = (variant: AppIconVariant) =>
     preferenceSaver.saveOrRevert((current) => ({ ...current, appIcon: variant }))
   const toggle = (
-    key:
-      | 'notifyFinished'
-      | 'notifyApprovals'
-      | 'notifyInput'
-      | 'notifyErrors'
-      | 'notificationSound'
-      | 'privateNotificationPreviews'
+    key: 'notifyFinished' | 'notifyApprovals' | 'notifyInput' | 'notifyErrors' | 'notificationSound'
   ) => void save({ ...preferences(), [key]: !preferences()[key] })
 
   return (
@@ -578,12 +586,8 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             label="Harnesses and accounts"
             help="Installed harnesses and their accounts."
           >
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => props.onSelectSection('machine-providers')}
-            >
-              Open Providers
+            <Button type="button" variant="outline" onClick={() => selectSection('machine-agents')}>
+              Open Harnesses
             </Button>
           </SettingsRow>
         </Section>
@@ -629,7 +633,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             onWorktreeCopyEnvChange={(worktreeCopyEnv) =>
               save({ ...preferences(), worktreeCopyEnv })
             }
-            onOpenExecution={() => openLocalExecution(props.onSelectSection)}
+            onOpenExecution={() => openLocalExecution(selectSection)}
           />
         </Loading>
       </Show>
@@ -714,19 +718,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           >
             <Show when={privateHealth() === 'checking'}>
               <Spinner size="inline" label="Checking this computer" />
-            </Show>
-          </SettingsRow>
-          <SettingsRow
-            label="Private notification previews"
-            help="Notifications don't include message text yet."
-          >
-            <Show when={settingsRead()}>
-              <Switch
-                checked={preferences().privateNotificationPreviews}
-                onChange={() => toggle('privateNotificationPreviews')}
-                aria-label="Private notification previews"
-                children={false}
-              />
             </Show>
           </SettingsRow>
         </Section>
@@ -855,7 +846,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   services={props.services}
                   workspace={props.workspace}
                   lead={props.agents.find((agent) => agent.isWorkspaceLead)}
-                  onAddMachine={() => props.onSelectSection('machines')}
+                  onAddMachine={() => selectSection('machines')}
                 />
               )}
               localConnections={() => (
@@ -911,7 +902,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   )}
                 />
               )}
-              onSelectSection={props.onSelectSection}
+              onSelectSection={selectSection}
             />
           </Loading>
         )}
@@ -923,7 +914,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           onCreate={props.onCreateWorkspace}
           onCustomize={(workspace) => {
             void openWorkspace(workspace).then((opened) => {
-              if (opened) props.onSelectSection('workspace-general')
+              if (opened) selectSection('workspace-general')
             })
           }}
           onSwitch={props.onSwitchWorkspace ? openWorkspace : undefined}
@@ -934,20 +925,20 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           <>
             <WorkspaceTarget
               workspace={props.workspace}
-              onChange={() => props.onSelectSection('workspaces')}
+              onChange={() => selectSection('workspaces')}
             />
             <WorkspaceSettingsSectionBody
               client={props.client}
               open
               section={workspaceScopedSettingsSections[scoped()]}
               hosted={props.hosted !== false}
-              onOpenMachines={() => props.onSelectSection('machines')}
+              onOpenMachines={() => selectSection('machines')}
               onOpenMachineSection={(section) => {
                 // Overrides send the person to the machine they are on: This computer.
                 void import('@adea-ai/dev-view/machine-settings-target').then(
                   ({ selectMachineSettingsTarget }) => {
                     selectMachineSettingsTarget(LOCAL_FOLDER_HOST_ID)
-                    props.onSelectSection(section)
+                    selectSection(section)
                   }
                 )
               }}
@@ -980,7 +971,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           </Button>
         </div>
       </Show>
-      <div class="visually-hidden" aria-live="polite">
+      <div ref={(element) => (marker = element)} class="visually-hidden" aria-live="polite">
         {saveState() === 'saving'
           ? 'Saving settings'
           : saveState() === 'saved'

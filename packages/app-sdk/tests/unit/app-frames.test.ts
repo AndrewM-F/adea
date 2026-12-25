@@ -130,6 +130,43 @@ describe('frame bridge', () => {
     close()
   })
 
+  test('a store an app saves reaches the window as plain data', async () => {
+    const stored = new Map<string, unknown>()
+    const windowHost = createAppHost({
+      app: { id: 'dev.example.notes', name: 'Notes' },
+      storage: {
+        get: async (key) => stored.get(key),
+        set: async (key, value) => void stored.set(key, value),
+        delete: async (key) => void stored.delete(key),
+      },
+    })
+    const { frame, close } = bridged(windowHost, [])
+    // What Solid's createStore gives: a proxy, which a message refuses to copy.
+    await frame.storage.set('items', new Proxy([{ done: false }], {}))
+    expect(stored.get('items')).toEqual([{ done: false }])
+    close()
+  })
+
+  test('web and mail links go out of the frame, other schemes do not', async () => {
+    const opened: string[] = []
+    const windowHost = createAppHost({
+      app: { id: 'dev.example.notes', name: 'Notes' },
+      openExternal: (url) => void opened.push(url),
+    })
+    let clicked = false
+    const { openExternal } = frameCallHandlers(
+      windowHost,
+      () => {},
+      () => clicked
+    )
+    openExternal('https://example.com/')
+    expect(() => openExternal('mailto:ada@example.com')).toThrow('click')
+    clicked = true
+    openExternal('mailto:ada@example.com')
+    expect(() => openExternal('file:///etc/passwd')).toThrow()
+    expect(opened).toEqual(['https://example.com/', 'mailto:ada@example.com'])
+  })
+
   test('a picture reaches the window clipboard only with the grant', async () => {
     const copied: Blob[] = []
     const windowHost = (allowed: boolean) =>

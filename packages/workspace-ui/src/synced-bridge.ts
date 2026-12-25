@@ -3,12 +3,12 @@
 // handed ids and what it may draw; a key never crosses the bridge.
 import type { SyncedContent, SyncedLibrary } from '@adea-ai/api-client/synced-library'
 
-import type { SyncedBridge } from './platform'
+import type { SyncedBridge, SyncedUnavailableReason } from './platform'
 
 /** Why this machine cannot read the log right now; the section says so instead of failing. */
 export class SyncedUnavailableError extends Error {
-  readonly reason: 'off' | 'starting'
-  constructor(reason: 'off' | 'starting') {
+  readonly reason: SyncedUnavailableReason
+  constructor(reason: SyncedUnavailableReason) {
     super(`SYNCED_${reason.toUpperCase()}`)
     this.name = 'SyncedUnavailableError'
     this.reason = reason

@@ -35,6 +35,7 @@ afterEach(async () => {
   await bindAccountProfile(null)
   localStorage.clear()
   flush()
+  clearRecordedToasts()
 })
 
 afterAll(async () => {

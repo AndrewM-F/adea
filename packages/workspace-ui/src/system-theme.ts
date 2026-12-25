@@ -116,8 +116,8 @@ const OMARCHY_CATALOGUE_IDS: Readonly<
 export type ThemeLookup = (id: string) => { appearance: SystemThemeAppearance } | undefined
 
 /**
- * The catalogue's lookup, imported on first use. The catalogue is 34 themes (about 76 KB raw), and
- * a static import would load it at desktop start for a match only an Omarchy report needs.
+ * The catalogue's lookup, imported on first use. The catalogue holds every theme Adea ships,
+ * and a static import would load it at desktop start for a match only an Omarchy report needs.
  */
 export async function loadThemeLookup(): Promise<ThemeLookup> {
   const { themeById } = await import('@adea-ai/ui/lib/themes')
@@ -296,6 +296,14 @@ export function followAfterSelectionChange(
 const [snapshot, setSnapshot] = createSignal<SystemThemeSnapshot | undefined>(undefined)
 const [follow, setFollow] = createSignal(readFollowSystemTheme(browserStorage()))
 
+// A theme picked in another window counts here too: a window still following would write the
+// desktop's next theme over it. Resuming waits for a reload, because following writes this window's
+// whole appearance, which can be older than the one just saved there.
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    if (event.key === FOLLOW_SYSTEM_THEME_STORAGE_KEY && event.newValue === '0') setFollow(false)
+  })
+
 /**
  * The selection change following makes for a report: the mode back to System (an older build wrote
  * the desktop's dark or light as the mode while following, and following means no mode was picked),
@@ -335,6 +343,11 @@ export function reportSystemTheme(value: unknown): void {
 
 export function followSystemTheme(): boolean {
   return follow()
+}
+
+/** Takes over the answer another window saved. */
+export function reloadFollowSystemTheme(): void {
+  setFollow(readFollowSystemTheme(browserStorage()))
 }
 
 export function setFollowSystemTheme(next: boolean): void {

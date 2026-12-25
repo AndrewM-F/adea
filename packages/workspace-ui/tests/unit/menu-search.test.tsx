@@ -147,6 +147,28 @@ test('Escape empties the search first, and a menu opened again starts empty', as
   expect(rows()).toHaveLength(NAMES.length)
 })
 
+test('the match stays highlighted when the shrinking menu slides from under the pointer', async () => {
+  const { picked } = await openMenu(NAMES)
+  await type('ha')
+  document
+    .querySelector('[role="menu"]')!
+    .dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))
+  await settle()
+  expect(highlighted()).toBe('Hana')
+  await press('Enter')
+  expect(picked()).toBe('Hana')
+})
+
+test('emptying the search leaves nothing highlighted, so Enter picks nothing', async () => {
+  const { picked } = await openMenu(NAMES)
+  await type('ha')
+  await press('Escape')
+  expect(highlighted()).toBeUndefined()
+  expect(document.activeElement).toBe(field())
+  await press('Enter')
+  expect(picked()).toBe('Boris')
+})
+
 test('a list that shrinks while open keeps the field, and the chosen entry keeps its mark', async () => {
   const { setItems } = await openMenu(NAMES)
   setItems(NAMES.slice(0, 5))

@@ -19,6 +19,7 @@ afterEach(() => {
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(() => GlobalRegistrator.unregister())
 

@@ -2031,6 +2031,13 @@ export const devOperationDefinitions = {
     resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
     stream: null,
   },
+  'dev.session.answerHarnessQuestion': {
+    body: '{ runtimeSessionId: string; expectedGeneration: integer; harnessRunId: string; questionRequestId: string; answers: RuntimeQuestionAnswer[]<=32 }',
+    capabilities: ['dev.session.manage'],
+    reply: 'HarnessRun',
+    resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
+    stream: null,
+  },
   'dev.session.archive': {
     body: '{ runtimeSessionId: string; expectedGeneration: integer; reason?: string(0..512) }',
     capabilities: ['dev.session.manage'],
@@ -2473,7 +2480,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.worktree.create': {
-    body: '{ projectId: string; repoId: string; baseRef: string; branchName: string; destinationName?: string; includePlanDigest?: sha256; bootstrapWorkflowId?: string }',
+    body: '{ projectId: string; repoId: string; baseRef: string; branchName: string; destinationName?: string; includePlanDigest?: sha256; includeApprovals?: string[]<=1000; bootstrapWorkflowId?: string }',
     capabilities: ['dev.worktree.manage'],
     reply: 'WorktreeOperation',
     resource: null,

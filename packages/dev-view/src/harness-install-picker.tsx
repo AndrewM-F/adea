@@ -23,7 +23,6 @@ import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ChevronDown } from '@lucide/solid'
 import { createEffect, For, Show } from 'solid-js'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 
 import { HarnessMark } from './harness-mark'
@@ -213,13 +212,6 @@ export function HarnessInstallDialog(
       refreshing?: boolean
     }>
 ): JSX.Element {
-  // Here, not in the picker: an install started from a menu, or left running when the dialog
-  // closed, fails with the picker unmounted, and still has to say so.
-  // One toast per harness, so a second failure does not repeat the first one's.
-  for (const entry of [...preferredHarnesses(), ...moreHarnesses()])
-    createNoticeToast(() => props.controller.view(entry.id)?.error, {
-      key: `harness-install-error:${entry.id}`,
-    })
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent size="lg">

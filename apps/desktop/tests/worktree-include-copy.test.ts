@@ -174,6 +174,48 @@ describe('include copy plan and apply', () => {
     }
   })
 
+  test('an approval copies only itself: the rest is left out and named, and no other path counts', async () => {
+    const dir = scratch()
+    try {
+      const repo = initRepo(join(dir, 'repo'))
+      const worktree = join(dir, 'worktrees', 'feature')
+      git(repo, ['worktree', 'add', worktree, '-b', 'feature'])
+      writeFileSync(join(repo, '.worktreeinclude'), '.env.production\ncerts/\nconfig/local.yaml\n')
+      ignored(repo, '.env.production', 'SECRET=1\n')
+      ignored(repo, 'certs/dev.key', 'KEY\n')
+      ignored(repo, 'unlisted.pem', 'KEY\n')
+      ignored(repo, 'config/local.yaml', 'setting: on\n')
+
+      // Not asked yet: refused, with every path to ask about.
+      const refusal = await planIncludeCopy({
+        sourceRoot: repo,
+        destinationRoot: worktree,
+      }).catch((error: unknown) => error as WorktreeError)
+      expect(refusal).toMatchObject({
+        code: 'unauthorized',
+        remediation: {
+          action: 'choose_secret_files',
+          parameters: { '0': '.env.production', '1': 'certs/dev.key' },
+        },
+      })
+
+      // A path the file does not list, a listed one that is no secret, and an escape all refuse.
+      for (const path of ['unlisted.pem', 'config/local.yaml', '../repo/.env.production', 'certs'])
+        await expect(planAndApply(repo, worktree, [path])).rejects.toMatchObject({
+          code: 'invalid_state',
+        })
+      expect(existsSync(join(worktree, '.env.production'))).toBe(false)
+
+      const result = await planAndApply(repo, worktree, ['certs/dev.key'])
+      expect(result.copied.toSorted()).toEqual(['certs/dev.key', 'config/local.yaml'])
+      expect(result.excluded).toEqual([{ relativePath: '.env.production', reason: 'not_approved' }])
+      expect(existsSync(join(worktree, '.env.production'))).toBe(false)
+      expect(existsSync(join(worktree, 'unlisted.pem'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('enforces the file-count and per-file byte budgets', async () => {
     const dir = scratch()
     try {

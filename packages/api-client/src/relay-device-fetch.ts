@@ -505,9 +505,12 @@ export function indexedDbRelayQueuedStore(
     const database = await open()
     try {
       return await new Promise<T>((resolve, reject) => {
-        const request = use(database.transaction('commands', mode).objectStore('commands'))
-        request.addEventListener('success', () => resolve(request.result as T))
-        request.addEventListener('error', () => reject(request.error))
+        const transaction = database.transaction('commands', mode)
+        const request = use(transaction.objectStore('commands'))
+        // A write is kept once its transaction completes: a full disk refuses it after the request
+        // succeeded.
+        transaction.addEventListener('complete', () => resolve(request.result as T))
+        transaction.addEventListener('abort', () => reject(transaction.error ?? request.error))
       })
     } finally {
       database.close()

@@ -3,7 +3,11 @@ import { Bell, BellOff } from '@lucide/solid'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { QUIET_HOUR_OPTIONS } from '@adea-ai/types/notification-preferences'
-import type { PushPreferences } from '@adea-ai/types/push'
+import {
+  changePushPreferences,
+  type PushPreferences,
+  type PushPreferencesChange,
+} from '@adea-ai/types/push'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import {
@@ -51,8 +55,12 @@ const place = () => (nativeShell() ? 'this phone' : 'this browser')
  * kind and quiet hours. Each device keeps its own choices.
  */
 export function NotificationsPage() {
-  const [owner] = createAsyncResource(confirmOfflineAccount)
-  const [read, { refetch }] = createAsyncResource(readPushState)
+  const [owner, { refetch: askOwner }] = createAsyncResource(confirmOfflineAccount)
+  const [read, { refetch: readState }] = createAsyncResource(readPushState)
+  const refetch = () => {
+    if (!owner()) askOwner()
+    readState()
+  }
   onReconnect(refetch)
   const [changed, setChanged] = createSignal<PushState>()
   const [busy, setBusy] = createSignal(false)
@@ -84,13 +92,26 @@ export function NotificationsPage() {
     }, "Couldn't turn off notifications")
 
   let saving: Promise<unknown> = Promise.resolve()
-  function save(current: Extract<PushState, { state: 'on' }>, patch: Partial<PushPreferences>) {
-    const preferences = { ...current.device.preferences, ...patch }
+  let newest = 0
+  /** Whether a save failed since: the next one then sends every choice, not only its own. */
+  let missed = false
+  function save(current: Extract<PushState, { state: 'on' }>, change: PushPreferencesChange) {
+    const preferences = changePushPreferences(current.device.preferences, change)
+    const choice = ++newest
     // Shown at once; the newest choice is the last one sent.
-    setChanged({ state: 'on', device: { ...current.device, preferences } })
+    const shown: PushState = { state: 'on', device: { ...current.device, preferences } }
+    setChanged(shown)
     saving = saving
-      .then(() => savePushPreferences(preferences))
+      .then(() => savePushPreferences(preferences, missed ? undefined : change))
+      .then((device) => {
+        missed = false
+        // The answer also has what another page changed; a newer choice here waits for its own.
+        setChanged((latest) => (latest === shown ? { state: 'on', device } : latest))
+      })
       .catch(() => {
+        // A later choice carries this one too, and says itself how it went.
+        missed = choice !== newest
+        if (missed) return
         setChanged(undefined)
         refetch()
         notifyError("Couldn't save that", { key: 'push-settings' })
@@ -161,7 +182,7 @@ export function NotificationsPage() {
                 options={[...QUIET_HOUR_OPTIONS]}
                 value={QUIET_HOUR_OPTIONS.find((option) => option.value === quiet()[key])}
                 onChange={(option) => {
-                  if (option) save(current(), { quietHours: { ...quiet(), [key]: option.value } })
+                  if (option) save(current(), { quietHours: { [key]: option.value } })
                 }}
                 optionValue="value"
                 optionTextValue="label"
@@ -205,7 +226,7 @@ export function NotificationsPage() {
                         <Toggle
                           checked={quiet().enabled}
                           onChange={(enabled: boolean) =>
-                            save(current(), { quietHours: { ...quiet(), enabled } })
+                            save(current(), { quietHours: { enabled } })
                           }
                           aria-label="Quiet hours"
                           children={false}

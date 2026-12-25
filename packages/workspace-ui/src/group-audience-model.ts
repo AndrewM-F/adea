@@ -8,6 +8,7 @@ import type {
   WorkspaceMemberSummary,
   WorkspaceSummary,
 } from '@adea-ai/types'
+import { deviceDateFormat } from './device-date-format'
 
 /**
  * Group audience and Agent participation rules for adea-ai/adea#1178. Everything here is pure: the server
@@ -558,11 +559,11 @@ export const groupGrantCopy = {
   standingUnavailable: 'Access dates could not be loaded. The member list is still current.',
 } as const
 
-const standingDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+const standingDate = deviceDateFormat('day-month', { day: 'numeric', month: 'short' })
 
 function readableInstant(value: string): string | null {
   const time = Date.parse(value)
-  return Number.isNaN(time) ? null : standingDate.format(time)
+  return Number.isNaN(time) ? null : standingDate().format(time)
 }
 
 /**

@@ -11,6 +11,8 @@ import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import {
   decodeRuntimeInteractionPayload,
   HARNESS_APPROVAL_ANSWER_COMMAND,
+  HARNESS_QUESTION_ANSWER_COMMAND,
+  type RuntimeQuestionAnswer,
 } from '@adea-ai/types/dev-runtime-wire'
 import { devProjectDisplayName, type DevRuntimeService } from '../../platform'
 
@@ -240,6 +242,7 @@ export function projectChatConversations(
         ? { activeHarnessRunId: session.activeHarnessRunId }
         : {}),
       ...(session.taskId !== undefined ? { taskId: session.taskId } : {}),
+      ...(session.executionMode !== undefined ? { executionMode: session.executionMode } : {}),
       draft: draft.text,
       draftBlocks: draft.blocks,
       events,
@@ -326,6 +329,11 @@ export type ChatConversationModel = Readonly<{
    * the harness's option. Rejects when the event is not such a request.
    */
   answerApproval(event: RuntimeEvent, decision: 'approved' | 'denied'): Promise<void>
+  /**
+   * Answers a question a local harness asked and its host marked answerable here
+   * (`dev.harness.question-answer`); the host checks the answers against the questions it recorded.
+   */
+  answerQuestion(event: RuntimeEvent, answers: readonly RuntimeQuestionAnswer[]): Promise<void>
   archive(runtimeSessionId: string, reason?: string): Promise<ChatConversation>
   unarchive(runtimeSessionId: string): Promise<ChatConversation>
   /**
@@ -785,6 +793,52 @@ export function createChatConversationModel(
       })
     )
   }
+  const answerQuestion = async (
+    event: RuntimeEvent,
+    answers: readonly RuntimeQuestionAnswer[]
+  ): Promise<void> => {
+    const payload =
+      event.kind === 'question.requested'
+        ? decodeRuntimeInteractionPayload(event.kind, event.payload)
+        : undefined
+    if (
+      !payload ||
+      !('eligibility' in payload) ||
+      !payload.eligibility.eligible ||
+      payload.eligibility.command !== HARNESS_QUESTION_ANSWER_COMMAND ||
+      event.harnessRunId === undefined
+    )
+      throw new ChatRuntimeError({
+        code: 'capability_unavailable',
+        retryable: false,
+        message: 'This question cannot be answered here.',
+      })
+    const { runtimeSessionId } = event
+    const current = sessions.get(runtimeSessionId)
+      ? requireConversation(runtimeSessionId)
+      : await attach(runtimeSessionId)
+    if (current.generation !== event.generation)
+      throw new ChatRuntimeError({
+        code: 'stale_generation',
+        retryable: false,
+        message: 'The session moved on since this question was asked.',
+      })
+    await executeChatCommand(
+      service,
+      buildDevCommand({
+        operation: 'dev.session.answerHarnessQuestion',
+        scope,
+        body: {
+          runtimeSessionId,
+          expectedGeneration: event.generation,
+          harnessRunId: event.harnessRunId,
+          questionRequestId: payload.requestId,
+          answers,
+        },
+        resource: sessionResource(sessions.get(runtimeSessionId)!),
+      })
+    )
+  }
   const archive = async (runtimeSessionId: string, reason?: string): Promise<ChatConversation> => {
     const current = sessions.get(runtimeSessionId)
       ? requireConversation(runtimeSessionId)
@@ -1092,6 +1146,7 @@ export function createChatConversationModel(
     cancel: (runtimeSessionId, harnessRunId) =>
       mutateSession(runtimeSessionId, 'dev.session.cancelHarness', harnessRunId),
     answerApproval,
+    answerQuestion,
 
     archive,
     unarchive,

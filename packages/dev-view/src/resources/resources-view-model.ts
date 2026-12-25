@@ -1044,7 +1044,8 @@ export type ReviewFlag = Readonly<{
   detail?: string
 }>
 
-function flagDetail(row: ServerRow): string | undefined {
+/** What tells same-named rows apart in a review: the first port and the memory. */
+export function rowIdentity(row: ServerRow): string | undefined {
   const first = row.ports[0]
   const port = first === undefined ? undefined : typeof first === 'number' ? first : first.port
   const parts = [
@@ -1058,7 +1059,7 @@ function flagDetail(row: ServerRow): string | undefined {
  * flagged for, in banner order. */
 export function reviewFlags(groups: readonly ServerGroup[]): ReviewFlag[] {
   return flaggedRows(groups).map((row) => {
-    const detail = flagDetail(row)
+    const detail = rowIdentity(row)
     return {
       row,
       reason: leakText(row.leak) ?? 'Over your memory limit',

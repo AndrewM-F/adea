@@ -11,13 +11,15 @@
  * its grants), and web links and `window.open` go to the system browser.
  */
 import { render } from '@solidjs/web'
-import { createSignal, Errored, type Accessor, type Component } from 'solid-js'
+import { createSignal, type Accessor, type Component } from 'solid-js'
 
 import { defineApp, type AppDefinition, type AppViewLoader } from './define'
 import {
   FRAME_BOOT_MESSAGE,
+  FRAME_LOCAL_STORAGE_LIMIT,
   FRAME_PROTOCOL,
   FRAME_SAVE_FILE_LIMIT,
+  isOpenableLink,
   type AppDescriptor,
   type FrameBoot,
   type FrameCallName,
@@ -48,6 +50,7 @@ export function connectFramePort(
   handlers: Readonly<{
     state(state: FrameState): void
     theme(theme: FrameTheme): void
+    storage?(changes: FrameStorageChanges): void
   }>
 ): Readonly<{ call: Call; send(message: FrameToWindow): void }> {
   let next = 1
@@ -62,6 +65,7 @@ export function connectFramePort(
       else pending.reject(new AppHostError(message.message))
     } else if (message.type === 'state') handlers.state(message.state)
     else if (message.type === 'theme') handlers.theme(message.theme)
+    else if (message.type === 'storage') handlers.storage?.(message.changes)
   })
   port.start()
   const send = (message: FrameToWindow) => port.postMessage(message)
@@ -115,12 +119,24 @@ export function applyFrameTheme(doc: Document, theme: FrameTheme): void {
   }
 }
 
+/** Whether these values fit what the shell keeps for one app's `localStorage`. */
+function fitsLocalStorage(values: ReadonlyMap<string, string>): boolean {
+  let characters = 0
+  for (const [key, value] of values) characters += key.length + value.length + 6
+  // A character is at most six bytes of JSON, so a small store needs no measuring.
+  if (characters * 6 < FRAME_LOCAL_STORAGE_LIMIT) return true
+  const json = JSON.stringify(Object.fromEntries(values))
+  return new TextEncoder().encode(json).byteLength <= FRAME_LOCAL_STORAGE_LIMIT
+}
+
 /** A Storage kept in memory, for the frame's `localStorage` and `sessionStorage`. */
 export function memoryStorage(
-  initial: Readonly<Record<string, string>> = {},
-  changed: (changes: FrameStorageChanges) => void = () => {}
+  /** The values to start from; a Map is used as it is, so its owner can change it too. */
+  initial: Readonly<Record<string, string>> | Map<string, string> = {},
+  changed: (changes: FrameStorageChanges) => void = () => {},
+  fits: (values: ReadonlyMap<string, string>) => boolean = () => true
 ): Storage {
-  const values = new Map(Object.entries(initial))
+  const values = initial instanceof Map ? initial : new Map(Object.entries(initial))
   const storage = {
     get length() {
       return values.size
@@ -129,6 +145,9 @@ export function memoryStorage(
     getItem: (key: string) => values.get(String(key)) ?? null,
     setItem(key: string, value: string) {
       if (values.get(String(key)) === String(value)) return
+      // As a browser's own storage does when it is full, so the app can say so.
+      if (!fits(new Map(values).set(String(key), String(value))))
+        throw new DOMException('localStorage is full', 'QuotaExceededError')
       values.set(String(key), String(value))
       changed({ [String(key)]: String(value) })
     },
@@ -145,9 +164,6 @@ export function memoryStorage(
   return storage as Storage
 }
 
-/** A web link the system browser may open (the shell checks it again). */
-const isWebLink = (href: string) => /^https?:\/\//i.test(href)
-
 const define = (target: object, key: string, value: unknown) =>
   Object.defineProperty(target, key, { value, configurable: true, enumerable: true })
 
@@ -156,11 +172,12 @@ export function installFrameShims(
   win: Window & typeof globalThis,
   init: FrameInit,
   call: Call
-): void {
+): Readonly<{ receiveStorage(changes: FrameStorageChanges): void }> {
   // Sent at once: the frame goes away as soon as its view does, and only the window can wait.
   const saveLocal = (changes: FrameStorageChanges) =>
     void call('localStorageSave', changes).catch(() => undefined)
-  define(win, 'localStorage', memoryStorage(init.localStorage, saveLocal))
+  const local = new Map(Object.entries(init.localStorage))
+  define(win, 'localStorage', memoryStorage(local, saveLocal, fitsLocalStorage))
   define(win, 'sessionStorage', memoryStorage())
   define(win.navigator, 'clipboard', {
     readText: () => call('clipboardRead'),
@@ -173,12 +190,26 @@ export function installFrameShims(
     },
   })
   const openWeb = (href: string) => {
-    if (init.external && isWebLink(href)) void call('openExternal', href).catch(() => undefined)
+    // A mail link starts another program, so it takes a click or key press in the app itself.
+    if (/^mailto:/i.test(href) && !win.navigator.userActivation?.isActive) return
+    if (init.external && isOpenableLink(href))
+      void call('openExternal', href).catch(() => undefined)
   }
   define(win, 'open', (url?: string | URL) => {
     if (url !== undefined) openWeb(new URL(String(url), win.location.href).href)
     return null
   })
+  // Escape always leaves full screen, whatever the app does with the key.
+  win.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Escape' || !win.document.fullscreenElement) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      void win.document.exitFullscreen()
+    },
+    true
+  )
   const saveFile = trackDownloads(win, call)
   // Most views download with a link they never attach (`link.click()`): its click never reaches
   // the document, so the link's own click hands the file over.
@@ -199,7 +230,7 @@ export function installFrameShims(
       if (!(anchor instanceof win.HTMLAnchorElement)) return
       const href = anchor.href
       const download = anchor.hasAttribute('download')
-      if (!download && (!isWebLink(href) || isSameDocument(href, win.location.href))) return
+      if (!download && (!isOpenableLink(href) || isSameDocument(href, win.location.href))) return
       event.preventDefault()
       let handled = false
       Object.defineProperties(event, {
@@ -220,6 +251,13 @@ export function installFrameShims(
     },
     true
   )
+  return {
+    receiveStorage(changes) {
+      for (const [key, value] of Object.entries(changes))
+        if (value === null) local.delete(key)
+        else local.set(key, value)
+    },
+  }
 }
 
 /** A link to a place in the page it is on (`#section`), which the frame follows itself. */
@@ -350,6 +388,9 @@ async function untilAborted<T>(
   }
 }
 
+const asJson = (value: unknown): unknown =>
+  value === undefined ? undefined : JSON.parse(JSON.stringify(value))
+
 /** An `AppHost` whose operations are calls to the window and whose state the window pushes. */
 export function createFrameHost(init: FrameInit, call: Call, state: Accessor<FrameState>): AppHost {
   const sidecars = new Map<string, Accessor<AppSidecarState>>()
@@ -385,7 +426,8 @@ export function createFrameHost(init: FrameInit, call: Call, state: Accessor<Fra
     restartSidecar: (scope) => call('restartSidecar', scope),
     storage: {
       get: (key) => call('storageGet', key),
-      set: (key, value) => call('storageSet', key, value),
+      // As JSON, like the store keeps it: a Solid store is a proxy, which a message can't carry.
+      set: async (key, value) => call('storageSet', key, asJson(value)),
       delete: (key) => call('storageDelete', key),
     },
     secrets: {
@@ -463,6 +505,35 @@ type LoadModule = (
   expected: Readonly<{ id: string; sdk: number }>
 ) => Promise<AppDefinition>
 
+/** The window's shortcuts (Cmd+K, tab switches) still work while the app has focus. */
+export function forwardWindowKeys(
+  win: Pick<Window, 'addEventListener'>,
+  send: (message: FrameToWindow) => void
+): void {
+  win.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented) return
+    const editable = isEditable(event.composedPath()[0])
+    if (!(event.metaKey || event.ctrlKey)) {
+      if (!event.altKey && !/^F\d+$/.test(event.key)) return
+      // In a text field Alt writes a symbol or moves by word.
+      if (editable) return
+    }
+    send({
+      type: 'key',
+      key: {
+        key: event.key,
+        code: event.code,
+        altKey: event.altKey,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        repeat: event.repeat,
+      },
+      editable,
+    })
+  })
+}
+
 /**
  * Boots the frame: the frame document's bootstrap calls this with the port and init the window
  * sent. Resolves once the view is drawn (or the description or command is done).
@@ -474,30 +545,16 @@ export async function startAppFrame(
 ): Promise<void> {
   if (init.protocol !== FRAME_PROTOCOL) throw new Error(`frame protocol ${init.protocol}`)
   const [state, setState] = createSignal(init.state)
+  let shims: ReturnType<typeof installFrameShims> | undefined
   const { call, send } = connectFramePort(port, {
     state: (next) => setState(next),
     theme: (theme) => applyFrameTheme(win.document, theme),
+    storage: (changes) => shims?.receiveStorage(changes),
   })
   try {
     applyFrameTheme(win.document, init.theme)
-    installFrameShims(win, init, call)
-    // The window's shortcuts (Cmd+K, tab switches) still work while the app has focus.
-    win.addEventListener('keydown', (event) => {
-      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey)) return
-      send({
-        type: 'key',
-        key: {
-          key: event.key,
-          code: event.code,
-          altKey: event.altKey,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          shiftKey: event.shiftKey,
-          repeat: event.repeat,
-        },
-        editable: isEditable(event.composedPath()[0]),
-      })
-    })
+    shims = installFrameShims(win, init, call)
+    forwardWindowKeys(win, send)
     // A press here closes the menu ADEA has open, as a press anywhere else in the window does.
     win.addEventListener('pointerdown', () => send({ type: 'press' }), { capture: true })
     const [{ exposeHostModules }, { loadAppModule }] = await Promise.all([
@@ -524,6 +581,7 @@ export async function startAppFrame(
       const command = definition.commands?.find((candidate) => candidate.id === region.id)
       if (!command) throw new Error(`no command ${region.id}`)
       // Commands run without a view, as they do in the window.
+      send({ type: 'running' })
       await command.run()
       send({ type: 'done' })
       return
@@ -532,15 +590,13 @@ export async function startAppFrame(
     const root = win.document.getElementById('app') ?? win.document.body
     const view =
       region.kind === 'main' ? 'main' : `${region.kind}:${'id' in region ? region.id : ''}`
-    // An error while drawing stops the whole view, so the window says so and offers a new one.
-    const stopped = (error: unknown) => {
-      send({ type: 'failed', message: error instanceof Error ? error.message : String(error) })
-      return null
+    // A view that failed is drawn by the window, which says so and offers a new frame.
+    const failed = (message: string) => {
+      send({ type: 'failed', message })
+      return <></>
     }
     const View: Component = () => (
-      <Errored fallback={(error) => stopped(error())}>
-        <AppView app={definition} host={host} view={view} load={loader} />
-      </Errored>
+      <AppView app={definition} host={host} view={view} load={loader} failed={failed} />
     )
     const dispose = render(
       () =>
@@ -553,6 +609,18 @@ export async function startAppFrame(
         ),
       root
     )
+    // Home and Settings scroll as one page, so the window makes this frame as tall as what it shows,
+    // and a wheel over it scrolls them.
+    if (region.kind === 'widget' || region.kind === 'settings-page') {
+      Object.assign(win.document.documentElement.style, {
+        overflow: 'auto',
+        overscrollBehavior: 'auto',
+      })
+      root.style.height = 'auto'
+      new ResizeObserver(() =>
+        send({ type: 'height', height: root.getBoundingClientRect().height })
+      ).observe(root)
+    }
     // The frame goes with its view, so this is the app's last word: what its views do on cleanup
     // (save a draft) runs here, as it does for an app in the window.
     win.addEventListener('pagehide', (event) => {

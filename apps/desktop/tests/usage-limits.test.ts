@@ -935,6 +935,45 @@ describe('the host', () => {
     })
   })
 
+  test("removing a pasted cookie does not start reading the Cursor app's own sign-in", async () => {
+    const { home } = setup()
+    const keys = new Map<string, string>()
+    let appReads = 0
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => NOW,
+      findCli: () => undefined,
+      keys: {
+        get: (provider) => keys.get(provider),
+        set: (provider, value) => void keys.set(provider, value),
+        delete: (provider) => void keys.delete(provider),
+      },
+      fetch: async () => ({ status: 200, json: async () => ({}) }),
+      sqliteItem: () => {
+        appReads += 1
+        return jwt({ sub: 'auth0|user_1' })
+      },
+    })
+    write(join(home, '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb'), '')
+    await host.connect('cursor', true, 'user_1%3A%3Apasted')
+    const cursor = (await host.connect('cursor', true, null)).find(
+      (account) => account.provider === 'cursor'
+    )!
+    expect(appReads).toBe(0)
+    expect(cursor).toMatchObject({ connected: false, needsConsent: true, hasKey: false })
+  })
+
+  test('a choice that cannot be saved is refused, not reported as saved', async () => {
+    const { home, host } = setup()
+    // A file where the data folder belongs: nothing can be written under it.
+    write(join(home, 'data'), 'not a folder')
+    write(join(home, '.codex', 'auth.json'), { tokens: { access_token: 't' } })
+    await expect(host().connect('codex', false)).rejects.toThrow()
+  })
+
   test('Cursor builds its session cookie from the app token', async () => {
     const home = tempDir()
     const seen: Record<string, string>[] = []
@@ -962,6 +1001,54 @@ describe('the host', () => {
     )!
     expect(cursor.windows[0]!.usedPercent).toBe(12)
     expect(seen[0]!.Cookie).toBe(`WorkosCursorSessionToken=user_123%3A%3A${token}`)
+  })
+
+  test('signing in to another Cursor account drops the figures of the one before', async () => {
+    const home = tempDir()
+    const stateDir = join(home, 'usage')
+    let at = NOW
+    let token: string | undefined
+    let used: number | undefined
+    const signIn = (user: string) => {
+      token = jwt({ sub: `auth0|${user}`, exp: NOW / 1000 + 36_000 })
+    }
+    const host = createUsageLimitsHost({
+      stateDir,
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => at,
+      fetch: async () =>
+        used === undefined
+          ? { status: 503, json: async () => ({}) }
+          : {
+              status: 200,
+              json: async () => ({ individualUsage: { plan: { totalPercentUsed: used } } }),
+            },
+      sqliteItem: () => token,
+    })
+    write(join(home, '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb'), '')
+    const cursor = async () =>
+      (await host.read({ refresh: true })).find((account) => account.provider === 'cursor')!
+    signIn('user_a')
+    used = 100
+    await host.connect('cursor', true)
+    signIn('user_b')
+    used = 3
+    expect((await cursor()).windows.map((window) => window.usedPercent)).toEqual([3])
+
+    // Signed out in between, and the next account cannot be read yet.
+    token = undefined
+    at += 5 * 60_000
+    expect((await cursor()).state).toBe('missing')
+    signIn('user_c')
+    used = undefined
+    at += 5 * 60_000
+    expect(await cursor()).toMatchObject({ state: 'error', windows: [] })
+
+    // The account is kept as a digest only, and is no part of the row.
+    expect(fs.readFileSync(join(stateDir, 'limits-cache.json'), 'utf8')).not.toContain('user_')
+    expect((await cursor()).accountKey).toBeUndefined()
   })
 })
 
@@ -1151,6 +1238,41 @@ describe('Antigravity usage limits (agy usage --json)', () => {
     expect(ok?.state).toBe('ok')
     expect(ok?.windows).toHaveLength(4)
   })
+
+  test.skipIf(process.platform === 'win32')(
+    'a helper agy leaves behind does not hold up the usage of every provider',
+    async () => {
+      const dir = tempDir()
+      const agy = join(dir, 'agy')
+      const helper = join(dir, 'helper.pid')
+      // The helper inherits agy's output, so that stays open long after agy answered.
+      writeFileSync(
+        agy,
+        `#!/bin/sh\n/bin/sleep 20 &\necho $! > '${helper}'\ncat <<'JSON'\n${JSON.stringify(sampleReply)}\nJSON\n`,
+        { mode: 0o755 }
+      )
+      const host = createUsageLimitsHost({
+        stateDir: join(dir, 'usage'),
+        home: dir,
+        platform: 'linux',
+        env: {},
+        now: () => NOW,
+        findCli: (provider) => (provider === 'antigravity' ? agy : undefined),
+      })
+      try {
+        const accounts = await Promise.race([
+          host.connect('antigravity', true),
+          Bun.sleep(8_000).then(() => []),
+        ])
+        const account = accounts.find((a) => a.provider === 'antigravity')
+        expect(account).toMatchObject({ state: 'ok' })
+        expect(account?.windows).toHaveLength(4)
+      } finally {
+        process.kill(Number(fs.readFileSync(helper, 'utf8')), 'SIGKILL')
+      }
+    },
+    15_000
+  )
 
   test('isolated profiles never detect or run agy', async () => {
     const cliCalls: (readonly string[])[] = []

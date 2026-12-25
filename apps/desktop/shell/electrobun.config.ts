@@ -70,6 +70,10 @@ export default {
       // repository's full release history (matching Cortana's updater), read
       // at runtime next to the bundled main process.
       '../../../CHANGELOG.md': 'CHANGELOG.md',
+      // Adea's licence and the notices of the works it contains or bundles, which must travel
+      // with every copy of the app.
+      '../../../LICENSE': 'LICENSE',
+      '../../../NOTICE': 'NOTICE',
       // Herdr Core, the app's only terminal backend: the pinned release binary
       // for the build's platform, staged and checksum-verified by
       // apps/desktop/scripts/herdr-core.ts (src/herdr-core/pin.json).
@@ -87,12 +91,15 @@ export default {
       // The framework's post-exit update helper (shell/src/bun/index.ts runs
       // it), staged from @adea-ai/app-framework by apps/desktop/scripts.
       'build/update-helper.js': 'update-helper.js',
+      // The release trust the framework reads to recover an update whose helper was killed
+      // (src/update-launch.ts).
+      '../release-config.json': 'release-config.json',
       // The device Pi host at the pin in src/pi-device/pi-host-pin.json, downloaded from its
       // Control Plane release and digest-checked by apps/desktop/scripts; empty while unpinned.
       'build/pi-host': 'pi-host',
       // Pi Roam's bridge, built from the source pinned in src/pi-device/roam-bridge-pin.json.
       'build/roam-bridge': 'roam-bridge',
-      // The pinned Voice helpers for dictation and read aloud (scripts/stage-shell.mjs,
+      // The pinned Voice helpers for dictation and read aloud (scripts/desktop/stage-shell.ts,
       // voice-helpers.lock.json). Empty where none are published: the app reports voice
       // unavailable.
       'build/voice-helpers': 'voice-helpers',

@@ -8,6 +8,8 @@ import {
 } from '@adea-ai/ui/components/composites/settings'
 
 import type { DesktopAccountDeletion } from '../lib/desktop-account-deletion'
+import { keepFocus } from '../lib/form-focus'
+import { createAnswerFocus } from '../lib/pending-focus'
 
 const OPEN_FAILED = 'ADEA could not open your browser. Nothing was changed.'
 const STILL_EXISTS = 'Not deleted yet. Finish in your browser.'
@@ -26,6 +28,8 @@ export function DesktopAccountDeletionSettings(props: {
 }) {
   const [phase, setPhase] = createSignal<'idle' | 'waiting'>('idle')
   const [pending, setPending] = createSignal(false)
+  // Opening the page and Cancel each take the pressed button away; focus goes to the next step.
+  const nextStep = createAnswerFocus(phase)
   const [notice, setNotice] = createSignal('')
   createNoticeToast(notice, { key: 'desktop-account-deletion' })
   let mounted = true
@@ -33,6 +37,7 @@ export function DesktopAccountDeletionSettings(props: {
 
   async function open() {
     if (pending()) return
+    const restoreFocus = keepFocus()
     setPending(true)
     setNotice('')
     try {
@@ -41,12 +46,16 @@ export function DesktopAccountDeletionSettings(props: {
     } catch {
       if (mounted) setNotice(OPEN_FAILED)
     } finally {
-      if (mounted) setPending(false)
+      if (mounted) {
+        setPending(false)
+        restoreFocus()
+      }
     }
   }
 
   async function check() {
     if (pending()) return
+    const restoreFocus = keepFocus()
     setPending(true)
     setNotice('')
     try {
@@ -56,7 +65,10 @@ export function DesktopAccountDeletionSettings(props: {
     } catch {
       if (mounted) setNotice(UNREACHABLE)
     } finally {
-      if (mounted) setPending(false)
+      if (mounted) {
+        setPending(false)
+        restoreFocus()
+      }
     }
   }
 
@@ -70,6 +82,7 @@ export function DesktopAccountDeletionSettings(props: {
             description="Confirm in your browser. This computer keeps its data."
           >
             <Button
+              ref={nextStep}
               type="button"
               variant="destructive"
               disabled={props.busy || pending()}
@@ -93,7 +106,12 @@ export function DesktopAccountDeletionSettings(props: {
             >
               Open page again
             </Button>
-            <Button type="button" disabled={props.busy || pending()} onClick={() => void check()}>
+            <Button
+              ref={nextStep}
+              type="button"
+              disabled={props.busy || pending()}
+              onClick={() => void check()}
+            >
               <Show when={pending()}>
                 <Spinner size="inline" label={false} />
               </Show>

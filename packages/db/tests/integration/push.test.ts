@@ -9,6 +9,7 @@ import {
   PUSH_DEVICE_LIMIT,
   PUSH_NOTICE_LIFETIME_MS,
   type PushPreferences,
+  type PushPreferencesChange,
 } from '@adea-ai/types/push'
 import { eq, inArray } from 'drizzle-orm'
 
@@ -17,6 +18,7 @@ import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createUserWithAuthIdentity } from '../../src/identity'
 import {
   forgetPushAddresses,
+  holdPushes,
   openPushNotice,
   pendingPushNotices,
   prunePush,
@@ -31,12 +33,17 @@ import {
 } from '../../src/push'
 import {
   authIdentities,
+  channelParticipants,
+  channels,
+  projectMembers,
+  projects,
   pushDevices,
   pushNotices,
   users,
   workspaceMemberships,
   workspaces,
 } from '../../src/schema'
+import { waitsOnLock } from '../fixtures/database-waits'
 
 const connectionUrl = process.env.DATABASE_URL
 const NOON = new Date('2026-12-24T12:00:00Z')
@@ -52,8 +59,11 @@ describe.skipIf(!connectionUrl)('push devices and notices', () => {
     connection = createDatabase(connectionUrl!)
   })
   afterAll(async () => {
-    if (workspaceIds.length)
+    if (workspaceIds.length) {
+      for (const table of [channels, projects, workspaceMemberships])
+        await connection.db.delete(table).where(inArray(table.workspaceId, workspaceIds))
       await connection.db.delete(workspaces).where(inArray(workspaces.id, workspaceIds))
+    }
     if (userIds.length) {
       await connection.db.delete(authIdentities).where(inArray(authIdentities.userId, userIds))
       await connection.db.delete(users).where(inArray(users.id, userIds))
@@ -98,6 +108,66 @@ describe.skipIf(!connectionUrl)('push devices and notices', () => {
     link = {}
   ) => recordPushNotice(connection.db, { userId: principal.userId, kind, eventKey, link }, now)
 
+  /** A conversation in a members-only project, with one person of the workspace in both. */
+  async function conversation() {
+    const [owner, member] = [await user(), await user()]
+    const { db } = connection
+    const [workspace] = await db
+      .insert(workspaces)
+      .values({
+        name: 'Push',
+        idempotencyKey: `push-${crypto.randomUUID()}`,
+        ownerUserId: owner.principal.userId,
+      })
+      .returning({ id: workspaces.id })
+    const workspaceId = workspace!.id
+    workspaceIds.push(workspaceId)
+    const { userId } = member.principal
+    await db.insert(workspaceMemberships).values([
+      { workspaceId, userId: owner.principal.userId, role: 'owner' },
+      { workspaceId, userId, role: 'member' },
+    ])
+    const [project] = await db
+      .insert(projects)
+      .values({ iconKey: 'lock', name: 'Members', visibility: 'members', workspaceId })
+      .returning({ id: projects.id })
+    await db
+      .insert(projectMembers)
+      .values({ projectId: project!.id, role: 'viewer', userId, workspaceId })
+    const [channel] = await db
+      .insert(channels)
+      .values({
+        idempotencyKey: 'conversation',
+        kind: 'project',
+        projectId: project!.id,
+        title: 'Conversation',
+        visibility: 'participants',
+        workspaceId,
+      })
+      .returning({ id: channels.id })
+    const channelId = channel!.id
+    await db
+      .insert(channelParticipants)
+      .values({ channelId, principalKind: 'user', userId, workspaceId })
+    return {
+      principal: member.principal,
+      link: { workspaceId, channelId },
+      leaveConversation: () =>
+        db.delete(channelParticipants).where(eq(channelParticipants.channelId, channelId)),
+      leaveProject: () =>
+        db.delete(projectMembers).where(eq(projectMembers.projectId, project!.id)),
+    }
+  }
+
+  for (const place of ['conversation', 'project'] as const)
+    test(`a person who left the ${place} is told nothing more about it`, async () => {
+      const { principal, link, ...leave } = await conversation()
+      await device(principal)
+      expect(await record(principal, 'before', 'reply', NOON, link)).toHaveLength(1)
+      await (place === 'project' ? leave.leaveProject() : leave.leaveConversation())
+      expect(await record(principal, 'after', 'reply', NOON, link)).toEqual([])
+    })
+
   test('one fact is sent once to every device, however often it is seen', async () => {
     const { principal } = await user()
     expect(await record(principal, 'before-any-device')).toEqual([])
@@ -115,6 +185,35 @@ describe.skipIf(!connectionUrl)('push devices and notices', () => {
         .toSorted()
     ).toEqual([first.id, second.id].toSorted())
     expect(await record(principal, 'turn-1', 'completed', at(1000))).toEqual([])
+  })
+
+  test('a second question in the same turn is told once more, however often it is seen', async () => {
+    const { principal } = await user()
+    await device(principal)
+    const ask = (again: string | undefined, now: Date) =>
+      recordPushNotice(
+        connection.db,
+        {
+          userId: principal.userId,
+          kind: 'awaiting_input',
+          eventKey: 'turn:waiting',
+          ...(again ? { again: `turn:waiting:${again}` } : {}),
+          link: {},
+        },
+        now
+      )
+    expect(await ask('first', NOON)).toHaveLength(1)
+    expect(await ask(undefined, at(4000))).toEqual([])
+    // An older answer that landed late made the same wait look new.
+    expect(await ask('late', at(4000))).toEqual([])
+    const second = await Promise.all([ask('second', at(60_000)), ask('second', at(60_000))])
+    expect(second.flat()).toHaveLength(1)
+    expect(await ask('late', at(62_000))).toEqual([])
+    expect(await ask(undefined, at(90_000))).toEqual([])
+    expect(await ask('third', at(120_000))).toHaveLength(1)
+    // Two pages that read the turn at once may each know the wait by another name.
+    const names = ['a', 'b', 'c', 'd'].map((name) => ask(name, at(180_000)))
+    expect((await Promise.all(names)).flat()).toHaveLength(1)
   })
 
   test('a device hears only what it asked for', async () => {
@@ -160,6 +259,75 @@ describe.skipIf(!connectionUrl)('push devices and notices', () => {
     expect(await mine(at(62 * 60_000))).toEqual([])
   })
 
+  test('a summary goes out only for updates the person may still see and still wants', async () => {
+    const quietHours = { enabled: true, from: '11:00', to: '13:00', timeZone: '' }
+    const after = at(61 * 60_000)
+    const [left, stopped, stays] = [
+      await conversation(),
+      await conversation(),
+      await conversation(),
+    ]
+    const held = []
+    for (const { principal, link } of [left, stopped, stays]) {
+      const phone = await device(principal, { quietHours })
+      expect(await record(principal, 'held', 'reply', NOON, link)).toEqual([])
+      held.push(phone.id)
+    }
+    await left.leaveConversation()
+    await connection.db
+      .update(pushDevices)
+      .set({ preferences: { ...defaultPushPreferences, quietHours, replies: false } })
+      .where(eq(pushDevices.id, held[1]!))
+    const sent = (await takeHeldPushSummaries(connection.db, after)).map(({ deviceId }) => deviceId)
+    expect(held.filter((id) => sent.includes(id))).toEqual([held[2]!])
+    // What was held is settled either way, so nothing is left to look at again.
+    const rows = await connection.db
+      .select({ held: pushDevices.held })
+      .from(pushDevices)
+      .where(inArray(pushDevices.id, held))
+    expect(rows.map((row) => row.held)).toEqual([0, 0, 0])
+  })
+
+  test('an update no service took goes out in the next summary', async () => {
+    const { principal } = await user()
+    const phone = await device(principal)
+    const [push] = await record(principal, 'busy')
+    // A decision is not an update a summary speaks for.
+    const [ask] = await record(principal, 'ask', 'awaiting_input')
+    await holdPushes(connection.db, [ask!])
+    const mine = async (now: Date) =>
+      (await takeHeldPushSummaries(connection.db, now)).filter(
+        ({ deviceId }) => deviceId === phone.id
+      )
+    expect(await mine(at(60_000))).toEqual([])
+    await holdPushes(connection.db, [push!])
+    const [summary] = await mine(at(60 * 60_000))
+    expect(summary).toMatchObject({ kind: 'summary', address: push!.address })
+    expect(await mine(at(2 * 60 * 60_000))).toEqual([])
+    await holdPushes(connection.db, [summary!])
+    expect(await mine(at(3 * 60 * 60_000))).toHaveLength(1)
+    // It ends with the updates themselves.
+    await holdPushes(connection.db, [summary!])
+    expect(await mine(at(PUSH_NOTICE_LIFETIME_MS + 1000))).toEqual([])
+  })
+
+  test('a browser shows a summary in place of the updates it stands for', async () => {
+    const { principal } = await user()
+    const phone = await device(principal, {
+      quietHours: { enabled: true, from: '11:00', to: '12:30', timeZone: '' },
+    })
+    await record(principal, 'held-1', 'completed', at(10 * 60_000))
+    await record(principal, 'held-2', 'reply', at(20 * 60_000))
+    const morning = at(31 * 60_000)
+    await takeHeldPushSummaries(connection.db, morning)
+    const kinds = async (now: Date) =>
+      (await pendingPushNotices(connection.db, principal, phone.id, now))?.map(({ kind }) => kind)
+    expect(await kinds(morning)).toEqual(['summary'])
+    const later = at(35 * 60_000)
+    await record(principal, 'later', 'failed', later)
+    expect(await kinds(later)).toEqual(['failed', 'summary'])
+  })
+
   test('a burst is limited, and the rest waits for the window to pass', async () => {
     const { principal } = await user()
     const phone = await device(principal)
@@ -190,6 +358,43 @@ describe.skipIf(!connectionUrl)('push devices and notices', () => {
       .from(pushDevices)
       .where(eq(pushDevices.userId, principal.userId))
     expect(rows).toHaveLength(1)
+  })
+
+  test('two pages that change different choices keep both', async () => {
+    const { principal } = await user()
+    const input = {
+      platform: 'web',
+      address: address(),
+      channel: null,
+      sessionId: null,
+      timeZone: 'UTC',
+    } as const
+    // Each page sends every choice as it read them, and the one it changed.
+    const shown = (await registerPushDevice(connection.db, principal, input))!.preferences
+    const save = (change: PushPreferencesChange) =>
+      registerPushDevice(connection.db, principal, { ...input, preferences: shown, change })
+    await Promise.all([save({ replies: false }), save({ quietHours: { enabled: true } })])
+    const last = await save({ quietHours: { from: '21:00' } })
+    expect(last?.preferences).toEqual({
+      ...defaultPushPreferences,
+      replies: false,
+      quietHours: { ...defaultPushPreferences.quietHours, enabled: true, from: '21:00' },
+    })
+    // A renewal changes nothing, whatever this browser remembers.
+    const renewed = await registerPushDevice(connection.db, principal, {
+      ...input,
+      preferences: shown,
+      change: {},
+    })
+    expect(renewed?.preferences).toEqual(last!.preferences)
+    // With nothing stored, what the page showed is kept.
+    await removePushDevice(connection.db, principal, last!.id)
+    const again = await registerPushDevice(connection.db, principal, {
+      ...input,
+      preferences: last!.preferences,
+      change: { errors: false },
+    })
+    expect(again?.preferences).toEqual({ ...last!.preferences, errors: false })
   })
 
   test('a browser another account signs in on stops telling the first one', async () => {
@@ -255,6 +460,65 @@ describe.skipIf(!connectionUrl)('push devices and notices', () => {
     }
     const sent = await takeHeldPushSummaries(connection.db, at(1000), 2)
     expect(sent.map(({ deviceId }) => deviceId)).toEqual(expect.arrayContaining(ready))
+  })
+
+  test('two facts at once take a person’s devices in the same order, so neither is lost', async () => {
+    const { principal: person } = await user()
+    // Stored from the highest id down, so the stored order is the reverse of the id order.
+    const ids = Array.from({ length: 4 }, () => crypto.randomUUID()).toSorted()
+    for (const id of ids.toReversed())
+      await connection.db.insert(pushDevices).values({
+        id,
+        userId: person.userId,
+        platform: 'web',
+        address: address(),
+        preferences: defaultPushPreferences,
+        lastSeenAt: NOON,
+      })
+    let telling: ReturnType<typeof recordPushNotice> | undefined
+    await connection.db.transaction(async (first) => {
+      await first.select().from(pushDevices).where(eq(pushDevices.id, ids[0]!)).for('update')
+      telling = recordPushNotice(
+        connection.db,
+        { userId: person.userId, kind: 'awaiting_approval', eventKey: 'order', link: {} },
+        NOON
+      )
+      expect(await waitsOnLock(connection.db, telling, 'the second fact')).toBe(true)
+      // Waiting for the first device, it holds none of the later ones.
+      const free = await first
+        .select({ id: pushDevices.id })
+        .from(pushDevices)
+        .where(eq(pushDevices.userId, person.userId))
+        .orderBy(pushDevices.id)
+        .for('update', { skipLocked: true })
+      expect(free.map(({ id }) => id)).toEqual(ids)
+    })
+    expect((await telling!).map(({ deviceId }) => deviceId)).toEqual(ids)
+  })
+
+  test('a device that registers while held summaries go out keeps nobody waiting', async () => {
+    const { principal: person } = await user()
+    const phone = await device(person)
+    const laptop = await device(person)
+    await connection.db.update(pushDevices).set({ held: 2 }).where(eq(pushDevices.id, laptop.id))
+    await connection.db.transaction(async (transaction) => {
+      await registerPushDevice(
+        transaction as never,
+        person,
+        {
+          platform: 'web',
+          address: address(),
+          channel: null,
+          deviceId: phone.id,
+          sessionId: null,
+          timeZone: 'UTC',
+        },
+        NOON
+      )
+      const summaries = takeHeldPushSummaries(connection.db, NOON)
+      expect(await waitsOnLock(connection.db, summaries, 'the summaries')).toBe(false)
+      expect((await summaries).map(({ deviceId }) => deviceId)).toContain(laptop.id)
+    })
   })
 
   test('an account keeps its most recent devices only', async () => {

@@ -17,6 +17,7 @@ import {
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { createSignal, For, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { InstructionsDialog, type EditedInstructions } from './instructions-dialog'
 import { createRoamValue } from './live-value'
 import { FILE_ROWS, promptErrorCopy } from './prompts-model'
@@ -49,6 +50,7 @@ export function RoamPromptsSettings(props: { roam: RoamConnection<RoamPromptOps>
   return (
     <>
       <SettingsSection
+        ref={keepFocus}
         title="Instructions"
         help="Agents get these texts from top to bottom. A later one wins where two disagree."
         action={

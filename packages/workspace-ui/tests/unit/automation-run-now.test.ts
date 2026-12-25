@@ -37,6 +37,13 @@ const run = (patch: Partial<AutomationRun> = {}): AutomationRun =>
     ...patch,
   }) as AutomationRun
 
+const approval = (state: 'waiting' | 'succeeded') => ({
+  stepId: 'ok',
+  kind: 'approval' as const,
+  state,
+  attempts: 0,
+})
+
 function service(options: { enabled?: boolean; runs?: () => AutomationRun } = {}) {
   const calls: string[] = []
   return {
@@ -81,7 +88,7 @@ describe('Run now on an automation with agent steps (Dec 21 walk: Morning brief 
     expect(automationRunToast('Morning brief', outcome)).toEqual({
       tone: 'error',
       title:
-        'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Octy › Automations.',
+        'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Machines › Octy › Automations.',
     })
   })
 
@@ -171,6 +178,32 @@ describe('Run now on an automation with agent steps (Dec 21 walk: Morning brief 
     })
     expect(outcome.kind).toBe('stuck')
     expect(clock).toBeGreaterThanOrEqual(AUTOMATION_RUN_DEADLINE_MS)
+  })
+
+  test('a run that waits for the person’s approval is not stopped while it waits', async () => {
+    let clock = 0
+    const decidedAt = 3 * AUTOMATION_RUN_DEADLINE_MS
+    const s = service({
+      runs: () =>
+        clock < decidedAt
+          ? run({ steps: [approval('waiting')] })
+          : clock < decidedAt + AUTOMATION_RUN_DEADLINE_MS / 2
+            ? run({ steps: [approval('succeeded')] })
+            : run({ state: 'succeeded', steps: [approval('succeeded')] }),
+    })
+    const outcome = await runAutomationNow({
+      service: s.service,
+      workspaceId: 'w',
+      automation: brief,
+      inputs: {},
+      confirmPayer: async () => true,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+      },
+    })
+    expect(s.calls).not.toContain('cancel')
+    expect(outcome.kind).toBe('ended')
   })
 
   test('a failed run fails with a toast', () => {

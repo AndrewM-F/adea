@@ -184,44 +184,44 @@ function SectionRows(props: {
         </Show>
       </div>
       <ul class="dev-resources__list">
-        <For each={preview().visible}>
+        <For each={preview().visible} keyed={(item) => item.id}>
           {(item) => (
             <li class="dev-resources__check-row dev-resources__janitor-row">
               <Checkbox
                 class="min-w-0"
                 descriptionClass="min-w-0"
-                checked={props.selected.has(item.id)}
-                disabled={props.busy || (props.full && !props.selected.has(item.id))}
-                label={<span title={janitorItemTitle(item)}>{janitorItemTitle(item)}</span>}
+                checked={props.selected.has(item().id)}
+                disabled={props.busy || (props.full && !props.selected.has(item().id))}
+                label={<span title={janitorItemTitle(item())}>{janitorItemTitle(item())}</span>}
                 description={
                   <MiddlePath
-                    path={item.pathLabel}
-                    {...(item.state === 'measured' || item.state === 'stale'
+                    path={item().pathLabel}
+                    {...(item().state === 'measured' || item().state === 'stale'
                       ? {}
                       : { suffix: 'measuring' })}
                   />
                 }
-                onChange={(value: boolean) => props.onToggle(item.id, value)}
+                onChange={(value: boolean) => props.onToggle(item().id, value)}
               />
               <span class="dev-resources__janitor-side">
-                <span class="dev-resources__server-memory">{formatSize(itemBytes(item))}</span>
-                <Show when={item.modifiedAt}>
+                <span class="dev-resources__server-memory">{formatSize(itemBytes(item()))}</span>
+                <Show when={item().modifiedAt}>
                   {(modified) => (
                     <span class="dev-resources__row-detail">
-                      {janitorAgeLabel(item)} {formatAge(Date.now() - Date.parse(modified()))} ago
+                      {janitorAgeLabel(item())} {formatAge(Date.now() - Date.parse(modified()))} ago
                     </span>
                   )}
                 </Show>
               </span>
-              <Show when={janitorRowBadges(item)}>
+              <Show when={janitorRowBadges(item())}>
                 <span class="dev-resources__janitor-meta">
-                  <ItemBadges item={item} />
+                  <ItemBadges item={item()} />
                   {/* A plain Trash move is what the tab says every item does;
                       only a different disposal is named on the row. */}
-                  <Show when={janitorDisposalLabel(item) !== JANITOR_DISPOSAL_LABELS.trash}>
-                    <Badge variant={item.disposal === 'trash' ? 'outline' : 'warning'} size="sm">
-                      <span class="min-w-0 truncate" title={janitorDisposalLabel(item)}>
-                        {janitorDisposalLabel(item)}
+                  <Show when={janitorDisposalLabel(item()) !== JANITOR_DISPOSAL_LABELS.trash}>
+                    <Badge variant={item().disposal === 'trash' ? 'outline' : 'warning'} size="sm">
+                      <span class="min-w-0 truncate" title={janitorDisposalLabel(item())}>
+                        {janitorDisposalLabel(item())}
                       </span>
                     </Badge>
                   </Show>
@@ -540,10 +540,12 @@ export function JanitorTab(props: {
                 when={sections().length > 0}
                 fallback={<p class="dev-resources__note">Nothing found in the usual places.</p>}
               >
-                <For each={sections()}>
+                {/* By id: sizes and later finds arrive while the person picks, and must not rebuild
+                    the row they are on. */}
+                <For each={sections()} keyed={(section) => section.id}>
                   {(section) => (
                     <SectionRows
-                      section={section}
+                      section={section()}
                       selected={selected()}
                       full={full()}
                       busy={busy()}

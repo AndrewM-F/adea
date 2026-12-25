@@ -23,7 +23,7 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 
 import { mergeMachineUsage, type MergedMachineUsage } from './machine-usage'
 import {
@@ -342,7 +342,8 @@ export function UsageLimitsPane(props: {
   connectedElsewhere?: ReadonlySet<UsageLimitProvider>
 }) {
   const [accounts, setAccounts] = createSignal<readonly UsageLimitAccount[]>()
-  const [busy, setBusy] = createSignal<string>()
+  /** The rows whose change is being saved. */
+  const [busy, setBusy] = createSignal<readonly string[]>([])
   const [error, setError] = createSignal<string>()
   // A sign-in or change that failed is a toast; the rows keep their place.
   createNoticeToast(error, { key: 'usage-limits-error' })
@@ -352,6 +353,9 @@ export function UsageLimitsPane(props: {
   const [key, setKey] = createSignal('')
   /** The form takes its focused control with it, so the keys go back to the button that opened it. */
   const closeKeyForm = (provider: UsageLimitProvider) => {
+    // Another account's form, opened while this one saved, keeps its text.
+    if (keyFor() !== provider) return
+    setKey('')
     setKeyFor(undefined)
     document.querySelector<HTMLElement>(`[data-usage-key="${provider}"]`)?.focus()
   }
@@ -360,7 +364,7 @@ export function UsageLimitsPane(props: {
   // cannot be read is listed as such; the whole list failing leaves this machine's rows alone.
   const [machines, setMachines] = createSignal<readonly MachineUsage[]>([])
 
-  /** Changes made here so far: a refresh that began before one never replaces its answer. */
+  /** Changes begun and finished here: a refresh that began before one never replaces its answer. */
   let changes = 0
   onSettled(() => {
     void props.service
@@ -384,15 +388,49 @@ export function UsageLimitsPane(props: {
   // Each verified account once: this machine's row, else the first machine that shows it.
   const view = createMemo(() => mergeMachineUsage(accounts() ?? [], machines()))
 
+  // Every answer lists all the rows as the shell read them, so one that overlapped another change
+  // may miss it: the rows are then read again once it is in.
+  const apply = async (run: () => Promise<readonly UsageLimitAccount[]>) => {
+    const started = ++changes
+    try {
+      const next = await run()
+      if (changes === started) setAccounts(next)
+    } finally {
+      const alone = changes === started
+      const ended = ++changes
+      if (!alone)
+        void props.service
+          .read()
+          .then((next) => changes === ended && setAccounts(next))
+          .catch(() => undefined)
+    }
+  }
+
   const [renewing, setRenewing] = createSignal<UsageLimitProvider>()
+  // Connect and Sign in go once they worked: the keys that pressed them go on to what took their
+  // place in the row.
+  let pressed: string | undefined
+  createEffect(
+    () => ({ accounts: accounts(), waiting: busy().length > 0 || renewing() !== undefined }),
+    ({ waiting }) => {
+      if (waiting || !pressed) return
+      const active = document.activeElement
+      if (!active || active === document.body) {
+        document
+          .querySelector<HTMLElement>(`[data-usage-row="${pressed}"] :is(button, input)`)
+          ?.focus()
+      }
+      pressed = undefined
+    }
+  )
   const renew = async (account: UsageLimitAccount) => {
     const run = props.service.renew
     if (!run || renewing()) return
-    changes += 1
+    pressed = rowKey(account)
     setRenewing(account.provider)
     setError(undefined)
     try {
-      setAccounts(await run(account.provider))
+      await apply(() => run(account.provider))
     } catch {
       setError(`Signing in to ${account.label} did not finish. Try again.`)
     } finally {
@@ -406,21 +444,23 @@ export function UsageLimitsPane(props: {
     pasted?: string | null,
     profileId?: string
   ) => {
-    changes += 1
-    setBusy(profileId ? `${provider}:${profileId}` : provider)
+    const row = profileId ? `${provider}:${profileId}` : provider
+    if (busy().includes(row)) return false
+    pressed = row
+    setBusy((rows) => [...rows, row])
     setError(undefined)
     try {
-      setAccounts(
-        await (profileId
+      await apply(() =>
+        profileId
           ? props.service.connect(provider, connected, undefined, profileId)
-          : props.service.connect(provider, connected, pasted))
+          : props.service.connect(provider, connected, pasted)
       )
       return true
     } catch {
       setError('That change could not be saved.')
       return false
     } finally {
-      setBusy(undefined)
+      setBusy((rows) => rows.filter((entry) => entry !== row))
     }
   }
 
@@ -450,6 +490,7 @@ export function UsageLimitsPane(props: {
             <>
               <div
                 data-slot="usage-limit-row"
+                data-usage-row={rowKey(account())}
                 data-provider={account().provider}
                 data-profile-id={account().profileId}
                 class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
@@ -474,7 +515,7 @@ export function UsageLimitsPane(props: {
                         size="sm"
                         variant="outline"
                         data-usage-renew={account().provider}
-                        disabled={renewing() !== undefined}
+                        aria-disabled={renewing() !== undefined ? 'true' : undefined}
                         aria-label={`${kind() === 'renew' ? 'Renew sign-in' : 'Sign in'}: ${account().label}`}
                         title={
                           kind() === 'renew'
@@ -535,7 +576,7 @@ export function UsageLimitsPane(props: {
                       fallback={
                         <Button
                           size="sm"
-                          disabled={busy() === rowKey(account())}
+                          aria-disabled={busy().includes(rowKey(account())) ? 'true' : undefined}
                           aria-label={`Connect: ${account().label}${account().profileLabel ? ` (${account().profileLabel})` : ''}`}
                           onClick={() =>
                             void change(account().provider, true, undefined, account().profileId)
@@ -548,7 +589,7 @@ export function UsageLimitsPane(props: {
                       <Switch
                         aria-label={`Show ${account().label}${account().profileLabel ? ` (${account().profileLabel})` : ''} on Home`}
                         checked={account().connected}
-                        disabled={busy() === rowKey(account())}
+                        readOnly={busy().includes(rowKey(account()))}
                         onChange={(checked: boolean) =>
                           void change(account().provider, checked, undefined, account().profileId)
                         }
@@ -564,10 +605,7 @@ export function UsageLimitsPane(props: {
                   onSubmit={(event) => {
                     event.preventDefault()
                     void change(account().provider, true, key()).then((done) => {
-                      if (done) {
-                        setKey('')
-                        closeKeyForm(account().provider)
-                      }
+                      if (done) closeKeyForm(account().provider)
                     })
                   }}
                 >
@@ -589,7 +627,7 @@ export function UsageLimitsPane(props: {
                       />
                       <Button
                         type="submit"
-                        disabled={!key().trim() || busy() === account().provider}
+                        disabled={!key().trim() || busy().includes(account().provider)}
                       >
                         Save
                       </Button>

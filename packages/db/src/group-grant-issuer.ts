@@ -36,7 +36,7 @@
  * the caller drafted is seen as it now is, so keeping that member is refused
  * with its typed reason and a stale draft can never regrant anyone.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 
 import type {
   ChannelSummary,
@@ -101,6 +101,15 @@ export type GroupCreateFromSelectionInput = Readonly<
 >
 
 /**
+ * The id of a group whose creator named none. Its grants and so its payload hash name the group,
+ * so the same request sent again must come to the same id to be answered with the same group.
+ */
+function groupChannelIdFor(workspaceId: string, idempotencyKey: string): string {
+  const hex = createHash('sha256').update(`group\n${workspaceId}\n${idempotencyKey}`).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+/**
  * Atomically create a group from a selection. The creator is founded
  * explicitly, every other member's grant is issued here, and the existing
  * atomic creation path validates and writes them. The roster is exactly what
@@ -112,7 +121,7 @@ export async function createGroupChannelFromSelection(
   principal: UserPrincipalRef,
   input: GroupCreateFromSelectionInput
 ) {
-  const channelId = input.channelId ?? randomUUID()
+  const channelId = input.channelId ?? groupChannelIdFor(workspaceId, input.idempotencyKey.trim())
   const issued = issueGroupGrants({
     groupId: channelId,
     now: input.now,
@@ -249,7 +258,7 @@ export async function setGroupChannelParticipantsFromSelection(
       workspaceId,
     })
     if (!validation.ok) throw new GroupCreationError(validation.rejections)
-    return setGroupChannelParticipantsInTransaction(
+    const replaced = await setGroupChannelParticipantsInTransaction(
       transaction,
       workspaceId,
       channelId,
@@ -261,6 +270,19 @@ export async function setGroupChannelParticipantsFromSelection(
         roster: validation.roster,
       }
     )
+    // Someone just added learns of the group from this event, and every open roster of its version.
+    await appendWorkspaceEvent(transaction, {
+      eventType: 'channel.updated',
+      payload: {
+        actorUserId: principal.userId,
+        channelId,
+        previousVisibility: replaced.channel.visibility,
+        visibility: replaced.channel.visibility,
+        version: replaced.channel.version,
+      },
+      workspaceId,
+    })
+    return replaced
   })
 }
 

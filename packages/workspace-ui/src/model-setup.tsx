@@ -5,6 +5,7 @@ import {
   modelConnectionsQueryKeys,
   useModelConnectionsQuery,
 } from '@adea-ai/data/model-connections'
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { notify } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -50,7 +51,9 @@ export function useModelSetup(client: AgentHqApiClient, workspaceId: () => strin
   const queryClient = useQueryClient()
   const keys = useProviderKeysQuery(client, workspaceId)
   const inventory = useModelConnectionsQuery(client, workspaceId)
-  const [busy, setBusy] = createSignal(false)
+  const [busy, markBusy] = createSignal(false)
+  // The button is disabled while it runs: a refused Start gives it focus back for the next try.
+  const setBusy = keepFocusWhile(markBusy)
   const refreshModels = () =>
     queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all(workspaceId()) })
 
@@ -107,6 +110,17 @@ export function useModelSetup(client: AgentHqApiClient, workspaceId: () => strin
   }
 
   return { block, busy, run }
+}
+
+/**
+ * Why a configured Agent still reads Needs setup. Only what the person has to fix: a host still
+ * starting, or a failed read, is not that.
+ */
+export function agentSetupBlocked(setup: ModelSetup | undefined): string | undefined {
+  const block = setup?.block()
+  return block && ['host_down', 'no_provider', 'no_ready_model'].includes(block.kind)
+    ? block.text
+    : undefined
 }
 
 /**

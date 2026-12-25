@@ -24,6 +24,7 @@ beforeEach(() => clearRecordedToasts())
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()

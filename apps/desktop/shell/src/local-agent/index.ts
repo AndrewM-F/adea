@@ -128,8 +128,8 @@ export function createDeviceLocalAgent(
     externalAgentSecrets?: ExternalAgentSecretStore
     log?: (line: string) => void
     storePath?: string
-    /** Background updates for delivery (adea#439). */
-    activity?: (event: ActivityEvent) => void
+    /** Background updates for delivery (adea#439), and whether a question still waits. */
+    activity?: (event: ActivityEvent, waiting: () => boolean) => void
     /** An agent's message joined this conversation (`LOCAL_CONVERSATION_CHANGED_EVENT`). */
     conversationChanged?: LocalAgentOptions['conversationChanged']
   }>

@@ -592,8 +592,7 @@ export function registerTerminalRuntime(
    * when it starts, and that report lives only in this host's memory: after an app restart (or a
    * shell Core restarted while no viewer was attached) the pane never learned the shell was
    * wrapped and lost its command input for good. A terminal the wrapper launched is seeded from
-   * Core's record instead: its shell, its folder now, and the ADEA prompt mode the wrapper starts
-   * shells in.
+   * Core's record instead: its shell, its folder now, and the prompt mode it was launched in.
    */
   function shellStateFor(entry: AdeaTerminal): Map<string, string> | undefined {
     const known = terminalShellState.get(entry.terminalId)
@@ -610,7 +609,7 @@ export function registerTerminalRuntime(
     const foreground = foregroundProgramLabel(entry.core)
     const seeded = initialShellState({
       shell: guest ? 'bash' : shellKindOf(program),
-      promptMode: 'adea',
+      promptMode: integration()?.promptMode?.(entry.terminalId) ?? 'adea',
       cwd,
       branch: guest ? undefined : (readGitBranch(cwd) ?? ''),
       command: foreground,

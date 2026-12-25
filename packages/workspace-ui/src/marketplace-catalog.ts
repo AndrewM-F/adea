@@ -565,8 +565,9 @@ export function mapRegistryCatalog(
         : undefined)
     const agentPluginsStatus = agentPlugins ? agentPluginsStatusValue(agentPlugins['status']) : ''
     const packageDigest = agentPlugins ? digestValue(agentPlugins['packageDigest']) : undefined
-    const installable =
-      release.contentResolution !== 'metadata-only' && agentPluginsStatus !== 'unavailable'
+    // A release with Agent Plugins components needs a verified installation plan, which nothing
+    // serves yet: `requestInstall` refuses it, so the list doesn't offer it.
+    const installable = release.contentResolution !== 'metadata-only' && !agentPlugins
     const releasePackageDigest = release.packageDigest ?? packageDigest
     const currentInstallation =
       installation &&
@@ -575,8 +576,11 @@ export function mapRegistryCatalog(
       (releasePackageDigest === undefined || installation.packageDigest === releasePackageDigest)
         ? installation
         : undefined
-    const installationStatus = currentInstallation
-      ? currentInstallation.state
+    // What a workspace installed from an earlier release stays its own to remove while the current
+    // release can't be added.
+    const ownInstallation = currentInstallation ?? (installable ? undefined : installation)
+    const installationStatus = ownInstallation
+      ? ownInstallation.state
       : installable
         ? 'available'
         : 'unavailable'
@@ -613,8 +617,8 @@ export function mapRegistryCatalog(
       icons: plugin.icons,
       id: plugin.pluginId,
       installed: installationStatus === 'installed',
-      ...(currentInstallation?.installationId
-        ? { installationId: currentInstallation.installationId }
+      ...(ownInstallation?.installationId
+        ? { installationId: ownInstallation.installationId }
         : {}),
       installationPolicy: installationStatus === 'unavailable' ? 'not-available' : 'available',
       ...(agentPluginsStatus ? { agentPluginsStatus } : {}),

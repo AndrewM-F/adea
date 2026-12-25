@@ -57,7 +57,9 @@ export function SshAdeaMenu(props: {
           type="button"
           variant="outline"
           size="sm"
-          disabled={props.disabled || working()}
+          // While an action runs only the menu's items wait: a disabled trigger would drop the
+          // keyboard focus the closing menu gives back to it.
+          disabled={props.disabled}
           aria-label={`ADEA on ${props.title}`}
           data-ssh-adea-menu={props.machine}
         >
@@ -73,12 +75,17 @@ export function SshAdeaMenu(props: {
           >
             <For each={ACTIONS}>
               {(entry) => (
-                <DropdownMenuItem onSelect={() => void run(entry.action, entry.done)}>
+                <DropdownMenuItem
+                  disabled={working()}
+                  onSelect={() => void run(entry.action, entry.done)}
+                >
                   {entry.label}
                 </DropdownMenuItem>
               )}
             </For>
-            <DropdownMenuItem onSelectAfterClose={() => void run('logs')}>Logs</DropdownMenuItem>
+            <DropdownMenuItem disabled={working()} onSelectAfterClose={() => void run('logs')}>
+              Logs
+            </DropdownMenuItem>
           </Show>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -93,7 +100,12 @@ export function SshAdeaMenu(props: {
                   </span>
                 </DialogTitle>
               </DialogHeader>
-              <pre class="max-h-96 overflow-auto font-mono text-xs text-muted-foreground">
+              <pre
+                role="region"
+                tabindex={0}
+                aria-label="Log lines"
+                class="max-h-96 overflow-auto font-mono text-xs text-muted-foreground"
+              >
                 {lines().length > 0 ? lines().join('\n') : 'No logs yet.'}
               </pre>
             </DialogContent>

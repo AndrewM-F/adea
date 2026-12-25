@@ -19,7 +19,8 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 
 import { keyedRows } from '../keyed-rows'
 import { MessageRow } from '../message-row'
-import { createTranscriptDayKey, createTranscriptDayProjection } from '../transcript-history'
+import { deviceDateFormat } from '../device-date-format'
+import { createTranscriptDays } from '../transcript-history'
 import { WorkspaceEmpty } from '../workspace-states'
 import type { RoamListItem } from './areas'
 import {
@@ -29,8 +30,7 @@ import {
   type EarlierMessage,
 } from './earlier-archive'
 
-const dayText = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' })
-const dayKey = createTranscriptDayKey(dayText)
+const dayText = deviceDateFormat('full-day', { dateStyle: 'full' })
 const NO_AGENTS: ReadonlyMap<string, AgentSummary> = new Map()
 const NO_ARTIFACTS: ReadonlyMap<string, ArtifactSummary> = new Map()
 
@@ -75,6 +75,8 @@ export function EarlierConversation(props: {
   const [failed, setFailed] = createSignal<'missing' | 'unavailable'>()
   const [attempt, setAttempt] = createSignal(0)
   const [thread, setThread] = createSignal<EarlierMessage>()
+  /** The control the thread was opened from, which gets the keyboard back. */
+  let opener: HTMLElement | null = null
   const [replies, setReplies] = createSignal<readonly EarlierMessage[]>()
   const [moreReplies, setMoreReplies] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
@@ -188,11 +190,9 @@ export function EarlierConversation(props: {
     })
   })
 
-  const days = createTranscriptDayProjection(dayKey, (timestamp) =>
-    dayText.format(new Date(timestamp))
-  )
+  const days = createMemo(() => createTranscriptDays(dayText()))
   const rows = keyedRows(
-    createMemo(() => days(loaded()?.messages ?? [])),
+    createMemo(() => days()(loaded()?.messages ?? [])),
     ({ message }) => message.id
   )
 
@@ -265,7 +265,10 @@ export function EarlierConversation(props: {
                 label={nameOf(root)}
                 count={root.replies}
                 root={<EarlierMessageRow message={root} />}
-                onClose={() => setThread(undefined)}
+                onClose={() => {
+                  setThread(undefined)
+                  opener?.focus()
+                }}
               >
                 <Show
                   when={replies()}
@@ -319,7 +322,10 @@ export function EarlierConversation(props: {
                   <EarlierMessageRow
                     message={row.item().message}
                     highlighted={row.key === props.messageId}
-                    onOpenReplies={setThread}
+                    onOpenReplies={(root) => {
+                      opener = document.activeElement as HTMLElement | null
+                      setThread(root)
+                    }}
                   />
                 </>
               )}

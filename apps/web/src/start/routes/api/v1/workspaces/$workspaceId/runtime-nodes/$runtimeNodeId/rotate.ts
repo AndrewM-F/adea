@@ -1,6 +1,11 @@
 import { routeFailureResponse } from '../../../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
-import { findRuntimeNodeChallenge, rotateRuntimeNodeKeys } from '@adea-ai/db'
+import {
+  activeRuntimeNodeSigningKey,
+  findRuntimeNodeChallenge,
+  fingerprintOf,
+  rotateRuntimeNodeKeys,
+} from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../../../../../../../../server/database'
@@ -40,23 +45,44 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
         )
         if (!challenge) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 
-        // The replacement key must prove possession of itself; a rotation signed with
-        // the key being retired is exactly what this refuses.
-        const verified = yield* Effect.promise(() =>
-          verifyRuntimeNodeProof({
-            challengeId: parsed.challengeId,
-            nonce: challenge.nonce,
-            publicKey: parsed.keys.find((key) => key.role === 'signing')!.publicKey,
-            purpose: 'rotate',
-            runtimeNodeId,
-            signature: parsed.signature,
-            workspaceId,
-          })
+        const current = yield* workspaceRouteCommandStep(resolution, () =>
+          activeRuntimeNodeSigningKey(database, workspaceId, runtimeNodeId)
+        )
+
+        // Two proofs: the replacement key proves possession of itself, and the node's current key
+        // approves exactly the keys that replace it.
+        const proof = {
+          challengeId: parsed.challengeId,
+          nonce: challenge.nonce,
+          runtimeNodeId,
+          workspaceId,
+        }
+        const publicKeyOf = (role: 'signing' | 'command_encryption') =>
+          parsed.keys.find((key) => key.role === role)!.publicKey
+        const verified = yield* Effect.promise(
+          async () =>
+            (await verifyRuntimeNodeProof({
+              ...proof,
+              publicKey: publicKeyOf('signing'),
+              purpose: 'rotate',
+              signature: parsed.signature,
+            })) &&
+            (await verifyRuntimeNodeProof({
+              ...proof,
+              publicKey: current.publicKey,
+              purpose: 'rotate_approval',
+              replacementFingerprints: {
+                commandEncryption: fingerprintOf(publicKeyOf('command_encryption')),
+                signing: fingerprintOf(publicKeyOf('signing')),
+              },
+              signature: parsed.currentKeySignature,
+            }))
         )
         if (!verified) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
         return yield* workspaceRouteCommandStep(resolution, async () => {
           const node = await rotateRuntimeNodeKeys(database, {
+            approvedByFingerprint: current.fingerprint,
             challengeId: parsed.challengeId,
             keys: parsed.keys,
             ownerUserId: resolution.principal.userId,

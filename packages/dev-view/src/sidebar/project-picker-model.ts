@@ -115,7 +115,11 @@ export function parseGitRemote(input: string): PickerRemote | undefined {
     host = url.port ? `${url.hostname}:${url.port}` : url.hostname
     path = url.pathname
   }
-  const segments = path.split('/').filter(Boolean)
+  let segments = path.split('/').filter(Boolean)
+  // The address of a page in the repository (a branch, a file, its issues) names the repository:
+  // GitHub's is always owner/repo, and GitLab puts its pages after `/-/`.
+  if (host.toLowerCase() === 'github.com') segments = segments.slice(0, 2)
+  else if (segments.includes('-')) segments = segments.slice(0, segments.indexOf('-'))
   if (segments.length < 2 || host === '') return undefined
   const repositoryWithSuffix = segments.at(-1)!
   const ownerPath = segments.slice(0, -1).join('/')

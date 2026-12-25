@@ -251,20 +251,22 @@ function ChildEvidenceSection(props: {
       </p>
       <Show when={rows().length > 0}>
         <ul class="dev-handoff__child-list">
-          <For each={rows()}>
+          {/* Keyed: the lead's jobs are read again as it works, and a new row would drop the focus on
+              its buttons. */}
+          <For each={rows()} keyed={(row) => row.delegationId}>
             {(row) => (
-              <li class="dev-handoff__child" data-child-state={row.stateText}>
-                <span class="dev-handoff__child-role">{row.role}</span>
-                <Badge variant="outline">{row.stateText}</Badge>
-                <For each={row.qualifiers}>
+              <li class="dev-handoff__child" data-child-state={row().stateText}>
+                <span class="dev-handoff__child-role">{row().role}</span>
+                <Badge variant="outline">{row().stateText}</Badge>
+                <For each={row().qualifiers}>
                   {(text) => <Badge variant="secondary">{text}</Badge>}
                 </For>
-                <span class="dev-handoff__child-id" title={row.delegationId}>
-                  {row.delegationId.slice(0, 8)}
+                <span class="dev-handoff__child-id" title={row().delegationId}>
+                  {row().delegationId.slice(0, 8)}
                 </span>
-                <span class="dev-handoff__child-time">updated {utcTime(row.updatedAt)}</span>
+                <span class="dev-handoff__child-time">updated {utcTime(row().updatedAt)}</span>
                 <Show
-                  when={props.onOpenChild && props.openableChildIds?.includes(row.delegationId)}
+                  when={props.onOpenChild && props.openableChildIds?.includes(row().delegationId)}
                   fallback={
                     <Show when={props.onOpenChild}>
                       <span>Read-only session unavailable</span>
@@ -274,7 +276,7 @@ function ChildEvidenceSection(props: {
                   <Button
                     variant="outline"
                     disabled={props.childOpening}
-                    onClick={() => props.onOpenChild?.(row.delegationId)}
+                    onClick={() => props.onOpenChild?.(row().delegationId)}
                   >
                     Open read-only session
                   </Button>
@@ -282,14 +284,15 @@ function ChildEvidenceSection(props: {
                 <Show when={props.onCancelChild}>
                   {(cancel) => {
                     const pending = () =>
-                      props.childCancelPending?.includes(row.delegationId) === true
-                    const reason = () =>
-                      !row.cancel.available
-                        ? row.cancel.reason
-                        : pending()
-                          ? 'A cancellation request for this job is in flight.'
-                          : undefined
-                    const reasonId = `${baseId}-child-${row.delegationId}-cancel`
+                      props.childCancelPending?.includes(row().delegationId) === true
+                    const reason = () => {
+                      const state = row().cancel
+                      if (!state.available) return state.reason
+                      return pending()
+                        ? 'A cancellation request for this job is in flight.'
+                        : undefined
+                    }
+                    const reasonId = `${baseId}-child-${row().delegationId}-cancel`
                     return (
                       <>
                         <Button
@@ -298,8 +301,8 @@ function ChildEvidenceSection(props: {
                           size="sm"
                           disabled={reason() !== undefined}
                           aria-describedby={reason() === undefined ? undefined : reasonId}
-                          aria-label={`Cancel job: ${row.role}`}
-                          onClick={() => cancel()(row.delegationId, row.role)}
+                          aria-label={`Cancel job: ${row().role}`}
+                          onClick={() => cancel()(row().delegationId, row().role)}
                         >
                           Cancel job
                         </Button>
@@ -326,13 +329,13 @@ function ChildEvidenceSection(props: {
       </Show>
       <Show when={props.jobs.length > 0}>
         <ul class="dev-handoff__job-list" aria-label="Observed child jobs">
-          <For each={props.jobs}>
+          <For each={props.jobs} keyed={(job) => job.jobId}>
             {(job) => (
               <li class="dev-handoff__job">
-                <span class="dev-handoff__child-role">{job.label}</span>
-                <Badge variant="outline">{job.state.replaceAll('_', ' ')}</Badge>
+                <span class="dev-handoff__child-role">{job().label}</span>
+                <Badge variant="outline">{job().state.replaceAll('_', ' ')}</Badge>
                 <span class="dev-handoff__child-time">
-                  {plural(job.descendantCount, 'descendant', 'descendants')}
+                  {plural(job().descendantCount, 'descendant', 'descendants')}
                 </span>
                 <Show when={props.onJobCancel}>
                   {(cancel) => (
@@ -340,9 +343,9 @@ function ChildEvidenceSection(props: {
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={!job.job.available}
-                      aria-label={`${CONTROL_ACTIONS.job_cancel}: ${job.label}`}
-                      onClick={() => cancel()(job.jobId)}
+                      disabled={!job().job.available}
+                      aria-label={`${CONTROL_ACTIONS.job_cancel}: ${job().label}`}
+                      onClick={() => cancel()(job().jobId)}
                     >
                       {CONTROL_ACTIONS.job_cancel}
                     </Button>
@@ -350,13 +353,13 @@ function ChildEvidenceSection(props: {
                 </Show>
                 <p class="dev-handoff__reason">
                   Job:{' '}
-                  {job.job.available
+                  {job().job.available
                     ? 'cancellation is authorized by an authenticated observation.'
-                    : job.job.reason}{' '}
+                    : job().job.reason}{' '}
                   Descendants:{' '}
-                  {job.descendants.available
+                  {job().descendants.available
                     ? 'cancellation is authorized by an authenticated observation.'
-                    : job.descendants.reason}
+                    : job().descendants.reason}
                 </p>
               </li>
             )}

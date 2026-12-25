@@ -11,6 +11,9 @@ test('a refused file operation is told in words, without its error code', () => 
     'It is no longer there. It was moved or deleted.'
   )
   expect(
+    fileErrorText(reply('unauthorized_root', 'worktree canonical root is not a real directory'))
+  ).toBe('The folder of these files is gone. It was moved or deleted.')
+  expect(
     fileErrorText(
       reply('file_changed', 'file identity changed on disk (mtimeNs); no write performed')
     )

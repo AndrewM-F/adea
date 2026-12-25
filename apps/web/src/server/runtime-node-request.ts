@@ -151,15 +151,16 @@ export function parseRuntimeNodeRegistration(body: unknown): RuntimeNodeRegistra
   }
 }
 
-/** A rotation body: the replacement keys plus a proof made with the new key. */
+/** A rotation body: the replacement keys, a proof by the new key and an approval by the current. */
 export function parseRuntimeNodeRotation(body: unknown) {
   if (!body || typeof body !== 'object') return null
   const candidate = body as Record<string, unknown>
   const challengeId = boundedText(candidate.challengeId, 64)
   const keys = parseRuntimeNodeKeys(candidate.keys)
   const signature = parseRuntimeNodeSignature(candidate.signature)
-  if (!challengeId || !keys || !signature) return null
-  return { challengeId, keys, signature }
+  const currentKeySignature = parseRuntimeNodeSignature(candidate.currentKeySignature)
+  if (!challengeId || !keys || !signature || !currentKeySignature) return null
+  return { challengeId, currentKeySignature, keys, signature }
 }
 
 /** A liveness proof body. */

@@ -42,4 +42,22 @@ describe('desktop chat presentation hint', () => {
 
     await expect(reporter.setSession('session')).resolves.toBeUndefined()
   })
+
+  test('a window that comes back to the front names its session again', async () => {
+    const sent: Array<string | undefined> = []
+    const page = new EventTarget()
+    const reporter = createChatPresentationReporter((id) => void sent.push(id))
+    const stop = reporter.resendOnFocus(page)
+    // Nothing is on screen yet, so there is nothing to repeat.
+    page.dispatchEvent(new Event('focus'))
+    await reporter.setSession('session-main')
+    // Another window reported its own session meanwhile; the shell keeps one for the whole app.
+    page.dispatchEvent(new Event('focus'))
+    await reporter.setSession('session-main')
+    expect(sent).toEqual(['session-main', 'session-main'])
+    stop()
+    page.dispatchEvent(new Event('focus'))
+    await reporter.setSession('session-main')
+    expect(sent).toHaveLength(2)
+  })
 })

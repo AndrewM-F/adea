@@ -153,6 +153,8 @@ export interface PublishPorts {
 function check(condition: unknown, error: string): asserts condition {
   if (!condition) throw new Error(error)
 }
+const installScript = (name: string) =>
+  hostNative(() => readFile(resolve(import.meta.dirname, '..', name), 'utf8'))
 const id = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0
 
 export function authorizePreview(
@@ -860,7 +862,12 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
       console.log(
         JSON.stringify({ policy, tag: context.tag, sourceSha: context.source, ...receipt })
       )
-      // The protected publication is the qualified Daily: point adea.dev at it.
+      // The protected publication is the qualified Daily: point adea.dev at it. The job runs from
+      // the released commit, so its install scripts are the release's own.
+      const installers = {
+        'install.sh': yield* installScript('install.sh'),
+        'install.ps1': yield* installScript('install.ps1'),
+      }
       yield* hostNative(() =>
         advanceGithubDaily({
           app: 'adea',
@@ -868,6 +875,7 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
           sourceSha: context.source,
           publishedAt: receipt.publishedAt,
           assets: prepared.assets,
+          installers,
           store: r2Store(process.env),
           readPublic: publicFeed(),
         })

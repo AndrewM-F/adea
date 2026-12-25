@@ -8,7 +8,7 @@ import {
 import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, createUniqueId, flush, Show } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
@@ -84,11 +84,24 @@ export function VirtualSceneDispatch(props: {
   })
   const usable = () => isWorkspaceLeadConversation(props.leadChannel, props.lead)
   const readiness = () => dispatchReadiness(props.workspaceId)
+  // The button and the form take each other's place, so each hands keyboard focus to the other.
+  let trigger: HTMLButtonElement | undefined
+  let form: HTMLFormElement | undefined
+  let message: HTMLTextAreaElement | undefined
+  const noteId = createUniqueId()
   const begin = () => {
     setDraft(props.about ? `About “${props.about}”: ` : '')
     setError(null)
     setSent(false)
     setOpen(true)
+    flush()
+    message?.focus()
+  }
+  const end = () => {
+    const held = form?.contains(document.activeElement)
+    setOpen(false)
+    flush()
+    if (held) trigger?.focus()
   }
   const send = async (event: SubmitEvent) => {
     event.preventDefault()
@@ -112,7 +125,7 @@ export function VirtualSceneDispatch(props: {
       // What was typed while it was sent is the next message, so it stays open.
       if (draft().trim() === bodyText) {
         setDraft('')
-        setOpen(false)
+        end()
       }
       setSent(true)
       props.onSent(channel.id)
@@ -127,14 +140,26 @@ export function VirtualSceneDispatch(props: {
         <Show
           when={open()}
           fallback={
-            <Button size="sm" variant="outline" class="min-w-0" onClick={begin}>
+            <Button
+              ref={(element) => (trigger = element)}
+              size="sm"
+              variant="outline"
+              class="min-w-0"
+              onClick={begin}
+            >
               <span class="truncate">Message {leadName()}</span>
             </Button>
           }
         >
-          <form class="grid gap-2" onSubmit={(event) => void send(event)}>
+          <form
+            ref={(element) => (form = element)}
+            class="grid gap-2"
+            onSubmit={(event) => void send(event)}
+          >
             <Textarea
+              ref={(element: HTMLTextAreaElement) => (message = element)}
               aria-label={`Message ${leadName()}`}
+              aria-describedby={readiness().note ? noteId : undefined}
               rows={2}
               value={draft()}
               onInput={(event) => setDraft(event.currentTarget.value)}
@@ -144,18 +169,24 @@ export function VirtualSceneDispatch(props: {
                 type="submit"
                 size="sm"
                 class="max-w-full min-w-0"
-                disabled={!draft().trim() || !readiness().canSend || createMessage.isPending}
+                disabled={!draft().trim() || !readiness().canSend}
+                // Not `disabled` while it sends: a refused send leaves the focus where it was.
+                aria-disabled={createMessage.isPending ? 'true' : undefined}
               >
                 <span class="truncate">Send to {leadName()}</span>
               </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+              <Button type="button" size="sm" variant="ghost" onClick={end}>
                 Cancel
               </Button>
             </div>
           </form>
         </Show>
         <Show when={open() && readiness().note}>
-          {(note) => <p class="text-xs text-muted-foreground">{note()}</p>}
+          {(note) => (
+            <p id={noteId} class="text-xs text-muted-foreground">
+              {note()}
+            </p>
+          )}
         </Show>
       </div>
     </Show>

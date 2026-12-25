@@ -707,9 +707,7 @@ export function serveStatusLine(
     case 'pairing_update_required':
       return 'This ADEA version is too old for the workspace. Run adea update, then restart adea serve, or run adea service install again if you use a service.'
     default:
-      return status.startsWith('pairing_')
-        ? `not serving: pairing failed (${status.slice('pairing_'.length)}); retrying`
-        : status
+      return status
   }
 }
 

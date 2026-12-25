@@ -57,6 +57,53 @@ export function selectionRecoveryNotice(reason: DevSelectionReason): string | un
   return reason === 'project_empty' ? undefined : RECOVERY_COPY[reason]
 }
 
+/**
+ * The notice for each selection as it settles, less those for what the person just did here:
+ * - closing the open session, when nothing was asked in it, deletes it: that is no broken link;
+ * - closing a project's last session leaves the project with none, and the next one started in it
+ *   does not stand in for the closed one.
+ */
+export function createSelectionNotices(): (
+  requested: Pick<DevSelectionInput, 'requestedProjectId' | 'requestedSessionId'>,
+  result: DevSelection
+) => string | undefined {
+  let opened: string | undefined
+  let closedLast: string | undefined
+  return ({ requestedProjectId, requestedSessionId }, result) => {
+    if (result.status === 'resolved') {
+      opened = result.runtimeSessionId
+      closedLast = undefined
+    }
+    // A defaulting mount (no requested IDs) is silent.
+    if (result.status !== 'recovered' || !(requestedProjectId || requestedSessionId))
+      return undefined
+    if (requestedSessionId) {
+      if (result.reason === 'project_empty') closedLast = requestedSessionId
+      if (result.reason === 'session_missing' && requestedSessionId === opened) return undefined
+      if (result.reason === 'session_archived' && requestedSessionId === closedLast)
+        return undefined
+    }
+    return selectionRecoveryNotice(result.reason)
+  }
+}
+
+/**
+ * Whether the asked-for project is one this window already showed and that is gone since: it was
+ * removed, or could not be added. That is not a link that failed, so nothing is said about one,
+ * and with no project left the request is dropped.
+ */
+export function requestedProjectRemoved(
+  result: DevSelection,
+  requestedProjectId: string | null | undefined,
+  shown: ReadonlySet<string>
+): boolean {
+  if (!requestedProjectId || !shown.has(requestedProjectId)) return false
+  return (
+    result.status === 'empty' ||
+    (result.status === 'recovered' && result.reason === 'project_missing')
+  )
+}
+
 export type DevSelection =
   | Readonly<{ status: 'resolved'; projectId: string; runtimeSessionId: string; stale?: boolean }>
   | Readonly<{

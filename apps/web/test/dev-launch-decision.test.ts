@@ -921,3 +921,42 @@ test('the panel default model is the workspace default, and launching it takes t
     attachTerminal: false,
   })
 })
+
+test('Customize offers no model for a harness whose terminal takes none, and its launch names none', async () => {
+  const none = { harness() {}, model() {}, effort() {} }
+  const models = [{ id: 'gpt-5', displayName: 'GPT-5', capabilities: [] }]
+  const goose = { id: 'inst-goose', family: 'goose', name: 'Goose', acp: false, models }
+  const hosted = { ...facts(), local: false, installations: [goose] }
+  const offered = (acp: boolean) =>
+    launchCustomization({ ...hosted, installations: [{ ...goose, acp }] }, {}, none).modelOptions
+  expect(offered(false)).toEqual([])
+  expect(offered(true)).toHaveLength(1)
+
+  const created: Record<string, unknown>[] = []
+  const sent: Record<string, unknown>[] = []
+  const decision = decide({
+    client: recorder(sent),
+    loadFacts: async () => hosted,
+    runtime: runtimeWith([{ ...entry('inst-goose', 'goose'), models }]),
+    model: {
+      create: async (input: Record<string, unknown>) => (
+        created.push(input),
+        { runtimeSessionId: 's' }
+      ),
+    } as never,
+  })
+  const request = decision.decisionRequest({
+    mode: 'customize',
+    objective: 'go',
+    explicitPins: { harness: { harnessId: 'goose' } },
+  })
+  // The Control Plane still gets the model it asks for, so nobody is stopped for not picking one.
+  await decision.decisionConsumer.client.resolve(request).catch(() => {})
+  expect(sent).toHaveLength(1)
+  await decision.decisionConsumer.onResolved(
+    resolved(request, 'goose', { modelId: 'gpt-5' }),
+    request
+  )
+  expect(created[0]).toMatchObject({ attachTerminal: true, harnessDefaultModel: true })
+  expect(created[0]).not.toHaveProperty('modelId')
+})

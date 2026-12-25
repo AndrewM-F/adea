@@ -124,6 +124,14 @@ describe('versioned runtime interaction payloads', () => {
       { ...withoutDigest, eligibility, standingRule: offer.standingRule },
     ])
       expect(() => decodeRuntimeInteractionPayload('approval.requested', forged)).toThrow()
+    // A harness's question names its own command, which no approval can.
+    const harness = { eligible: true, command: 'dev.harness.question-answer' }
+    expect(
+      decodeRuntimeInteractionPayload('question.requested', { ...requested, eligibility: harness })
+    ).toEqual({ ...requested, eligibility: harness })
+    expect(() =>
+      decodeRuntimeInteractionPayload('approval.requested', { ...approval, eligibility: harness })
+    ).toThrow()
     // A question cannot name the approval command.
     expect(() =>
       decodeRuntimeInteractionPayload('question.requested', {

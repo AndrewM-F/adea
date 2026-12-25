@@ -5,6 +5,7 @@
  * state, and the newest run's output with Stop and Run again. Loaded on first use.
  */
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type {
   ProjectAction,
@@ -87,6 +88,11 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
     return id ? latest().get(id) : undefined
   })
 
+  const runningRun = () => {
+    const run = selectedRun()
+    return run?.state === 'running' ? run : undefined
+  }
+
   const applySet = (next: ProjectActionSet) => {
     setSet(next)
     setSelectedId(keepSelection(next, selectedId()))
@@ -116,17 +122,23 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
     return () => clearInterval(timer)
   })
 
+  // Approve setup gives way to the switch it turns on, and the switch waits for its save.
+  let setupRow: HTMLElement | undefined
+  const holdBusy = keepFocusWhile(setBusy, () =>
+    setupRow?.querySelector<HTMLElement>('button, input, [role="switch"]')
+  )
+
   // Work can outlive the dialog: its failure is still said.
   const outcome = createOutcome(setError)
   const act = async (work: () => Promise<string | undefined>) => {
     if (busy()) return
-    setBusy(true)
+    holdBusy(true)
     // Cleared first, so the same failure twice toasts twice.
     setError(undefined)
     try {
       outcome(await work())
     } finally {
-      setBusy(false)
+      holdBusy(false)
     }
   }
 
@@ -266,6 +278,9 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                       aria-label="Worktree setup"
                       class="flex flex-wrap items-center gap-3"
                       data-dev-project-actions-setup=""
+                      ref={(element) => {
+                        setupRow = element
+                      }}
                     >
                       <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                         <Text as="span" variant="label">
@@ -381,43 +396,29 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                               </Text>
                             </div>
                           </Show>
+                          {/* One button for every state, so the keyboard stays on it from Run to Stop
+                              and back. `act` ignores a press while one is being answered. */}
                           <div class="flex flex-wrap gap-2">
-                            <Show
-                              when={selectedRun()?.state === 'running' ? selectedRun() : undefined}
-                              fallback={
-                                <Show
-                                  when={action().approval === 'approved'}
-                                  fallback={
-                                    <Button
-                                      size="sm"
-                                      disabled={busy() || action().disabled}
-                                      onClick={() => void approve(action(), true)}
-                                    >
-                                      Approve and run
-                                    </Button>
-                                  }
-                                >
-                                  <Button
-                                    size="sm"
-                                    disabled={busy() || action().disabled}
-                                    onClick={() => void start(action())}
-                                  >
-                                    {selectedRun() ? 'Run again' : 'Run'}
-                                  </Button>
-                                </Show>
-                              }
+                            <Button
+                              size="sm"
+                              variant={runningRun() ? 'outline' : 'default'}
+                              disabled={!runningRun() && action().disabled}
+                              aria-busy={busy() ? 'true' : undefined}
+                              onClick={() => {
+                                const run = runningRun()
+                                if (run) void stop(run)
+                                else if (action().approval === 'approved') void start(action())
+                                else void approve(action(), true)
+                              }}
                             >
-                              {(run) => (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={busy()}
-                                  onClick={() => void stop(run())}
-                                >
-                                  Stop
-                                </Button>
-                              )}
-                            </Show>
+                              {runningRun()
+                                ? 'Stop'
+                                : action().approval !== 'approved'
+                                  ? 'Approve and run'
+                                  : selectedRun()
+                                    ? 'Run again'
+                                    : 'Run'}
+                            </Button>
                           </div>
                           <Show when={selectedRun()}>
                             {(run) => (

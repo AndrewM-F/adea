@@ -13,6 +13,7 @@ import { createFirstRunController, projectFirstRun } from './index'
 import { ChatRuntimeError } from '../model/commands'
 import { createHarnessInstallController } from '../../harness-install'
 import { gitButlerOfferOpen } from '../../gitbutler/offer-open'
+import { createFocusKeeper } from '../../focus-return'
 import { HarnessInstallDialog } from '../../harness-install-picker'
 import './onboarding.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -129,9 +130,24 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   const startLabel = () =>
     state().actions.find((entry) => entry.kind === 'start')?.label ?? 'Start conversation'
 
+  // Starting and refreshing disable or replace the field and the step's buttons. Keyboard focus comes
+  // back to them, or goes to what the next step asks for.
+  let surface: HTMLElement | undefined
+  const place = createFocusKeeper(() =>
+    surface?.querySelector<HTMLElement>('textarea, .dev-onboarding__actions button')?.focus()
+  )
+  createEffect(
+    () => ({ working: pending() || props.refreshing === true, changed: state() }),
+    ({ working }) => place.settle(working)
+  )
+
   // Laid out like Agent view's new conversation: a title over a centered composer, no card.
   return (
     <main
+      ref={(element) => {
+        surface = element
+        place.watch(element)
+      }}
       class="dev-onboarding"
       aria-busy={pending() || state().busy || props.refreshing ? 'true' : 'false'}
     >

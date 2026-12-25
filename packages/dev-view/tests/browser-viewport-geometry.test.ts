@@ -11,6 +11,7 @@ import {
   paneBoxFor,
   viewportFor,
   wheelDelta,
+  wheelScrollsPane,
 } from '../src/browser/browser-viewport-geometry'
 
 describe('device scale', () => {
@@ -160,6 +161,36 @@ describe('wheel deltas', () => {
       x: 0,
       y: 20,
     })
+  })
+})
+
+describe('a wheel over a page drawn larger than the pane', () => {
+  const pane = {
+    scrollLeft: 0,
+    scrollTop: 0,
+    scrollWidth: 2880,
+    scrollHeight: 1800,
+    clientWidth: 430,
+    clientHeight: 780,
+  }
+
+  test('moves the pane until its edge, then the page', () => {
+    expect(wheelScrollsPane({ x: 0, y: 40 }, pane)).toBe(true)
+    expect(wheelScrollsPane({ x: 40, y: 0 }, pane)).toBe(true)
+    expect(wheelScrollsPane({ x: 0, y: -40 }, pane)).toBe(false)
+    expect(wheelScrollsPane({ x: 0, y: 40 }, { ...pane, scrollTop: 1019.5 })).toBe(false)
+    expect(wheelScrollsPane({ x: 0, y: -40 }, { ...pane, scrollTop: 1019.5 })).toBe(true)
+  })
+
+  test('follows the direction of most of the gesture', () => {
+    const atBottom = { ...pane, scrollTop: 1020 }
+    expect(wheelScrollsPane({ x: 2, y: 40 }, atBottom)).toBe(false)
+    expect(wheelScrollsPane({ x: 40, y: 2 }, atBottom)).toBe(true)
+  })
+
+  test('goes to the page when all of it is in view', () => {
+    const fits = { ...pane, scrollWidth: 430, scrollHeight: 780 }
+    expect(wheelScrollsPane({ x: 0, y: 40 }, fits)).toBe(false)
   })
 })
 

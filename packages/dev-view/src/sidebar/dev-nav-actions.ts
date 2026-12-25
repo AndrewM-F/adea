@@ -4,7 +4,7 @@
  * registry operation with the worktree's resource binding where the registry
  * requires one, and reports a refusal as a message instead of throwing.
  */
-import type { Repo, Scope } from '@adea-ai/types/dev-runtime'
+import type { Repo, RepoInspection, Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_files_openExternal,
   devOperationMetadataFor_dev_git_status,
@@ -90,7 +90,14 @@ export function authorizeRoot(
 export function createWorktree(
   runtime: Execute,
   scope: Scope,
-  input: Readonly<{ projectId: string; repoId: string; baseRef: string; branchName: string }>
+  input: Readonly<{
+    projectId: string
+    repoId: string
+    baseRef: string
+    branchName: string
+    /** The secret-like files the person ticked; absent until they were asked. */
+    includeApprovals?: readonly string[]
+  }>
 ): Promise<DevNavActionResult<unknown>> {
   return run(runtime, devOperationMetadataFor_dev_worktree_create, {
     scope,
@@ -108,6 +115,23 @@ export function baseNotUpdatedNote(created: unknown): string | undefined {
   return typeof remote === 'string' && remote !== ''
     ? `Started from the local base. It may be behind ${remote}.`
     : undefined
+}
+
+/** The secret-like files a refused create asks about: nothing was made, and the person chooses. */
+export function secretFilesToChoose(
+  result: DevNavActionResult<unknown>
+): readonly string[] | undefined {
+  if (result.ok || result.remediation?.action !== 'choose_secret_files') return undefined
+  const paths = Object.values(result.remediation.parameters ?? {})
+  return paths.length > 0 ? paths : undefined
+}
+
+/** The one-line note naming the secret-like files a new worktree was made without. */
+export function secretFilesLeftOutNote(created: unknown): string | undefined {
+  const paths = (created as { secretFilesLeftOut?: unknown } | undefined)?.secretFilesLeftOut
+  if (!Array.isArray(paths) || paths.length === 0) return undefined
+  const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
+  return `Not copied into the worktree: ${paths.slice(0, 5).join(', ')}${more}.`
 }
 
 /** The one-line note for a worktree kept out of a project whose `.adea` folder is a link. */
@@ -369,7 +393,8 @@ export function openWorktreeExternally(
 /**
  * Looks again at a project's folders that were plain folders when they were added: one a person
  * has since run `git init` in is a Git repository now, and gets its main checkout. Answers whether
- * one did, or `folder` when they are all still plain; undefined when the project has none.
+ * one did, or `folder` when they are all still plain, with the repository a folder lies in when it
+ * is part of one; undefined when the project has none.
  */
 export async function recheckPlainFolders(
   runtime: Execute,
@@ -377,7 +402,7 @@ export async function recheckPlainFolders(
   projectId: string,
   /** Only this folder of the project. */
   repoId?: string
-): Promise<'git' | 'folder' | undefined> {
+): Promise<'git' | 'folder' | Readonly<{ insideGitRoot: string }> | undefined> {
   const listed = await run<{ items: readonly Repo[] }>(
     runtime,
     devOperationMetadataFor_dev_repo_list,
@@ -389,17 +414,19 @@ export async function recheckPlainFolders(
       )
     : []
   if (plain.length === 0) return undefined
-  const kinds = await Promise.all(
+  const seen = await Promise.all(
     plain.map(async (repo) => {
-      const seen = await run<{ repo: Repo }>(runtime, devOperationMetadataFor_dev_repo_inspect, {
+      const reply = await run<RepoInspection>(runtime, devOperationMetadataFor_dev_repo_inspect, {
         scope,
         body: { repoId: repo.id, refresh: true },
         resource: { kind: 'repository', id: repo.id, generation: repo.version },
       })
-      return seen.ok ? seen.value.repo.kind : 'folder'
+      return reply.ok ? reply.value : undefined
     })
   )
-  return kinds.includes('git') ? 'git' : 'folder'
+  if (seen.some((inspection) => inspection?.repo.kind === 'git')) return 'git'
+  const insideGitRoot = seen.find((inspection) => inspection?.insideGitRoot)?.insideGitRoot
+  return insideGitRoot === undefined ? 'folder' : { insideGitRoot }
 }
 
 /** Start a session on a worktree that has none (`dev.session.create`). */

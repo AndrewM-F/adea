@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import { PreferenceSaveOutcomeUnknown } from '../../src/preferences'
+import { createBrowserSettingsProvider, PreferenceSaveOutcomeUnknown } from '../../src/preferences'
 import {
   defaultWorkspacePreferences,
   type DeviceSyncService,
@@ -112,7 +112,8 @@ const button = (container: HTMLElement, name: string) =>
 const panel =
   (
     services?: WorkspacePlatformServices,
-    section: 'account' | 'device-sync' | 'input-notifications' = 'device-sync'
+    section: 'account' | 'agents' | 'device-sync' | 'input-notifications' = 'device-sync',
+    onSelectSection: (section: string) => void = () => undefined
   ) =>
   () => (
     <WorkspaceSettingsPanel
@@ -122,7 +123,7 @@ const panel =
       agents={[]}
       busy={false}
       onClose={() => undefined}
-      onSelectSection={() => undefined}
+      onSelectSection={onSelectSection}
       onOpenAgents={() => undefined}
       onSignIn={() => undefined}
       onSignOut={() => undefined}
@@ -145,15 +146,15 @@ describe('device sync settings', () => {
     expect(text(container)).toContain("End-to-end encrypted. ADEA can't read it.")
     expect(button(container, 'Change…')).toBeDefined()
     expect(button(container, 'Show in Finder')).toBeDefined()
-    // Only files sync today; the other kinds are shown off, disabled and labelled.
-    for (const kind of ['Session history', 'Artifacts']) {
-      const toggle = container.querySelector<HTMLInputElement>(
-        `input[aria-label="${kind}, coming soon"]`
-      )
-      expect(toggle?.checked).toBe(false)
+    // One switch turns on all three kinds (pi-device/sync/index.ts), so each reads as on.
+    for (const kind of ['Files in the synced folder', 'Session history', 'Artifacts']) {
+      const toggle = container.querySelector<HTMLInputElement>(`input[aria-label="${kind}"]`)
+      expect(toggle?.checked).toBe(true)
       expect(toggle?.disabled).toBe(true)
     }
-    expect(text(container).match(/Coming soon/g)).toHaveLength(2)
+    expect(text(container)).not.toContain('Coming soon')
+    // The artifacts folder is not the synced folder, so the row names it.
+    expect(text(container)).toContain('~/Adea/Artifacts')
     // Plain copy only.
     expect(text(container)).not.toMatch(/\bCK\b|DEK|ciphertext|keyring/i)
   })
@@ -165,6 +166,12 @@ describe('device sync settings', () => {
       { approval: { fingerprint: 'ab12-cd34', expiresAt: '2026-10-31T00:10:00.000Z' } },
       'Needs approval',
       'Approve this computer on another of your machines to start syncing. Open ADEA there and check that the request shows ab12-cd34.',
+    ],
+    [
+      'synced',
+      { refused: 1, conflicts: 2 },
+      'Not all synced',
+      'Some changes could not sync to your other machines.',
     ],
     ['synced', { conflicts: 2 }, '2 conflicts', 'Both copies kept (“conflict”)'],
     [
@@ -210,6 +217,13 @@ describe('device sync settings', () => {
     await waitFor(() => recordedTitles().length > 0, 'the toast')
     expect(recordedTitles()).toEqual(['Sync starts when Octy runs on this computer.'])
     expect(button(container, 'Sign in')).toBeUndefined()
+  })
+
+  test('Storage shows no empty section while there is no usage to show', async () => {
+    const { service } = fakeService({ enabled: false, state: 'off', usage: undefined })
+    const container = mount(() => <DeviceSyncSettings service={service} />)
+    await waitFor(() => badge(container) === 'Off', 'the off badge')
+    expect(text(container)).not.toContain('Storage')
   })
 
   test('the switch asks the shell to turn sync off and on', async () => {
@@ -472,8 +486,10 @@ describe('device sync settings', () => {
         throw new Error('disk full')
       },
     }
-    mount(panel({ settings }, 'input-notifications'))
+    const unread = mount(panel({ settings }, 'input-notifications'))
     await waitFor(() => recordedTitles().length > 0, 'the load failure')
+    // Nothing was saved, so nothing is announced as a failed save.
+    expect(text(unread)).not.toContain('could not be saved')
     expect(recordedTitles()).toEqual(['Couldn’t load settings. Try again.'])
     clearRecordedToasts()
 
@@ -483,6 +499,35 @@ describe('device sync settings', () => {
     soundSwitch(container)!.click()
     await waitFor(() => recordedTitles().length > 0, 'the save failure')
     expect(recordedTitles()).toEqual(['Couldn’t save settings. Try again.'])
+  })
+
+  test('two browser tabs with Settings open keep each other’s changes', async () => {
+    const values = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    }
+    const tab = () => {
+      const settings = createBrowserSettingsProvider(storage)
+      return { settings, view: mount(panel({ settings }, 'input-notifications')) }
+    }
+    const [first, second] = [tab(), tab()]
+    await waitFor(
+      () =>
+        soundSwitch(first.view)?.checked === true && approvalSwitch(second.view)?.checked === true,
+      'both tabs'
+    )
+    soundSwitch(first.view)!.click()
+    await waitFor(() => values.size === 1, 'the first save')
+    approvalSwitch(second.view)!.click()
+    await waitFor(
+      () => [...values.values()].join().includes('"notifyApprovals":false'),
+      'the second'
+    )
+    expect(await first.settings.load()).toMatchObject({
+      notificationSound: false,
+      notifyApprovals: false,
+    })
   })
 
   test('a failed non-revertable setting remains in the next update while still displayed', async () => {
@@ -728,4 +773,11 @@ test('the status poll waits while the window is hidden and reads again on return
     // The document's own getter answers again.
     delete (document as { visibilityState?: unknown }).visibilityState
   }
+})
+
+test('Harnesses and accounts opens the Harnesses page, which lists both', () => {
+  const opened: string[] = []
+  const container = mount(panel(undefined, 'agents', (section) => opened.push(section)))
+  button(container, 'Open Harnesses')?.click()
+  expect(opened).toEqual(['machine-agents'])
 })

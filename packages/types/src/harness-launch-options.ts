@@ -104,3 +104,24 @@ export function offeredEffortLevels(
   const levels = harnessEffortLevels(family).filter((level) => advertised.has(level))
   return levels.length > 0 ? levels : CODEX_COMMON_LEVELS
 }
+
+/**
+ * The families whose terminal takes the model a launch names. Any other family starts on its own
+ * model there, so a picker offers it no model to choose; in a chat (ACP) its models still apply.
+ */
+export const TERMINAL_MODEL_FAMILIES = [
+  'auggie',
+  'claude-code',
+  'codex',
+  'copilot',
+  'cursor',
+  'gemini',
+  'kilo',
+  'opencode',
+  'pi',
+] as const
+
+/** Whether a terminal launch of this family runs on the model it names. */
+export function takesTerminalModel(family: string | undefined): boolean {
+  return TERMINAL_MODEL_FAMILIES.some((known) => known === family)
+}

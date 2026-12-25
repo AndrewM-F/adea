@@ -16,7 +16,7 @@
 // and containment is re-proven through the roots authority immediately before
 // any git read.
 import { lstatSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { isPathInside } from '../../path-contains'
 
@@ -186,6 +186,16 @@ export function registerRepoRuntime(input: {
     const head = lstatSync(join(canonicalRoot, 'HEAD'), { throwIfNoEntry: false })
     if (head) throw devError('not_git_repo', 'bare repositories are unsupported')
     return 'folder'
+  }
+
+  /** The Git repository a plain folder lies in (a package of a monorepo), if any. */
+  function enclosingGitRoot(canonicalRoot: string): string | undefined {
+    let folder = canonicalRoot
+    while (dirname(folder) !== folder) {
+      folder = dirname(folder)
+      if (lstatSync(join(folder, '.git'), { throwIfNoEntry: false })) return folder
+    }
+    return undefined
   }
 
   /** Canonical git identity from local config only — no network. The remote
@@ -464,10 +474,12 @@ export function registerRepoRuntime(input: {
       }
     }
     if (record.kind !== 'git') {
+      const insideGitRoot = enclosingGitRoot(record.canonicalRoot)
       return {
         repo: toRepoDto(record),
         rootIdentity: identity,
         dirty: false,
+        ...(insideGitRoot !== undefined ? { insideGitRoot } : {}),
         observedAt,
       }
     }

@@ -13,6 +13,11 @@
 // sends the bare body or `{ catalog }`: it is still schema-checked and size-capped, and per-file
 // hashes still hold at install, but its apps are unverified.
 //
+// The signature and the digest cover the whole document as it was sent. An entry this ADEA can't read
+// (a permission or field added later) is then left out by itself: it is never offered, and the other
+// entries, the revocations and the sequence count as before. A revocation it can't read fails the
+// document, since ignoring one would keep a withdrawn app running.
+//
 // Freshness: a catalog carries a `sequence` that never goes down for a source (an old, validly
 // signed catalog cannot be replayed to bring back a revoked version once a newer one was seen).
 // `expiresAt` is optional: a source that sets it stops working after that date; the community
@@ -82,7 +87,18 @@ export type CatalogBody = Readonly<{
   revoked: readonly CatalogRevocation[]
 }>
 
-type SignedCatalog = Readonly<{ catalog: CatalogBody; keyId?: string; signature?: string }>
+type SignedCatalog = Readonly<{
+  /** The entries this ADEA can read; everything else is as it was sent. */
+  catalog: CatalogBody
+  /** The body as it was sent, which is what was signed. */
+  sent: CatalogBody
+  skipped: readonly SkippedEntry[]
+  keyId?: string
+  signature?: string
+}>
+
+/** An entry this ADEA can't read, with what it calls itself. */
+type SkippedEntry = Readonly<{ index: number; id?: string; version?: string }>
 
 type CatalogRefusal =
   | 'catalog_invalid'
@@ -283,11 +299,18 @@ function parseSignedCatalog(raw: unknown): SignedCatalog | null {
   if (body.expiresAt !== undefined && !isTimestamp(body.expiresAt)) return null
   if (!Array.isArray(body.apps) || body.apps.length > 2000) return null
   if (!Array.isArray(body.revoked) || body.revoked.length > 2000) return null
-  const apps = body.apps.map(parseEntry)
   const revoked = body.revoked.map(parseRevocation)
-  if (apps.some((entry) => entry === null) || revoked.some((entry) => entry === null)) return null
+  if (revoked.some((entry) => entry === null)) return null
+  const apps: CatalogEntry[] = []
+  const skipped: SkippedEntry[] = []
   const seen = new Set<string>()
-  for (const entry of apps as CatalogEntry[]) {
+  for (const [index, item] of body.apps.entries()) {
+    const entry = parseEntry(item)
+    if (!entry) {
+      skipped.push(skippedEntry(item, index))
+      continue
+    }
+    apps.push(entry)
     const key = `${entry.id}@${entry.version}`
     if (seen.has(key)) return null
     seen.add(key)
@@ -295,15 +318,26 @@ function parseSignedCatalog(raw: unknown): SignedCatalog | null {
   return Object.freeze({
     ...(typeof raw.keyId === 'string' ? { keyId: raw.keyId } : {}),
     ...(typeof raw.signature === 'string' ? { signature: raw.signature } : {}),
+    sent: body as unknown as CatalogBody,
+    skipped: Object.freeze(skipped),
     catalog: Object.freeze({
       schema: APP_CATALOG_SCHEMA,
       source: body.source,
       sequence: body.sequence,
       issuedAt: body.issuedAt,
       ...(body.expiresAt === undefined ? {} : { expiresAt: body.expiresAt }),
-      apps: Object.freeze(apps as CatalogEntry[]),
+      apps: Object.freeze(apps),
       revoked: Object.freeze(revoked as CatalogRevocation[]),
     }),
+  })
+}
+
+function skippedEntry(raw: unknown, index: number): SkippedEntry {
+  const { id, version } = isRecord(raw) ? raw : {}
+  return Object.freeze({
+    index,
+    ...(isAppId(id) ? { id } : {}),
+    ...(isSemver(version) ? { version } : {}),
   })
 }
 
@@ -319,7 +353,7 @@ function signatureValid(signed: SignedCatalog, key: CatalogKey): boolean {
     const signature = Buffer.from(signed.signature, 'base64')
     return (
       signature.length === 64 &&
-      verify(null, catalogSigningPayload(signed.catalog), publicKey, signature)
+      verify(null, catalogSigningPayload(signed.sent), publicKey, signature)
     )
   } catch {
     return false
@@ -333,6 +367,8 @@ type VerifiedCatalog = Readonly<{
   /** True when a key the source trusts signed it. */
   verified: boolean
   digest: string
+  /** Entries left out of `catalog` because this ADEA can't read them. */
+  skipped: readonly SkippedEntry[]
 }>
 
 export type CatalogVerification =
@@ -356,17 +392,24 @@ export function verifyCatalog(
     lastSequence?: number
     /** Digest accepted at that sequence, when recorded by this version of the host. */
     lastDigest?: string
+    /** For publishing: one entry that can't be read refuses the catalog. */
+    everyEntry?: boolean
   }>
 ): CatalogVerification {
   const signed = parseSignedCatalog(raw)
-  if (!signed) return { ok: false, code: 'catalog_invalid' }
+  if (!signed || (options.everyEntry && signed.skipped.length > 0))
+    return { ok: false, code: 'catalog_invalid' }
   if (options.source !== undefined && signed.catalog.source !== options.source)
     return { ok: false, code: 'wrong_source' }
   if (options.keys.length === 0) {
     if (options.lastSequence !== undefined) return { ok: false, code: 'signature_invalid' }
+    // With no entry it can read and no signature, nothing says this is a catalog at all.
+    if (signed.catalog.apps.length === 0 && signed.skipped.length > 0)
+      return { ok: false, code: 'catalog_invalid' }
+    const { catalog, skipped } = signed
     return {
       ok: true,
-      value: { catalog: signed.catalog, verified: false, digest: catalogDigest(signed.catalog) },
+      value: { catalog, verified: false, digest: catalogDigest(catalog), skipped },
     }
   }
   if (signed.keyId === undefined) return { ok: false, code: 'signature_invalid' }
@@ -378,7 +421,7 @@ export function verifyCatalog(
   if (issued - ISSUED_SKEW_MS > now) return { ok: false, code: 'not_yet_valid' }
   const { expiresAt } = signed.catalog
   if (expiresAt !== undefined && Date.parse(expiresAt) <= now) return { ok: false, code: 'expired' }
-  const digest = catalogDigest(signed.catalog)
+  const digest = catalogDigest(signed.sent)
   if (
     options.lastSequence !== undefined &&
     (signed.catalog.sequence < options.lastSequence ||
@@ -389,7 +432,13 @@ export function verifyCatalog(
     return { ok: false, code: 'rolled_back' }
   return {
     ok: true,
-    value: { catalog: signed.catalog, keyId: signed.keyId, verified: true, digest },
+    value: {
+      catalog: signed.catalog,
+      keyId: signed.keyId,
+      verified: true,
+      digest,
+      skipped: signed.skipped,
+    },
   }
 }
 

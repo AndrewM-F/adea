@@ -198,7 +198,12 @@ export type LeadRuntimeStore = {
   ): Promise<LeadRuntimeStored | undefined>
   prepare(scope: LeadRuntimeScope, prepared: LeadPreparedSelection): Promise<void>
   pending(scope: LeadRuntimeScope, prepared: LeadPreparedSelection): Promise<void>
-  observe(scope: LeadRuntimeScope, value: LeadRuntimeObservation): Promise<LeadRuntimeStored>
+  /** `prior` is the stored row the machine was asked about: what the observation changes from. */
+  observe(
+    scope: LeadRuntimeScope,
+    value: LeadRuntimeObservation,
+    prior: LeadRuntimeStored | undefined
+  ): Promise<LeadRuntimeStored>
   /** Persists an actual sessionful lookup binding without inferring a runtime state. */
   recover(scope: LeadRuntimeScope, binding: LeadRuntimeBinding): Promise<LeadRuntimeStored>
   cancelRequested(scope: LeadRuntimeScope): Promise<void>
@@ -473,7 +478,7 @@ export function createLeadTurnRuntimeEffect(
       const unchanged = known?.poll ? unchangedObservation(scope, known, bound, state, at) : null
       const stored =
         unchanged ??
-        (yield* settledStep(() => store.observe(scope, { ...bound, state, observedAt: at })))
+        (yield* settledStep(() => store.observe(scope, { ...bound, state, observedAt: at }, prior)))
       return { bound, stored }
     })
   }

@@ -155,6 +155,10 @@ describe('the one machine status', () => {
     expect(offlineDetail('vm103', 'unreachable')).toBe(
       "vm103 can't be reached. Reconnect it in Your machines."
     )
+    expect(offlineDetail('vm103', 'needs_login')).toBe(
+      'vm103 needs login. Reconnect it in Your machines.'
+    )
+    expect(offlineDetail('vm103', 'connecting')).toBe('vm103 is connecting.')
     expect(terminalConnectionErrorMessage('remote_unavailable')).toBe(
       "The machine can't be reached. Reconnect it in Your machines."
     )

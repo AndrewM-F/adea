@@ -55,6 +55,19 @@ export function personalAppFolders(root: string): string[] {
 }
 
 /**
+ * Whether the owner removed an app's folder. One that is there without its manifest (an editor or a
+ * checkout replacing files) or can't be looked at isn't gone.
+ */
+export function folderGone(dir: string): boolean {
+  try {
+    lstatSync(dir)
+    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
+/**
  * A cheap fingerprint of a folder (each file's path, size and modified time), so a change is seen
  * without reading the files. The install itself hashes what it copies.
  */
@@ -278,13 +291,12 @@ App SDK hooks from \`@adea-ai/app-sdk\`: \`useAppHost()\`, \`useAppStorage()\`, 
 | \`view.sidebar\` / \`view.utilities\` | \`sidebar\`, \`utilities\` + \`layout\` | Side panels beside its view |
 | \`home.widget\` | \`widgets\` | Cards on Home |
 | \`settings.page\` | \`settingsPages\`, \`settings\` | Pages in Settings |
-| \`palette.command\` | \`commands\` | Command palette entries with optional shortcuts |
 | \`agent.pane\` | \`agentPane\` | Content in the primary agent pane |
 | \`kanban.card\` | \`slots['kanban.card']\` | Every task card on the Kanban board, as a component tree (data, not code: see the SDK README) |
-| \`topbar.end\` | \`slots['topbar.end']\` | Up to 3 top-bar buttons, each running one of the app's \`commands\` (\`scope: 'app'\` shows it only on the app's own view) |
+| \`topbar.end\` | \`slots['topbar.end']\` | Up to 3 top-bar buttons, each running one of the app's \`commands\`, the only place a command shows (no Search entry, no keyboard shortcut) (\`scope: 'app'\` shows it only on the app's own view) |
 | \`files.icon\` | \`slots['files.icon']\` | Icons for files and folders by name or extension, from ADEA's icon set (Catppuccin names) |
 
-An app with no \`main\` can still add widgets, settings pages or commands.
+An app with no \`main\` can still add widgets, settings pages or slots.
 
 ## Sharing
 

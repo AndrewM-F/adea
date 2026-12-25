@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
+import { openExternalUrl } from '../src/lib/desktop-bridge'
 import { externalLinkTarget, startExternalLinkHandoff } from '../src/lib/desktop-external-links'
 
 const LOCATION = { href: 'http://127.0.0.1:4789/', origin: 'http://127.0.0.1:4789' }
@@ -51,6 +52,8 @@ function fakeWindow() {
   return { target: target as unknown as Window, opened, sameWindow, clickOn }
 }
 
+const tryOpen = (url: string) => openExternalUrl(url).catch(() => undefined)
+
 describe('desktop external links', () => {
   test('only plain web links on another origin leave the window', () => {
     expect(externalLinkTarget('https://adea.dev/help', LOCATION)).toBe('https://adea.dev/help')
@@ -61,11 +64,49 @@ describe('desktop external links', () => {
       'https://user:secret@example.com/',
       'javascript:alert(1)',
       'file:///etc/passwd',
-      'mailto:someone@example.com',
       'adea://callback',
       'http://[bad',
     ])
       expect(externalLinkTarget(href, LOCATION)).toBeNull()
+  })
+
+  test('a mail link goes to the mail program', () => {
+    const fake = fakeWindow()
+    expect(fake.clickOn(anchor({ href: 'mailto:ada@example.com?subject=Hi' }))).toBe(true)
+    expect(fake.opened).toEqual(['mailto:ada@example.com?subject=Hi'])
+  })
+
+  test('a mail link opens once for each click, and never without one', async () => {
+    const opened: unknown[] = []
+    const activation = { isActive: false }
+    let now = 10_000
+    const clock = spyOn(performance, 'now').mockImplementation(() => now)
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        __adeaDesktop: {
+          invoke: async (_: string, args: { url: string }) => opened.push(args.url),
+        },
+      },
+    })
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: activation })
+    try {
+      await tryOpen('mailto:ada@example.com')
+      expect(opened).toEqual([])
+      activation.isActive = true
+      for (let count = 0; count < 20; count++) await tryOpen('mailto:ada@example.com')
+      expect(opened).toEqual(['mailto:ada@example.com'])
+      await tryOpen('https://example.com/')
+      now += 5_000
+      await tryOpen('MAILTO:bob@example.com')
+      expect(opened.slice(1)).toEqual(['https://example.com/', 'MAILTO:bob@example.com'])
+    } finally {
+      clock.mockRestore()
+      Reflect.deleteProperty(navigator, 'userActivation')
+      if (before) Object.defineProperty(globalThis, 'window', before)
+      else Reflect.deleteProperty(globalThis, 'window')
+    }
   })
 
   test('a new-window link in the top document goes to the shell', () => {

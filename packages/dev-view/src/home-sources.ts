@@ -25,7 +25,7 @@ import { approvalCount, changesRequested, sameLogin } from './source-control-app
 import { providerOf, type ScmProvider } from './source-control-app/model/types'
 
 /** For Needs you and the notifications: a wait the person already saw in Dev view. */
-export { needsYouSeen } from './layout/needs-you'
+export { needsYouSeen, needsYouWaiting } from './layout/needs-you'
 
 /** What a row's status dot says (structurally the Home view's `HomeTone`). */
 export type HomeDevTone = 'accent' | 'success' | 'warning' | 'danger' | 'info' | 'neutral'
@@ -87,12 +87,20 @@ export type HomeDevAttention = Readonly<{
 export type HomeDevPullRequests =
   | Readonly<{ state: 'connected'; rows: readonly HomeDevRow[] }>
   | Readonly<{ state: 'disconnected'; provider: ScmProvider }>
+  /** A forge, or the list of repositories, has never answered: there may be open ones. */
+  | Readonly<{
+      state: 'unread'
+      /** The rest did answer, now or last time, and has none open: what was shown before is gone. */
+      othersRead?: true
+    }>
 
 export type HomeDevSnapshot = Readonly<{
   running?: readonly HomeDevRow[]
   recent?: readonly HomeDevRow[]
   attention?: readonly HomeDevAttention[]
   pullRequests?: HomeDevPullRequests
+  /** Some of the host's sessions could not be read: a list absent here is unknown, not empty. */
+  sessionsFailed?: boolean
   targets: ReadonlyMap<string, HomeDevTarget>
 }>
 
@@ -436,6 +444,8 @@ export function homeAttentionItems(
     const bound = run.terminalId
       ? terminals.find((terminal) => terminal.id === run.terminalId)
       : undefined
+    const asked = oneLine(run.pendingQuestion?.prompt)
+    const need = asked ? 'Reply' : RUN_NEEDS[run.state]
     const words =
       bound?.state === 'running' && bound.agentStatus?.state === 'blocked'
         ? bound.agentStatus.message
@@ -443,9 +453,9 @@ export function homeAttentionItems(
     items.push({
       id,
       who,
-      title: homeNeedHeadline(who, RUN_NEEDS[run.state], words),
+      title: asked ? `${who} asks: ${asked}` : homeNeedHeadline(who, need, words),
       detail: [sessionLabel(context, run), context.place].filter(Boolean).join(' · ') || undefined,
-      need: RUN_NEEDS[run.state],
+      need,
       runtimeSessionId: run.runtimeSessionId,
       projectId: context.session?.projectId,
       ...(run.terminalId ? { terminalId: run.terminalId } : {}),
@@ -525,8 +535,7 @@ function checksLabel(pr: GitHubPullRequestSummary): string {
   const { checks } = pr
   if (pr.draft) return 'Draft'
   if (checks.state === 'failure' || checks.failing > 0) return 'Checks failing'
-  if (checks.state === 'pending' || checks.running > 0)
-    return `${checks.running || 'Checks'} running`
+  if (checks.state === 'pending' || checks.running > 0) return 'Checks running'
   if (changesRequested(pr)) return 'Changes requested'
   if (approved(pr)) return 'Approved'
   return checks.state === 'success' ? 'Checks passed' : 'Open'
@@ -540,6 +549,13 @@ function checksTone(pr: GitHubPullRequestSummary): HomeDevTone {
   if (changesRequested(pr)) return 'warning'
   return approved(pr) || checks.state === 'success' ? 'success' : 'neutral'
 }
+
+const referenceOf = (pr: GitHubPullRequestSummary) =>
+  `${providerOf(pr.id) === 'gitlab' ? '!' : '#'}${pr.number}`
+
+/** `acme/web` of `gh:acme/web#12`. */
+const repositoryOf = (pr: GitHubPullRequestSummary) =>
+  pr.id.replace(/^[a-z]+:/, '').replace(/[#!]\d+$/, '')
 
 /**
  * Pull requests: open ones the viewer wrote or was asked to review, review
@@ -558,26 +574,45 @@ export function homePullRequestRows(
     )
     const authored = Boolean(pr.author && sameLogin(pr.author.login, viewer))
     if (!requested && !authored) return []
-    // A repository checked out twice is read twice, and both reads name the same pull requests.
-    if (listed.has(pr.id.toLowerCase())) return []
-    listed.add(pr.id.toLowerCase())
-    return [{ pr, requested }]
+    // A repository checked out twice is read twice, and both reads name the same pull requests:
+    // by id, or only by address when one checkout still has the name from before a rename.
+    const names = [pr.id.toLowerCase(), pr.url.toLowerCase()]
+    if (names.some((name) => listed.has(name))) return []
+    for (const name of names) listed.add(name)
+    return [{ pr, requested, reference: referenceOf(pr) }]
   })
+  /** The same number in two repositories: their names, or whole paths where the names match. */
+  const repository = (entry: (typeof relevant)[number]) => {
+    const same = relevant.filter((other) => other.reference === entry.reference)
+    if (same.length < 2) return undefined
+    const path = repositoryOf(entry.pr)
+    const name = path.split('/').at(-1)
+    return same.some(
+      (other) => other !== entry && repositoryOf(other.pr).split('/').at(-1) === name
+    )
+      ? path
+      : name
+  }
   return relevant
     .toSorted(
       (a, b) =>
         Number(b.requested) - Number(a.requested) || b.pr.updatedAt.localeCompare(a.pr.updatedAt)
     )
-    .map(({ pr, requested }) => ({
-      id: pr.id,
-      title: pr.title,
-      reference: `${providerOf(pr.id) === 'gitlab' ? '!' : '#'}${pr.number}`,
-      status: [requested ? 'Review requested' : undefined, checksLabel(pr)]
-        .filter(Boolean)
-        .join(' · '),
-      tone: checksTone(pr),
-      ...(requested ? { review: true } : {}),
-    }))
+    .map((entry) => {
+      const { pr, requested, reference } = entry
+      const detail = repository(entry)
+      return {
+        id: pr.id,
+        title: pr.title,
+        reference,
+        ...(detail ? { detail } : {}),
+        status: [requested ? 'Review requested' : undefined, checksLabel(pr)]
+          .filter(Boolean)
+          .join(' · '),
+        tone: checksTone(pr),
+        ...(requested ? { review: true } : {}),
+      }
+    })
 }
 
 /**
@@ -612,8 +647,18 @@ export async function answerHomeHarnessApproval(
       },
     })
   )
-  if (!reply.ok) throw new Error(reply.error.message)
+  if (!reply.ok) throw refusal(reply.error)
 }
+
+const refusal = ({ code, message }: Readonly<{ code: string; message: string }>) =>
+  Object.assign(new Error(message), { code })
+
+/** The list, or `none` from a host that has no such thing (one that only controls others). */
+const listOr = <T, None>(list: Promise<T[]>, none: None): Promise<T[] | None> =>
+  list.catch((error: unknown) => {
+    if ((error as { code?: unknown }).code !== 'capability_unavailable') throw error
+    return none
+  })
 
 async function harnessRuns(runtime: DevRuntimeService, scope: Scope): Promise<HarnessRun[]> {
   const items: HarnessRun[] = []
@@ -626,7 +671,7 @@ async function harnessRuns(runtime: DevRuntimeService, scope: Scope): Promise<Ha
         body: { limit: 200, ...(cursor ? { cursor } : {}) },
       })
     )
-    if (!reply.ok) throw new Error(reply.error.message)
+    if (!reply.ok) throw refusal(reply.error)
     const value = reply.value as { items?: unknown[]; nextCursor?: string }
     for (const item of value.items ?? [])
       if (
@@ -663,7 +708,7 @@ async function liveTerminals(runtime: DevRuntimeService, scope: Scope): Promise<
   const reply = await runtime.execute(
     buildDevCommand({ operation: 'dev.terminal.list', scope, body: { limit: 500 } })
   )
-  if (!reply.ok) throw new Error(reply.error.message)
+  if (!reply.ok) throw refusal(reply.error)
   const items = (reply.value as { items?: unknown[] }).items ?? []
   return items.filter(
     (item): item is HomeDevTerminal =>
@@ -711,12 +756,12 @@ export async function readHomeDevSources(
   const scm = createScmClient(runtime, scope)
 
   const [allRuns, sessions, worktrees, projects, repos, terminals, families] = await Promise.all([
-    settle(harnessRuns(runtime, scope)),
-    settle(scm.sessions()),
+    settle(listOr(harnessRuns(runtime, scope), [])),
+    settle(listOr(scm.sessions(), [])),
     settle(scm.worktrees()),
     settle(scm.projects()),
-    settle(scm.repos()),
-    settle(liveTerminals(runtime, scope)),
+    settle(listOr(scm.repos(), null)),
+    settle(listOr(liveTerminals(runtime, scope), [])),
     settle(harnessFamilies(runtime, scope)),
   ])
   // An archived session keeps its runs on the host, but it is not listed and cannot be opened.
@@ -738,15 +783,19 @@ export async function readHomeDevSources(
 
   const sessionsSnapshot: HomeDevSnapshot = {
     targets,
+    ...(runs && sessions && terminals ? {} : { sessionsFailed: true }),
     running: runs ? homeRunningRows(runs, catalog, now, terminals ?? []) : undefined,
     recent: runs ? homeRecentRows(runs, catalog, now, terminals ?? []) : undefined,
-    attention: runs ? homeAttentionItems(runs, catalog, terminals ?? []) : undefined,
+    // A guess would bring back a removed session's wait; unread, what was shown stays.
+    attention:
+      runs && sessions && terminals ? homeAttentionItems(runs, catalog, terminals) : undefined,
   }
-  if (sessions && terminals && sessionsSnapshot.attention) {
+  if (sessions && sessionsSnapshot.attention) {
     const waiting = new Set(sessionsSnapshot.attention.map((item) => item.runtimeSessionId))
     endNeedsYou(sessions.map((session) => session.id).filter((id) => !waiting.has(id)))
   }
-  if (!repos || options.attentionOnly) return sessionsSnapshot
+  if (options.attentionOnly || repos === null) return sessionsSnapshot
+  if (!repos) return { ...sessionsSnapshot, pullRequests: { state: 'unread' } }
   options.onSessions?.({ ...sessionsSnapshot, targets: new Map(targets) })
   return { ...sessionsSnapshot, pullRequests: await readPullRequests(runtime, scm, repos, targets) }
 }
@@ -771,7 +820,7 @@ async function readPullRequests(
   scm: ReturnType<typeof createScmClient>,
   repos: readonly Repo[],
   targets: Map<string, HomeDevTarget>
-): Promise<HomeDevPullRequests | undefined> {
+): Promise<HomeDevPullRequests> {
   const forged = repos.flatMap((repo) =>
     repo.remote?.provider === 'github' || repo.remote?.provider === 'gitlab'
       ? [[repo.id, repo.remote.provider] as const]
@@ -783,16 +832,21 @@ async function readPullRequests(
   if (providers.size === 0) providers.add('github')
   const last = lastReadsOf(runtime)
   const viewers = new Map<ScmProvider, string>()
+  let unread = false
   for (const provider of providers) {
     try {
       last.logins.set(provider, (await scm.account(provider)).login)
     } catch (error) {
       if (refused(error)) last.logins.delete(provider)
+      else if (!last.logins.has(provider)) unread = true
     }
     const login = last.logins.get(provider)
     if (login) viewers.set(provider, login)
   }
-  if (viewers.size === 0) return { state: 'disconnected', provider: [...providers][0]! }
+  if (viewers.size === 0)
+    return unread
+      ? { state: 'unread', othersRead: true }
+      : { state: 'disconnected', provider: [...providers][0]! }
   const pages = await Promise.all(
     forged
       .filter(([, provider]) => viewers.has(provider))
@@ -801,13 +855,17 @@ async function readPullRequests(
           last.open.set(repoId, (await readOpenPullRequests(scm, repoId)).items)
         } catch (error) {
           if (refused(error)) last.open.delete(repoId)
+          else if (!last.open.has(repoId)) unread = true
         }
         return last.open.get(repoId) ?? []
       })
   )
   const prs = pages.flat()
   for (const pr of prs) targets.set(pr.id, { kind: 'url', url: pr.url })
-  return { state: 'connected', rows: homePullRequestRows(prs, viewers) }
+  const rows = homePullRequestRows(prs, viewers)
+  return unread && rows.length === 0
+    ? { state: 'unread', othersRead: true }
+    : { state: 'connected', rows }
 }
 
 /**

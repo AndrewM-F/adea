@@ -68,6 +68,13 @@
       "import": "./dist/frame-commands.js",
       "default": "./dist/frame-commands.js"
     },
+    "./frame-holder": {
+      "types": "./dist/frame-holder.d.ts",
+      "solid": "./src/frame-holder.ts",
+      "development": "./src/frame-holder.ts",
+      "import": "./dist/frame-holder.js",
+      "default": "./dist/frame-holder.js"
+    },
     "./frame-client": {
       "types": "./dist/frame-client.d.ts",
       "solid": "./src/frame-client.tsx",
@@ -138,7 +145,7 @@
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {
-    "@adea-ai/ui": "0.182.2",
+    "@adea-ai/ui": "0.183.1",
     "@lucide/solid": "1.92.0",
     "@solidjs/web": "2.0.5",
     "solid-js": "2.0.5"

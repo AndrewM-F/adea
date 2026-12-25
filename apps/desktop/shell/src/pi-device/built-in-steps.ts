@@ -77,7 +77,6 @@ async function brief(
 }
 
 function checkIn(
-  runId: string,
   fields: readonly OutputField[] | undefined,
   steps: AutomationRunEvidence['steps']
 ): BuiltInStepResult {
@@ -107,7 +106,9 @@ function checkIn(
           suggestionTitle: `Fix “${name}”`,
           suggestionWhy: 'A recent run failed.',
           suggestionFirstStep: 'Read the failed run and find the cause.',
-          suggestionSource: `automation-run:${runId}`,
+          // The automation, which every check-in that finds it failed names alike: a suggestion
+          // the person dismissed never comes back for the same source.
+          suggestionSource: `automation:${name}`,
         }
   const output = fields && declaredOnly(fields, values)
   return output
@@ -122,12 +123,11 @@ function checkIn(
 /** Settles one agent step of a built-in automation. `read` is all it may do: nothing is started. */
 export async function runBuiltInStep(
   builtIn: string,
-  claim: Readonly<{ runId: string; stepId: string; output?: readonly OutputField[] }>,
+  claim: Readonly<{ stepId: string; output?: readonly OutputField[] }>,
   steps: AutomationRunEvidence['steps'],
   read: BriefRead
 ): Promise<BuiltInStepResult> {
   if (builtIn === 'morning-brief' && claim.stepId === 'brief') return brief(claim.output, read)
-  if (builtIn === 'check-ins' && claim.stepId === 'check-in')
-    return checkIn(claim.runId, claim.output, steps)
+  if (builtIn === 'check-ins' && claim.stepId === 'check-in') return checkIn(claim.output, steps)
   return refused('STEP_NOT_ALLOWED', 'A built-in automation cannot start an agent.')
 }

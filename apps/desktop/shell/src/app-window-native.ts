@@ -1,6 +1,6 @@
 // The Electrobun surfaces pop-out windows and window capture use beyond the declared types
-// (@adea-ai/app-framework/electrobun-types): the display list and global shortcuts. Each is read
-// from the module only when present and shaped as expected, so a shell without one degrades to
+// (@adea-ai/app-framework/electrobun-types): the display list, global shortcuts and
+// minimizing. Each is read only when present and shaped as expected, so a shell without one falls to
 // "unknown displays" (remembered positions are not trusted) or "shortcut unavailable" (Settings
 // says so) instead of failing to start.
 import type { DisplayArea } from './app-windows'
@@ -51,4 +51,11 @@ export function electrobunGlobalShortcuts(module: object): GlobalShortcuts | und
       unregister.call(api, accelerator)
     },
   }
+}
+
+/** Brings a window to the front. Electrobun's macOS `activate` leaves a minimized one in the Dock. */
+export function bringWindowForward(window: Readonly<{ activate(): unknown }>): void {
+  const minimizable = window as { isMinimized?: () => unknown; unminimize?: () => unknown }
+  if (minimizable.isMinimized?.() === true) minimizable.unminimize?.()
+  window.activate()
 }

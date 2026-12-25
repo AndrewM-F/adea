@@ -71,6 +71,7 @@ function setup(options: { timeoutMs?: number; laneOk?: boolean } = {}) {
           ? { ok: false, code: 'already_completed' }
           : { ok: true, outcome: input.decision === 'allow' ? 'allow_once' : 'reject_once' }
       },
+      answerQuestion: () => ({ ok: false, code: 'already_completed' }),
     },
     resolveSession: (id) => (id === session.id ? session : undefined),
     runState: (id) => (id === 'run-1' ? runState : undefined),

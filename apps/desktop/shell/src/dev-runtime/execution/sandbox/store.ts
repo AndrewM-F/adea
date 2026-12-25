@@ -33,8 +33,17 @@ export type SandboxRecord = Readonly<{
   source: SandboxSource
   /** `locked_read_only`: a locked review (adea#452), bound at launch. Absent is `write`. */
   access?: SessionAccess
-  /** `worktree`: the host worktree made for the session, which the sandbox mounts. */
+  /** `worktree`: the host worktree made for the session. */
   worktreePath?: string
+  /**
+   * The guest works on its own clone and its commits are synced to `worktreePath`. Absent on a
+   * `worktree` sandbox made before, which mounts the worktree and the repository's git folder.
+   */
+  worktreeSync?: true
+  /** The guest commit the last sync put `worktreePath` on. */
+  syncedSha?: string
+  /** The commit of the guest's uncommitted files the project has a copy of. */
+  unsavedSha?: string
   /** The project's main checkout on this host (the clone source, and where handoff refs go). */
   basePath: string
   /** The ref the session started from, and the branch it works on in the guest. */
@@ -44,10 +53,12 @@ export type SandboxRecord = Readonly<{
   guestPath?: string
   /** The guest user's login shell (`bash`), which its panes run: their tabs are named for it. */
   guestShell?: string
-  /** The shared Claude Code folder on this host the sandbox mounts as the guest's `~/.claude`. */
+  /** The project's Claude Code folder on this host, mounted as the guest's `~/.claude`. */
   claudeHome?: string
   /** The agent kits it was made with (a warm sandbox is claimed only for the same ones). */
   kits?: readonly string[]
+  /** A warm sandbox made without this computer's MCP servers or another project's Claude folder. */
+  apart?: true
   state: SandboxRecordState
   /** Who stopped it: ADEA (stop, archive), or something else (a Docker Sandboxes restart). */
   stoppedBy?: 'adea' | 'outside'

@@ -12,12 +12,18 @@ import {
   appWindowUrl,
   clampAppWindowFrame,
   createAppWindows,
+  mainWindowFrame,
   MAX_APP_WINDOWS,
   parseAppWindowTarget,
   type AppWindowConstruct,
+  type AppWindowFrame,
   type DisplayArea,
 } from '../shell/src/app-windows'
-import { electrobunDisplays, electrobunGlobalShortcuts } from '../shell/src/app-window-native'
+import {
+  bringWindowForward,
+  electrobunDisplays,
+  electrobunGlobalShortcuts,
+} from '../shell/src/app-window-native'
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 
 const ORIGIN = 'http://127.0.0.1:4789'
@@ -149,6 +155,34 @@ describe('frames across displays', () => {
     expect(
       clampAppWindowFrame({ x: Number.NaN, y: 0, width: 1, height: 1 }, [laptop], fallback)
     ).toEqual(fallback)
+  })
+
+  // 1366x768, and 1920x1080 at 150%, both with a taskbar.
+  for (const small of [
+    { x: 0, y: 0, width: 1366, height: 728, primary: true },
+    { x: 0, y: 0, width: 1280, height: 680, primary: true },
+  ])
+    test(`every new window fits a ${small.width}x${small.height} screen`, () => {
+      const fits = (frame: AppWindowFrame) =>
+        frame.x >= 0 &&
+        frame.y >= 0 &&
+        frame.x + frame.width <= small.width &&
+        frame.y + frame.height <= small.height
+      expect(fits(mainWindowFrame([small]))).toBe(true)
+      const h = harness({ displays: [small] })
+      const windows = h.make()
+      for (let index = 0; index < 3; index++)
+        windows.open({ kind: 'project', projectId: `proj_${index}`, title: 'App' })
+      expect(h.constructed.map((request) => fits(request.frame))).toEqual([true, true, true])
+      h.cleanup()
+    })
+
+  test('a screen with room keeps the usual place, and so does an unknown one', () => {
+    const usual = { x: 120, y: 90, width: 1280, height: 840 }
+    expect(mainWindowFrame([{ x: 0, y: 25, width: 1728, height: 1050, primary: true }])).toEqual(
+      usual
+    )
+    expect(mainWindowFrame(undefined)).toEqual(usual)
   })
 
   test('reads Electrobun displays only when they have the expected shape', () => {
@@ -409,4 +443,24 @@ describe('pop-out channels at the M10 gate', () => {
     gate.revokeAllChannels()
     expect(() => gate.handshake(handshake(token), { trusted: true })).toThrow('bootstrap')
   })
+})
+
+test('a minimized window comes out of the Dock when ADEA is asked forward', () => {
+  // Electrobun's macOS `activate` does nothing for a window that is not on screen.
+  const calls: string[] = []
+  let minimized = true
+  const window = {
+    isMinimized: () => minimized,
+    unminimize: () => {
+      calls.push('unminimize')
+      minimized = false
+    },
+    activate: () => void (minimized || calls.push('activate')),
+  }
+  bringWindowForward(window)
+  bringWindowForward(window)
+  expect(calls).toEqual(['unminimize', 'activate', 'activate'])
+  // An Electrobun without these still activates.
+  bringWindowForward({ activate: () => void calls.push('plain') })
+  expect(calls.at(-1)).toBe('plain')
 })

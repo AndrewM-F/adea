@@ -406,13 +406,22 @@ function pageMessage(query: Pick<Query, 'state'>, messageId: string): CachedMess
   ) as CachedMessage | undefined
 }
 
-/** A read that shows older data because its last refresh failed. */
-function refreshFailed(query: Query): boolean {
+/** The server's own refusal (not found, not allowed), which a new connection does not change. */
+function refusedRead(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status
+  return typeof status === 'number' && status >= 400 && status < 500
+}
+
+/**
+ * A read that shows older data because its last refresh failed, or nothing at all because the
+ * window opened while the server was out of reach.
+ */
+function readFailed(query: Query): boolean {
   return (
     eventCovered(query) &&
     query.state.status === 'error' &&
-    query.state.data !== undefined &&
-    query.state.fetchStatus === 'idle'
+    query.state.fetchStatus === 'idle' &&
+    (query.state.data !== undefined || !refusedRead(query.state.error))
   )
 }
 
@@ -873,14 +882,14 @@ export function createWorkspaceEventSubscription(
   }
 
   /**
-   * Reads again what is shown but could not be refreshed while the server was away. The cursor is
-   * already past the event that asked for it, so no replay does.
+   * Reads again what could not be read or refreshed while the server was away. The cursor is
+   * already past the event that asked for a refresh, so no replay does.
    */
   function refreshFailedReads(): void {
     const cache = queryClient.getQueryCache()
     for (const queryKey of workspaceScopeKeys(workspaceId))
-      if (cache.findAll({ queryKey, predicate: refreshFailed }).length > 0)
-        refreshFiltered(queryKey, 'failed', refreshFailed)
+      if (cache.findAll({ queryKey, predicate: readFailed }).length > 0)
+        refreshFiltered(queryKey, 'failed', readFailed)
     flushRefresh()
   }
 
@@ -1087,10 +1096,10 @@ export function createWorkspaceEventSubscription(
       diagnostics('connected')
       // Without a cursor the server starts at its head, so an event committed
       // between a list read and this connect is never delivered. Lists read
-      // before the connect refresh once; later reconnects carry a cursor and
-      // repeat only the refreshes that failed.
+      // before the connect refresh once; later reconnects carry a cursor. Every
+      // connect repeats the reads that failed while the server was away.
       if (!cursor) refreshListsReadBefore(connectedAt)
-      else refreshFailedReads()
+      refreshFailedReads()
 
       const reader = response.body.getReader()
       const cancelReader = () => {

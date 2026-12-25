@@ -249,6 +249,23 @@ describe('rebinding shortcuts', () => {
     expect(memory.get(`${KEY}:quarantine:v1`)).toBe('not json')
   })
 
+  test('a change keeps what a newer version saved', async () => {
+    const newer = { 'dev.focus-mode': 'ctrl+alt+y', 'dev.later': 'ctrl+alt+j' }
+    const record = (version: number) =>
+      JSON.stringify({ version, platform: 'linux', bindings: newer })
+    memory.set(KEY, record(2))
+    const same = await reload('newer-id', 'linux')
+    expect(same.setShortcutChord('app.search', null)).toEqual({ ok: true })
+    expect(JSON.parse(memory.get(KEY)!).bindings).toEqual({ ...newer, 'app.search': null })
+    same.resetShortcuts()
+    expect(memory.has(KEY)).toBe(false)
+    // Another format is kept beside the choices that replace it.
+    memory.set(KEY, record(3))
+    const later = await reload('newer-format', 'linux')
+    expect(later.setShortcutChord('app.search', null)).toEqual({ ok: true })
+    expect(memory.get(`${KEY}:quarantine:v1`)).toBe(record(3))
+  })
+
   test('a change keeps the shortcuts another window moved since', () => {
     expect(setShortcutChord('dev.focus-mode', { meta: true, key: 'y' })).toEqual({ ok: true })
     const saved = JSON.parse(memory.get(KEY)!)
@@ -296,4 +313,17 @@ describe('rebinding shortcuts', () => {
     setShortcutChord('dev.focus-mode', { meta: true, key: 'y' })
     expect(heard).toBe(2)
   })
+})
+
+test('Shift alone is refused for an app-wide shortcut on a key that writes text', () => {
+  const reason = 'Hold Ctrl, Alt or ⌘ with this key, so typing is not affected.'
+  for (const id of ['app.search', 'agent.focus-composer'])
+    for (const key of ['enter', 'tab', ' ', 'backspace', 'arrowleft', 'home'])
+      expect(setShortcutChord(id, { shift: true, key })).toEqual({ ok: false, reason })
+  expect(setShortcutChord('app.search', { shift: true, key: 'f4' })).toEqual({ ok: true })
+  expect(setShortcutChord('app.search', { ctrl: true, shift: true, key: 'enter' })).toEqual({
+    ok: true,
+  })
+  // A Dev shortcut never acts in a text field.
+  expect(setShortcutChord('dev.focus-mode', { shift: true, key: 'enter' })).toEqual({ ok: true })
 })

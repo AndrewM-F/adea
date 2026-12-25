@@ -214,7 +214,6 @@ function drawAgent(handle: SceneMapHandle, entity: SceneEntity) {
       'dominant-baseline': 'central',
       class: 'fill-foreground text-xs font-semibold',
       'data-initials': '',
-      'aria-hidden': 'true',
     }),
     element('text', {
       y: lead ? '30' : '28',

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { startCpuBound } from '../../../types/tests/support/cpu-time'
 
 import {
   isPlaceholderStatValue,
@@ -9,6 +10,17 @@ import {
 const fence = (language: string, body: string) => ['```' + language, body, '```'].join('\n')
 
 describe('settleReplyFigures', () => {
+  test('a long line that opens and closes its own fence is read in no noticeable time', () => {
+    const inline = `\`\`\`json${'{"a":1},'.repeat(12_000)}\`\`\``
+    const tildes = `${'~'.repeat(20_000)}\``
+    const spaces = `\`\`\`${' '.repeat(50_000)}\``
+    const stop = startCpuBound()
+    expect(settleReplyFigures(spaces)).toBe(spaces)
+    expect(settleReplyFigures(inline)).toBe(inline)
+    expect(settleReplyFigures(tildes)).toBe(tildes)
+    expect(stop()).toBeLessThan(1_000)
+  })
+
   test('a stat that only says "checking..." reads as not checked (Dec 20 omarchy reply)', () => {
     const reply = [
       'Here is what I can do:',

@@ -120,7 +120,10 @@ export async function runtimeInventoryFixtureResponse(
         ? { state: 'unavailable', code: 'CONTROL_PLANE_UNAVAILABLE' }
         : { state: 'available' },
     connections: mode === 'unavailable' || mode === 'empty-runtime' ? [] : [connection],
-    ...(!remote && !url.searchParams.has('cursor') && mode !== 'unavailable'
+    ...(!remote &&
+    !url.searchParams.has('cursor') &&
+    mode !== 'unavailable' &&
+    mode !== 'empty-runtime'
       ? { nextCursor: 'cursor+second' }
       : {}),
     observedAt: now,

@@ -812,8 +812,14 @@
 }
 
 .dev-scm-diff__line--hunk {
-  color: var(--muted-foreground);
   background: var(--info-subtle);
+}
+
+/* Muted text is readable on the plain surfaces only, not on a change's tint. */
+:is(.dev-scm-diff__line--add, .dev-scm-diff__line--delete, .dev-scm-log__line--failure)
+  > :is(.dev-scm-diff__num, .dev-scm-diff__marker),
+:is(.dev-scm-diff__cell--add, .dev-scm-diff__cell--delete) {
+  color: var(--foreground);
 }
 
 /* A thread or composer stays in view at the file's width while the code scrolls under it. */
@@ -919,9 +925,7 @@
 }
 
 .dev-scm-log__body {
-  max-height: 28rem;
   padding: 0.5rem 0;
-  overflow: auto;
   font-family: var(--font-code, var(--font-mono));
   font-size: var(--text-code);
   line-height: 1.6;

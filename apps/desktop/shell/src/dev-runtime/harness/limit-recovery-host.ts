@@ -65,7 +65,7 @@ export type LimitRecoveryHostInput = Readonly<{
   run: (runId: string) => HarnessRun | undefined
   /** The session's current active run: a session that moved to another run is not resumed. */
   activeRunId: (runtimeSessionId: string) => string | undefined
-  /** The person turned on "Continue after a usage limit resets" (read on every tick). */
+  /** The person turned on "Continue when the limit resets" (read on every tick). */
   autoResume: () => boolean
   /** The run's account now: signed in, signed out, expired, or removed (`revoked`). */
   profileState: (run: HarnessRun) => Promise<ProfileState>
@@ -90,7 +90,7 @@ export type LimitRecoveryHost = Readonly<{
 }>
 
 /**
- * Settings › Machines › Providers › "Continue after a usage limit resets": the renderer's saved
+ * Settings › Machines › Providers › "Continue when the limit resets": the renderer's saved
  * preferences (`desktop-state/preferences.json`). Off unless the person turned it on; anything
  * missing or malformed is off.
  */

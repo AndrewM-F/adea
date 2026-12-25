@@ -275,6 +275,7 @@ test('the composer shows the live session model and level, and a pick types it i
   // No launch pins: the session runs, so nothing here starts another harness.
   expect(host.querySelector('[aria-label="Launch pins"]')).toBeNull()
 
+  effort!.focus()
   effort!.click()
   flush()
   await until(() => document.querySelector('[role="menuitemradio"]') !== null)
@@ -284,8 +285,10 @@ test('the composer shows the live session model and level, and a pick types it i
   max!.click()
   await until(() => cli.written.includes('\r'))
   expect(cli.written).toEqual(['/effort max', '\r'])
-  // The pill follows the change (a new trigger once it can be changed again).
+  // The pill follows the change in place, so the focus its menu gives back stays on it.
   await until(() => group.querySelector('[aria-label="Reasoning: Max"]') !== null)
+  await until(() => document.querySelector('[role="menu"]') === null)
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Reasoning: Max')
 })
 
 test("the pills show what the harness's own log says it runs on, over the launch facts", async () => {

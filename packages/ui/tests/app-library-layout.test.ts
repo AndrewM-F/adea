@@ -40,4 +40,9 @@ describe('App Library layout', () => {
     expect(note).toContain('margin-inline-start: auto')
     expect(note).toContain('text-align: end')
   })
+
+  test('on a narrow page the header does not wrap its column, which cut off the search field', () => {
+    const narrow = css.slice(css.indexOf('@media (max-width: 48rem) {\n  .workspace-app-library {'))
+    expect(narrow).toContain('.workspace-app-library__header {\n    flex-flow: column nowrap;')
+  })
 })

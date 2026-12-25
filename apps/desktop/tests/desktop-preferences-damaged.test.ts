@@ -53,3 +53,17 @@ test('a lost token file refuses older tokens and shells that save without one', 
   expect(store.compareSave(old, { theme: 'old' }).updated).toBe(false)
   expect(store.snapshot().preferences).toEqual({ theme: 'dark' })
 })
+
+test('settings load and save after damage past the first bytes of the lock file', () => {
+  const stateDir = saved()
+  const path = join(stateDir, 'preferences-coordination.sqlite')
+  const lock = readFileSync(path)
+  // SQLite opens such a file: the damage shows only once its table is read.
+  writeFileSync(path, lock.fill(0, 4096))
+  const store = createDesktopPreferencesStore(stateDir)
+  const current = store.snapshot()
+  expect(current.preferences).toEqual({ theme: 'dark' })
+  expect(store.compareSave(current.revision, { theme: 'light' }).updated).toBe(true)
+  expect(createDesktopPreferencesStore(stateDir).snapshot().preferences).toEqual({ theme: 'light' })
+  expect(kept(stateDir, 'preferences-coordination.sqlite')).toHaveLength(1)
+})

@@ -43,7 +43,11 @@ export function PullRequestsWidget() {
       <Rows
         rows={rows()}
         visible={frame.rows()}
-        empty="No open pull requests"
+        empty={
+          home?.data?.pullRequestsUnavailable
+            ? 'Couldn’t load pull requests'
+            : 'No open pull requests'
+        }
         onOpen={(row) => home?.openRow('pull-requests', row)}
       />
     </Show>

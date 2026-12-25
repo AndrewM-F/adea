@@ -70,8 +70,11 @@ export function CapabilityList(props: {
             {(onRefresh) => (
               <Button
                 aria-label="Refresh local capability status"
-                disabled={props.busy}
-                onClick={() => onRefresh()()}
+                // Not `disabled`: the button would lose keyboard focus on every refresh.
+                aria-disabled={props.busy ? 'true' : undefined}
+                onClick={() => {
+                  if (!props.busy) onRefresh()()
+                }}
                 size="sm"
                 type="button"
                 variant="secondary"

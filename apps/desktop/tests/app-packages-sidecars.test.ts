@@ -3,9 +3,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 
 import { createAppPackagesHost } from '../shell/src/app-packages/host'
+import { importLoginShellPath } from '../shell/src/dev-runtime/discovery/login-path'
 
 type HostOptions = Parameters<typeof createAppPackagesHost>[0]
 
@@ -136,6 +137,33 @@ describe('stopping a helper', () => {
   })
 })
 
+test('a helper started while an update waits for the old one does not outlive the update', async () => {
+  const started: { stopped: boolean; exit: () => void }[] = []
+  const host = createHost({
+    spawn: () => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      const helper = { stopped: false, exit: resolve }
+      started.push(helper)
+      return {
+        process: { stop: () => void (helper.stopped = true), exited: promise },
+        firstLine: Promise.resolve('{}'),
+      }
+    },
+  })
+  await installApp(host, READY, { permissions: ['project-files'] })
+  await host.startSidecar(ID)
+  const update = installApp(host, READY, { version: '2.0.0' })
+  while (!started[0]!.stopped) await Bun.sleep(1)
+  // The app's open view asks for its helper: this one still has the old version's permissions.
+  await host.startSidecar(ID)
+  started[0]!.exit()
+  await update
+  expect(started[1]!.stopped).toBe(true)
+  await host.startSidecar(ID)
+  expect(started).toHaveLength(3)
+  for (const helper of started) helper.exit()
+})
+
 describe('a helper per project', () => {
   const PROJECT = { permissions: ['project-files', 'mcp-server'] }
   const OFFER = `console.log(JSON.stringify({
@@ -180,6 +208,64 @@ describe('a helper per project', () => {
     expect(await servers(join(inner, 'src'))).toEqual([['dev-example-helper', ['--root', inner]]])
     expect(await servers(outer)).toEqual([['dev-example-helper', ['--root', outer]]])
   })
+
+  test('a session in a project that is a whole drive gets its server', async () => {
+    const drive = parse(process.cwd()).root
+    const host = createHost({ resolveProjectRoot: () => drive })
+    await installApp(host, OFFER, PROJECT, 'project')
+    pidOf(await host.startSidecar(ID, 'drive'))
+    expect(await host.mcpServers(folder())).toHaveLength(1)
+    expect(await host.mcpServers(drive)).toHaveLength(1)
+  })
+})
+
+test('a helper without the sandbox keeps where every tool it can read is set up', async () => {
+  const seen: Record<string, string>[] = []
+  const host = createHost({
+    env: { PATH: '/bin', KUBECONFIG: '/work/kube.yml', DOCKER_CONTEXT: 'work', GITHUB_TOKEN: 'x' },
+    spawn: (_argv, options) => {
+      seen.push(options.env)
+      return {
+        process: { stop: () => undefined, exited: new Promise(() => undefined) },
+        firstLine: Promise.resolve('{}'),
+      }
+    },
+  })
+  await installApp(host, '')
+  await host.startSidecar(ID)
+  expect(seen[0]).toMatchObject({ KUBECONFIG: '/work/kube.yml', DOCKER_CONTEXT: 'work' })
+  expect(seen[0]).not.toHaveProperty('GITHUB_TOKEN')
+})
+
+test('a helper started as ADEA opens waits for the PATH of a slow login shell', async () => {
+  const env: Record<string, string | undefined> = { PATH: '/usr/bin:/bin' }
+  const slowShell = () =>
+    new Promise<string>((resolve) => setTimeout(resolve, 100, '/opt/homebrew/bin:/usr/bin'))
+  const paths: (string | undefined)[] = []
+  const host = createHost({
+    env,
+    envReady: importLoginShellPath(env, slowShell),
+    spawn: (_argv, options) => {
+      paths.push(options.env.PATH)
+      return {
+        process: { stop: () => undefined, exited: new Promise(() => undefined) },
+        firstLine: Promise.resolve('{}'),
+      }
+    },
+  })
+  await installApp(host, '')
+  await host.startSidecar(ID)
+  expect(paths).toEqual(['/usr/bin:/bin:/opt/homebrew/bin'])
+})
+
+test('a secret longer than Windows can keep says so', async () => {
+  const refuse = () => {
+    throw new Error('refused')
+  }
+  const host = createHost({ platform: 'win32', vault: { ...memoryVault(), set: refuse } })
+  await installApp(host, READY)
+  expect(() => host.secrets.set(ID, 'apiKey', 'ü'.repeat(1281))).toThrow('secret_value_too_large')
+  expect(() => host.secrets.set(ID, 'apiKey', 'ü'.repeat(1280))).toThrow('secret_store_unavailable')
 })
 
 async function removed(path: string): Promise<boolean> {

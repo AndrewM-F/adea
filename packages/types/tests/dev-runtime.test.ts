@@ -171,7 +171,8 @@ describe('Dev Runtime operation registry', () => {
     // Paired Sandbox sessions add dev.sandbox.saveFile and gitIndex.
     // Direct placement and preview add four peer operations.
     // Steering a running turn (adea#451) adds dev.session.steer.
-    expect(devOperations).toHaveLength(359)
+    // Harness questions (adea#504) add dev.session.answerHarnessQuestion.
+    expect(devOperations).toHaveLength(360)
     expect(devOperations).toEqual(
       expect.arrayContaining([
         'dev.peer.placementPlan',
@@ -2273,6 +2274,9 @@ describe('repository registry DTOs (#398 follow-up)', () => {
     }
     expect(decodeRepoInspection(inspection)).toEqual(inspection)
     expect(decodeRegistryRepoInspection(inspection)).toEqual(inspection)
+    const inside = { ...inspection, insideGitRoot: '/work/mono' }
+    expect(decodeRepoInspection(inside)).toEqual(inside)
+    expect(() => decodeRepoInspection({ ...inspection, insideGitRoot: '' })).toThrow()
     expect(() => decodeRepoInspection({ ...inspection, extra: true })).toThrow('unknown key')
     expect(() => decodeRegistryRepoInspection({ ...inspection, extra: true })).toThrow(
       'unknown key'

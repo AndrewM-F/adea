@@ -7,6 +7,7 @@ import type {
   ExternalAgentProvider,
 } from '@adea-ai/api-client/external-agents'
 import type { WorkspacePlugin } from '@adea-ai/workspace-ui/platform'
+import { isListedPlugin } from '@adea-ai/workspace-ui/plugins'
 
 import { remoteClient } from './remote-client'
 import { RemoteSignedOutError } from './remote-machines'
@@ -94,6 +95,7 @@ export function pluginsIn(
   return plugins
     .filter(
       (plugin) =>
+        isListedPlugin(plugin) &&
         (view === 'all' ||
           (view === 'added' && isAdded(plugin)) ||
           (view === 'mcp' && plugin.surfaces.includes('mcp')) ||

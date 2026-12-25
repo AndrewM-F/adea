@@ -46,6 +46,9 @@ test('a sidecar that starts after the frame asked for it reaches the frame', asy
   )
   flush()
   const iframe = root.querySelector('iframe')!
+  // The app's document shows only inside the holder page, whose policy keeps it there.
+  expect(iframe.hasAttribute('src')).toBe(false)
+  expect(iframe.getAttribute('srcdoc')).toContain('frame-src http://127.0.0.1:1/app/__frame;')
   const booted = Promise.withResolvers<MessagePort>()
   Object.defineProperty(iframe, 'contentWindow', {
     value: {

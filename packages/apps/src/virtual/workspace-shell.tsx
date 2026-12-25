@@ -103,7 +103,7 @@ function WorkspaceShell(
         {/* Kept while hidden for a short while: the host skips rendering it (content-visibility),
             which throttles the sim frame, and the map holds still until it shows. The frame is
             released after HIDDEN_SIM_RELEASE_MS hidden. */}
-        <div class="workspace-scene-viewport">
+        <div class="workspace-scene-viewport workspace-scene-viewport--mapped">
           <Show when={simLoaded()}>
             <Dynamic
               component={props.Sim}

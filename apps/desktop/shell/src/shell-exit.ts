@@ -3,6 +3,7 @@
 // signal (logout, Activity Monitor, `kill`) must stop them before the shell goes, and must not
 // depend on Bun running 'exit' listeners after `process.exit` from a signal handler: on the M27
 // run a SIGTERM to the shell left Cortana serving on its port, unsignalled.
+import type { EventEmitter } from 'node:events'
 import { dirname, join } from 'node:path'
 
 const SHELL_EXIT_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
@@ -29,7 +30,7 @@ export function appLauncherPath(execPath: string): string {
 }
 
 /** The executable path of `pid` as `ps` reports it, or undefined. */
-export function processCommand(pid: number): string | undefined {
+function processCommand(pid: number): string | undefined {
   try {
     const result = Bun.spawnSync(['ps', '-o', 'comm=', '-p', String(pid)], {
       stdout: 'pipe',
@@ -41,6 +42,22 @@ export function processCommand(pid: number): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * Stops the app's own launcher, only when the parent really is this bundle's launcher: it does not
+ * exit when the shell does, so it lingered as an orphan with a Dock icon and no window.
+ */
+export function stopAppLauncher(
+  execPath: string,
+  parent: number,
+  commandOf: (pid: number) => string | undefined = processCommand,
+  kill: (pid: number, signal: NodeJS.Signals) => void = (pid, signal) => process.kill(pid, signal)
+): void {
+  if (parent <= 1 || commandOf(parent) !== appLauncherPath(execPath)) return
+  try {
+    kill(parent, 'SIGTERM')
+  } catch {}
 }
 
 export type ShellExitOptions = Readonly<{
@@ -58,13 +75,37 @@ export type ShellExitOptions = Readonly<{
     signal: (typeof SHELL_EXIT_SIGNALS)[number] | 'exit',
     listener: () => void | Promise<void>
   ) => void
+  /** Ends at once what `stopOwned` would wait for: the last chance on a way out that cannot wait. */
+  stopNow?: () => void
+  /**
+   * Electrobun's events. A quit from the menu, the last window or `Utils.quit` asks `before-quit`
+   * and ends the process natively right after it, without 'exit' listeners.
+   */
+  app?: QuitEvents
 }>
 
+type QuitEvent = Readonly<{ response?: Readonly<{ allow?: boolean }> }>
+export type QuitEvents = Pick<EventEmitter, 'on' | 'off'>
+
+/** Runs `quitting` once no `before-quit` handler refused: always the last one, it knows them all. */
+function onAcceptedQuit(app: QuitEvents, quitting: () => void): void {
+  const asked = (event: QuitEvent) => {
+    if (event.response?.allow !== false) quitting()
+  }
+  app.on('before-quit', asked)
+  app.on('newListener', (name, added) => {
+    if (name !== 'before-quit' || added === asked) return
+    queueMicrotask(() => {
+      app.off('before-quit', asked)
+      app.on('before-quit', asked)
+    })
+  })
+}
+
 /**
- * Wires the quit path. A signal stops the owned processes itself, then the app's own launcher
- * (only when the parent really is this bundle's launcher: it does not exit when the shell does, so
- * it lingered as an orphan), then exits. The 'exit' listener covers every other way out and is a
- * no-op once the owned processes were stopped.
+ * Wires the quit path. A signal stops the owned processes itself, then the app's own launcher, then
+ * exits. The quit and 'exit' listeners cover every other way out: neither can wait, so they start
+ * the stop, and are a no-op once the owned processes were stopped.
  */
 export function installShellExit(options: ShellExitOptions): () => Promise<void> {
   const on = options.on ?? ((signal, listener) => process.on(signal, listener))
@@ -85,6 +126,10 @@ export function installShellExit(options: ShellExitOptions): () => Promise<void>
     }
     return stopPromise
   }
+  const stopAtOnce = () => {
+    void stopOwned()
+    options.stopNow?.()
+  }
   let signalShutdown: Promise<void> | undefined
   // A window-close request may enter the same bounded path as the signals.
   // Never install an additional signal handler.
@@ -99,19 +144,16 @@ export function installShellExit(options: ShellExitOptions): () => Promise<void>
         }),
       ])
       if (timeout !== undefined) clearTimeout(timeout)
-      const parent = options.parentPid()
-      if (parent > 1 && commandOf(parent) === appLauncherPath(options.execPath))
-        try {
-          kill(parent, 'SIGTERM')
-        } catch {}
+      stopAppLauncher(options.execPath, options.parentPid(), commandOf, kill)
       exit(0)
     })()
     return signalShutdown
   }
   for (const signal of SHELL_EXIT_SIGNALS) on(signal, shutdown)
+  if (options.app) onAcceptedQuit(options.app, stopAtOnce)
   on('exit', () => {
     // Node's `exit` listeners cannot wait; signal handlers above perform the drain.
-    void stopOwned()
+    stopAtOnce()
   })
   return shutdown
 }

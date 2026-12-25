@@ -250,7 +250,12 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
   }
   if (name === 'RepoInspection') {
     const item = record(value, path)
-    exactKeys(item, ['repo', 'rootIdentity', 'dirty', 'observedAt'], ['headRef', 'headSha'], path)
+    exactKeys(
+      item,
+      ['repo', 'rootIdentity', 'dirty', 'observedAt'],
+      ['headRef', 'headSha', 'insideGitRoot'],
+      path
+    )
     decodeRegistryDto('Repo', item.repo, `${path}.repo`)
     decodeRegistryDto('FileIdentity', item.rootIdentity, `${path}.rootIdentity`)
     if (item.headRef !== undefined) stringValue(item.headRef, `${path}.headRef`, 1, REF_MAX)
@@ -259,6 +264,10 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
         fail(`${path}.headSha`, 'expected git sha')
     }
     if (typeof item.dirty !== 'boolean') fail(`${path}.dirty`, 'expected boolean')
+    if (item.insideGitRoot !== undefined) {
+      if (stringValue(item.insideGitRoot, `${path}.insideGitRoot`, 1, 4096).includes('\0'))
+        fail(`${path}.insideGitRoot`, 'expected path without NUL')
+    }
     timestamp(item.observedAt, `${path}.observedAt`)
     return value
   }

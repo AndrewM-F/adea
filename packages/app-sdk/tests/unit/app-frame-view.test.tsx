@@ -1,5 +1,5 @@
 // The window's side of one app view: what shows before the app drew, and what the frame passes on.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, jest, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 const { MessageChannel: NativeMessageChannel } = globalThis
@@ -8,7 +8,7 @@ globalThis.MessageChannel = NativeMessageChannel
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
-const { AppFrame } = await import('../../src/frame-host')
+const { AppFrame, runHiddenFrame } = await import('../../src/frame-host')
 const { AppHostProvider, createAppHost } = await import('../../src/host')
 
 type FrameToWindow = import('../../src/frame-protocol').FrameToWindow
@@ -17,20 +17,26 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
+const source = {
+  id: 'dev.example.notes',
+  name: 'Notes',
+  frameUrl: '/app/__frame',
+  moduleUrl: '/app/main.js',
+  base: '/app/',
+  sdk: 1,
+  grants: [],
+  runtime: '/runtime.js',
+}
+
 /** An app view whose document has loaded, and the port its runtime would hold. */
-async function openFrame(storage = new Map<string, unknown>()) {
-  const source = {
-    id: 'dev.example.notes',
-    name: 'Notes',
-    frameUrl: '/app/__frame',
-    moduleUrl: '/app/main.js',
-    base: '/app/',
-    sdk: 1,
-    grants: [],
-    runtime: '/runtime.js',
-  }
+async function openFrame(
+  storage = new Map<string, unknown>(),
+  region: import('../../src/frame-protocol').FrameRegion = { kind: 'main' }
+) {
+  const opened: string[] = []
   const host = createAppHost({
     app: { id: source.id, name: source.name },
+    openExternal: (url) => void opened.push(url),
     storage: {
       get: async (key) => storage.get(key),
       set: async (key, value) => void storage.set(key, value),
@@ -42,7 +48,7 @@ async function openFrame(storage = new Map<string, unknown>()) {
   const dispose = render(
     () => (
       <AppHostProvider host={host}>
-        <AppFrame source={source} region={{ kind: 'main' }} />
+        <AppFrame source={source} region={region} />
       </AppHostProvider>
     ),
     root
@@ -59,12 +65,13 @@ async function openFrame(storage = new Map<string, unknown>()) {
   const port = await booted.promise
   let answered = Promise.withResolvers<void>()
   port.addEventListener('message', (event: MessageEvent) => {
-    if (event.data.type === 'reply') answered.resolve()
+    if (event.data.type === 'reply' && event.data.id === 1) answered.resolve()
   })
   port.start()
   return {
     root,
     iframe,
+    opened,
     /** Sends a message, then a call: once that is answered, the message was handled. */
     async send(message: FrameToWindow) {
       answered = Promise.withResolvers()
@@ -141,6 +148,21 @@ test('what an app saves as its view closes is stored', async () => {
   expect(stored.get('draft')).toBe('last words')
 })
 
+test('a Settings page and a widget are as tall as their content, and the main view is not', async () => {
+  const heights: string[] = []
+  for (const region of [
+    { kind: 'settings-page', id: 'prefs' },
+    { kind: 'widget', id: 'today' },
+    { kind: 'main' },
+  ] as const) {
+    const { iframe, send, close } = await openFrame(undefined, region)
+    await send({ type: 'height', height: 640.4 })
+    heights.push(iframe.style.height)
+    close()
+  }
+  expect(heights).toEqual(['641px', '641px', ''])
+})
+
 test('an app that could not open opens again in a new frame', async () => {
   const { root, iframe, send, close } = await openFrame()
   await send({ type: 'failed', message: 'the module did not announce itself' })
@@ -168,4 +190,75 @@ test('an app that fails after it opened says so', async () => {
   expect(root.textContent).toContain('Notes stopped working')
   expect(root.textContent).toContain('kaboom')
   close()
+})
+
+test('a command that takes long runs to its end', async () => {
+  const host = createAppHost({ app: { id: source.id, name: source.name } })
+  jest.useFakeTimers()
+  try {
+    const answer = runHiddenFrame(source, { kind: 'command', id: 'export' }, host)
+    const iframe = document.querySelector<HTMLIFrameElement>('iframe[hidden]')!
+    const booted = Promise.withResolvers<MessagePort>()
+    Object.defineProperty(iframe, 'contentWindow', {
+      value: {
+        postMessage: (_: unknown, __: string, [port]: MessagePort[]) => booted.resolve(port!),
+      },
+    })
+    iframe.dispatchEvent(new Event('load'))
+    const port = await booted.promise
+    const answered = Promise.withResolvers<void>()
+    port.addEventListener('message', (event: MessageEvent) => {
+      if (event.data.type === 'reply' && event.data.id === 1) answered.resolve()
+    })
+    port.start()
+    port.postMessage({ type: 'running' })
+    port.postMessage({ type: 'call', id: 1, name: 'secretKeys', args: [] })
+    await answered.promise
+    jest.advanceTimersByTime(60_000)
+    port.postMessage({ type: 'done' })
+    expect(await answer).toEqual({ type: 'done' })
+    expect(document.querySelector('iframe[hidden]')).toBeNull()
+    port.close()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('an app may go full screen, and Escape in the window brings ADEA back', async () => {
+  const { iframe, close } = await openFrame()
+  expect(iframe.getAttribute('allow')).toBe('fullscreen')
+  let full: Element | null = iframe
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => full })
+  Object.assign(document, { exitFullscreen: async () => void (full = null) })
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  expect(full).toBeNull()
+  Reflect.deleteProperty(document, 'exitFullscreen')
+  Reflect.deleteProperty(document, 'fullscreenElement')
+  close()
+})
+
+test('an app opens a mail link for a click in it, not for the one that opened the app', async () => {
+  const activation = { isActive: false }
+  Object.defineProperty(navigator, 'userActivation', { value: activation, configurable: true })
+  const now = spyOn(performance, 'now').mockReturnValue(100_000)
+  const { iframe, opened, send, close } = await openFrame()
+  iframe.tabIndex = 0
+  const mail = (to: string) =>
+    send({ type: 'call', id: 2, name: 'openExternal', args: [`mailto:${to}`] })
+  // The click that opened the app.
+  activation.isActive = true
+  await mail('as-it-opens')
+  // The browser forgets a click within five seconds.
+  now.mockReturnValue(105_000)
+  activation.isActive = false
+  await mail('unasked')
+  activation.isActive = true
+  iframe.blur()
+  await mail('click-elsewhere')
+  iframe.focus()
+  await mail('clicked')
+  expect(opened).toEqual(['mailto:clicked'])
+  close()
+  now.mockRestore()
+  Reflect.deleteProperty(navigator, 'userActivation')
 })

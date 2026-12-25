@@ -158,6 +158,8 @@ export function registerConnectionsRuntime(input: {
   vault: CredentialVault
   /** Families the runtime node can launch (discovery). */
   discoveredHarnesses?: () => readonly DiscoveredHarness[]
+  /** Looks for them again before they are listed, so a harness just installed or signed in shows. */
+  renewHarnesses?: () => Promise<void>
   /** Runs a harness's own CLI sign-in (harness runtime `signIn`); absent where none can run. */
   signIn?: (harnessId: 'claude-code' | 'codex') => Promise<void>
   /** Version checks and updates for the discovered harnesses; absent where none can run. */
@@ -367,9 +369,10 @@ export function registerConnectionsRuntime(input: {
   }
 
   const providers: Partial<Record<DevOperation, (command: DevCommand) => unknown>> = {
-    'dev.connections.get': (command) => {
+    'dev.connections.get': async (command) => {
       requireScope(command)
       devOperationDecoders['dev.connections.get'].request(command.body)
+      await input.renewHarnesses?.()
       return view(documents.read())
     },
 

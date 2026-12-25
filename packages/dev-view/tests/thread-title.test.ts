@@ -112,6 +112,13 @@ describe('typed titles of long prompts', () => {
     expect(conversationTitle(prompt, 'Aurora', 'typed')).toBe(expected)
   })
 
+  test('a first line that is one long rule or run of marks costs nothing to tidy', () => {
+    const stop = startCpuBound()
+    expect(tidyThreadTitle(`Log ${'- '.repeat(5_000)}end`)).toMatch(/^Log/)
+    expect(tidyThreadTitle(`Why${'!'.repeat(10_000)}x`)).toMatch(/^Why/)
+    expect(stop()).toBeLessThan(1_000)
+  })
+
   test('stay within the CPU budget for repeated title projections', () => {
     // A single window can include unrelated process work, such as a collection.
     // Keep the 25 ms budget on the median of three 200-projection windows.

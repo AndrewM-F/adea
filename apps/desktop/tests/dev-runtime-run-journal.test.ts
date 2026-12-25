@@ -197,16 +197,35 @@ describe('harness run journal', () => {
     )
   })
 
-  test('a damaged journal is kept aside and refused, never served or overwritten', () => {
+  test('a damaged line hides one run, and the file is kept whole before a compaction', () => {
     const directory = dataDir()
     const store = createRunHistoryStore({ dataDir: directory, scope: SCOPE })
     store.append(run('run-a'))
-    appendFileSync(journalOf(directory), 'not json\n')
-    expect(() => createRunHistoryStore({ dataDir: directory, scope: SCOPE }).list()).toThrow()
-    const kept = readdirSync(join(directory, 'dev-runtime', 'harness')).filter((name) =>
-      name.startsWith('runs.jsonl.corrupt-')
-    )
+    appendFileSync(journalOf(directory), '\0\0not json\n')
+    store.append(run('run-b'))
+    const damaged = readFileSync(journalOf(directory), 'utf8')
+    const open = () =>
+      createRunHistoryStore({ dataDir: directory, scope: SCOPE, compactMinBytes: 1_024 })
+    expect(
+      open()
+        .list()
+        .map((entry) => entry.id)
+    ).toEqual(['run-a', 'run-b'])
+    expect(readFileSync(journalOf(directory), 'utf8')).toBe(damaged)
+
+    const next = open()
+    for (let index = 0; index < 20; index += 1)
+      observe(next, 'run-a', index % 2 === 0 ? 'working' : 'awaiting_input')
+    expect(readFileSync(journalOf(directory), 'utf8')).not.toContain('not json')
+    const folder = join(directory, 'dev-runtime', 'harness')
+    const kept = readdirSync(folder).filter((name) => name.startsWith('runs.jsonl.corrupt-'))
     expect(kept).toHaveLength(1)
+    expect(readFileSync(join(folder, kept[0]!), 'utf8')).toStartWith(damaged)
+    expect(
+      open()
+        .list()
+        .map((entry) => entry.id)
+    ).toEqual(['run-a', 'run-b'])
   })
 
   test('what the store hands out is a copy', () => {

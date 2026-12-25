@@ -54,6 +54,52 @@ export function transitionDesktopWorkspaceIdentity({
   return !sameSession
 }
 
+/**
+ * The opened state with the member's workspaces as just read. The one it opened with stays unless
+ * it is gone (archived, left, deleted), and then Home opens. The same list keeps the same state,
+ * and this computer's own Home follows no hosted list.
+ */
+export function withListedWorkspaces(
+  current: DesktopWorkspaceBootstrap,
+  listed: DesktopWorkspaceBootstrap['workspaces']
+): DesktopWorkspaceBootstrap {
+  if (current.deviceLocal || JSON.stringify(current.workspaces) === JSON.stringify(listed))
+    return current
+  return {
+    ...current,
+    workspace:
+      listed.find(({ id }) => id === current.workspace?.id) ??
+      listed.find(({ isPersonal }) => isPersonal) ??
+      listed[0] ??
+      null,
+    workspaces: listed,
+  }
+}
+
+/**
+ * Opens `next` in the window. The workspace already shown (Try again while offline) keeps its view
+ * and what is typed in it. For another one the old view comes down first: the store is reset for
+ * the new workspace, and a view still mounted would save that reset over its own drafts.
+ */
+export function showDesktopWorkspace(options: {
+  current: DesktopWorkspaceBootstrap | null
+  shownWorkspaceId: string | null
+  next: DesktopWorkspaceBootstrap
+  takeDown(): void
+  switchWorkspace(workspaceId: string | null): void
+  show(workspace: DesktopWorkspaceBootstrap): void
+}): void {
+  const { current, next } = options
+  const workspaceId = next.workspace?.id ?? null
+  const shown =
+    current !== null && current.userId === next.userId && options.shownWorkspaceId === workspaceId
+  if (!shown) {
+    if (current) options.takeDown()
+    options.switchWorkspace(workspaceId)
+  }
+  options.show(next)
+}
+
 export function createWorkspaceRequestGuard() {
   let latestRequest = 0
   return Object.freeze({

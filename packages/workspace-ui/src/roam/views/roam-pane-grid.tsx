@@ -31,6 +31,7 @@ import { Columns2, Link, Pin, PinOff, Plus, Rows2, X } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
 import { createEffect, createSignal, For, onSettled, Show, untrack, type Accessor } from 'solid-js'
 
+import { keepFocus } from '../keep-place'
 import { sameAddress } from './address'
 import {
   decodeLayout,
@@ -361,6 +362,7 @@ function PaneGrid(props: RoamPaneGridProps & Readonly<{ storageKey: string }>) {
     <div
       ref={(element) => {
         root = element
+        keepFocus(element)
       }}
       class="size-full min-h-0 min-w-0"
       data-roam-panes={narrow() ? 'tabs' : 'split'}

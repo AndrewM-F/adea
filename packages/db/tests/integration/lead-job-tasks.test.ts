@@ -89,8 +89,9 @@ describe.skipIf(!connectionUrl)('every job the lead spins off is a Task', () => 
 
   test('records each job once on the asking conversation and moves it as it runs', async () => {
     const f = await fixture()
-    const record = (jobs: readonly LeadJobObservation[]) =>
-      recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, jobs)
+    const record = async (jobs: readonly LeadJobObservation[]) =>
+      (await recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, jobs))
+        .changed
 
     expect(
       await record([job(1, 'running', 'Find why Safari export fails'), job(2, 'requested')])
@@ -170,8 +171,9 @@ describe.skipIf(!connectionUrl)('every job the lead spins off is a Task', () => 
 
   test('many jobs at once cost what one does, one event each, in the order observed', async () => {
     const f = await fixture()
-    const record = (jobs: readonly LeadJobObservation[]) =>
-      recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, jobs)
+    const record = async (jobs: readonly LeadJobObservation[]) =>
+      (await recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, jobs))
+        .changed
     const statements: string[] = []
     connection.client.options.debug = (_connection, query) => {
       if (!query.includes('pg_catalog')) statements.push(query)
@@ -214,7 +216,7 @@ describe.skipIf(!connectionUrl)('every job the lead spins off is a Task', () => 
       await recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, [
         { ...job(4, 'running'), delegationId: 'nope' },
       ])
-    ).toBe(0)
+    ).toMatchObject({ changed: 0 })
     await expect(
       recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, other.intentId, [
         job(5, 'running'),

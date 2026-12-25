@@ -114,6 +114,36 @@ export function writeRailPreferences(
 }
 
 /**
+ * Follows the rail record other windows save, so a change here never writes an older copy over
+ * theirs. A record that turns off the app open here is held back, not shown: this window keeps its
+ * view, and its next change still builds on that record.
+ */
+export function followRailPreferences(rail: {
+  shown(): RailPreferencesV1
+  show(next: RailPreferencesV1): void
+  turnsOffOpenApp(next: RailPreferencesV1): boolean
+}) {
+  let held: RailPreferencesV1 | undefined
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== RAIL_PREFERENCES_STORAGE_KEY) return
+    const next = readRailPreferences(() => window.localStorage)
+    held = rail.turnsOffOpenApp(next) ? next : undefined
+    if (!held) rail.show(next)
+  }
+  window.addEventListener('storage', onStorage)
+  return {
+    /** The record the next change builds on. */
+    latest: () => held ?? rail.shown(),
+    save(next: RailPreferencesV1) {
+      held = undefined
+      rail.show(next)
+      writeRailPreferences(() => window.localStorage, next)
+    },
+    stop: () => window.removeEventListener('storage', onStorage),
+  }
+}
+
+/**
  * Apply the customization to the live items: unknown contributions keep their
  * recorded position (appended when unrecorded), hidden items drop out, and a
  * hidden item that is currently active still renders — the active view can
@@ -255,4 +285,25 @@ export function markNewRailApp(
 ): readonly string[] {
   if (ids.includes(id) === isNew) return ids
   return isNew ? [...ids, id] : ids.filter((candidate) => candidate !== id)
+}
+
+/**
+ * Calls back when another ADEA window changes the rail (its order, what is on, the new marks), so
+ * this one shows it and its own next change starts from it instead of writing the old rail back.
+ */
+export function onRailChangedElsewhere(
+  target: Pick<Window, 'addEventListener' | 'removeEventListener'>,
+  changed: () => void
+): () => void {
+  const listener = (event: StorageEvent) => {
+    // A null key is the whole storage cleared.
+    if (
+      event.key === null ||
+      event.key === RAIL_PREFERENCES_STORAGE_KEY ||
+      event.key === RAIL_NEW_APPS_STORAGE_KEY
+    )
+      changed()
+  }
+  target.addEventListener('storage', listener)
+  return () => target.removeEventListener('storage', listener)
 }

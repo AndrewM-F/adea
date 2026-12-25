@@ -91,7 +91,8 @@ cannot designate a second lead. Provisioning never rewrites custom Agent rows, p
 placement or their `agent.created` attribution. Lead designation, a missing structural profile,
 provider authentication and execution acceptance remain separate state. New direct topics use the
 same `channel.created` event; they preserve the canonical channel audience rather than
-copying a previous conversation's messages or participants.
+copying a previous conversation's messages or participants. Changing who is in a group appends
+`channel.updated` with its new version, so someone just added sees the group at once.
 
 Explicit `leadTurn: true` message admission commits the ordinary `message.created`
 event, canonical message and a server-owned blocked dispatch intent in one transaction.
@@ -345,6 +346,10 @@ desktop sessions share one path, and the cursor travels explicitly.
   the client refreshes, once, the active event-covered workspace queries whose
   data predates the connect or is still being read; the `workspace.position` frame then gives later
   reconnects a cursor.
+- Every connect also repeats the event-covered reads that failed while the server
+  was away: a refresh that failed behind older data, and a first read that never
+  landed because the window opened offline. A first read the server refused (4xx)
+  is not repeated.
 - A change that arrives while a query is still on its first read has that query
   read once more when the answer lands: the answer may be from before the change.
 - Each event family maps to the query groups it changes, narrowed by the
@@ -405,7 +410,8 @@ desktop sessions share one path, and the cursor travels explicitly.
   proof as that conversation's own lead-turn list read
   (`listAwaitingLeadTurnsForUser`, one transaction). Only the waiting turns'
   events are then read from the machine. It replaces up to 20 per-conversation
-  lead-turn reads per sweep, so the sweep reads on every list change and once a
+  lead-turn reads per sweep, so the sweep reads on every list change, after each
+  answer a lead turn takes in this window (`leadDecisions`) and once a
   minute while the window is attended, without per-conversation change
   tracking.
 - **An open Tasks view.** It follows its In progress tasks with one request

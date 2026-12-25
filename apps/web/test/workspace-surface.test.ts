@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { workspaceSurface } from '../src/lib/workspace-surface'
+import { topBarNamesView, workspaceSurface } from '../src/lib/workspace-surface'
 
 describe('workspace surface', () => {
   test('exactly one surface: Home, the App Library or the workspace view', () => {
@@ -10,6 +10,13 @@ describe('workspace surface', () => {
     expect(workspaceSurface({ home: false, library: false })).toBe('workspace')
     // The library still shows when every app is disabled, even with Home requested.
     expect(workspaceSurface({ home: true, library: true })).toBe('library')
+  })
+
+  test('the top bar names the open conversation only while its view is on screen', () => {
+    expect(topBarNamesView({ surface: 'workspace', designer: false })).toBe(true)
+    expect(topBarNamesView({ surface: 'home', designer: false })).toBe(false)
+    expect(topBarNamesView({ surface: 'library', designer: false })).toBe(false)
+    expect(topBarNamesView({ surface: 'workspace', designer: true })).toBe(false)
   })
 
   test('the navigation mounts Home and the App Library only for their own surface', () => {

@@ -481,8 +481,8 @@ export function FilesChanged(props: {
                 </span>
               </Show>
             </PopoverTrigger>
-            <PopoverContent hideArrow aria-label="Finish your review">
-              <div class="dev-scm-form">
+            <PopoverContent hideArrow class="w-80" aria-label="Finish your review">
+              <div class="dev-scm-form p-2">
                 <Heading as="h2" size="subsection">
                   Finish your review
                 </Heading>

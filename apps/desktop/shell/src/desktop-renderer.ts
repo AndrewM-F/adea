@@ -1,7 +1,7 @@
-// Which renderer draws Adea's window on each platform (docs/decisions/0006, "Renderer change
-// (2026-11-25)"): the system webview on macOS (WKWebView) and Windows (WebView2), so neither bundle
-// carries Chromium, and the bundled CEF on Linux, where WebKitGTK varies by distro. On both system
-// webviews the framework's patched native wrappers keep Electrobun's bridges to the main frame.
+// Which renderer draws Adea's window on each platform: the system webview on macOS (WKWebView)
+// and Windows (WebView2), so neither bundle carries Chromium, and the bundled CEF on Linux, where
+// WebKitGTK varies by distro. On both system webviews the framework's patched native wrappers keep
+// Electrobun's bridges to the main frame.
 // The sidebar browser never uses this renderer: its lanes run in a separate headless Chrome.
 //
 // electrobun.config.ts builds each platform with this renderer, and the shell creates its window

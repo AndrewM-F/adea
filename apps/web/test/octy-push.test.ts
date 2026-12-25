@@ -1,6 +1,6 @@
 // Notifications outside Octy (adea#431): what may be registered, what each push service is sent,
 // where a notification leads, and what the background worker shows.
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { exportJWK, exportPKCS8, generateKeyPair, jwtVerify } from 'jose'
 import { PUSH_NOTICE_BODIES } from '@adea-ai/types/push'
 
@@ -23,6 +23,8 @@ const taskId = '22222222-2222-4222-8222-222222222222'
 const web = 'https://fcm.googleapis.com/fcm/send/abc'
 
 beforeEach(() => resetPushTokensForTests())
+
+const later = (ms: number) => setSystemTime(Date.now() + ms)
 
 describe('registering a device', () => {
   test('accepts only the browsers own push services', () => {
@@ -53,6 +55,12 @@ describe('registering a device', () => {
     ).toMatchObject({ address: 'ab'.repeat(32), channel: 'dev', timeZone: '' })
     expect(pushDeviceInput({ platform: 'desktop', address: web })).toBeUndefined()
     expect(pushDeviceInput({ platform: 'web', address: web, deviceId: 'nope' })).toBeUndefined()
+  })
+
+  test('a change names only the choices it is about', () => {
+    const change = { replies: false, quietHours: { from: '21:00' } }
+    expect(pushDeviceInput({ platform: 'web', address: web, change })).toMatchObject({ change })
+    expect(pushDeviceInput({ platform: 'web', address: web, change: 'all' })).toBeUndefined()
   })
 
   test('a desktop report carries a kind and a hash, and any other field refuses it', () => {
@@ -184,8 +192,45 @@ describe('sending', () => {
       )
     expect(await outcome(410)).toBe('gone')
     expect(await outcome(404)).toBe('gone')
-    expect(await outcome(500)).toBe('failed')
-    expect(await outcome(429)).toBe('failed')
+    expect(await outcome(400)).toBe('failed')
+  })
+
+  test('a busy service is asked again, a few times and never before it said', async () => {
+    const pair = await generateKeyPair('ES256', { extractable: true })
+    const keys = pushKeys({ PUSH_VAPID_KEY: JSON.stringify(await exportJWK(pair.privateKey)) })
+    const target = { ...push, platform: 'web' as const, address: web, channel: null }
+    const send = async (answers: readonly (readonly [number, string?])[]) => {
+      const left = [...answers]
+      const waits: number[] = []
+      const net = transport(() => {
+        const [status, after] = left.shift()!
+        return new Response(null, { status, headers: after ? { 'retry-after': after } : {} })
+      })
+      const wait = async (ms: number) => void waits.push(ms)
+      return [await sendPush(keys, target, { ...net, wait }), net.sent.length, waits]
+    }
+    expect(await send([[503], [201]])).toEqual(['sent', 2, [1000]])
+    expect(await send([[429, '2'], [500], [201]])).toEqual(['sent', 3, [2000, 3000]])
+    expect(await send([[503], [503], [503]])).toEqual(['busy', 3, [1000, 3000]])
+    expect(await send([[429, '3600']])).toEqual(['busy', 1, []])
+    expect(await send([[503], [410]])).toEqual(['gone', 2, [1000]])
+  })
+
+  test('a slow busy service is given up on while the work after a response may still run', async () => {
+    const pair = await generateKeyPair('ES256', { extractable: true })
+    const keys = pushKeys({ PUSH_VAPID_KEY: JSON.stringify(await exportJWK(pair.privateKey)) })
+    const target = { ...push, platform: 'web' as const, address: web, channel: null }
+    const started = Date.now()
+    try {
+      const net = transport(() => {
+        later(9_900)
+        return new Response(null, { status: 503 })
+      })
+      expect(await sendPush(keys, target, { ...net, wait: async (ms) => later(ms) })).toBe('busy')
+      expect(Date.now() - started).toBeLessThan(30_000)
+    } finally {
+      setSystemTime()
+    }
   })
 })
 

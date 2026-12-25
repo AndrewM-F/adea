@@ -79,7 +79,15 @@ export type RemoteDevWorkspace = Readonly<{
 }>
 
 /** The last sessions each machine answered with, so an offline machine still shows what it had. */
-const lastRead = new Map<string, Readonly<{ at: number; sessions: readonly RemoteDevSession[] }>>()
+const lastRead = new Map<
+  string,
+  Readonly<{
+    at: number
+    sessions: readonly RemoteDevSession[]
+    terminals: readonly TerminalRecord[]
+    worktrees: readonly Worktree[]
+  }>
+>()
 
 /** The machines each workspace last listed, so a list that fails once does not empty the page. */
 const lastListed = new Map<string, readonly AccountPeerMachine[]>()
@@ -256,18 +264,28 @@ async function readMachine(
     const hello = parsePeerHello(
       await askRemote(link, machine, { v: 1, operation: 'peer.hello', body: {} })
     )
+    // One lost list says nothing about what runs there: without it, an open terminal would read as
+    // ended and close under the person typing in it.
     const [sessions, terminals, worktrees] = await Promise.all([
       askAll<LocalRuntimeSession>(link, machine, 'dev.session.list'),
       askRemote<{ items: readonly TerminalRecord[] }>(link, machine, {
         v: 1,
         operation: 'dev.terminal.list',
         body: { limit: LIST_LIMIT },
-      }).catch(() => ({ items: [] as readonly TerminalRecord[] })),
-      askAll<Worktree>(link, machine, 'dev.worktree.list').catch((): readonly Worktree[] => []),
+      }).then(
+        (read) => read.items,
+        (error: unknown) => {
+          if (cached) return cached.terminals
+          throw error
+        }
+      ),
+      askAll<Worktree>(link, machine, 'dev.worktree.list').catch(
+        (): readonly Worktree[] => cached?.worktrees ?? []
+      ),
     ])
-    const rows = remoteDevSessions(sessions, terminals.items, worktrees)
+    const rows = remoteDevSessions(sessions, terminals, worktrees)
     const at = now()
-    lastRead.set(key, { at, sessions: rows })
+    lastRead.set(key, { at, sessions: rows, terminals, worktrees })
     return {
       ...base,
       ...(hello
@@ -333,10 +351,15 @@ export async function loadRemoteDev(now: () => number = Date.now): Promise<{
     const workspaces = (await client.listWorkspaces()).filter(
       (workspace) => !workspace.deletionPending
     )
+    const failures: unknown[] = []
     const read = await Promise.all(
       workspaces.map(async (workspace): Promise<RemoteDevWorkspace> => {
         const access = await connectRemoteWorkspace(workspace).catch(
-          (): RemoteWorkspaceAccess => 'no_machine'
+          (error: unknown): RemoteWorkspaceAccess => {
+            if (!(error instanceof ApiClientError && [403, 404].includes(error.status)))
+              failures.push(error)
+            return 'no_machine'
+          }
         )
         let machines: RemoteDevMachine[] = []
         if (access === 'connected') {
@@ -358,6 +381,12 @@ export async function loadRemoteDev(now: () => number = Date.now): Promise<{
         }
       })
     )
+    // No machine was found and not every workspace answered: that is not "none".
+    if (
+      failures.length > 0 &&
+      read.every(({ access, machines }) => access !== 'needs_approval' && machines.length === 0)
+    )
+      throw failures[0]
     return {
       workspaces: read.toSorted(
         (left, right) =>
@@ -768,15 +797,21 @@ export async function readRemoteAgents(
   return remoteDevAgents(items)
 }
 
-function remoteDevAgents(
+export function remoteDevAgents(
   items: readonly Pick<
     RuntimeConnectionInventorySnapshot['items'][number],
-    'id' | 'family' | 'displayName' | 'version' | 'eligibility'
+    'id' | 'family' | 'displayName' | 'version' | 'health' | 'eligibility'
   >[]
 ): RemoteDevAgent[] {
   return items
     .map((item) => {
-      const blocked = item.eligibility.eligible
+      // A machine checks an agent it has only found on disk when it starts it, so that one is offered.
+      const startable =
+        item.eligibility.eligible ||
+        (item.health !== 'unhealthy' &&
+          item.eligibility.blockers.length > 0 &&
+          item.eligibility.blockers.every((blocker) => blocker.code === 'unavailable'))
+      const blocked = startable
         ? undefined
         : (item.eligibility.blockers[0]?.message ?? 'Not ready on this machine')
       return {

@@ -27,13 +27,13 @@ import {
   createSignal,
   flush,
   For,
-  lazy,
   Loading,
   onCleanup,
   onSettled,
   Show,
   untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { Portal, type JSX } from '@solidjs/web'
 
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
@@ -47,6 +47,7 @@ import {
 } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { focusDropped } from './keep-focus'
+import { alreadyPosted } from './composer-submission-identity'
 import { createClientRequestId, leadRequestedChoicesKey } from './request-id'
 import { agentMemoryService } from './agent-memory-service'
 import type { LeadRequestedChoices } from './lead-model-request'
@@ -67,8 +68,7 @@ import { forgetPrivateBodies, MessageRow, scrollToSearchHit } from './message-ro
 import {
   bodiesOpened,
   boundTranscriptCache,
-  createTranscriptDayKey,
-  createTranscriptDayProjection,
+  createTranscriptDays,
   isUnopened,
   retainedHistory,
   sameShownMessage,
@@ -111,6 +111,9 @@ const LeadTurnModelChoices = lazy(() =>
 const LeadTurnSetupLine = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnSetupLine }))
 )
+const LeadAgentStatus = lazy(() =>
+  import('./lead-chat').then((module) => ({ default: module.LeadAgentStatus }))
+)
 const loadGroupAddressing = () => import('./group-addressing')
 const GroupAddressingController = lazy(() =>
   loadGroupAddressing().then((module) => ({ default: module.GroupAddressingController }))
@@ -125,16 +128,19 @@ const MessageTurns = lazy(() =>
   loadGroupAddressing().then((module) => ({ default: module.MessageTurns }))
 )
 // Guest links (adea#409) load their dialog only once the owner opens it.
-const GuestShareDialog = lazy(() =>
-  import('./guest-share-dialog').then((module) => ({ default: module.GuestShareDialog }))
+const GuestShareDialog = lazy(
+  () => import('./guest-share-dialog').then((module) => ({ default: module.GuestShareDialog })),
+  { dismiss: (props) => props.onClose() }
 )
 /** Whether each workspace's relay answers guest links: asked once per workspace per session. */
 const guestSharesOn = new Map<string, Promise<boolean>>()
 // Adding people to a direct conversation loads its picker only once someone opens it.
-const DirectConversationAddPeople = lazy(() =>
-  import('./direct-conversation-add-people').then((module) => ({
-    default: module.DirectConversationAddPeople,
-  }))
+const DirectConversationAddPeople = lazy(
+  () =>
+    import('./direct-conversation-add-people').then((module) => ({
+      default: module.DirectConversationAddPeople,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 import { recipientsSubmissionContext } from './recipients-submission-context'
 import type { GroupAddressing } from './group-addressing'
@@ -145,6 +151,7 @@ import { AgentStatusBadge } from './agent-status'
 import { ConversationPeople, peopleForConversation } from './conversation-people'
 import { useViewActive } from './view-active'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { deviceDateFormat } from './device-date-format'
 
 /**
  * Merged transcripts per channel, kept across selection changes so revisiting
@@ -235,7 +242,7 @@ function cachedTranscript(
   return cached?.audienceEpoch === audienceEpoch && cached.viewer === viewer ? cached : undefined
 }
 
-const dayFormatter = new Intl.DateTimeFormat(undefined, {
+const dayFormatter = deviceDateFormat('transcript-day', {
   day: 'numeric',
   month: 'long',
   year: 'numeric',
@@ -249,6 +256,9 @@ const SEND_CLOCK_SKEW_MS = 60_000
  * any one view, as the composer's keys are: the draft can be sent again after the page was left.
  */
 const steeredSends = new Set<string>()
+
+/** Messages a running turn may have taken, their answer lost: sent again, each asks that turn. */
+const unsureSteers = new Map<string, ApiLeadTurnStatus>()
 
 /** How long voice mode waits for an Agent's reply before it stops waiting. */
 const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
@@ -485,12 +495,14 @@ export function ConversationSurface(props: {
     isActiveGroup() ? groupMentionAgents(props.channel, props.agents) : props.agents
   // A direct conversation becomes a group by adding people or Agents to it, from its header. One
   // filed in a project stays in it as a group.
-  const canAddPeople = () => canAddPeopleToConversation(props.channel)
+  // Not one kept on this computer: its people and Agents are set when it starts.
+  const keptHere = () => props.client.hasLocalAgent?.(props.workspaceId) === true
+  const canAddPeople = () => canAddPeopleToConversation(props.channel) && !keptHere()
   const [addingPeople, setAddingPeople] = createSignal(false)
   const [sharingWithGuest, setSharingWithGuest] = createSignal(false)
   const [guestSharesAvailable, setGuestSharesAvailable] = createSignal(false)
   createEffect(
-    () => (props.guestShares ? [props.workspaceId, props.channel?.id] : undefined),
+    () => (props.guestShares && !keptHere() ? [props.workspaceId, props.channel?.id] : undefined),
     (target) => {
       setGuestSharesAvailable(false)
       const [workspaceId, channelId] = target ?? []
@@ -1132,8 +1144,35 @@ export function ConversationSurface(props: {
     props.threadRootMessageId && !threadHost() ? threadPanel() : undefined
   )
 
-  /** A message a running turn may have taken, its answer lost: sent again, it asks that turn. */
-  let unsureSteer: Readonly<{ key: string; turn: ApiLeadTurnStatus }> | undefined
+  // A thread opened from the keyboard is far from the message that opened it: its reply box gets the
+  // focus. A closed one takes its focused control away, and the message gets the focus back.
+  createEffect(
+    () => {
+      const focused = document.activeElement
+      return {
+        rootId: props.threadRootMessageId,
+        channelId: openChannelId(),
+        held: Boolean(focused?.closest('[data-conventional-thread]')),
+        openedFrom: focused?.matches('[aria-label="Thread"]:focus-visible')
+          ? focused.closest<HTMLElement>('[data-message-id]')?.dataset.messageId
+          : undefined,
+      }
+    },
+    (next, previous) => {
+      if (next.rootId && next.rootId === next.openedFrom)
+        requestAnimationFrame(() =>
+          document.getElementById(`composer-thread-${next.rootId}`)?.focus()
+        )
+      if (next.rootId || !previous?.rootId || !next.held || next.channelId !== previous.channelId)
+        return
+      const opener = untrack(transcript)?.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(previous.rootId)}"] button[aria-label="Thread"]`
+      )
+      const landing = opener ?? document.getElementById(`composer-${next.channelId}`)
+      landing?.focus()
+    }
+  )
+
   /** Says a message was not sent, once the person has left its conversation. */
   const notSentToast = () => {
     const channelId = props.channel?.id
@@ -1212,12 +1251,8 @@ export function ConversationSurface(props: {
       // A follow-up typed while the chat's lead turn runs joins that run, as in Pi: the run takes it
       // at its next step and answers both. The message is then only a transcript entry, never a
       // second turn. When the run does not take it, it goes as its own turn, which waits.
-      const running =
-        unsureSteer?.key === submission.idempotencyKey
-          ? unsureSteer.turn
-          : useLead && !toGroup
-            ? shownLeadTurn()
-            : null
+      const unsure = unsureSteers.get(submission.idempotencyKey)
+      const running = unsure ?? (useLead && !toGroup ? shownLeadTurn() : null)
       // A send the run took before its post failed stays taken once that run has ended.
       let steered = steeredSends.has(submission.idempotencyKey)
       if (!steered && running?.state === 'running' && running.dispatchId) {
@@ -1227,12 +1262,14 @@ export function ConversationSurface(props: {
             submittedClient,
             submittedWorkspaceId,
             running,
-            submission
+            submission,
+            unsure !== undefined
           )
         } catch (error) {
-          unsureSteer = { key: submission.idempotencyKey, turn: running }
+          unsureSteers.set(submission.idempotencyKey, running)
           throw error
         }
+        unsureSteers.delete(submission.idempotencyKey)
         if (steered) steeredSends.add(submission.idempotencyKey)
       } else if (!steered && running?.state === 'awaiting_input') {
         // The run waits on an answer, so this message is that answer, posted like a follow-up.
@@ -1358,6 +1395,7 @@ export function ConversationSurface(props: {
       })
       return messageSubmissionOutcome(created, stillCurrent())
     } catch (error) {
+      if (alreadyPosted(error)) return { clearDraft: stillCurrent(), sent: true }
       // The composer says why while it still shows this conversation; elsewhere nothing would.
       if (
         !props.onSubmissionUnsent &&
@@ -1424,13 +1462,11 @@ export function ConversationSurface(props: {
     )
   })
 
-  const projectMessageDays = createTranscriptDayProjection(
-    createTranscriptDayKey(dayFormatter),
-    (timestamp) => dayFormatter.format(new Date(timestamp))
-  )
+  // Another one for another time zone, where the days end at other messages.
+  const projectMessageDays = createMemo(() => createTranscriptDays(dayFormatter()))
   // Suggested tasks wait in the Tasks list, not the transcript (adea#446).
   const messagesWithDividers = createMemo(() =>
-    projectMessageDays(rootMessages().filter(shownInTranscript))
+    projectMessageDays()(rootMessages().filter(shownInTranscript))
   )
   // Only the newest loaded rows are mounted; older loaded rows are revealed as
   // the reader scrolls up, before older history is fetched.
@@ -1687,7 +1723,27 @@ export function ConversationSurface(props: {
                   )}
                 >
                   <Show when={props.titledByHost ? undefined : directAgent()}>
-                    {(agent) => <AgentStatusBadge agent={agent()} />}
+                    {(agent) => (
+                      <Show
+                        when={
+                          isWorkspaceLeadConversation(channel(), directAgent())
+                            ? props.client
+                            : undefined
+                        }
+                        keyed
+                        fallback={<AgentStatusBadge agent={agent()} />}
+                      >
+                        {(client) => (
+                          <Loading fallback={null}>
+                            <LeadAgentStatus
+                              agent={agent()}
+                              client={client}
+                              workspaceId={props.workspaceId}
+                            />
+                          </Loading>
+                        )}
+                      </Show>
+                    )}
                   </Show>
                   <Show when={props.onOpenSearch}>
                     {(openSearch) => (

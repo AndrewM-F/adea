@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   appLauncherPath,
   installShellExit,
@@ -47,6 +50,73 @@ test('any other way out still starts stopping the owned processes', async () => 
   const { listeners, events } = wired(undefined)
   await listeners.get('exit')!()
   expect(events).toEqual(['stop'])
+})
+
+test('a quit from the menu or the last window stops the owned processes before the native exit', async () => {
+  // Electrobun ends such a quit with `_exit` right after it asked `before-quit`: no 'exit' listener
+  // and nothing asynchronous runs any more.
+  const child = Bun.spawnSync([
+    process.execPath,
+    '-e',
+    `import { dlopen } from 'bun:ffi'
+     process.on('exit', () => console.log('exit listener'))
+     dlopen(process.platform === 'darwin' ? 'libSystem.B.dylib' : 'libc.so.6', {
+       _exit: { args: ['i32'], returns: 'void' },
+     }).symbols._exit(0)`,
+  ])
+  if (process.platform !== 'win32') expect(child.stdout.toString()).toBe('')
+
+  const events: string[] = []
+  const app = new EventEmitter()
+  installShellExit({
+    stopOwned: () => events.push('stop'),
+    execPath,
+    parentPid: () => 1,
+    commandOf: () => undefined,
+    on: () => undefined,
+    app,
+  })
+  app.emit('before-quit', {})
+  expect(events).toEqual(['stop'])
+  app.emit('before-quit', {})
+  expect(events).toEqual(['stop'])
+
+  const entry = readFileSync(join(import.meta.dir, '../shell/src/bun/index.ts'), 'utf8')
+  expect(entry).toContain('.default.events,')
+  // Another handler here would stop things without knowing the answer.
+  expect(entry).not.toContain("on('before-quit'")
+})
+
+test('a refused quit stops nothing, whichever handler refuses it', async () => {
+  // Electrobun reads the answer once every handler has run, and ADEA then goes on working.
+  const refuse = (event: { response?: { allow: boolean } }) => {
+    event.response = { allow: false }
+  }
+  const events: string[] = []
+  const app = new EventEmitter()
+  app.on('before-quit', refuse)
+  installShellExit({
+    stopOwned: () => events.push('stop'),
+    stopNow: () => events.push('stop now'),
+    execPath,
+    parentPid: () => 1,
+    commandOf: () => undefined,
+    on: () => undefined,
+    app,
+  })
+  app.emit('before-quit', {})
+  expect(events).toEqual([])
+
+  // The same from a handler added later.
+  app.off('before-quit', refuse)
+  app.on('before-quit', refuse)
+  await Promise.resolve()
+  app.emit('before-quit', {})
+  expect(events).toEqual([])
+
+  app.off('before-quit', refuse)
+  app.emit('before-quit', {})
+  expect(events).toEqual(['stop', 'stop now'])
 })
 
 test('a signal waits for the drain and coalesces repeated signal deliveries', async () => {

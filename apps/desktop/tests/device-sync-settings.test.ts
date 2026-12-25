@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, parse } from 'node:path'
 
 import { whileUnreadable } from './fs-faults'
 import { createCommandSurface } from '../shell/src/commands'
@@ -212,6 +212,29 @@ describe('device sync settings in the shell', () => {
     }
   })
 
+  test('the home folder, a folder above it and the folder ADEA keeps its state in are refused', async () => {
+    const data = mkdtempSync(join(tmpdir(), 'adea-device-sync-data-'))
+    const stateDir = join(data, 'desktop-state')
+    try {
+      for (const picked of [HOME_DIR, dirname(HOME_DIR), parse(HOME_DIR).root, data, stateDir]) {
+        const h = harness({ stateDir, pickFolder: async () => [picked] })
+        try {
+          expect(await h.invoke('device_sync_choose_folder')).toEqual({
+            ok: false,
+            error: 'device_sync_folder_refused',
+          })
+          // The folder it had stays, and nothing starts over.
+          expect(readDeviceSyncSetting(stateDir)).toEqual({ enabled: false })
+          expect(h.calls).toEqual([])
+        } finally {
+          h.cleanup()
+        }
+      }
+    } finally {
+      rmSync(data, { force: true, recursive: true })
+    }
+  })
+
   test('a malformed saved file reads as off; a relative folder is ignored', () => {
     const dir = mkdtempSync(join(tmpdir(), 'adea-device-sync-'))
     try {
@@ -344,6 +367,29 @@ describe('device sync settings in the shell', () => {
     expect(opened.at(-1)?.command).toEqual(['open', '/data/My Files'])
     expect(opened.at(-1)?.env).not.toHaveProperty('SECRET')
     await expect(reveal('linux', Promise.resolve(3))).rejects.toThrow('device_sync_reveal_failed')
+  })
+
+  test('a signed-out machine says to sign in: its sync engine cannot start', async () => {
+    let signedIn = false
+    const h = harness({
+      reconcile: async () => undefined,
+      running: () => undefined,
+      signedIn: () => signedIn,
+    })
+    try {
+      await h.invoke('device_sync_set_enabled', { enabled: true })
+      expect(await h.invoke('device_sync_synced_refresh')).toEqual({
+        ok: true,
+        value: { available: false, reason: 'signed_out' },
+      })
+      signedIn = true
+      expect(await h.invoke('device_sync_synced_refresh')).toEqual({
+        ok: true,
+        value: { available: false, reason: 'starting' },
+      })
+    } finally {
+      h.cleanup()
+    }
   })
 
   test('shows folders under home with ~', () => {

@@ -11,7 +11,8 @@
 //   branch, with every commit on it, is never deleted here. A part that cannot be saved refuses the
 //   delete and the worktree is kept.
 // Reads never change the worktree's index: `git status` and `git diff HEAD` only.
-// A worktree another session also uses, a checkout, or an adopted (external) worktree is left alone.
+// A worktree another session also uses, a checkout, an adopted (external) worktree, or one whose
+// project was removed is left alone.
 import {
   copyFileSync,
   cpSync,
@@ -30,6 +31,7 @@ import { RUNTIME_SESSION_WORK_FILES_MAX } from '../../../../../../packages/types
 import type { ExecutionMode } from '../../../../../../packages/types/src/execution-mode'
 import type { DevScope } from '../authority'
 import { WorktreeError } from '../worktrees/errors'
+import { flushTree } from '../worktrees/flush-tree'
 import type { WorktreeRecord, WorktreeService } from '../worktrees/service'
 
 /** A host git command in a folder. */
@@ -59,7 +61,12 @@ export type WorktreeSessionEnvironmentInput = Readonly<{
   scope: DevScope
   worktrees: Pick<
     WorktreeService,
-    'getWorktree' | 'archiveWorktree' | 'unarchiveWorktree' | 'planCleanup' | 'commitCleanup'
+    | 'listRepos'
+    | 'getWorktree'
+    | 'archiveWorktree'
+    | 'unarchiveWorktree'
+    | 'planCleanup'
+    | 'commitCleanup'
   >
   /** Every local session, archived ones too: a worktree shared with another stays. */
   sessions: () => readonly WorktreeEnvironmentSession[]
@@ -184,6 +191,10 @@ export function createWorktreeSessionEnvironment(
     const record = find(session.worktreeId)
     if (!record || record.kind !== 'managed' || record.provenance !== 'adea') return undefined
     if (record.lifecycle === 'quarantined' || record.lifecycle === 'cleaned') return undefined
+    // Its project was removed, which leaves the files where they are: the folder is no longer
+    // ADEA's to change, and its session can still be deleted.
+    if (!input.worktrees.listRepos(input.scope).some((repo) => repo.id === record.repoId))
+      return undefined
     return record
   }
 
@@ -246,7 +257,9 @@ export function createWorktreeSessionEnvironment(
       const record = owned(session)
       if (!record) return undefined
       const savedTo = savedToOf(record)
-      if (existsSync(record.canonicalRoot)) await saveWork(record, savedTo)
+      const present = existsSync(record.canonicalRoot)
+      const saved = present ? await workStamp(record) : ''
+      if (present) await saveWork(record, savedTo)
       const plan = await input.worktrees.planCleanup({
         scope: input.scope,
         worktreeId: record.id,
@@ -258,6 +271,10 @@ export function createWorktreeSessionEnvironment(
         throw new Error(
           `the worktree is kept: ${plan.blockers.map((blocker) => blocker.detail).join('; ')}`
         )
+      if (present && (await workStamp(record)) !== saved)
+        throw new Error(
+          'its files changed while they were saved, so the worktree is kept; try again'
+        )
       const result = await input.worktrees.commitCleanup({
         scope: input.scope,
         plan,
@@ -267,6 +284,25 @@ export function createWorktreeSessionEnvironment(
         throw new Error('the worktree could not be removed completely; it is kept for recovery')
       return { savedTo }
     },
+  }
+
+  /** The files a delete saves, each with its size and when it last changed. */
+  async function workStamp(record: WorktreeRecord): Promise<string> {
+    const listed = await input.git(
+      ['status', '--porcelain', '--untracked-files=all', '--no-renames', '-z'],
+      record.canonicalRoot,
+      { maxOutputBytes: LIST_MAX_BYTES, stdout: 'bytes' }
+    )
+    if (listed.exitCode !== 0) throw new Error("the worktree's status could not be read")
+    const stamps = listed.stdout.split('\0').map((line) => {
+      const path = Buffer.concat([
+        Buffer.from(record.canonicalRoot + sep),
+        Buffer.from(line.slice(3), 'latin1'),
+      ])
+      const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+      return `${line} ${stats?.size} ${stats?.mtimeNs}`
+    })
+    return stamps.join('\n')
   }
 
   /**
@@ -336,5 +372,7 @@ export function createWorktreeSessionEnvironment(
     }
     if (work.uncommitted === 0 && work.untracked === 0)
       writeFileSync(join(dir, 'empty'), '', { mode: 0o600 })
+    // The worktree is deleted next: a power cut must not leave this copy unwritten.
+    await flushTree(dir)
   }
 }

@@ -21,14 +21,16 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/compon
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Ellipsis, FileText, Plus, Search } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
-import { For, Loading, Show, createEffect, createMemo, createSignal, lazy, untrack } from 'solid-js'
+import { For, Loading, Show, createEffect, createMemo, createSignal, untrack } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { keepFocus } from './keep-place'
 import { documentProblem, downloadMarkdown, type RoamDocumentsConnection } from './documents-model'
 import { roamLeft } from './left'
 
-const RoamDocumentView = lazy(() =>
-  import('./document-view').then((module) => ({ default: module.RoamDocumentView }))
+const RoamDocumentView = lazy(
+  () => import('./document-view').then((module) => ({ default: module.RoamDocumentView })),
+  { dismiss: (props) => props.onBack?.() }
 )
 
 /** A search field earns its place once the list is longer than one look. */

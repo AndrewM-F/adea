@@ -7,15 +7,31 @@
  */
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import { Package } from '@lucide/solid'
-import { createEffect, createSignal, onCleanup, Show, type Accessor } from 'solid-js'
+import {
+  createEffect,
+  createSignal,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+  type Accessor,
+} from 'solid-js'
 
 import { defineApp, fullWidth, type AppDefinition, type AppIcon } from './define'
+import {
+  APP_FRAME_SANDBOX,
+  appFrameHolder,
+  FRAME_LEFT_MESSAGE,
+  FRAME_SCHEME_MESSAGE,
+} from './frame-holder'
 import {
   FRAME_BOOT_MESSAGE,
   FRAME_CALL_NAMES,
   FRAME_PROTOCOL,
   FRAME_SAVE_FILE_LIMIT,
+  isOpenableLink,
   checkDescriptor,
   type AppDescriptor,
   type FrameBoot,
@@ -38,7 +54,7 @@ import { registeredApps } from './registry'
 export type FrameSource = Readonly<{
   id: string
   name: string
-  /** The frame document (`/__apps/<id>/<version>/__frame`), served with the app's policy. */
+  /** The frame document (`/__apps/<id>/<version>/__frame/<key>`), served with the app's policy. */
   frameUrl: string
   moduleUrl: string
   cssUrl?: string
@@ -89,8 +105,6 @@ function watchTheme(doc: Document, changed: () => void): () => void {
   return () => observer.disconnect()
 }
 
-const isWebLink = (href: string) => /^https?:\/\//i.test(href)
-
 const noop = () => {}
 
 async function serializeResponse(response: Response): Promise<FrameResponse> {
@@ -117,6 +131,21 @@ type LocalStorageSave = { changes: Record<string, string | null>; done: Promise<
 /** Each app's last `localStorage` save, until it is written; `queued` takes later changes in. */
 const lastSaves = new Map<string, LocalStorageSave>()
 const queuedSaves = new Map<string, LocalStorageSave>()
+/** Changes whose save was refused, by app: they go with the next save. */
+const refusedChanges = new Map<string, Record<string, string | null>>()
+/** The open frames of each app, told what another one changes. */
+const openFrames = new Map<string, Set<(changes: FrameStorageChanges) => void>>()
+
+function withChanges(
+  values: Readonly<Record<string, string>>,
+  changes: FrameStorageChanges = {}
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries({ ...values, ...changes }).filter(
+      (entry): entry is [string, string] => entry[1] !== null
+    )
+  )
+}
 
 /**
  * Writes one frame's `localStorage` changes over what is stored. An app's frames (main view,
@@ -132,11 +161,20 @@ function saveLocalStorage(host: AppHost, changes: FrameStorageChanges): Promise<
   const write = async (previous: Promise<void> | undefined): Promise<void> => {
     await previous?.catch(() => undefined)
     queuedSaves.delete(id)
-    const values = await readLocalStorage(host)
-    for (const [key, value] of Object.entries(save.changes))
-      if (value === null) delete values[key]
-      else values[key] = value
-    await host.storage.set(FRAME_LOCAL_STORAGE_KEY, values)
+    const changed = { ...refusedChanges.get(id), ...save.changes }
+    try {
+      const values = await readLocalStorage(host)
+      await host.storage.set(FRAME_LOCAL_STORAGE_KEY, withChanges(values, changed))
+      refusedChanges.delete(id)
+    } catch (error) {
+      // Said once, until a save lands again.
+      if (!refusedChanges.has(id))
+        toast.error(`${host.app.name} couldn't save its changes`, {
+          description: 'They are kept until you close ADEA.',
+        })
+      refusedChanges.set(id, changed)
+      throw error
+    }
   }
   const save: LocalStorageSave = { changes: { ...changes }, done: Promise.resolve() }
   queuedSaves.set(id, save)
@@ -147,15 +185,32 @@ function saveLocalStorage(host: AppHost, changes: FrameStorageChanges): Promise<
   return save.done
 }
 
+/** How long a browser may count a click as just made (`navigator.userActivation`). */
+const CLICK_LASTS_MS = 5_000
+
+/**
+ * Whether the app may open a mail link now: the person just used its frame, and that click isn't
+ * the one that opened the app (`bootedAt`). Checked here because the app can change what its own
+ * document says about clicks.
+ */
+function mayOpenMail(iframe: HTMLIFrameElement, bootedAt: number): boolean {
+  const pressed = iframe.ownerDocument.defaultView?.navigator.userActivation?.isActive
+  const focused = (iframe.getRootNode() as Document | ShadowRoot).activeElement === iframe
+  return pressed === true && focused && performance.now() - bootedAt >= CLICK_LASTS_MS
+}
+
 /** Answers one frame call with the app's host. Anything the host refuses rejects. */
 export function frameCallHandlers(
   host: AppHost,
-  watchSidecar: (scope?: string) => void
+  watchSidecar: (scope?: string) => void,
+  mayMail: () => boolean = () => false
 ): { [Name in FrameCallName]: (...args: Parameters<FrameCalls[Name]>) => unknown } {
   const requests = new Map<number, AbortController>()
   return {
     openExternal(url) {
-      if (typeof url !== 'string' || !isWebLink(url)) throw new Error('only web links open')
+      if (typeof url !== 'string' || !isOpenableLink(url))
+        throw new Error('only web and mail links open')
+      if (/^mailto:/i.test(url) && !mayMail()) throw new Error('a mail link opens on a click')
       host.openExternal?.(url)
     },
     openApp: (id, params) => host.openApp(String(id), params),
@@ -281,6 +336,10 @@ type BootOptions = Readonly<{
   onWatchSidecar?: (scope: string) => void
   /** Told why the app failed, as it opened or later. */
   onFailed?: (message: string) => void
+  /** Told how tall the content of a widget or Settings page is. */
+  onHeight?: (height: number) => void
+  /** Told that the command started. */
+  onRunning?: () => void
 }>
 
 /** How long a closed frame's last calls are still answered. */
@@ -289,18 +348,34 @@ const FRAME_LAST_CALLS_MS = 5_000
 /** Opens the port to a frame whose document has loaded and boots it. */
 export function bootFrame(options: BootOptions): FrameBridge {
   const { iframe, source, region, host } = options
+  const bootedAt = performance.now()
   const channel = new MessageChannel()
   const port = channel.port1
   let settle: (message: FrameToWindow) => void = noop
   const settled = new Promise<FrameToWindow>((resolve) => (settle = resolve))
   const watched = new Set<string>()
   let pushState: () => void = noop
-  const handlers = frameCallHandlers(host, (scope) => {
-    watched.add(scope ?? '')
-    pushState()
-    options.onWatchSidecar?.(scope ?? '')
-  })
   const reply = (message: WindowToFrame) => port.postMessage(message)
+  const calls = frameCallHandlers(
+    host,
+    (scope) => {
+      watched.add(scope ?? '')
+      pushState()
+      options.onWatchSidecar?.(scope ?? '')
+    },
+    () => mayOpenMail(iframe, bootedAt)
+  )
+  const frames = openFrames.get(host.app.id) ?? new Set()
+  openFrames.set(host.app.id, frames)
+  const receive = (changes: FrameStorageChanges) => reply({ type: 'storage', changes })
+  frames.add(receive)
+  const handlers: typeof calls = {
+    ...calls,
+    localStorageSave(changes) {
+      for (const other of frames) if (other !== receive) other(changes)
+      return calls.localStorageSave(changes)
+    },
+  }
   port.addEventListener('message', (event: MessageEvent<FrameToWindow>) => {
     const message = event.data
     if (message?.type === 'call') {
@@ -315,6 +390,10 @@ export function bootFrame(options: BootOptions): FrameBridge {
       if (message.editable) iframe.removeAttribute('role')
     } else if (message?.type === 'press') {
       iframe.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }))
+    } else if (message?.type === 'height') {
+      options.onHeight?.(message.height)
+    } else if (message?.type === 'running') {
+      options.onRunning?.()
     } else if (message?.type) {
       settle(message)
       if (message.type === 'failed') options.onFailed?.(message.message)
@@ -327,15 +406,21 @@ export function bootFrame(options: BootOptions): FrameBridge {
     )
   const currentState = (): FrameState => ({ ...options.state(), sidecars: sidecars() })
   pushState = () => reply({ type: 'state', state: currentState() })
-  const stopTheme = watchTheme(iframe.ownerDocument, () =>
+  const stopTheme = watchTheme(iframe.ownerDocument, () => {
     reply({ type: 'theme', theme: options.theme() })
-  )
+    // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration - an opaque-origin frame has no origin to name; this is only the colour scheme
+    iframe.contentWindow?.postMessage(
+      { type: FRAME_SCHEME_MESSAGE, scheme: colorScheme(iframe.ownerDocument) },
+      '*'
+    )
+  })
   // What a frame that just closed wrote is read back only once it is stored.
   void Promise.resolve(lastSaves.get(host.app.id)?.done)
     .catch(() => undefined)
     .then(() => readLocalStorage(host))
     .catch((): Record<string, string> => ({}))
-    .then((localStorage) => {
+    .then((stored) => {
+      const localStorage = withChanges(stored, refusedChanges.get(host.app.id))
       const boot: FrameBoot = {
         type: FRAME_BOOT_MESSAGE,
         runtime: source.runtime,
@@ -365,13 +450,28 @@ export function bootFrame(options: BootOptions): FrameBridge {
     pushState: () => pushState(),
     dispose() {
       stopTheme()
+      frames.delete(receive)
       // The frame's last calls (a save as its view closes) are still on their way.
       setTimeout(() => port.close(), FRAME_LAST_CALLS_MS)
     },
   }
 }
 
-/** The `src` of a region's frame document. */
+/** The colour scheme the window draws in. */
+function colorScheme(doc: Document): string {
+  return doc.defaultView?.getComputedStyle(doc.documentElement).colorScheme || 'normal'
+}
+
+/** The holder page (frame-holder.ts) an iframe shows for a region of an app. */
+function holderPage(source: FrameSource, region: FrameRegion, doc: Document): string {
+  return appFrameHolder({
+    src: new URL(frameSrc(source, region), doc.baseURI).href,
+    title: frameTitle(source, region),
+    colorScheme: colorScheme(doc),
+  })
+}
+
+/** The address of a region's frame document. */
 export function frameSrc(source: FrameSource, region: FrameRegion): string {
   const params = new URLSearchParams({ region: region.kind })
   if ('id' in region) params.set('id', region.id)
@@ -394,8 +494,6 @@ function frameTitle(source: FrameSource, region: FrameRegion): string {
   }
 }
 
-const SANDBOX = 'allow-scripts allow-forms'
-
 /** The frame state an `AppHost` gives a view. */
 function hostState(host: AppHost): FrameState {
   return {
@@ -412,6 +510,14 @@ function hostState(host: AppHost): FrameState {
 
 export type AppFrameProps = Readonly<{ source: FrameSource; region: FrameRegion }>
 
+/** The regions as tall as their content; a Settings page leaves its menus room to open. */
+const LEAST_HEIGHT: Partial<Record<FrameRegion['kind'], number>> = {
+  widget: 0,
+  'settings-page': 320,
+}
+/** Taller content scrolls in its frame, so one that grows with its frame stops here. */
+const MOST_HEIGHT = 2_000
+
 /** One view of a downloaded app, drawn by the app in its sandboxed frame. */
 export function AppFrame(props: AppFrameProps) {
   const host = useAppHost()
@@ -421,14 +527,14 @@ export function AppFrame(props: AppFrameProps) {
   let iframe: HTMLIFrameElement | undefined
   let bridge: FrameBridge | undefined
   let booted = false
+  // A frame that navigates away from its document is not the app's anymore.
+  const leave = () => {
+    bridge?.dispose()
+    setFailure('The app left its view.')
+  }
   const onLoad = () => {
     if (!iframe) return
-    // A frame that navigates away from its document is not the app's anymore.
-    if (booted) {
-      bridge?.dispose()
-      setFailure('The app left its view.')
-      return
-    }
+    if (booted) return leave()
     booted = true
     // A cross-origin frame may only move focus once it has it: a main view on screen gets it
     // before it starts, as an app's view in the window would (its search box takes the keys).
@@ -444,6 +550,12 @@ export function AppFrame(props: AppFrameProps) {
       onWatchSidecar: (scope) =>
         setWatchedSidecars((scopes) => (scopes.includes(scope) ? scopes : [...scopes, scope])),
       onFailed: setFailure,
+      onHeight: (height) => {
+        const least = LEAST_HEIGHT[props.region.kind]
+        if (least === undefined || !Number.isFinite(height) || !iframe) return
+        iframe.style.flex = 'none'
+        iframe.style.height = `${Math.ceil(Math.min(Math.max(height, least), MOST_HEIGHT))}px`
+      },
     })
     void bridge.settled.then((message) => {
       if (message.type !== 'failed') setDrawn(true)
@@ -459,6 +571,18 @@ export function AppFrame(props: AppFrameProps) {
     () => bridge?.pushState()
   )
   onCleanup(() => bridge?.dispose())
+  // Escape leaves the app's full screen from the frame (frame-client.tsx) and, with the keyboard
+  // still in the window, from here.
+  const leaveFullscreen = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !iframe || document.fullscreenElement !== iframe) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    void document.exitFullscreen()
+  }
+  onSettled(() => {
+    window.addEventListener('keydown', leaveFullscreen, true)
+    return () => window.removeEventListener('keydown', leaveFullscreen, true)
+  })
   const open = (element: HTMLIFrameElement) => {
     iframe = element
     element.addEventListener('load', onLoad)
@@ -470,6 +594,15 @@ export function AppFrame(props: AppFrameProps) {
     setDrawn(false)
     setFailure(undefined)
   }
+  const onMessage = (event: MessageEvent) => {
+    if (!iframe || event.source !== iframe.contentWindow) return
+    if ((event.data as { type?: unknown } | null)?.type === FRAME_LEFT_MESSAGE) leave()
+  }
+  // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation - an opaque-origin frame has no origin to check; the handler checks the source window
+  window.addEventListener('message', onMessage)
+  onCleanup(() => window.removeEventListener('message', onMessage))
+  // Read once each time the frame opens: a new page would start the app over.
+  const page = () => untrack(() => holderPage(props.source, props.region, document))
   return (
     <Show
       when={failure()}
@@ -481,8 +614,9 @@ export function AppFrame(props: AppFrameProps) {
           </Show>
           <iframe
             ref={open}
-            src={frameSrc(props.source, props.region)}
-            sandbox={SANDBOX}
+            srcdoc={page()}
+            sandbox={APP_FRAME_SANDBOX}
+            allow="fullscreen"
             title={frameTitle(props.source, props.region)}
             referrerpolicy="no-referrer"
             // Until the app's document has ADEA's look, the browser paints it white in a dark
@@ -520,7 +654,7 @@ export function runHiddenFrame(
 ): Promise<FrameToWindow> {
   return new Promise((resolve, reject) => {
     const iframe = doc.createElement('iframe')
-    iframe.setAttribute('sandbox', SANDBOX)
+    iframe.setAttribute('sandbox', APP_FRAME_SANDBOX)
     iframe.setAttribute('hidden', '')
     iframe.setAttribute('aria-hidden', 'true')
     iframe.title = source.name
@@ -546,6 +680,8 @@ export function runHiddenFrame(
           state: () => hostState(host),
           external: host.openExternal !== undefined,
           theme: () => captureTheme(doc),
+          // Only an app that never starts is given up on: its command may take its time.
+          onRunning: () => clearTimeout(timer),
         })
         void bridge.settled.then((message) => {
           finish()
@@ -555,7 +691,7 @@ export function runHiddenFrame(
       },
       { once: true }
     )
-    iframe.src = frameSrc(source, region)
+    iframe.srcdoc = holderPage(source, region, doc)
     doc.body.append(iframe)
   })
 }

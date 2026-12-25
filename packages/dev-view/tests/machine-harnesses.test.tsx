@@ -467,8 +467,16 @@ describe('MachineHarnessesPanel', () => {
     })
     const { container, dispose } = mount(runtime, 'direct:box')
     await settle()
-    container.querySelector<HTMLButtonElement>('[aria-label="Install Claude Code"]')!.click()
+    const install = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Install Claude Code"]'
+    )!
+    install.focus()
+    install.click()
+    // It is disabled while it installs. A browser takes focus off it then; happy-dom does not.
+    install.blur()
     await settle()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Try again: Claude Code')
     expect(toasts.join('\n')).toContain('Claude Code could not be installed.')
     expect(container.querySelector('[role="alert"]')).toBeNull()
     dispose()
@@ -483,9 +491,10 @@ describe('MachineHarnessesPanel', () => {
     })
     const { container, dispose } = mount(runtime, 'direct:box')
     await settle()
-    const install = () =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Install Claude Code"]')!
-    const button = install()
+    // Once it failed, the button and its name say Try again.
+    const install = (action: string) =>
+      container.querySelector<HTMLButtonElement>(`[aria-label="${action} Claude Code"]`)!
+    const button = install('Install')
     button.click()
     await settle()
     expect(toasts).toHaveLength(1)
@@ -495,7 +504,7 @@ describe('MachineHarnessesPanel', () => {
     await settle()
     expect(toasts).toHaveLength(1)
     // The row is the same one, so a keyboard focus on it survives the read.
-    expect(install()).toBe(button)
+    expect(install('Try again:')).toBe(button)
     dispose()
   })
 

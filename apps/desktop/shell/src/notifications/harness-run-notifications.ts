@@ -1,9 +1,12 @@
 import {
+  deriveChatNotifications,
   publishChatNotifications,
   type ChatNotification,
   type ChatNotificationInput,
   type DesktopNotificationSink,
 } from '@adea-ai/dev-view/chat/notifications'
+
+import type { NoticeTarget } from './desktop-notices'
 
 type HarnessRun = ChatNotificationInput['currentRuns'][number]
 
@@ -23,7 +26,8 @@ export const RUN_NOTIFICATION_BODIES: Readonly<Record<ChatNotification['kind'], 
 }
 
 export type NativeNotificationApi = Readonly<{
-  showNotification?: (request: NativeNotificationRequest) => void
+  /** `target` is where a click opens (desktop-notices.ts); Electrobun's own call ignores it. */
+  showNotification?: (request: NativeNotificationRequest, target?: NoticeTarget) => void
 }>
 
 /** A successful call means only that the host API call returned. */
@@ -34,7 +38,7 @@ export type NativeNotificationRequestStatus =
 export type RunNotificationPublisher = Readonly<{
   /** Establish the starting point after the host and its durable stores exist. */
   seed(): void
-  /** Called by the host bus; only the wrapped durable run.status fact is observed. */
+  /** Called by the host bus; only a run's durable status and what it newly waits for are observed. */
   onPublishedEvent(event: string, payload?: unknown): void
   /** Fences callbacks retained by an old host composition. */
   dispose(): void
@@ -49,21 +53,30 @@ export type RunNotificationPublisher = Readonly<{
 export function requestNativeChatNotification(
   api: NativeNotificationApi | undefined,
   intent: ChatNotification,
-  options: Readonly<{ sound?: boolean }> = {}
+  options: Readonly<{ sound?: boolean; target?: NoticeTarget }> = {}
 ): NativeNotificationRequestStatus {
   if (!api || typeof api.showNotification !== 'function')
     return { status: 'unavailable', reason: 'api_missing' }
   try {
-    api.showNotification({
-      title: 'ADEA',
-      body: RUN_NOTIFICATION_BODIES[intent.kind] ?? 'A conversation needs your attention.',
-      ...(options.sound === false ? { silent: true } : {}),
-    })
+    api.showNotification(
+      {
+        title: 'ADEA',
+        body: RUN_NOTIFICATION_BODIES[intent.kind] ?? 'A conversation needs your attention.',
+        ...(options.sound === false ? { silent: true } : {}),
+      },
+      options.target
+    )
     return { status: 'requested' }
   } catch {
     return { status: 'unavailable', reason: 'request_failed' }
   }
 }
+
+const WAITS: ReadonlySet<string> = new Set(['awaiting_input', 'awaiting_approval'])
+
+/** Something is asked; a finished turn is at the prompt too, but asks nothing. */
+const isWaiting = (run: HarnessRun | undefined): boolean =>
+  run !== undefined && WAITS.has(run.state) && !run.turn
 
 /**
  * Compares the durable HarnessRun snapshots on the shell publish path.
@@ -74,15 +87,26 @@ export function createHarnessRunNotificationPublisher(input: {
   readRuns: () => readonly HarnessRun[]
   focusedSessionId: () => string | undefined
   windowFocused: () => boolean
+  /** Gets every kind: the switches are read per destination (activity-delivery.ts). */
   request: DesktopNotificationSink
-  /** The kinds the person turned on, read at each event so a change applies at once. */
-  enabledKinds?: () => ReadonlySet<ChatNotification['kind']>
+  /** A wait of a session that is not on screen while ADEA is in front (held-waits.ts). */
+  hold?: DesktopNotificationSink
+  /** A session with nothing that waits: what was held for it is over. */
+  release?: (runtimeSessionId: string) => void
 }): RunNotificationPublisher {
   let previousRuns: readonly HarnessRun[] | undefined
   let disposed = false
 
   function snapshot(): readonly HarnessRun[] {
     return [...input.readRuns()]
+  }
+
+  /** A held wait that ended is over: a later one of its session is told on its own. */
+  function releaseEnded(runs: readonly HarnessRun[]): void {
+    if (!input.release) return
+    const waiting = new Set(runs.filter(isWaiting).map((run) => run.runtimeSessionId))
+    for (const { runtimeSessionId } of runs)
+      if (!waiting.has(runtimeSessionId)) input.release(runtimeSessionId)
   }
 
   function seed(): void {
@@ -102,7 +126,7 @@ export function createHarnessRunNotificationPublisher(input: {
       !payload ||
       typeof payload !== 'object' ||
       !('kind' in payload) ||
-      payload.kind !== 'run.status'
+      (payload.kind !== 'run.status' && payload.kind !== 'run.waiting')
     )
       return
 
@@ -114,33 +138,61 @@ export function createHarnessRunNotificationPublisher(input: {
       return
     }
 
+    if (payload.kind === 'run.waiting') {
+      const { harnessRunId, asked } = payload as { harnessRunId?: unknown; asked?: unknown }
+      const state = asked === 'question' ? 'awaiting_input' : 'awaiting_approval'
+      const run = currentRuns.find(({ id }) => id === harnessRunId)
+      if (run) notify([{ ...run, state }], [{ ...run, state: 'working' }], [run])
+      return
+    }
+
     const before = previousRuns
     // Advance first, even when the model suppresses this transition or the
     // native request fails, so a later event cannot replay it as a new alert.
     previousRuns = currentRuns
+    releaseEnded(currentRuns)
     if (!before) return
+    const earlier = new Map(before.map((run) => [run.id, run]))
+    // A run that waits for the other of two things already said so when it was asked.
+    notify(
+      currentRuns.filter((run) => !(isWaiting(run) && isWaiting(earlier.get(run.id)))),
+      before
+    )
+  }
 
+  function notify(
+    currentRuns: readonly HarnessRun[],
+    before: readonly HarnessRun[],
+    presented = currentRuns
+  ): void {
     try {
-      publishChatNotifications(
-        {
-          currentRuns,
-          previousRuns: before,
-          // Display names and other session metadata are unnecessary at the
-          // host boundary; the native sink always discards intent text anyway.
-          sessions: [],
-          focusedSessionId: input.focusedSessionId(),
-          windowFocused: input.windowFocused(),
-          ...(input.enabledKinds ? { enabledKinds: input.enabledKinds() } : {}),
-        },
-        (intent) => {
-          try {
-            input.request(intent)
-          } catch {
-            // Notification failures are intentionally silent and isolated from
-            // the already-durable runtime transition.
-          }
+      const shown = input.focusedSessionId()
+      const transitions: ChatNotificationInput = {
+        currentRuns,
+        previousRuns: before,
+        // Display names and other session metadata are unnecessary at the
+        // host boundary; the native sink always discards intent text anyway.
+        sessions: [],
+        focusedSessionId: shown,
+        windowFocused: input.windowFocused(),
+      }
+      if (input.hold && transitions.windowFocused && shown !== undefined)
+        for (const intent of deriveChatNotifications({ ...transitions, windowFocused: false })) {
+          if (!WAITS.has(intent.kind) || intent.runtimeSessionId === shown) continue
+          // A question beside an open approval: the approval is what stays held.
+          if (
+            presented.some((run) => intent.id.startsWith(`${run.id}:`) && run.state === intent.kind)
+          )
+            input.hold(intent)
         }
-      )
+      publishChatNotifications(transitions, (intent) => {
+        try {
+          input.request(intent)
+        } catch {
+          // Notification failures are intentionally silent and isolated from
+          // the already-durable runtime transition.
+        }
+      })
     } catch {
       // Presentation must never affect the host's command/event path.
     }

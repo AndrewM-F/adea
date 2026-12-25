@@ -87,6 +87,19 @@ test.describe('resources sheet structure', () => {
     await expect(section.getByRole('button', { name: 'Show 4 more' })).toBeVisible()
   })
 
+  test("another app's row gives its name more room than its port", async ({ page }) => {
+    await mountResourcesPane(page, '&resources=many-foreign')
+    const row = page
+      .getByRole('region', { name: 'Runtime resources' })
+      .locator('section[aria-label="Elsewhere on this machine"] .dev-resources__server')
+      .first()
+    const width = (selector: string) =>
+      row.locator(selector).evaluate((node) => node.getBoundingClientRect().width)
+    expect(await width('.dev-resources__row-main')).toBeGreaterThan(
+      await width('.dev-resources__server-port')
+    )
+  })
+
   test('sections at or under eight rows never show a show-more control', async ({ page }) => {
     await mountResourcesPane(page)
     const region = page.getByRole('region', { name: 'Runtime resources' })

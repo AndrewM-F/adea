@@ -5,6 +5,8 @@ export function CharacterDesignerEntry(props: {
   initialCharacter: string
   onClose: () => void
   client: AgentHqApiClient
+  /** Starts sign-in from the signed-out notice. */
+  onSignIn: () => void
 }) {
   return (
     <main class="workspace-shell workspace-shell--contextual">
@@ -14,6 +16,7 @@ export function CharacterDesignerEntry(props: {
           surface="character-designer"
           character={props.initialCharacter}
           onClose={props.onClose}
+          onSignIn={props.onSignIn}
         />
       </div>
     </main>

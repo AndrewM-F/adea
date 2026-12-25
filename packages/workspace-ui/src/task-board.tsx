@@ -27,7 +27,6 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { onAccountStorageCleared } from './account-storage'
 import { badgeIcon, KanbanCardTree } from './kanban-card-tree'
 import { keyedRows, type KeyedRow } from './keyed-rows'
 import { createLazyModule } from './lazy-module'
@@ -39,6 +38,7 @@ import { cancelTaskBackgroundLease } from './task-background-lease'
 import { TASK_LANE_PAGE, taskSearchText, windowTaskLanes } from './task-board-window'
 import type { TaskRunNote } from './task-run-notes'
 import type { TaskDraft, TaskPanel } from './task-detail'
+import { taskDrafts } from './task-drafts'
 import {
   kindOption,
   laneFor,
@@ -104,16 +104,6 @@ type Props = Readonly<{
   workspaceId?: string
 }>
 
-/**
- * Edits whose write failed after the panel closed, until their task (or New task) opens again.
- * They outlast the board, since the answer can come after the person left it, but not the account:
- * a board of the one that signed out keeps the map it had.
- */
-let accountDrafts = new Map<string, TaskDraft>()
-onAccountStorageCleared(() => {
-  accountDrafts = new Map()
-})
-
 // The panel and its form controls are off the board's static graph: they load
 // when a task is created or opened, so showing the board downloads neither.
 const taskPanelModule = createLazyModule(() =>
@@ -172,12 +162,8 @@ export function TaskBoard(props: Props) {
       selected() ?? [last, returning()].find((task) => task && task.id === props.selectedTaskId)
     )
   })
-  const failedDrafts = accountDrafts
-  const takeFailedDraft = (key: string) => {
-    const draft = failedDrafts.get(key)
-    failedDrafts.delete(key)
-    return draft
-  }
+  // They outlast the board, since the answer to a write can come after the person left it.
+  const drafts = taskDrafts()
   const newTaskKey = untrack(() => `new:${props.workspaceId ?? ''}`)
   let unmounted = false
   onCleanup(() => {
@@ -186,8 +172,7 @@ export function TaskBoard(props: Props) {
   // A board that was left shows nothing itself.
   const reportFailure = (message: string) =>
     unmounted ? notifyError(message, { key: 'task-board-error' }) : setBoardError(message)
-  const restoreEdit = (draft: TaskDraft, message: string, task: TaskSummary) => {
-    failedDrafts.set(task.id, draft)
+  const restoreEdit = (message: string, task: TaskSummary) => {
     if (unmounted || !showing() || creating() || props.selectedTaskId)
       return void reportFailure(`${message} Reopen “${task.title}” to get your edits back.`)
     setBoardError(message)
@@ -316,9 +301,9 @@ export function TaskBoard(props: Props) {
     return taskLanes.map((lane) => ({ ...lane, count: totals.get(lane.id) ?? 0 }))
   })
 
-  let section: HTMLElement | undefined
+  let frame: HTMLElement | undefined
   const cardElement = (taskId: string) =>
-    section?.querySelector(`[data-task-card="${taskId}"]`)?.closest<HTMLElement>('article') ??
+    frame?.querySelector(`[data-task-card="${taskId}"]`)?.closest<HTMLElement>('article') ??
     undefined
 
   // A card that changes lane is drawn anew there. The Board carries focus along for its own moves;
@@ -353,6 +338,23 @@ export function TaskBoard(props: Props) {
       target?.focus({ preventScroll: true })
     }
   )
+
+  // A card's own note names no task and arrives with its text, so the board says each new one here.
+  const runNotes = createMemo(() => {
+    const said = new Map<string, Readonly<{ title: string; text: string }>>()
+    for (const { id, lifecycleState, title } of boardTasks()) {
+      const note = RUN_NOTE_STATES.has(lifecycleState) ? props.runNote?.(id) : undefined
+      if (note) said.set(id, { title, text: note.text })
+    }
+    return said
+  })
+  const [runNews, setRunNews] = createSignal('')
+  createEffect(runNotes, (now, before) => {
+    if (!before) return
+    const news = [...now].filter(([id, { text }]) => before.get(id)?.text !== text)
+    if (news.length > 0) setRunNews(news.map(([, note]) => `${note.title}: ${note.text}`).join(' '))
+    else if (now.size === 0) setRunNews('')
+  })
 
   // Moves of one task are sent in order, and each names its own lane. So only the last one made
   // says whether the card got where the person put it.
@@ -418,16 +420,16 @@ export function TaskBoard(props: Props) {
   }
 
   return (
-    <section
-      ref={(element) => (section = element)}
+    // The page around the board is already the landmark named Kanban.
+    <div
+      ref={(element) => (frame = element)}
       class="conventional-kanban"
-      aria-labelledby="task-board-title"
       onFocusIn={trackFocus}
       onFocusOut={releaseFocus}
     >
       <header class="conventional-kanban__toolbar">
         <div class="conventional-kanban__heading">
-          <Heading as="h1" size="card" id="task-board-title">
+          <Heading as="h1" size="card">
             Kanban
           </Heading>
           <span class="text-xs text-muted-foreground tabular-nums" aria-label={taskCountLabel()}>
@@ -447,17 +449,24 @@ export function TaskBoard(props: Props) {
           />
         </InputGroup>
         <Show when={query()}>
-          <span class="conventional-kanban__filter-result" role="status">
+          <span class="conventional-kanban__filter-result" aria-hidden="true">
             {visibleTasks().length} of {boardTasks().length}
           </span>
         </Show>
+        {/* Always here: a status that arrives with its text is often not announced. */}
+        <span class="sr-only" role="status" data-board-filter-result="">
+          {query() ? `${visibleTasks().length} of ${taskCountLabel()}` : ''}
+        </span>
+        <span class="sr-only" role="status" data-board-run-news="">
+          {runNews()}
+        </span>
         <Show when={props.review}>
           {(review) => (
             <div class="conventional-kanban__review ms-auto">
               <Switch
                 checked={review().required()}
                 onChange={(checked: boolean) => review().onChange(checked)}
-                aria-label="Review first: Octy’s work waits for you before Done"
+                aria-label="Review first: Octy’s work waits for you before it is completed"
                 children={false}
               />
               <span aria-hidden="true">Review first</span>
@@ -595,7 +604,7 @@ export function TaskBoard(props: Props) {
                   review, completed or cancelled, keeps no stale "couldn't start". */}
               <Show when={RUN_NOTE_STATES.has(task().lifecycleState) && props.runNote?.(task().id)}>
                 {(run) => (
-                  <p class="conventional-kanban-card__run" data-tone={run().tone} role="status">
+                  <p class="conventional-kanban-card__run" data-tone={run().tone}>
                     <Show when={run().tone === 'progress'}>
                       <Spinner size="inline" label={false} />
                     </Show>
@@ -648,14 +657,18 @@ export function TaskBoard(props: Props) {
                 {...props}
                 mode="create"
                 opener={takeOpener()}
-                onClose={() => setCreating(false)}
+                onClose={() => {
+                  drafts.hold(newTaskKey, undefined)
+                  setCreating(false)
+                }}
                 onError={setBoardError}
                 onCreate={createTask}
-                draft={takeFailedDraft(newTaskKey)}
-                onCreateFailed={(draft: TaskDraft, message: string) => {
-                  failedDrafts.set(newTaskKey, draft)
+                draft={drafts.get(newTaskKey)}
+                onDraft={(draft?: TaskDraft) => drafts.hold(newTaskKey, draft)}
+                onSend={(draft: TaskDraft) => drafts.send(newTaskKey, draft)}
+                onCreateFailed={(message: string) =>
                   reportFailure(`${message} Open New task to get it back.`)
-                }}
+                }
               />
             </Show>
             {/* Keyed on the task's id, not the task object. The panel's draft is
@@ -674,9 +687,12 @@ export function TaskBoard(props: Props) {
                   task={openedTask()!}
                   unlisted={!selected()}
                   onRead={props.onReadTask}
-                  draft={takeFailedDraft(taskId)}
+                  draft={drafts.get(taskId)}
+                  onDraft={(draft?: TaskDraft) => drafts.hold(taskId, draft)}
+                  onSend={(draft: TaskDraft) => drafts.send(taskId, draft)}
                   onSaveFailed={restoreEdit}
                   onClose={() => {
+                    drafts.hold(taskId, undefined)
                     openedTaskId = undefined
                     props.onSelect(null)
                   }}
@@ -687,7 +703,7 @@ export function TaskBoard(props: Props) {
           </>
         )}
       </Show>
-    </section>
+    </div>
   )
 
   function taskCountLabel() {

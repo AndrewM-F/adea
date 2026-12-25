@@ -13,6 +13,7 @@ export type ThreadTitleStyle = 'typed' | 'tidy' | 'default'
 export const THREAD_TITLE_KEY = 'adea:thread-title:v1'
 export const TYPED_TITLE_LIMIT = 80
 export const TIDY_TITLE_LIMIT = 48
+const TIDY_SOURCE_LIMIT = 400
 
 const asStyle = (value: unknown): ThreadTitleStyle =>
   value === 'tidy' || value === 'default' ? value : 'typed'
@@ -62,6 +63,8 @@ export function tidyThreadTitle(text: string): string | undefined {
     .replaceAll(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replaceAll(/\s+/g, ' ')
     .trim()
+    // Far more than a title shows: a log line or a long rule would cost seconds to tidy.
+    .slice(0, TIDY_SOURCE_LIMIT)
   title = title.replace(OPENERS, '')
   // The first sentence only.
   const sentence = /^(.*?[a-z0-9)\]"'][.!?])(?:\s|$)/i.exec(title)

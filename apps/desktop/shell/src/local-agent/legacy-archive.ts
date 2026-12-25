@@ -5,6 +5,7 @@ import {
   isMessageBodyStatus,
   isPrincipalRef,
   isSealedMessageBody,
+  type MessageSenderRef,
 } from '../../../../../packages/types/src/index'
 import type { Scope } from '../../../../../packages/types/src/dev-runtime'
 import {
@@ -135,21 +136,25 @@ function messageProjection(
         prompt?.sender.kind === 'user' &&
         prompt.channelId === message.channelId &&
         prompt.sequence < message.sequence))
-  if (
-    (seal &&
-      (!isSealedMessageBody(seal) || seal.workspaceId !== contentWorkspaceId || !validBinding)) ||
-    (message.bodyStatus && !isMessageBodyStatus(message.bodyStatus)) ||
-    (message.deleted && (seal || message.bodyStatus)) ||
-    (seal && message.bodyStatus) ||
-    !isPrincipalRef(message.sender) ||
-    !['user', 'agent', 'system'].includes(message.sender.kind) ||
-    !Array.isArray(message.mentions) ||
-    message.mentions.some(
-      (mention) => !isPrincipalRef(mention) || !['user', 'agent'].includes(mention.kind)
-    )
-  )
+  // Sealed for another workspace: this is not the archive that was granted.
+  if (isSealedMessageBody(seal) && seal.workspaceId !== contentWorkspaceId)
     throw new Error('legacy_archive_unavailable')
-  const { sender } = message
+  // What cannot be read is left out of this message alone, never of the others on its page.
+  const { bodyStatus } = message
+  const whole =
+    !message.deleted &&
+    !(seal && bodyStatus) &&
+    (!seal || validBinding) &&
+    (!bodyStatus || isMessageBodyStatus(bodyStatus))
+  const sender: MessageSenderRef =
+    isPrincipalRef(message.sender) && ['user', 'agent', 'system'].includes(message.sender.kind)
+      ? message.sender
+      : { kind: 'system', systemId: 'unreadable' }
+  const mentions = Array.isArray(message.mentions)
+    ? message.mentions.filter(
+        (mention) => isPrincipalRef(mention) && ['user', 'agent'].includes(mention.kind)
+      )
+    : []
   const senderName =
     sender.kind === 'agent' && sender.agentId
       ? // The lead has no agent record of its own.
@@ -157,6 +162,10 @@ function messageProjection(
       : undefined
   return {
     ...summary,
+    sender,
+    mentions,
+    bodySealed: whole ? seal : null,
+    bodyStatus: whole ? bodyStatus : null,
     addressedAgentIds: store.messageAddress(message.id) ?? [],
     ...(senderName ? { senderName } : {}),
     replies: message.threadRootMessageId ? 0 : store.threadReplies(message.channelId, message.id),

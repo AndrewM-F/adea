@@ -7,6 +7,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { MessageRow } = await import('../../src/message-row')
+const { followDeviceTimeZone } = await import('@adea-ai/state/device-time-zone')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -419,4 +420,68 @@ test("an Agent's row builds its avatar and time once", () => {
   // The avatar and the thread action each draw one icon.
   expect(built.svg).toBe(2)
   expect(document.querySelectorAll('[data-slot="conversation-avatar"] svg')).toHaveLength(1)
+})
+
+test('drawn times, a brief’s too, follow the device to another time zone', async () => {
+  const at = '2026-01-01T09:30:00Z'
+  const inZone = (timeZone: string) =>
+    new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone,
+    }).format(new Date(at))
+  const original = Intl.DateTimeFormat.prototype.resolvedOptions
+  const stop = followDeviceTimeZone()
+  try {
+    const mine = mount({ message: message() })
+    const brief = document.createElement('div')
+    document.body.append(brief)
+    const endBrief = render(
+      () => (
+        <MessageRow
+          agents={agents}
+          artifacts={new Map()}
+          message={message({ sender: { kind: 'system', systemId: 'octy.brief' } })}
+        />
+      ),
+      brief
+    )
+    Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions() {
+      return { ...original.call(this), timeZone: 'Pacific/Auckland' }
+    }
+    await settle()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    flush()
+    expect(mine.querySelector('time')?.textContent).toBe(inZone('Pacific/Auckland'))
+    expect(brief.textContent).toContain(inZone('Pacific/Auckland'))
+    endBrief()
+  } finally {
+    Intl.DateTimeFormat.prototype.resolvedOptions = original
+    stop()
+    followDeviceTimeZone()()
+  }
+})
+
+test('a brief shows its escaped characters as themselves, and none of them as a mark', () => {
+  const root = mount({
+    message: message({
+      sender: { kind: 'system', systemId: 'octy.brief' },
+      bodyText: [
+        '**Yours that need you (2)**',
+        '',
+        '- [web \\#10](https://localhost/10) from octo\\_cat',
+        '- [web \\#11](https://localhost/11) \\*now\\* \\_or\\_ \\~\\~never\\~\\~ \\[see\\]\\(https\\://localhost/x\\) C\\:\\\\x',
+      ].join('\n'),
+    }),
+  })
+  const [first, second] = [...root.querySelectorAll('li')]
+  expect(first?.textContent).toBe('web #10 from octo_cat')
+  expect(second?.textContent.replaceAll('\ufeff', '')).toBe(
+    'web #11 *now* _or_ ~~never~~ [see](https://localhost/x) C:\\x'
+  )
+  expect(root.querySelectorAll('li em, li del, li strong')).toHaveLength(0)
+  expect(root.querySelectorAll('li a')).toHaveLength(2)
+  dispose?.()
+  document.body.innerHTML = ''
 })

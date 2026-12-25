@@ -5,8 +5,11 @@ import { constants, Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -38,6 +41,9 @@ type CopyRecord = Readonly<{ source: string; file: string; sha256: string }>
 const LOOK_MS = 10_000
 const NOTHING = '-|-'
 const COPY = /^conversations-[0-9a-f-]{36}\.sqlite$/
+/** All that making a copy writes; an app that ended in the middle leaves some of it behind. */
+const MADE =
+  /^(?:conversations-[0-9a-f-]{36}\.sqlite(?:-wal|-shm|-journal)?|archive-[0-9a-f-]{36}\.json)$/
 
 /** Changes whenever the store does, including writes that are still only in its log. An empty log
  * holds none: reading the store leaves one behind. */
@@ -65,29 +71,36 @@ function readRecord(path: string): CopyRecord | undefined {
 }
 
 /** Writes a closed copy of the store. Its text also runs by itself in another thread, so it uses
- * nothing from around it. */
-function writeCopy(Sqlite: typeof Database, store: string, path: string): void {
+ * nothing from around it. A store with a damaged part cannot be rebuilt: with `salvage` it is copied
+ * as it is, so that the conversations beside the damage stay readable. */
+function writeCopy(Sqlite: typeof Database, store: string, path: string, salvage: boolean): void {
   const live = new Sqlite(store, { readonly: true })
   try {
     live.exec('PRAGMA busy_timeout = 2000')
-    live.query('VACUUM INTO ?').run(path)
+    try {
+      live.query('VACUUM INTO ?').run(path)
+    } catch (error) {
+      const { code } = error as { code?: unknown }
+      if (!salvage || typeof code !== 'string' || !code.startsWith('SQLITE_CORRUPT')) throw error
+      process.getBuiltinModule('node:fs').writeFileSync(path, live.serialize())
+    }
   } finally {
     live.close()
   }
 }
 
 /** Copies in another thread: a long history takes seconds, and the app must not stand still. */
-async function copyStore(store: string, path: string): Promise<void> {
+async function copyStore(store: string, path: string, salvage: boolean): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<'done' | 'failed' | 'no_thread'>()
   try {
     const worker = new Worker(
       `const { parentPort, workerData } = require('node:worker_threads')
        const { Database } = require('bun:sqlite')
        let said = 'done'
-       try { (${writeCopy.toString()})(Database, workerData.store, workerData.path) }
+       try { (${writeCopy.toString()})(Database, workerData.store, workerData.path, workerData.salvage) }
        catch { said = 'failed' }
        parentPort.postMessage(said)`,
-      { eval: true, workerData: { store, path } }
+      { eval: true, workerData: { store, path, salvage } }
     )
     worker.once('message', resolve)
     worker.once('error', () => resolve('no_thread'))
@@ -99,34 +112,146 @@ async function copyStore(store: string, path: string): Promise<void> {
   if (said === 'failed') throw new Error('archive_copy_failed')
   if (said === 'done') return
   rmSync(path, { force: true })
-  writeCopy(Database, store, path)
+  writeCopy(Database, store, path, salvage)
+}
+
+const fresh = (table: string) =>
+  `idempotency_key = CASE WHEN idempotency_key IN (SELECT idempotency_key FROM main.${table})
+   THEN idempotency_key || ':' || id ELSE idempotency_key END`
+
+const only = (table: string) =>
+  `SELECT id FROM earlier.${table} WHERE id NOT IN (SELECT id FROM main.${table})`
+
+/**
+ * Adds to a new copy what only the copy before it holds. The store never removes a conversation or
+ * a message, it only marks them, so one that is missing means that the store itself was lost or
+ * replaced, and the copy before is then the last that has it. What both hold is as in the store.
+ */
+function keepEarlier(copy: Database, earlier: string): void {
+  copy.query('ATTACH ? AS earlier').run(earlier)
+  try {
+    const lost = copy.query(`SELECT EXISTS (${only('channels')}) OR EXISTS (${only('messages')})`)
+    if (lost.values()[0]![0] !== 1) return
+    const columns = (schema: string, table: string) =>
+      copy
+        .query(`PRAGMA ${schema}.table_info(${table})`)
+        .values()
+        .map((column) => column[1])
+    copy.transaction(() => {
+      copy.exec(`
+        CREATE TEMP TABLE new_channels AS ${only('channels')};
+        CREATE TEMP TABLE new_messages AS ${only('messages')};
+        CREATE TEMP TABLE new_agents AS ${only('agents')};
+        CREATE TEMP TABLE taken AS
+          SELECT channel_id, (SELECT MAX(sequence) FROM main.messages AS last
+            WHERE last.channel_id = old.channel_id) AS top
+          FROM earlier.messages AS old
+          WHERE id IN (SELECT id FROM new_messages) AND EXISTS (SELECT 1 FROM main.messages AS now
+            WHERE now.channel_id = old.channel_id AND now.sequence = old.sequence)
+          GROUP BY channel_id`)
+      const add = (table: string, where: string, changes = '') => {
+        const theirs = columns('earlier', table)
+        const names = columns('main', table).filter((name) => theirs.includes(name))
+        if (names.length === 0) return
+        copy.exec(`CREATE TEMP TABLE adding AS SELECT ${names.join()} FROM earlier.${table}
+          WHERE ${where}`)
+        if (changes) copy.exec(`UPDATE adding SET ${changes}`)
+        copy.exec(`INSERT OR IGNORE INTO main.${table} (${names.join()}) SELECT * FROM adding;
+          DROP TABLE temp.adding`)
+      }
+      const inNewChannel = 'channel_id IN (SELECT id FROM new_channels)'
+      add('projects', '1')
+      add('agents', 'id IN (SELECT id FROM new_agents)', fresh('agents'))
+      add('channels', 'id IN (SELECT id FROM new_channels)', fresh('channels'))
+      add('channel_agents', inNewChannel)
+      add('project_channel_bindings', inNewChannel)
+      add('read_state', inNewChannel)
+      add(
+        'messages',
+        'id IN (SELECT id FROM new_messages)',
+        // A place that another message has now: these follow it, in their own order.
+        `sequence = sequence
+           + COALESCE((SELECT top FROM taken WHERE taken.channel_id = adding.channel_id), 0),
+         ${fresh('messages')}`
+      )
+      add('message_addresses', 'message_id IN (SELECT id FROM new_messages)')
+      copy.exec(`DROP TABLE new_channels; DROP TABLE new_messages; DROP TABLE new_agents;
+        DROP TABLE taken`)
+      // Never replace the last copy by one that holds less.
+      if (lost.values()[0]![0] !== 0) throw new Error('archive_copy_failed')
+    })()
+  } finally {
+    copy.exec('DETACH earlier')
+  }
+}
+
+/** Removes every copy, and part of one, but `kept`. */
+function sweep(folder: string, kept: string | undefined): void {
+  for (const name of readdirSync(folder)) {
+    if (!MADE.test(name) || name === kept) continue
+    try {
+      chmodSync(join(folder, name), 0o600)
+      rmSync(join(folder, name), { force: true })
+    } catch {
+      // Still open, or already gone: the next copy tries again.
+    }
+  }
+}
+
+function flush(path: string): void {
+  const file = openSync(path, 'r+')
+  try {
+    fsyncSync(file)
+  } finally {
+    closeSync(file)
+  }
+}
+
+/** The copy that the record names, unless it is gone or no longer the one that was made. */
+async function keptCopy(folder: string, kept: CopyRecord | undefined): Promise<Copy | undefined> {
+  if (!kept) return undefined
+  try {
+    const path = join(realpathSync(folder), kept.file)
+    await warmArchiveDigest(path)
+    return archiveDigest(path) === kept.sha256 ? { path, sha256: kept.sha256 } : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
  * The current closed copy of `store` in `folder`, made only when there is none or the store has
  * changed since. A copy brought up to the present layout is also how a store from an older Adea
- * becomes readable. Undefined when this machine has no old conversations.
+ * becomes readable. What the store lost since the copy before stays in the new one. Undefined when
+ * this machine has no old conversations.
  */
-async function archiveCopy(store: string, folder: string): Promise<Copy | undefined> {
-  const source = stampOf(store)
-  // No store, or one that is only being created: nothing was ever said here.
-  if (source === NOTHING) return undefined
+async function archiveCopy(
+  store: string,
+  folder: string,
+  /** The copy this run already serves. One from an earlier run is checked before it is used. */
+  serving: Copy | undefined
+): Promise<Copy | undefined> {
   const index = join(folder, 'archive.json')
+  const source = stampOf(store)
   const kept = readRecord(index)
-  if (kept?.source === source && existsSync(join(folder, kept.file))) {
-    const path = join(realpathSync(folder), kept.file)
-    return { path, sha256: kept.sha256 }
-  }
+  if (kept?.source === source && serving?.sha256 === kept.sha256 && existsSync(serving.path))
+    return serving
+  const earlier = await keptCopy(folder, kept)
+  // Without a store, or with one that is only being created, the last copy is all there is.
+  if ((earlier && kept?.source === source) || source === NOTHING) return earlier
 
   mkdirSync(folder, { recursive: true, mode: 0o700 })
   const file = `conversations-${randomUUID()}.sqlite`
   const path = join(realpathSync(folder), file)
+  // First, so that parts of stopped copies cannot fill the disk this one needs.
+  sweep(folder, kept?.file)
   try {
-    await copyStore(store, path)
+    await copyStore(store, path, !earlier)
     chmodSync(path, 0o600)
     openLocalAgentStore(path).close()
     const copy = new Database(path)
     try {
+      if (earlier) keepEarlier(copy, earlier.path)
       // One file with nothing beside it, which reading can never change.
       // The SQLite of macOS keeps the log's files after a close unless it is told not to.
       copy.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0)
@@ -134,6 +259,8 @@ async function archiveCopy(store: string, folder: string): Promise<Copy | undefi
     } finally {
       copy.close()
     }
+    // The copy before this one goes below, and may be the last with some of what is in here.
+    flush(path)
     chmodSync(path, 0o400)
     await warmArchiveDigest(path)
     const sha256 = archiveDigest(path)
@@ -141,17 +268,10 @@ async function archiveCopy(store: string, folder: string): Promise<Copy | undefi
     writeFileSync(next, JSON.stringify({ source, file, sha256 } satisfies CopyRecord), {
       mode: 0o600,
     })
+    flush(next)
     renameSync(next, index)
-    // Only copies made here: the store they came from still holds everything.
-    for (const name of readdirSync(folder)) {
-      if (!COPY.test(name) || name === file) continue
-      try {
-        chmodSync(join(folder, name), 0o600)
-        rmSync(join(folder, name), { force: true })
-      } catch {
-        // Still open, or already gone: the next copy tries again.
-      }
-    }
+    // Only copies made here: the new one holds everything they did.
+    sweep(folder, file)
     return { path, sha256 }
   } catch (error) {
     for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(path + suffix, { force: true })
@@ -190,9 +310,11 @@ export function createLegacyArchiveHost(
   async function look(): Promise<Copy | undefined> {
     const from = performance.now()
     try {
-      copy = await archiveCopy(options.store, options.folder)
+      copy = await archiveCopy(options.store, options.folder, copy)
     } catch (error) {
-      // What was readable before stays readable, such as while something holds the store.
+      // What was readable before stays readable, also after a restart, such as while something
+      // holds the store, the disk is full or the store is damaged.
+      copy ??= await keptCopy(options.folder, readRecord(join(options.folder, 'archive.json')))
       if (!copy || !existsSync(copy.path)) throw error
       options.log?.('local agent: old conversations could not be copied again for reading')
     }

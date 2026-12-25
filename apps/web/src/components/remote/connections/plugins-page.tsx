@@ -16,11 +16,12 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { PluginLogo } from '@adea-ai/workspace-ui/plugin-logo'
 import type { WorkspacePlugin, WorkspacePluginsProvider } from '@adea-ai/workspace-ui/platform'
-import { createRegistryPluginsProvider } from '@adea-ai/workspace-ui/plugins'
+import { createRegistryPluginsProvider, isListedPlugin } from '@adea-ai/workspace-ui/plugins'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { onReconnect } from '../../../lib/offline/refetch'
-import { remoteClient, remoteUserId } from '../../../lib/remote-client'
+import { remoteClient } from '../../../lib/remote-client'
+import { useRemoteUserId } from '../../../lib/remote-user'
 import {
   isAdded,
   loadRemoteWorkspaces,
@@ -53,7 +54,7 @@ export function PluginsPage(props: { view?: string | undefined }) {
   const [workspaces, { refetch }] = createAsyncResource(loadRemoteWorkspaces)
   onReconnect(refetch)
   const [chosen, setChosen] = createSignal<string>()
-  const [userId] = createAsyncResource(remoteUserId)
+  const userId = useRemoteUserId()
   const workspaceId = () => chosen() ?? workspaces.latest?.[0]?.id
   return (
     <RemotePage title="Plugins" back="/connections">
@@ -121,6 +122,9 @@ function Catalog(props: { workspaceId: string; userId: string | undefined; view:
       <Match when={!plugins.latest}>
         <LoadingSkeleton label="Loading plugins" count={6} />
       </Match>
+      <Match when={!all().some(isListedPlugin)}>
+        <EmptyState title="No plugins to add yet" detail="Add skills in ADEA on your computer." />
+      </Match>
       <Match when={plugins.latest}>
         <div class="mb-3 flex flex-wrap items-center gap-2">
           <ChoiceGroup
@@ -146,7 +150,7 @@ function Catalog(props: { workspaceId: string; userId: string | undefined; view:
         <Show
           when={found().length > 0}
           fallback={
-            <p class="text-muted-foreground py-6 text-center text-sm">
+            <p role="status" class="text-muted-foreground py-6 text-center text-sm">
               {view() === 'added' && !query() ? 'Nothing added yet' : 'No plugins match'}
             </p>
           }

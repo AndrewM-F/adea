@@ -21,6 +21,7 @@ import type {
 
 import { createLazyModule } from './lazy-module'
 import { createLazyModuleRequest } from './lazy-module-request'
+import { leadDecided } from './lead-decisions'
 import { WorkspaceSkeleton } from './workspace-states'
 
 export type LeadTurnTranscriptState = 'loading' | 'live' | 'complete' | 'unavailable'
@@ -68,13 +69,20 @@ function questionAnswerErrorMessage(error: unknown): string {
   return 'Your answer could not be sent. Try again.'
 }
 
+type AnswerQuestionInput = Parameters<NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']>>
+/** An answer as the transcript gives it; a typed one has no event. */
+export type LeadQuestionAnswerInput = [
+  requestId: AnswerQuestionInput[0],
+  answers: AnswerQuestionInput[1],
+  question: AnswerQuestionInput[2],
+  event?: AnswerQuestionInput[3],
+]
+
 export async function answerLeadTurnQuestion(
   client: Pick<AgentHqApiClient, 'answerLeadQuestion'>,
   workspaceId: string,
   turn: Pick<ApiLeadTurnStatus, 'dispatchId' | 'messageId'> | undefined | null,
-  ...[requestId, answers, question]: Parameters<
-    NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']>
-  >
+  ...[requestId, answers, question]: LeadQuestionAnswerInput
 ): Promise<void> {
   try {
     if (!turn?.dispatchId || !turn.messageId) throw new Error('The lead turn is not dispatched.')
@@ -85,6 +93,7 @@ export async function answerLeadTurnQuestion(
       answers,
       question,
     })
+    leadDecided()
   } catch (error) {
     throw new Error(questionAnswerErrorMessage(error), { cause: error })
   }

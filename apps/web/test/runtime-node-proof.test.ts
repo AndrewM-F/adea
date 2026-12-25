@@ -123,6 +123,33 @@ describe('runtime node proof verification', () => {
     expect(await verifyRuntimeNodeProof({ ...input, signature: captured })).toBe(false)
   })
 
+  test('a rotation approval covers exactly the replacement keys it names', async () => {
+    const replacementFingerprints = { commandEncryption: 'encryption-2', signing: 'signing-2' }
+    const { input, signature, signer } = await signedProof({
+      purpose: 'rotate_approval',
+      replacementFingerprints,
+      runtimeNodeId,
+    })
+    expect(runtimeNodeProofMessage(input)).toBe(
+      `adea-runtime-node-rotation-approval:v1:${runtimeNodeId}:${challengeId}:${nonce}:signing-2:encryption-2`
+    )
+    expect(await verifyRuntimeNodeProof({ ...input, signature })).toBe(true)
+    for (const changed of [{ commandEncryption: 'other' }, { signing: 'other' }])
+      expect(
+        await verifyRuntimeNodeProof({
+          ...input,
+          replacementFingerprints: { ...replacementFingerprints, ...changed },
+          signature,
+        })
+      ).toBe(false)
+    // A rotation proof by the same key is not an approval.
+    const rotation = await signer.sign(runtimeNodeProofMessage({ ...input, purpose: 'rotate' }))
+    expect(await verifyRuntimeNodeProof({ ...input, signature: rotation })).toBe(false)
+    expect(() => runtimeNodeProofMessage({ ...input, replacementFingerprints: undefined })).toThrow(
+      /name the replacement keys/
+    )
+  })
+
   test('rejects a proof replayed against another workspace, node, or purpose', async () => {
     const { input, signature } = await signedProof()
 

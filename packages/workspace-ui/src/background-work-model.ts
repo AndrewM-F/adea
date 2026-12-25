@@ -11,7 +11,7 @@
  * lists before a pause applies (`backgroundWorkScope`).
  */
 
-import { NO_HOLDS, backgroundErrorCode } from './background-admission'
+import { HOST_DOWN, NO_HOLDS, backgroundErrorCode } from './background-admission'
 import type { BackgroundWorkHold } from './platform'
 
 export type { BackgroundWorkHold }
@@ -27,9 +27,6 @@ export {
   type BackgroundHoldRead,
   type BackgroundSource,
 } from './background-admission'
-
-/** Refusals that mean the agent's host is not reachable right now. */
-const HOST_DOWN = new Set(['pi_device_unavailable'])
 
 export type BackgroundWorkStatus =
   | Readonly<{ kind: 'loading' }>

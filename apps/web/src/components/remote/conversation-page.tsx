@@ -1,4 +1,3 @@
-import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { createEffect, createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 import { useNavigate } from '@tanstack/solid-router'
 import {
@@ -24,7 +23,8 @@ import {
 import { openingRetryDraft, type PendingOpening } from '@adea-ai/workspace-ui/pending-openings'
 
 import { remoteOpenings } from '../../lib/remote-chat'
-import { remoteClient, remoteUserId } from '../../lib/remote-client'
+import { remoteClient } from '../../lib/remote-client'
+import { useRemoteUserId } from '../../lib/remote-user'
 import {
   conversationMarkdown,
   copyFileName,
@@ -54,7 +54,7 @@ const ConversationSearch = lazyComponent(
     import('@adea-ai/workspace-ui/workspace-utility-dialogs').then(
       ({ WorkspaceSearchDialog }) => WorkspaceSearchDialog
     ),
-  { ssr: false }
+  { ssr: false, dismiss: (props) => props.onClose() }
 )
 
 const COPY_TOAST = 'octy-conversation-copy'
@@ -89,7 +89,7 @@ export function ConversationPage(props: ConversationProps) {
 
 /** Octy's approvals in the conversation: its workspace's owner decides them here too. */
 function OwnerDecides(props: ConversationProps) {
-  const [userId] = createAsyncResource(remoteUserId)
+  const userId = useRemoteUserId()
   const ownsWorkspace = useViewerOwnsWorkspace({
     client: remoteClient(),
     workspaceId: () => props.workspaceId,
@@ -172,7 +172,12 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
       access.state === 'ready' &&
       access() !== 'needs_approval' &&
       channel() !== undefined &&
-      !remoteOpenings.pending(props.channelId)
+      !remoteOpenings.pending(props.channelId),
+    () =>
+      remoteOpenings.pending(props.channelId)
+        ? (remoteOpenings.toSend(props.channelId) ?? remoteOpenings.unacknowledged(props.channelId))
+            ?.submission.idempotencyKey
+        : undefined
   )
   /** An opening written without a network waits with the others, under the key it already has. */
   const keepOpening = async (opening: PendingOpening, error: unknown): Promise<boolean> => {
@@ -190,6 +195,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
       const store = workspaceStore.getState()
       const retry = openingRetryDraft(store.drafts[channelId] ?? '', opening.submission)
       if (retry !== undefined) store.setDraft(channelId, retry)
+      void unsent.openingSettled(opening.submission.idempotencyKey)
       remoteOpenings.returned(channelId)
     }
     if (!isUnsent(error)) {
@@ -332,6 +338,8 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
                   onInitialSubmissionTaken={remoteOpenings.taken}
                   retainedSubmission={remoteOpenings.retained(current().id)}
                   onSubmissionSettled={(channelId) => {
+                    const opening = remoteOpenings.unacknowledged(channelId)
+                    if (opening) void unsent.openingSettled(opening.submission.idempotencyKey)
                     remoteOpenings.settle(channelId)
                     unsent.settled()
                     refetchConversations()

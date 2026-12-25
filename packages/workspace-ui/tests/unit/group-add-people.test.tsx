@@ -50,7 +50,11 @@ afterAll(() => GlobalRegistrator.unregister())
 
 const { until } = await import('./until')
 
-function mount(role: 'admin' | 'member', onSave: (request: unknown) => Promise<unknown>) {
+function mount(
+  role: 'admin' | 'member',
+  onSave: (request: unknown) => Promise<unknown>,
+  peer = 'Pat'
+) {
   const saved: unknown[] = []
   dispose = render(
     () => (
@@ -58,7 +62,7 @@ function mount(role: 'admin' | 'member', onSave: (request: unknown) => Promise<u
         audience={{
           agents: [agent(LEAD, 'Octy'), agent(HELPER, 'Helper')],
           currentUserId: ME,
-          members: [member(ME, 'Me', role), member(PEER, 'Pat', 'member')],
+          members: [member(ME, 'Me', role), member(PEER, peer, 'member')],
           workspaceId: WORKSPACE,
           workspaces: [{ id: WORKSPACE, name: 'Acme' } as never],
         }}
@@ -82,6 +86,12 @@ const checkboxFor = (key: string) =>
     `[data-choice-key="${key}"] [role="checkbox"], [data-choice-key="${key}"] input`
   )
 
+const removeFromPicks = (key: string) =>
+  document.querySelector<HTMLButtonElement>(`[data-member-token="${key}"] button`)
+
+const named = (text: string) =>
+  [...document.querySelectorAll('button')].find((button) => button.textContent === text)
+
 describe('adding people to a direct conversation', () => {
   test('titles the dialog for adding and offers only people and Agents not already in it', async () => {
     mount('admin', async () => channel)
@@ -95,6 +105,16 @@ describe('adding people to a direct conversation', () => {
     // Current members are listed but cannot be removed from here.
     expect(document.querySelectorAll('[data-roster-state="current"]')).toHaveLength(2)
     expect(document.querySelector('[aria-label^="Options for"]')).toBeNull()
+  })
+
+  test('the search ignores accents, so a plain keyboard finds everyone', async () => {
+    mount('admin', async () => channel, 'Zoé')
+    await until(() => checkboxFor(`user:${PEER}`) !== null, 'the people to add')
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Add people or agents"]')!
+    search.value = 'ZOE'
+    search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await until(() => checkboxFor(`agent:${HELPER}`) === null, 'the filtered list')
+    expect(checkboxFor(`user:${PEER}`)).not.toBeNull()
   })
 
   test('saves the whole roster as a selection at the version seen and reports the group', async () => {
@@ -119,6 +139,29 @@ describe('adding people to a direct conversation', () => {
       },
     ])
     expect(saved).toEqual([group])
+  })
+
+  test('the keyboard keeps its place while people are picked and dropped', async () => {
+    mount('admin', async () => channel)
+    await until(() => checkboxFor(`user:${PEER}`) !== null, 'the people to add')
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]')!
+    checkboxFor(`user:${PEER}`)!.click()
+    await until(() => removeFromPicks(`user:${PEER}`) !== null, 'the first pick')
+    const first = removeFromPicks(`user:${PEER}`)!
+    first.focus()
+    checkboxFor(`agent:${HELPER}`)!.click()
+    await until(() => removeFromPicks(`agent:${HELPER}`) !== null, 'the second pick')
+    expect(document.activeElement === first).toBe(true)
+    first.click()
+    await until(() => removeFromPicks(`user:${PEER}`) === null, 'the pick to go')
+    expect(document.activeElement === search).toBe(true)
+
+    // Discarding the rest keeps the focus on the button that did it.
+    const cancel = named('Cancel')!
+    cancel.focus()
+    cancel.click()
+    await until(() => named('Done') !== undefined, 'the empty draft')
+    expect(document.activeElement === named('Done')).toBe(true)
   })
 
   test('a member who cannot manage groups sees the conversation read-only', async () => {

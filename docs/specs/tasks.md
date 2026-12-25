@@ -25,6 +25,16 @@ their first message, so it is about sessions, not Tasks.
 words a Task's state itself, and none shows a status another system reported. `TaskOverviewRow` draws a
 row and `TaskOverviewDetail` the open Task.
 
+## A job's state
+
+Adea records where a job stands when its lead turn's jobs are read. A job can outlive its turn, so the
+Tasks sidebar, Home and Octy read the live turns and also the turn of each job still under way
+(`turnsOfOpenJobs`): a job that asks something shows Needs input with its conversation closed.
+
+In the Tasks sidebar a Task or job that waits on the person says what is asked (`task-asks.ts`). The
+question is conversation content, so the server never has it: the app reads it from the machine that
+runs the turn and keeps it in memory. When that machine is out of reach the row says "Waiting on you".
+
 ## Who a Task is listed to
 
 A Task in a project follows the project (ADR 0012). A Task the lead recorded is also listed only to

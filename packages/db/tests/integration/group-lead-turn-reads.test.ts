@@ -13,7 +13,11 @@ import {
   setGroupChannelParticipantsWithGrants,
   shareGroupHistory,
 } from '../../src/group-channels'
-import { createTemporaryUserSession } from '../../src/identity'
+import {
+  claimTemporaryUserSessionForUser,
+  createTemporaryUserSession,
+  createUserWithAuthIdentity,
+} from '../../src/identity'
 import { readLeadTurnRollbackState } from '../../src/lead-turn-rollback'
 import {
   markLeadTurnDispatchPending,
@@ -254,6 +258,36 @@ describe.skipIf(!connectionUrl)('group lead-turn reads (#1825)', () => {
       getLatestLeadTurnForChannel(db(), f.workspace.id, f.channelId, who)
     ).rejects.toThrow(UNAVAILABLE)
   }
+
+  T('a turn stays readable when a guest in its group signs in to an account', async () => {
+    const f = await fixture()
+    const signIn = async (guest: UserPrincipalRef) => {
+      const [session] = await db()
+        .select({ credentialDigest: schema.temporaryUserSessions.credentialDigest })
+        .from(schema.temporaryUserSessions)
+        .where(eq(schema.temporaryUserSessions.userId, guest.userId))
+      const account = await createUserWithAuthIdentity(db(), {
+        identity: { provider: 'better-auth', subject: crypto.randomUUID() },
+      })
+      return claimTemporaryUserSessionForUser(db(), {
+        credentialDigest: session!.credentialDigest,
+        target: account,
+      })
+    }
+    const read = async (reader: UserPrincipalRef) =>
+      (await getLeadTurnForUser(db(), f.workspace.id, f.first.messageId, reader)).intentId
+    const member = await signIn(f.member)
+    expect(await read(f.owner)).toBe(f.first.intentId)
+    expect(await read(member)).toBe(f.first.intentId)
+
+    // The person who asked signs in too: the turn is theirs under the account, and may still run.
+    const owner = await signIn(f.owner)
+    expect(await read(owner)).toBe(f.first.intentId)
+    expect(await read(member)).toBe(f.first.intentId)
+    await resolveLeadTurnAuthority(db(), f.workspace.id, f.first.intentId, owner, 'effect')
+    await expect(read(f.owner)).rejects.toThrow(UNAVAILABLE)
+    await expect(read(f.outsider)).rejects.toThrow(UNAVAILABLE)
+  })
 
   T('a job is on the board for exactly the people who may read its turn', async () => {
     const f = await fixture()

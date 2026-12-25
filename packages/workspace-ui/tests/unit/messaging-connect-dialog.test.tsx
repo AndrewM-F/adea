@@ -52,7 +52,8 @@ const unused = async () => {
 function open(
   provider: 'telegram' | 'slack',
   list: (agentId: string) => Promise<MessagingConnections>,
-  agents = [agent('agent-octy', 'Octy')]
+  agents = [agent('agent-octy', 'Octy')],
+  connect: () => Promise<{ id: string; link: string }> = unused
 ) {
   const root = document.createElement('div')
   document.body.append(root)
@@ -61,7 +62,7 @@ function open(
       <MessagingConnectDialog
         provider={provider}
         agents={agents}
-        service={{ list, connect: unused, pair: unused, configure: unused, revoke: unused }}
+        service={{ list, connect, pair: unused, configure: unused, revoke: unused }}
         onClose={() => undefined}
       />
     ),
@@ -125,4 +126,28 @@ test("a re-read keeps the focused button and shows the connection's new state", 
   expect(document.body.textContent).toContain('Verified reply sent.')
   expect(disconnect()).toBe(focused)
   expect(document.activeElement).toBe(focused)
+})
+
+test('a pairing link that ran out is taken away', async () => {
+  let bindings: MessagingConnection[] = []
+  open(
+    'telegram',
+    async () => state(...bindings),
+    [agent('agent-octy', 'Octy')],
+    async () => {
+      bindings = [bot({ paired: false, provedAt: null, activity: 'waiting_for_pairing' })]
+      return { id: 'binding-1', link: 'https://t.me/octy_bot?start=code' }
+    }
+  )
+  await settle()
+  token()!.value = 'typed'
+  document
+    .querySelector('form')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  expect(document.body.textContent).toContain('Pair in Telegram')
+  bindings = [bot({ paired: false, provedAt: null, activity: 'expired' })]
+  await jest.advanceTimersByTimeAsync(POLL)
+  expect(document.body.textContent).toContain('pairing code expired')
+  expect(document.body.textContent).not.toContain('Pair in Telegram')
 })

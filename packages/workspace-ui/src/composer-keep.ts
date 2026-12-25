@@ -1,13 +1,13 @@
-import { workspaceStore, type WorkspaceState } from '@adea-ai/state'
+import { NEW_CONVERSATION_DRAFT, workspaceStore, type WorkspaceState } from '@adea-ai/state'
 import type { PendingOpening } from './pending-openings'
 
 /**
  * What belongs to a conversation's unsent message beside its text, kept in the workspace store's
  * drafts under these keys, so it is saved, restored and scoped to its account as the text is:
- * the attached Artifacts, the retry key of a send with no answer yet, and a new conversation's
- * opening message until it is acknowledged.
+ * the attached Artifacts, the retry key of a send with no answer yet, the host a new conversation
+ * went to, and its opening message until it is acknowledged.
  */
-const KINDS = ['attachments', 'submission', 'opening'] as const
+const KINDS = ['attachments', 'submission', 'host', 'opening'] as const
 type Kind = (typeof KINDS)[number]
 
 const composerKeepKey = (kind: Kind, channelId: string) => `${kind}:${channelId}`
@@ -16,6 +16,12 @@ const composerKeepKey = (kind: Kind, channelId: string) => `${kind}:${channelId}
 export function isComposerKeepKey(key: string): boolean {
   return KINDS.some((kind) => key.startsWith(`${kind}:`))
 }
+
+/** The drafts keys that belong to a conversation's text: its attached Artifacts and its retry key. */
+export const besideDraft = (channelId: string): readonly string[] => [
+  composerKeepKey('attachments', channelId),
+  composerKeepKey('submission', channelId),
+]
 
 function parsed(text: string | undefined): unknown {
   if (!text) return undefined
@@ -76,6 +82,23 @@ export const keptSubmissionKeys = {
   set: (channelId: string, value: Readonly<{ signature: string; key: string }>) =>
     keep('submission', channelId, value),
   delete: (channelId: string) => keep('submission', channelId, undefined),
+}
+
+/** Where the first message of a new conversation went, by its retry key; no session is the Pi host. */
+export type KeptHost = Readonly<{
+  key: string
+  started?: Readonly<{ session: string; conversation: string }> | undefined
+}>
+export const keptHost = {
+  get(): KeptHost | undefined {
+    const value = kept('host', NEW_CONVERSATION_DRAFT)
+    if (typeof value?.key !== 'string') return undefined
+    const { session, conversation } = (value.started ?? {}) as Record<string, unknown>
+    return typeof session === 'string' && typeof conversation === 'string'
+      ? { key: value.key, started: { session, conversation } }
+      : { key: value.key }
+  },
+  set: (value: KeptHost | undefined) => keep('host', NEW_CONVERSATION_DRAFT, value),
 }
 
 /** The opening messages this workspace's record holds, and where a new one is written. */

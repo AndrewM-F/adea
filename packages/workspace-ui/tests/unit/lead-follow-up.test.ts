@@ -129,6 +129,31 @@ test('a steer whose answer is lost twice is not known to be refused, so it fails
   )
 })
 
+const refused = (code: string) => Object.assign(new Error(code), { code })
+
+test('a machine that could not be asked again does not make a lost steer a refused one', async () => {
+  for (const code of ['RELAY_DEVICE_OFFLINE', 'RATE_LIMITED', 'RELAY_KEYRING_STALE']) {
+    let asked = 0
+    const client = {
+      messageLeadTurn: async () => {
+        asked += 1
+        throw refused(asked === 1 ? 'RELAY_UNAVAILABLE' : code)
+      },
+    }
+    await expect(steerLeadFollowUp(client, 'wsp_1', turn, submission)).rejects.toThrow(code)
+    expect(asked).toBe(2)
+    // Nor when the person sends the kept draft again and the machine is still away.
+    await expect(steerLeadFollowUp(client, 'wsp_1', turn, submission, true)).rejects.toThrow(code)
+  }
+  // A first send refused as offline never went out: it goes as its own turn, which waits.
+  const offline = {
+    messageLeadTurn: async () => {
+      throw refused('RELAY_DEVICE_OFFLINE')
+    },
+  }
+  expect(await steerLeadFollowUp(offline, 'wsp_1', turn, submission)).toBe(false)
+})
+
 test('an answer lost without a code is not taken for a refusal', async () => {
   let taken = 0
   const client = {

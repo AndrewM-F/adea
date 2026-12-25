@@ -11,12 +11,14 @@ import {
   adoptAccountStorage,
   classifyStorageKey,
   clearAccountStorage,
-  deleteSealedAccountDatabases,
-  isSealedAccountDatabase,
+  accountStorageClaimed,
+  deleteAccountDatabases,
+  isAccountDatabase,
   pruneForeignDevScopes,
   reconcileAccountStorage,
   resetAccountStorageForTests,
   signOutAccountStorage,
+  watchAccountLeavesElsewhere,
 } from '../../src/account-storage'
 
 const ALICE = 'a600cca8-0000-4000-8000-000000000001'
@@ -271,7 +273,7 @@ describe('reconcileAccountStorage', () => {
     expect(storage.getItem('adea:rail-preferences:v1')).toBe('{}')
   })
 
-  test('sealed stores are kept for the same account and deleted for another', async () => {
+  test('sealed stores and the uploaded background are kept for the same account and deleted for another', async () => {
     const deleted: string[] = []
     const databases = {
       databases: async () => [
@@ -290,22 +292,23 @@ describe('reconcileAccountStorage', () => {
     reconcileAccountStorage(signedIn(ALICE), { storage, databases })
     reconcileAccountStorage(signedOut(false), { storage, databases })
     reconcileAccountStorage(signedIn(ALICE), { storage, databases })
-    await Promise.resolve()
+    await accountStorageClaimed()
     expect(deleted).toEqual([])
     reconcileAccountStorage(signedOut(false), { storage, databases })
     reconcileAccountStorage(signedIn(BOB), { storage, databases })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // What waits for the claim reads nothing of the account before.
+    await accountStorageClaimed()
     expect(deleted.toSorted()).toEqual(
-      [`adea-device-sync:${ALICE}`, 'adea-relay-session'].toSorted()
+      [`adea-device-sync:${ALICE}`, 'adea-home', 'adea-relay-session'].toSorted()
     )
     expect(storage.getItem(ACCOUNT_SEALED_OWNER_KEY)).toBe(BOB)
   })
 })
 
-describe('deleteSealedAccountDatabases', () => {
+describe('deleteAccountDatabases', () => {
   test('without a database list it deletes the fixed relay stores', async () => {
     const deleted: string[] = []
-    await deleteSealedAccountDatabases({
+    await deleteAccountDatabases({
       deleteDatabase: (name: string) => {
         deleted.push(name)
         const request = new EventTarget() as IDBOpenDBRequest
@@ -313,8 +316,8 @@ describe('deleteSealedAccountDatabases', () => {
         return request
       },
     })
-    expect(deleted).toEqual(['adea-relay-session', 'adea-relay-queued'])
-    expect(isSealedAccountDatabase('adea-home')).toBe(false)
+    expect(deleted).toEqual(['adea-relay-session', 'adea-relay-queued', 'adea-home'])
+    expect(isAccountDatabase('adea-other')).toBe(false)
   })
 })
 
@@ -366,6 +369,8 @@ const DEVICE_KEYS: ReadonlySet<string> = new Set([
   'adea:gitbutler:using-toast-shown',
   'adea:harness-order:v1',
   'adea:home-settings:v1',
+  // Tells Home in another window to read the background again; it holds no content.
+  'adea:home-upload-changed:v1',
   'adea:pending-workspace-invitation',
   'adea:plugin-catalog-global:v2',
   'adea:rail-new-apps:v1',
@@ -394,6 +399,31 @@ const DEVICE_PREFIXES: readonly string[] = [
 
 // Every `adea…` key a client source file writes to browser storage is in the inventory, so a new
 // key has to be classified (device, account or cache) before it ships.
+test('a tab learns that its account signed out or was replaced in another tab', () => {
+  const target = new EventTarget() as unknown as Window
+  let shown: string | undefined = ALICE
+  let left = 0
+  const stop = watchAccountLeavesElsewhere(
+    () => shown,
+    () => (left += 1),
+    target
+  )
+  const write = (key: string, newValue: string) =>
+    target.dispatchEvent(Object.assign(new Event('storage'), { key, newValue }))
+  write(ACCOUNT_STORAGE_OWNER_KEY, ALICE)
+  write('adea:prompt-templates:v1', '[]')
+  expect(left).toBe(0)
+  write(ACCOUNT_STORAGE_OWNER_KEY, '')
+  write(ACCOUNT_STORAGE_OWNER_KEY, BOB)
+  expect(left).toBe(2)
+  shown = undefined
+  write(ACCOUNT_STORAGE_OWNER_KEY, ALICE)
+  stop()
+  shown = ALICE
+  write(ACCOUNT_STORAGE_OWNER_KEY, '')
+  expect(left).toBe(2)
+})
+
 describe('the storage key inventory', () => {
   const root = join(import.meta.dir, '../../../..')
   const sourceRoots = [

@@ -7,6 +7,7 @@ import type { RoamProvider, RoamProviderOps } from '@adea-ai/types/roam/provider
 import type { RoamModelChoice, RoamSessionOps } from '@adea-ai/types/roam/sessions'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 
+import type { KeptHost } from '../composer-keep'
 import type { NewConversationStart } from '../new-conversation'
 import { roamFailure, spendBlocked } from './session-words'
 import { askUsableRoamKey, hasUsableRoamKey } from './usable-key'
@@ -84,9 +85,13 @@ async function modelOnRoam(
 }
 
 /** Starts conversations on Roam where that is right. */
-export function createChatHost(waitMs = 5_000) {
+export function createChatHost(
+  waitMs = 5_000,
+  kept?: Readonly<{ get(): KeptHost | undefined; set(value: KeptHost | undefined): void }>
+) {
   // The composer keeps one key per unchanged message. Its retry goes where the first try went, or a
-  // message whose answer was lost could run, and be paid for, on both hosts.
+  // message whose answer was lost could run, and be paid for, on both hosts. The composer's key is
+  // there after a restart, so `kept` holds this beside it.
   let last: { key: string; started: Promise<Started | undefined> } | undefined
 
   const begin = async (roam: Roam, start: NewConversationStart) => {
@@ -105,7 +110,13 @@ export function createChatHost(waitMs = 5_000) {
       const requestId = start.submission.idempotencyKey
       const key = `${workspaceId}\n${requestId}`
       // Nothing has been sent before the session is there, so any failure until then is a no.
-      if (last?.key !== key) last = { key, started: begin(roam, start) }
+      if (last?.key !== key) {
+        const before = kept?.get()
+        last = {
+          key,
+          started: before?.key === key ? Promise.resolve(before.started) : begin(roam, start),
+        }
+      }
       const mine = last
       const started = await mine.started.catch((error: unknown) => {
         if (!(error instanceof NotSent)) return void (mine.started = Promise.resolve(undefined))
@@ -113,6 +124,7 @@ export function createChatHost(waitMs = 5_000) {
         if (last === mine) last = undefined
         throw error
       })
+      kept?.set({ key, started })
       if (!started) return undefined
       try {
         await roam.call('conversation.send', {
@@ -126,8 +138,14 @@ export function createChatHost(waitMs = 5_000) {
         if (error instanceof RoamError && error.reason === 'workspace_spend_unavailable') {
           // Refused before Roam saw it, because the workspace pays.
           mine.started = Promise.resolve(undefined)
+          kept?.set({ key })
           void roam.call('sessions.archive', { session: started.session }).catch(() => {})
           return undefined
+        }
+        if (error instanceof RoamError && error.code === 'not_found') {
+          // Deleted since, from the list: the next press starts another.
+          if (last === mine) last = undefined
+          kept?.set(undefined)
         }
         throw new NotSent(roamFailure(error, 'send it'), error)
       }

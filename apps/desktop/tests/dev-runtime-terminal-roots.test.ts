@@ -314,6 +314,29 @@ describe('a shell in a project folder re-proves the folder authority', () => {
     }
   })
 
+  test('New session in a moved folder says so and leaves no dead session behind', async () => {
+    const shell = await boot()
+    try {
+      const { folder, primary, session } = await projectSession(shell)
+      renameSync(folder, `${folder}-moved`)
+      expect(
+        errorOf(
+          await shell.execute(
+            commandFor('dev.session.create', SCOPE, {
+              projectId: primary.projectId,
+              repoId: primary.repoId,
+              worktreeId: primary.id,
+            })
+          )
+        )
+      ).toMatchObject({ code: 'not_found', message: `Project folder is missing: ${folder}` })
+      const listed = await shell.run(commandFor('dev.session.list', SCOPE, {}))
+      expect((listed.items as { id: string }[]).map((entry) => entry.id)).toEqual([session.id])
+    } finally {
+      await shell.dispose()
+    }
+  })
+
   test('a revoked root refuses the harness and the shell fallback, and nothing spawns', async () => {
     const shell = await boot()
     try {

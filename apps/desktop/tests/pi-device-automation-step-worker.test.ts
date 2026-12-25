@@ -862,6 +862,7 @@ describe('a built-in automation’s step (adea#446)', () => {
     draft: false,
     author: { login: 'Dana', kind: 'user' },
     requestedReviewers: [],
+    reviews: [],
     mergeable: 'mergeable',
     checks: { state: 'success', passing: 1, failing: 0, running: 0, skipped: 0, total: 1 },
     updatedAt: '2026-12-24T10:00:00.000Z',
@@ -950,6 +951,53 @@ describe('a built-in automation’s step (adea#446)', () => {
       body: { repoId: 'repo_gh', state: 'open', limit: 50 },
     })
     expect((await worker.control.status(WORKSPACE)).briefSources).toBe(2)
+  })
+
+  test('reviews count where the repository requires none, so the forge gives no decision', async () => {
+    const review = (state: string) => ({ author: { login: 'sam', kind: 'user' }, state })
+    const { reports } = await morning({
+      'dev.github.pullRequestSummaries': {
+        items: [
+          pr({
+            number: 1,
+            title: 'Redo',
+            reviews: [review('approved'), review('changes_requested')],
+          }),
+          pr({ number: 2, title: 'Go', reviews: [review('approved')] }),
+          // One approval of the two it needs.
+          pr({ number: 3, reviewDecision: 'review_required', reviews: [review('approved')] }),
+          pr({ number: 4, reviews: [review('commented')] }),
+        ],
+      },
+    })
+    expect(reports[0]!.output!.brief).toBe(
+      [
+        '**Yours that need you (2)**',
+        [
+          '- [web \\#1](https://github.com/acme/web/pull/1) Redo: changes requested',
+          '- [web \\#2](https://github.com/acme/web/pull/1) Go: approved, ready to merge',
+        ].join('\n'),
+      ].join('\n\n')
+    )
+  })
+
+  test('two checkouts whose remotes differ only in letter case are one repository', async () => {
+    const { reports } = await morning({
+      'dev.repo.list': {
+        items: [
+          {
+            id: 'repo_a',
+            remote: { provider: 'github', host: 'github.com', ownerPath: 'acme/web' },
+          },
+          {
+            id: 'repo_b',
+            remote: { provider: 'github', host: 'github.com', ownerPath: 'Acme/Web' },
+          },
+        ],
+      },
+      'dev.github.pullRequestSummaries': { items: [pr({ checks: failing })] },
+    })
+    expect(reports[0]!.output!.brief).toStartWith('**Yours that need you (1)**')
   })
 
   test('a quiet morning says so, and names what it could not read', async () => {
@@ -1059,9 +1107,20 @@ describe('a built-in automation’s step (adea#446)', () => {
         message:
           '“Nightly build” failed. Open it in Automations to see why. 2 other automation runs need you too.',
         suggestionTitle: 'Fix “Nightly build”',
-        suggestionSource: `automation-run:${RUN}`,
+        suggestionSource: 'automation:Nightly build',
       },
     })
+    // The next check-in finds it still failing: the same source, so a dismissed one stays away.
+    const next = harness({
+      chosen: 'wt_1',
+      builtIn: 'check-ins',
+      claims: [checkIn({ runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CE' })],
+      runs: answered({ automation: 'Nightly build', needs: 'failed', count: 1 }),
+    })
+    await next.worker.tick()
+    expect(next.reports[0]!.output!.suggestionSource).toBe(
+      failed.reports[0]!.output!.suggestionSource
+    )
     const approval = harness({
       chosen: 'wt_1',
       builtIn: 'check-ins',

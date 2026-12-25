@@ -15,6 +15,7 @@
  *
  * The outer frame only passes messages. Every message from it is untrusted (`widgetMessage`).
  */
+import { frameHolder } from '@adea-ai/app-sdk/frame-holder'
 import type { WidgetAnswer, WidgetErrorReport } from '@adea-ai/types/roam/widgets'
 
 export const WIDGET_CHANNEL = 'pi.html-widgets'
@@ -40,23 +41,21 @@ export const WIDGET_POLICY = [
 export const WIDGET_SANDBOX = 'allow-scripts'
 
 /** The outer frame's page, the same for every widget. */
-export const WIDGET_HOLDER = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${WIDGET_POLICY}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><script>(() => {
+export const WIDGET_HOLDER = frameHolder({
+  policy: WIDGET_POLICY,
+  sandbox: WIDGET_SANDBOX,
+  script: `
   let inner
   addEventListener('message', (event) => {
     if (event.source === parent) {
       if (event.data && event.data.kind === '${LOAD}') {
-        if (inner) return
-        inner = document.createElement('iframe')
-        inner.setAttribute('sandbox', '${WIDGET_SANDBOX}')
-        inner.setAttribute('referrerpolicy', 'no-referrer')
-        inner.title = event.data.title
-        inner.srcdoc = event.data.html
-        document.body.append(inner)
+        if (!inner) inner = hold(event.data.title, (frame) => { frame.srcdoc = event.data.html })
       } else if (inner) inner.contentWindow.postMessage(event.data, '*')
     } else if (inner && event.source === inner.contentWindow) parent.postMessage(event.data, '*')
   })
   parent.postMessage({ kind: '${HOLDER_READY}' }, '*')
-})()</script></body></html>`
+`,
+})
 
 const WIDGET_GUARD = `<script>(() => {
   const drop = (owner, names) => { for (const name of names) { try { delete owner[name] } catch {} if (name in owner) Object.defineProperty(owner, name, { value: undefined }) } }

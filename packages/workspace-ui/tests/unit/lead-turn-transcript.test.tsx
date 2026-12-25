@@ -99,6 +99,7 @@ afterEach(() => {
   dispose = undefined
   document.body.innerHTML = ''
   setChatPreferences(DEFAULT_CHAT_PREFERENCES)
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -285,7 +286,9 @@ describe('LeadTurnTranscript questions', () => {
     type(host, '  main  ')
     submitButton(host).click()
     await flush()
-    expect(calls).toEqual([[REQUEST, [{ questionId: 'branch', text: 'main' }], event.payload]])
+    expect(calls).toEqual([
+      [REQUEST, [{ questionId: 'branch', text: 'main' }], event.payload, event],
+    ])
     // Sent, the form stays closed until the stream settles the question.
     expect(submitButton(host).disabled).toBe(true)
     expect(host.querySelector('[data-slot="questionnaire"] [role="status"]')?.textContent).toBe(

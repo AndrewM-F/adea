@@ -7,6 +7,7 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { For, Show } from 'solid-js'
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import type { DevRuntimeService } from '../platform'
@@ -23,6 +24,13 @@ function changeLabel(index: string, worktree: string): string {
   return 'Changed'
 }
 
+/** The row that opened what is on show, by its name. */
+function rowNamed(list: HTMLElement | undefined, name: string): HTMLElement | undefined {
+  return [...(list?.querySelectorAll<HTMLElement>('[data-row]') ?? [])].find(
+    (row) => row.dataset.row === name
+  )
+}
+
 type FolderController = ReturnType<typeof createFolderController>
 
 function createController(props: { runtime: DevRuntimeService; scope: Scope; rootId: string }) {
@@ -37,6 +45,8 @@ function FolderText(props: {
   folder: FolderController
   error: string | undefined
   noticeKey: string
+  /** Where the keyboard goes when the preview closes: the row that opened it. */
+  opener: (title: string) => HTMLElement | undefined
 }) {
   createNoticeToast(() => props.error, { key: props.noticeKey })
   return (
@@ -55,13 +65,19 @@ function FolderText(props: {
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => props.folder.closePreview()}
+                onClick={() => {
+                  const title = preview().title
+                  props.folder.closePreview()
+                  focusWhenDrawn(() => props.opener(title))
+                }}
               >
                 Close
               </Button>
             </div>
             <pre
               class="max-h-64 min-h-0 overflow-auto text-xs"
+              role="region"
+              tabindex={0}
               aria-label={`${preview().title} (read only)`}
             >
               {preview().text}
@@ -81,6 +97,22 @@ export function LocationFilesPane(props: {
   label: string
 }) {
   const folder = createController(props)
+  let list: HTMLUListElement | undefined
+  let upButton: HTMLButtonElement | undefined
+  // A folder's rows replace the ones before them, the pressed one included: opening a folder goes
+  // to its first row, and Up goes to the folder just left.
+  const open = async (name: string, kind: Parameters<typeof folder.open>[1]) => {
+    await folder.open(name, kind)
+    if (kind === 'directory')
+      focusWhenDrawn(
+        () => list?.querySelector<HTMLElement>('[data-row]:not(:disabled)') ?? upButton
+      )
+  }
+  const up = async () => {
+    const left = folder.directory().split('/').at(-1) ?? ''
+    await folder.up()
+    focusWhenDrawn(() => rowNamed(list, left))
+  }
   return (
     <section class="dev-pane-state flex h-full flex-col" aria-label={`Files in ${props.label}`}>
       <div class="flex items-center gap-2 px-3 pt-2 text-xs text-muted-foreground">
@@ -88,7 +120,15 @@ export function LocationFilesPane(props: {
           {props.label} /{folder.directory()}
         </span>
         <Show when={folder.directory() !== ''}>
-          <Button type="button" size="sm" variant="ghost" onClick={() => void folder.up()}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            ref={(element: HTMLButtonElement) => {
+              upButton = element
+            }}
+            onClick={() => void up()}
+          >
             Up
           </Button>
         </Show>
@@ -96,7 +136,12 @@ export function LocationFilesPane(props: {
           Refresh
         </Button>
       </div>
-      <ul class="min-h-0 flex-auto overflow-y-auto px-1 text-sm">
+      <ul
+        class="min-h-0 flex-auto overflow-y-auto px-1 text-sm"
+        ref={(element) => {
+          list = element
+        }}
+      >
         <For each={folder.entries()}>
           {(entry) => (
             <li>
@@ -107,7 +152,8 @@ export function LocationFilesPane(props: {
                 class="max-w-full"
                 disabled={entry.kind === 'symlink' || entry.kind === 'other'}
                 title={KIND_LABEL[entry.kind]}
-                onClick={() => void folder.open(entry.name, entry.kind)}
+                data-row={entry.name}
+                onClick={() => void open(entry.name, entry.kind)}
               >
                 <span class="min-w-0 truncate" title={entry.name}>
                   {entry.kind === 'directory' ? `${entry.name}/` : entry.name}
@@ -120,7 +166,12 @@ export function LocationFilesPane(props: {
       <Show when={!folder.loading() && folder.entries().length === 0 && !folder.error()}>
         <p class="px-3 text-xs text-muted-foreground">This folder is empty.</p>
       </Show>
-      <FolderText folder={folder} error={folder.error()} noticeKey="location-files-error" />
+      <FolderText
+        folder={folder}
+        error={folder.error()}
+        noticeKey="location-files-error"
+        opener={(title) => rowNamed(list, title.split('/').at(-1) ?? '')}
+      />
     </section>
   )
 }
@@ -133,6 +184,7 @@ export function LocationChangesPane(props: {
   label: string
 }) {
   const folder = createController(props)
+  let list: HTMLUListElement | undefined
   const status = () => {
     const git = folder.git()
     return git && git !== 'not_git' ? git : undefined
@@ -159,7 +211,12 @@ export function LocationChangesPane(props: {
             Refresh
           </Button>
         </div>
-        <ul class="min-h-0 flex-auto overflow-y-auto px-1 text-sm">
+        <ul
+          class="min-h-0 flex-auto overflow-y-auto px-1 text-sm"
+          ref={(element) => {
+            list = element
+          }}
+        >
           <For each={status()?.entries ?? []}>
             {(entry) => (
               <li>
@@ -168,6 +225,7 @@ export function LocationChangesPane(props: {
                   size="sm"
                   variant="ghost"
                   class="max-w-full"
+                  data-row={entry.path}
                   onClick={() => void folder.showChange(entry)}
                 >
                   <span class="me-1 shrink-0 text-xs text-muted-foreground">
@@ -189,6 +247,7 @@ export function LocationChangesPane(props: {
         folder={folder}
         error={folder.error() ?? folder.gitError()}
         noticeKey="location-changes-error"
+        opener={(title) => rowNamed(list, title)}
       />
     </section>
   )

@@ -237,6 +237,24 @@ describe('sending', () => {
     expect(ids[2]).not.toBe(ids[0]!)
   })
 
+  test('a button that sent leaves the keyboard in the field, not on itself while it is off', async () => {
+    for (const [name, working] of [
+      ['Send message', false],
+      ['Steer', true],
+    ] as const) {
+      const { root, draft } = composer(async () => {}, { working })
+      type(root, 'hello')
+      const send = button(root, name)!
+      send.focus()
+      const matches = send.matches.bind(send)
+      // This page has no keyboard to tell apart from a pointer.
+      send.matches = (selector: string) => selector === ':focus-visible' || matches(selector)
+      send.click()
+      await until(() => draft().text === '')
+      await until(() => document.activeElement === field(root))
+    }
+  })
+
   test('steer and queue are offered during a run, and nothing is sent while blocked', async () => {
     const modes: string[] = []
     const { root } = composer(async ({ whenBusy }) => void modes.push(whenBusy), {
@@ -404,6 +422,34 @@ test('what a stop took out of the queue comes back in the order it was written',
   expect(field(root).value).toBe('message 1\n\nmessage 2\n\nmessage 3\n\ntyped since')
 })
 
+test('a message put back in the field takes the keyboard there', async () => {
+  const [returned, setReturned] = createSignal<RoamReturned[]>([
+    { item: 1, text: 'one', mentions: [] },
+    { item: 2, text: 'two', mentions: [] },
+  ])
+  const { roam } = fakeRoam<RoamAgentOps>({
+    'conversation.take': ({ item }) => {
+      setReturned((all) => all.filter((each) => each.item !== item))
+      return { taken: true }
+    },
+  })
+  const root = show(() => (
+    <RoamSessionComposer
+      roam={roam}
+      target={{ session: 'back', conversation: '1' }}
+      state={{ ...live(), returned: returned() }}
+      agent={undefined}
+      self="me"
+    />
+  ))
+  await until(() => button(root, 'Edit two') !== undefined)
+  button(root, 'Edit two')!.focus()
+  button(root, 'Edit two')!.click()
+  await until(() => field(root).value === 'two')
+  await until(() => document.activeElement === field(root))
+  expect(button(root, 'Edit one')).toBeDefined()
+})
+
 const live = () => ({
   status: 'live' as const,
   entries: [],
@@ -538,6 +584,28 @@ describe('going from one conversation to another', () => {
     expect(sent[1].requestId).toBe(sent[0].requestId)
     await until(() => field(back.root).value === '')
     expect(Object.values(workspaceStore.snapshot().drafts).join('')).toBe('')
+  })
+
+  test('words typed again after the field was emptied are a new message, not one Roam already has', async () => {
+    const sent: any[] = []
+    const { root } = inSession({
+      'conversation.send': (input) => {
+        sent.push(input)
+        if (sent.length === 1) throw new RoamError('unavailable')
+        return {}
+      },
+    })
+    await settle()
+    type(root, 'continue')
+    button(root, 'Send message')!.click()
+    await until(() => sent.length === 1)
+    await settle()
+    // It is in the transcript, so the person takes it out of the field. Later the same is said again.
+    type(root, '')
+    type(root, 'continue')
+    button(root, 'Send message')!.click()
+    await until(() => sent.length === 2)
+    expect(sent[1].requestId).not.toBe(sent[0].requestId)
   })
 
   test('files added in one conversation wait there and do not go with a message in another', async () => {
@@ -697,7 +765,7 @@ describe('going from one conversation to another', () => {
     )
     await settle()
     for (const count of [1, 2]) {
-      button(view.root, 'Edit')!.click()
+      button(view.root, 'Edit came back')!.click()
       await until(() => tries === count)
       await settle()
       expect(field(view.root).value).toBe('came back')

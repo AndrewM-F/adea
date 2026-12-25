@@ -21,6 +21,8 @@ import { createEffect, createSignal, onCleanup } from 'solid-js'
 
 import {
   backgroundAdmission,
+  backgroundErrorCode,
+  HOST_DOWN,
   readBackgroundHold,
   type BackgroundAdmission,
   type BackgroundSource,
@@ -35,7 +37,7 @@ import type { TaskRunNote } from './task-run-notes'
 /**
  * The board and Octy, in step (#kanban-agents): a queued task the lead may take is picked up by this
  * machine's lead (Pi host), moved to In progress, run as a lead turn in its own conversation, and
- * moved to In review when the lead finishes (or straight to Done, when the person turned review
+ * moved to In review when the lead finishes (or straight to Completed, when the person turned review
  * off). One task runs at a time per workspace, in priority order. Everything goes through the routes the board and the Agent view already use, so it works
  * the same with no account (the machine's own store) and signed in (Adea, relayed to the machine).
  *
@@ -145,12 +147,20 @@ const STOPPED_NOTE: TaskRunNote = {
 const leadHolds = (run: Run, task: TaskSummary, leadId: string | undefined) =>
   task.agentId === leadId || (run.followUpId !== undefined && !task.agentId)
 
+/** What is kept under a key, by workspace; damaged, it starts over, so the next save is kept. */
+function storedByWorkspace<Kept>(key: string): Record<string, Kept> {
+  const text = globalThis.localStorage?.getItem(key)
+  try {
+    const all: unknown = JSON.parse(text ?? '{}')
+    return all && typeof all === 'object' ? (all as Record<string, Kept>) : {}
+  } catch {
+    return {}
+  }
+}
+
 function storedRuns(workspaceId: string): Run[] {
   try {
-    const all = JSON.parse(globalThis.localStorage?.getItem(RUNS_KEY) ?? '{}') as Record<
-      string,
-      Run[]
-    >
+    const all = storedByWorkspace<Run[]>(RUNS_KEY)
     return Array.isArray(all[workspaceId]) ? all[workspaceId]! : []
   } catch {
     return []
@@ -159,14 +169,11 @@ function storedRuns(workspaceId: string): Run[] {
 
 /** The turn this device's runner has on a task, while it runs. */
 export const taskRunIntent = (workspaceId: string, taskId: string): string | undefined =>
-  storedRuns(workspaceId).find((run) => run.taskId === taskId)?.intentId
+  storedRuns(workspaceId).find((run) => run.taskId === taskId && !run.stopped)?.intentId
 
 function saveRuns(workspaceId: string, runs: readonly Run[]) {
   try {
-    const all = JSON.parse(globalThis.localStorage?.getItem(RUNS_KEY) ?? '{}') as Record<
-      string,
-      readonly Run[]
-    >
+    const all = storedByWorkspace<readonly Run[]>(RUNS_KEY)
     all[workspaceId] = runs
     globalThis.localStorage?.setItem(RUNS_KEY, JSON.stringify(all))
   } catch {
@@ -182,10 +189,8 @@ const MODELS_KEY = 'adea.task-run-models.v1'
 
 function storedModels(workspaceId: string): Record<string, ApiRequestedRoleModelSelections | null> {
   try {
-    const all = JSON.parse(globalThis.localStorage?.getItem(MODELS_KEY) ?? '{}') as Record<
-      string,
-      Record<string, ApiRequestedRoleModelSelections | null>
-    >
+    const all =
+      storedByWorkspace<Record<string, ApiRequestedRoleModelSelections | null>>(MODELS_KEY)
     const kept = all[workspaceId]
     return kept && typeof kept === 'object' ? kept : {}
   } catch {
@@ -198,10 +203,7 @@ function saveModels(
   models: Record<string, ApiRequestedRoleModelSelections | null>
 ) {
   try {
-    const all = JSON.parse(globalThis.localStorage?.getItem(MODELS_KEY) ?? '{}') as Record<
-      string,
-      unknown
-    >
+    const all = storedByWorkspace<unknown>(MODELS_KEY)
     // Bounded: the newest keys only, so an old workspace never grows without end.
     all[workspaceId] = Object.fromEntries(Object.entries(models).slice(-64))
     globalThis.localStorage?.setItem(MODELS_KEY, JSON.stringify(all))
@@ -234,7 +236,7 @@ const ASKED_KEY = 'adea.task-run-messages.v1'
 
 function storedAsked(workspaceId: string, key: string): Asked | undefined {
   try {
-    const all = JSON.parse(globalThis.localStorage?.getItem(ASKED_KEY) ?? '{}')
+    const all = storedByWorkspace<Record<string, Asked>>(ASKED_KEY)
     return all[workspaceId]?.[key]
   } catch {
     return undefined
@@ -243,7 +245,7 @@ function storedAsked(workspaceId: string, key: string): Asked | undefined {
 
 function saveAsked(workspaceId: string, key: string, asked: Asked) {
   try {
-    const all = JSON.parse(globalThis.localStorage?.getItem(ASKED_KEY) ?? '{}')
+    const all = storedByWorkspace<Record<string, Asked>>(ASKED_KEY)
     const { [key]: _before, ...rest } = all[workspaceId] ?? {}
     all[workspaceId] = Object.fromEntries([...Object.entries(rest), [key, asked]].slice(-64))
     globalThis.localStorage?.setItem(ASKED_KEY, JSON.stringify(all))
@@ -264,7 +266,7 @@ function noteRan(workspaceId: string, { taskId, intentId, followUpId }: Run) {
 /** Turns recorded for other work: two tasks may share a conversation and the same words. */
 function turnsOfOthers(workspaceId: string, key: string): ReadonlySet<string> {
   try {
-    const all = JSON.parse(globalThis.localStorage?.getItem(ASKED_KEY) ?? '{}')
+    const all = storedByWorkspace<Record<string, Asked>>(ASKED_KEY)
     const kept = Object.entries(all[workspaceId] ?? {}) as [string, Asked][]
     return new Set(
       kept
@@ -439,12 +441,16 @@ const followUpWork = (task: TaskSummary, followUp: TaskFollowUp): Work => ({
   followUp,
 })
 
+/** A start held back; `hostDown` when its hold is unknown because the host that keeps it is not up. */
+type HeldAdmission = Extract<BackgroundAdmission, { admitted: false }> &
+  Readonly<{ hostDown?: boolean }>
+
 /** Why paused or unconfirmed background work holds a queued card, in words for the card. */
-export function taskRunHeldCopy(
-  admission: Extract<BackgroundAdmission, { admitted: false }>
-): string {
-  return admission.reason === 'background_paused'
-    ? 'Background work is paused. Resume to let Octy start it.'
+export function taskRunHeldCopy(admission: HeldAdmission): string {
+  if (admission.reason === 'background_paused')
+    return 'Background work is paused. Resume to let Octy start it.'
+  return admission.hostDown
+    ? 'Waiting for the Pi host to start.'
     : 'Waiting to confirm background work is on.'
 }
 
@@ -494,7 +500,7 @@ export function createTaskAgentRunner(options: {
   lead: () => AgentSummary | undefined
   /**
    * Whether a finished run waits in In review for the person (the default) or goes straight to
-   * Done.
+   * Completed.
    */
   review?: () => boolean
   /**
@@ -678,11 +684,20 @@ export function createTaskAgentRunner(options: {
     workspaceId: string,
     lead: AgentSummary,
     source: BackgroundSource = { kind: 'kanban_card' }
-  ) {
+  ): Promise<Extract<BackgroundAdmission, { admitted: true }> | HeldAdmission> {
     const read = options.backgroundHold?.()
-    const current = await readBackgroundHold(read && (() => read(workspaceId, lead)))
+    let hostDown = false
+    const current = await readBackgroundHold(
+      read &&
+        (() =>
+          read(workspaceId, lead).catch((error: unknown) => {
+            hostDown = HOST_DOWN.has(backgroundErrorCode(error))
+            throw error
+          }))
+    )
     if (current !== 'unknown' && (current === 'none' || current.state === 'running')) releaseHeld()
-    return backgroundAdmission(current, source)
+    const answer = backgroundAdmission(current, source)
+    return answer.admitted ? answer : { ...answer, hostDown }
   }
 
   /** The same for a due follow-up: the person's own always goes ahead, the agent's asks the hold. */
@@ -693,11 +708,7 @@ export function createTaskAgentRunner(options: {
       : admission(workspaceId, lead, { kind: 'task_follow_up', scheduledBy: 'agent' })
 
   /** Leaves a held follow-up scheduled, with why, and looks again shortly. */
-  function holdFollowUp(
-    taskId: string,
-    followUpId: string,
-    held: Extract<BackgroundAdmission, { admitted: false }>
-  ) {
+  function holdFollowUp(taskId: string, followUpId: string, held: HeldAdmission) {
     note(taskId, { tone: 'blocked', text: taskRunHeldCopy(held) })
     heldTasks.add(taskId)
     heldFollowUps.set(followUpId, now() + HELD_RETRY_MS)
@@ -705,7 +716,7 @@ export function createTaskAgentRunner(options: {
   }
 
   /** Leaves a held card queued, with why, and looks again shortly. */
-  function holdCard(taskId: string, held: Extract<BackgroundAdmission, { admitted: false }>) {
+  function holdCard(taskId: string, held: HeldAdmission) {
     note(taskId, { tone: 'blocked', text: taskRunHeldCopy(held) })
     heldTasks.add(taskId)
     retryAt.set(taskId, now() + HELD_RETRY_MS)
@@ -1087,17 +1098,21 @@ export function createTaskAgentRunner(options: {
   /**
    * A cancelled task's turn is stopped by the machine that runs it as well: whoever cancelled it
    * may not have reached this machine, and the turn would go on, holding every task behind it.
+   * Answers whether nothing is left to stop; throws when it could not be asked.
    */
-  async function stopIfCancelled(workspaceId: string, run: Run) {
+  async function stopIfCancelled(workspaceId: string, run: Run): Promise<boolean> {
     const state = options.tasks()?.find((task) => task.id === run.taskId)?.lifecycleState
-    if (state !== 'cancelled' || run.stopped || stopping.has(run.intentId)) return
+    if (state !== 'cancelled' || run.stopped || stopping.has(run.intentId)) return false
     stopping.add(run.intentId)
     try {
       const turn = await readTurn(workspaceId, run.intentId)
       if (!TERMINAL.has(turn.state) && turn.state !== 'cancelling')
         await options.client.cancelLeadTurn(workspaceId, run.intentId)
-    } catch {
+      return true
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 404) return true
       stopping.delete(run.intentId)
+      throw error
     }
   }
 
@@ -1108,7 +1123,8 @@ export function createTaskAgentRunner(options: {
       turn = await readTurn(workspaceId, run.intentId)
       if (turn.dispatchId) attempts.delete(run.taskId)
       if (TERMINAL.has(turn.state)) break
-      if (turn.dispatchId) await stopIfCancelled(workspaceId, run)
+      // Asked again at the next read when that failed.
+      if (turn.dispatchId) await stopIfCancelled(workspaceId, run).catch(() => false)
       // Claimed, but the dispatch did not land (a reload or a failed call): start it now, only if
       // the runner's own start landed and the task is still the lead's and In progress.
       if (!turn.dispatchId && turn.state === 'prepared') {
@@ -1341,7 +1357,10 @@ export function createTaskAgentRunner(options: {
     }
     const funding = (await options.client.getModelSelectionFunding(workspaceId, binding)).funding
     if (funding.state !== 'ready') {
-      note(task.id, { tone: 'blocked', text: 'Set up a model for Octy in Settings › Providers.' })
+      note(task.id, {
+        tone: 'blocked',
+        text: 'Set up a model for Octy in Settings › Machines › Providers.',
+      })
       retryLater(task.id)
       options.refresh()
       return undefined
@@ -1432,7 +1451,19 @@ export function createTaskAgentRunner(options: {
   const ownConversation = ({ conversation: { channelId } }: TaskSummary) =>
     channelId && options.takesLeadTurns?.(channelId) !== false ? channelId : undefined
 
-  /** The task's own conversation with the lead, made (once) when it has none yet. */
+  /**
+   * Whether a conversation missing from the channel list was deleted. Deleting is for good, but the
+   * task stays linked to it. One that cannot be read may be someone else's, so it is left alone.
+   */
+  const deleted = async (workspaceId: string, channelId: string) =>
+    options.takesLeadTurns !== undefined &&
+    options.takesLeadTurns(channelId) === undefined &&
+    (await options.client.getChannel(workspaceId, channelId).then(
+      ({ channel }) => channel.lifecycleState === 'archived',
+      () => false
+    ))
+
+  /** The task's own conversation with the lead, made when it has none yet or that was deleted. */
   async function conversationOf(
     workspaceId: string,
     task: TaskSummary,
@@ -1448,12 +1479,18 @@ export function createTaskAgentRunner(options: {
       current = await latest(workspaceId, task.id)
       channelId = ownConversation(current)
     }
+    const gone = channelId && (await deleted(workspaceId, channelId)) ? channelId : undefined
+    if (gone) {
+      current = await latest(workspaceId, task.id)
+      channelId = current.conversation.channelId === gone ? undefined : ownConversation(current)
+    }
     if (!live(epoch)) return undefined
     if (!channelId) {
       channelId = (
         await options.client.createDirectAgentTopic(workspaceId, {
           agentId: lead.id,
-          idempotencyKey: taskRunKey(task.id),
+          // The task's first key still answers with the conversation that was deleted.
+          idempotencyKey: gone ? `${taskRunKey(task.id)}:${gone}` : taskRunKey(task.id),
           // Outside any project: the machine's own Home keeps topics there, and so does Adea.
           // A task's title may be longer than a conversation's, which would refuse it every time.
           title: shortTitle(task.title),
@@ -1628,15 +1665,31 @@ export function createTaskAgentRunner(options: {
         const state = byId.get(run.taskId)?.lifecycleState
         return !state || state === 'queued' || state === 'in_progress'
       })
-      if (open.length !== runs.length) {
-        for (const run of runs)
-          if (!open.includes(run)) {
-            noteRan(workspaceId, run)
-            void stopIfCancelled(workspaceId, run)
-          }
-        saveRuns(workspaceId, open)
-      }
       const waits = (taskId: string) => (retryAt.get(taskId) ?? 0) > now()
+      if (open.length !== runs.length) {
+        // A cancelled task's run is kept until its turn was asked to stop, over a reload too.
+        const stops = runs.filter(
+          (run) => !run.stopped && byId.get(run.taskId)?.lifecycleState === 'cancelled'
+        )
+        for (const run of runs) if (!open.includes(run)) noteRan(workspaceId, run)
+        saveRuns(
+          workspaceId,
+          runs.filter((run) => open.includes(run) || stops.includes(run))
+        )
+        for (const run of stops)
+          if (!waits(run.taskId))
+            void stopIfCancelled(workspaceId, run).then(
+              (done) => {
+                if (!done) return
+                attempts.delete(run.taskId)
+                saveRuns(
+                  workspaceId,
+                  storedRuns(workspaceId).filter((stored) => stored.intentId !== run.intentId)
+                )
+              },
+              (error: unknown) => retryAfter(run.taskId, error)
+            )
+      }
       for (const run of open) {
         if (byId.get(run.taskId)?.lifecycleState !== 'in_progress') continue
         if (run.stopped && !said.has(run.taskId)) note(run.taskId, STOPPED_NOTE)

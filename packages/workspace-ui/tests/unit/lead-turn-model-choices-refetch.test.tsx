@@ -168,6 +168,19 @@ test('a picked model that is no longer offered is named, not shown as its connec
   )
 })
 
+test('with no provider key the model menu says so once, in a row that cannot be picked', async () => {
+  mount({}, () => ({ ...inventory(), connections: [] }))
+  await settle()
+  pill('Model')!.click()
+  await settle()
+  const reason = 'Octy needs a provider API key.'
+  const rows = [...document.querySelectorAll('[role="listbox"] [role="option"]')].filter((row) =>
+    row.textContent?.includes(reason)
+  )
+  expect(rows.map((row) => row.textContent)).toEqual([reason])
+  expect(rows[0]!.getAttribute('aria-disabled')).toBe('true')
+})
+
 test('New conversation: a chosen model that is gone goes back to Default in the pill, as it is sent', async () => {
   let connections = inventory().connections
   const client = {

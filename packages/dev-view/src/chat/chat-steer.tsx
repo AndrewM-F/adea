@@ -134,6 +134,8 @@ export function ChatSteers(props: { binding: SteerBinding }): JSX.Element {
   return (
     <Show when={rows().length > 0}>
       <ul class="m-0 flex list-none flex-col gap-1 p-0 px-1" data-chat-steers="">
+        {/* Keyed: a correction's state is read again every second, and a new row would not have its
+            change announced and would drop the focus on its button. */}
         <For each={rows()} keyed={(row) => row.commandId}>
           {(row) => (
             <li

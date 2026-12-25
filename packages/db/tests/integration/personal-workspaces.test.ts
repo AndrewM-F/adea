@@ -3,10 +3,12 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { readFileSync } from 'node:fs'
 import { findAccountConversation } from '../../src/account-inbox'
-import { createAgent } from '../../src/agents'
+import { readAgentMemory, saveAgentMemory } from '../../src/agent-memory'
+import { createAgent, ensureWorkspaceLead } from '../../src/agents'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import {
   createDirectAgentChannel,
+  createDirectAgentTopic,
   createGroupChannel,
   createMessage,
   listChannelsForUser,
@@ -19,6 +21,8 @@ import {
   createTemporaryUserSession,
   createUserWithAuthIdentity,
 } from '../../src/identity'
+import { resolveLeadTurnAuthority } from '../../src/lead-turn-runtime'
+import { createLeadTurn, getLatestLeadTurnForChannel } from '../../src/lead-turns'
 import {
   addWorkspaceMembership,
   archiveWorkspace,
@@ -41,6 +45,7 @@ import {
   groupAdmissions,
   groupAudienceGrants,
   groupSharingGrants,
+  leadTurnIntents,
   legacyAudienceQuarantine,
   messageMentions,
   projectMembers,
@@ -142,6 +147,7 @@ describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () =
       .where(inArray(workspaces.ownerUserId, fixtureUsers))
     const ids = rows.map((row) => row.id)
     if (ids.length) {
+      await connection.db.delete(leadTurnIntents).where(inArray(leadTurnIntents.workspaceId, ids))
       await connection.db
         .delete(workspaceMemberships)
         .where(inArray(workspaceMemberships.workspaceId, ids))
@@ -1039,6 +1045,84 @@ describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () =
     expect(
       await findAccountConversation(connection.db, account.principal, channel.id)
     ).toMatchObject({ topLevelUnreadCount: 0, unread: false })
+  })
+
+  test('claiming a guest while a turn runs keeps the turn, its author and what the agent remembers', async () => {
+    const { db } = connection
+    const account = (await registered()).principal
+    const temporary = await guest()
+    const [home] = await ensureBootstrapWorkspaces(db, temporary.principal)
+    const lead = await ensureWorkspaceLead(db, home!.id, temporary.principal)
+    const topic = await createDirectAgentTopic(db, home!.id, lead.id, temporary.principal, {
+      idempotencyKey: crypto.randomUUID(),
+      title: 'Guest topic',
+    })
+    const { leadTurn } = await createLeadTurn(db, home!.id, topic.id, temporary.principal, {
+      ...sealedBody('question', 'prompt'),
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const factId = crypto.randomUUID()
+    await saveAgentMemory(
+      db,
+      { agentId: lead.id, principal: temporary.principal, workspaceId: home!.id },
+      {
+        id: factId,
+        key: 'fact',
+        kind: 'manual',
+        textSealed: {
+          ciphertext: 'c2VhbGVkLWZhY3Q',
+          ckv: 1,
+          field: 'agent-memory',
+          messageId: factId,
+          nonce: 'AAAAAAAAAAAAAAAA',
+          workspaceId: home!.id,
+        },
+      }
+    )
+
+    await claimTemporaryUserSessionForUser(db, {
+      credentialDigest: temporary.credentialDigest,
+      target: account,
+    })
+
+    const latest = await getLatestLeadTurnForChannel(db, home!.id, topic.id, account)
+    expect(latest?.intentId).toBe(leadTurn.intentId)
+    // The same check an answer passes before it is posted.
+    await resolveLeadTurnAuthority(db, home!.id, leadTurn.intentId, account, 'effect')
+    const { messages } = await listMessagesForUser(db, home!.id, topic.id, account)
+    expect(messages.map(({ sender }) => sender)).toEqual([account])
+    const { memory } = await readAgentMemory(db, {
+      agentId: lead.id,
+      principal: account,
+      workspaceId: home!.id,
+    })
+    expect(memory.map(({ id }) => id)).toEqual([factId])
+  })
+
+  test('a guest can sign in while a message of theirs is being saved', async () => {
+    const { db } = connection
+    const account = (await registered()).principal
+    const temporary = await guest()
+    await ensureBootstrapWorkspaces(db, temporary.principal)
+    await db.transaction(async (writing) => {
+      // A claim that waited for this write would leave it idle, and the server would end it.
+      await writing.execute(sql`set local idle_in_transaction_session_timeout = '3s'`)
+      // What saving a row that names its author, or one the account wrote, holds until it commits.
+      await writing
+        .select({ id: users.id })
+        .from(users)
+        .where(inArray(users.id, [temporary.principal.userId, account.userId]))
+        .for('key share')
+      await claimTemporaryUserSessionForUser(db, {
+        credentialDigest: temporary.credentialDigest,
+        target: account,
+      })
+    })
+    const [claimed] = await db
+      .select({ by: temporaryUserSessions.claimedByUserId })
+      .from(temporaryUserSessions)
+      .where(eq(temporaryUserSessions.userId, temporary.principal.userId))
+    expect(claimed?.by).toBe(account.userId)
   })
 
   test('a guest claim moves project, mention and group standing and keeps the account rows', async () => {

@@ -47,3 +47,17 @@ test('a prompt link under review follows the window to its signed-in workspace, 
   expect(later.shown).toEqual([])
   later.stop()
 })
+
+test('an address change that carries no link does not give the one under review again', async () => {
+  const built = encodePromptLink({ prompt: PROMPT })
+  const win = fakeWindow(`#prompt/v1/${built.payload}`)
+  const shown: unknown[] = []
+  const stop = watchPromptLinks(win, (result) => shown.push(result))
+  await until(() => shown.length > 0, 'the review', 10_000)
+  win.location.hash = '#elsewhere'
+  win.dispatchEvent(new Event('hashchange'))
+  await promisesSettled()
+  expect(shown).toHaveLength(1)
+  closePromptLinkReview()
+  stop()
+})

@@ -48,7 +48,7 @@ export type WorkspaceSearch = {
 
 export const Route = createRootRoute({
   validateSearch: (search: Record<string, unknown>): WorkspaceSearch => search as WorkspaceSearch,
-  head: () => ({
+  head: ({ matches }) => ({
     // icon.svg is the brand favicon.svg: it switches between the white and black Octy icons
     // on prefers-color-scheme. Browsers without SVG favicons (Safari) use the light .ico.
     links: [
@@ -59,7 +59,8 @@ export const Route = createRootRoute({
     meta: [
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
-      { title: PRODUCT.name },
+      // An address no route has matches the root alone, which then shows "Page not found".
+      { title: matches.length === 1 ? `Page not found | ${PRODUCT.name}` : PRODUCT.name },
       { name: 'description', content: PRODUCT.description },
       { name: 'robots', content: 'noindex, nofollow, noarchive' },
       // The theme-color pair is written in Document: the router keeps one meta per name.
@@ -85,6 +86,8 @@ export const Route = createRootRoute({
     return (
       <RootStatePage
         focusOnShow
+        // The page takes the whole window, so work must not wait there once the network is back.
+        onReconnect={offline ? () => window.location.reload() : undefined}
         eyebrow={PRODUCT.name}
         title={offline ? "You're offline" : `Unable to open ${PRODUCT.name}`}
         detail={

@@ -156,3 +156,34 @@ test('Send as next message keeps the focus while the corrections are read again'
     host.remove()
   }
 })
+
+test('reading a correction again keeps its row, so its new state is announced and focus stays', () => {
+  const row = { commandId: 'c', text: 'skip e2e', state: 'failed', nextTurnOffered: true }
+  const [rows, setRows] = createSignal([{ ...row, status: 'Waiting' }])
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ChatSteers
+        binding={
+          {
+            view: () => ({ rows: rows(), pending: false }),
+            offersNextTurn: () => true,
+          } as never
+        }
+      />
+    ),
+    host
+  )
+  flush()
+  const status = host.querySelector('[role="status"]')!
+  const send = host.querySelector('button')!
+  send.focus()
+  setRows([{ ...row, status: 'The turn ended first' }])
+  flush()
+  expect(status.isConnected).toBe(true)
+  expect(status.textContent).toBe('The turn ended first')
+  expect(document.activeElement === send).toBe(true)
+  dispose()
+  host.remove()
+})

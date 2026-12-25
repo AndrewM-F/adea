@@ -1,7 +1,15 @@
 // The terminal of a remote Dev session at full size (adea#407): the machine's own terminal followed
 // live, with the keys a phone keyboard lacks, a paste that asks before it runs several lines, and
 // the output as selectable text. It reads only while it is on screen.
-import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import {
+  createEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  onSettled,
+  Show,
+} from 'solid-js'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Keyboard } from '@lucide/solid'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -60,6 +68,8 @@ export function DevTerminal(props: {
   /** On screen now. Hidden, it stops reading and reads on from the same place after. */
   active: boolean
 }) {
+  const leaveHint = createUniqueId()
+  const [inGrid, setInGrid] = createSignal(false)
   const [state, setState] = createSignal<RemoteTerminalState>('connecting')
   const [why, setWhy] = createSignal<string>()
   const [ctrl, setCtrl] = createSignal(false)
@@ -69,7 +79,9 @@ export function DevTerminal(props: {
   const [notSent, setNotSent] = createSignal<string>()
   createNoticeToast(notSent, { key: 'remote-terminal-input' })
   let surface: RemoteTerminalSurface | undefined
+  let keys: HTMLElement | undefined
   let connection: RemoteTerminal | undefined
+  let alive = true
 
   const ready = (next: RemoteTerminalSurface) => {
     surface = next
@@ -82,11 +94,19 @@ export function DevTerminal(props: {
         setState(now)
         setWhy(reason)
       },
-      onWriteFailed: (message) => setNotSent(`That was not typed: ${message}`),
+      onWriteFailed: (message) => {
+        // A lost answer leaves it open whether the machine typed it.
+        const words = `That may not have been typed: ${message}`
+        if (alive) setNotSent(words)
+        else toast.error(words)
+      },
     })
     connection.pause(!props.active || document.visibilityState !== 'visible')
   }
-  onCleanup(() => connection?.close())
+  onCleanup(() => {
+    alive = false
+    connection?.close()
+  })
   const follow = () => connection?.pause(!props.active || document.visibilityState !== 'visible')
   createEffect(
     () => props.active,
@@ -126,9 +146,14 @@ export function DevTerminal(props: {
   }
   const canType = () => props.canControl && state() !== 'ended'
   return (
-    <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      class="relative flex min-h-0 min-w-0 flex-1 flex-col"
+      onFocusIn={(event) => setInGrid(event.target.matches('.dev-remote-terminal *'))}
+      onFocusOut={() => setInGrid(false)}
+    >
       <TerminalView
         label={props.label}
+        describedBy={leaveHint}
         readOnly={!props.canControl}
         onReady={ready}
         onInput={typed}
@@ -136,6 +161,7 @@ export function DevTerminal(props: {
         onResize={(cols, rows) => {
           if (props.canControl) connection?.resize(cols, rows)
         }}
+        onLeave={() => keys?.querySelector('button')?.focus()}
       />
       <Show when={STATE_WORDS[state()]}>
         {(words) => (
@@ -158,7 +184,12 @@ export function DevTerminal(props: {
           />
         </div>
       </Show>
-      <div class="border-border bg-background shrink-0 overflow-x-auto border-t px-2 py-1.5">
+      <div
+        ref={(element) => {
+          keys = element
+        }}
+        class="border-border bg-background shrink-0 overflow-x-auto border-t px-2 py-1.5"
+      >
         <Toolbar
           data-touch-target="comfortable"
           aria-label="Terminal keys"
@@ -254,6 +285,17 @@ export function DevTerminal(props: {
               <Keyboard aria-hidden="true" />
             </ToolbarButton>
           </Show>
+          {/* Shown to a keyboard in the grid, which has no other way out of it. */}
+          <span
+            id={leaveHint}
+            class={
+              inGrid()
+                ? 'text-muted-foreground ms-auto hidden px-2 text-xs whitespace-nowrap lg:inline'
+                : 'hidden'
+            }
+          >
+            Ctrl+Shift+M leaves the terminal
+          </span>
         </Toolbar>
       </div>
       <Show when={paste() !== undefined}>

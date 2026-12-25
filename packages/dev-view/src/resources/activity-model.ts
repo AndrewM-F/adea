@@ -33,6 +33,18 @@ export const RUNNING_STATES: ReadonlySet<HarnessRun['state']> = new Set([
   'working',
 ])
 
+/** A run held by its agent's question alone waits for a reply, whatever its host's state says. */
+export function shownRunState(
+  run: Readonly<{
+    state: HarnessRun['state']
+    pendingApprovals?: unknown
+    pendingQuestion?: unknown
+  }>
+): HarnessRun['state'] {
+  const approvals = Array.isArray(run.pendingApprovals) && run.pendingApprovals.length > 0
+  return run.pendingQuestion && !approvals ? 'awaiting_input' : run.state
+}
+
 /** Attention runs first, then running, then terminal runs (stable by id). */
 function attentionRank(row: ActivityRow): 0 | 1 | 2 {
   return row.attention ? 0 : row.running ? 1 : 2
@@ -50,7 +62,7 @@ export function activityRows(runs: readonly HarnessRun[], now: number): readonly
         runtimeSessionId: run.runtimeSessionId,
         agent: run.agentProfile.displayName,
         ...(run.modelId !== undefined ? { modelId: run.modelId } : {}),
-        state: run.state,
+        state: shownRunState(run),
         attention: ATTENTION_STATES.has(run.state),
         running: RUNNING_STATES.has(run.state),
         ...(elapsedMs !== undefined ? { elapsedMs } : {}),

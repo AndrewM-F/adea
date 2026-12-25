@@ -3,6 +3,7 @@
  * each with its state, a clear error and Retry. Everything runs over the machine's SSH connection,
  * which stays as the machine's management link. Explainers sit behind info buttons.
  */
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { MachineAdeaStep } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -64,6 +65,25 @@ export function AdeaSetupDialog(props: {
   createNoticeToast(() => (setup.phase() === 'failed' ? setup.error() : undefined), {
     key: `adea-setup-error-${props.machine}`,
   })
+  let content: HTMLDivElement | undefined
+  // Each phase takes away the button that started it. The next thing to do has focus: the sign-in
+  // page to open, Retry or Done.
+  createEffect(
+    () => setup.phase(),
+    (phase) => {
+      if (phase === 'signIn')
+        focusWhenDrawn(() => content?.querySelector<HTMLElement>('form button'))
+      else if (phase === 'failed' || phase === 'done')
+        focusWhenDrawn(
+          () => [...(content?.querySelectorAll<HTMLElement>('[data-adea-setup-next]') ?? [])][0]
+        )
+    }
+  )
+  /** The step under way, said as it starts: the list only changes a word per row. */
+  const underWay = () => {
+    const row = setup.rows().find((entry) => setup.rowState(entry) === 'running')
+    return setup.phase() !== 'choose' && row ? adeaSetupRowLabel(row, setup.choice()) : ''
+  }
   createEffect(
     () => setup.phase() === 'done',
     (done) => {
@@ -82,7 +102,12 @@ export function AdeaSetupDialog(props: {
         if (!open && setup.phase() !== 'running') close()
       }}
     >
-      <DialogContent size="md" class="grid-cols-1" data-adea-setup={props.machine}>
+      <DialogContent
+        ref={(element) => (content = element)}
+        size="md"
+        class="grid-cols-1"
+        data-adea-setup={props.machine}
+      >
         <DialogHeader>
           <span class="flex min-w-0 items-center gap-1">
             <DialogTitle class="min-w-0">
@@ -104,6 +129,9 @@ export function AdeaSetupDialog(props: {
             )}
           </Show>
         </p>
+        <p role="status" class="sr-only">
+          {underWay()}
+        </p>
         <Show when={setup.phase() === 'choose'} fallback={<AdeaSetupSteps setup={setup} />}>
           <AdeaSetupChoices setup={setup} />
         </Show>
@@ -124,12 +152,12 @@ export function AdeaSetupDialog(props: {
               <Button type="button" variant="ghost" onClick={close}>
                 Close
               </Button>
-              <Button type="button" onClick={() => void setup.retry()}>
+              <Button type="button" data-adea-setup-next onClick={() => void setup.retry()}>
                 Retry
               </Button>
             </Match>
             <Match when={setup.phase() === 'done'}>
-              <Button type="button" onClick={close}>
+              <Button type="button" data-adea-setup-next onClick={close}>
                 Done
               </Button>
             </Match>

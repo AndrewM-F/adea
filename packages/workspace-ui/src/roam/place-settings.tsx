@@ -35,6 +35,7 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { chooseRoamPlace, chosenRoamPlace, subscribeRoamPlace } from './place-link'
 import {
   isRoamChat,
@@ -161,7 +162,7 @@ function PlacePage(props: { roam: Roam; id: string; places: readonly RoamPlace[]
     ask: (question: Confirm) => setConfirm(question),
   }
   return (
-    <>
+    <div ref={keepFocus} class="contents">
       <SettingsSection
         title="Project settings"
         help="A project uses the settings of the places above it until you change them here."
@@ -240,7 +241,7 @@ function PlacePage(props: { roam: Roam; id: string; places: readonly RoamPlace[]
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </div>
   )
 }
 
@@ -517,6 +518,7 @@ function ToolsSection(props: PageProps & { place: string; tools: RoamPlaceTools 
                     variant="outline"
                     size="sm"
                     disabled={props.busy}
+                    aria-label={`Change here: ${roamToolSetText[set().set]}`}
                     onClick={() =>
                       void props.change(() =>
                         props.roam.call('placeTools.override', {
@@ -536,6 +538,7 @@ function ToolsSection(props: PageProps & { place: string; tools: RoamPlaceTools 
                 variant="outline"
                 size="sm"
                 disabled={props.busy}
+                aria-label={`Use the ones above: ${roamToolSetText[set().set]}`}
                 onClick={() => {
                   const { thing, set: name } = set()
                   props.ask({
@@ -633,6 +636,7 @@ function OtherSection(props: PageProps & { settings: RoamPlaceSettings }) {
                   variant="outline"
                   size="sm"
                   disabled={props.busy}
+                  aria-label={`Remove ${row().name}`}
                   onClick={() => {
                     const { name, thing } = row()
                     const at = place()

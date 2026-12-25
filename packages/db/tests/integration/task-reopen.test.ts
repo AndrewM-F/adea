@@ -5,11 +5,15 @@ import { ensureWorkspaceLead } from '../../src/agents'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import {
   createDirectAgentTopic,
+  createGroupChannel,
   createMessage,
   createRuntimeResultMessage,
+  setChannelParticipants,
 } from '../../src/conversations'
 import { createTemporaryUserSession } from '../../src/identity'
 import { createLeadTurn } from '../../src/lead-turns'
+import { setProjectVisibility } from '../../src/project-sharing'
+import { createProject } from '../../src/projects'
 import { tasks } from '../../src/schema'
 import {
   completeTask,
@@ -23,7 +27,7 @@ import {
   startTask,
   type LeadJobObservation,
 } from '../../src/tasks'
-import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedBody, sealedPrompt } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
@@ -171,7 +175,7 @@ describe.skipIf(!connectionUrl)('a message in a task conversation', () => {
   test('a job task moved by hand stays when the same job is read again', async () => {
     const f = await finishedJob()
     await startTask(connection.db, f.workspaceId, f.job.id, f.principal, write(f.job.version))
-    expect(await f.observed('completed')).toBe(0)
+    expect(await f.observed('completed')).toMatchObject({ changed: 0 })
     expect((await f.read(f.job.id)).lifecycleState).toBe('in_progress')
   })
 
@@ -185,6 +189,51 @@ describe.skipIf(!connectionUrl)('a message in a task conversation', () => {
     await reviewTask(connection.db, f.workspaceId, task.id, f.principal, write(reopened.version))
     expect((await f.say(key)).id).toBe(sent.id)
     expect((await f.read(task.id)).lifecycleState).toBe('in_review')
+  })
+
+  test('a person who cannot see the task in review can still write in its conversation', async () => {
+    const f = await fixture()
+    const { db } = connection
+    const { principal: member } = await createTemporaryUserSession(db, {
+      credentialDigest: `task-reopen-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    await addWorkspaceMembership(db, f.workspaceId, member, 'member')
+    const group = await createGroupChannel(db, f.workspaceId, f.principal, {
+      idempotencyKey: crypto.randomUUID(),
+      title: 'Everyone',
+    })
+    const everyone = [f.principal, member]
+    await setChannelParticipants(db, f.workspaceId, group.id, f.principal, everyone, group.version)
+    const project = await createProject(db, f.workspaceId, f.principal, {
+      iconKey: 'folder',
+      name: 'Private',
+    })
+    await setProjectVisibility(db, f.workspaceId, project.id, f.principal, 'members')
+    const task = async (title: string, projectId?: string) => {
+      const { id } = await createTask(
+        db,
+        f.workspaceId,
+        f.principal,
+        { conversation: { channelId: group.id }, objective: title, projectId, title },
+        write()
+      )
+      await startTask(db, f.workspaceId, id, f.principal, write(1))
+      return reviewTask(db, f.workspaceId, id, f.principal, write(2))
+    }
+    const hidden = await task('Private work', project.id)
+    const open = await task('Shared work')
+
+    await createMessage(db, f.workspaceId, group.id, member, {
+      ...sealedBody('One more change'),
+      idempotencyKey: crypto.randomUUID(),
+      sender: member,
+    })
+    expect((await f.read(open.id)).lifecycleState).toBe('in_progress')
+    expect(await f.read(hidden.id)).toMatchObject({
+      lifecycleState: 'in_review',
+      version: hidden.version,
+    })
   })
 
   test('a message sent while the task is being finished neither deadlocks nor reopens it', async () => {

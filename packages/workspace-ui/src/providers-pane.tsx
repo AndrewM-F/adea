@@ -7,7 +7,7 @@
 //   of this machine's Pi host, never to the cloud, and is cleared from the window on every
 //   outcome. The machine then registers the model connection, and the first provider becomes the
 //   lead's model, so the key is usable the moment it is added.
-import { focusWhenDrawn, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { AgentHqApiClient, ApiProviderKey, ApiProviderKeyScope } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import {
@@ -28,7 +28,7 @@ import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
 import { apiKeyProvider, providerName } from '@adea-ai/types/model-providers'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   AlertDialog,
@@ -74,6 +74,7 @@ import {
   createMemo,
   createSignal,
   flush,
+  onCleanup,
   onSettled,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -324,7 +325,16 @@ function ProvidersContent(props: {
   const disconnect = useRevokeModelConnectionMutation(props.client, workspaceId)
   const saveDefaults = useSetWorkspaceModelDefaultsMutation(props.client, workspaceId)
 
-  const [notice, setNotice] = createSignal<Notice>()
+  const [notice, showNotice] = createSignal<Notice>()
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
+  /** Settings may close before a key's setup ends: its outcome is said all the same. */
+  const setNotice = (next: Notice | undefined) => {
+    if (!closed) showNotice(next)
+    else if (next) notify(next.tone === 'alert' ? 'error' : 'success', next.text)
+  }
   // The outcome of the last action, as a toast: a bar under the list would move the pane.
   createNoticeToast(() => (notice()?.tone === 'alert' ? notice()?.text : undefined), {
     key: 'providers-notice-error',
@@ -342,9 +352,21 @@ function ProvidersContent(props: {
   }
   const [step, setStep] = createSignal<Step>()
   const [harnesses, setHarnesses] = createSignal<readonly ConnectableHarness[]>()
-  const [signingIn, setSigningIn] = createSignal<string>()
+  const [signingIn, markSigningIn] = createSignal<string>()
+  const setSigningIn = keepFocusWhile<string | undefined>(markSigningIn)
   const [busy, markBusy] = createSignal(false)
-  const setBusy = keepFocusWhile(markBusy)
+  let addProvider: HTMLButtonElement | undefined
+  /** The provider an action is changing. Its row is drawn again with the new list of keys. */
+  let changing: string | undefined
+  const setBusy = keepFocusWhile(
+    markBusy,
+    () =>
+      (changing &&
+        document.querySelector<HTMLElement>(
+          `[data-provider="${CSS.escape(changing)}"] [data-provider-key-actions]`
+        )) ||
+      addProvider
+  )
   const [starting, markStarting] = createSignal(false)
   const setStarting = keepFocusWhile(markStarting)
   // "Add provider key" elsewhere (the Agent view with no model) lands here on the Add provider step.
@@ -388,14 +410,23 @@ function ProvidersContent(props: {
   /** The provider the Add key dialog opens on, when a provider row's + opened it. */
   const [addFor, setAddFor] = createSignal<string>()
 
-  onSettled(() => {
+  const readHarnesses = () => {
     const service = props.connections
     if (!service) return
     service
       .load()
       .then((snapshot) => setHarnesses(snapshot.connections.availableHarnesses))
-      .catch(() => setHarnesses([]))
-  })
+      .catch(() => setHarnesses((current) => current ?? []))
+  }
+  onSettled(readHarnesses)
+  // Read again for the dialog: this computer may not have looked for its tools yet the first time,
+  // and one installed or signed in to since would still read as missing.
+  createEffect(
+    () => step() === 'choose',
+    (choosing) => {
+      if (choosing) readHarnesses()
+    }
+  )
 
   /** Keys whose model setup failed, kept on this device so their rows still offer Set up models. */
   const markUnset = (credentialId: string, value: boolean) =>
@@ -479,10 +510,15 @@ function ProvidersContent(props: {
     const target =
       synced?.changed.find((entry) => entry.connectorRef === key.connectorRef) ?? copyOf(key)
     if (!target) {
+      const ownKey = connectedKeys(settledData(served!)?.connections ?? []).some(
+        (entry) => entry.provider === key.provider
+      )
       setNotice({
         tone: 'status',
         text: synced
-          ? `${name} is saved for this computer. This workspace keeps its own ${name} key.`
+          ? ownKey
+            ? `${name} is saved for this computer. This workspace keeps its own ${name} key.`
+            : `${name} is saved for this computer. This workspace does not use it.`
           : `${name} is saved for this computer. Each workspace gets it when its Pi host runs.`,
       })
       return false
@@ -501,6 +537,7 @@ function ProvidersContent(props: {
         : keyNameProblem(page()?.connections ?? [], provider, keyLabel))
     if (problem) return refuse(problem)
     const name = providerName(provider)
+    changing = provider
     setBusy(true)
     setNotice(undefined)
     try {
@@ -542,6 +579,7 @@ function ProvidersContent(props: {
     const problem = secretProblem(secret)
     if (problem) return refuse(problem)
     const name = providerName(key.provider)
+    changing = key.provider
     setBusy(true)
     setNotice(undefined)
     try {
@@ -569,6 +607,7 @@ function ProvidersContent(props: {
   /** Finishes model setup for a saved key, without the key: the retry for a partial setup. */
   const retrySetup = async (key: ApiProviderKey) => {
     const name = providerName(key.provider)
+    changing = key.provider
     setBusy(true)
     setNotice(undefined)
     try {
@@ -587,6 +626,7 @@ function ProvidersContent(props: {
   /** Moves the provider onto another of its saved keys: the same setup a new key gets. */
   const useKey = async (key: ApiProviderKey) => {
     const name = providerName(key.provider)
+    changing = key.provider
     setBusy(true)
     setNotice(undefined)
     const target = copyOf(key)
@@ -634,6 +674,7 @@ function ProvidersContent(props: {
       (!group || inUse(group).credentialId === key.credentialId) && copyOf(key) !== undefined
     const next = group?.keys.find((entry) => entry.credentialId !== key.credentialId)
     let inherited: ApiProviderKey | undefined
+    changing = key.provider
     setBusy(true)
     setNotice(undefined)
     try {
@@ -731,6 +772,7 @@ function ProvidersContent(props: {
         action={
           <Show when={canManage() || props.connections}>
             <Button
+              ref={(element) => (addProvider = element)}
               type="button"
               onClick={() => {
                 setNotice(undefined)
@@ -834,6 +876,8 @@ function ProvidersContent(props: {
         step={step()}
         onStep={(next) => {
           if (next === undefined) setAddFor(undefined)
+          // One may have been installed, or signed in to, in a terminal since this page opened.
+          if (next === 'sign-in') readHarnesses()
           setStep(next)
         }}
         provider={addFor()}
@@ -947,6 +991,9 @@ function AddProviderDialog(props: {
           </div>
         </Match>
         <Match when={props.step === 'sign-in'}>
+          <p role="status" class="sr-only">
+            {props.signingIn ? 'Finish signing in in your browser.' : ''}
+          </p>
           <ul class="flex flex-col divide-y divide-border rounded-xl border border-border">
             <For each={props.signInRows}>
               {(row) => (
@@ -1154,14 +1201,15 @@ function KeyRow(props: {
       ? `Remove the ${keyName(props.connection)} ${name()} key?`
       : `Remove ${name()}?`
   const canChange = () => props.canManage && canChangeConnection(props.connection)
+  let menu: HTMLElement | undefined
+  let form: HTMLFormElement | undefined
   const finish = () => {
+    const focused = form?.contains(document.activeElement)
     setSecret('')
     setReplacing(undefined)
-    focusWhenDrawn(() =>
-      document.querySelector<HTMLElement>(
-        `[data-provider-key-actions="${props.connection.credentialId}"]`
-      )
-    )
+    flush()
+    // Left alone, focus falls to the whole Settings window with the field.
+    if (focused) menu?.focus()
   }
   return (
     <>
@@ -1216,6 +1264,9 @@ function KeyRow(props: {
           <Show when={props.canManage}>
             <DropdownMenu placement="bottom-end" gutter={4}>
               <DropdownMenuTrigger
+                ref={(element: HTMLElement) => {
+                  menu = element
+                }}
                 as={ActionButton}
                 type="button"
                 size="icon-sm"
@@ -1269,7 +1320,9 @@ function KeyRow(props: {
                     </span>
                   </AlertDialogTitle>
                   <AlertDialogDescription>
-                    Deletes the key from this computer.
+                    {props.connection.source === 'machine'
+                      ? 'Removes it from this workspace. This computer keeps the key.'
+                      : 'Deletes the key from this computer.'}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -1292,6 +1345,9 @@ function KeyRow(props: {
       </ProviderRow>
       <Show when={replacing() === props.connection.credentialId}>
         <form
+          ref={(element) => {
+            form = element
+          }}
           aria-label={`Replace the ${name()} key`}
           autocomplete="off"
           onSubmit={(event) => {
@@ -1339,6 +1395,7 @@ function ProviderRow(props: {
   return (
     <div
       data-slot="provider-row"
+      data-provider={props.providerId}
       class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
     >
       <div class="flex min-w-0 flex-auto items-center gap-3">

@@ -65,6 +65,7 @@ export { encodeCbor, decodeCbor } from './dev-runtime-cbor'
 export {
   decodeRuntimeInteractionPayload,
   HARNESS_APPROVAL_ANSWER_COMMAND,
+  HARNESS_QUESTION_ANSWER_COMMAND,
   validateRuntimeQuestionAnswers,
 } from './dev-runtime-interactions'
 export type { RuntimeQuestionAnswer, RuntimeQuestionRequest } from './dev-runtime-interactions'

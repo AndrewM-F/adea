@@ -15,6 +15,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
+import { isRecord } from '../is-record'
+import { readStateFile } from '../state-file'
 import { isAppId } from './manifest'
 
 const TRUST_FILE = 'app-trust.json'
@@ -38,45 +40,45 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 
 function readTrust(path: string): { publishers: string[]; fullAccess: string[] } {
-  if (!existsSync(path)) return { publishers: [], fullAccess: [] }
-  try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-    return {
-      publishers: strings(raw.publishers),
-      fullAccess: strings(raw.fullAccess).filter(isAppId),
-    }
-  } catch {
-    return { publishers: [], fullAccess: [] }
+  const raw = readStateFile(path, {})
+  if (!isRecord(raw)) return { publishers: [], fullAccess: [] }
+  return {
+    publishers: strings(raw.publishers),
+    fullAccess: strings(raw.fullAccess).filter(isAppId),
   }
 }
 
 export function createAppTrustStore(root: string) {
   const path = join(root, TRUST_FILE)
   const read = readTrust(path)
-  const publishers = new Set(read.publishers)
-  const fullAccess = new Set(read.fullAccess)
-  const save = () =>
+  let publishers: ReadonlySet<string> = new Set(read.publishers)
+  let fullAccess: ReadonlySet<string> = new Set(read.fullAccess)
+  /** A choice holds only once it is saved. */
+  const save = (next: Readonly<{ publishers?: Set<string>; fullAccess?: Set<string> }>) => {
+    const chosen = { publishers, fullAccess, ...next }
     writeFileDurably(
       path,
       JSON.stringify({
-        publishers: [...publishers].toSorted(),
-        fullAccess: [...fullAccess].toSorted(),
+        publishers: [...chosen.publishers].toSorted(),
+        fullAccess: [...chosen.fullAccess].toSorted(),
       }),
       { mode: 0o600, directoryMode: 0o700 }
     )
+    ;({ publishers, fullAccess } = chosen)
+  }
   return {
     publisherTrusted: (key: string) => publishers.has(key),
     trustPublisher(key: string): void {
       if (publishers.has(key)) return
-      publishers.add(key)
-      save()
+      save({ publishers: new Set([...publishers, key]) })
     },
     fullAccess: (id: string) => fullAccess.has(id),
     setFullAccess(id: string, on: boolean): void {
       if (on === fullAccess.has(id)) return
-      if (on) fullAccess.add(id)
-      else fullAccess.delete(id)
-      save()
+      const next = new Set(fullAccess)
+      if (on) next.add(id)
+      else next.delete(id)
+      save({ fullAccess: next })
     },
   }
 }

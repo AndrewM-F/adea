@@ -397,6 +397,21 @@
   flex-direction: column;
   gap: calc(var(--spacing) * 0.5);
 }
+/* A window this short (a small one, or a large zoom) has no room between the pinned ends: the views
+   had no height at all and the account menu was cut off. The whole rail scrolls instead. */
+@media (max-height: 28rem) {
+  [data-slot='shell-rail'] {
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  [data-slot='shell-rail-content'] {
+    flex: 1 0 auto;
+  }
+  .global-rail__destinations {
+    flex-shrink: 0;
+  }
+}
 
 /* Drag-and-drop reorder slots. The insertion indicator is a 3px bar that
    shows above or below the hovered row, following the pointer side. */
@@ -727,6 +742,9 @@
    vanished on a card. */
 .conventional-kanban-card__run[data-tone='blocked'] {
   color: var(--warning, var(--muted-foreground));
+}
+.conventional-kanban-card__run[data-tone='waiting'] {
+  color: var(--muted-foreground);
 }
 .conventional-kanban-card__tags {
   display: flex;
@@ -1169,6 +1187,11 @@
 }
 [data-conventional-sidebar][data-contextual-sidebar='desktop']:not([data-open='true']) {
   visibility: hidden;
+}
+
+/* Parked above the window until it takes focus, the skip link still cast its shadow on the bar. */
+.workspace-frame [data-slot='skip-link']:not(:focus) {
+  box-shadow: none;
 }
 
 /* The shell's contextual-sidebar toggle reports its state only through
@@ -1618,8 +1641,9 @@
   .workspace-app-library {
     padding: 1.25rem;
   }
+  /* Wrapping in a column would take the search field's basis as the width and cut it off. */
   .workspace-app-library__header {
-    flex-direction: column;
+    flex-flow: column nowrap;
     align-items: stretch;
   }
   .workspace-app-library__controls {
@@ -1660,6 +1684,10 @@
     ),
     max(calc(var(--spacing) * 192), 64vw)
   );
+}
+/* Over a scene the cards let some of it through, which takes the themes' muted text under 4.5:1. */
+[data-home-page][data-on-scene] :is([data-home-header], [data-home-widget]) .text-muted-foreground {
+  color: var(--card-foreground);
 }
 /* Three columns (a plain color, home-settings.ts homeColumnCount) have no art to leave room for:
    the column takes the page, up to 100rem at the default size. */
@@ -1721,7 +1749,8 @@
 
 /* After the pick, so Tab landing on the selected tile still shows where focus is. */
 [data-home-picker] [data-home-tile]:focus-visible {
-  outline: none;
+  /* Unseen until forced colors drop the shadow and paint every outline. */
+  outline: 2px solid transparent;
   box-shadow:
     0 0 0 2px var(--ring),
     0 0 0 5px var(--primary-subtle);

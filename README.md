@@ -113,14 +113,13 @@ request without leaving the project.
 <tr>
 <td width="50%" valign="middle">
 
-### Plug in the tools you use
+### Add skills for your agents
 
-Add skills your agents can share, and connect GitHub, Slack, Linear, Notion, Google Drive and
-more.
+Find a skill, read what it does, and add it once for all your agents.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/plugins-dark.webp" width="100%" alt="Plugins: browsing the catalog of apps and tools by category, then searching skills for frontend design." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/plugins-dark.webp" width="100%" alt="Plugins: searching skills for frontend design." />
 </td>
 </tr>
 <tr>

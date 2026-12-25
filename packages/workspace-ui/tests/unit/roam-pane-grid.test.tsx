@@ -1,6 +1,7 @@
 // Roam views side by side, driven by the fake connection and the address the host would hold.
 import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import type { RoamAddress, RoamLocation, RoamViewOps } from '@adea-ai/types/roam/views'
 
 GlobalRegistrator.register()
@@ -75,7 +76,12 @@ function mount(initial?: RoamAddress, person = 'per_1') {
           else history.push(next)
           setAddress(next)
         }}
-        render={(view) => <p data-view>{view().location.thing?.name}</p>}
+        render={(view, pane) => (
+          <>
+            <Button onClick={() => pane.onBack()}>All views</Button>
+            <p data-view>{view().location.thing?.name}</p>
+          </>
+        )}
       />
     ),
     container
@@ -199,6 +205,19 @@ test('a view that is deleted or withheld clears, and a lost connection can be re
   grid.button('Try again').click()
   await grid.answer()
   expect(grid.views()).toEqual(['Plan'])
+})
+
+test('going back to the list of views keeps the keyboard in the pane', async () => {
+  const grid = mount(at('a'))
+  await grid.answer()
+  const back = [...grid.container.querySelectorAll('button')].find(
+    (each) => each.textContent === 'All views'
+  )!
+  back.focus()
+  back.click()
+  await grid.answer()
+  expect(grid.views()).toEqual([])
+  await until(() => !!document.activeElement?.closest('[data-pane-id]'), 'the focus in the pane')
 })
 
 test('a narrow window shows one view behind tabs, and the same arrangement when wide', async () => {

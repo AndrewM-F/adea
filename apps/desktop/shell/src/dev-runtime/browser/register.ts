@@ -77,6 +77,8 @@ export type BrowserDeviceRuntimeInput = Readonly<{
   gateway?: ChannelGateway
   /** Loopback services proven Adea-owned (launch/session metadata). */
   ownedServices?: () => readonly AdeaOwnedService[]
+  /** Servers running in one session's terminals, observed now (see `createBrowserProviders`). */
+  sessionServices?: (runtimeSessionId: string) => Promise<readonly AdeaOwnedService[]>
   /** Runs the optional loopback listener scan; failures are non-fatal. */
   runLsof?: () => Promise<string>
   /** DNS resolution for the navigation policy's rebinding check. */
@@ -375,6 +377,7 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
     lanes,
     resolveDns: input.resolveDns ?? (async () => []),
     ownedServices: input.ownedServices ?? (() => []),
+    ...(input.sessionServices ? { sessionServices: input.sessionServices } : {}),
     screenshotRecorder: screenshots,
     mintStreamGrant: mintGrant('browser-frames-v1'),
     ...(input.cookieSourceHomeDir ? { cookieSourceHomeDir: input.cookieSourceHomeDir } : {}),

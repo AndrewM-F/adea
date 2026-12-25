@@ -216,12 +216,15 @@ const isOctyCaller = (caller: PeerDevCaller) => caller.peerId.startsWith('octy:'
 
 /**
  * What a remote control request may not ask for even with a full grant (adea#407): a permission
- * prompt is answered by a person, never by Octy on their behalf, and a follow-up from another
- * machine carries text only, since its attachments would have to be uploads on this one.
+ * prompt or a harness's question is answered by a person, never by Octy on their behalf, and a
+ * follow-up from another machine carries text only, since its attachments would have to be uploads
+ * on this one.
  */
 function controlBounds(request: PeerDevRequest, caller: PeerDevCaller): Answer | undefined {
   if (request.operation === 'dev.session.answerHarnessApproval' && isOctyCaller(caller))
     return devRefusal(request, 'unauthorized', 'Only a person can answer a permission prompt.')
+  if (request.operation === 'dev.session.answerHarnessQuestion' && isOctyCaller(caller))
+    return devRefusal(request, 'unauthorized', 'Only a person can answer this question.')
   if (isPeerSessionReview(request.operation) && isOctyCaller(caller))
     return devRefusal(request, 'unauthorized', 'Only a person can review or publish this work.')
   if (request.operation === 'dev.session.followUps' && request.body.attachmentIds !== undefined)

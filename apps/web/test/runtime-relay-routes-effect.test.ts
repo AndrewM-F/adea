@@ -15,6 +15,8 @@ const PRINCIPAL = { kind: 'user' as const, userId: 'user-1' }
 const SIGNING_KEY = 'A'.repeat(43)
 const ENCRYPTION_KEY = 'B'.repeat(43)
 const SIGNATURE = 'A'.repeat(86)
+const CURRENT_KEY = 'C'.repeat(42) + 'A'
+const APPROVAL_SIGNATURE = `Q${'A'.repeat(85)}`
 const NODE = {
   controlPlaneRuntimeNodeRefId: 'cp-node-1',
   displayName: 'Desk',
@@ -60,7 +62,7 @@ mock.module('@adea-ai/db', () => ({
     if (!pinning) return callActual(realDb, 'activeRuntimeNodeSigningKey', args)
     record('activeRuntimeNodeSigningKey', args)
     failing('activeKey')
-    return { publicKey: SIGNING_KEY }
+    return { fingerprint: 'current-fingerprint', publicKey: CURRENT_KEY }
   },
   controlPlaneScopeIds: async (...args: unknown[]) => {
     if (!pinning) return callActual(realDb, 'controlPlaneScopeIds', args)
@@ -223,7 +225,9 @@ mock.module('../src/server/runtime-node-proof', () => ({
   verifyRuntimeNodeProof: async (...args: unknown[]) => {
     if (!pinning) return callActual(realProof, 'verifyRuntimeNodeProof', args)
     record('verifyRuntimeNodeProof', args)
-    return !failures.has('verify')
+    if (failures.has('verify')) return false
+    const { purpose } = args[0] as { purpose: string }
+    return !(purpose === 'rotate_approval' && failures.has('approval'))
   },
 }))
 
@@ -303,7 +307,12 @@ const pairBody = {
   signature: SIGNATURE,
   softwareVersion: '0.113.0',
 }
-const rotateBody = { challengeId: 'challenge-1', keys: pairBody.keys, signature: SIGNATURE }
+const rotateBody = {
+  challengeId: 'challenge-1',
+  currentKeySignature: APPROVAL_SIGNATURE,
+  keys: pairBody.keys,
+  signature: SIGNATURE,
+}
 const proofBody = { challengeId: 'challenge-1', signature: SIGNATURE }
 
 beforeEach(() => {
@@ -665,7 +674,7 @@ describe('runtime-nodes proof', () => {
     })
     expect(calls.find((call) => call.name === 'verifyRuntimeNodeProof')?.args[0]).toMatchObject({
       purpose: 'proof',
-      publicKey: SIGNING_KEY,
+      publicKey: CURRENT_KEY,
       runtimeNodeId: NODE_ID,
     })
   })
@@ -935,10 +944,34 @@ describe('runtime-nodes rotate', () => {
       setCookie: null,
       status: 200,
     })
-    expect(calls.find((call) => call.name === 'verifyRuntimeNodeProof')?.args[0]).toMatchObject({
-      purpose: 'rotate',
-      publicKey: SIGNING_KEY,
+    const proofs = calls.filter((call) => call.name === 'verifyRuntimeNodeProof')
+    expect(proofs.map((call) => call.args[0])).toMatchObject([
+      { purpose: 'rotate', publicKey: SIGNING_KEY, signature: SIGNATURE },
+      {
+        purpose: 'rotate_approval',
+        publicKey: CURRENT_KEY,
+        replacementFingerprints: {
+          commandEncryption: actualDb.fingerprintOf(ENCRYPTION_KEY),
+          signing: actualDb.fingerprintOf(SIGNING_KEY),
+        },
+        signature: APPROVAL_SIGNATURE,
+      },
+    ])
+    expect(calls.find((call) => call.name === 'rotateRuntimeNodeKeys')?.args[1]).toMatchObject({
+      approvedByFingerprint: 'current-fingerprint',
     })
+  })
+
+  test("refuses a rotation the node's current key did not approve", async () => {
+    const { currentKeySignature: _, ...unapproved } = rotateBody
+    for (const options of [{ body: unapproved }, { body: rotateBody, fail: { approval: true } }]) {
+      const response = await rotateRoute.POST!({
+        request: send('POST', `${nodePath}/rotate`, options),
+        params: nodeParams,
+      })
+      expect(await snapshot(response)).toMatchObject({ body: invalid, status: 400 })
+    }
+    expect(names()).not.toContain('rotateRuntimeNodeKeys')
   })
 
   test('answers 400 for an invalid body or a rejected proof, 404 for an unknown challenge', async () => {

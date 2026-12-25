@@ -645,9 +645,16 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     key: 'chat-composer-resolution',
   })
   createNoticeToast(sendStatus, { key: 'chat-composer-send' })
-  // Stop, Steer and Queue go when the work ends, and a removed file's button goes with it.
+  // Stop, Steer and Queue go when the work ends, and a removed file's or queued message's button goes
+  // with it.
   const place = createFocusKeeper(() => composerSection?.querySelector('textarea')?.focus())
-  createEffect(() => [props.busy, props.attachments?.view().items], place.settle)
+  createEffect(
+    () => ({
+      working: props.followUps?.view().pending !== undefined,
+      changed: [props.busy, props.attachments?.view().items, props.steer?.view()],
+    }),
+    ({ working }) => place.settle(working)
+  )
   return (
     <ChatInput
       label="Chat composer"

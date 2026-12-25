@@ -83,7 +83,7 @@ import type { LaunchableHarness } from './harness-launch'
 import type { TerminalLaunchOptions } from './toolbar-menus'
 import { TerminalSessionTips, sessionTipsHidden } from './session-tips'
 import { leaveTerminal } from './leave-terminal'
-import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
+import { agentToolbarSide, toolbarPreferences, type TerminalView } from './toolbar-preferences'
 import {
   cliAgentOfProcess,
   agentExitPlan,
@@ -111,7 +111,7 @@ import {
   CommandInput,
   exitLabel,
 } from './adea-view'
-import { observeTerminalTheme, createTerminalFontBinding } from './theme-binding'
+import { createTerminalFontBinding, matchBackground, observeTerminalTheme } from './theme-binding'
 import { installColorSchemeReports, installHostAnswers, packedColor } from './color-scheme'
 import { createGuestStartWait } from './guest-start-wait'
 import { SandboxWait } from './terminal-attaching'
@@ -360,7 +360,6 @@ const SHELL_NAME = /^(?:[a-z]{0,2}sh|nu|pwsh|powershell)(?:\.exe)?$/i
 /** What a person types to leave an agent. */
 const AGENT_EXIT_LINES: ReadonlySet<string> = new Set(['exit', 'quit', '/exit', '/quit', ':q'])
 
-const view = () => toolbarPreferences().view
 const appearance = () => toolbarPreferences().appearance
 /** How long a surface size must hold before the PTY is told about it. */
 const PTY_RESIZE_SETTLE_MS = 100
@@ -457,6 +456,15 @@ export function TerminalPane(props: TerminalPaneProps) {
   // ── Adea view: blocks in the grid, prompt chips, input, agent toolbar ─────
   const blockTracker = createBlockTracker(terminal)
   const [blockVersion, setBlockVersion] = createSignal(0)
+  /**
+   * The view the shell was started in, whatever the setting says by now: its wrapper cleared the
+   * prompt for the ADEA view then, or left it. A terminal no wrapper reports follows the setting.
+   */
+  const view = createMemo((): TerminalView => {
+    blockVersion()
+    const started = blockTracker.shell()?.promptMode
+    return started === 'adea' || started === 'shell' ? started : toolbarPreferences().view
+  })
   const [scrollVersion, setScrollVersion] = createSignal(0)
   const [hover, setHover] = createSignal<{ id: number; top: number } | undefined>()
   const [selectedBlock, setSelectedBlock] = createSignal<number | undefined>()
@@ -532,11 +540,13 @@ export function TerminalPane(props: TerminalPaneProps) {
     blockVersion()
     return blockTracker.current()
   })
-  /** Adea view with blocks: the wrapper is live and the screen is the normal one. */
-  const gridBlocks = () => {
+  /** The wrapper is live: the shell says when a command starts and ends, in either view. */
+  const shellReports = () => {
     blockVersion()
-    return view() === 'adea' && blockTracker.shell() !== undefined
+    return blockTracker.shell() !== undefined
   }
+  /** Adea view with blocks: the wrapper is live and the screen is the normal one. */
+  const gridBlocks = () => view() === 'adea' && shellReports()
   /**
    * The ADEA view keeps its command input fixed above the bottom toolbar, the way an agent CLI
    * keeps its own: it stays in place while a command runs (so the screen above never resizes) and
@@ -616,7 +626,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   createEffect(
     () => ({
       agent: program(),
-      block: gridBlocks() ? currentBlock() : undefined,
+      block: shellReports() ? currentBlock() : undefined,
     }),
     ({ agent, block }) => {
       if (!agent) {
@@ -630,7 +640,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const runningAgent = createMemo(() =>
     runningCliAgent({
       block: currentBlock(),
-      shellReports: gridBlocks(),
+      shellReports: shellReports(),
       ...(program() ? { program: program() } : {}),
       ...(foregroundProgram() ? { foreground: foregroundProgram() } : {}),
       ...(programPrompt() !== undefined && currentBlock()?.id === programPrompt()
@@ -649,7 +659,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   )
   let previousBlockState: string | undefined
   createEffect(
-    () => (gridBlocks() ? currentBlock()?.state : undefined),
+    () => (shellReports() ? currentBlock()?.state : undefined),
     (state) => {
       const previous = previousBlockState
       previousBlockState = state
@@ -675,7 +685,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [launchPrompt, setLaunchPrompt] = createSignal<number>()
   const markLaunch = () => setLaunchPrompt(untrack(currentBlock)?.id ?? LAUNCH_AT_NEXT_PROMPT)
   createEffect(
-    () => (gridBlocks() ? currentBlock()?.id : undefined),
+    () => (shellReports() ? currentBlock()?.id : undefined),
     (id) => {
       const launched = untrack(launchPrompt)
       if (launched === undefined || id === undefined || id === launched) return
@@ -703,7 +713,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const toolbarAgent = createMemo(
     () =>
       runningAgent() ??
-      (!gridBlocks() || currentBlock()?.state === 'running' || launchStillRunning() || inTui()
+      (!shellReports() || currentBlock()?.state === 'running' || launchStillRunning() || inTui()
         ? hintedAgent()
         : undefined)
   )
@@ -755,13 +765,12 @@ export function TerminalPane(props: TerminalPaneProps) {
   const searchDecorations = () => {
     const theme = terminal.options.theme
     if (!theme?.cursor || !theme.selectionBackground) return undefined
-    const selection = /^#[\da-f]{6}$/i.test(theme.selectionBackground)
-      ? theme.selectionBackground
-      : undefined
+    const background = matchBackground(theme)
     return {
-      matchBackground: selection,
+      matchBackground: background,
       matchOverviewRuler: theme.cursor,
-      activeMatchBackground: selection,
+      // The match stepped to is selected: a selection drawn reversed is its background.
+      activeMatchBackground: theme.selectionForeground ? undefined : background,
       activeMatchBorder: theme.cursor,
       activeMatchColorOverviewRuler: theme.cursor,
     }
@@ -943,14 +952,13 @@ export function TerminalPane(props: TerminalPaneProps) {
       setIntegration((state) => reduceIntegration(state, { type: 'observation' }))
     }
     // Read focus before the update: a starting agent unmounts the focused input synchronously.
-    const document = surface()?.ownerDocument
-    const inputFocused = document !== undefined && document.activeElement === commandInputElement
+    const focused = surface()?.ownerDocument.activeElement ?? null
+    const inputFocused = focused !== null && focused === commandInputElement
+    // The search box keeps the keys when a command ends.
     const paneFocused =
       inputFocused ||
-      (surface()
-        ?.closest('.dev-terminal-pane')
-        ?.contains(document?.activeElement ?? null) ??
-        false)
+      (!focused?.closest('.dev-terminal-search') &&
+        surface()?.closest('.dev-terminal-pane')?.contains(focused) === true)
     if (event.kind === 'P' || event.kind === 'G' || event.kind === 'N') {
       blockTracker.apply(event)
       setBlockVersion((version) => version + 1)
@@ -1602,6 +1610,11 @@ export function TerminalPane(props: TerminalPaneProps) {
   let reportedSize: Readonly<{ cols: number; rows: number }> | undefined
   /** The surface was on screen at the last fit; false until the first. */
   let surfaceWasShown = false
+  /**
+   * Set from a return to the page until xterm draws again. It measures nothing off the page: fitted
+   * before that, it scrolls by its old measures and leaves the newest output below the view.
+   */
+  let redraw: { dispose(): void } | undefined
   // A drag of a split resizes the surface every frame. The refit runs at most
   // once per animation frame, and the PTY hears the size once it settles: each
   // intermediate size made full-screen programs redraw.
@@ -1641,6 +1654,16 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (element && !surfaceWasShown) {
       surfaceWasShown = true
       repaint.request()
+      if (resizeReported)
+        redraw ??= terminal.onRender(() => {
+          redraw?.dispose()
+          redraw = undefined
+          scheduleFit()
+        })
+    }
+    if (redraw) {
+      updateFont?.()
+      return
     }
     const hostGrid = untrack(() => props.hostGrid)
     const { cols, rows } = reportedSize ?? terminal
@@ -1729,6 +1752,8 @@ export function TerminalPane(props: TerminalPaneProps) {
         if (searchAddon && currentSearch.open && currentSearch.query) {
           const selection = terminal.getSelectionPosition()
           const viewportLine = terminal.buffer.active.viewportY
+          // The same words again keep the old theme's colours and step to the next match.
+          searchAddon.clearDecorations()
           searchAddon.findNext(currentSearch.query, {
             caseSensitive: currentSearch.caseSensitive,
             decorations: searchDecorations(),
@@ -2496,10 +2521,10 @@ export function TerminalPane(props: TerminalPaneProps) {
           ? 'This terminal has ended.'
           : connectionError()?.message || announcement() || clipboardPresent().hint}
       </span>
-      <span class="dev-terminal-sr" id={leaveHintId}>
+      <span hidden id={leaveHintId}>
         {leaveKeys ? `Press ${leaveKeys} to leave the terminal.` : ''}
       </span>
-      <span class="dev-terminal-sr" id={readerHintId}>
+      <span hidden id={readerHintId}>
         {appearance().screenReader
           ? ''
           : 'To have its output read, turn on Screen reader in Settings, Appearance, Terminal.'}

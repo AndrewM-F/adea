@@ -19,7 +19,23 @@ import {
 
 export type LaunchableHarness = Readonly<{ id: string; name: string; command: string }>
 
-type InventoryEntry = Readonly<{ family?: unknown; displayName?: unknown }>
+type InventoryEntry = Readonly<{
+  family?: unknown
+  displayName?: unknown
+  executableIdentity?: unknown
+  executableLabel?: unknown
+}>
+
+/**
+ * The harness's own file when discovery found it outside PATH, as it does right after an install
+ * (Claude Code's installer uses ~/.local/bin, which a shell opened before it may not search). Not
+ * on Windows, whose shells do not run a quoted path as a command.
+ */
+function executableOffPath(item: InventoryEntry): string | undefined {
+  const { executableIdentity: file, executableLabel: label } = item
+  if (typeof file !== 'string' || typeof label !== 'string') return undefined
+  return file.startsWith('/') && !label.endsWith('(path)') ? file : undefined
+}
 
 /**
  * One row per installed family with a known command, in the order the host lists them. Every
@@ -38,7 +54,7 @@ export function launchableHarnesses(
   const harnesses: LaunchableHarness[] = []
   for (const item of items) {
     if (typeof item.family !== 'string' || seen.has(item.family)) continue
-    const command = harnessCommand(item.family, additions, shell)
+    const command = harnessCommand(item.family, additions, shell, executableOffPath(item))
     if (!command) continue
     seen.add(item.family)
     harnesses.push({

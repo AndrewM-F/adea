@@ -141,6 +141,7 @@ function mount(
 const transcript = () => document.querySelector<HTMLElement>('[data-conventional-transcript]')!
 const rows = () => [...transcript().querySelectorAll<HTMLElement>('[data-message-id]')]
 const rowIds = () => rows().map((row) => row.dataset.messageId)
+const focusedRow = () => (document.activeElement as HTMLElement | null)?.dataset.messageId
 const shown = (text: string) => rows().filter((row) => row.textContent?.includes(text)).length
 
 test('the first message of an empty conversation shows while it is sent', async () => {
@@ -220,6 +221,22 @@ test('a search hit is scrolled to once, not again for every message that arrives
   } finally {
     HTMLElement.prototype.scrollIntoView = native
   }
+})
+
+test('a search hit takes the focus, unless the next message is being typed', async () => {
+  const open = channel('c1', workspace())
+  const surface = mount({ listMessages: async () => ({ messages: range(open, 1, 10) }) }, open)
+  await until(() => rowIds().length === 10, 'the transcript')
+  surface.setTarget('c1-m2')
+  await until(() => focusedRow() === 'c1-m2', 'the focus on the hit')
+  document.querySelector('textarea')!.focus()
+  surface.setTarget('c1-m5')
+  await until(
+    () => document.querySelector('[data-highlighted] [data-message-id="c1-m5"]') !== null,
+    'the next hit'
+  )
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(document.activeElement === document.querySelector('textarea')).toBe(true)
 })
 
 test('switching conversations never marks one read up to the other’s newest message', async () => {
@@ -456,6 +473,8 @@ const replyIds = () =>
       '[aria-label="Thread replies"] [data-message-id]'
     ) ?? []),
   ].map((row) => row.dataset.messageId)
+const focusedReply = () =>
+  document.activeElement?.closest<HTMLElement>('[data-message-id]')?.dataset.messageId
 const threadOf = (target: ChannelSummary, replies: number) => [
   message(target, 1),
   ...range(target, 2, replies + 1).map((entry) => ({
@@ -485,11 +504,14 @@ test('a long thread opens at its newest replies and pages back to the first', as
     expect(threadPanel()!.querySelector('header')!.textContent).not.toContain('replies')
     await until(() => marked.length > 0, 'the thread to be marked read')
     expect(marked).toEqual([131])
+    buttonNamed('Load earlier replies')!.focus()
     buttonNamed('Load earlier replies')!.click()
     await until(() => replyIds().length === 130, 'the first replies')
     expect(replyIds()[0]).toBe('c1-m2')
     expect(threadPanel()!.querySelector('header')!.textContent).toContain('130 replies')
     expect(buttonNamed('Load earlier replies')).toBeUndefined()
+    // The pressed button is gone: the keyboard goes on from the first reply.
+    await until(() => focusedReply() === 'c1-m2', 'the focus on the first reply')
   } finally {
     document.hasFocus = hasFocus
   }

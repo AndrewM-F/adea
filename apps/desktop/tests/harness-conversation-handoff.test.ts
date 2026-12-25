@@ -420,6 +420,15 @@ describe('a launch reopens an earlier run of the session', () => {
     expect(back).toMatchObject({ nativeConversationId: conversation, resumedFrom: inChat.id })
   })
 
+  test('a harness whose terminal takes no model still starts there when a launch names one', async () => {
+    for (const family of ['antigravity', 'goose', 'hermes', 'kiro']) {
+      const rig = fixture(family)
+      await rig.launch({ attachTerminal: true, modelId: 'a-model' })
+      expect([family, rig.terminals.length]).toEqual([family, 1])
+      expect(JSON.stringify(rig.terminals)).not.toContain('a-model')
+    }
+  })
+
   // Waking a sleeping session, Start again and Continue in CLI only open the conversation: the
   // notes sent as a prompt made the agent run a turn nobody asked for, on every reopen.
   test('workspace memory opens a new conversation and is not sent again to a reopened one', async () => {

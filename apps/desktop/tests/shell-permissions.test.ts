@@ -4,7 +4,7 @@
 // and no fixture status can reach a production path (Dev Runtime spec,
 // "macOS permissions onboarding").
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -338,6 +338,21 @@ describe('macOS permission probes', () => {
     const quick = await runner(['/bin/echo', 'ok'])
     expect(quick).toMatchObject({ exitCode: 0, spawnFailed: false })
     expect(quick.stdout.trim()).toBe('ok')
+  }, 15_000)
+
+  test('a command that waits for a person can be ended when ADEA quits', async () => {
+    // A Linux notice keeps its `notify-send` until it is dismissed, which can be hours later.
+    const running = new Set<Readonly<{ kill(): void }>>()
+    const runner = createHostCommandRunner({ timeoutMs: 60 * 60_000, running })
+    const waiting = [runner(['/bin/sleep', '30']), runner(['/bin/sleep', '30'])]
+    expect(running.size).toBe(2)
+    const started = Date.now()
+    for (const command of running) command.kill()
+    const ended = await Promise.all(waiting)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(ended.map(({ exitCode }) => exitCode === 0)).toEqual([false, false])
+    await runner(['/bin/echo', 'ok'])
+    expect(running.size).toBe(0)
   }, 15_000)
 })
 
@@ -714,6 +729,15 @@ describe('in-process permission answers (the Adea process asks for itself)', () 
       }
     }
   )
+
+  test('the presenter hears no click: that native code waits for a run on a Mac', () => {
+    const source = readFileSync(
+      join(import.meta.dir, '../shell/src/mac-permissions-native.ts'),
+      'utf8'
+    )
+    expect(source).toContain('willPresentNotification')
+    expect(source).not.toContain('didReceiveNotificationResponse')
+  })
 
   test('the foreground presenter installs only on macOS', () => {
     expect(installForegroundNotificationPresenter('linux')).toBe(false)

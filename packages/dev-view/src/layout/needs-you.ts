@@ -25,6 +25,9 @@ export function reportNeedsYou(sessionIds: Iterable<string>): void {
   setSeen(kept)
 }
 
+/** The sessions that wait now. Reactive: the notifications read again when a wait begins or ends. */
+export const needsYouWaiting = (): ReadonlySet<string> => waiting()
+
 let reporters = 0
 
 /** The sidebar is open and reports the waits; returns what to call when it closes. */

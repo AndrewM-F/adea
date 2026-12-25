@@ -1,13 +1,13 @@
 import type { AgentHqApiClient, ApiPortableImportResult } from '@adea-ai/api-client'
 import { useImportPortableWorkspaceMutation } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Check, Download, FileText, Upload, X } from '@lucide/solid'
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -91,6 +91,19 @@ function createFailureToast(key: string, failure: () => PortableFailure | undefi
   })
 }
 
+/** Says how an action ended once its page is gone, where the page's own toasts no longer run. */
+function createLeftNotice(key: string) {
+  let left = false
+  onCleanup(() => {
+    left = true
+  })
+  return (ended: PortableFailure | string) => {
+    if (!left) return
+    if (typeof ended === 'string') notify('success', ended, { key })
+    else notify(ended.tone === 'warning' ? 'warning' : 'error', ended.message, { key })
+  }
+}
+
 type ExportState =
   | Readonly<{ kind: 'idle' }>
   | Readonly<{ kind: 'review' }>
@@ -109,6 +122,7 @@ export function WorkspaceExportSettings(props: {
   workspace: Readonly<{ id: string }>
 }) {
   const [state, setState] = createSignal<ExportState>({ kind: 'idle' })
+  const sayIfLeft = createLeftNotice('workspace-export-failed')
 
   async function download() {
     if (state().kind === 'preparing') return
@@ -124,8 +138,10 @@ export function WorkspaceExportSettings(props: {
         kind: 'done',
         records: countPortableRecords(file.text),
       })
-    } catch (failure) {
-      setState({ failure: exportFailure(failure), kind: 'failed' })
+    } catch (error) {
+      const failure = exportFailure(error)
+      setState({ failure, kind: 'failed' })
+      sayIfLeft(failure)
     }
   }
 
@@ -238,6 +254,7 @@ export function WorkspaceRestoreSettings(props: {
 }) {
   const importPortable = useImportPortableWorkspaceMutation(props.client)
   const [state, setState] = createSignal<RestoreState>({ kind: 'idle' })
+  const sayIfLeft = createLeftNotice('workspace-restore-failed')
   const [picker, setPicker] = createSignal<HTMLInputElement>()
   const [opening, setOpening] = createSignal(false)
   const [openFailure, setOpenFailure] = createSignal(false)
@@ -300,8 +317,11 @@ export function WorkspaceRestoreSettings(props: {
       const result = await importPortable.mutateAsync(current.text)
       setOpenFailure(false)
       setState({ kind: 'done', result, workspaceName: current.summary.workspaceName })
-    } catch (failure) {
-      setState({ ...current, failure: restoreFailure(failure), kind: 'review' })
+      sayIfLeft(`${current.summary.workspaceName} is restored.`)
+    } catch (error) {
+      const failure = restoreFailure(error)
+      setState({ ...current, failure, kind: 'review' })
+      sayIfLeft(failure)
     }
   }
 

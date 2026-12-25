@@ -1,7 +1,17 @@
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, test, spyOn } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-GlobalRegistrator.register()
+// An address of its own, or every icon path is an invalid URL and fails at once.
+GlobalRegistrator.register({ url: 'http://127.0.0.1/' })
+
+/** Images made off the page, for a test to fail. */
+const images: HTMLImageElement[] = []
+const NativeImage = globalThis.Image
+globalThis.Image = function trackedImage() {
+  const image = new NativeImage()
+  images.push(image)
+  return image
+} as unknown as typeof Image
 
 const { recordedTitles, recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
@@ -24,6 +34,9 @@ afterAll(async () => {
 
 const settle = async () => {
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+const until = async (met: () => boolean) => {
+  while (!met()) await settle()
 }
 const button = (text: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -209,6 +222,9 @@ test('Uninstall keeps data unless the owner deletes it, and unloads the app', as
   expect(
     document.querySelector('[data-step="uninstall"] [data-app-summary]')?.textContent
   ).toContain('Notes1.0.0')
+  expect(document.querySelector('[data-step="uninstall"]')?.textContent).toContain(
+    'keeps its data and the keys you saved for it'
+  )
   ;[...document.querySelectorAll<HTMLButtonElement>('button')]
     .filter((candidate) => candidate.textContent?.trim() === 'Uninstall')
     .at(-1)!
@@ -245,7 +261,7 @@ test('sources that are not ready, revocations and search are shown', async () =>
     apps: [NOTES],
     revoked: [
       { id: 'dev.example.old', reason: 'security issue' },
-      { id: 'dev.example.keys', reason: 'It leaked keys.' },
+      { id: 'dev.example.keys', name: 'Keys', reason: 'It leaked keys.' },
     ],
   })
   dispose = render(() => <AppPackagesSection service={service} search="zzz" />, document.body)
@@ -255,7 +271,7 @@ test('sources that are not ready, revocations and search are shown', async () =>
     'dev.example.old was removed by its publisher: security issue.'
   )
   expect(recordedDetails()).toContain(
-    'dev.example.keys was removed by its publisher: It leaked keys. Its data was kept.'
+    'Keys was removed by its publisher: It leaked keys. Its data was kept.'
   )
   expect(text()).toContain('No apps to install match this search.')
 })
@@ -348,6 +364,26 @@ test('a glyph icon (SVG) is drawn in the text colour through a mask', async () =
   expect(glyph.innerHTML).toContain('/__apps/_icons/community/community.base64/0.1.0')
 })
 
+test('an icon that cannot be read gives way to the package glyph', async () => {
+  for (const iconKind of ['image', 'glyph'] as const) {
+    const { service } = fakeService({
+      ...COMMUNITY_READY,
+      apps: COMMUNITY_READY.apps.map((app) => (app.icon ? { ...app, iconKind } : app)),
+    })
+    dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+    await settle()
+    const tile = document.querySelector('[data-app-package="community.base64"]')!
+    expect(tile.querySelector(`[data-app-icon="${iconKind}"]`)).not.toBeNull()
+    if (iconKind === 'image') tile.querySelector('img')!.dispatchEvent(new Event('error'))
+    else for (const image of images) image.dispatchEvent(new Event('error'))
+    await settle()
+    expect(tile.querySelector('[data-app-icon]')).toBeNull()
+    expect(tile.querySelector('.workspace-app-library__tile-icon svg')).not.toBeNull()
+    dispose()
+    document.body.innerHTML = ''
+  }
+})
+
 test('the Community section waits for its catalog, and search covers it', async () => {
   const notReady: State = {
     ...COMMUNITY_READY,
@@ -390,6 +426,50 @@ test('an installed Community app that is not loaded can be uninstalled while Com
   expect(recordedDetails()).toContain("Community couldn't be reached.")
 })
 
+test('an app that changed on disk is read again while the library is open', async () => {
+  const listeners = new Set<() => void>()
+  let current: State = READY
+  const states: State[] = []
+  const { service } = fakeService(READY, {
+    state: async () => current,
+    onChanged: (listener) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  })
+  dispose = render(
+    () => (
+      <AppPackagesSection service={service} search="" onState={(state) => states.push(state)} />
+    ),
+    document.body
+  )
+  await settle()
+  current = {
+    ...READY,
+    apps: [...READY.apps, { ...MINE, installed: { version: '0.1.0', grants: [] } }],
+  }
+  for (const listener of listeners) listener()
+  await settle()
+  expect(states.at(-1)?.apps.map((app) => app.id)).toContain('dev.me.scratch')
+  dispose()
+  expect(listeners.size).toBe(0)
+})
+
+test('a personal app that did not install is named with what to fix', async () => {
+  const { service } = fakeService({
+    ...READY,
+    personalSkipped: [
+      { folder: 'my-app', reason: 'manifest_invalid', detail: 'missing app/main.js' },
+      { folder: 'notes', reason: 'adea_too_old' },
+    ],
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  expect(recordedDetails()).toContain(
+    'my-app: app/main.js is missing. notes: it needs a newer ADEA.'
+  )
+})
+
 test('a verified app shows no warning', async () => {
   const { service } = fakeService(READY)
   dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
@@ -429,6 +509,40 @@ test('a pasted package link is staged, warned about and installed with its grant
   expect(calls).toContainEqual(['installStaged', 'tok-1', ['clipboard-write']])
   expect(installed).toEqual(['dev.me.scratch'])
   expect(recordedTitles()).toContain('Scratch was installed.')
+})
+
+const installNotes = () =>
+  document.querySelector<HTMLButtonElement>('button[aria-label="Install Notes"]')!
+
+test('closing Install from link drops the link still being read', async () => {
+  const cancelled: string[] = []
+  const answer = Promise.withResolvers<Awaited<ReturnType<Service['addLink']>>>()
+  let cancels = 0
+  const { service, calls } = fakeService(READY, {
+    addLink: () => answer.promise,
+    cancel: async () => void (cancels += 1),
+    cancelLink: async (url) => void cancelled.push(url),
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  button('Install from link')!.click()
+  await settle()
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="App or catalog link"]')!
+  input.value = 'https://example.dev/scratch.tar.gz'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  button('Add')!.click()
+  await settle()
+  expect(installNotes().getAttribute('aria-disabled')).toBe('true')
+  document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')!.click()
+  await settle()
+  expect(installNotes().getAttribute('aria-disabled')).not.toBe('true')
+  expect(cancels).toBe(1)
+  expect(cancelled).toEqual(['https://example.dev/scratch.tar.gz'])
+  answer.resolve({ kind: 'package', preview: { token: 'tok-1', app: MINE } })
+  await settle()
+  expect(document.querySelector('[data-step="consent"]')).toBeNull()
+  expect(calls).toContainEqual(['discardStaged', 'tok-1'])
 })
 
 test('a picked folder is staged, and Cancel drops what was staged', async () => {
@@ -636,7 +750,8 @@ test('a publisher trusted by one install is not asked about again for its next a
   expect(button('Trust and install')).toBeUndefined()
 })
 
-test('switching Full access keeps the open access dialog, and its focus', async () => {
+test('switching Full access keeps the open access dialog, and its focus, and runs the app that way', async () => {
+  let loads = 0
   let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
   const app: AppPackage = {
     ...NOTES,
@@ -651,6 +766,10 @@ test('switching Full access keeps the open access dialog, and its focus', async 
         ...READY,
         apps: [{ ...app, runtime: 'page', fullAccess: on }],
       }),
+      load: async () => {
+        loads += 1
+        return [app.id]
+      },
     }
   )
   dispose = render(
@@ -666,8 +785,46 @@ test('switching Full access keeps the open access dialog, and its focus', async 
   await settle()
   expect(document.querySelector('[data-step="access"]')).toBe(dialog)
   expect(toggle.isConnected).toBe(true)
-  expect(recordedTitles()).toContain(
-    'Notes has Full access from the next start. Restart ADEA to apply it.'
+  expect(loads).toBe(1)
+  expect(recordedTitles()).toContain('Notes has Full access.')
+})
+
+test('what an update was refused is listed with its access, and can be allowed there', async () => {
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  const app: AppPackage = {
+    ...NOTES,
+    runtime: 'frame',
+    installed: { version: '1.0.0', grants: ['clipboard-write'] },
+    installedPermissions: ['clipboard-write', 'network:api.example.dev'],
+    fullAccess: false,
+  }
+  const allowed: unknown[] = []
+  const { service, calls } = fakeService(
+    { ...READY, apps: [app] },
+    {
+      setFullAccess: async () => READY,
+      setGrants: async (id, grants) => {
+        allowed.push(id, grants)
+        return { ...READY, apps: [{ ...app, installed: { version: '1.0.0', grants } }] }
+      },
+    }
+  )
+  dispose = render(
+    () => <AppPackagesSection service={service} search="" controls={(next) => (controls = next)} />,
+    document.body
+  )
+  await settle()
+  controls!.access!(app.id)
+  await settle()
+  const refused = document.querySelector('[data-refused]')!
+  expect(refused.querySelector('ul')!.textContent).toBe('Connect to api.example.dev')
+  refused.querySelector('button')!.click()
+  await settle()
+  expect(allowed).toEqual([app.id, ['clipboard-write', 'network:api.example.dev']])
+  expect(calls).toContainEqual(['load'])
+  expect(document.querySelector('[data-refused]')).toBeNull()
+  expect(document.querySelector('[aria-label="Notes granted permissions"]')!.textContent).toContain(
+    'Connect to api.example.dev'
   )
 })
 
@@ -729,6 +886,133 @@ test('an install that did not start says so, and one in safe mode says it stays 
     NOTES.id,
   ])
   expect(recordedTitles()).toContain('Notes was installed. It stays off while safe mode is on.')
+})
+
+test('an installed app whose files are damaged says so instead of looking fine', async () => {
+  const app: AppPackage = { ...NOTES, installed: { version: '1.0.0', grants: [] }, damaged: true }
+  const { service } = fakeService({ ...READY, apps: [app] })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  expect(document.body.textContent).toContain('Damaged. Reinstall it.')
+  expect(document.body.textContent).not.toContain('Installed 1.0.0')
+})
+
+test('a running download can be cancelled from its tile, without an error', async () => {
+  const refused = Promise.withResolvers<State>()
+  let current: State = READY
+  const cancelled: unknown[] = []
+  const { service } = fakeService(READY, {
+    state: async () => current,
+    install: () => {
+      current = { ...READY, apps: [{ ...NOTES, progress: { bytes: 1, total: 100 } }] }
+      return refused.promise
+    },
+    cancel: async (id) => {
+      cancelled.push(id)
+      current = READY
+      refused.reject(new Error('cancelled'))
+    },
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  document.querySelector<HTMLButtonElement>(INSTALL)!.click()
+  await settle()
+  button('Install')!.click()
+  await until(() => document.querySelector('[aria-label="Cancel Notes"]') !== null)
+  document.querySelector<HTMLButtonElement>('[aria-label="Cancel Notes"]')!.click()
+  await until(() => document.querySelector(INSTALL) !== null)
+  expect(cancelled).toEqual([NOTES.id])
+  expect(recordedTitles()).toEqual([])
+})
+
+test('a package link being read can be cancelled in its dialog', async () => {
+  const refused = Promise.withResolvers<never>()
+  const cancelled: unknown[] = []
+  const { service } = fakeService(READY, {
+    addLink: () => refused.promise,
+    cancel: async (id) => {
+      cancelled.push(id)
+      refused.reject(new Error('cancelled'))
+    },
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  button('Install from link')!.click()
+  await settle()
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="App or catalog link"]')!
+  input.value = 'https://example.dev/app.tar.gz'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  button('Cancel')!.click()
+  await settle()
+  expect(cancelled).toEqual([undefined])
+  expect(button('Add')).toBeDefined()
+  expect(recordedTitles()).toEqual([])
+})
+
+const INSTALL = 'button[aria-label="Install Notes"]'
+
+test('an install started before the library was left and opened again is followed to its end', async () => {
+  const downloading = { ...NOTES, progress: { bytes: 60, total: 100 } }
+  let current: State = { ...READY, apps: [downloading] }
+  const { service } = fakeService(current, {
+    state: async () => current,
+    refresh: async () => current,
+  })
+  const ticks = new Set<() => void>()
+  const every = spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void) => {
+    ticks.add(tick)
+    return tick
+  }) as unknown as typeof setInterval)
+  const clear = spyOn(globalThis, 'clearInterval').mockImplementation(((tick: () => void) => {
+    ticks.delete(tick)
+  }) as unknown as typeof clearInterval)
+  try {
+    dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+    await settle()
+    expect(document.body.textContent).toContain('Downloading 60%')
+    expect(document.querySelector(INSTALL)!.getAttribute('aria-disabled')).toBe('true')
+
+    current = { ...READY, apps: [{ ...NOTES, installed: { version: '1.0.0', grants: [] } }] }
+    for (const tick of ticks) tick()
+    await settle()
+    expect(document.body.textContent).not.toContain('Downloading')
+    expect(document.querySelector(INSTALL)).toBeNull()
+    expect(ticks.size).toBe(0)
+  } finally {
+    every.mockRestore()
+    clear.mockRestore()
+  }
+})
+
+test('an update says the app was updated, or that its new version did not start', async () => {
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  const app: AppPackage = {
+    ...NOTES,
+    installed: { version: '0.0.9', grants: [] },
+    updateAvailable: true,
+  }
+  let loads: readonly string[] = [app.id]
+  const { service } = fakeService({ ...READY, apps: [app] }, { load: async () => loads })
+  dispose = render(
+    () => <AppPackagesSection service={service} search="" controls={(next) => (controls = next)} />,
+    document.body
+  )
+  await settle()
+  controls!.update(app.id)
+  await settle()
+  expect(recordedTitles()).toEqual(['Notes was updated.'])
+  clearRecordedToasts()
+  loads = []
+  controls!.update(app.id)
+  await settle()
+  expect(recordedTitles()).toEqual(["Notes was updated, but it couldn't start."])
+  clearRecordedToasts()
+  controls!.updateAll()
+  await settle()
+  expect(recordedTitles()).toContain("Updated, but couldn't start: Notes.")
 })
 
 test('while the catalogs are still being read, installed apps can be managed and nothing is called missing', async () => {
@@ -810,4 +1094,118 @@ test('installing an app keeps keyboard focus on its tile, and uninstalling it do
       .at(-1)!
   )
   expect(document.activeElement).not.toBe(document.body)
+})
+
+test('turning safe mode on says so once', async () => {
+  let on = false
+  const { service } = fakeService(READY, {
+    setSafeMode: async (next) => {
+      on = next
+      return { ...READY, safeMode: { on } }
+    },
+    state: async () => ({ ...READY, safeMode: { on } }),
+    refresh: async () => ({ ...READY, safeMode: { on } }),
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  button('Safe mode')!.click()
+  await settle()
+  expect(button('Turn off safe mode')).toBeDefined()
+  expect(recordedTitles()).toEqual([
+    'Safe mode is on. Restart ADEA to clear anything those apps left running.',
+  ])
+
+  // Opening the Library again with it still on says why the apps are off.
+  dispose()
+  clearRecordedToasts()
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  expect(recordedTitles()).toEqual(['Safe mode is on: apps you added or downloaded are off.'])
+})
+
+test('switching Full access keeps its dialog and keyboard focus in place', async () => {
+  let state: State = {
+    ...READY,
+    apps: [{ ...NOTES, runtime: 'frame', installed: { version: '1.0.0', grants: [] } }],
+  }
+  const { service } = fakeService(state, {
+    setFullAccess: async (id, on) => {
+      state = {
+        ...state,
+        apps: state.apps.map((app) => (app.id === id ? { ...app, fullAccess: on } : app)),
+      }
+      return state
+    },
+  })
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  dispose = render(
+    () => <AppPackagesSection service={service} search="" controls={(next) => (controls = next)} />,
+    document.body
+  )
+  await settle()
+  controls!.access!('dev.example.notes')
+  await settle()
+  const dialog = document.querySelector('[role="dialog"]')!
+  const toggle = dialog.querySelector<HTMLInputElement>('input')!
+  // What it means is read with the switch, not only shown beside it.
+  expect(
+    document.getElementById(toggle.getAttribute('aria-describedby') ?? '')?.textContent
+  ).toContain('access')
+  toggle.focus()
+  toggle.click()
+  await settle()
+  expect(toggle.isConnected).toBe(true)
+  expect(toggle.checked).toBe(true)
+  expect(document.activeElement).toBe(toggle)
+})
+
+test('a link that cannot be added keeps keyboard focus in the field', async () => {
+  const answer = Promise.withResolvers<never>()
+  const { service } = fakeService(READY, { addLink: () => answer.promise })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  button('Install from link')!.click()
+  await settle()
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="App or catalog link"]')!
+  input.value = 'https://example.dev/app'
+  input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await settle()
+  input.focus()
+  input.form!.requestSubmit()
+  await settle()
+  // A native `disabled` would drop the focus; the browser does so, the test DOM does not.
+  expect(input.disabled).toBe(false)
+  expect(input.readOnly).toBe(true)
+  answer.reject(new Error('offline'))
+  await settle()
+  expect(input.readOnly).toBe(false)
+  expect(document.activeElement).toBe(input)
+})
+
+test('an update that takes its button away leaves keyboard focus on the app', async () => {
+  let state: State = {
+    ...READY,
+    apps: [
+      {
+        ...NOTES,
+        updateAvailable: true,
+        installed: { version: '0.9.0', grants: NOTES.permissions },
+      },
+    ],
+  }
+  const { service } = fakeService(state, {
+    update: async () => {
+      state = { ...state, apps: state.apps.map((app) => ({ ...app, updateAvailable: false })) }
+      return state
+    },
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  const update = document.querySelector<HTMLButtonElement>('button[aria-label="Update Notes"]')!
+  update.focus()
+  update.click()
+  await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  expect(update.isConnected).toBe(false)
+  expect(tile().contains(document.activeElement)).toBe(true)
 })

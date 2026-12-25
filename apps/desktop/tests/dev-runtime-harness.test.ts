@@ -86,13 +86,14 @@ function fakeCloudVerifier(): DesktopIdentityVerifier {
   }
 }
 
-/** A worktree service stand-in: session creation only needs existence. */
+/** A worktree service stand-in: session creation needs a record whose folder exists. */
 const fakeWorktreeService = {
   getWorktree: (scope: Scope, worktreeId: string) => ({
     id: worktreeId,
     scope,
     projectId: '00000000-0000-4000-8000-0000000000aa',
     repoId: '00000000-0000-4000-8000-0000000000ab',
+    canonicalRoot: tmpdir(),
   }),
 } as unknown as WorktreeService
 
@@ -934,6 +935,30 @@ describe('harness inventory operations', () => {
       await promisesSettled()
       expect(await read()).toMatchObject([{ family: 'codex' }])
       expect(scans).toBe(2)
+    } finally {
+      setSystemTime()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('settings list a harness installed in a terminal the first time they are opened', async () => {
+    let installed = false
+    const source: HarnessDiscoverySource = {
+      driverId: 'test-local',
+      driverVersion: '1',
+      transport: 'direct_local',
+      discover: async () => (installed ? codexReport : { connections: [], diagnostics: [] }),
+    }
+    const shell = await boot({ discoverySources: [source], keepInventoryFresh: true })
+    try {
+      const channel = await shell.openChannel()
+      const read = async () =>
+        okValue(await channel.execute(commandFor('dev.connections.get', SCOPE_A, {})))
+          .availableHarnesses
+      expect(await read()).toEqual([])
+      installed = true
+      setSystemTime(Date.now() + 5_000)
+      expect(await read()).toMatchObject([{ harnessId: 'codex' }])
     } finally {
       setSystemTime()
       rmSync(shell.dataDir, { recursive: true, force: true })

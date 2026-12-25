@@ -91,11 +91,16 @@ function SecretControl(
     (keys) => setSaved(keys.includes(field.key)),
     () => undefined
   )
+  let row: HTMLDivElement | undefined
+  let input: HTMLInputElement | undefined
   const run = async (change: () => Promise<void>, nowSaved: boolean) => {
+    if (busy()) return
     setBusy(true)
     clearFailure()
     try {
       await change()
+      // The pressed button goes away with the draft or the saved value: its focus goes to the field.
+      if (row?.contains(document.activeElement)) input?.focus()
       setSaved(nowSaved)
       setDraft('')
       props.onSecretChange?.(field.key)
@@ -110,8 +115,9 @@ function SecretControl(
   }
   return (
     <div class="flex flex-col items-end gap-1">
-      <div class="flex items-center gap-2">
+      <div ref={(element) => (row = element)} class="flex items-center gap-2">
         <Input
+          ref={(element: HTMLInputElement) => (input = element)}
           aria-label={field.label}
           type="password"
           autocomplete="off"
@@ -122,7 +128,9 @@ function SecretControl(
         <Button
           size="sm"
           variant="secondary"
-          disabled={busy() || draft() === ''}
+          aria-label={`Save ${field.label}`}
+          disabled={draft() === ''}
+          aria-disabled={busy() ? 'true' : undefined}
           onClick={() => void run(() => secrets.set(field.key, draft()), true)}
         >
           Save
@@ -131,7 +139,8 @@ function SecretControl(
           <Button
             size="sm"
             variant="ghost"
-            disabled={busy()}
+            aria-label={`Clear ${field.label}`}
+            aria-disabled={busy() ? 'true' : undefined}
             onClick={() => void run(() => secrets.delete(field.key), false)}
           >
             Clear

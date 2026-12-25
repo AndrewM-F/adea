@@ -5,6 +5,7 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { createNoticeToast, dismissNotice } from '@adea-ai/app-ui/lib/notify'
 import { piRelayApproversLine, type PiRelayApprover } from '@adea-ai/types/pi-device-relay'
 import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from './machine-relay'
@@ -41,7 +42,11 @@ export function RelaySessionPanel(props: {
   // The relay's trouble stays true until it is fixed, so its toast stays until then too.
   createNoticeToast(notice, { key: 'relay-session-error', persistent: true })
   onCleanup(() => dismissNotice('relay-session-error'))
-  const [busy, setBusy] = createSignal(false)
+  const [busy, setBusySignal] = createSignal(false)
+  let status: HTMLSpanElement | undefined
+  // Asking and confirming can each remove the button that was pressed: focus then goes to the
+  // state it led to.
+  const setBusy = keepFocusWhile(setBusySignal, () => status)
   const [unreachable, setUnreachable] = createSignal(false)
   // Approved for reading only, as a plain member's browser is; `askable` once their role allows more.
   const [readOnly, setReadOnly] = createSignal<false | 'member' | 'askable'>(false)
@@ -150,8 +155,10 @@ export function RelaySessionPanel(props: {
           >
             {(label) => (
               <Badge
+                ref={(element) => (status = element)}
                 variant={state()?.state === 'approved' && !readOnly() ? 'secondary' : 'outline'}
                 role="status"
+                tabindex={-1}
               >
                 {label()}
               </Badge>

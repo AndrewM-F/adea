@@ -1,4 +1,4 @@
-import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
+import { dismissNotice, notify, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchivedProjectsQuery, useRestoreProjectMutation } from '@adea-ai/data'
@@ -8,6 +8,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, Show } from 'solid-js'
 
+import { focusAfterChange } from './settings-focus'
 import { restoreConsequences, restoreFailureMessage } from './workspace-archived-projects-model'
 
 type RestoreTarget = Readonly<{ id: string; name: string; version: number }>
@@ -27,20 +28,20 @@ export function WorkspaceArchivedProjectsSettings(props: {
   const archived = useArchivedProjectsQuery(props.client, () => props.workspace.id)
   const restore = useRestoreProjectMutation(props.client, () => props.workspace.id)
   const [target, setTarget] = createSignal<RestoreTarget | null>(null)
-  const [error, setError] = createSignal<string | null>(null)
-  createNoticeToast(error, { key: 'archived-projects' })
   const rows = () => archived.data ?? []
 
+  let cancelButton: HTMLButtonElement | undefined
   function openConfirmation(project: RestoreTarget) {
     if (restore.isPending) return
-    setError(null)
+    dismissNotice('archived-projects')
     setTarget({ id: project.id, name: project.name, version: project.version })
+    focusAfterChange(() => cancelButton)
   }
 
   async function confirmRestore() {
     const captured = target()
     if (!captured || restore.isPending) return
-    setError(null)
+    dismissNotice('archived-projects')
     try {
       await restore.mutateAsync({
         input: { confirmed: true, expectedVersion: captured.version },
@@ -49,7 +50,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
       setTarget(null)
       notify('success', `${captured.name} is restored.`, { key: 'archived-projects' })
     } catch (failure) {
-      setError(restoreFailureMessage(failure))
+      notifyError(restoreFailureMessage(failure), { key: 'archived-projects' })
       if (failure instanceof ApiClientError && failure.status !== 401 && failure.status < 500) {
         setTarget(null)
         void archived.refetch()
@@ -111,7 +112,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
                           <div
                             class="flex flex-col gap-2"
                             role="group"
-                            aria-label="Restore project"
+                            aria-label={`Restore ${captured().name}?`}
                           >
                             <p class="wrap-anywhere">Restore {captured().name}?</p>
                             <ul
@@ -138,6 +139,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
                                 Restore project
                               </Button>
                               <Button
+                                ref={(element: HTMLButtonElement) => (cancelButton = element)}
                                 variant="outline"
                                 disabled={restore.isPending}
                                 onClick={() => setTarget(null)}

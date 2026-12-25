@@ -1,6 +1,10 @@
 import 'server-only'
 
-import { createBetterAuthContextAdapter, createBetterAuthService } from '@adea-ai/auth/server'
+import {
+  createBetterAuthContextAdapter,
+  createBetterAuthService,
+  hasSessionEnded,
+} from '@adea-ai/auth/server'
 
 import type { RuntimeEnvironment } from './effect/runtime-config'
 import { registerRequestCleanup, requestScopedValue } from './request-scope'
@@ -61,3 +65,11 @@ export function requestAuthAdapter(
     context
   )
 }
+
+/** Whether the browser's or phone app's own sign-in is over; false when nobody could say. */
+export const accountSessionEnded = (
+  request: Request,
+  environment: RuntimeEnvironment,
+  connectionString: string | undefined
+): Promise<boolean> =>
+  hasSessionEnded(requestAuthService(environment, connectionString).auth, request.headers)

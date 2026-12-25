@@ -174,11 +174,14 @@ describe('the review', () => {
     try {
       await settle()
       expect(page.closest('[inert]')).not.toBeNull()
+      buttonNamed('Attach to draft')!.focus()
       buttonNamed('Attach to draft')!.click()
       await settle()
       expect(document.querySelector('[aria-label="Choose a chat"]')).not.toBeNull()
       expect(buttonNamed('Chat 1')).toBeDefined()
       expect(buttonNamed('Chat 2')).toBeDefined()
+      // It asks above the button that was pressed, so the first answer takes the keyboard.
+      expect(document.activeElement === buttonNamed('Chat 1')).toBe(true)
     } finally {
       view.dispose()
     }

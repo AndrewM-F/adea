@@ -10,7 +10,7 @@
  */
 import { focusWhenDrawn, keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -18,10 +18,10 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { For, Show, createSignal, onSettled } from 'solid-js'
+import { For, Show, createSignal, flush, onCleanup, onSettled } from 'solid-js'
 
-import { HarnessMark, harnessDisplayName } from './harness-mark'
 import { focusWithAttentionOnMount } from './focus-attention'
+import { HarnessMark, harnessDisplayName } from './harness-mark'
 import type { ProviderProfile, ProviderProfileFamily, ProviderProfilesService } from './platform'
 
 /** The row's one line: sign-in state, then what the provider's ids say about the account. */
@@ -49,10 +49,15 @@ const rowButton = (id: string, action: 'remove' | 'confirm') =>
 
 export function ProviderAccountsPane(props: { service: ProviderProfilesService }) {
   const [families, setFamilies] = createSignal<readonly ProviderProfileFamily[]>()
+  const [unread, setUnread] = createSignal(false)
   const [profiles, setProfiles] = createSignal<readonly ProviderProfile[]>([])
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'provider-account-error' })
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
   const [adding, setAdding] = createSignal(false)
   const [family, setFamily] = createSignal<ProviderProfileFamily>('claude-code')
   const [label, setLabel] = createSignal('')
@@ -68,6 +73,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
       })
       .catch(() => {
         setFamilies([])
+        setUnread(true)
         setError('Provider accounts are unavailable.')
       })
   })
@@ -81,9 +87,11 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
       setProfiles(await change())
       return true
     } catch (failure) {
-      setError(
+      const text =
         failure instanceof Error && failure.message ? failure.message : 'That did not finish.'
-      )
+      // A browser sign-in can end long after Settings closed.
+      if (closed) notify('error', text)
+      else setError(text)
       // Often the list is behind: an account changed in another window.
       await props.service.list().then(
         (reply) => setProfiles(reply.profiles),
@@ -94,6 +102,15 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
       setBusy(undefined)
       restoreFocus()
     }
+  }
+
+  let form: HTMLFormElement | undefined
+  /** Closes the form; focus goes back to Add account, not to the whole Settings window. */
+  const closeForm = () => {
+    const focused = form?.contains(document.activeElement)
+    setAdding(false)
+    flush()
+    if (focused) addButton?.focus()
   }
 
   return (
@@ -114,11 +131,17 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
             when={offered().length > 0}
             fallback={
               <p class="p-4 text-sm text-muted-foreground">
-                No harness here can keep a separate sign-in.
+                {unread()
+                  ? 'Accounts could not be loaded.'
+                  : 'No harness here can keep a separate sign-in.'}
               </p>
             }
           >
-            <ul class="divide-y divide-border" aria-label="Provider accounts">
+            <ul
+              class="divide-y divide-border"
+              aria-label="Provider accounts"
+              hidden={profiles().length === 0}
+            >
               <For each={profiles()}>
                 {(profile) => (
                   <li
@@ -245,6 +268,9 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
               }
             >
               <form
+                ref={(element) => {
+                  form = element
+                }}
                 aria-label="Add account"
                 autocomplete="off"
                 onSubmit={(event) => {
@@ -253,7 +279,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                     (done) => {
                       if (!done) return
                       setLabel('')
-                      setAdding(false)
+                      closeForm()
                     }
                   )
                 }}
@@ -288,15 +314,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                     >
                       Add
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setAdding(false)
-                        focusWhenDrawn(() => addButton)
-                      }}
-                    >
+                    <Button type="button" size="sm" variant="ghost" onClick={closeForm}>
                       Cancel
                     </Button>
                   </div>

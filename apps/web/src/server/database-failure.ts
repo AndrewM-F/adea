@@ -3,9 +3,10 @@ import { withDesktopWorkspaceCors } from './desktop-workspace'
 /**
  * SQLSTATEs that say the server, the way to it or its load stopped the work, never that the request
  * was wrong: connection (08), resources (53), operator or timeout (57), system and Hyperdrive (58),
- * a serialization failure or deadlock, a lock timeout, and an idle or overlong transaction.
+ * a serialization failure or deadlock, a lock timeout, and an idle or overlong transaction. A read
+ * sent beside one that failed is refused with 25P02 and can be the first to report it.
  */
-const TEMPORARY_SQLSTATE = /^(?:(?:08|53|57|58)[0-9A-Z]{3}|40001|40003|40P01|55P03|25P0[34])$/
+const TEMPORARY_SQLSTATE = /^(?:(?:08|53|57|58)[0-9A-Z]{3}|40001|40003|40P01|55P03|25P0[2-4])$/
 /** What Postgres.js and the socket report when the connection fails or closes under a statement. */
 const TEMPORARY_CONNECTION = new Set([
   'CONNECTION_CLOSED',

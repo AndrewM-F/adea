@@ -10,7 +10,7 @@ import {
 } from '@adea-ai/dev-view/shortcuts'
 import { RoamError } from '@adea-ai/types/roam/core'
 import type { RoamCommandOps, RoamKeyChange } from '@adea-ai/types/roam/commands'
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { commandAvailability } from '../../src/roam/commands/command-scope'
 import { mergeBindings, syncShortcuts } from '../../src/roam/commands/shortcut-sync'
@@ -20,6 +20,19 @@ import { promisesSettled } from './until'
 const READ = 'agent.mark-all-read'
 const UNREAD = 'agent.mark-unread'
 const ALT_X = { key: 'x', alt: true }
+
+/** Only what was saved is left, as when the app starts again. */
+const restart = () => {
+  const state = (globalThis as Record<symbol, unknown>)[
+    Symbol.for('adea.dev-view.shortcut-rebinding')
+  ] as Record<string, unknown>
+  Object.assign(state, {
+    loaded: false,
+    unsaved: false,
+    overrides: new Map(),
+    effective: undefined,
+  })
+}
 
 beforeEach(() => {
   setShortcutPlatform('linux')
@@ -161,6 +174,83 @@ describe('shortcuts kept with the person', () => {
     await promisesSettled()
     expect(held.mine).toEqual(newer)
     stop()
+  })
+
+  describe('after this computer could not keep or read its own copy', () => {
+    const SAVED = 'adea:shortcut-overrides:v2'
+    const mine = {
+      'adea.linux.agent.mark-unread': { add: ['alt+x'] },
+      'adea.linux.agent.mark-all-read': { add: [] },
+    }
+    let device: ReturnType<typeof memory> & { removeItem: (key: string) => void }
+    let refused: string | undefined
+    beforeEach(() => {
+      const kept = new Map<string, string>()
+      refused = undefined
+      device = {
+        getItem: (key) => kept.get(key) ?? null,
+        setItem: (key, value) => {
+          if (key === refused) throw new Error('QuotaExceededError')
+          kept.set(key, value)
+        },
+        removeItem: (key) => void kept.delete(key),
+      }
+      Object.defineProperty(globalThis, 'localStorage', { value: device, configurable: true })
+      restart()
+    })
+    afterEach(() => {
+      Reflect.deleteProperty(globalThis, 'localStorage')
+      restart()
+    })
+    test('damaged saved shortcuts never remove the person’s shortcuts elsewhere', async () => {
+      const { held, start, tell } = account({ ...mine }, device)
+      const stop = start()
+      await tell()
+      stop()
+      device.setItem(SAVED, '{"version":2,"bin')
+      restart()
+      // A change before the connection is back saves a new, shorter list.
+      setShortcutChord('app.search', null)
+      restart()
+      const again = start()
+      await tell()
+      expect(held.mine).toMatchObject(mine)
+      expect(shortcutBindings()).toEqual({ [UNREAD]: 'alt+x', [READ]: null, 'app.search': null })
+      again()
+    })
+
+    test('a change this computer could not save is not undone everywhere at the next start', async () => {
+      const { held, start, tell } = account({}, device)
+      const stop = start()
+      await tell()
+      refused = SAVED
+      held.mine = { ...mine }
+      await tell()
+      stop()
+      restart()
+      refused = undefined
+      const again = start()
+      await tell()
+      expect(held.mine).toEqual(mine)
+      expect(shortcutBindings()).toEqual({ [UNREAD]: 'alt+x', [READ]: null })
+      again()
+    })
+
+    test('keys only a newer version can use stay with the person', async () => {
+      const later = { ...mine, 'adea.linux.agent.later': { add: ['alt+j'] } }
+      const bindings = { [UNREAD]: 'alt+x', [READ]: null, 'agent.later': 'alt+j' }
+      // What the newer version left on this computer.
+      device.setItem(SAVED, JSON.stringify({ version: 2, platform: 'linux', bindings }))
+      device.setItem(
+        'adea:shortcut-sync:v1',
+        JSON.stringify({ person: 'per_1', platform: 'linux', bindings })
+      )
+      const { held, start, tell } = account({ ...later }, device)
+      const stop = start()
+      await tell()
+      expect(held.mine).toEqual(later)
+      stop()
+    })
   })
 
   test('a computer new to the person adds what they lack and gives way where they differ', () => {

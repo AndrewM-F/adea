@@ -21,9 +21,12 @@ export function taskTurnStop(
         task.conversation.channelId!,
         { limit: NEWEST_TURNS }
       )
-      const running = leadTurns.filter((turn) => !leadTurnEnded(turn))
-      const turn = running.find((entry) => entry.intentId === intentId) ?? running[0]
-      if (turn) await client.cancelLeadTurn(task.workspaceId, turn.intentId)
+      // Its own turn, when known: the conversation may be answering something else by now.
+      const turn = leadTurns.find((entry) =>
+        intentId ? entry.intentId === intentId : !leadTurnEnded(entry)
+      )
+      const stop = turn ? (leadTurnEnded(turn) ? undefined : turn.intentId) : intentId
+      if (stop) await client.cancelLeadTurn(task.workspaceId, stop)
     } catch {
       notifyInfo('Task cancelled. Its agent may keep working until its machine is back online', {
         key: `task-stop:${task.id}`,

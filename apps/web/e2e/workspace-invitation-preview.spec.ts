@@ -76,6 +76,7 @@ test('a guest is sent to sign in and is shown nothing about the workspace', asyn
     status: 401,
     url: /\/api\/workspace-invitations\/preview$/,
   })
+  await page.route('**/api/auth/get-session', (route) => route.fulfill({ json: null }))
   await openInvitation(page, { previewStatus: 401 })
   await expect(page.getByRole('heading', { name: 'Sign in to join' })).toBeVisible()
   await expect(page.getByText('Acme')).toHaveCount(0)

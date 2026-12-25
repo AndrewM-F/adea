@@ -342,6 +342,14 @@ export type CortanaAddOnLibraryService = Readonly<{
    * memory, sources and mappings stay; a release that fails is rolled back to the installed one.
    */
   update(release: CortanaAddOnRelease, approvedPermissions: readonly string[]): Promise<void>
+  /**
+   * Installs the reviewed release over damaged files. The old ones, memory included, are moved to
+   * the folder it answers with, never deleted.
+   */
+  reinstall(
+    release: CortanaAddOnRelease,
+    approvedPermissions: readonly string[]
+  ): Promise<Readonly<{ keptAt: string }>>
   /** This workspace's mapping on this machine. */
   mapping(): Promise<CortanaAddOnMapping>
   /**

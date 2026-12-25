@@ -18,6 +18,7 @@ import {
   describeWorkspaceCreationContext,
   type WorkspaceCreationContext,
 } from '@adea-ai/workspace-nav/workspace-nav'
+import { keepFocus } from '../lib/form-focus'
 
 export function WorkspaceEmpty(props: {
   onCreate(name: string): Promise<void>
@@ -30,6 +31,7 @@ export function WorkspaceEmpty(props: {
   createNoticeToast(error, { key: 'workspace-create-error' })
   const create = async () => {
     if (!name().trim() || name().trim().length > 80 || pending()) return
+    const restoreFocus = keepFocus()
     setPending(true)
     setError('')
     try {
@@ -38,6 +40,7 @@ export function WorkspaceEmpty(props: {
       setError('Workspace could not be created. Try again.')
     } finally {
       setPending(false)
+      restoreFocus()
     }
   }
   // The shared empty state, like every other empty view: glyph, title, detail, then the form.

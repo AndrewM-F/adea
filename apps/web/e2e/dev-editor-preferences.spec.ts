@@ -214,3 +214,43 @@ test('the git gutter marks lines added and changed since the index', async ({ pa
   await page.keyboard.type('x')
   await expect(editor.locator('.cm-git-change--modified')).toHaveCount(1)
 })
+
+test('a new Code font size keeps the line numbers and the selection on their lines', async ({
+  page,
+}) => {
+  const editor = await mountPreview(page, 'README.md')
+  await editor.getByRole('button', { name: 'Source' }).click()
+  await page.evaluate(() => document.documentElement.setAttribute('data-font-settings', ''))
+  // The grammar has arrived: it lays the lines out again too, which would hide a missed font.
+  await expect(editor.locator('.cm-line span').first()).toBeVisible()
+  await typeAtEnd(page, editor, 'last line')
+  await page.keyboard.press('Shift+Home')
+  await expect(editor.locator('.cm-selectionBackground')).toHaveCount(1)
+  const measure = () =>
+    editor.evaluate((root) => {
+      const [first, last, number, selection] = [
+        root.querySelector('.cm-line'),
+        root.querySelector('.cm-line:last-child'),
+        root.querySelector('.cm-lineNumbers .cm-gutterElement:last-child'),
+        root.querySelector('.cm-selectionBackground'),
+      ].map((element) => element!.getBoundingClientRect().top)
+      return {
+        height: last! - first!,
+        number: Math.abs(last! - number!),
+        selection: Math.abs(last! - selection!),
+      }
+    })
+  const before = await measure()
+  // What Appearance › Code writes for a 20px font, then for the default 12px again.
+  for (const scale of [20 / 12, 1]) {
+    await page.evaluate(
+      (value) => document.documentElement.style.setProperty('--font-code-scale', value),
+      String(scale)
+    )
+    await expect
+      .poll(async () => Math.round((await measure()).height))
+      .toBe(Math.round(before.height * scale))
+    await expect.poll(async () => (await measure()).number).toBeLessThan(1)
+    await expect.poll(async () => (await measure()).selection).toBeLessThan(3)
+  }
+})

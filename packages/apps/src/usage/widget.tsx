@@ -85,12 +85,19 @@ export function UsageWidget() {
     <Show
       when={usage()}
       fallback={
-        <div class="flex min-w-0 items-center gap-2">
-          <Empty>No accounts connected</Empty>
-          <Button class="ms-auto" size="xs" variant="outline" onClick={openProviders}>
-            Connect
-          </Button>
-        </div>
+        <Show
+          when={home?.data?.usageUnavailable}
+          fallback={
+            <div class="flex min-w-0 items-center gap-2">
+              <Empty>No accounts connected</Empty>
+              <Button class="ms-auto" size="xs" variant="outline" onClick={openProviders}>
+                Connect
+              </Button>
+            </div>
+          }
+        >
+          <Empty>Couldn’t load usage</Empty>
+        </Show>
       }
     >
       <RowList
@@ -109,14 +116,16 @@ export function UsageWidget() {
               when={gauges()}
               fallback={<Show when={row().items[0]}>{(item) => <UsageBarRow {...item()} />}</Show>}
             >
-              <div class={cn('grid gap-2', GAUGE_GRID[sections().columns])}>
-                <For each={row().items} keyed={false}>
-                  {(gauge) => (
-                    <Show when={gauge()} fallback={<span aria-hidden="true" />}>
-                      {(item) => <UsageGauge usage={item()} onOpen={openProviders} />}
-                    </Show>
-                  )}
-                </For>
+              <div class="@container text-xs">
+                <div class={cn('grid gap-2', GAUGE_GRID[sections().columns])}>
+                  <For each={row().items} keyed={false}>
+                    {(gauge) => (
+                      <Show when={gauge()} fallback={<span aria-hidden="true" />}>
+                        {(item) => <UsageGauge usage={item()} onOpen={openProviders} />}
+                      </Show>
+                    )}
+                  </For>
+                </div>
               </div>
             </Show>
           </>

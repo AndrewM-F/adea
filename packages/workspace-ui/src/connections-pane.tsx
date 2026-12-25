@@ -3,7 +3,7 @@
 // (the authenticated Dev Runtime command path); ids and labels only — no
 // secret ever enters this view. Without the service (web-only) the pane
 // renders the typed unavailable state instead of dead controls.
-import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
+import { keepFocus, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -46,9 +46,13 @@ type Notice = Readonly<{ tone: 'status' | 'alert'; text: string }>
 const installedIds = (snapshot: WorkspaceConnectionsSnapshot): ReadonlySet<string> =>
   new Set(harnessAccountRows(snapshot).map((row) => row.harnessId))
 
+/** An installed harness's first control, for focus whose own button left the page. */
+const harnessControl = (harnessId: string) =>
+  document.querySelector<HTMLElement>(`[data-harness-handle="${CSS.escape(harnessId)}"]`)
+
 /**
- * `part` picks what this device's connections show: the harnesses (Settings › Providers) or the
- * git hosts (Settings › Connections). Both by default.
+ * `part` picks what this device's connections show: the harnesses (Settings › Machines ›
+ * Harnesses) or the git hosts (Settings › Machines › Connections). Both by default.
  */
 export function ConnectionsPane(props: {
   service?: WorkspaceConnectionsService
@@ -139,6 +143,7 @@ export function ConnectionsPane(props: {
   const updateHarness = (row: HarnessAccountRow) => {
     const update = props.service?.updateHarness
     if (!update || updating().has(row.harnessId)) return
+    const restoreFocus = keepFocus(() => harnessControl(row.harnessId))
     setUpdating((current) => new Set(current).add(row.harnessId))
     setNotice(undefined)
     void update({ harnessId: row.harnessId })
@@ -158,13 +163,14 @@ export function ConnectionsPane(props: {
       )
       // Always re-read the authoritative state; never keep a guessed outcome.
       .then(load)
-      .finally(() =>
+      .finally(() => {
         setUpdating((current) => {
           const next = new Set(current)
           next.delete(row.harnessId)
           return next
         })
-      )
+        restoreFocus()
+      })
   }
 
   // Install from Settings: Claude Code, Codex, Antigravity and Pi, when missing, sit under the list
@@ -238,15 +244,15 @@ export function ConnectionsPane(props: {
         <>
           <Show when={showGit()}>
             <SettingsSection title="Git hosting" help="Used for clone, push and pull requests.">
-              <For each={gitHostingRows(ready().snapshot)}>
+              <For each={gitHostingRows(ready().snapshot)} keyed={(row) => row.host}>
                 {(row) => (
-                  <ServiceRow serviceId={gitHostMark(row.host)} name={row.host}>
+                  <ServiceRow serviceId={gitHostMark(row().host)} name={row().host}>
                     <NativeSelect
-                      aria-label={`Credential for ${row.host}`}
-                      value={row.value}
+                      aria-label={`Credential for ${row().host}`}
+                      value={row().value}
                       disabled={busy()}
-                      options={row.options}
-                      onChange={(event) => bindGitHosting(row.host, event.currentTarget.value)}
+                      options={row().options}
+                      onChange={(event) => bindGitHosting(row().host, event.currentTarget.value)}
                     />
                   </ServiceRow>
                 )}
@@ -289,8 +295,14 @@ export function ConnectionsPane(props: {
                         variant="outline"
                         size="sm"
                         disabled={installer.view(entry.id)?.state === 'installing'}
-                        aria-label={`Install ${entry.displayName}`}
-                        onClick={() => void installer.install(entry.id)}
+                        aria-label={`${
+                          installer.view(entry.id)?.state === 'failed' ? 'Try again:' : 'Install'
+                        } ${entry.displayName}`}
+                        onClick={() => {
+                          // Installed, it moves into the list above with its own controls.
+                          const restoreFocus = keepFocus(() => harnessControl(entry.id))
+                          void installer.install(entry.id).finally(restoreFocus)
+                        }}
                       >
                         <Show when={installer.view(entry.id)?.state === 'installing'}>
                           <Spinner size="inline" label={false} />

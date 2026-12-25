@@ -144,6 +144,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
     try {
       const { taken } = await props.roam.call('conversation.take', { ...target, item })
       if (taken && !given.has(id)) give()
+      return taken
     } catch (error) {
       if (error instanceof RoamError && error.code === 'unavailable' && !given.has(id)) {
         given.add(id)
@@ -155,7 +156,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
       taking.delete(id)
     }
   }
-  let takes = Promise.resolve()
+  let takes: Promise<unknown> = Promise.resolve()
   createEffect(
     () => props.state.returned,
     (returned) => {
@@ -284,7 +285,12 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
               if (result === 'gone') setNotice('The agent already took this message.')
             })
           }
-          onTake={(item) => void take(item)}
+          onTake={(item) =>
+            // The pressed button goes away with the message, which is in the field now.
+            void take(item).then((taken) => {
+              if (taken) document.getElementById(`composer-${at}`)?.focus()
+            })
+          }
           workspace={() => props.target.session}
           location={location}
           usage={usage()}

@@ -192,6 +192,7 @@ export const PEER_DEV_OPERATIONS = {
   // authority and follow-up queue, with their session, generation, digest and version checks.
   'dev.harness.runs': 'read',
   'dev.session.answerHarnessApproval': 'operate',
+  'dev.session.answerHarnessQuestion': 'operate',
   'dev.session.followUps': 'operate',
   // Steering a running turn (adea#451) changes what the agent does, as the queue does.
   'dev.session.steer': 'operate',

@@ -1,5 +1,5 @@
 import { createAsyncResource } from '@adea-ai/state/async-resource'
-import { createSignal, Match, Switch } from 'solid-js'
+import { createMemo, createSignal, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { ShieldCheck } from '@lucide/solid'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -7,7 +7,10 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemDescription, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
-import { leadApprovalErrorMessage } from '@adea-ai/workspace-ui/lead-approval-decision'
+import {
+  leadApprovalClosed,
+  leadApprovalErrorMessage,
+} from '@adea-ai/workspace-ui/lead-approval-decision'
 
 import {
   decideRemoteApproval,
@@ -27,7 +30,11 @@ export function useRemoteApprovals() {
   const [approvals, { refetch }] = createAsyncResource(loadRemoteApprovals)
   pollWhileVisible(refetch, () => approvals.loading, APPROVALS_REFRESH_MS)
   onNoticeArrived(refetch)
-  return { approvals, refetch }
+  // Why the list on screen is not confirmed: the last read's failure, until one succeeds.
+  const problem = createMemo<unknown>(
+    (last) => approvals.error ?? (approvals.state === 'ready' ? undefined : last)
+  )
+  return { approvals, problem, refetch }
 }
 
 /** A request's own key: a list read again keeps its row, with a decision under way in it. */
@@ -36,9 +43,14 @@ export const remoteApprovalKey = (approval: RemoteApproval) =>
 
 /**
  * One request in an `ItemGroup`: what the agent wants to do, where, and Approve or Deny. The
- * machine checks the decision on its own; a refusal keeps the row and says why.
+ * machine checks the decision on its own; a refusal keeps the row and says why. An `old` request,
+ * which the last read could not confirm, takes no answer.
  */
-export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => void }) {
+export function ApprovalRow(props: {
+  approval: RemoteApproval
+  old?: boolean
+  onDecided: () => void
+}) {
   const [busy, setBusy] = createSignal<'approve' | 'deny'>()
   const [failure, setFailure] = createSignal<string>()
   createNoticeToast(failure, { key: `remote-approval-${remoteApprovalKey(props.approval)}` })
@@ -52,7 +64,9 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
       props.onDecided()
     } catch (error) {
       setFailure(leadApprovalErrorMessage(error))
-      setBusy(undefined)
+      // Answered on another device, or out of time: it goes with the next read too.
+      if (leadApprovalClosed(error)) props.onDecided()
+      else setBusy(undefined)
     }
   }
   return (
@@ -62,7 +76,7 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
       stackTrailing
       media={<ShieldCheck aria-hidden="true" />}
       trailing={
-        <>
+        <Show when={!props.old}>
           <Button
             variant="outline"
             size="sm"
@@ -83,7 +97,7 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
           >
             Approve
           </Button>
-        </>
+        </Show>
       }
     >
       <ItemTitle>Allow this?</ItemTitle>
@@ -98,17 +112,33 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
 
 /**
  * Loading, signed-out and failure states shared by every page that lists approvals. Renders
- * `children` once the read finished, empty or not, so each page words its own empty state.
+ * `children` once the read finished, empty or not, so each page words its own empty state. When a
+ * later read fails, what the last one found stays, with a toast; `old` says so to `children`.
  */
 export function ApprovalsState(props: {
   approvals: ReturnType<typeof useRemoteApprovals>['approvals']
+  problem: () => unknown
   refetch: () => void
   /** Reads the latest result; an accessor, so a refresh updates what is shown. */
-  children: (read: () => RemoteApprovals) => JSX.Element
+  children: (read: () => RemoteApprovals, old: () => boolean) => JSX.Element
 }) {
+  const replaced = () =>
+    props.problem() instanceof RemoteSignedOutError || props.problem() instanceof RemoteOfflineError
+  const old = () => props.problem() !== undefined
+  /** An old read that found nothing says nothing about now. */
+  const kept = () => {
+    const read = props.approvals.latest
+    return Boolean(
+      read?.approvals.length || read?.workspaces.some(({ access }) => access === 'needs_approval')
+    )
+  }
+  createNoticeToast(
+    () => old() && !replaced() && kept() && 'Couldn’t refresh approvals. Try again to answer them.',
+    { key: 'remote-approvals-read' }
+  )
   return (
     <Switch>
-      <Match when={props.approvals.error instanceof RemoteSignedOutError}>
+      <Match when={props.problem() instanceof RemoteSignedOutError}>
         <EmptyState
           announceAs="alert"
           title="Signed out"
@@ -121,7 +151,7 @@ export function ApprovalsState(props: {
           }
         />
       </Match>
-      <Match when={props.approvals.error instanceof RemoteOfflineError}>
+      <Match when={props.problem() instanceof RemoteOfflineError}>
         <EmptyState
           title="You're offline"
           detail="Approvals show here once you're back."
@@ -129,7 +159,10 @@ export function ApprovalsState(props: {
           action={() => props.refetch()}
         />
       </Match>
-      <Match when={props.approvals.error}>
+      <Match when={props.approvals.loading && !props.approvals.latest}>
+        <LoadingSkeleton label="Loading approvals" shape="cards" count={2} />
+      </Match>
+      <Match when={old() && !kept()}>
         <EmptyState
           announceAs="alert"
           title="Can't load approvals"
@@ -138,10 +171,7 @@ export function ApprovalsState(props: {
           action={() => props.refetch()}
         />
       </Match>
-      <Match when={props.approvals.loading && !props.approvals.latest}>
-        <LoadingSkeleton label="Loading approvals" shape="cards" count={2} />
-      </Match>
-      <Match when={props.approvals.latest}>{(read) => props.children(read)}</Match>
+      <Match when={props.approvals.latest}>{(read) => props.children(read, old)}</Match>
     </Switch>
   )
 }

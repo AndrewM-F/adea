@@ -4,6 +4,7 @@
 // cleanup preflight/commit with journal recovery, and the fingerprint-gated
 // refresh.
 import { afterAll, describe, expect, test } from 'bun:test'
+import { planWorktreeCleanup } from '../../../packages/dev-view/src/sidebar/dev-nav-actions'
 import {
   chmodSync,
   existsSync,
@@ -513,6 +514,63 @@ describe('the derived worktree base directory', () => {
       mkdirSync(join(primary, '.adea'))
       symlinkSync(other, join(primary, '.adea', 'worktrees'))
       expect(base).toThrow(refused)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a create asks about listed secret-like files before it makes anything, then copies the ticked ones', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const handlers = new Map<string, (command: never) => unknown>()
+      registerWorktreeRuntime({
+        authority: {
+          registerCommandProvider: (operation: string, handler: (command: never) => unknown) =>
+            handlers.set(operation, handler),
+        } as never,
+        dataDir: f.dataDir,
+        scope,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        vault: {} as never,
+        service: f.service,
+      })
+      const create = async (branchName: string, includeApprovals?: string[]) =>
+        (await handlers.get('dev.worktree.create')!({
+          body: {
+            repoId: repo.id,
+            projectId: projectIdA,
+            baseRef: 'main',
+            branchName,
+            ...(includeApprovals ? { includeApprovals } : {}),
+          },
+          idempotencyKey: randomUUID(),
+        } as never)) as { worktree: { canonicalRoot: string }; secretFilesLeftOut?: string[] }
+      writeFileSync(join(f.repoPath, '.worktreeinclude'), '.env.production\ndev.key\n')
+      writeFileSync(join(f.repoPath, '.env.production'), 'SECRET=1\n')
+      writeFileSync(join(f.repoPath, 'dev.key'), 'KEY\n')
+
+      await expect(create('asked')).rejects.toMatchObject({
+        message: expect.stringContaining('.env.production'),
+        remediation: {
+          action: 'choose_secret_files',
+          parameters: { '0': '.env.production', '1': 'dev.key' },
+        },
+      })
+      await expect(create('asked', ['README.md'])).rejects.toMatchObject({ code: 'invalid_state' })
+      // Neither refusal left a worktree, a branch or a record behind.
+      expect(managedAndExternal(f.service.listWorktrees({ scope }))).toEqual([])
+      expect(git(f.repoPath, ['branch', '--list', 'asked']).stdout.trim()).toBe('')
+
+      const made = await create('asked', ['dev.key'])
+      expect(made.secretFilesLeftOut).toEqual(['.env.production'])
+      expect(existsSync(join(made.worktree.canonicalRoot, 'dev.key'))).toBe(true)
+      expect(existsSync(join(made.worktree.canonicalRoot, '.env.production'))).toBe(false)
+      expect((await create('none', [])).secretFilesLeftOut).toEqual(['.env.production', 'dev.key'])
+      expect((await create('all', ['.env.production', 'dev.key'])).secretFilesLeftOut).toBe(
+        undefined
+      )
     } finally {
       f.cleanup()
     }
@@ -1922,6 +1980,38 @@ describe('complete-and-clean', () => {
         code: 'plan_stale',
       })
       expect(existsSync(worktree.canonicalRoot)).toBe(true)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test("the sidebar's Delete runs to the end on a clean worktree", async () => {
+    const f = fixture()
+    try {
+      const { worktree } = await cleanWorktree(f)
+      let asked: readonly string[] = []
+      await planWorktreeCleanup(
+        {
+          execute: async (command) => {
+            asked = (command.body as { allowedSteps: string[] }).allowedSteps
+            throw new Error('only the request is read here')
+          },
+        },
+        scope,
+        { id: worktree.id, generation: worktree.generation } as Parameters<
+          typeof planWorktreeCleanup
+        >[2]
+      )
+      const plan = await f.service.planCleanup({
+        scope,
+        worktreeId: worktree.id,
+        expectedGeneration: worktree.generation,
+        selectedSteps: asked as Parameters<typeof f.service.planCleanup>[0]['selectedSteps'],
+      })
+      expect(plan.blockers).toEqual([])
+      const result = await f.service.commitCleanup({ scope, plan, digest: plan.digest })
+      expect(result.state).toBe('completed')
+      expect(existsSync(worktree.canonicalRoot)).toBe(false)
     } finally {
       f.cleanup()
     }

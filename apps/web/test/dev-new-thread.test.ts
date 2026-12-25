@@ -74,3 +74,55 @@ describe('New Thread launch choice', () => {
     expect(deviceLaunchChoice([first, second], { harnessId: 'pi' })?.installation.id).toBe('pi-1')
   })
 })
+
+describe('a harness whose terminal takes no model', () => {
+  const goose = installation('goose', [{ id: 'gpt-5', displayName: 'GPT-5' }])
+  const pi = installation('pi', [{ id: 'a', displayName: 'A' }])
+  const agent = { profileId: 'p', profileVersion: 1, pinId: 'p', pinVersionId: '1' }
+
+  test('offers its default row in a terminal, and its models in a chat', async () => {
+    const { withLaunchableModels } = await import('../src/lib/dev-launch-decision')
+    const rows = (acp: boolean, inTerminal: boolean) =>
+      newThreadModelOptions(
+        withLaunchableModels(
+          [
+            { ...goose, acp },
+            { ...pi, acp },
+          ],
+          inTerminal
+        ),
+        ['goose', 'pi']
+      ).map((option) => option.label)
+    expect(rows(true, false)).toEqual(['GPT-5', 'A'])
+    expect(rows(true, true)).toEqual(['Default model', 'A'])
+    // Without ACP it runs in the terminal whatever the page asks for.
+    expect(rows(false, false)).toEqual(['Default model', 'A'])
+  })
+
+  test('starts on its own model: no remembered pick and no workspace default', async () => {
+    const { deviceLaunchChoice, deviceLaunchInput } = await import('../src/lib/dev-launch-decision')
+    const picked = deviceLaunchChoice([goose], { harnessId: 'goose', modelId: 'gpt-5' })!
+    expect(picked.modelId).toBeUndefined()
+    const byDefault = deviceLaunchChoice([goose], {})!
+    const input = deviceLaunchInput({ agent }, byDefault, '', 'key')
+    expect(input).toMatchObject({ attachTerminal: true, harnessDefaultModel: true })
+    expect(input.modelId).toBeUndefined()
+
+    // The same harness in a chat keeps both, and loses them when the page starts its terminal.
+    const chat = { ...goose, acp: true }
+    const chosen = deviceLaunchChoice([chat], { harnessId: 'goose', modelId: 'gpt-5' })!
+    expect(deviceLaunchInput({ agent }, chosen, '', 'key').modelId).toBe('gpt-5')
+    const inTerminal = deviceLaunchInput({ agent }, chosen, '', 'key', true)
+    expect(inTerminal).toMatchObject({ attachTerminal: true, harnessDefaultModel: true })
+    expect(inTerminal.modelId).toBeUndefined()
+  })
+
+  test('Switch agent and Compare offer no model for it', async () => {
+    const { agentChoicesFromFacts } = await import('../src/lib/dev-launch-decision')
+    const choices = agentChoicesFromFacts({
+      agent,
+      installations: [goose, { ...goose, id: 'chat', acp: true }, pi],
+    })
+    expect(choices.harnesses.map((harness) => harness.models.length)).toEqual([0, 1, 1])
+  })
+})

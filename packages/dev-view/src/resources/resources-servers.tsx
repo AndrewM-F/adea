@@ -63,6 +63,7 @@ function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
   return (
     <li
       class={cn('dev-resources__server', {
+        'dev-resources__server--elsewhere': rowTone(row()) === 'elsewhere',
         'dev-resources__server--warning': warning(),
         'dev-resources__server--muted': row().kind === 'owned' && !row().stoppable,
       })}

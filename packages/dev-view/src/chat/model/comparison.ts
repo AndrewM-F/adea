@@ -287,7 +287,7 @@ const STATUS_LABELS: Readonly<Record<CandidateStatus, string>> = {
   failed: 'Did not start',
   starting: 'Starting',
   working: 'Working',
-  needs_input: 'Waiting for approval',
+  needs_input: 'Waiting for you',
   idle: 'Finished',
   completed: 'Finished',
   stopped: 'Stopped',

@@ -1,7 +1,8 @@
 const FOCUSABLE =
   'button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
-const dropped = () => !document.activeElement || document.activeElement === document.body
+/** Whether nothing has the keyboard: what had it left the screen. */
+export const dropped = () => !document.activeElement || document.activeElement === document.body
 
 const elementFrom = (node: Node | null, step: 'nextSibling' | 'previousSibling') => {
   let at = node
@@ -10,13 +11,25 @@ const elementFrom = (node: Node | null, step: 'nextSibling' | 'previousSibling')
 }
 
 /** Focuses `element`, which need not be a control: it can take focus until it loses it. */
-const land = (element: HTMLElement) => {
+export const land = (element: HTMLElement) => {
   if (!element.matches(FOCUSABLE) && !element.hasAttribute('tabindex')) {
     element.setAttribute('tabindex', '-1')
     element.addEventListener('blur', () => element.removeAttribute('tabindex'), { once: true })
   }
   element.focus()
 }
+
+/**
+ * Back to the field of an add form once it took what was typed: its button goes off with the empty
+ * field, and would take the keyboard's place with it. Not when the person went on elsewhere.
+ */
+export const typeOn = (form: HTMLElement | undefined) => {
+  if (form && (dropped() || form.contains(document.activeElement)))
+    form.querySelector<HTMLElement>('input, textarea')?.focus()
+}
+
+/** What had focus last in any kept part: a field left behind in another one gives nothing back. */
+let latest: HTMLElement | undefined
 
 /**
  * Keeps the keyboard's place in `root`, as its `ref`: when the focused control leaves the screen (a
@@ -30,7 +43,7 @@ export function keepFocus(root: HTMLElement): void {
   root.addEventListener('pointerdown', () => (byPointer = true), true)
   root.addEventListener('keydown', () => (byPointer = false), true)
   root.addEventListener('focusin', (event) => {
-    if (event.target instanceof HTMLElement) held = event.target
+    if (event.target instanceof HTMLElement) held = latest = event.target
   })
   root.addEventListener('focusout', (event) => {
     const left = event.target as HTMLElement
@@ -41,7 +54,7 @@ export function keepFocus(root: HTMLElement): void {
     })
   })
   new MutationObserver((records) => {
-    if (!held || byPointer) return
+    if (!held || held !== latest || byPointer) return
     if (held.isConnected) {
       if (dropped() && !held.matches(':disabled')) held.focus()
       return
@@ -54,10 +67,13 @@ export function keepFocus(root: HTMLElement): void {
     held = undefined
     if (!place) return
     const parent = place.target as HTMLElement
+    const { nextSibling, previousSibling } = place
+    // What took its place can arrive in a record of its own, so it is looked up where it stands now.
     const near = [
+      elementFrom(previousSibling ? previousSibling.nextSibling : parent.firstChild, 'nextSibling'),
       ...place.addedNodes,
-      elementFrom(place.nextSibling, 'nextSibling'),
-      elementFrom(place.previousSibling, 'previousSibling'),
+      elementFrom(nextSibling, 'nextSibling'),
+      elementFrom(previousSibling, 'previousSibling'),
       parent,
     ].find((node): node is HTMLElement => node instanceof HTMLElement && node.isConnected)
     const move = () => {

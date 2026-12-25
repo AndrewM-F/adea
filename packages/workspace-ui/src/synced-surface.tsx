@@ -68,6 +68,7 @@ import {
   type SyncedFailure,
   type SyncedPresence,
 } from './synced-model'
+import type { SyncedUnavailableReason } from './platform'
 import { WorkspaceEmpty } from './workspace-states'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
@@ -89,7 +90,7 @@ type ConditionToast = Readonly<{
 
 type Load =
   | Readonly<{ state: 'loading' }>
-  | Readonly<{ state: 'unavailable'; reason: 'off' | 'starting' }>
+  | Readonly<{ state: 'unavailable'; reason: SyncedUnavailableReason }>
   | Readonly<{ state: 'ready'; snapshot: SyncedSnapshot; readAt: string }>
   | Readonly<{
       state: 'failed'
@@ -189,7 +190,7 @@ function Preview(props: {
     <Card aria-label={`Preview of ${props.item.name}`} role="region">
       <CardHeader>
         <CardTitle class="min-w-0">
-          <span class="block truncate" title={props.item.name}>
+          <span class="block truncate leading-tight" title={props.item.name}>
             {props.item.name}
           </span>
         </CardTitle>
@@ -451,6 +452,8 @@ export type SyncedSurfaceProps = Readonly<{
   /** This session's reader of the sync log; undefined while this browser is not approved. */
   library: SyncedLibrary | undefined
   machines: readonly RelayMachine[]
+  /** Set while nobody is signed in: sync needs an account, so the section offers this. */
+  onSignIn?: () => void
   /** Replaces the refresh interval, for tests. */
   refreshMs?: number
   /** How old a list may get before the header says it is out of date; twice the refresh by default. */
@@ -695,17 +698,26 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
           })()}
         >
           {(current) => (
-            // Sync is off or starting: nothing to list, so the section says why in place. Off, only
-            // the Sync settings change that: reading again finds it off again.
+            // Sync is off, signed out or starting: nothing to list, so the section says why in place.
+            // Off, only the Sync settings change that: reading again finds it off again.
             <EmptyState
               data-synced-unavailable=""
-              title={syncedUnavailableCopy(current().reason).title}
-              detail={syncedUnavailableCopy(current().reason).body}
               headingLevel={2}
               announceAs="status"
-              {...(current().reason === 'off'
-                ? { action: openSyncSettings, actionLabel: 'Open settings' }
-                : { action: () => void refresh(), actionLabel: 'Try again' })}
+              {...(props.onSignIn
+                ? {
+                    title: 'Sign in to sync',
+                    detail: 'Synced files and history need an ADEA account.',
+                    action: () => props.onSignIn?.(),
+                    actionLabel: 'Sign in',
+                  }
+                : {
+                    title: syncedUnavailableCopy(current().reason).title,
+                    detail: syncedUnavailableCopy(current().reason).body,
+                    ...(current().reason === 'off'
+                      ? { action: openSyncSettings, actionLabel: 'Open settings' }
+                      : { action: () => void refresh(), actionLabel: 'Try again' }),
+                  })}
             />
           )}
         </Show>

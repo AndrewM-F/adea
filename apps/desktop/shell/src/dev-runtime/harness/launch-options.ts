@@ -9,9 +9,16 @@
 // - Pi: `--model <pattern>`, `--thinking <level>`.
 // - opencode: `--model <provider/model>` in its terminal; on its ACP path the model goes through
 //   `session/set_model`. No effort flag.
+// - Auggie, Copilot CLI, Cursor, Gemini CLI, Kilo: `--model <model>` in their terminal, which takes
+//   the ids each lists over ACP; on the ACP path as opencode. No effort flag here.
+// A family not listed (TERMINAL_MODEL_FAMILIES, which the pickers read too) gets no model flag, so in
+// a terminal it starts on its own model whatever the launch names. Two of those have a `--model` that is left out: Qwen Code lists its models over ACP
+// as `<model>(<auth type>)`, which its flag does not take, and Devin does not document its ids.
 import {
   harnessEffortLevels,
   isHarnessEffort,
+  takesTerminalModel,
+  type TERMINAL_MODEL_FAMILIES,
 } from '../../../../../../packages/types/src/harness-launch-options'
 
 export type HarnessLaunchOptions = Readonly<{ modelId?: string; effort?: string }>
@@ -24,10 +31,17 @@ export function isLaunchableModelId(value: string): boolean {
   return MODEL_ID.test(value)
 }
 
+type TerminalModelFamily = (typeof TERMINAL_MODEL_FAMILIES)[number]
+
 /** Families whose CLI takes `--model` / `-m` when launched by this host. */
-const MODEL_FLAG: Readonly<Record<string, readonly string[]>> = {
+const MODEL_FLAG: Readonly<Record<TerminalModelFamily, readonly string[]>> = {
+  auggie: ['--model'],
   'claude-code': ['--model'],
   codex: ['-m'],
+  copilot: ['--model'],
+  cursor: ['--model'],
+  gemini: ['--model'],
+  kilo: ['--model'],
   opencode: ['--model'],
   pi: ['--model'],
 }
@@ -64,7 +78,9 @@ export function harnessLaunchArgs(
   options: HarnessLaunchOptions
 ): string[] {
   const args: string[] = []
-  const modelFlag = family === undefined ? undefined : MODEL_FLAG[family]
+  const modelFlag = takesTerminalModel(family)
+    ? MODEL_FLAG[family as TerminalModelFamily]
+    : undefined
   if (options.modelId !== undefined && modelFlag) args.push(...modelFlag, options.modelId)
   if (options.effort !== undefined) {
     if (family === 'claude-code') args.push('--effort', options.effort)

@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import { AgentHqApiClient } from '@adea-ai/api-client'
 import type { DevCommand } from '@adea-ai/types/dev-runtime'
 import { RESTART_DESKTOP_IN_FULL_MODE } from '@adea-ai/types/dev-runtime-errors'
@@ -12,8 +12,9 @@ const { AgentHqQueryProvider } = await import('@adea-ai/data/provider')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 const { default: RuntimeNodesPane } = await import('../../src/runtime-nodes-pane')
 const { until } = await import('./until')
-const { recordedTitles } = await import('./toast-recorder')
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 
+afterEach(() => clearRecordedToasts())
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
@@ -196,6 +197,10 @@ test('Machines hides a denied code and waits for a scoped retry', async () => {
       3_000
     )
     expect(text()).not.toContain('AAAA-BBBB')
+    // The other machine's answer is said, not only drawn.
+    const said = () =>
+      [...root.querySelectorAll('[role="status"]')].map((element) => element.textContent)
+    expect(said()).toContain('Denied on another of your machines')
     const retry = [...root.querySelectorAll('button')].find(
       (button) => button.textContent?.trim() === 'Retry'
     )
@@ -204,6 +209,7 @@ test('Machines hides a denied code and waits for a scoped retry', async () => {
     await until(() => text().includes('CCCC-DDDD'), 'fresh pending code', 3_000)
     expect(retries).toEqual(['workspace-denied'])
     expect(text()).not.toContain('Denied on another of your machines')
+    expect(said()).toContain('Waiting for approval')
   } finally {
     dispose()
     root.remove()
@@ -291,10 +297,17 @@ test('the first machine asks once who manages machines, every machine checked, o
     boxes[1]!.click()
     await until(() => !boxes[1]!.checked, 'unchecked', 3_000)
     await new Promise((resolve) => setTimeout(resolve, 0))
+    confirm()!.focus()
     confirm()!.click()
     await until(() => chosen.length === 1, 'choice sent', 3_000)
     expect(chosen).toEqual([['rnr_laptop']])
     await until(() => !text().includes('Who manages machines'), 'card closes', 3_000)
+    // Confirm went with its card: the machine list has the keyboard.
+    await until(
+      () => document.activeElement?.textContent?.trim() === 'Refresh',
+      'focus on the machines',
+      3_000
+    )
   } finally {
     dispose()
     root.remove()

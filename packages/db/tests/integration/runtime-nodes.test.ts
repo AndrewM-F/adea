@@ -606,6 +606,7 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     })
 
     const rotated = await rotateRuntimeNodeKeys(connection.db, {
+      approvedByFingerprint: fingerprintOf(fakeKey('signing-v1')),
       challengeId: (
         await challenge(workspace.id, owner.principal.userId, 'local_device', 'rotate', node.id)
       ).challengeId,
@@ -641,6 +642,53 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     expect(statements).toBe(2)
   })
 
+  test('a rotation needs the approval of the key that is current when it commits', async () => {
+    const { owner, workspace } = await fixture('runtime-rotation-approval')
+    const node = await registerRuntimeNode(connection.db, {
+      challengeId: (await challenge(workspace.id, owner.principal.userId, 'local_device'))
+        .challengeId,
+      displayName: 'Approving device',
+      keys: keys('signing-approval-v1', 'encryption-approval-v1'),
+      kind: 'local_device',
+      ownerUserId: owner.principal.userId,
+      platform: 'macOS 26.0 arm64',
+      softwareVersion: '0.20.0',
+      workspaceId: workspace.id,
+    })
+    const rotate = async (approver: string, next: string, challengeId?: string) =>
+      rotateRuntimeNodeKeys(connection.db, {
+        approvedByFingerprint: fingerprintOf(fakeKey(approver)),
+        challengeId:
+          challengeId ??
+          (await challenge(workspace.id, owner.principal.userId, 'local_device', 'rotate', node.id))
+            .challengeId,
+        keys: keys(next, `${next}-encryption`),
+        ownerUserId: owner.principal.userId,
+        runtimeNodeId: node.id,
+        workspaceId: workspace.id,
+      })
+
+    // The replacement cannot approve itself, and the refusal leaves the keys and the challenge.
+    const { challengeId } = await challenge(
+      workspace.id,
+      owner.principal.userId,
+      'local_device',
+      'rotate',
+      node.id
+    )
+    await expect(
+      rotate('signing-approval-v2', 'signing-approval-v2', challengeId)
+    ).rejects.toMatchObject({ code: 'unauthorized' })
+    expect(await activeRuntimeNodeSigningKey(connection.db, workspace.id, node.id)).toMatchObject({
+      publicKey: fakeKey('signing-approval-v1'),
+    })
+    await rotate('signing-approval-v1', 'signing-approval-v2', challengeId)
+    // A key an earlier rotation retired approves nothing.
+    await expect(rotate('signing-approval-v1', 'signing-approval-v3')).rejects.toMatchObject({
+      code: 'unauthorized',
+    })
+  })
+
   test('revocation stops eligibility and leaves everything else intact', async () => {
     const { owner, workspace } = await fixture('runtime-revocation')
     const node = await registerRuntimeNode(connection.db, {
@@ -673,6 +721,7 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     ).toBe('revoked')
     await expect(
       rotateRuntimeNodeKeys(connection.db, {
+        approvedByFingerprint: fingerprintOf(fakeKey('signing-compromised')),
         challengeId: (
           await challenge(workspace.id, owner.principal.userId, 'local_device', 'rotate', node.id)
         ).challengeId,
@@ -856,6 +905,7 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
       workspaceId: workspace.id,
     })
     await rotateRuntimeNodeKeys(connection.db, {
+      approvedByFingerprint: fingerprintOf(fakeKey('signing-audited')),
       challengeId: (
         await challenge(workspace.id, owner.principal.userId, 'local_device', 'rotate', node.id)
       ).challengeId,
@@ -1061,6 +1111,7 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     })
 
     await rotateRuntimeNodeKeys(connection.db, {
+      approvedByFingerprint: fingerprintOf(fakeKey('signing-restart-v1')),
       challengeId: (
         await challenge(workspace.id, owner.principal.userId, 'local_device', 'rotate', node.id)
       ).challengeId,

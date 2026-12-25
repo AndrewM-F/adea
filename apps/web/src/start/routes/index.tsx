@@ -13,7 +13,7 @@ import { workspaceMount } from '../workspace-mount-lazy'
 import { WorkspaceEntryLoading } from '../../components/workspace-entry-loading'
 
 // The desktop app and local development render the workspace here. The deployed site is Octy
-// alone: the worker sends its root to Today, and its build carries no workspace at all.
+// alone: the worker sends its root to /home, and its build carries no workspace at all.
 const WorkspaceMount = workspaceMount(WorkspaceEntryLoading)
 
 // Packaged desktop only: the workspace sits several lazy chunks below this

@@ -37,9 +37,10 @@ export function connectionDetail(connection: ApiProviderKey): string {
   return parts.join(' · ')
 }
 
+/** The person's own day, as YYYY-MM-DD (which is how Swedish writes a date). */
 function shortDate(value: string): string {
   const time = Date.parse(value)
-  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : value
+  return Number.isFinite(time) ? new Date(time).toLocaleDateString('sv') : value
 }
 
 /** Rotate and revoke apply to keys the machine's vault still holds. */

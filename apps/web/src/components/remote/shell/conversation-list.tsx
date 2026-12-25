@@ -8,6 +8,7 @@ import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
+import { keepFocus } from '@adea-ai/workspace-ui/roam/keep-place'
 
 import type { RemoteConversation } from '../../../lib/remote-chat'
 import {
@@ -77,7 +78,7 @@ export function ConversationList(props: { onOpen?: () => void }) {
   )
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col gap-3">
+    <div ref={keepFocus} class="flex min-h-0 flex-1 flex-col gap-3">
       <InputGroup size="lg" class="shrink-0">
         <InputGroupAddon>
           <Search aria-hidden="true" />
@@ -112,7 +113,7 @@ export function ConversationList(props: { onOpen?: () => void }) {
             <LoadingSkeleton label="Loading conversations" />
           </Match>
           <Match when={empty()}>
-            <p class="text-muted-foreground px-2 py-6 text-center text-sm">
+            <p role="status" class="text-muted-foreground px-2 py-6 text-center text-sm">
               {query().trim() ? 'No matching conversations' : 'No conversations yet'}
             </p>
           </Match>

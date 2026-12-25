@@ -152,8 +152,9 @@ export function LiveSessionModelControls(
   const selectorModels = () =>
     models().map(({ efforts: _efforts, ...model }) => model) as readonly ModelOption[]
   // While the harness works on a reply a typed command would land inside its turn, so the pills
-  // state the choice and wait.
-  const changeable = () => liveSessionTakesChanges(props.offer.family) && !props.busy && !sending()
+  // state the choice and wait. Not for its own typing, which `type` guards: swapping the pill just
+  // picked from would take the keyboard's place with it.
+  const changeable = () => liveSessionTakesChanges(props.offer.family) && !props.busy
   const type = async (command: string | undefined, next: LiveChoice) => {
     if (command === undefined || sending()) return
     setSending(true)

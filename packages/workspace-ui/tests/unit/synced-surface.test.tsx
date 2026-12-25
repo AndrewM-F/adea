@@ -18,13 +18,14 @@ const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { SyncedSurface } = await import('../../src/synced-surface')
 const { SyncedUnavailableError } = await import('../../src/synced-bridge')
-const { recordedToasts } = await import('./toast-recorder')
+const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 
 const disposers: Array<() => void> = []
 
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 
 afterAll(async () => {
@@ -409,8 +410,31 @@ describe('Synced section', () => {
     await waitFor(() => text().includes('Up to date'), 'the recovery')
   })
 
+  test('signed out, it offers the sign-in sync needs instead of a retry that cannot help', async () => {
+    let signIns = 0
+    for (const reason of ['off', 'starting'] as const) {
+      const root = document.createElement('div')
+      document.body.append(root)
+      const library = {
+        refresh: async () => {
+          throw new SyncedUnavailableError(reason)
+        },
+      } as unknown as SyncedLibrary
+      const dispose = render(
+        () => <SyncedSurface library={library} machines={[]} onSignIn={() => (signIns += 1)} />,
+        root
+      )
+      await waitFor(() => root.textContent!.includes('Sign in to sync'), 'the sign-in offer')
+      expect(button('Try again')).toBeUndefined()
+      button('Sign in')!.click()
+      dispose()
+      root.remove()
+    }
+    expect(signIns).toBe(2)
+  })
+
   test('a machine with Sync off says how to turn it on, and starting says to try again', async () => {
-    let reason: 'off' | 'starting' = 'off'
+    let reason: 'off' | 'signed_out' | 'starting' = 'off'
     mount(
       fakeLibrary(async () => {
         throw new SyncedUnavailableError(reason)
@@ -432,6 +456,11 @@ describe('Synced section', () => {
     expect(document.querySelector('[data-synced-unavailable] button')?.textContent).toBe(
       'Try again'
     )
+    // Signed out, sync never starts by itself, so waiting is not the advice.
+    reason = 'signed_out'
+    button('Try again')!.click()
+    await waitFor(() => text().includes('Sign in to sync'), 'the signed-out note')
+    expect(text()).not.toContain('Sync is starting')
   })
 
   test('an empty tab says what will appear there', async () => {

@@ -29,6 +29,11 @@ export type NativeActivityDestination = ActivityDestination &
   Readonly<{
     /** Read the OS permission again; a failed read keeps the last answer. */
     refresh(): Promise<void>
+    /**
+     * Called each minute: reads the permission every fifth time, and every time while it is
+     * denied, so what comes after the person allows notifications again is not dropped for long.
+     */
+    minute(): Promise<void>
     /** The OS permission as just read elsewhere (Settings › Notifications). */
     permissionRead(state: NotificationPermissionState): void
   }>
@@ -40,6 +45,7 @@ export function createNativeActivityDestination(input: {
   permission?: () => Promise<NotificationPermissionState>
 }): NativeActivityDestination {
   let state: ActivityDestinationState = 'ready'
+  let minutes = 0
 
   function permissionRead(permission: NotificationPermissionState): void {
     state = permission === 'denied' ? 'muted' : 'ready'
@@ -61,13 +67,25 @@ export function createNativeActivityDestination(input: {
       { ...settings, enabledKinds: new Set([kind]) },
       {
         notify: (intent, options) => {
-          if (requestNativeChatNotification(input.api(), intent, options).status === 'requested')
-            requested = true
+          const outcome = requestNativeChatNotification(input.api(), intent, {
+            ...options,
+            target: notification.target,
+          })
+          if (outcome.status === 'requested') requested = true
         },
         playCompletion: input.playCompletion,
       }
     )
     return requested
+  }
+
+  async function refresh(): Promise<void> {
+    if (!input.permission) return
+    try {
+      permissionRead(await input.permission())
+    } catch {
+      // Keep the last answer; an unreadable permission is not a denial.
+    }
   }
 
   return {
@@ -80,20 +98,19 @@ export function createNativeActivityDestination(input: {
         return sendRun(notification, event.kind as ChatNotificationKind)
       const api = input.api()
       if (!api || typeof api.showNotification !== 'function') return false
-      api.showNotification({
-        title: notification.title,
-        body: notification.body,
-        ...(input.settings().sound ? {} : { silent: true }),
-      })
+      api.showNotification(
+        {
+          title: notification.title,
+          body: notification.body,
+          ...(input.settings().sound ? {} : { silent: true }),
+        },
+        notification.target
+      )
       return true
     },
-    async refresh() {
-      if (!input.permission) return
-      try {
-        permissionRead(await input.permission())
-      } catch {
-        // Keep the last answer; an unreadable permission is not a denial.
-      }
+    refresh,
+    async minute() {
+      if (minutes++ % 5 === 0 || state === 'muted') await refresh()
     },
   }
 }

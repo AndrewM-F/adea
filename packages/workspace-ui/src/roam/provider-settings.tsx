@@ -35,6 +35,7 @@ import { createEffect, createSignal, For, Show } from 'solid-js'
 
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
 import { keyName } from '../providers-model'
+import { keepFocus } from './keep-place'
 import { RoamProviderDialog, type RoamProviderTarget } from './provider-dialog'
 import { roamProviderErrorText, VAULT_PROBLEM, vaultProblemText } from './provider-words'
 import { RoamLoading } from './roam-loading'
@@ -145,6 +146,7 @@ export function RoamProviderSettings(props: {
   return (
     <Show when={!notHere(list.ended())}>
       <SettingsSection
+        ref={keepFocus}
         title="Providers for Pi Roam"
         help="Your chats use these. Keys and sign-ins stay on this computer, and your other devices can’t see or change them."
         action={

@@ -112,14 +112,14 @@ describe('Adea settings sections', () => {
     expect(settingsSectionHash('machine-execution')).toBe('#settings/machine-execution')
   })
 
-  test('Source control sits in Automations, after Agents', () => {
-    expect(groupOf('source-control')).toBe('Automations')
+  test('Source control sits in Agents & input, after Agents', () => {
+    expect(groupOf('source-control')).toBe('Agents & input')
     expect(labelOf('source-control')).toBe('Source control')
     expect(settingsSections.indexOf('source-control')).toBe(settingsSections.indexOf('agents') + 1)
   })
 
-  test('Voice sits in Automations, after Input & notifications', () => {
-    expect(groupOf('voice')).toBe('Automations')
+  test('Voice sits in Agents & input, after Input & notifications', () => {
+    expect(groupOf('voice')).toBe('Agents & input')
     expect(labelOf('voice')).toBe('Voice')
     expect(settingsSections.indexOf('voice')).toBe(
       settingsSections.indexOf('input-notifications') + 1
@@ -130,7 +130,7 @@ describe('Adea settings sections', () => {
     const groups = [
       ...new Set(orderSettingsPages(settingsPageContributions()).map((entry) => entry.group)),
     ]
-    expect(groups).toEqual(['Account', 'Machines', 'Workspaces', 'Automations', 'Data & access'])
+    expect(groups).toEqual(['Account', 'Machines', 'Workspaces', 'Agents & input', 'Data & access'])
     expect(settingsSections).not.toContain('updates')
   })
 

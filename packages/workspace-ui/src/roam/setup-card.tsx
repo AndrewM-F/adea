@@ -31,6 +31,7 @@ import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
 import { ProviderMark } from '../provider-mark'
+import { keepFocus } from './keep-place'
 import { VAULT_PROBLEM, vaultProblemText } from './provider-words'
 import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
@@ -172,7 +173,7 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
         </Show>
       }
     >
-      <Card size="sm" data-roam-setup={step() ?? 'loading'}>
+      <Card ref={keepFocus} size="sm" data-roam-setup={step() ?? 'loading'}>
         <Show
           when={!status.ended() && !capped()}
           fallback={
@@ -458,7 +459,10 @@ function ModelStep(props: {
   }
 
   return (
-    <Show when={props.status.modelEditable}>
+    <Show
+      when={props.status.modelEditable}
+      fallback={<Badge variant="outline">Waiting for an owner</Badge>}
+    >
       <Show
         when={!failed()}
         fallback={

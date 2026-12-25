@@ -1,6 +1,7 @@
 /* A searchable multi-select in a popover: people or labels. The host owns
  * what a toggle does — apply immediately (details panel) or collect locally
  * (new pull request). */
+import { matchesSearch } from '@adea-ai/ui/lib/text'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -42,7 +43,15 @@ export function Picker(props: {
   return (
     <Popover
       open={open()}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        // The search belongs to one opening: the next one shows the whole list.
+        if (!next) {
+          clearTimeout(typing)
+          setQuery('')
+          setSearch('')
+        }
+        setOpen(next)
+      }}
       placement={props.trigger === 'icon' ? 'left-start' : 'bottom-start'}
     >
       <Show
@@ -175,13 +184,11 @@ export function peopleLoader(
 export function labelLoader(
   load: () => Promise<{ items: readonly { name: string; description?: string }[] }>
 ) {
-  return async (query: string): Promise<readonly PickerOption[]> => {
-    const needle = query.trim().toLowerCase()
-    return (await load()).items
-      .filter((label) => label.name.toLowerCase().includes(needle))
+  return async (query: string): Promise<readonly PickerOption[]> =>
+    (await load()).items
+      .filter((label) => matchesSearch(label.name, query))
       .map((label) => ({
         value: label.name,
         ...(label.description ? { hint: label.description } : {}),
       }))
-  }
 }

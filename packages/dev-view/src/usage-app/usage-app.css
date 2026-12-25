@@ -294,6 +294,34 @@
 .dev-usage__bars {
   display: block;
 }
+/* The keyboard's slider lies over the plot unseen, and the pointer goes through it to the bars and
+   their titles. The line and the words on the chart show its place, the ring that it has the keys. */
+.dev-usage__cursor {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-md);
+  pointer-events: none;
+}
+.dev-usage__cursor > * {
+  opacity: 0;
+}
+.dev-usage__cursor:has(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.dev-usage__cursor-line {
+  stroke: var(--foreground);
+  stroke-width: 1;
+}
+.dev-usage__readout {
+  fill: var(--foreground);
+  stroke: var(--card);
+  stroke-width: 4px;
+  paint-order: stroke;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .dev-usage__gridline {
   stroke: var(--border);
   stroke-width: 1;

@@ -50,6 +50,8 @@ export const RELAY_REVOKED_CLOSE_CODE = 4403
 export const RELAY_MAX_IN_FLIGHT = 32
 /** A handshake that has neither opened nor failed by then is abandoned and retried. */
 export const RELAY_CONNECT_TIMEOUT_MS = 15_000
+/** A gap between ticks (at most a minute apart) that means the machine slept. */
+export const RELAY_SLEPT_MS = 90_000
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const
 
 /** The part of a WebSocket the client uses, so a test can stand in for the network. */
@@ -200,7 +202,16 @@ export async function answerRelayEnvelope(
   }
 }
 
-export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void } {
+export type PiDeviceRelay = {
+  stop(): void
+  /**
+   * Called from a loop the app already runs. A long gap between two calls means the machine slept:
+   * its socket may look open and carry nothing, so a new one takes over at once.
+   */
+  tick?(): void
+}
+
+export function startPiDeviceRelay(options: RelayClientOptions): PiDeviceRelay {
   const now = options.now ?? Date.now
   const open = options.open ?? defaultOpen
   const setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms))
@@ -216,6 +227,7 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
   const owed = new Map<RelaySocket, number>()
   let stopped = false
   let hostWait: unknown
+  let tickedAt = now()
   // Settles once every keyring frame received so far has been answered by the host.
   let keyringBarrier: Promise<unknown> = Promise.resolve()
 
@@ -365,6 +377,13 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
 
   connect()
   return {
+    tick() {
+      const gap = now() - tickedAt
+      tickedAt = now()
+      if (gap < RELAY_SLEPT_MS || stopped) return
+      attempt = 0
+      schedule(connect, 0)
+    },
     stop() {
       stopped = true
       if (timer !== undefined) clearTimer(timer)

@@ -287,6 +287,33 @@ test('a conversation in the list above is not listed under Earlier conversations
   expect(root.textContent).toBe('None on this computer')
 })
 
+test('a search that finds nothing is announced', async () => {
+  const kept = Array.from({ length: 8 }, (_, at) => ({
+    id: `c${at}`,
+    kind: 'group',
+    title: `Chat ${at}`,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    lifecycleState: 'active',
+    latestSequence: 1,
+  }))
+  const root = await show(() => (
+    <EarlierConversationsList
+      client={{ readLegacyArchive: async () => Response.json({ value: kept }) } as never}
+      workspaceId="w1"
+      selected={undefined}
+      onOpen={() => {}}
+    />
+  ))
+  // A region that arrives with its words is not read out.
+  const status = root.querySelector('[role="status"]')!
+  expect(status.textContent).toBe('')
+  const search = root.querySelector<HTMLInputElement>('input[type="search"]')!
+  search.value = 'zebra'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  expect(status.textContent).toBe('Nothing found')
+})
+
 test('the host says what shows after an earlier conversation is left', async () => {
   let left = 0
   const root = await show(() => (

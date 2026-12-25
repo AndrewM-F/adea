@@ -1,5 +1,5 @@
 /*
- * Settings › Machines › Agents (#332, #337): the selected machine's harnesses. Installed ones show
+ * Settings › Machines › Harnesses (#332, #337): the selected machine's harnesses. Installed ones show
  * their version, an update when one is published, and a sign-in when their own sign-in is
  * missing; the rest of the one-click catalog installs on that machine. Rescan runs discovery
  * there. Sandbox guests are listed apart: a host install does not reach them.
@@ -7,6 +7,7 @@
  * The page takes a machine id; the Machines group around it owns the machine picker. Workspace
  * model-provider keys, model policy and agent definitions stay under the workspace's Providers.
  */
+import { keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import '@adea-ai/app-ui/dev-view.css'
 import { harnessInstallable } from '@adea-ai/types/harness-catalog'
 import type { MachineHarnessEntry } from '@adea-ai/types/machine-harness'
@@ -17,7 +18,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
-import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { preferredHarnesses } from '../harness-install'
@@ -40,10 +41,22 @@ export type MachineHarnessesPanelProps = Readonly<{
   controller?: MachineHarnessesController
 }>
 
+/**
+ * Runs a row's action and gives focus back once it ends: its button is disabled while it runs, and
+ * an installed harness moves to the other list, to a row that may hold no button.
+ */
+function runInPlace(work: () => Promise<unknown>, harnessId: string): void {
+  const restoreFocus = keepFocus(() =>
+    document.querySelector<HTMLElement>(`[data-harness-id="${CSS.escape(harnessId)}"]`)
+  )
+  void work().finally(restoreFocus)
+}
+
 function Row(props: { entry: MachineHarnessEntry; children?: JSX.Element }): JSX.Element {
   return (
     <li
-      class="flex flex-wrap items-center justify-between gap-3 p-3"
+      class="flex flex-wrap items-center justify-between gap-3 p-3 outline-none"
+      tabindex={-1}
       data-harness-id={props.entry.harnessId}
       data-harness-state={props.entry.state}
     >
@@ -99,7 +112,12 @@ function InstalledActions(props: {
             variant="outline"
             size="sm"
             aria-label={`Sign in to ${props.entry.displayName}`}
-            onClick={() => void props.controller.signIn(props.entry.harnessId)}
+            onClick={() =>
+              runInPlace(
+                () => props.controller.signIn(props.entry.harnessId),
+                props.entry.harnessId
+              )
+            }
           >
             {/* Still pressable while it waits: a closed browser page is opened again. */}
             <Show when={view().signingIn === props.entry.harnessId}>
@@ -136,7 +154,9 @@ function InstalledActions(props: {
           title={props.entry.update?.command}
           disabled={view().updating?.includes(props.entry.harnessId) === true}
           aria-label={`Update ${props.entry.displayName} to ${props.entry.latestVersion}`}
-          onClick={() => void props.controller.update(props.entry.harnessId)}
+          onClick={() =>
+            runInPlace(() => props.controller.update(props.entry.harnessId), props.entry.harnessId)
+          }
         >
           <Show
             when={view().updating?.includes(props.entry.harnessId)}
@@ -158,9 +178,6 @@ function InstallAction(props: {
 }): JSX.Element {
   const installer = () => props.controller.installer()
   const state = () => installer()?.view(props.entry.harnessId)?.state
-  createNoticeToast(() => installer()?.view(props.entry.harnessId)?.error, {
-    key: `machine-harness-install:${untrack(() => props.entry.harnessId)}`,
-  })
   // The browser's platform is this computer's; another machine's own installer decides there.
   const oneClick = () =>
     props.entry.install === 'one_click' &&
@@ -193,8 +210,12 @@ function InstallAction(props: {
         variant="outline"
         size="sm"
         disabled={state() === 'installing'}
-        aria-label={`Install ${props.entry.displayName}`}
-        onClick={() => void props.controller.install(props.entry.harnessId)}
+        aria-label={`${
+          state() === 'installing' ? 'Installing' : state() === 'failed' ? 'Try again:' : 'Install'
+        } ${props.entry.displayName}`}
+        onClick={() =>
+          runInPlace(() => props.controller.install(props.entry.harnessId), props.entry.harnessId)
+        }
       >
         <Show
           when={state() === 'installing'}
@@ -263,7 +284,10 @@ function MachineHarnessesBody(
         variant="outline"
         size="sm"
         disabled={view().scanning}
-        onClick={() => void controller.rescan()}
+        onClick={() => {
+          const restoreFocus = keepFocus()
+          void controller.rescan().finally(restoreFocus)
+        }}
       >
         <Show when={view().scanning} fallback="Rescan">
           <Spinner size="inline" label="Rescanning" />

@@ -119,3 +119,22 @@ test('a tab closed elsewhere leaves focus where it is', async () => {
   field.remove()
   view.done()
 })
+
+test('the buttons of tabs that share a label say which tab they act on', () => {
+  const view = mount([
+    tab('a', { label: 'Claude Code' }),
+    tab('b', { label: 'notes' }),
+    tab('c', { label: 'Claude Code' }),
+    tab('d', { label: 'Claude Code', closed: true }),
+  ])
+  const names = ['a', 'b', 'c', 'd'].map((id) => view.close(id).getAttribute('aria-label'))
+  expect(names).toEqual([
+    'Close Claude Code, tab 1',
+    'Close notes',
+    'Close Claude Code, tab 3',
+    'Delete Claude Code, tab 4',
+  ])
+  view.show([tab('a', { label: 'Claude Code' })])
+  expect(view.close('a').getAttribute('aria-label')).toBe('Close Claude Code')
+  view.done()
+})

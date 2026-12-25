@@ -7,7 +7,7 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { flush } = await import('solid-js')
+const { createSignal, flush } = await import('solid-js')
 const { ChatHistoryRail } = await import('../src/chat/chat-history-rail')
 const { ChatTranscript } = await import('../src/chat/chat-transcript')
 const { nativeClaudeTurnEvents } = await import('../src/chat/visual-fixture-data')
@@ -43,6 +43,14 @@ function draw(events: readonly RuntimeEvent[]) {
 }
 
 const at = (top: number, height: number) => () => ({ top, height }) as DOMRect
+
+const railLine = (key: string, reply: string) => ({
+  key,
+  kind: 'message' as const,
+  target: { attribute: 'data-anchor-id' as const, value: key },
+  text: `Message ${key}`,
+  reply,
+})
 
 describe('message history rail', () => {
   test('one line per message, labelled with its words, that jumps to the message', async () => {
@@ -95,6 +103,24 @@ describe('message history rail', () => {
       expect(view.host.querySelector('[data-chat-column]')?.className ?? '').not.toContain('ps-8')
     } finally {
       view.dispose()
+    }
+  })
+
+  test('a reply being written keeps the focus on its message’s line', async () => {
+    const [items, setItems] = createSignal([railLine('a', 'Done.'), railLine('b', 'Look')])
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(() => <ChatHistoryRail items={items} scroller={() => undefined} />, host)
+    try {
+      await settle()
+      const last = [...host.querySelectorAll('button')].at(-1)!
+      last.focus()
+      setItems([items()[0]!, railLine('b', 'Looking at the tests')])
+      await settle()
+      expect(document.activeElement === last).toBe(true)
+    } finally {
+      dispose()
+      host.remove()
     }
   })
 

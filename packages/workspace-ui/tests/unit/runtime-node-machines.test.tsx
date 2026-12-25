@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import type { AgentHqApiClient, ApiRuntimeNode } from '@adea-ai/api-client'
+import type { AgentHqApiClient, ApiRuntimeConnection, ApiRuntimeNode } from '@adea-ai/api-client'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -58,6 +58,36 @@ const old = node('old', {
   matchedBy: 'name',
 })
 const studio = node('studio', { displayName: 'studio', platform: 'darwin-arm64' })
+
+const runtimeConnection = {
+  id: 'rconn_managed',
+  runtimeDefinitionId: 'Managed Pi',
+  family: 'pi',
+  connectionType: 'managed_local',
+  location: studio.kind,
+  status: 'available',
+  node: {
+    runtimeNodeRefId: studio.controlPlaneRuntimeNodeRefId!,
+    location: studio.kind,
+    status: 'online',
+    health: 'online',
+    observedAt: ago(0),
+  },
+  connection: { status: 'connected', health: 'healthy', availability: 'healthy' },
+  freshness: { state: 'fresh', observedAt: ago(0) },
+  versions: { adapter: '1.0.0', driver: '2.0.0', harness: '3.0.0' },
+  capabilities: ['execute'],
+  capabilityDetails: [{ name: 'execute', support: 'supported' }],
+  compatibility: { state: 'compatible', limitations: [] },
+  access: {
+    localProjectGrant: { required: false, state: 'not_required' },
+    entitlement: { state: 'allowed' },
+  },
+  eligibility: { state: 'eligible', reasons: [], degradations: [], remediation: [] },
+  transport: { state: 'unreported' },
+  observedAt: ago(0),
+  limitations: [],
+} satisfies ApiRuntimeConnection
 
 /** Forget in the confirmation dialog, once it is open. */
 const confirmForget = () =>
@@ -285,6 +315,49 @@ describe('Your machines', () => {
     try {
       await until(() => notice() !== undefined, 'the notice')
       expect(notice()!.className).toMatch(/\bm-4\b/)
+    } finally {
+      dispose()
+      root.remove()
+    }
+  })
+
+  test('a machine that reported no runtimes shows no runtimes list until one is reported', async () => {
+    let connections: ApiRuntimeConnection[] = []
+    const client = {
+      listRuntimeNodes: async () => ({ nodes: [studio] }),
+      listRuntimeNodeConnections: async () => ({
+        node: studio,
+        connections,
+        discovery: { state: 'available' },
+        observedAt: ago(0),
+      }),
+    } as unknown as AgentHqApiClient
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => (
+        <AgentHqQueryProvider>
+          <RuntimeNodesPane client={client} workspaceId="workspace-no-runtimes" />
+        </AgentHqQueryProvider>
+      ),
+      root
+    )
+    const button = (name: string) =>
+      [...root.querySelectorAll('button')].find(
+        (entry) => entry.getAttribute('aria-label') === name || entry.textContent?.trim() === name
+      )
+    const headings = () => [...root.querySelectorAll('h2')].map((entry) => entry.textContent)
+    try {
+      await until(() => button('View runtimes on studio') !== undefined, 'the machine')
+      button('View runtimes on studio')!.click()
+      // The machine's own facts stay; nothing claims to be a list of its runtimes.
+      await until(() => headings().includes('studio'), 'the machine details')
+      expect(headings()).not.toContain('Runtimes on studio')
+      expect(root.textContent).not.toContain('No runtimes were reported')
+      connections = [runtimeConnection]
+      button('Refresh runtimes')!.click()
+      await until(() => headings().includes('Runtimes on studio'), 'the runtimes list')
+      expect(headings()).toContain('Managed Pi')
     } finally {
       dispose()
       root.remove()

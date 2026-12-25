@@ -40,15 +40,16 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
 import { settleReplyFigures } from './reply-figures'
-import { OctyBriefCard } from './octy-brief-card'
+import { briefMarkdown, OctyBriefCard } from './octy-brief-card'
 import type { RowSizeMemory } from './row-size-memory'
 import { machineSelection } from './machine-selection'
 import { staticIcon } from './static-icon'
+import { deviceDateFormat } from './device-date-format'
 
 // Every row with a thread action draws this icon; it is built once and copied.
 const threadIcon = staticIcon(MessageSquareReply)
 
-const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const timeFormatter = deviceDateFormat('message-time', { hour: 'numeric', minute: '2-digit' })
 
 /** The brief or check-in an `octy.*` product message carries (adea#446), if it is one. */
 function proactiveKind(message: OpenedMessage) {
@@ -117,6 +118,10 @@ export function scrollToSearchHit(row: HTMLElement) {
     { capture: true, signal }
   )
   row.scrollIntoView({ behavior: scrollMotion(), block: 'center' })
+  // The keyboard and a screen reader go along, or the hit is only a tint they cannot find. A person
+  // already typing the next message keeps their place.
+  if (!document.activeElement?.matches('input, textarea, [contenteditable]'))
+    row.focus({ preventScroll: true })
 }
 
 /** Drops every opened private body, when another account takes over the window. */
@@ -309,7 +314,12 @@ const replyText = (text: string, format: 'plain' | 'markdown' | undefined) =>
  * stays plain text with its fenced code drawn as a CodeBlock that copies the source exactly. Any
  * other body (a private content reference, a sealed body) is `PrivateMessageBody`'s.
  */
-function RowBody(props: { message: OpenedMessage; privateContent?: PrivateContentResolver }) {
+function RowBody(props: {
+  message: OpenedMessage
+  privateContent?: PrivateContentResolver
+  /** ADEA's own brief, which escapes what other people wrote. */
+  brief?: boolean
+}) {
   // Read once: who wrote a message does not change, and the shared body picks its renderer once.
   const format = untrack(() => (props.message.sender.kind === 'user' ? 'plain' : 'markdown'))
   return (
@@ -323,7 +333,12 @@ function RowBody(props: { message: OpenedMessage; privateContent?: PrivateConten
         />
       }
     >
-      {(text) => <SharedMessageBody text={replyText(text(), format)} format={format} />}
+      {(text) => (
+        <SharedMessageBody
+          text={replyText(props.brief ? briefMarkdown(text()) : text(), format)}
+          format={format}
+        />
+      )}
     </Show>
   )
 }
@@ -399,7 +414,7 @@ export function MessageRow(props: {
   }
   const time = () => (
     <time datetime={props.message.createdAt} class="whitespace-nowrap">
-      {timeFormatter.format(new Date(props.message.createdAt))}
+      {timeFormatter().format(new Date(props.message.createdAt))}
     </time>
   )
   // Read once: the reservation only matters until the row first renders, after
@@ -438,7 +453,11 @@ export function MessageRow(props: {
       >
         {(kind) => (
           <OctyBriefCard kind={kind()} createdAt={props.message.createdAt}>
-            <RowBody message={props.message} privateContent={props.privateContent} />
+            <RowBody
+              message={props.message}
+              privateContent={props.privateContent}
+              brief={kind() === 'brief'}
+            />
           </OctyBriefCard>
         )}
       </Show>

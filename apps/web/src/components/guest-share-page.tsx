@@ -3,6 +3,7 @@
 // no way to message anyone. A browser that never opened the link asks first, so a link scanner that
 // loads the page binds nothing; one that did opens straight away. The page asks again every minute
 // while it shows, so a revoked or expired link stops showing.
+import { deviceDateFormat } from '@adea-ai/workspace-ui/device-date-format'
 import type { GuestLink } from '@adea-ai/api-client/guest-shares'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { notifyError, notifySuccess, notifyWarning } from '@adea-ai/app-ui/lib/notify'
@@ -28,7 +29,7 @@ import { openNewLinks } from '../lib/open-new-link'
 import { PageToaster } from './page-toaster'
 
 const RECHECK_MS = 60_000
-const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const when = deviceDateFormat('date-time', { dateStyle: 'medium', timeStyle: 'short' })
 
 export function GuestSharePage() {
   const [state, setState] = createSignal<'loading' | 'ask' | 'open' | 'gone' | 'unreachable'>(
@@ -188,7 +189,8 @@ export function GuestSharePage() {
                   </Heading>
                   <Text tone="muted">
                     {view().snapshot.sharedBy} shared these messages with you, read-only, until{' '}
-                    {when.format(new Date(view().expiresAt))}. You can’t reply to the conversation.
+                    {when().format(new Date(view().expiresAt))}. You can’t reply to the
+                    conversation.
                   </Text>
                   <ol class="flex flex-col gap-4" aria-label="Shared messages">
                     <For each={view().snapshot.messages}>

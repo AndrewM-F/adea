@@ -13,13 +13,18 @@ const LISTENERS = ['lsof', '-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn']
 
 export async function observeSessionPorts(
   run: CappedCommandRunner,
-  observeTerminals: () => Promise<readonly TerminalProcessObservation[]>
+  observeTerminals: () => Promise<readonly TerminalProcessObservation[]>,
+  /** `ipv6Loopback` also takes a server on `[::1]` alone, which a forward to 127.0.0.1 misses. */
+  { ipv6Loopback = false } = {}
 ): Promise<readonly PortRecord[]> {
   const before = await run(PROCESS_LIST)
   if (!completed(before)) return []
   const listening = await run(LISTENERS)
   const listeners = completed(listening)
-    ? parseLsofOutput(listening.stdout, { distinguishProcesses: true, ipv4Reachable: true })
+    ? parseLsofOutput(listening.stdout, {
+        distinguishProcesses: true,
+        ipv4Reachable: !ipv6Loopback,
+      })
     : []
   if (listeners.length === 0) return []
   const terminals = await observeTerminals()

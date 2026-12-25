@@ -44,6 +44,19 @@ describe('provider keys presentation', () => {
     expect(canChangeConnection({ ...connection, status: 'revoked' })).toBe(false)
   })
 
+  test("dates a key by the person's own day, not the day in London", () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Puerto_Rico'
+    try {
+      expect(connectionDetail({ ...connection, createdAt: '2026-10-07T01:00:00.000Z' })).toBe(
+        'API key · added 2026-10-06'
+      )
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   test("validates a key the way the machine's vault will", () => {
     expect(secretProblem('long-enough-secret')).toBeNull()
     expect(secretProblem('short')).toContain('at least 8')
@@ -62,18 +75,19 @@ describe('provider keys presentation', () => {
     expect(piHostStartable(down('no_bundle'))).toBe(false)
     expect(providerKeysLoadNotice(down('host_starting'))).toBe('Pi host is starting.')
     expect(piHostStartable(down('host_starting'))).toBe(false)
-    // Each system by the name of its own key store; only a Mac has a Keychain.
-    for (const [system, store] of [
-      ['MacIntel', 'the Keychain'],
-      ['Linux x86_64', 'your keyring'],
-      ['Win32', 'Credential Manager'],
-    ] as const)
-      onSystem(system, () =>
-        expect(providerKeysLoadNotice(down('credential_store_unavailable'))).toContain(
-          `Pi host can't open ${store}.`
+    const locked = down('credential_store_unavailable')
+    onSystem('MacIntel', () => {
+      expect(providerKeysLoadNotice(locked)).toContain('Keychain')
+      expect(piHostStartable(locked)).toBe(true)
+    })
+    // The others have no Keychain, and ADEA reads their keyring only as it starts: Start cannot help.
+    for (const platform of ['Linux x86_64', 'Win32'])
+      onSystem(platform, () => {
+        expect(providerKeysLoadNotice(locked)).toBe(
+          "ADEA can't open your system keyring. Unlock it, then restart ADEA."
         )
-      )
-    expect(piHostStartable(down('credential_store_unavailable'))).toBe(true)
+        expect(piHostStartable(locked)).toBe(false)
+      })
     expect(providerKeysLoadNotice(down('host_other_workspace'))).toBe(
       'Pi host is serving another workspace.'
     )

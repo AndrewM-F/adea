@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { startCpuBound } from './support/cpu-time'
 import { decodeRuntimeActivityPayload as decodePublicActivityPayload } from '@adea-ai/types/dev-runtime-activity'
 
 import {
@@ -551,6 +552,11 @@ describe('line attribution evidence (#405)', () => {
     expect(isAttributableLine('  });')).toBe(false)
     expect(isAttributableLine('  x();')).toBe(true)
     expect(attributionLineText('value\t \r')).toBe('value')
+    // Regression: a wide gap inside a line cost time that grows with the square of its width.
+    const wide = `a${' '.repeat(100_000)}b`
+    const stop = startCpuBound()
+    expect(attributionLineText(wide)).toBe(wide)
+    expect(stop()).toBeLessThan(1_000)
     expect(splitLineDigests(digest + digest)).toEqual([digest, digest])
     expect(splitLineDigests('xyz')).toBeUndefined()
   })

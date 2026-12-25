@@ -156,9 +156,23 @@ describe('desktop folder flow', () => {
     installShell(async () => ({ paths: [], chooserMissing: true }))
     const said: string[] = []
 
-    expect(await pickDesktopFolder((message) => said.push(message))).toBeNull()
+    expect(
+      await pickDesktopFolder({ onChooserMissing: (message) => said.push(message) })
+    ).toBeNull()
     expect(said).toEqual([FOLDER_CHOOSER_MISSING])
     expect(FOLDER_CHOOSER_MISSING).toContain('zenity')
+  })
+
+  // Settings shows its path field then; null reads as a cancel, and the pick seemed to do nothing.
+  test('a caller with a path field can tell a picker that cannot open from a cancel', async () => {
+    installShell(async () => ({ paths: [], chooserMissing: true }))
+    await expect(pickDesktopFolder({ orThrow: true })).rejects.toThrow('folder_picker_unavailable')
+    installShell(async () => {
+      throw new Error('folder_picker_unavailable')
+    })
+    await expect(pickDesktopFolder({ orThrow: true })).rejects.toThrow('folder_picker_unavailable')
+    installShell(async () => ({ paths: [] }))
+    expect(await pickDesktopFolder({ orThrow: true })).toBeNull()
   })
 
   test('a shell without a native picker resolves null', async () => {

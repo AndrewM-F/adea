@@ -452,6 +452,24 @@ describe('GitLab registration and remotes', () => {
       ])
     }
   )
+
+  test('every way git writes a GitLab remote names the same project', () => {
+    for (const remote of [
+      // GitLab's documented address for networks that block port 22.
+      'ssh://git@altssh.gitlab.com:443/acme/widgets.git',
+      'ssh://git@gitlab.com:22/acme/widgets.git',
+      'gitlab.com:acme/widgets.git',
+      'git@gitlab.com:acme/widgets.git/',
+      'git@gitlab.com:/acme/widgets.git',
+      'https://gitlab.com/acme/widgets.git/',
+    ])
+      expect(parseGitLabRemote(remote, ['gitlab.com']), remote).toEqual({
+        host: 'gitlab.com',
+        fullPath: 'acme/widgets',
+      })
+    expect(() => parseGitLabRemote('https://altssh.gitlab.com/a/b', ['gitlab.com'])).toThrow()
+    expect(() => parseGitLabRemote('file:///srv/widgets.git', ['gitlab.com'])).toThrow()
+  })
 })
 
 describe('merge request read models', () => {
@@ -1333,6 +1351,55 @@ describe('merge request writes', () => {
     ).toBe('invalid_state')
   })
 
+  test('a blocked merge, auto-merge or branch update plan cannot be committed', async () => {
+    const { run, calls } = harness(
+      baseResponder(
+        (path, call) => {
+          if (path === 'graphql' && queryOf(call).includes('mergeRequest(iid'))
+            return json({
+              data: {
+                project: {
+                  mergeRequest: mrNode({
+                    draft: false,
+                    title: 'Add widget support',
+                    headPipeline: {
+                      status: 'FAILED',
+                      jobs: { nodes: [{ status: 'FAILED', allowFailure: false }] },
+                    },
+                  }),
+                },
+              },
+            })
+          if (methodOf(call) !== 'GET') return json({})
+          return undefined
+        },
+        { draft: false, title: 'Add widget support' }
+      )
+    )
+    for (const [pair, body, code] of [
+      ['merge', { method: 'squash', deleteBranch: false }, 'invalid_state'],
+      ['autoMerge', { enabled: false }, 'already_completed'],
+      ['syncBranch', { method: 'merge' }, 'unsupported_capability'],
+    ] as const) {
+      const plan = valueOf<Plan>(
+        await run(`dev.gitlab.${pair}Plan`, {
+          pullRequestId: MR_ID,
+          expectedHeadSha: HEAD,
+          ...body,
+        })
+      )
+      expect(plan.blockers[0]?.code).toBe(code)
+      const commit = await run(`dev.gitlab.${pair}Commit`, {
+        planId: plan.id,
+        planDigest: plan.digest,
+      })
+      expect(errorCode(commit)).toBe(code)
+    }
+    expect(calls.filter((call) => call.args[1] !== 'graphql' && methodOf(call) !== 'GET')).toEqual(
+      []
+    )
+  })
+
   test('draft toggles travel through the title prefix', async () => {
     const { run, calls } = harness(
       baseResponder((path, call) =>
@@ -1406,6 +1473,7 @@ describe('merge request writes', () => {
                 draft: false,
                 title: 'Add widget support',
                 detailedMergeStatus: 'MERGEABLE',
+                reviewers: { nodes: [] },
                 headPipeline: null,
               }),
             },
@@ -1911,6 +1979,31 @@ describe('rate-limit resilience, caching and pacing', () => {
     const recovered = valueOf<{ login: string }>(await run('dev.gitlab.account', {}))
     expect(recovered.login).toBe('dana')
     expect(calls.length).toBe(callsAtLimit + 1)
+  })
+
+  test('a number in a project, merge request or address is not read as an HTTP status', async () => {
+    let stderr = ''
+    const { run } = harness(() => ({ exitCode: 1, stderr }))
+    const failure = async () => errorCode(await run('dev.gitlab.account', {}))
+    // Offline, glab repeats the address it asked for.
+    stderr =
+      'Get "https://gitlab.com/api/v4/projects/acme%2Fw/merge_requests/401": dial tcp: lookup gitlab.com: no such host.'
+    expect(await failure()).toBe('remote_unavailable')
+    // A refusal with a list of reasons carries no status at all.
+    stderr =
+      'glab: map[message:[Another open merge request already exists for this source branch: !404]]+'
+    expect(await failure()).toBe('invalid_state')
+    for (const [text, code] of [
+      ['glab: 401 Unauthorized (HTTP 401)', 'unauthenticated'],
+      ['glab: HTTP 401', 'unauthenticated'],
+      ['glab: 404 Project Not Found (HTTP 404)', 'not_found'],
+      ['glab: 403 Forbidden (HTTP 403)', 'unauthorized'],
+      ['glab: 500 Internal Server Error (HTTP 500)', 'remote_unavailable'],
+      ['glab: 429 Too Many Requests (HTTP 429)', 'rate_limited'],
+    ] as const) {
+      stderr = text
+      expect(await failure(), text).toBe(code)
+    }
   })
 
   test('uses tiered default TTLs so account, project, repositories, and summaries stay warm across project switches', async () => {

@@ -1,4 +1,4 @@
-import type { Scope } from '@adea-ai/types/dev-runtime'
+import type { DevError, Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_session_archive,
   devOperationMetadataFor_dev_session_delete,
@@ -14,7 +14,12 @@ import { retireLiveWorktreesRead } from '../worktree-list'
 
 export type DevNavActionResult<T = undefined> =
   | Readonly<{ ok: true; value: T }>
-  | Readonly<{ ok: false; message: string; code?: string }>
+  | Readonly<{
+      ok: false
+      message: string
+      code?: string
+      remediation?: DevError['remediation']
+    }>
 
 export type Execute = Pick<DevRuntimeService, 'execute'>
 
@@ -26,7 +31,8 @@ export async function run<T>(
   try {
     const reply = await runtime.execute(buildDevCommandFromMetadata(metadata, fields))
     if (reply.ok) return { ok: true, value: reply.value as T }
-    return { ok: false, message: reply.error.message, code: reply.error.code }
+    const { message, code, remediation } = reply.error
+    return { ok: false, message, code, ...(remediation ? { remediation } : {}) }
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : 'The runtime refused.' }
   } finally {

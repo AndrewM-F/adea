@@ -195,7 +195,8 @@ export function NewConversationSurface(props: {
             id: `setup:${setup.block()!.kind}`,
             label: setup.block()!.text,
             provider: 'Setup',
-            disabledReason: setup.block()!.text,
+            // The label is the reason: naming it again would show it twice in the row.
+            disabledReason: '',
           },
         ]
       : []),

@@ -2,6 +2,9 @@
 // catalog is signed (so the archives are the ones Adea published) and may carry icons pinned by
 // hash, so the App Library can show them before an install.
 import { generateKeyPairSync, sign } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { describe, expect, test } from 'bun:test'
 
@@ -10,7 +13,9 @@ import {
   verifyCatalog,
   type CatalogBody,
 } from '../shell/src/app-packages/catalog'
-import { allowOpaqueFrame, frameResponse } from '../shell/src/app-packages/frame'
+import { allowOpaqueFrame, framePath, frameResponse } from '../shell/src/app-packages/frame'
+import { createAppPackagesHost } from '../shell/src/app-packages/host'
+import { packTarGz } from '../shell/src/app-packages/pack'
 import {
   builtInAppSources,
   COMMUNITY_SOURCE_ID,
@@ -135,6 +140,56 @@ describe('framed app CSP', () => {
     expect(
       frameResponse({ ...base, allowLoopbackFrame: true }).headers.get('content-security-policy')
     ).toContain('frame-src http://127.0.0.1:*')
+  })
+})
+
+describe("a framed app's document", () => {
+  const id = 'dev.example.notes'
+  const manifest = {
+    schema: 'adea.app/v1',
+    id,
+    version: '1.0.0',
+    name: 'Notes',
+    publisher: 'Example',
+    description: 'Quick notes.',
+    kind: 'module',
+    sdk: 1,
+    module: { entry: 'main.js' },
+    permissions: [],
+    minAdea: '0.1.0',
+  }
+
+  test('is served only at the address the window is given', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-frame-'))
+    try {
+      const archive = packTarGz([
+        { path: 'adea-app.json', data: Buffer.from(JSON.stringify(manifest)) },
+        { path: 'main.js', data: Buffer.from('export default {}') },
+      ])
+      const host = createAppPackagesHost({
+        root,
+        releaseBase: 'https://releases.test/',
+        vault: { get: () => undefined, set: () => {}, delete: () => {} } as never,
+        adeaVersion: '1.0.0',
+        builtInSources: [],
+        policyPath: null,
+        sidecarSandbox: null,
+        fetch: (async () => new Response(new Uint8Array(archive))) as never,
+      })
+      const link = await host.addLink(
+        'https://github.com/author/notes/releases/download/v1.0.0/notes.tar.gz'
+      )
+      if (link.kind !== 'package') throw new Error('not a package')
+      await host.installStaged(link.preview.token, [])
+      const origin = 'http://127.0.0.1:41234'
+      const [app] = await host.loadable()
+      expect(host.serve(app!.frame!, origin).status).toBe(200)
+      const base = `/__apps/${id}/1.0.0/`
+      for (const path of ['__frame', '__frame/', '__frame/key', framePath('dev.example.other')])
+        expect(host.serve(base + path, origin).status).toBe(404)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

@@ -128,6 +128,29 @@ export function wheelDelta(
   return { x: delta.x * unit * scaleX, y: delta.y * unit * scaleY }
 }
 
+/**
+ * Whether a wheel moves the pane around a page drawn larger than it, before the page itself: as in
+ * a browser zoomed with two fingers, the page scrolls once the pane is at its edge.
+ */
+export function wheelScrollsPane(
+  delta: Point,
+  pane: Readonly<{
+    scrollLeft: number
+    scrollTop: number
+    scrollWidth: number
+    scrollHeight: number
+    clientWidth: number
+    clientHeight: number
+  }>
+): boolean {
+  const sideways = Math.abs(delta.x) > Math.abs(delta.y)
+  const by = sideways ? delta.x : delta.y
+  const at = sideways ? pane.scrollLeft : pane.scrollTop
+  const end = sideways ? pane.scrollWidth - pane.clientWidth : pane.scrollHeight - pane.clientHeight
+  // A fractional zoom leaves a scroll less than a pixel from its end.
+  return by < 0 ? at > 0 : by > 0 && end - at >= 1
+}
+
 /** The pane's size as the lane's viewport: whole CSS pixels within the runtime's bounds. */
 export function viewportFor(box: Size): Size {
   return {

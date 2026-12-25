@@ -994,3 +994,29 @@ test('a New conversation draft of one workspace does not open in another after a
     browser.restore()
   }
 })
+
+test('opening the signed-in workspace keeps a New conversation draft of this computer’s own', async () => {
+  const browser = installBrowserStorage(new MemoryStorage())
+  const local: WorkspacePersistenceOwner = { kind: 'device-local', id: 'this-computer' }
+  const account: WorkspacePersistenceOwner = { kind: 'principal', id: 'signed-in-person' }
+  let mount = mountPersistenceProvider(() => local)
+  try {
+    await tick()
+    workspaceStore.getState().switchWorkspace('this-computer')
+    workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, 'Half a sentence')
+    // The desktop unmounts the local workspace, opens the signed-in one, then mounts it.
+    mount.dispose()
+    workspaceStore.getState().switchWorkspace('workspace-work')
+    mount = mountPersistenceProvider(() => account)
+    await tick()
+    expect(workspaceStore.snapshot().drafts[NEW_CONVERSATION_DRAFT] ?? '').toBe('')
+
+    mount.dispose()
+    mount = mountPersistenceProvider(() => local)
+    await tick()
+    expect(workspaceStore.snapshot().drafts[NEW_CONVERSATION_DRAFT]).toBe('Half a sentence')
+  } finally {
+    mount.dispose()
+    browser.restore()
+  }
+})

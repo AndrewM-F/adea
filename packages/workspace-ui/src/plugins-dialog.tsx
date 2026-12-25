@@ -44,11 +44,12 @@ import { ItemGroup, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Blocks, Check, ChevronDown, ChevronUp, Filter, ShieldCheck } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, flush, For, Loading, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { PluginLogo } from './plugin-logo'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 
 // Skills load when Skills is chosen, never with the plugin catalog.
 const SkillsPane = lazy(() => import('./skills-pane'))
@@ -63,6 +64,7 @@ import {
   filterWorkspacePlugins,
   getPopularWorkspacePlugins,
   groupWorkspacePlugins,
+  isListedPlugin,
   type WorkspacePluginFilter,
 } from './plugins'
 
@@ -77,6 +79,9 @@ const DEFAULT_TAB: Readonly<Record<PluginsCategory, PluginTab>> = {
 
 const categoryOf = (tab: PluginTab): PluginsCategory =>
   tab === 'skills-discover' || tab === 'skills-installed' ? 'skills' : 'plugins'
+
+/** The workspace whose catalog last had nothing to list, so reopening goes straight to Skills. */
+let emptyCatalogIdentity: string | undefined
 
 function CategorySwitch(props: {
   value: PluginsCategory
@@ -313,12 +318,14 @@ function AppActivationSection(props: { activation: WorkspaceAppActivation }) {
 }
 
 function PluginDetail(props: {
+  actionRef: (element: HTMLButtonElement) => void
   onUpdate: () => void
   onUninstall?: () => void
   plugin: WorkspacePlugin
   saving: boolean
 }) {
   const activation = () => workspaceAppActivation(props.plugin)
+  const unavailable = () => props.saving || props.plugin.installationStatus !== 'available'
   const installationNotice = () => {
     switch (props.plugin.installationStatus) {
       case 'pending-authorization':
@@ -352,10 +359,14 @@ function PluginDetail(props: {
       badges={<Badge variant="outline">{props.plugin.sourceId ?? props.plugin.source}</Badge>}
       action={
         <Button
+          ref={props.actionRef}
           type="button"
           variant={props.plugin.installed ? 'outline' : 'default'}
-          disabled={props.saving || props.plugin.installationStatus !== 'available'}
-          onClick={() => props.onUpdate()}
+          // Not `disabled`: Add keeps the keyboard focus it was pressed with while it installs.
+          aria-disabled={unavailable() ? 'true' : undefined}
+          onClick={() => {
+            if (!unavailable()) props.onUpdate()
+          }}
         >
           <Show when={props.saving}>
             <Spinner size="inline" label={false} />
@@ -533,6 +544,8 @@ export function PluginsDialog(props: {
   open: boolean
   provider?: WorkspacePluginsProvider
   navigation?: AppLibraryNavigation
+  /** Set while nobody is signed in: browsing is open, but adding a plugin offers this. */
+  onSignIn?: () => void
   /** Skills on this computer; without a client the tab says ADEA must be open on it. */
   skills?: {
     client?: SkillsClientLoader
@@ -566,7 +579,18 @@ export function PluginsDialog(props: {
   const [catalogState, setCatalogState] = createSignal<
     'idle' | 'loading' | 'ready' | 'stale' | 'verification-failure' | 'unavailable'
   >('idle')
-  const [tab, setTab] = createSignal<PluginTab>('marketplace')
+  // With nothing to add and nothing installed, there is no Plugins catalog to switch to: Skills is
+  // all there is. A failed or unfinished load says nothing, so it keeps the catalog in view.
+  const pluginsHidden = createMemo(() => {
+    if (props.navigation) return false
+    const identity = cacheIdentity()
+    return loadedIdentity() === identity
+      ? !plugins().some(isListedPlugin)
+      : emptyCatalogIdentity === identity
+  })
+  const [chosenTab, setTab] = createSignal<PluginTab>('marketplace')
+  const tab = (): PluginTab =>
+    pluginsHidden() && categoryOf(chosenTab()) === 'plugins' ? DEFAULT_TAB.skills : chosenTab()
   const category = () => categoryOf(tab())
   // Each catalog reopens on the tab it was left on.
   const lastTab: Record<PluginsCategory, PluginTab> = { ...DEFAULT_TAB }
@@ -660,14 +684,17 @@ export function PluginsDialog(props: {
   // The catalog's own condition, while the list it describes is shown.
   createNoticeToast(
     () =>
-      props.open && catalogState() === 'stale' && status() === 'idle'
+      props.open && !pluginsHidden() && catalogState() === 'stale' && status() === 'idle'
         ? 'Registry offline. Showing the last good catalog.'
         : undefined,
     { key: 'plugins-catalog-stale', tone: 'warning', persistent: true }
   )
   createNoticeToast(
     () =>
-      props.open && catalogState() === 'verification-failure' && status() === 'idle'
+      props.open &&
+      !pluginsHidden() &&
+      catalogState() === 'verification-failure' &&
+      status() === 'idle'
         ? 'Latest catalog failed verification.'
         : undefined,
     { key: 'plugins-catalog-unverified', persistent: true }
@@ -700,6 +727,7 @@ export function PluginsDialog(props: {
         ?.list()
         .then((items) => {
           if (!current()) return
+          emptyCatalogIdentity = items.some(isListedPlugin) ? undefined : identity
           setPlugins(items)
           setLoadedIdentity(identity)
           setStatus('idle')
@@ -729,9 +757,29 @@ export function PluginsDialog(props: {
     setSelectedId(null)
     props.onClose()
   }
+  let detailAction: HTMLButtonElement | undefined
+  /** A new catalog draws the open plugin again: focus that went with the old one goes to its action. */
+  const keepDetailFocus = () => {
+    flush()
+    const active = document.activeElement
+    if (!active || active === document.body || active.getAttribute('role') === 'dialog')
+      detailAction?.focus()
+  }
   const update = async (plugin: WorkspacePlugin) => {
     const provider = props.provider
     if (!props.open || !provider || status() === 'saving') return
+    const signIn = props.onSignIn
+    if (signIn) {
+      notifyInfo('Adding a plugin needs an ADEA account.', {
+        key: 'plugins-install-error',
+        action: () => (
+          <Button type="button" variant="outline" size="xs" onClick={() => signIn()}>
+            Sign in
+          </Button>
+        ),
+      })
+      return
+    }
     const identity = cacheIdentity()
     const revision = installRevision
     const current = () =>
@@ -747,6 +795,7 @@ export function PluginsDialog(props: {
       setPlugins(items)
       setStatus('idle')
       setCatalogState(provider.getState?.() ?? 'ready')
+      keepDetailFocus()
     } catch (error) {
       if (!current()) return
       // An install rejection — a stale snapshot, a policy refusal, an unknown
@@ -776,6 +825,7 @@ export function PluginsDialog(props: {
       setPlugins(items)
       setStatus('idle')
       setCatalogState(provider.getState?.() ?? 'ready')
+      keepDetailFocus()
     } catch (error) {
       if (!current()) return
       // Like an install refusal, a failed uninstall keeps the catalog on screen.
@@ -799,7 +849,11 @@ export function PluginsDialog(props: {
         tabs={tabs()}
         tab={tab()}
         tabsLabel={category() === 'skills' ? 'Skills view' : 'Plugins view'}
-        tabsLeading={<CategorySwitch value={category()} onChange={switchCategory} />}
+        tabsLeading={
+          <Show when={!pluginsHidden()}>
+            <CategorySwitch value={category()} onChange={switchCategory} />
+          </Show>
+        }
         onTabChange={(value) => setTab(value as PluginTab)}
         renderSupplementalView={(value) =>
           value === 'navigation' ? (
@@ -878,6 +932,7 @@ export function PluginsDialog(props: {
         )}
         renderDetail={(plugin) => (
           <PluginDetail
+            actionRef={(element) => (detailAction = element)}
             onUpdate={() => void update(plugin)}
             onUninstall={
               props.provider?.requestUninstall ? () => void uninstall(plugin) : undefined

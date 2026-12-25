@@ -204,6 +204,18 @@ export type SpendAlertService = Readonly<{
   read(): Promise<SpendAlertNotice | undefined>
 }>
 
+/** Where a clicked system notice opens. */
+export type NoticeOpenTarget =
+  | Readonly<{ kind: 'session'; runtimeSessionId: string }>
+  | Readonly<{ kind: 'conversation'; workspaceId: string; channelId: string }>
+  /** Settings, Machines: a machine waits for a password. */
+  | Readonly<{ kind: 'machines' }>
+
+/** The desktop's system notices; a click on one opens its place here. */
+export type NoticeOpensService = Readonly<{
+  watch(open: (target: NoticeOpenTarget) => void): () => void
+}>
+
 /** Where new worktrees go on this computer (the shell's dev-runtime/worktrees/location). */
 export type WorktreeLocation = 'project' | 'home' | 'custom'
 
@@ -234,7 +246,6 @@ export type WorkspacePreferences = Readonly<{
   quietHours: QuietHours
   /** Each agent's Customize › Notifications switches, by agent id. Saved on this computer. */
   agentNotifications: Readonly<Record<string, AgentNotificationChoices>>
-  privateNotificationPreviews: boolean
   /**
    * Appearance › Window Opacity: how see-through the whole desktop window is. `system` follows the
    * desktop's own choice (Omarchy's Window Opacity), Opaque where the desktop keeps none. The shell
@@ -321,7 +332,6 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   appIcon: 'white',
   dictationLocale: '',
   ...defaultNotificationPreferences,
-  privateNotificationPreviews: false,
   windowOpacity: 'system',
   windowTransparency: null,
   windowGlass: null,
@@ -339,6 +349,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
 export type WorkspaceSettingsProvider = Readonly<{
   load(): Promise<WorkspacePreferences>
   save(preferences: WorkspacePreferences): Promise<WorkspacePreferences>
+  /** Changes only what `patch` names; in `agentNotifications`, only the agents it names. */
   update?(patch: Partial<WorkspacePreferences>): Promise<WorkspacePreferences>
 }>
 
@@ -717,7 +728,7 @@ export type WorkspacePlatformServices = Readonly<{
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
   connections?: WorkspaceConnectionsService
   devRuntime?: DevRuntimeService
-  /** Desktop-only native folder picker (one absolute path, or null when cancelled). */
+  /** Desktop-only native folder picker: one absolute path, null when cancelled, throws when it cannot open. */
   pickFolder?: () => Promise<string | null>
   /**
    * Desktop-only encrypted sync of this device's synced folder; omitted on the
@@ -745,6 +756,8 @@ export type WorkspacePlatformServices = Readonly<{
   thisMachineModels?: AgentHqModelConnectionsClient
   /** Desktop-only: this machine's Pi host reporting that spend reached the alert line. */
   spendAlert?: SpendAlertService
+  /** Desktop-only: where the person's clicks on system notices open. */
+  noticeOpens?: NoticeOpensService
   /** Desktop-only, and only while the Cortana add-on is active: memories agents proposed. */
   cortanaMemoryProposals?: CortanaMemoryProposalService
   /** Desktop-only: install, activate and remove the Cortana add-on from the App Library. */
@@ -803,6 +816,8 @@ export type DeviceSyncStatus = Readonly<{
   lastSyncedAt?: string
   /** Files kept beside each other because two devices changed them at once. */
   conflicts: number
+  /** Changes Adea refused for good, so the other devices never get them. */
+  refused?: number
   /** While `waiting_for_approval`: the fingerprint to match on the primary device. */
   approval?: Readonly<{ fingerprint: string; expiresAt: string }>
   /** Encrypted storage used by the workspace, when the shell could read it. */
@@ -834,10 +849,13 @@ export type SyncedBridgeContent =
   | Readonly<{ kind: 'text'; text: string; truncated: boolean }>
   | Readonly<{ kind: 'image' | 'download'; contentType: string; bytes: string }>
 
+/** Sync is off, has no signed-in account to sync with, or has not started yet. */
+export type SyncedUnavailableReason = 'off' | 'signed_out' | 'starting'
+
 export type SyncedBridge = Readonly<{
   /** The log's items, or why this machine cannot read it yet. */
   refresh(): Promise<
-    | Readonly<{ available: false; reason: 'off' | 'starting' }>
+    | Readonly<{ available: false; reason: SyncedUnavailableReason }>
     | Readonly<{ available: true; snapshot: SyncedSnapshot }>
   >
   open(id: string): Promise<SyncedBridgeContent>

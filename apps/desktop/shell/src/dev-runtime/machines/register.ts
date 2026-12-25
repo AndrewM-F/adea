@@ -23,6 +23,7 @@ import {
   devOperationDecoders,
   sanitizeMachineLabel,
 } from '../../../../../../packages/types/src/dev-runtime'
+import { sshFolderHostId } from '../../../../../../packages/types/src/machine-host'
 import {
   HARNESS_FAMILIES,
   MachineError,
@@ -35,6 +36,11 @@ import type { SshAskpass } from '../../herdr-core/askpass'
 import type { MachineLiveness } from '../../herdr-core/machine-liveness'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import { RootError, type MachineRoots, type RootErrorCode } from '../../herdr-core/machine-roots'
+import {
+  ControlGrantStoreError,
+  isSshTarget,
+  type ControlGrantStore,
+} from '../../pi-device/control-grants'
 import type { ChannelAuthority } from '../channel/authority'
 import { mapCoreError } from '../terminal/core-terminals'
 import { devError } from '../dev-error'
@@ -235,6 +241,8 @@ export function registerMachinesRuntime(input: {
   askpass?: Pick<SshAskpass, 'pending' | 'answer'>
   /** Nicknames, kinds, directions and removed hosts; without it machines are listed bare. */
   meta?: MachineMeta
+  /** The app's own control grants: a removed machine's are revoked. */
+  grants?: Pick<ControlGrantStore, 'revokeTarget'>
   now?: () => number
 }): MachinesRuntimeRegistration {
   const now = input.now ?? Date.now
@@ -451,6 +459,14 @@ export function registerMachinesRuntime(input: {
         const name = body.name as string
         const known = (await input.machines.list()).find((machine) => machine.name === name)
         if (!known) throw new MachineError('unknown_machine', `no machine named ${name}`)
+        // Before the machine goes, so a failure here never leaves its access behind. A grants file
+        // that cannot be read refuses every peer already, and must not keep the machine.
+        try {
+          const target = sshFolderHostId(name)
+          if (isSshTarget(target)) input.grants?.revokeTarget(target)
+        } catch (error) {
+          if (!(error instanceof ControlGrantStoreError)) throw error
+        }
         await input.machines.remove(name)
         const description = meta?.describe({ ssh: name }) ?? {}
         meta?.forget({ ssh: name })

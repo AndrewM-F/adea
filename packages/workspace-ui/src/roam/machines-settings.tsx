@@ -16,6 +16,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { createSignal, For, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { createRoamValue } from './live-value'
 import { machineBlockedCopy, machineErrorCopy } from './machines-model'
 import { SshMachineDialog, type SshMachine } from './ssh-machine-dialog'
@@ -65,6 +66,7 @@ export function RoamMachinesSettings(props: { roam: RoamConnection<RoamMachineOp
   return (
     <>
       <SettingsSection
+        ref={keepFocus}
         title="Machines agents work on"
         help="Tools, files and terminals run on the machine you pick. The agent and its keys stay on this computer."
         action={

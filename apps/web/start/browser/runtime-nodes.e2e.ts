@@ -1,6 +1,7 @@
 import { type APIResponse } from '@playwright/test'
 import { expect, test } from './fixtures'
 
+import { MINIMUM_DEVICE_SOFTWARE_VERSION } from '../../src/server/runtime-node-request'
 import { Client } from './request-client'
 
 // Runtime node identity against the real isolated backend. A guest owns the
@@ -41,6 +42,13 @@ async function keypair() {
 /** An unrelated 32-byte value: the host stores the X25519 key, it never signs. */
 function encryptionKey(seed: string) {
   return Buffer.from(seed.padEnd(32, '.').slice(0, 32)).toString('base64url')
+}
+
+/** A key's stable public identity: the SHA-256 of its raw bytes. */
+async function fingerprint(publicKey: string) {
+  return Buffer.from(
+    await crypto.subtle.digest('SHA-256', Buffer.from(publicKey, 'base64url'))
+  ).toString('base64url')
 }
 
 const desktop = (origin: string) => ({ origin, 'x-adea-client': 'desktop' })
@@ -93,7 +101,7 @@ test('a device pairs, proves liveness, rotates its key, and is revoked', async (
       kind: 'local_device',
       keys: keys(signing.publicKey, 'playwright-encryption'),
       platform: 'macOS 26.0 arm64',
-      softwareVersion: '0.20.0',
+      softwareVersion: MINIMUM_DEVICE_SOFTWARE_VERSION,
       trustMetadata: { arch: 'arm64' },
     }
     const pairing = await own.post(nodesUrl, { data: { kind: 'local_device' } })
@@ -157,7 +165,10 @@ test('a device pairs, proves liveness, rotates its key, and is revoked', async (
       'lastProofAt',
       'pairingState',
     ])
-    expect(discovery.discovery).toEqual({ state: 'unavailable', code: 'CONTROL_PLANE_UNAVAILABLE' })
+    expect(discovery.discovery).toEqual({
+      state: 'unavailable',
+      code: 'CONTROL_PLANE_UNAVAILABLE',
+    })
     expect(discovery.connections).toEqual([])
     expect((await foreign.get(connectionsUrl)).status()).toBe(404)
     expect((await own.get(`${nodesUrl}/${crypto.randomUUID()}/connections`)).status()).toBe(404)
@@ -232,9 +243,21 @@ test('a device pairs, proves liveness, rotates its key, and is revoked', async (
     )
     expect(healthy.health).toBe('healthy')
 
-    // Rotation: the replacement key signs its own rotation, so the old key can
-    // retire while the new one is already proven.
+    // Rotation: the replacement key signs its own rotation and the current key
+    // approves the keys that take over, so the old key can retire while the new
+    // one is already proven.
     const rotatedKeys = await keypair()
+    const replacements = keys(rotatedKeys.publicKey, 'playwright-encryption-2')
+    const approve = async (key: typeof signing, challengeId: string, nonce: string) => {
+      const named = await Promise.all(
+        ['signing', 'command_encryption'].map((role) =>
+          fingerprint(replacements.find((item) => item.role === role)!.publicKey)
+        )
+      )
+      return key.sign(
+        `adea-runtime-node-rotation-approval:v1:${node.id}:${challengeId}:${nonce}:${named.join(':')}`
+      )
+    }
     const rotateMessage = (challengeId: string, nonce: string) =>
       `adea-runtime-node-rotation:v1:${node.id}:${challengeId}:${nonce}`
     const rotationChallenge = (
@@ -247,8 +270,32 @@ test('a device pairs, proves liveness, rotates its key, and is revoked', async (
         await own.post(`${nodesUrl}/${node.id}/rotate`, {
           data: {
             challengeId: rotationChallenge.challengeId,
-            keys: keys(rotatedKeys.publicKey, 'playwright-encryption-2'),
+            currentKeySignature: await approve(
+              signing,
+              rotationChallenge.challengeId,
+              rotationChallenge.nonce
+            ),
+            keys: replacements,
             signature: await signing.sign(
+              rotateMessage(rotationChallenge.challengeId, rotationChallenge.nonce)
+            ),
+          },
+        })
+      ).status()
+    ).toBe(400)
+    // So is one only the replacement signed.
+    expect(
+      (
+        await own.post(`${nodesUrl}/${node.id}/rotate`, {
+          data: {
+            challengeId: rotationChallenge.challengeId,
+            currentKeySignature: await approve(
+              rotatedKeys,
+              rotationChallenge.challengeId,
+              rotationChallenge.nonce
+            ),
+            keys: replacements,
+            signature: await rotatedKeys.sign(
               rotateMessage(rotationChallenge.challengeId, rotationChallenge.nonce)
             ),
           },
@@ -259,7 +306,12 @@ test('a device pairs, proves liveness, rotates its key, and is revoked', async (
       await own.post(`${nodesUrl}/${node.id}/rotate`, {
         data: {
           challengeId: rotationChallenge.challengeId,
-          keys: keys(rotatedKeys.publicKey, 'playwright-encryption-2'),
+          currentKeySignature: await approve(
+            signing,
+            rotationChallenge.challengeId,
+            rotationChallenge.nonce
+          ),
+          keys: replacements,
           signature: await rotatedKeys.sign(
             rotateMessage(rotationChallenge.challengeId, rotationChallenge.nonce)
           ),

@@ -82,11 +82,16 @@ const hunk = (relativePath: string): DiffHunk =>
     ],
   }) as unknown as DiffHunk
 
+const slow = new URLSearchParams(location.search).get('slow') === '1'
+let hunkStaged = false
+
 const runtime: DevRuntimeService = {
   state: () => ({ status: 'ready' }),
   preferenceScope: () => scope,
   execute: async (command) => {
     const paths = pathsOf(command)
+    // `?slow=1` answers after a frame or two, as a real git command does.
+    if (slow) await new Promise((answer) => setTimeout(answer, 60))
     switch (command.operation) {
       case 'dev.worktree.list':
         return reply(command, {
@@ -155,6 +160,12 @@ const runtime: DevRuntimeService = {
           .filter((change) => change.staged !== '.' || change.unstaged !== '.' || change.untracked)
         return reply(command, {})
       }
+      case 'dev.git.hunkStagingPlan':
+        return reply(command, { id: 'hunk-plan', digest: 'digest' })
+      case 'dev.git.hunkStagingCommit':
+        calls.push({ operation: command.operation })
+        hunkStaged = true
+        return reply(command, {})
       case 'dev.git.commit':
         calls.push({ operation: command.operation, message: String(command.body.message) })
         commits.unshift({
@@ -173,7 +184,10 @@ const runtime: DevRuntimeService = {
         return reply(command, {})
       case 'dev.git.diff':
         return reply(command, {
-          items: [hunk((command.body.path as { relativePath: string }).relativePath)],
+          items:
+            hunkStaged || !command.body.path
+              ? []
+              : [hunk((command.body.path as { relativePath: string }).relativePath)],
         })
       default:
         throw new Error(`Unexpected Source control operation: ${command.operation}`)

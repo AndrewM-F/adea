@@ -218,3 +218,18 @@ describe('Project picker picks', () => {
     picker.dispose()
   })
 })
+
+// A screen reader hears a change only in a region it already knows: one that arrives together with
+// its words can stay silent.
+test('a note about an empty list is written into a region that was already there', async () => {
+  const picker = await mountPicker()
+  const regions = [...document.querySelectorAll('[role="status"]')]
+  typeInto(picker.input, 'nothing-is-called-this')
+  for (let tick = 0; tick < 5; tick += 1) await settle()
+  const said = () => regions.map((region) => region.textContent).join('')
+  expect(said()).toContain('Nothing matches “nothing-is-called-this”.')
+  typeInto(picker.input, '')
+  for (let tick = 0; tick < 5; tick += 1) await settle()
+  expect(said()).toBe('')
+  picker.dispose()
+})

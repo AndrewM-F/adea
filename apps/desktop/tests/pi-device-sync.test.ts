@@ -474,6 +474,31 @@ describe('desktop synced folder', () => {
     }
   })
 
+  test('an edit whose answer was lost does not let the next edit replace a version never seen', async () => {
+    const w = await world()
+    w.a.write('note.txt', 'one')
+    await w.a.sync()
+    await w.b.sync()
+    w.a.write('note.txt', 'from A')
+    await w.a.sync()
+    w.b.write('note.txt', 'from B')
+    let lost = false
+    during(w.server, 'append', () => {
+      if (lost) return
+      lost = true
+      throw new TypeError('network connection lost')
+    })
+    await w.b.sync()
+    // B's write landed all the same. This round finds it, and A's version is not in B's folder yet.
+    await w.b.sync()
+    w.b.write('note.txt', 'from B again')
+    for (const device of [w.b, w.a, w.b, w.a]) await device.sync()
+    for (const device of [w.a, w.b]) {
+      const texts = device.list().map((path) => device.read(path))
+      expect(texts.toSorted()).toEqual(['from A', 'from B again'])
+    }
+  })
+
   test('status reports the last round, when it ended, and the conflict copies kept', async () => {
     const w = await world()
     expect(w.b.engine.status()).toEqual({ state: 'starting', conflicts: 0 })

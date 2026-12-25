@@ -1,3 +1,4 @@
+import { matchesSearch } from '@adea-ai/ui/lib/text'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
   scheduledTaskFollowUps,
@@ -173,14 +174,14 @@ const roleName = (role: string) => {
 }
 
 /** One line on where a job stands, for its row. */
-export function taskJobUpdate(job: NonNullable<TaskSummary['job']>): string {
+export function taskJobUpdate(job: NonNullable<TaskSummary['job']>, ask?: string): string {
   const who = roleName(job.role)
   switch (job.state) {
     case 'requested':
     case 'dispatched':
       return `${who} · Starting`
     case 'awaiting_input':
-      return `${who} · Waiting on you`
+      return `${who} · ${ask ?? 'Waiting on you'}`
     case 'manual_intervention':
       return `${who} · Needs a decision`
     case 'completed':
@@ -256,6 +257,8 @@ export function taskOverviewItem(
   signals: Readonly<{
     turn?: TaskTurnSignal
     update?: string
+    /** What the agent asks the person, read from the machine that runs the turn. */
+    ask?: string
     now?: number
     note?: TaskRunNote
   }> = {}
@@ -280,11 +283,11 @@ export function taskOverviewItem(
     (status === 'working' && !task.job && signals.note?.tone === 'blocked'
       ? signals.note.text
       : undefined) ??
-    (task.job ? taskJobUpdate(task.job) : undefined) ??
+    (task.job ? taskJobUpdate(task.job, signals.ask) : undefined) ??
     (status === 'needs_input' && !task.job && turn === 'stopped'
       ? 'The agent stopped. Open the task to decide what happens next.'
       : status === 'needs_input'
-        ? 'Waiting on you'
+        ? (signals.ask ?? 'Waiting on you')
         : taskDetails(task))
   return {
     id: task.id,
@@ -355,12 +358,7 @@ export const DEFAULT_TASK_OVERVIEW_QUERY: TaskOverviewQuery = {
 function matches(item: TaskOverviewItem, query: TaskOverviewQuery): boolean {
   if (query.projectId !== undefined && item.projectId !== query.projectId) return false
   if (query.statuses.size > 0 && !query.statuses.has(item.status)) return false
-  const needle = query.search.trim().toLocaleLowerCase()
-  if (!needle) return true
-  return (
-    item.title.toLocaleLowerCase().includes(needle) ||
-    (item.update?.toLocaleLowerCase().includes(needle) ?? false)
-  )
+  return matchesSearch(item.title, query.search) || matchesSearch(item.update ?? '', query.search)
 }
 
 export type TaskOverviewGroups = Readonly<{

@@ -871,6 +871,32 @@ describe('auto-merge and branch sync plans', () => {
     ])
   })
 
+  test('a blocked auto-merge or branch update plan cannot be committed', async () => {
+    const { run, calls } = harness((path) => {
+      if (path.startsWith('repos/acme/widgets/compare/')) return json({ ahead_by: 1, behind_by: 0 })
+      return path === 'graphql' ? summaryResponse({ mergeStateStatus: 'CLEAN' }) : undefined
+    })
+    for (const [pair, body, code] of [
+      ['autoMerge', { enabled: true, method: 'squash' }, 'invalid_state'],
+      ['syncBranch', { method: 'merge' }, 'already_completed'],
+    ] as const) {
+      const plan = valueOf<{ id: string; digest: string; blockers: { code: string }[] }>(
+        await run(`dev.github.${pair}Plan`, {
+          pullRequestId: PR_ID,
+          expectedHeadSha: HEAD,
+          ...body,
+        })
+      )
+      expect(plan.blockers.map((entry) => entry.code)).toEqual([code])
+      const commit = await run(`dev.github.${pair}Commit`, {
+        planId: plan.id,
+        planDigest: plan.digest,
+      })
+      expect(errorCode(commit)).toBe(code)
+    }
+    expect(calls.filter((call) => graphqlQuery(call).includes('mutation'))).toEqual([])
+  })
+
   test('branch sync is blocked when nothing is behind and fenced on head', async () => {
     let behind = 0
     let head = HEAD

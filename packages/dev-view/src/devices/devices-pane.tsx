@@ -240,33 +240,35 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                   Start and stop need a running session.
                 </Show>
               </p>
-              <Show
-                when={responsiveSession()}
-                fallback={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!hasDevUtilitySession(context())}
-                    onClick={startResponsive}
-                  >
-                    <Play aria-hidden="true" />
-                    Start responsive session
-                  </Button>
-                }
+              {/* One button, so it keeps focus when it turns from Start into Stop. */}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!responsiveSession() && !hasDevUtilitySession(context())}
+                onClick={() => {
+                  const session = responsiveSession()
+                  if (session) stopDevice(session)
+                  else startResponsive()
+                }}
               >
-                {(session) => (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => stopDevice(session())}
-                  >
-                    <Square aria-hidden="true" />
-                    Stop responsive session ({session().state})
-                  </Button>
-                )}
-              </Show>
+                <Show
+                  when={responsiveSession()}
+                  fallback={
+                    <>
+                      <Play aria-hidden="true" />
+                      Start responsive session
+                    </>
+                  }
+                >
+                  {(session) => (
+                    <>
+                      <Square aria-hidden="true" />
+                      Stop responsive session ({session().state})
+                    </>
+                  )}
+                </Show>
+              </Button>
             </div>
             <p class="dev-terminal-muted">Set viewport size in the Browser pane.</p>
             <Show
@@ -313,7 +315,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                         <For each={group.items}>
                           {(item) => {
                             const attached = () =>
-                              sessionItems().some(
+                              sessionItems().find(
                                 (session) =>
                                   session.inventoryId === item.id && session.state === 'attached'
                               )
@@ -324,41 +326,35 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                                 description={`${item.platform} · ${item.state}`}
                                 leading={<Smartphone aria-hidden="true" />}
                                 trailing={
-                                  <Show
-                                    when={attached()}
-                                    fallback={
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={
-                                          item.state === 'unauthorized' ||
-                                          !hasDevUtilitySession(context())
-                                        }
-                                        onClick={() => startDevice(item)}
-                                      >
-                                        <Play aria-hidden="true" />
-                                        Start
-                                      </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={
+                                      !attached() &&
+                                      (item.state === 'unauthorized' ||
+                                        !hasDevUtilitySession(context()))
                                     }
+                                    onClick={() => {
+                                      const session = attached()
+                                      if (session) stopDevice(session)
+                                      else startDevice(item)
+                                    }}
                                   >
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() => {
-                                        const session = sessionItems().find(
-                                          (entry) =>
-                                            entry.inventoryId === item.id &&
-                                            entry.state === 'attached'
-                                        )
-                                        if (session) stopDevice(session)
-                                      }}
+                                    <Show
+                                      when={attached()}
+                                      fallback={
+                                        <>
+                                          <Play aria-hidden="true" />
+                                          Start
+                                        </>
+                                      }
                                     >
                                       <Square aria-hidden="true" />
                                       Stop
-                                    </Button>
-                                  </Show>
+                                    </Show>
+                                    <span class="sr-only"> {item.name}</span>
+                                  </Button>
                                 }
                               >
                                 <span title={item.name}>{item.name}</span>

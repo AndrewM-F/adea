@@ -41,7 +41,7 @@ const summary = (id: string, name: string) =>
 const one = summary('one', 'Studio')
 const two = summary('two', 'Atelier')
 
-const box = () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')
+const box = () => document.querySelector<HTMLInputElement>('input[aria-label="Approval needed"]')
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (candidate) =>
@@ -49,7 +49,7 @@ const button = (name: string) =>
   )!
 
 function mount(
-  section: 'workspaces' | 'workspace-general' | 'privacy-data',
+  section: 'workspaces' | 'workspace-general' | 'input-notifications',
   options: { opens?: boolean; settings?: Partial<WorkspacePlatformServices['settings']> } = {}
 ) {
   const [workspace, setWorkspace] = createSignal(one)
@@ -120,7 +120,7 @@ test('an export refused for one workspace does not switch it off for the next', 
 })
 
 test('a preference that could not be saved says so', async () => {
-  mount('privacy-data', {
+  mount('input-notifications', {
     settings: {
       load: async () => defaultWorkspacePreferences,
       save: async () => {
@@ -134,8 +134,30 @@ test('a preference that could not be saved says so', async () => {
   expect(recordedTitles()).toEqual(['Couldn’t save settings. Try again.'])
 })
 
-test('preferences that could not be read say so', async () => {
+test('a preference refused after Settings closed still says so', async () => {
+  const refusal = Promise.withResolvers<never>()
+  let saving = false
   mount('privacy-data', {
+    settings: {
+      load: async () => defaultWorkspacePreferences,
+      save: () => {
+        saving = true
+        return refusal.promise
+      },
+    },
+  })
+  await until(() => box() !== null, 'the switches')
+  box()!.click()
+  await until(() => saving, 'the save')
+  dispose!()
+  dispose = undefined
+  refusal.reject(new Error('disk full'))
+  await until(() => recordedTitles().length > 0, 'the toast')
+  expect(recordedTitles()).toEqual(['Couldn’t save settings. Try again.'])
+})
+
+test('preferences that could not be read say so', async () => {
+  mount('input-notifications', {
     settings: {
       load: async () => {
         throw new Error('unreadable')

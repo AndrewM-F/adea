@@ -31,6 +31,7 @@ import type {
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import { refuseBlocked } from '../dev-error'
 import { isBranchName } from '../git/branch-name'
 import {
   ASSIGNABLE_USERS_QUERY,
@@ -132,6 +133,7 @@ type CollaborationPlan =
       headSha: string
       enabled: boolean
       method: GitHubMergeMethod
+      blockers: readonly DevError[]
       expiresAt: number
       digest: string
     }
@@ -140,6 +142,7 @@ type CollaborationPlan =
       pullRequestId: string
       headSha: string
       method: 'merge' | 'rebase'
+      blockers: readonly DevError[]
       expiresAt: number
       digest: string
     }
@@ -965,13 +968,21 @@ export function createCollaborationHandlers(
       } else if (summary.autoMerge === undefined) {
         blockers.push(planBlocker('already_completed', 'auto-merge is not enabled'))
       }
-      const facts = { kind: 'auto-merge', pullRequestId, headSha: summary.headSha, enabled, method }
+      const facts = {
+        kind: 'auto-merge',
+        pullRequestId,
+        headSha: summary.headSha,
+        enabled,
+        method,
+        blockers,
+      }
       const entry: CollaborationPlan = {
         kind: 'auto-merge',
         pullRequestId,
         headSha: summary.headSha,
         enabled,
         method,
+        blockers,
         expiresAt: ctx.now() + PLAN_TTL_MS,
         digest: digestOf(facts),
       }
@@ -1005,6 +1016,7 @@ export function createCollaborationHandlers(
           'stale_version',
           'the pull request head moved on since the plan was made'
         )
+      refuseBlocked(entry.blockers)
       if (entry.enabled)
         await graphql(
           ENABLE_AUTO_MERGE_MUTATION,
@@ -1052,12 +1064,19 @@ export function createCollaborationHandlers(
         blockers.push(
           planBlocker('conflicted', 'the branch conflicts with its base; resolve it locally')
         )
-      const facts = { kind: 'sync-branch', pullRequestId, headSha: summary.headSha, method }
+      const facts = {
+        kind: 'sync-branch',
+        pullRequestId,
+        headSha: summary.headSha,
+        method,
+        blockers,
+      }
       const entry: CollaborationPlan = {
         kind: 'sync-branch',
         pullRequestId,
         headSha: summary.headSha,
         method,
+        blockers,
         expiresAt: ctx.now() + PLAN_TTL_MS,
         digest: digestOf(facts),
       }
@@ -1095,6 +1114,7 @@ export function createCollaborationHandlers(
           'stale_version',
           'the pull request head moved on since the plan was made'
         )
+      refuseBlocked(entry.blockers)
       await graphql(
         UPDATE_BRANCH_MUTATION,
         { pr: current.nodeId, head: entry.headSha, method: entry.method.toUpperCase() },

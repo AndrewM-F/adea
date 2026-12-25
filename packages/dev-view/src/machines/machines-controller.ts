@@ -213,12 +213,26 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   const [add, setAddStep] = createSignal<AddStep>(IDLE)
   /** The hosts Add all still has to add, one at a time, after the one in progress. */
   let queued: MachineDraft[] = []
+  /** What Add all could not add. The next host's start clears a message, so they are named last. */
+  let failed: string[] = []
+  let addingAll = false
   const setAdd = (step: AddStep) => {
     setAddStep(step)
     if (step.step !== 'idle') return
     const next = queued.shift()
     // A microtask, so the add that just ended has returned before the next one starts.
-    if (next) queueMicrotask(() => void startAdd(next))
+    if (next) {
+      queueMicrotask(() => void startAdd(next))
+      return
+    }
+    if (addingAll && failed.length > 0) setActionError(`Couldn't add ${failed.join(', ')}.`)
+    addingAll = false
+    failed = []
+  }
+  /** Ends an add that did not work. */
+  const failAdd = (draft: MachineDraft) => {
+    failed.push(draft.nickname ?? draft.name)
+    setAdd(IDLE)
   }
   const [gitByRoot, setGitByRoot] = createSignal<Record<string, MachineGitStatus | string>>({})
   const refetchKey = () => {
@@ -490,7 +504,7 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     }
     if (!offers || offers.length === 0) {
       if (offers && offers.length === 0) setActionError('That machine offered no host key.')
-      setAdd(IDLE)
+      failAdd(draft)
       return
     }
     setAdd({ step: 'confirm', draft, offers })
@@ -520,7 +534,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
       setAdd({ step: 'install', draft, why: missingCore })
       return
     }
-    setAdd(IDLE)
+    if (machine) setAdd(IDLE)
+    else failAdd(draft)
     return machine
   }
 
@@ -536,7 +551,7 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
       "Couldn't trust that host key."
     )
     if (!trusted) {
-      setAdd(IDLE)
+      failAdd(draft)
       return
     }
     await addMachine(draft, false)
@@ -544,8 +559,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
 
   const cancelAdd = () => {
     queued = []
-    setAdd(IDLE)
     setActionError(undefined)
+    setAdd(IDLE)
   }
 
   /**
@@ -555,6 +570,7 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   const addAll = async (drafts: readonly MachineDraft[]) => {
     if (drafts.length === 0 || add().step !== 'idle' || busy()) return
     queued = drafts.slice(1)
+    addingAll = drafts.length > 1
     await startAdd(drafts[0]!)
   }
 

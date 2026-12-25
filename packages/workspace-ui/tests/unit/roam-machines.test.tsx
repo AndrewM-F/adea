@@ -44,6 +44,7 @@ type Answer = (input: never) => unknown
 function connection(calls: Record<string, Answer>, events: Record<string, unknown>) {
   const sent: Array<readonly [string, unknown]> = []
   const watched: string[] = []
+  let push: ((event: unknown) => void) | undefined
   const roam = {
     async call(op: string, input: never) {
       sent.push([op, input])
@@ -51,11 +52,12 @@ function connection(calls: Record<string, Answer>, events: Record<string, unknow
     },
     watch(op: string, _input: unknown, { onEvent }: { onEvent(event: unknown): void }) {
       watched.push(op)
+      push = onEvent
       if (op in events) onEvent(events[op])
       return () => {}
     },
   }
-  return { roam: roam as never, sent, watched }
+  return { roam: roam as never, sent, watched, push: (event: unknown) => push?.(event) }
 }
 const settle = async () => {
   for (let turn = 0; turn < 5; turn++) {
@@ -114,6 +116,16 @@ describe('machines settings', () => {
     expect(document.body.textContent).toContain('This device')
     expect(button('Edit Desk')).toBeDefined()
     expect(button('Edit This device')).toBeUndefined()
+  })
+
+  test('a removed machine leaves the keyboard in the list', async () => {
+    const { roam, push } = connection({}, { 'machines.watch': [DEVICE, DESK] })
+    await mount(() => <RoamMachinesSettings roam={roam} />)
+    button('Edit Desk').focus()
+    push([DEVICE])
+    await settle()
+    expect(button('Edit Desk')).toBeUndefined()
+    expect(document.activeElement).not.toBe(document.body)
   })
 
   test('adds a machine only after its key was shown and trusted', async () => {

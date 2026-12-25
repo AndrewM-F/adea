@@ -4,6 +4,7 @@ import {
   type PushNoticeKind,
   type PushPlatform,
   type PushPreferences,
+  type PushPreferencesChange,
 } from '@adea-ai/types/push'
 
 import * as native from '../native/push'
@@ -88,12 +89,20 @@ const signedInOf = (record: PushDeviceRecord): SignedIn => ({
   sessionId: record.sessionId ?? '',
 })
 
+/** How often notifications were turned off in this page: an answer from before is not remembered. */
+let forgotten = 0
+
 async function sendRegistration(
   { owner, sessionId }: SignedIn,
   address: Address,
-  extra: Readonly<{ deviceId?: string; preferences?: PushPreferences }>
+  extra: Readonly<{
+    deviceId?: string
+    preferences?: PushPreferences
+    change?: PushPreferencesChange
+  }>
 ): Promise<PushDeviceView> {
   const timeZone = timeZoneHere()
+  const asked = forgotten
   const { device } = await remoteClient().relayJson<{ device: PushDeviceView }>(path('/devices'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -112,7 +121,7 @@ async function sendRegistration(
     timeZone,
     preferences: device.preferences,
   }
-  await writePushDeviceRecord(record)
+  if (asked === forgotten) await writePushDeviceRecord(record)
   return device
 }
 
@@ -174,6 +183,22 @@ export async function readPushState(): Promise<PushState> {
     : { state: 'off' }
 }
 
+/** Names the device again, with its choices only for a server that forgot them. */
+const sameDevice = ({ deviceId, preferences }: PushDeviceRecord) => ({
+  deviceId,
+  // An empty change leaves the ones the server has.
+  ...(preferences ? { preferences, change: {} } : {}),
+})
+
+/**
+ * This account's registration here from before the browser or phone took the permission back.
+ * Turning notifications off in Octy forgets it.
+ */
+async function registeredBefore({ owner }: SignedIn) {
+  const record = await readPushDeviceRecord().catch(() => undefined)
+  return record?.owner === owner ? sameDevice(record) : {}
+}
+
 /** Turns notifications on. Call it from a tap: that is when browsers and phones may ask. */
 export async function enablePush(signedIn: SignedIn): Promise<PushState> {
   const support = currentSupport()
@@ -181,7 +206,14 @@ export async function enablePush(signedIn: SignedIn): Promise<PushState> {
     const device = await native.register()
     if (device === 'denied') return { state: 'blocked' }
     if (device === 'unsupported') return { state: 'unavailable', reason: 'unsupported' }
-    return { state: 'on', device: await sendRegistration(signedIn, nativeAddress(device), {}) }
+    return {
+      state: 'on',
+      device: await sendRegistration(
+        signedIn,
+        nativeAddress(device),
+        await registeredBefore(signedIn)
+      ),
+    }
   }
   if (support !== 'web') return { state: 'unavailable', reason: support }
   // First, while the tap still counts: a request in between would lose it in Safari.
@@ -190,11 +222,24 @@ export async function enablePush(signedIn: SignedIn): Promise<PushState> {
   if (permission !== 'granted') return { state: 'off' }
   const { publicKey } = await readStatus()
   if (!publicKey) return { state: 'unavailable', reason: 'unsupported' }
-  return { state: 'on', device: await sendRegistration(signedIn, await subscribe(publicKey), {}) }
+  return {
+    state: 'on',
+    device: await sendRegistration(
+      signedIn,
+      await subscribe(publicKey),
+      await registeredBefore(signedIn)
+    ),
+  }
 }
 
-/** Saves what this device wants to hear about. */
-export async function savePushPreferences(preferences: PushPreferences): Promise<PushDeviceView> {
+/**
+ * Saves one change (without `change`, every choice) to what this device wants to hear about.
+ * `preferences` is what the page shows with it, for a server that has none; the answer also has what another page changed.
+ */
+export async function savePushPreferences(
+  preferences: PushPreferences,
+  change?: PushPreferencesChange
+): Promise<PushDeviceView> {
   const record = await readPushDeviceRecord()
   if (!record) throw new Error('This device is not registered')
   const support = currentSupport()
@@ -203,12 +248,13 @@ export async function savePushPreferences(preferences: PushPreferences): Promise
   return sendRegistration(
     signedInOf(record),
     { platform, address: record.address, ...(platform === 'ios' ? { channel } : {}) },
-    { deviceId: record.deviceId, preferences }
+    { deviceId: record.deviceId, preferences, ...(change ? { change } : {}) }
   )
 }
 
 /** Stops notifications here: the server forgets the address, and the browser or phone drops it. */
 export async function forgetPushDevice(): Promise<void> {
+  forgotten += 1
   const record = await readPushDeviceRecord().catch(() => undefined)
   // The address goes even when the server cannot be told; its next push then finds nobody.
   await Promise.allSettled([
@@ -262,10 +308,7 @@ export async function renewPushDevice(signedIn: SignedIn): Promise<void> {
     Date.now() - record.registeredAt < RENEW_MS
   )
     return
-  await sendRegistration(signedIn, address, {
-    deviceId: record.deviceId,
-    ...(record.preferences ? { preferences: record.preferences } : {}),
-  })
+  await sendRegistration(signedIn, address, sameDevice(record))
 }
 
 /** The phone gave this app another address while it was open. */

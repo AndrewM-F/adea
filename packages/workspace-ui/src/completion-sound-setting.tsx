@@ -105,8 +105,11 @@ export function CompletionSoundSetting(props: {
             type="button"
             variant="outline"
             size="sm"
-            disabled={choosing()}
-            onClick={() => void chooseFile()}
+            // Not `disabled`: it still has keyboard focus when the file window closes.
+            aria-disabled={choosing() ? 'true' : undefined}
+            onClick={() => {
+              if (!choosing()) void chooseFile()
+            }}
           >
             Choose file
           </Button>

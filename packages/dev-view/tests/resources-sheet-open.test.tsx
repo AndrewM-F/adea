@@ -163,6 +163,8 @@ const measured = (worktreeId: string) => ({
   sourceBytes: String(1024 * 1024),
   buildBytes: '0',
 })
+const button = (name: string) =>
+  [...document.querySelectorAll('button')].find((each) => each.textContent?.trim() === name)!
 const text = () => document.body.textContent ?? ''
 
 test('a server is not called orphaned when the worktree list could not be read', async () => {
@@ -256,6 +258,45 @@ test('the port of a server in an ADEA terminal is counted as ADEA', async () => 
   )
   await waitFor(() => text().includes('postgres'), 'the servers')
   expect(text()).toContain('1 ADEA · 1 other')
+})
+
+test('servers with the same name can be told apart in the clean-up review', async () => {
+  open(
+    runtimeWith({
+      'dev.resources.snapshot': () => ({
+        ...snapshotWith('wt-1')(),
+        foreign: [
+          { ...server('one', 5173), label: 'node', residentBytes: String(300 * 1024 * 1024) },
+          { ...server('two', 5174), label: 'node' },
+        ],
+      }),
+      'dev.worktree.list': () => ({ items: [listed('wt-1')] }),
+    })
+  )
+  await waitFor(() => text().includes(':5174'), 'the servers')
+  button('Clean up').click()
+  await waitFor(() => text().includes('Nothing runs until you confirm.'), 'the review')
+  expect(text()).toContain('Holding a port · :5173 · 300 MB')
+  expect(text()).toContain('Holding a port · :5174')
+})
+
+test('each view of the sheet opens at its top, and the list keeps its place', async () => {
+  open(
+    runtimeWith({
+      'dev.resources.snapshot': snapshotWith('wt-1'),
+      'dev.worktree.list': () => ({ items: [listed('wt-1')] }),
+    })
+  )
+  await waitFor(() => text().includes('Server · web'), 'the server')
+  const body = document.querySelector<HTMLElement>('[data-slot="sheet-body"]')!
+  body.scrollTop = 400
+  button('Clean up').click()
+  await waitFor(() => text().includes('Nothing runs until you confirm.'), 'the review')
+  expect(body.scrollTop).toBe(0)
+  body.scrollTop = 250
+  button('Cancel').click()
+  await waitFor(() => text().includes('Server · web'), 'the list')
+  expect(body.scrollTop).toBe(400)
 })
 
 const storedSettings = (version: number, preferences: object) => ({ ...preferences, version })
@@ -363,4 +404,65 @@ test('Storage asks again after a failed read and for a worktree made later', asy
   await waitFor(() => reads === 3 && text().includes('wt-2'), 'the second failed read')
   expect(sizes()).toBe(1)
   await waitFor(() => sizes() === 2, 'the later size')
+}, 15_000)
+
+const usageRow = (quantity: string, expiresInMs: number) => ({
+  id: 'u-1',
+  ownerId: 'usage:ccusage',
+  provider: 'ccusage:claude',
+  source: 'local_transcript_estimate',
+  observedAt: new Date().toISOString(),
+  capturedAt: new Date().toISOString(),
+  expiresAt: new Date(Date.now() + expiresInMs).toISOString(),
+  quantity,
+  unit: 'tokens',
+  confidence: 'estimated',
+})
+const usageTab = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
+    item.textContent?.includes('Agents & usage')
+  )
+const showUsage = async () => {
+  await waitFor(() => usageTab() !== undefined, 'the tabs')
+  usageTab()!.click()
+  await waitFor(() => text().includes('tokens'), 'the usage row')
+}
+
+test('figures read while current are not called stale because the tab opened later', async () => {
+  open(
+    runtimeWith({
+      'dev.resources.snapshot': snapshotWith('wt-1'),
+      'dev.resources.usage': () => ({ items: [usageRow('100', 1_000)] }),
+    })
+  )
+  await waitFor(() => text().includes('Server · web'), 'the server')
+  await new Promise((resolve) => setTimeout(resolve, 1_100))
+  await showUsage()
+  expect(text()).not.toContain('Stale')
+})
+
+test('figures the host was still refreshing are read again while the tab shows them', async () => {
+  let reads = 0
+  open(
+    runtimeWith({
+      'dev.resources.snapshot': snapshotWith('wt-1'),
+      'dev.resources.usage': () => {
+        reads += 1
+        if (reads === 2) return undefined
+        return { items: [reads === 1 ? usageRow('100', -1_000) : usageRow('200', 300_000)] }
+      },
+    })
+  )
+  await showUsage()
+  expect(text()).toContain('Stale')
+  // A read that fails keeps the row; the next one brings the new figure.
+  await waitFor(() => reads === 2, 'the second read')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(text()).toContain('100')
+  await waitFor(() => text().includes('200'), 'the new figure')
+  expect(text()).not.toContain('Stale')
+  // Current now: not asked for again.
+  const settled = reads
+  await new Promise((resolve) => setTimeout(resolve, 2_300))
+  expect(reads).toBe(settled)
 }, 15_000)

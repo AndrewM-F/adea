@@ -25,9 +25,21 @@ afterAll(async () => {
 })
 
 /** Octy's page for `target`, over a runtime that answers each list with what `answer` returns. */
-function mount(target: 'ssh:box', answer: (command: DevCommand) => Promise<unknown>) {
+function mount(
+  target: 'ssh:box',
+  answer: (command: DevCommand) => Promise<unknown>,
+  options: Readonly<{
+    connected?: Promise<void>
+    section?: 'machine-octy' | 'machine-execution'
+  }> = {}
+) {
+  let ready = options.connected === undefined
+  const connected = options.connected?.then(() => {
+    ready = true
+  })
   const runtime = {
-    state: () => ({ status: 'ready' }),
+    ready: connected,
+    state: () => ({ status: ready ? 'ready' : 'connecting' }),
     preferenceScope: () => ({
       accountId: '00000000-0000-4000-8000-000000000001',
       workspaceId: '00000000-0000-4000-8000-000000000002',
@@ -56,7 +68,7 @@ function mount(target: 'ssh:box', answer: (command: DevCommand) => Promise<unkno
         <>
           <Toaster />
           <MachineSettings
-            section="machine-octy"
+            section={options.section ?? 'machine-octy'}
             runtime={runtime}
             local={{
               read: async () => ({ executionMode: 'local', worktrees: 'auto' }),
@@ -73,6 +85,14 @@ function mount(target: 'ssh:box', answer: (command: DevCommand) => Promise<unkno
   const band = () => host.querySelector('[data-slot="settings-machine-target"]')!.textContent
   return { band }
 }
+
+/** The Local choice of the machine's default mode. */
+const local = () =>
+  [
+    ...document.body.querySelectorAll<HTMLElement>(
+      '[aria-label="Default execution mode"] button, [aria-label="Default execution mode"] input'
+    ),
+  ].find((item) => (item.closest('label') ?? item).textContent?.includes('Local'))
 
 const box = { name: 'box', hostname: 'box.lan', state: 'connected' }
 
@@ -102,4 +122,45 @@ test('machines that cannot be read are not reported as gone', async () => {
 test('a removed machine is reported as gone', async () => {
   const { band } = mount('ssh:box', async () => ({ items: [] }))
   await until(() => band()!.includes('That machine is no longer listed'), 'the notice')
+})
+
+test('a page opened while this computer connects names the machine once it has', async () => {
+  const connected = Promise.withResolvers<void>()
+  const { band } = mount(
+    'ssh:box',
+    async ({ operation }) => ({ items: operation === 'dev.machine.list' ? [box] : [] }),
+    { connected: connected.promise }
+  )
+  await promisesSettled()
+  expect(document.body.textContent).not.toContain('no longer listed')
+  connected.resolve()
+  await until(() => band()!.includes('Settings for box'), 'the machine')
+  expect(document.body.textContent).not.toContain('need ADEA Desktop')
+})
+
+test('a list that cannot be read again after a save keeps the machine', async () => {
+  let saved = false
+  let failedReads = 0
+  const { band } = mount(
+    'ssh:box',
+    async ({ operation }) => {
+      if (operation === 'dev.machine.describe') {
+        saved = true
+        return {}
+      }
+      if (operation !== 'dev.machine.list') return { items: [] }
+      if (saved) {
+        failedReads += 1
+        throw new Error('gone for a moment')
+      }
+      return { items: [{ ...box, executionMode: 'worktree' }] }
+    },
+    { section: 'machine-execution' }
+  )
+  await until(() => band()!.includes('Settings for box'), 'the machine')
+  await until(() => local() !== undefined, 'the modes')
+  local()!.click()
+  await until(() => failedReads > 0, 'the list read again')
+  await promisesSettled()
+  expect(band()).toContain('Settings for box')
 })

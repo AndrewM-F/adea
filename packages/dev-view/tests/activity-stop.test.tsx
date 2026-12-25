@@ -137,3 +137,66 @@ test('an agent that ends by itself loses its Stop, and a failed re-read keeps th
     jest.useRealTimers()
   }
 })
+
+test('Stop keeps the focus while it works, and the row takes it once Stop is gone', async () => {
+  let state = 'working'
+  const cancelling = Promise.withResolvers<void>()
+  let cancels = 0
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      if (command.operation === 'dev.session.cancelHarness') {
+        cancels += 1
+        await cancelling.promise
+        state = 'cancelled'
+      }
+      const value =
+        command.operation === 'dev.session.list'
+          ? { items: [{ id: 'session-1', scope: SCOPE, generation: 4 }] }
+          : { items: [{ ...run, state }] }
+      return { ok: true, operation: command.operation, value } as unknown as DevReply
+    },
+  }
+  const context = () =>
+    ({
+      view: 'dev',
+      runtime,
+      scope: SCOPE,
+      projectId: 'project-1',
+      runtimeSessionId: 'session-1',
+      sessionGeneration: 4,
+      revision: 1,
+    }) as unknown as DevUtilityContext
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <Loading fallback={<p>Loading</p>}>
+        <ActivityPane context={context} />
+      </Loading>
+    ),
+    container
+  )
+  const stop = () => container.querySelector<HTMLButtonElement>('button[title="Cancel this run"]')
+  try {
+    await until(() => stop() !== null, 'Stop')
+    const button = stop()!
+    button.focus()
+    button.click()
+    await until(() => cancels === 1, 'the stop')
+    // A natively disabled button drops the focus to the page.
+    expect(button.disabled).toBe(false)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    button.click()
+    await pause(20)
+    expect(cancels).toBe(1)
+    cancelling.resolve()
+    await until(() => stop() === null, 'Stop to go')
+    await until(() => document.activeElement !== document.body, 'the focus to land')
+    expect(document.activeElement!.tagName).toBe('LI')
+    expect(document.activeElement!.textContent).toContain('Cancelled')
+  } finally {
+    dispose()
+    container.remove()
+  }
+})

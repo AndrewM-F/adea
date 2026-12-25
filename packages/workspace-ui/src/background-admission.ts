@@ -50,6 +50,9 @@ export function backgroundAdmission(
 /** Host refusals that mean the host keeps no holds at all (it predates them). */
 export const NO_HOLDS = new Set(['automations_unsupported', 'automations_outdated'])
 
+/** Refusals that mean the agent's host is not reachable right now. */
+export const HOST_DOWN = new Set(['pi_device_unavailable'])
+
 /** The code an error from the automations service carries. */
 export const backgroundErrorCode = (error: unknown): string =>
   error instanceof Error ? error.message : 'unknown'

@@ -4,12 +4,10 @@
 // keys are unverified. Tokens live in the OS credential store, never in the
 // sources file, and are sent only to the source's own origin (fetch.ts).
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
-import { writeFileDurably } from '../durable-file'
-import { readStateFile } from '../state-file'
+import { openStateFile } from '../state-file'
 import type { CatalogKey } from './catalog'
 import type { SourceAuth } from './fetch'
 import { THIRD_PARTY_SOURCE_ID } from './third-party-origin'
@@ -97,8 +95,6 @@ const RESERVED_SOURCE_IDS: readonly string[] = [
 const KEY_ID = /^[a-z0-9][a-z0-9.-]{1,63}$/
 export const APP_SOURCE_TOKEN_SERVICE = 'com.adea.desktop.app-sources'
 
-type SourcesFile = Readonly<{ schemaVersion: 1; sources: readonly AppSource[] }>
-
 /** Validates a source an admin entered or the sources file holds. */
 export function parseAppSource(raw: unknown): AppSource | null {
   if (!isRecord(raw)) return null
@@ -166,32 +162,36 @@ export function sourceFromCatalogLink(link: string): AppSource | null {
   })
 }
 
+const parsed = (entries: readonly unknown[]) =>
+  entries.flatMap((entry) => parseAppSource(entry) ?? [])
+const without = (entries: readonly unknown[], id: string) =>
+  entries.filter((entry) => parseAppSource(entry)?.id !== id)
+
 export function createAppSourceStore(
   options: Readonly<{ root: string; builtIn: readonly AppSource[]; vault: VaultKeyStore }>
 ) {
   const file = join(options.root, 'sources.json')
 
-  function added(): readonly AppSource[] {
-    if (!existsSync(file)) return []
-    try {
-      const raw = readStateFile(file, {}) as SourcesFile
-      if (raw.schemaVersion !== 1 || !Array.isArray(raw.sources)) return []
-      return raw.sources.flatMap((source) => {
-        const parsed = parseAppSource(source)
-        return parsed ? [parsed] : []
-      })
-    } catch {
-      return []
+  /** The saved entries, also the ones this ADEA doesn't understand, and the way to replace them. */
+  function saved() {
+    const state = openStateFile(file, {
+      label: 'The app sources',
+      versionKey: 'schemaVersion',
+      newest: 1,
+    })
+    const entries = state.value?.sources
+    const known = state.value?.schemaVersion === 1 && Array.isArray(entries)
+    if (state.value && !known) state.markDamaged()
+    return {
+      entries: known ? (entries as unknown[]) : [],
+      write: (sources: readonly unknown[]) =>
+        state.write(`${JSON.stringify({ schemaVersion: 1, sources }, null, 2)}\n`),
     }
-  }
-
-  function write(sources: readonly AppSource[]): void {
-    writeFileDurably(file, `${JSON.stringify({ schemaVersion: 1, sources }, null, 2)}\n`)
   }
 
   return Object.freeze({
     list(): readonly AppSource[] {
-      return [...options.builtIn, ...added()]
+      return [...options.builtIn, ...parsed(saved().entries)]
     },
     get(id: string): AppSource | undefined {
       return this.list().find((source) => source.id === id)
@@ -200,20 +200,24 @@ export function createAppSourceStore(
     add(source: AppSource, token: string | null): void {
       if (options.builtIn.some((builtIn) => builtIn.id === source.id))
         throw new Error('source_reserved')
-      const existingSources = added()
-      const existing = existingSources.find((item) => item.id === source.id)
+      const { entries, write } = saved()
+      const existing = parsed(entries).find((item) => item.id === source.id)
+      // A saved token goes before a new address is saved, so it is never sent there. One may also
+      // be left from a source whose entry was lost.
       if (
-        existing &&
-        (new URL(existing.catalogUrl).origin !== new URL(source.catalogUrl).origin ||
-          existing.auth !== source.auth)
+        existing
+          ? new URL(existing.catalogUrl).origin !== new URL(source.catalogUrl).origin ||
+            existing.auth !== source.auth
+          : source.auth
       )
         options.vault.delete(APP_SOURCE_TOKEN_SERVICE, source.id)
-      write([...existingSources.filter((item) => item.id !== source.id), source])
+      write([...without(entries, source.id), source])
       if (token) options.vault.set(APP_SOURCE_TOKEN_SERVICE, source.id, Buffer.from(token, 'utf8'))
     },
     remove(id: string): void {
       if (options.builtIn.some((builtIn) => builtIn.id === id)) throw new Error('source_reserved')
-      write(added().filter((existing) => existing.id !== id))
+      const { entries, write } = saved()
+      write(without(entries, id))
       options.vault.delete(APP_SOURCE_TOKEN_SERVICE, id)
     },
     /** The header to send to the source's origin, or null when it needs none (or has none yet). */

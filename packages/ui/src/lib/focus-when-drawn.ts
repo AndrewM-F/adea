@@ -2,15 +2,11 @@
 // opens, a removed row, a switch that waits for its save) hands focus to the dialog around it, or to
 // the body. The next Tab then starts again from the top, far from what the person was doing.
 
-/** Focus is on no control: the body, the dialog that caught it, or a control now disabled. */
-function focusIsLost(): boolean {
-  const active = document.activeElement
-  return (
-    !active ||
-    active === document.body ||
-    active.matches('[role="dialog"], [role="alertdialog"], :disabled')
-  )
-}
+/** Not a control to work with: the body, the dialog that caught focus, or a disabled control. */
+const isNoControl = (element: Element | null): boolean =>
+  !element ||
+  element === document.body ||
+  element.matches('[role="dialog"], [role="alertdialog"], :disabled')
 
 /**
  * Focuses `target` on the next frame, once the pending change is drawn, if that change took focus
@@ -19,7 +15,7 @@ function focusIsLost(): boolean {
 export function focusWhenDrawn(target: () => HTMLElement | null | undefined): void {
   if (typeof document === 'undefined') return
   requestAnimationFrame(() => {
-    if (focusIsLost()) target()?.focus()
+    if (isNoControl(document.activeElement)) target()?.focus()
   })
 }
 
@@ -31,12 +27,7 @@ export function keepFocus(fallback?: () => HTMLElement | null | undefined): () =
   const from = typeof document === 'undefined' ? null : document.activeElement
   return () =>
     focusWhenDrawn(() =>
-      from instanceof HTMLElement &&
-      from !== document.body &&
-      from.isConnected &&
-      !from.matches(':disabled')
-        ? from
-        : fallback?.()
+      from instanceof HTMLElement && from.isConnected && !isNoControl(from) ? from : fallback?.()
     )
 }
 

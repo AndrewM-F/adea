@@ -512,6 +512,11 @@ export function createRelayLeadTurn(options: {
     if (queued.state === 'queued') return waiting(intentId, queued)
     if (now().getTime() - Date.parse(queued.answeredAt) <= RELAY_QUEUED_ANSWER_FRESH_MS)
       return recordProfileRefusal(intentId, 'prepare', [queued.result])
+    return askLive(intentId)
+  }
+
+  /** Asks the machine itself for a queued prepare's answer: the prepare is idempotent there. */
+  async function askLive(intentId: string): Promise<ApiLeadTurnResponse> {
     let handover: Awaited<ReturnType<typeof relayIntent>>
     try {
       handover = await relayIntent(intentId)
@@ -563,6 +568,10 @@ export function createRelayLeadTurn(options: {
         isRelayIntentExpired(error)
       )
         return waiting(intentId, { state: 'expired' })
+      // The machine took the queued command and restarted before Adea had its answer, so it
+      // refused the copy Adea delivered next.
+      if (error instanceof RelayLeadError && error.code === 'RELAY_ENVELOPE_REPLAYED')
+        return askLive(intentId)
       throw messageConflict(error) ?? error
     }
     return queued ? settle(intentId, queued) : null

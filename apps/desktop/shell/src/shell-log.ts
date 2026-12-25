@@ -4,8 +4,9 @@
 // SHELL_LOG_ROTATE_BYTES.
 //
 // Callers pass fixed sentences and typed reasons only: never a URL, code, nonce, state, token or
-// error message that could echo one. Writing never throws; a log that cannot be written must not
-// take the shell down.
+// error message that could echo one. The updater's lines are the exception: the framework describes
+// a failure without the credentials or query of a URL. Writing never throws; a log that cannot be
+// written must not take the shell down.
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 

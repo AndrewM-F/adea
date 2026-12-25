@@ -1,6 +1,8 @@
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
+import { shortcutAria } from '@adea-ai/dev-view/shortcut-tooltip'
 import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   AppWidgetFrameProvider,
@@ -18,7 +20,6 @@ import {
   createSignal,
   flush,
   For,
-  lazy,
   Loading,
   onCleanup,
   onSettled,
@@ -26,6 +27,7 @@ import {
   untrack,
   type Accessor,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { Dynamic, type JSX } from '@solidjs/web'
 import {
   balanceHomeLayout,
@@ -49,6 +51,7 @@ import {
   type HomeSettingsV1,
   type HomeWidgetId,
 } from './home-settings'
+import { storeHome } from './home-storage'
 import {
   HomeSettingsProvider,
   useNow,
@@ -56,7 +59,8 @@ import {
   type HomeWidgetEntry,
 } from './home-widget-kit'
 import { homeCatalog } from './home-catalog'
-import { readHomeUpload } from './home-upload-store'
+import { accountStorageClaimed } from './account-storage'
+import { onHomeUploadChanged, readHomeUpload } from './home-upload-store'
 import { allocateHomeRows } from './home-allocate'
 
 export type {
@@ -81,8 +85,10 @@ export type HomeViewProps = {
   setup?: () => JSX.Element
 }
 
-const storage = () => (typeof window === 'undefined' ? undefined : window.localStorage)
+const storage = browserStorage
 const FOCUS_KEY = 'adea:home-focus:v1'
+/** Written after the uploaded image was replaced or removed, so Home in another window reads it again. */
+const UPLOAD_CHANGED_KEY = 'adea:home-upload-changed:v1'
 /** Today's focus belongs to today: each local day starts empty. */
 const focusKey = (now: Date) =>
   `${FOCUS_KEY}:${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -108,16 +114,18 @@ const DIM_CLASSES: Record<number, string> = {
   80: 'opacity-80',
 }
 
-function save(key: string, value: string) {
+/** The focus stored under `day` (a `focusKey`); none where storage is blocked. */
+function readFocus(day: string): string {
   try {
-    storage()?.setItem(key, value)
+    return storage()?.getItem(day) ?? ''
   } catch {
-    // Storage can be full or blocked; the value lasts for this session.
+    return ''
   }
 }
 
 /** Saves the focus under the day it is now, which Home's last tick can be behind after a sleep. */
-const saveFocus = (value: string) => save(focusKey(new Date()), value)
+const saveFocus = (value: string) =>
+  storeHome(() => storage()?.setItem(focusKey(new Date()), value))
 
 /** Deletes the focuses of days before `today` (a `focusKey`): nothing shows them again. */
 function pruneFocuses(today: string) {
@@ -168,15 +176,38 @@ const prefersReducedMotion = () =>
   typeof window !== 'undefined' &&
   window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 
-/** Scenes whose failed download was already told, so an offline launch says it once. */
+/** Pictures whose failure was already told (scenes by `src`, and `upload`), so Home says it once. */
 const toldScenes = new Set<string>()
+
+/** The first frame of a picture, drawn once: an uploaded GIF or clip loops for as long as Home shows. */
+function StillPicture(props: { src: string }) {
+  const image = new Image()
+  image.src = untrack(() => props.src)
+  return (
+    <canvas
+      class="size-full object-cover"
+      ref={(canvas) => {
+        image.addEventListener(
+          'load',
+          () => {
+            canvas.width = image.naturalWidth
+            canvas.height = image.naturalHeight
+            canvas.getContext('2d')?.drawImage(image, 0, 0)
+          },
+          { once: true }
+        )
+      }}
+    />
+  )
+}
 
 /**
  * Home's picture: an upload, or a catalog scene. The desktop app downloads a scene's loop the
  * first time it shows it, so its still (always in the app) sits under the loop until then, and
- * stays when the download fails. The loop is asked for again once the device is back online.
+ * stays when the download fails. The loop is asked for again once the device is back online. A
+ * stored upload that no longer draws has no still: Home goes back to its plain color.
  */
-function HomePicture(props: { src: string; picking: boolean }) {
+function HomePicture(props: { src: string; picking: boolean; onUploadLost: () => void }) {
   // The loads so far, or `undefined` while the last one failed.
   const [load, setLoad] = createSignal<number | undefined>(1)
   let loads = 1
@@ -184,7 +215,8 @@ function HomePicture(props: { src: string; picking: boolean }) {
   const src = untrack(() => props.src)
   const scene = homeCatalog.find((entry) => entry.src === src)
   // A scene's loop never ends, so with reduced motion its still is the whole picture.
-  const still = scene !== undefined && prefersReducedMotion()
+  const reduced = prefersReducedMotion()
+  const still = scene !== undefined && reduced
   const retry = () => {
     if (untrack(load) === undefined) setLoad((loads += 1))
   }
@@ -194,7 +226,11 @@ function HomePicture(props: { src: string; picking: boolean }) {
   })
   const fail = (event: Event) => {
     // A picture already taken off the page has nothing to say.
-    if (!scene || !(event.currentTarget as HTMLElement).isConnected) return
+    if (!(event.currentTarget as HTMLElement).isConnected) return
+    if (!scene) {
+      props.onUploadLost()
+      return
+    }
     setLoad(undefined)
     if (toldScenes.has(src) && !props.picking) return
     toldScenes.add(src)
@@ -203,6 +239,7 @@ function HomePicture(props: { src: string; picking: boolean }) {
       { key: 'home-scene' }
     )
   }
+  if (!scene && reduced) return <StillPicture src={src} />
   return (
     <>
       <Show keyed when={load()}>
@@ -265,7 +302,12 @@ const dropSide = (event: DragEvent) => {
 /** Rows per widget before Home has measured, and always on narrow windows. */
 const DEFAULT_ROWS = 3
 
-const MOVE_HINT = 'Drag to move, or press Alt with an arrow key.'
+/** How a widget moves, with the keys the person has (Settings › Keyboard shortcuts). */
+function moveHint(): string {
+  // The four directions share their modifiers.
+  const keys = shortcutAria('focus.home-widget-move-up')?.replace('+ArrowUp', '')
+  return keys ? `Drag to move, or press ${keys} with an arrow key.` : 'Drag to move.'
+}
 
 /**
  * One widget's card: its icon and title, what its body says in the header (a count, the items it
@@ -273,7 +315,14 @@ const MOVE_HINT = 'Drag to move, or press Alt with an arrow key.'
  * its way, the card draws placeholder rows and keeps the body mounted out of sight, so its title
  * still opens its view.
  */
-function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; drag: WidgetDrag }) {
+function WidgetCard(props: {
+  entry: HomeWidgetEntry
+  rows: Accessor<number>
+  drag: WidgetDrag
+  onScene: boolean
+  /** Solid, for a color behind it that the theme's text cannot be read on. */
+  solid: boolean
+}) {
   // `ownedWrite`: the body sets its header while it renders (`useWidgetFrame().header(...)` in
   // the component body), which is inside the card's owned scope.
   const [header, setHeader] = createSignal<Accessor<AppWidgetHeader> | undefined>(undefined, {
@@ -302,7 +351,8 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
       data-drag-source={props.drag.dragging ? '' : undefined}
       aria-busy={current().pending ? 'true' : undefined}
       class={cn(
-        'group/widget relative flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-foreground/10 bg-card/60 px-2.5 pt-2.5 pb-2 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150',
+        'group/widget relative flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-foreground/10 px-2.5 pt-2.5 pb-2 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150',
+        props.solid ? 'bg-card' : props.onScene ? 'bg-card/85' : 'bg-card/60',
         { hidden: props.drag.lifted }
       )}
       onDragOver={(event) => props.drag.onDragOver(event)}
@@ -349,8 +399,8 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
             variant="ghost"
             size="icon-xs"
             aria-label={`Move ${props.entry.title}`}
-            aria-description={MOVE_HINT}
-            tooltip={MOVE_HINT}
+            aria-description={moveHint()}
+            tooltip={moveHint()}
             onKeyDown={(event: KeyboardEvent) => props.drag.onKeyDown(event)}
           >
             <GripVertical aria-hidden="true" />
@@ -406,7 +456,7 @@ export function HomeView(props: HomeViewProps) {
   // A new day clears the field: each day's focus is stored under that day. Text still being typed
   // at midnight stays, and is saved for the new day.
   const [focusText, setFocusText] = createSignal<string>((typed) => {
-    const saved = storage()?.getItem(today()) ?? ''
+    const saved = readFocus(today())
     return untrack(editingFocus) ? typed || saved : saved
   })
   createEffect(today, pruneFocuses)
@@ -431,6 +481,7 @@ export function HomeView(props: HomeViewProps) {
 
   let gone = false
   const loadUpload = async () => {
+    await accountStorageClaimed()
     const blob = await readHomeUpload()
     // Nothing would release a URL made after Home was left.
     if (gone) return
@@ -440,17 +491,28 @@ export function HomeView(props: HomeViewProps) {
       return blob ? URL.createObjectURL(blob) : undefined
     })
   }
-  onSettled(() => void loadUpload())
+  onSettled(() => {
+    void loadUpload()
+    // Replacing the upload changes no setting, so the windows tell each other.
+    return onHomeUploadChanged(() => void loadUpload())
+  })
+  const loseUpload = () => {
+    const url = uploadUrl()
+    if (url) URL.revokeObjectURL(url)
+    setUploadUrl(undefined)
+    if (toldScenes.has('upload')) return
+    toldScenes.add('upload')
+    notifyError('Couldn’t show your image. Upload it again.', { key: 'home-upload' })
+  }
   // Every write stores the whole record, so a Home in another window has to be followed: a change
   // here would otherwise put back what this window read when it opened.
   const follow = (event: StorageEvent) => {
     if (event.key === HOME_SETTINGS_STORAGE_KEY || event.key === null) {
-      const next = readHomeSettings(storage)
-      if (next.background === 'upload' && settings().background !== 'upload') void loadUpload()
-      setSettings(next)
+      setSettings(readHomeSettings(storage))
     }
+    if (event.key === UPLOAD_CHANGED_KEY) void loadUpload()
     if ((event.key === today() || event.key === null) && !editingFocus())
-      setFocusText(storage()?.getItem(today()) ?? '')
+      setFocusText(readFocus(today()))
   }
   onSettled(() => {
     window.addEventListener('storage', follow)
@@ -500,13 +562,15 @@ export function HomeView(props: HomeViewProps) {
       else element.style.removeProperty('--home-ground')
     }
   )
-  // A custom color the theme's text cannot be read on is drawn over like a scene: any dark one, and
-  // a light one in the dark theme.
+  // A custom color the theme's text cannot be read on is drawn over like a scene: any in the dark
+  // theme, and one darker than the card in the light theme.
   const onScene = () => {
     const bg = background()
     if (bg.kind !== 'color') return true
     return bg.custom !== undefined && (theme() === 'dark' || isDarkHomeColor(bg.custom))
   }
+  /** The cards over such a color are solid: muted and tinted text read only on the card itself. */
+  const onCustomColor = () => background().kind === 'color' && onScene()
   const entry = (id: HomeWidgetId) => props.widgets.find((widget) => widget.id === id)
   const titleOf = (id: HomeWidgetId) => entry(id)?.title ?? id
   const shown = (id: HomeWidgetId) => {
@@ -564,6 +628,11 @@ export function HomeView(props: HomeViewProps) {
       })
       .filter((column) => column.ids.length || (moving && wide()))
   })
+  /** The shown widgets of each column `layout` would draw: a column without any is left out. */
+  const drawnIn = (layout: HomeColumns) =>
+    homeDisplayColumns(layout, count())
+      .map((ids) => ids.filter(shown))
+      .filter((ids) => ids.length)
   const dropHere = (event: DragEvent) => {
     const moving = dragging()
     const at = dropAt()
@@ -576,10 +645,7 @@ export function HomeView(props: HomeViewProps) {
   const [announcement, setAnnouncement] = createSignal('')
   /** Where a moved card is now. The place also makes each move a new message: a repeated one is silent. */
   const moveAnnouncement = (id: HomeWidgetId, layout: HomeColumns) => {
-    // The columns on screen: one with nothing shown in it is not drawn.
-    const drawn = homeDisplayColumns(layout, count())
-      .map((ids) => ids.filter(shown))
-      .filter((ids) => ids.length)
+    const drawn = drawnIn(layout)
     const column = drawn.findIndex((ids) => ids.includes(id))
     const ids = drawn[column] ?? []
     const place = `position ${ids.indexOf(id) + 1} of ${ids.length}`
@@ -679,8 +745,18 @@ export function HomeView(props: HomeViewProps) {
       )
       if (!direction) return
       event.preventDefault()
-      const next = stepHomeWidget(placed(), id, direction, shown, count() === 1)
-      if (next === placed()) return
+      const step = (layout: HomeColumns) =>
+        stepHomeWidget(layout, id, direction, shown, count() === 1)
+      // A column with no cards is not drawn, so a step into one can leave Home as it was: go on to
+      // the next column, or stay when there is none.
+      const before = JSON.stringify(drawnIn(placed()))
+      let from = placed()
+      let next = step(from)
+      while (next !== from && JSON.stringify(drawnIn(next)) === before) {
+        from = next
+        next = step(from)
+      }
+      if (next === from) return
       setLayout(next)
       setAnnouncement(moveAnnouncement(id, next))
       // By id: two apps' widgets can share a title.
@@ -767,7 +843,7 @@ export function HomeView(props: HomeViewProps) {
         <Show keyed when={imageSrc()}>
           {(src) => (
             <div aria-hidden="true" class="absolute inset-0 -z-10">
-              <HomePicture src={src} picking={customizing()} />
+              <HomePicture src={src} picking={customizing()} onUploadLost={loseUpload} />
               <div class={cn('absolute inset-0 bg-scrim', DIM_CLASSES[settings().dim])} />
               <div class="absolute inset-0 bg-gradient-to-r from-scrim/70 via-scrim/30 to-transparent" />
             </div>
@@ -810,6 +886,7 @@ export function HomeView(props: HomeViewProps) {
           truncating; the art keeps the rest. */}
         <div
           data-home-page
+          data-on-scene={onScene() ? '' : undefined}
           data-home-columns={count()}
           class="flex min-h-0 w-full flex-1 flex-col overflow-y-auto ps-14 pe-6 pt-2 pb-6 min-[900px]:overflow-hidden min-[900px]:pt-6"
         >
@@ -820,8 +897,10 @@ export function HomeView(props: HomeViewProps) {
             class={cn(
               'flex min-w-0 flex-col gap-3 min-[900px]:flex-row min-[900px]:items-center min-[900px]:gap-0',
               {
-                'rounded-2xl border border-foreground/10 bg-card/85 px-5 py-4 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150':
+                'rounded-2xl border border-foreground/10 px-5 py-4 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150':
                   onScene(),
+                'bg-card': onCustomColor(),
+                'bg-card/85': onScene() && !onCustomColor(),
                 // In three columns the page is the window's width: the card stops at the actions.
                 'min-[900px]:me-16': onScene() && count() === 3,
               }
@@ -934,12 +1013,9 @@ export function HomeView(props: HomeViewProps) {
             when={!focusMode()}
             fallback={
               <p
-                class={cn(
-                  'mt-6 text-sm',
-                  onScene()
-                    ? 'w-fit rounded-lg bg-card/85 px-3 py-1.5 text-card-foreground'
-                    : 'opacity-80'
-                )}
+                class={cn('mt-6 text-sm', {
+                  'w-fit rounded-lg bg-card/85 px-3 py-1.5 text-card-foreground': onScene(),
+                })}
               >
                 Approvals still notify you.
               </p>
@@ -961,9 +1037,11 @@ export function HomeView(props: HomeViewProps) {
                 the page, and the browser ends the drag. */}
               <For each={columns()} keyed={(column) => column.index}>
                 {(column) => (
+                  // The column scrolls, which clips: it reaches over the gap on each side so its
+                  // cards keep their shadows.
                   <div
                     data-home-column
-                    class="flex min-w-0 flex-col gap-3.5 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-x-hidden min-[900px]:overflow-y-auto"
+                    class="flex min-w-0 flex-col gap-3.5 min-[900px]:-mx-3.5 min-[900px]:h-full min-[900px]:px-3.5 min-[900px]:min-h-0 min-[900px]:overflow-x-hidden min-[900px]:overflow-y-auto"
                     onDragOver={(event) => {
                       if (!dragging()) return
                       event.preventDefault()
@@ -1007,7 +1085,9 @@ export function HomeView(props: HomeViewProps) {
                               <WidgetCard
                                 entry={widget}
                                 rows={() => visible(id)}
+                                solid={onCustomColor()}
                                 drag={dragFor(id, column().index)}
+                                onScene={onScene()}
                               />
                             )}
                           </Show>
@@ -1035,7 +1115,14 @@ export function HomeView(props: HomeViewProps) {
               onChange={update}
               hasUpload={Boolean(uploadUrl())}
               uploadUrl={uploadUrl()}
-              onUploaded={() => void loadUpload()}
+              onUploaded={() => {
+                try {
+                  storage()?.setItem(UPLOAD_CHANGED_KEY, crypto.randomUUID())
+                } catch {
+                  // The image itself is kept elsewhere; other windows show it when they open Home again.
+                }
+                void loadUpload()
+              }}
             />
           </Loading>
         </Show>

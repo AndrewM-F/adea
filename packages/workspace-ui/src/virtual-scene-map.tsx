@@ -29,7 +29,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { ChevronDown, ChevronUp } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
-import { pendingLeadApprovals } from './lead-approval-decision'
+import { runLoaded } from './run-loaded'
 import { leadChildJobsRead } from './lead-child-jobs-state'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { leadTurnEnded } from './lead-turn-state'
@@ -278,9 +278,25 @@ export function VirtualSceneMap(props: {
     leadEventsSource() ? (leadTurn()?.dispatchId ?? undefined) : undefined
   )
   const leadEvents = useLeadTurnEvents({ source: leadEventsSource, dispatchId: leadDispatch })
+  // The code that reads what a turn asks loads with the first turn.
+  const [pendingApprovals, setPendingApprovals] =
+    createSignal<typeof import('./pending-lead-approvals').pendingLeadApprovals>()
+  createEffect(
+    () => leadDispatch() !== undefined && !pendingApprovals(),
+    (needed) => {
+      if (!needed) return
+      return runLoaded(
+        () => import('./pending-lead-approvals'),
+        ({ pendingLeadApprovals }) => {
+          setPendingApprovals(() => pendingLeadApprovals)
+          return () => undefined
+        }
+      )
+    }
+  )
   // A turn that ended waits on nobody, whatever it left unanswered.
   const decisions = () =>
-    leadTurnEnded(leadTurn()) ? 0 : pendingLeadApprovals(leadEvents.events()).length
+    leadTurnEnded(leadTurn()) ? 0 : (pendingApprovals()?.(leadEvents.events()).length ?? 0)
 
   const input = whileActive(() => {
     const current = workspace()

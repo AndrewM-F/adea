@@ -8,15 +8,17 @@
 import {
   replaceShortcutBindings,
   shortcutBindings,
+  SHORTCUT_SYNC_KEY,
   shortcutPlatform,
+  shortcutsSaved,
   subscribeShortcuts,
+  unreadShortcutIds,
   type ShortcutBindings,
 } from '@adea-ai/dev-view/shortcuts'
 import { createEffect, createSignal, type Accessor } from 'solid-js'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamCommandOps, RoamKeyChange } from '@adea-ai/types/roam/commands'
 
-const AGREED_KEY = 'adea:shortcut-sync:v1'
 /** Answers that never match what was sent are not chased. */
 const MAX_ROUNDS = 3
 
@@ -31,7 +33,7 @@ const isBindings = (value: unknown): value is ShortcutBindings =>
 
 function readAgreed(store: Store | undefined): Agreed | undefined {
   try {
-    const saved = JSON.parse(store?.getItem(AGREED_KEY) ?? 'null') as Partial<Agreed> | null
+    const saved = JSON.parse(store?.getItem(SHORTCUT_SYNC_KEY) ?? 'null') as Partial<Agreed> | null
     return saved &&
       typeof saved.person === 'string' &&
       typeof saved.platform === 'string' &&
@@ -103,6 +105,12 @@ const understood = (remote: ShortcutBindings, wanted: ShortcutBindings, local: S
     Object.entries(remote).filter(([id]) => wanted[id] === undefined || local[id] !== undefined)
   )
 
+/** What was agreed, without the shortcuts this version cannot use: they are not missing here. */
+const usable = (agreed: ShortcutBindings) => {
+  const unread = unreadShortcutIds()
+  return Object.fromEntries(Object.entries(agreed).filter(([id]) => !unread.includes(id)))
+}
+
 /** Starts keeping the shortcuts in step; returns the way to stop. */
 export function syncShortcuts(options: {
   roam: RoamConnection<RoamCommandOps>
@@ -120,8 +128,13 @@ export function syncShortcuts(options: {
   let stopped = false
 
   const agree = (bindings: ShortcutBindings) => {
+    // What could not be saved here is gone at the next start, and was not put back by the person.
+    if (!shortcutsSaved()) return
     try {
-      storage?.setItem(AGREED_KEY, JSON.stringify({ person, platform, bindings } satisfies Agreed))
+      storage?.setItem(
+        SHORTCUT_SYNC_KEY,
+        JSON.stringify({ person, platform, bindings } satisfies Agreed)
+      )
     } catch {
       // Without the copy the next start joins both sides again.
     }
@@ -137,11 +150,14 @@ export function syncShortcuts(options: {
 
   const settle = async (round = 0): Promise<void> => {
     if (!remote || sending || stopped) return
+    // Read first: choices that turn out to be lost here take the agreed copy with them.
+    const local = shortcutBindings()
     const saved = readAgreed(storage)
     // The keys here were another person's: theirs are not sent as this person's.
     const foreign = saved !== undefined && saved.person !== person
-    const agreed = saved && !foreign && saved.platform === platform ? saved.bindings : undefined
-    const wanted = foreign ? remote : mergeBindings(shortcutBindings(), remote, agreed)
+    const agreed =
+      saved && !foreign && saved.platform === platform ? usable(saved.bindings) : undefined
+    const wanted = foreign ? remote : mergeBindings(local, remote, agreed)
     apply(wanted)
     agree(understood(remote, wanted, shortcutBindings()))
     const changes = difference(remote, wanted, platform)

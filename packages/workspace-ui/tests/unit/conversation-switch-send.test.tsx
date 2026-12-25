@@ -566,3 +566,31 @@ for (const fromKeyboard of [true, false])
     await wait(40)
     expect(document.activeElement?.id === 'composer-c-one').toBe(fromKeyboard)
   })
+
+const opener = () =>
+  document.querySelector<HTMLElement>('[data-message-id="m-c-one"] button[aria-label="Thread"]')
+
+test('closing a thread gives the keyboard back to the message it was opened from', async () => {
+  const host = mount([channelOf('c-one')])
+  await until(() => opener() !== null)
+  await host.openThread('m-c-one')
+  await until(() => Boolean(button('Close thread')))
+  button('Close thread')!.focus()
+  await host.openThread(null)
+  expect(document.activeElement === opener()).toBe(true)
+
+  // Focus the person moved elsewhere is left alone.
+  await host.openThread('m-c-one')
+  await until(() => Boolean(button('Close thread')))
+  button('Attach an Artifact')!.focus()
+  await host.openThread(null)
+  expect(document.activeElement === button('Attach an Artifact')).toBe(true)
+})
+
+test('a thread opened from the keyboard puts the keyboard in its reply box', async () => {
+  const host = mount([channelOf('c-one')])
+  await until(() => opener() !== null)
+  opener()!.focus()
+  await host.openThread('m-c-one')
+  await until(() => document.activeElement?.id === 'composer-thread-m-c-one')
+})

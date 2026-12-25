@@ -17,6 +17,7 @@
 // - Anything else the harness asks of the client (file or terminal access) is refused as an
 //   unknown method; the client advertises no such capability.
 import { envPath, withPath } from '../../env-path'
+import { isRecord } from '../../is-record'
 import { randomBytes } from 'node:crypto'
 import { dirname } from 'node:path'
 
@@ -38,6 +39,13 @@ import { acpMcpServers } from './mcp-servers'
 import { acpServerPasswordVariable } from './native-session'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import { acpErrorFailure, HARNESS_PROCESS_ENDED_ERROR } from './provider-failure'
+
+/** Updates a driver says itself, about requests it holds; a harness's own are not passed on. */
+const HOST_UPDATES: ReadonlySet<unknown> = new Set([
+  'permission_request',
+  'permission_withdrawn',
+  'question_request',
+])
 
 type JsonRpcId = number | string
 type Json = Record<string, unknown>
@@ -280,6 +288,9 @@ export function createStdioAcpDriver(
       if (id !== undefined) answerAgentRequest(connection, message)
       else if (method === 'session/update') {
         const update = ((message['params'] ?? {}) as Json)['update']
+        // What waits on the person is this driver's to say, from a request it holds.
+        const kind = isRecord(update) ? update['sessionUpdate'] : undefined
+        if (HOST_UPDATES.has(kind)) return
         if (update !== undefined) emit(connection, update)
       }
       return

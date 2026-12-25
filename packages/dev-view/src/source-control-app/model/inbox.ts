@@ -13,6 +13,7 @@
  * conflicts open the pull request; a branch that is only behind offers
  * Update branch unless the head lives in a fork (GitHub refuses those).
  */
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import {
   approvalsMet,
   changesRequested,
@@ -127,7 +128,7 @@ export const emptyInboxFilter: InboxFilter = { text: '', agentsOnly: false }
 
 /** What a search box looks for: `#12` and GitLab's `!12` name a number. */
 export function searchNeedle(text: string): string {
-  return text.trim().toLowerCase().replace(/^[#!]/, '')
+  return foldSearchText(text.trim()).replace(/^[#!]/, '')
 }
 
 /** Whether the search over every repository looks yet: one letter matches nearly everything, but
@@ -154,8 +155,8 @@ export function filterPullRequests(
     if (filter.label && !pr.labels.includes(filter.label)) return false
     if (needle.length === 0) return true
     return (
-      pr.title.toLowerCase().includes(needle) ||
-      pr.headRef.toLowerCase().includes(needle) ||
+      foldSearchText(pr.title).includes(needle) ||
+      foldSearchText(pr.headRef).includes(needle) ||
       String(pr.number) === needle ||
       pr.headSha.startsWith(needle)
     )

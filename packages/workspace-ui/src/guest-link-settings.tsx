@@ -8,6 +8,7 @@ import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { createEffect, createSignal, For, Show } from 'solid-js'
+import { deviceDateFormat } from './device-date-format'
 
 type Relay = Pick<AgentHqApiClient, 'relayJson'>
 
@@ -74,7 +75,7 @@ export function guestLinkEventText(event: ApiGuestShareEvent): string {
   }
 }
 
-const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const when = deviceDateFormat('date-time', { dateStyle: 'medium', timeStyle: 'short' })
 
 export function GuestLinkSettings(props: { client: Relay; workspaceId: string }) {
   const [policy, setPolicy] = createSignal<ApiGuestSharePolicy>()
@@ -151,7 +152,7 @@ export function GuestLinkSettings(props: { client: Relay; workspaceId: string })
                         class="shrink-0 text-sm whitespace-nowrap text-muted-foreground"
                         datetime={event.at}
                       >
-                        {when.format(new Date(event.at))}
+                        {when().format(new Date(event.at))}
                       </time>
                     </li>
                   )}

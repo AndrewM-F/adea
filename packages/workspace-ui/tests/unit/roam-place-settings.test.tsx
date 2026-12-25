@@ -22,6 +22,7 @@ beforeEach(() => clearRecordedToasts())
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -65,6 +66,7 @@ async function open(place: string, fake = fakeRoamPlaces()) {
 
 const BASH = 'Coding tools: Run commands'
 const MANAGE = 'Coding tools: Change these tools'
+const CHANGE = 'Change here: Coding tools'
 
 describe('Roam place settings', () => {
   test('a project shows what is in effect and where each part comes from', async () => {
@@ -89,9 +91,13 @@ describe('Roam place settings', () => {
 
   test('tools are changed here without touching the places above, then put back', async () => {
     const view = await open('shop')
-    await until(() => Boolean(view.button('Change here')), 'the tools')
-    view.button('Change here')!.click()
+    await until(() => Boolean(view.button(CHANGE)), 'the tools')
+    view.button(CHANGE)!.focus()
+    view.button(CHANGE)!.click()
     await until(() => view.toggle(BASH)?.disabled === false, 'its own tools')
+    await promisesSettled()
+    // The pressed button is gone; the keyboard goes on from the same tool set.
+    expect(document.activeElement).not.toBe(document.body)
     expect(view.toggle(BASH)!.checked).toBe(true)
     view.toggle(BASH)!.click()
     await until(() => view.toggle(BASH)?.checked === false, 'the tool off')
@@ -101,7 +107,7 @@ describe('Roam place settings', () => {
     await until(() => view.toggle(MANAGE)?.checked === false, 'agents not changing them')
     expect(view.toggle(MANAGE)!.disabled).toBe(true)
     expect(view.toggle(BASH)!.disabled).toBe(false)
-    view.button('Use the ones above')!.click()
+    view.button('Use the ones above: Coding tools')!.click()
     await view.answer('Go back')
     await until(() => view.toggle(BASH)?.checked === true, 'the tools from above')
     expect(view.toggle(BASH)!.disabled).toBe(true)
@@ -162,7 +168,7 @@ describe('Roam place settings', () => {
     expect(view.text()).toContain('From a place above.')
     expect(view.text()).not.toContain('Website')
     for (const input of view.host.querySelectorAll('input')) expect(input.disabled).toBe(true)
-    for (const label of ['Change here', 'Archive', 'Add project'])
+    for (const label of [CHANGE, 'Archive', 'Add project'])
       expect(view.button(label)).toBeUndefined()
     expect(view.host.querySelector('select[aria-label="Move to"]')).toBeNull()
   })

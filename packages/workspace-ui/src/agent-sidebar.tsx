@@ -51,7 +51,6 @@ import {
   createRenderEffect,
   createSignal,
   For,
-  lazy,
   Loading,
   onCleanup,
   onSettled,
@@ -60,6 +59,7 @@ import {
   type Accessor,
   untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { createMediaQuery } from '@adea-ai/app-framework/app-utilities'
@@ -93,10 +93,12 @@ const groupIcon = staticIcon(Users)
 // into the workspace shell chunk, which silently defeated the lazy imports in
 // `conventional-workspace-shell.tsx`: Rolldown reported the ineffective
 // dynamic-import boundary in every build (see docs/decisions/0008).
-const RenameConversationDialog = lazy(() =>
-  import('./create-workspace-dialogs').then((module) => ({
-    default: module.RenameConversationDialog,
-  }))
+const RenameConversationDialog = lazy(
+  () =>
+    import('./create-workspace-dialogs').then((module) => ({
+      default: module.RenameConversationDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 
 /**

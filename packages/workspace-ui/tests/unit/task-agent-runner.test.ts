@@ -719,7 +719,7 @@ describe('the task runner', () => {
     await Promise.resolve()
     expect(runner.note('t2')).toEqual({
       tone: 'blocked',
-      text: 'Set up a model for Octy in Settings › Providers.',
+      text: 'Set up a model for Octy in Settings › Machines › Providers.',
     })
     dispose()
   })
@@ -899,6 +899,13 @@ describe('the task runner under paused background work (adea#442)', () => {
     expect(unknown.calls).toEqual([])
     expect(unknown.runner.note('t3')?.text).toBe('Waiting to confirm background work is on.')
     unknown.dispose()
+
+    // The host that keeps the hold is not running, so nothing can be confirmed until it is.
+    const down = harness([new Error('pi_device_unavailable')])
+    await settle(down.settled)
+    expect(down.calls).toEqual([])
+    expect(down.runner.note('t3')?.text).toBe('Waiting for the Pi host to start.')
+    down.dispose()
 
     const older = harness([new Error('automations_outdated'), new Error('automations_outdated')])
     await settle(older.settled)

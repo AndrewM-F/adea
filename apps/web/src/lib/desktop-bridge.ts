@@ -53,12 +53,24 @@ export function listen<T>(
   return shell().listen(event, handler as (payload: unknown) => void)
 }
 
+/** How long the browser counts a click or key press as the reason for what follows. */
+const USER_ACTIVATION_MS = 5_000
+let lastMailLink = Number.NEGATIVE_INFINITY
+
 /**
- * Open a web link in the system browser. The app webview's window.open cannot
- * leave the app, so feedback, help, and source links hand off through the
- * shell, which refuses anything but a plain credential-free http(s) link.
+ * Open a web link in the system browser, or a mail link in the mail program. The app webview's
+ * window.open cannot leave the app, so feedback, help, and source links hand off through the
+ * shell, which refuses anything but a plain credential-free http(s) or mail link. A mail link
+ * opens only after a click or key press, and once for each: an app must not fill the screen with
+ * drafts.
  */
 export async function openExternalUrl(url: string): Promise<void> {
+  if (/^mailto:/i.test(url)) {
+    const now = performance.now()
+    if (!navigator.userActivation?.isActive || now - lastMailLink < USER_ACTIVATION_MS)
+      throw new Error('a mail link opens once for each click')
+    lastMailLink = now
+  }
   await invoke('shell_open_external', { url })
 }
 
@@ -125,10 +137,12 @@ const sayFolderChooserMissing = (message: string): void => {
  * command failed, or the running shell predates the command — the typed path
  * input remains the fallback in every one of those cases, and the picked path
  * still goes through the Dev Runtime's `dev.project.authorizeRoot`. A Linux
- * desktop with no chooser to show says what to install, as a toast.
+ * desktop with no chooser to show says what to install, as a toast. With `orThrow`
+ * a picker that could not open throws instead, for a caller that shows its path
+ * input only then.
  */
 export async function pickDesktopFolder(
-  onChooserMissing: (message: string) => void = sayFolderChooserMissing
+  options: Readonly<{ orThrow?: boolean; onChooserMissing?: (message: string) => void }> = {}
 ): Promise<string | null> {
   // The shell may not be able to answer at all: a fresh install whose bridge
   // injection has not landed yet, or the web lane, where there is no bridge. `invoke`
@@ -141,7 +155,10 @@ export async function pickDesktopFolder(
       invoke<{ paths?: readonly string[]; chooserMissing?: boolean } | null>('desktop_folder_pick')
     )
     .catch(() => null)
-  if (result?.chooserMissing === true) onChooserMissing(FOLDER_CHOOSER_MISSING)
+  if (options.orThrow && (!result || result.chooserMissing === true))
+    throw new Error('folder_picker_unavailable')
+  if (result?.chooserMissing === true)
+    (options.onChooserMissing ?? sayFolderChooserMissing)(FOLDER_CHOOSER_MISSING)
   const path = result?.paths?.[0]
   return typeof path === 'string' && path !== '' ? path : null
 }

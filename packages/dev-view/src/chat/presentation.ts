@@ -60,6 +60,8 @@ export type ChatQuestion = Readonly<{
   choice?: Readonly<{
     multiple: boolean
     options: readonly Readonly<{ id: string; label: string; description?: string }>[]
+    /** The person may write an answer of their own instead. */
+    allowText?: true
   }>
 }>
 export type ChatQuestions = Readonly<{ items: readonly ChatQuestion[]; incomplete: boolean }>
@@ -336,6 +338,7 @@ function questionsFromRequest(request: RuntimeQuestionRequest): ChatQuestions {
       ? {
           choice: {
             multiple: question.multiple,
+            ...(question.allowText ? { allowText: true as const } : {}),
             options: question.options.map((option) => ({
               id: option.id,
               label: safe(option.label, MAX_RENDERED_TEXT),

@@ -11,6 +11,7 @@ import {
   enabledWorkspaceApps,
   orderedWorkspaceApps,
   reorderWorkspaceAppsRelativeTo,
+  replacesOpenApp,
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
   workspaceFrameLayout,
@@ -31,6 +32,12 @@ test('Agent/Dev start enabled and extra destinations require explicit enablement
     'source-control',
   ])
   expect(defaultRailPreferences.order).toEqual(['agent', 'dev'])
+})
+
+test('a rail that turns off the open app would put Agent in its place', () => {
+  const withoutDev = setWorkspaceAppEnabled(defaultRailPreferences, 'dev', false)
+  expect(replacesOpenApp(defaultRailPreferences, withoutDev, 'dev')).toBe(true)
+  expect(replacesOpenApp(defaultRailPreferences, withoutDev, 'agent')).toBe(false)
 })
 
 test('App Library order shares rail placements and retains filtered, hidden, and unknown ids', () => {

@@ -345,3 +345,12 @@ test('archiveTimeText reads the same words as archiveTimeLabel', () => {
   ])
     expect(archiveTimeText(value)).toBe(archiveTimeLabel(value))
 })
+
+test('search ignores accents in titles, project names and branches', () => {
+  const [item] = items
+  const found = (title: string, query: string) =>
+    groupArchivedSessions([{ ...item!, title }], { names, query }).length
+  expect(found('Révision du café', 'CAFE')).toBe(1)
+  expect(found('Revision du cafe', 'café')).toBe(1)
+  expect(found('Révision du café', 'thé')).toBe(0)
+})

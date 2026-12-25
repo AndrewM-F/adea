@@ -354,7 +354,7 @@
   color: var(--muted-foreground);
 }
 [data-dev-session-tab-closed] [data-slot='tabs-trigger'] > :not([data-dev-session-tab-label]) {
-  opacity: 0.5;
+  opacity: 0.8;
   filter: grayscale(1);
 }
 

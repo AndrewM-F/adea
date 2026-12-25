@@ -28,6 +28,11 @@ const APP_NAME = 'Octy'
 const TTL_SECONDS = PUSH_NOTICE_LIFETIME_MS / 1000
 /** One slow push service never holds the others, or the isolate, for longer. */
 const SEND_TIMEOUT_MS = 10_000
+/** How long to wait before asking a busy service again, each time; a longer wait is not made here. */
+const BUSY_WAITS_MS = [1_000, 3_000] as const
+const BUSY_WAIT_LIMIT_MS = 5_000
+/** No request starts later than this: work after a response is stopped once it took 30 s. */
+const LAST_SEND_MS = 15_000
 
 export type PushKeys = Readonly<{
   web?: Readonly<{ key: JWK; publicKey: string; subject: string }>
@@ -143,7 +148,7 @@ export function resetPushTokensForTests(): void {
 }
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>
-type Send = Readonly<{ fetch: Fetch; now: number }>
+type Send = Readonly<{ fetch: Fetch; now: number; wait: (ms: number) => Promise<unknown> }>
 
 function webRequest(keys: NonNullable<PushKeys['web']>, push: PushDelivery, send: Send) {
   const audience = new URL(push.address).origin
@@ -271,24 +276,45 @@ async function androidRequest(
   )
 }
 
+/** One request to the device's own service; undefined when this deployment has no keys for it. */
+function request(
+  keys: PushKeys,
+  push: PushDelivery,
+  send: Send
+): Promise<Response | undefined> | undefined {
+  if (push.platform === 'web') return keys.web && webRequest(keys.web, push, send)
+  if (push.platform === 'ios') return keys.ios && iosRequest(keys.ios, push, send)
+  return keys.android && androidRequest(keys.android, push, send)
+}
+
 /**
  * - `sent`: the service accepted it.
  * - `gone`: the address will never work again (uninstalled, permission withdrawn, token rotated).
+ * - `busy`: the service could not take it now, nor when it was asked again.
  * - `failed`: anything else; the notice stays readable when Octy is opened.
  */
-export type PushOutcome = 'sent' | 'gone' | 'failed'
+export type PushOutcome = 'sent' | 'gone' | 'busy' | 'failed'
 
 const GONE_REASONS = /BadDeviceToken|DeviceTokenNotForTopic|ExpiredToken|Unregistered|UNREGISTERED/
 
 async function outcomeOf(push: PushAddress, answer: Response): Promise<PushOutcome> {
   if (answer.ok) return 'sent'
+  if (answer.status === 429 || answer.status >= 500) return 'busy'
   if (push.platform === 'web')
     return answer.status === 404 || answer.status === 410 ? 'gone' : 'failed'
   const body = await answer.text().catch(() => '')
   return answer.status === 410 || GONE_REASONS.test(body) ? 'gone' : 'failed'
 }
 
-/** Sends one push once. It never throws, and it never reports the address. */
+/** What the service asked to be left alone for, if it said. */
+function retryAfterMs(answer: Response, now: number): number | undefined {
+  const value = answer.headers.get('retry-after')
+  if (!value) return undefined
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now
+  return Number.isFinite(ms) ? Math.max(0, ms) : undefined
+}
+
+/** Sends one push, a few times to a busy service. It never throws or reports the address. */
 export async function sendPush(
   keys: PushKeys,
   push: PushDelivery,
@@ -297,17 +323,21 @@ export async function sendPush(
   const send: Send = {
     fetch: options.fetch ?? ((input, init) => fetch(input, init)),
     now: options.now ?? Date.now(),
+    wait: options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
   }
+  if (push.platform === 'web' && !isWebPushEndpoint(push.address)) return 'gone'
+  const started = Date.now()
   try {
-    if (push.platform === 'web') {
-      if (!isWebPushEndpoint(push.address)) return 'gone'
-      return keys.web ? await outcomeOf(push, await webRequest(keys.web, push, send)) : 'failed'
+    for (const pause of [...BUSY_WAITS_MS, undefined]) {
+      const answer = await request(keys, push, send)
+      if (!answer) return 'failed'
+      const outcome = await outcomeOf(push, answer)
+      if (outcome !== 'busy' || pause === undefined) return outcome
+      const wait = Math.max(pause, retryAfterMs(answer, send.now) ?? 0)
+      if (wait > BUSY_WAIT_LIMIT_MS || Date.now() - started + wait > LAST_SEND_MS) return 'busy'
+      await send.wait(wait)
     }
-    if (push.platform === 'ios')
-      return keys.ios ? await outcomeOf(push, await iosRequest(keys.ios, push, send)) : 'failed'
-    return keys.android
-      ? await outcomeOf(push, await androidRequest(keys.android, push, send))
-      : 'failed'
+    return 'busy'
   } catch {
     return 'failed'
   }

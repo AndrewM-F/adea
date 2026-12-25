@@ -1,4 +1,15 @@
-import { PANE_FOCUS_TARGET } from '@adea-ai/ui/components/layout/split-layout/pane-focus'
+import {
+  PANE_FOCUS_TARGET,
+  setPaneFocusMode,
+} from '@adea-ai/ui/components/layout/split-layout/pane-focus'
+
+// Focus panes on is kept in memory once read, so an open window, a pop-out included, takes over
+// what another one saved.
+if (typeof window !== 'undefined')
+  window.addEventListener?.('storage', (event) => {
+    if (event.key === 'adea:pane-focus-mode:v1')
+      setPaneFocusMode(event.newValue === 'click' ? 'click' : 'hover')
+  })
 
 const shown = (element: HTMLElement): boolean =>
   !element.closest('[inert]') &&
@@ -14,6 +25,16 @@ export function paneTerminalInput(pane: Element): HTMLElement | undefined {
 }
 
 /**
+ * Focuses a pane that has nothing to type in, so its shortcuts work. A tiled pane's frame takes the
+ * focus; a floating pane's frame cannot, so the button that moves it does.
+ */
+export function focusPaneFrame(pane: HTMLElement): void {
+  pane.focus()
+  if (pane.ownerDocument.activeElement === pane) return
+  pane.querySelector<HTMLElement>('[data-pane-handle]')?.focus()
+}
+
+/**
  * Where typing goes in a pane the person clicked: its terminal or the file on show, or the chat drawn over its
  * terminal. The covered terminal and the files behind the shown one cannot take the keys.
  */
@@ -25,13 +46,17 @@ export function paneTypingTarget(pane: Element): HTMLElement | undefined {
 }
 
 /**
- * A click on a pane's title makes it the active pane, but the browser focuses only its frame,
- * where typing goes nowhere: hand the keys to what the pane shows. The header's own buttons keep
- * the focus they take.
+ * A click on a pane's title, or on a terminal's tips and toolbar, makes it the active pane, but the
+ * browser focuses only its frame, where typing goes nowhere: hand the keys to what the pane shows.
+ * Buttons keep the focus they take, and text the person selected stays selected.
  */
 export function typeInClickedPane(event: MouseEvent): void {
-  const header = event.target instanceof Element ? event.target.closest('header') : null
-  const pane = header?.parentElement
-  if (!pane?.hasAttribute('data-pane-id') || pane.ownerDocument.activeElement !== pane) return
+  const target = event.target instanceof Element ? event.target : null
+  const pane = target?.closest('[data-pane-id]')
+  if (!pane || pane.ownerDocument.activeElement !== pane) return
+  if (target?.closest('header')?.parentElement !== pane && !target?.closest('.dev-terminal-pane')) {
+    return
+  }
+  if (pane.ownerDocument.getSelection()?.isCollapsed === false) return
   paneTypingTarget(pane)?.focus({ preventScroll: true })
 }

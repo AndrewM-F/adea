@@ -287,6 +287,7 @@ test('the frame and configuration routes consult no session and read nothing', a
 test('the frame document follows the host theme through color-scheme', async () => {
   const f = fixture()
   const html = await (await f.get('/frame', null)).text()
+  expect(html).toContain('<html lang="en">')
   expect(html).toContain('<meta name="color-scheme" content="light dark">')
   const css = await (await f.get('/frame.css', null)).text()
   expect(css).toContain(':root{color-scheme:light dark}')

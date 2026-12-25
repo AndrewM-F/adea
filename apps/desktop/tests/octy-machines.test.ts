@@ -471,11 +471,12 @@ describe('Octy’s machines tool', () => {
         conversationRef,
         summary: 'Prices by plan',
         machineId: 'rnr_target',
-        path: 'home/me/brief.md',
         name: 'brief.md',
       },
     })
     expect(String(created[0]!.sourceArtifactRef)).toMatch(/^octy-result:[0-9a-f]{64}$/)
+    // The path stays on the machine; only the file's name is recorded.
+    expect(JSON.stringify(created[0])).not.toContain('home/me')
     // A link is recorded on the machine that runs Octy; the same result is the same record.
     await machines.publish({ title: 'MR', url: 'https://gitlab.com/a/b/-/merge_requests/1' })
     await machines.publish({ title: 'MR', url: 'https://gitlab.com/a/b/-/merge_requests/1' })

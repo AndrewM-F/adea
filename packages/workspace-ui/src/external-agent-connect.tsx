@@ -26,6 +26,7 @@ import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { createCopyFeedback } from '@adea-ai/ui/lib/clipboard'
 
 import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
 import { keepFocus } from './keep-focus'
@@ -56,7 +57,7 @@ export const DOT_SUBSCRIBE_PROMPT =
   'send your answer with the ADEA reply tool, passing its claim.'
 
 function CopyField(props: { label: string; value: string }) {
-  const [copied, setCopied] = createSignal(false)
+  const { copied, copy } = createCopyFeedback()
   return (
     <FormField label={props.label}>
       <div class="flex min-w-0 items-center gap-1.5">
@@ -65,14 +66,10 @@ function CopyField(props: { label: string; value: string }) {
           type="button"
           variant="outline"
           size="icon-sm"
-          aria-label={`Copy ${props.label}`}
+          // The tick is all there is to see: the name says it too.
+          aria-label={`${copied() ? 'Copied' : 'Copy'} ${props.label}`}
           tooltip={copied() ? 'Copied' : 'Copy'}
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(props.value)
-              .then(() => setCopied(true))
-              .catch(() => setCopied(false))
-          }
+          onClick={() => void copy(props.value)}
         >
           <Show when={copied()} fallback={<Copy aria-hidden="true" />}>
             <Check aria-hidden="true" />

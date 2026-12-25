@@ -173,6 +173,8 @@ function mount() {
   return host
 }
 
+const announced = (host: HTMLElement) => host.querySelector('p.sr-only[role="status"]')?.textContent
+
 test('chat types into a CLI with no driver and shows its reply as a turn', async () => {
   const cli = fakeCli((line) => `You said: ${line}`)
   cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
@@ -197,7 +199,10 @@ test('chat types into a CLI with no driver and shows its reply as a turn', async
   expect(reply.textContent).toContain('You said: hello there')
   expect(reply.textContent).not.toContain('aider v1')
   // The screen goes still: the CLI is done with this message.
+  await until(() => announced(host) === 'Assistant is responding')
   await until(() => reply.getAttribute('data-state') === 'done', 4_000)
+  // The reply grew in a message marked busy, which a screen reader does not read as it changes.
+  await until(() => announced(host) === 'Response finished')
 })
 
 test('an answered message lets go of the scrollback it was sent on', async () => {

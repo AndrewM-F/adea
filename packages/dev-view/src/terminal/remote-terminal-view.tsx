@@ -31,6 +31,8 @@ export type RemoteTerminalSurface = Readonly<{
 
 export type RemoteTerminalViewProps = Readonly<{
   label: string
+  /** The id of the text that says how to leave (Ctrl+Shift+M). */
+  describedBy?: string
   /** The program takes no input from here: it is only shown. */
   readOnly?: boolean
   onReady: (surface: RemoteTerminalSurface) => void
@@ -39,6 +41,8 @@ export type RemoteTerminalViewProps = Readonly<{
   /** Text pasted into the grid, as the clipboard had it. */
   onPaste: (text: string) => void
   onResize: (cols: number, rows: number) => void
+  /** Ctrl+Shift+M: the program reads Tab and Escape, so leaving by keyboard has a key of its own. */
+  onLeave: () => void
 }>
 
 export function RemoteTerminalView(props: RemoteTerminalViewProps) {
@@ -58,6 +62,16 @@ export function RemoteTerminalView(props: RemoteTerminalViewProps) {
     terminal.loadAddon(fit)
     terminal.open(element)
     terminal.textarea?.setAttribute('aria-label', props.label)
+    if (props.describedBy) terminal.textarea?.setAttribute('aria-describedby', props.describedBy)
+    else terminal.textarea?.setAttribute('aria-description', 'Ctrl+Shift+M leaves the terminal')
+    // The program reads Tab and Escape, so leaving takes a key of its own.
+    terminal.attachCustomKeyEventHandler((event) => {
+      if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return true
+      if (event.code !== 'KeyM') return true
+      event.preventDefault()
+      if (event.type === 'keydown') props.onLeave()
+      return false
+    })
 
     let settle: ReturnType<typeof setTimeout> | undefined
     let told = ''

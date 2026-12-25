@@ -1,5 +1,6 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiModelChoice, ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
+import type { AgentSummary } from '@adea-ai/types'
 import { settledData } from '@adea-ai/data'
 import {
   useModelConnectionsQuery,
@@ -10,6 +11,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import { ComposerEffortPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { createEffect, createMemo, Show } from 'solid-js'
+import { AgentStatusBadge } from './agent-status'
 import { readCostLatencyPreference } from './cost-latency-preference'
 import { HarnessMark } from './harness-mark'
 import { modelCostLatencyHint, rankSelectableModels } from './lead-model-ranking'
@@ -23,7 +25,7 @@ import {
   type SelectableModel,
 } from './lead-model-state'
 import type { LeadRequestedChoices } from './lead-model-request'
-import { ModelSetupLine, useModelSetup } from './model-setup'
+import { agentSetupBlocked, ModelSetupLine, useModelSetup } from './model-setup'
 import { ProviderMark } from './provider-mark'
 
 type Role = 'lead' | 'child'
@@ -218,7 +220,8 @@ function LeadTurnModelChoicesForClient(props: {
             id: `setup:${block.kind}`,
             label: block.text,
             provider: 'Setup',
-            disabledReason: block.text,
+            // The label is the reason: naming it again would show it twice in the row.
+            disabledReason: '',
           },
         ]
       : []
@@ -290,6 +293,16 @@ export function LeadTurnSetupLine(props: { client: AgentHqApiClient; workspaceId
       {(client) => <LeadTurnSetupLineForClient workspaceId={props.workspaceId} client={client} />}
     </Show>
   )
+}
+
+/** The lead Agent's status in its conversation's header: never Configured while no model can run. */
+export function LeadAgentStatus(props: {
+  agent: AgentSummary
+  client: AgentHqApiClient
+  workspaceId: string
+}) {
+  const setup = useModelSetup(props.client, () => props.workspaceId)
+  return <AgentStatusBadge agent={props.agent} blocked={agentSetupBlocked(setup)} />
 }
 
 function LeadTurnSetupLineForClient(props: { client: AgentHqApiClient; workspaceId: string }) {

@@ -100,7 +100,7 @@ export function steerOfferText(snapshot: SteerSnapshot | undefined): string {
     case 'adapter_unsupported':
       return "This agent can't take a correction mid-turn. Queue it instead."
     case 'awaiting_approval':
-      return 'Answer the permission request first.'
+      return 'Answer the agent first.'
     case 'turn_not_running':
       return 'Nothing is running. Send instead.'
     case 'not_connected':

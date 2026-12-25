@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 
 /**
  * Whether a task Octy finished waits in In review for the person (the default) or goes straight to
- * Done. One choice for this device, kept in its own storage: a reload keeps it, and it never
+ * Completed. One choice for this device, kept in its own storage: a reload keeps it, and it never
  * reaches another viewer.
  */
 const KEY = 'adea.task-review.v1'

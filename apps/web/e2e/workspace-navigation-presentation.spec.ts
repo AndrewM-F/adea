@@ -186,6 +186,41 @@ test('Agent view puts Tasks in the right sidebar instead of the developer utilit
   await expect(tasksPanel).toBeVisible()
 })
 
+test('an accent and name saved in Settings are used without a restart', async ({ page }) => {
+  await page.route('**' + path, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<html><head></head><body><div id="harness-root"></div></body></html>',
+    })
+  )
+  await page.goto(path)
+  await page.evaluate(() => {
+    Object.assign(window, {
+      __harnessInitialEntry: '/?view=agent&scene=home',
+      workspaceNavigationHosted: true,
+    })
+  })
+  const app = resolve(
+    process.cwd(),
+    'apps/web/e2e/helpers/workspace-navigation-presentation-harness-app.tsx'
+  )
+  await page.addScriptTag({ type: 'module', content: `import '${'/@fs' + app}'` })
+  await page.waitForFunction(() => Boolean(window.workspaceNavigationPresentationHarness))
+  const accent = () => page.evaluate(() => document.body.style.getPropertyValue('--primary'))
+  await expect.poll(accent).toBe('')
+  await page.getByRole('button', { name: 'User settings' }).click()
+  await page.getByRole('menuitem', { name: /^Settings/ }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('tab', { name: 'General', exact: true }).click()
+  await settings.getByRole('radio', { name: 'Violet' }).press('Space')
+  await expect.poll(accent).not.toBe('')
+  const name = settings.getByRole('textbox', { name: 'Workspace name' })
+  await name.fill('Renamed workspace')
+  await name.press('Enter')
+  await settings.getByRole('tab', { name: 'Machines', exact: true }).click()
+  await expect(settings.getByText('The machines Renamed workspace uses.')).toBeVisible()
+})
+
 /** Mounts the production navigation on a bare `/?view=dev` entry: no fixture
  *  projects and nothing seeded in the store, so the Dev view runs its host
  *  wiring. `noDesktop` boots without the shell bridge (a plain web host). */

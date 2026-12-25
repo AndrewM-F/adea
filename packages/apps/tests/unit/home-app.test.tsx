@@ -7,8 +7,10 @@ const { render } = await import('@solidjs/web')
 const { AppHostProvider, createStaticAppHost } = await import('@adea-ai/app-sdk/host')
 const { widgetContributions } = await import('@adea-ai/app-sdk/registry')
 const { HomeCustomizeSheet } = await import('@adea-ai/workspace-ui/home-customize')
-const { HOME_SETTINGS_STORAGE_KEY, defaultHomeSettings, readHomeSettings } =
+const { HOME_SETTINGS_STORAGE_KEY, defaultHomeSettings, homeReminderDueLabel, readHomeSettings } =
   await import('@adea-ai/workspace-ui/home-settings')
+const { ACCOUNT_STORAGE_OWNER_KEY, adoptAccountStorage } =
+  await import('@adea-ai/workspace-ui/account-storage')
 const { registerBuiltInApps } = await import('../../src/registry')
 const { HomeAppView } = await import('../../src/home/home-app-view')
 // The widget bodies load with Home; have them ready so a test's first settle draws them.
@@ -325,6 +327,8 @@ test('Usage left draws one centered semicircle per subscription, switches to bar
   const meters = [...document.querySelectorAll('[role="meter"]')]
   expect(meters.map((meter) => meter.getAttribute('aria-valuenow'))).toEqual(['60', '35', '10'])
   expect(meters[0]!.getAttribute('title')).toBe('Claude 5-hour · resets soon')
+  // The tooltip only shows on hover, so the meter says when it resets too.
+  expect(meters[0]!.getAttribute('aria-valuetext')).toBe('60% left, resets soon')
   expect(meters[0]!.closest('.grid')!.className).toContain('grid-cols-3')
   expect(meters.map((meter) => meter.getAttribute('data-shape'))).toEqual([
     'semicircle',
@@ -341,8 +345,11 @@ test('Usage left draws one centered semicircle per subscription, switches to bar
   expect(opened).toEqual(['providers'])
   // One toggle, like a theme switch: it names the view a click turns to.
   expect(button('Show as rings')).toBeUndefined()
+  button('Show as bars')!.focus()
   button('Show as bars')!.click()
   await settle()
+  expect(document.activeElement).toBe(button('Show as rings')!)
+  expect(rowOf('Claude 5-hour')!.textContent).toContain('resets soon')
   expect(document.querySelectorAll('[role="meter"]')).toHaveLength(0)
   expect(readHomeSettings(() => localStorage).usageView).toBe('bars')
   button('Show as rings')!.click()
@@ -375,6 +382,30 @@ test('Usage left with subscriptions and API credits is one list, and counts only
   const out = rows.filter((row) => row.getAttribute('aria-hidden') === 'true').length
   expect(out).toBe(2)
   expect(widget.textContent).toContain(`+${out}`)
+})
+
+const creditAccounts = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `credits-${index}`,
+    label: 'OpenRouter',
+    kind: 'api_credits' as const,
+    balanceLabel: '$12,345.67',
+  }))
+
+const creditGrid = async (count: number) => {
+  dispose?.()
+  dispose = render(() => <Home data={{ usage: creditAccounts(count) }} />, document.body)
+  await settle()
+  return card('usage')!.querySelector('.grid')!
+}
+
+test('three gauges a row or more wrap to two where the card is too narrow for a balance', async () => {
+  for (const count of [3, 4]) {
+    const row = await creditGrid(count)
+    expect(row.parentElement!.classList.contains('@container')).toBe(true)
+    expect(row.classList.contains('grid-cols-2')).toBe(true)
+    expect(row.className).toMatch(new RegExp(`@min-\\[[\\d.]+em\\]:grid-cols-${count}\\b`))
+  }
 })
 
 test('rows draw a state dot, a reference and a figure, and the header opens the widget’s view', async () => {
@@ -437,6 +468,20 @@ test('rows draw a state dot, a reference and a figure, and the header opens the 
   expect(opened).toEqual(['pull-requests:p1', 'source-control'])
 })
 
+test('a long pull request title gives way to the repository beside it', async () => {
+  const pull = { title: 'Fix the login page '.repeat(9), reference: '#12', status: 'Open' }
+  dispose = render(
+    () => <Home data={{ pullRequests: [{ ...pull, id: 'p1', detail: 'web' }] }} />,
+    document.body
+  )
+  await settle()
+  const name = [...card('pull-requests')!.querySelectorAll('span')].find(
+    (span) => span.textContent === 'web'
+  )!
+  expect(name.className).toContain('shrink-0')
+  expect(name.className).not.toContain('basis-0')
+})
+
 test('Pull requests offers Connect when no forge is connected', async () => {
   const opened: string[] = []
   dispose = render(
@@ -447,6 +492,43 @@ test('Pull requests offers Connect when no forge is connected', async () => {
   expect(text()).toContain('Not connected')
   button('Connect')!.click()
   expect(opened).toEqual(['source-control'])
+})
+
+test('Tasks says when they could not be read, not that none are open', async () => {
+  localStorage.setItem(
+    HOME_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ ...defaultHomeSettings, widgets: { tasks: true } })
+  )
+  dispose = render(() => <Home data={{ tasksUnavailable: true }} />, document.body)
+  await settle()
+  expect(card('tasks')!.textContent).toContain('Couldn’t load tasks')
+  expect(card('tasks')!.textContent).not.toContain('No open tasks')
+})
+
+test('Pull requests says when they could not be read, not that none are open', async () => {
+  dispose = render(() => <Home data={{ pullRequestsUnavailable: true }} />, document.body)
+  await settle()
+  expect(card('pull-requests')!.textContent).toContain('Couldn’t load pull requests')
+  expect(card('pull-requests')!.textContent).not.toContain('No open pull requests')
+})
+
+test('Usage left says when it could not be read, not that no account is connected', async () => {
+  dispose = render(() => <Home data={{ usageUnavailable: true }} />, document.body)
+  await settle()
+  expect(card('usage')!.textContent).toContain('Couldn’t load usage')
+  expect(card('usage')!.textContent).not.toContain('No accounts connected')
+})
+
+test('Needs you and Running now say when they could not be read, not that nothing waits or runs', async () => {
+  dispose = render(
+    () => <Home data={{ approvals: [], needsYouUnavailable: true, sessionsUnavailable: true }} />,
+    document.body
+  )
+  await settle()
+  expect(card('needs-you')!.textContent).toContain('Couldn’t load what needs you')
+  expect(card('needs-you')!.textContent).not.toContain('All clear')
+  expect(card('running')!.textContent).toContain('Couldn’t load sessions')
+  expect(card('running')!.textContent).not.toContain('Nothing running')
 })
 
 test('reminders are kept per workspace and Today’s focus per day', async () => {
@@ -783,22 +865,70 @@ test('Focus keeps one name while its pressed state changes', async () => {
   expect(toggle.getAttribute('aria-pressed')).toBe('true')
 })
 
-test('with reduced motion a scene shows its still, not its endless loop', async () => {
-  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(sceneSettings))
-  const matchMedia = window.matchMedia
+const reduceMotion = () => {
+  const { matchMedia } = window
   window.matchMedia = ((query: string) => ({
     ...matchMedia.call(window, query),
     matches: query.includes('reduced-motion'),
     addEventListener: () => {},
     removeEventListener: () => {},
   })) as typeof window.matchMedia
+  return () => {
+    window.matchMedia = matchMedia
+  }
+}
+
+test('with reduced motion a scene shows its still, not its endless loop', async () => {
+  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(sceneSettings))
+  const restore = reduceMotion()
   try {
     dispose = render(() => <Home />, document.body)
     await settle()
     const shown = [...document.querySelectorAll('img')].map((image) => image.getAttribute('src'))
     expect(shown).toEqual([expect.stringMatching(/-still\.webp$/)])
   } finally {
-    window.matchMedia = matchMedia
+    restore()
+  }
+})
+
+/** An IndexedDB request that succeeds with `result`. */
+const answer = (result: unknown) => {
+  const request = Object.assign(new EventTarget(), { result })
+  queueMicrotask(() => request.dispatchEvent(new Event('success')))
+  return request
+}
+
+/** An IndexedDB that holds one uploaded background. */
+const uploadStore = (upload: Blob) => {
+  const transaction = () => {
+    const done = new EventTarget()
+    const get = () => {
+      const request = answer(upload)
+      request.addEventListener('success', () =>
+        queueMicrotask(() => done.dispatchEvent(new Event('complete')))
+      )
+      return request
+    }
+    return Object.assign(done, { objectStore: () => ({ get }) })
+  }
+  return { open: () => answer({ transaction, close: () => {} }) }
+}
+
+test('with reduced motion an uploaded loop is drawn once, not played', async () => {
+  localStorage.setItem(
+    HOME_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ ...sceneSettings, background: 'upload' })
+  )
+  const restore = reduceMotion()
+  Object.assign(globalThis, { indexedDB: uploadStore(new Blob(['loop'], { type: 'image/webp' })) })
+  try {
+    dispose = render(() => <Home />, document.body)
+    await settle()
+    expect(document.querySelectorAll('canvas')).toHaveLength(1)
+    expect(document.querySelector('img[src^="blob:"]')).toBeNull()
+  } finally {
+    Reflect.deleteProperty(globalThis, 'indexedDB')
+    restore()
   }
 })
 
@@ -889,6 +1019,24 @@ test('a reminder being typed is still there after Focus, and stays in its worksp
   expect(rowOf('Half a remi')).toBeDefined()
 })
 
+test('a half-typed reminder does not show to the next account in the same workspace', async () => {
+  localStorage.setItem(ACCOUNT_STORAGE_OWNER_KEY, 'account-one')
+  dispose = render(() => <Home storageScope="shared" />, document.body)
+  await settle()
+  type(reminderInput(), 'Only for me')
+  await settle()
+  expect(reminderInput().value).toBe('Only for me')
+  // Another account signs in while Home is open.
+  adoptAccountStorage('account-two')
+  await settle()
+  expect(reminderInput().value).toBe('')
+  button('Focus')!.click()
+  await settle()
+  button('Focus')!.click()
+  await settle()
+  expect(reminderInput().value).toBe('')
+})
+
 test('Today past five shows its time in the time list', async () => {
   setSystemTime(new Date(2026, 5, 10, 18, 23))
   try {
@@ -906,6 +1054,21 @@ test('Today past five shows its time in the time list', async () => {
   } finally {
     setSystemTime()
   }
+})
+
+test('the time list writes times as the reminders do, with the clock off too', async () => {
+  localStorage.setItem(
+    HOME_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ ...defaultHomeSettings, clock: 'off' })
+  )
+  dispose = render(() => <Home storageScope="due" />, document.body)
+  await settle()
+  button('Due')!.click()
+  await settle()
+  const time = document.querySelector<HTMLSelectElement>('select[aria-label="Time"]')!
+  const evening = [...time.options].find((option) => option.value === '19:30')!
+  const due = new Date(2026, 5, 10, 19, 30)
+  expect(evening.textContent).toBe(homeReminderDueLabel(due.toISOString(), due, 'off')!.short)
 })
 
 test('a refresh keeps keyboard focus on the row it was on, wherever that row moves', async () => {
@@ -1120,4 +1283,36 @@ test('removing a reminder from the keyboard moves focus to the next one, then to
   await press(0)
   expect(rowOf('Reminder 0')).toBeUndefined()
   expect(document.activeElement === reminderInput()).toBe(true)
+})
+
+/** Replaced on the object itself: happy-dom binds its own copy of each method. */
+const putSetItem = (value: Storage['setItem']) =>
+  Object.defineProperty(localStorage, 'setItem', { configurable: true, value })
+/** Storage that takes no more, as a full or blocked one; answers with how to free it. */
+const fillStorage = () => {
+  const { setItem } = localStorage
+  putSetItem(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+  return () => void putSetItem(setItem)
+}
+
+test('a reminder that storage cannot keep is said, and opening Home alone is not', async () => {
+  const { toast } = await import('@adea-ai/ui/components/ui/toast')
+  const errors = spyOn(toast, 'error')
+  const free = fillStorage()
+  try {
+    dispose = render(() => <Home storageScope="w1" />, document.body)
+    await settle()
+    expect(errors).not.toHaveBeenCalled()
+    type(reminderInput(), 'Water the plants')
+    await settle()
+    reminderInput().form!.requestSubmit()
+    await settle()
+    expect(rowOf('Water the plants')).toBeDefined()
+    expect(errors.mock.calls.map(([title]) => title)).toEqual(['Reminders not saved'])
+  } finally {
+    errors.mockRestore()
+    free()
+  }
 })

@@ -95,7 +95,9 @@ export function callOutputSources(output: string | undefined): readonly CallSour
 /** The text reads as a stack trace: three or more frame lines. */
 export function looksLikeStack(text: string | undefined): boolean {
   if (!text) return false
-  const frames = text.match(/^\s+at .+(?::\d+(?::\d+)?\)?|\(native\))$|^\s*File ".+", line \d+/gmu)
+  const frames = text.match(
+    /^[ \t]+at .+(?::\d+(?::\d+)?\)?|\(native\))$|^[ \t]*File ".+", line \d+/gmu
+  )
   return (frames?.length ?? 0) >= 3
 }
 

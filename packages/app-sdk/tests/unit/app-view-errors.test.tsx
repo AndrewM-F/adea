@@ -6,10 +6,12 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('@solidjs/web')
+const { Dynamic, render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { defineApp, fullWidth } = await import('../../src/define')
 const { createAppHost } = await import('../../src/host')
+const { registerApps, registeredApps, resetAppRegistryForTests } =
+  await import('../../src/registry')
 const { AppView, preloadAppRegion } = await import('../../src/shell')
 
 const disposers: Array<() => void> = []
@@ -81,5 +83,71 @@ test('a view that throws later, on a change, is replaced the same way', async ()
   flush()
   expect(root.textContent).toContain("late couldn't open")
   expect(root.textContent).toContain('late boom')
+  logged.mockRestore()
+})
+
+const broken = () => {
+  throw new Error('icon boom')
+}
+
+test("an installed app's icon that throws is drawn as the package glyph, not an error in ADEA", () => {
+  registerApps(
+    [
+      {
+        ...app('broken', () => null),
+        icon: broken,
+        railIcon: broken,
+        widgets: [{ id: 'today', title: 'Today', icon: broken, body: async () => () => null }],
+      },
+    ],
+    'installed'
+  )
+  const [listed] = registeredApps()
+  const root = document.createElement('div')
+  for (const icon of [listed!.icon, listed!.railIcon!, listed!.widgets![0]!.icon]) {
+    const dispose = render(
+      () => (
+        <p>
+          <Dynamic component={icon} /> rail
+        </p>
+      ),
+      root
+    )
+    flush()
+    expect(root.querySelector('svg')).not.toBeNull()
+    expect(root.textContent).toContain('rail')
+    dispose()
+  }
+  resetAppRegistryForTests()
+})
+
+test('a framed view that throws leaves the message to the window', async () => {
+  const logged = spyOn(console, 'error').mockImplementation(() => {})
+  const reasons: string[] = []
+  const each = app('framed', () => {
+    throw new Error('boom')
+  })
+  await preloadAppRegion(each)
+  const root = document.createElement('div')
+  disposers.push(
+    render(
+      () => (
+        <AppView
+          app={each}
+          host={createAppHost({ app: each })}
+          view="main"
+          load={each.main}
+          failed={(reason) => {
+            reasons.push(reason)
+            return <></>
+          }}
+        />
+      ),
+      root
+    )
+  )
+  flush()
+  expect(reasons).toEqual(['boom'])
+  expect(root.textContent).toBe('')
   logged.mockRestore()
 })

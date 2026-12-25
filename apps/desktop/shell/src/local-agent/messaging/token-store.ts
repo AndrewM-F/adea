@@ -51,6 +51,9 @@ export function createMessagingTokenStore(
     else kept[id] = token
   /** What the credential store is known to hold. */
   let held = new Map(tokens)
+  /** Changes made, and how many of them `held` includes: waits may end out of order. */
+  let changes = 0
+  let heldChanges = 0
   // The port takes the whole map first; memory follows only once the port has accepted it.
   const save = (change: (entries: Map<string, unknown>) => void) => {
     if (!item) throw new Error('the credential store item is damaged')
@@ -58,6 +61,7 @@ export function createMessagingTokenStore(
     change(next)
     if (next.size === 0) port.delete(account)
     else port.set(account, JSON.stringify(Object.fromEntries(next)))
+    changes += 1
   }
   return {
     get: (id) => tokens.get(id),
@@ -73,9 +77,12 @@ export function createMessagingTokenStore(
     },
     async flushed() {
       const written = new Map(tokens)
+      const upTo = changes
       try {
         await port.flushed?.()
+        if (upTo < heldChanges) return
         held = written
+        heldChanges = upTo
       } catch (error) {
         tokens = new Map(held)
         throw error

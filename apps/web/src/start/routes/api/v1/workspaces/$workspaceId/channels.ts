@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto'
-
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiChannelPageResponse, ApiChannelResponse } from '@adea-ai/api-client'
 import {
@@ -100,9 +98,6 @@ function get(request: Request, { params }: Context) {
 }
 
 function post(request: Request, { params }: Context) {
-  // The id a group create mints when the body names none. Minted outside the program, as the
-  // Promise handler minted it at the same point of the request.
-  const mintedChannelId = randomUUID()
   return runWriteRequest(
     provideRequestDatabase(
       Effect.gen(function* () {
@@ -221,7 +216,7 @@ function post(request: Request, { params }: Context) {
             ? isConversationUuid(body.channelId)
               ? (body.channelId as string)
               : null
-            : mintedChannelId
+            : undefined
         const selection = parseGroupSelection(body.selection)
         if (channelId === null || !selection) return yield* invalid()
         const title = body.title as string
@@ -233,7 +228,7 @@ function post(request: Request, { params }: Context) {
             workspaceId,
             resolution.principal,
             {
-              channelId,
+              ...(channelId ? { channelId } : {}),
               idempotencyKey,
               now,
               selection,

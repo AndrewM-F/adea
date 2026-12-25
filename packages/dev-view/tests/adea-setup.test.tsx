@@ -201,8 +201,13 @@ test('the dialog: two choices, then the steps with their state and the error wit
     )!
     .click()
   await settle()
-  ;[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Set up')!.click()
+  const setUp = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Set up')!
+  setUp.focus()
+  setUp.click()
   await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  // Set up is gone, so the keyboard is on what comes next.
+  expect(document.activeElement?.textContent).toBe('Retry')
   const rows = [...dialog.querySelectorAll('[data-adea-setup-row]')].map((row) => row.textContent)
   expect(rows).toEqual([
     'Connect over SSHDone',
@@ -220,6 +225,46 @@ test('the dialog: two choices, then the steps with their state and the error wit
     connect: 'direct',
     install: 'server',
   })
+  dispose()
+  container.remove()
+})
+
+test('signing in takes focus when its turn comes, and each step is said as it starts', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  let installed: (() => void) | undefined
+  const dispose = render(
+    () => (
+      <AdeaSetupDialog
+        machine="box"
+        title="Build box"
+        run={async (body) => {
+          if (body.step === 'install') await new Promise<void>((resolve) => (installed = resolve))
+          return {
+            machine: 'box',
+            step: body.step,
+            ...(body.step === 'signIn' ? { authorizeUrl: AUTHORIZE } : {}),
+          } as MachineAdeaStep
+        }}
+        onClose={() => {}}
+      />
+    ),
+    container
+  )
+  await settle()
+  const dialog = document.body.querySelector('[data-adea-setup="box"]')!
+  const said = () =>
+    [...dialog.querySelectorAll('[role="status"]')].map((element) => element.textContent)
+  const setUp = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Set up')!
+  setUp.focus()
+  setUp.click()
+  await settle()
+  expect(said()).toContain('Install ADEA Server')
+  installed!()
+  await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  expect(said()).toContain('Sign in with ADEA Connect')
+  expect(document.activeElement?.textContent).toBe('Open sign-in page')
   dispose()
   container.remove()
 })
@@ -328,9 +373,17 @@ test('a connected SSH machine whose Adea is stopped offers Start, run over SSH',
   expect(section.textContent).toContain('Stopped · v0.158.0')
   const buttons = () => [...section.querySelectorAll('button')].map((b) => b.textContent)
   expect(buttons()).toEqual(['', 'Start', 'Update', 'Logs'])
-  ;[...section.querySelectorAll('button')].find((b) => b.textContent === 'Start')!.click()
+  const start = [...section.querySelectorAll('button')].find((b) => b.textContent === 'Start')!
+  start.focus()
+  start.click()
+  // A browser takes focus from a control once it is disabled.
+  start.blur()
   await settle()
+  await new Promise((resolve) => setTimeout(resolve, 40))
   expect(actions).toEqual(['status', 'start'])
+  // Start is gone; the keyboard goes on with Restart, and the new state is said.
+  expect(document.activeElement?.textContent).toBe('Restart')
+  expect(section.querySelector('[role="status"]')?.textContent).toBe('ADEA: Running · v0.158.0')
   expect(section.textContent).toContain('Running · v0.158.0')
   expect(buttons()).toEqual(['', 'Restart', 'Stop', 'Update', 'Logs'])
   dispose()
@@ -475,6 +528,7 @@ test('an SSH row in Your machines offers Set up Adea, which opens the setup dial
 test('once Adea is connected, the row menu runs the service actions and shows the logs', async () => {
   const { SshAdeaMenu } = await import('../src/machines/ssh-adea-menu')
   const calls: string[] = []
+  const restarting = Promise.withResolvers<void>()
   const container = document.createElement('div')
   document.body.append(container)
   const dispose = render(
@@ -486,6 +540,7 @@ test('once Adea is connected, the row menu runs the service actions and shows th
         onSetUp={() => calls.push('setup')}
         service={async (machine, action) => {
           calls.push(`${machine}:${action}`)
+          if (action === 'restart') await restarting.promise
           return {
             machine,
             action,
@@ -503,12 +558,19 @@ test('once Adea is connected, the row menu runs the service actions and shows th
     expect(menuItem('Set up ADEA')).toBeUndefined()
     menuItem('Restart')!.click()
     await settle()
+    // The closing menu gives focus back to its button, which a disabled one could not keep.
+    const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-adea-menu="box"]')!
+    expect(trigger.disabled).toBe(false)
+    restarting.resolve()
+    await settle()
     await openAdeaMenu('Lab box')
     menuItem('Logs')!.click()
     for (let tick = 0; tick < 3; tick += 1) await settle()
     expect(calls).toEqual(['box:restart', 'box:logs'])
     expect(document.body.textContent).toContain('ADEA logs on Lab box')
     expect(document.body.textContent).toContain('serve: listening')
+    // Long logs scroll from the keyboard too.
+    expect(document.body.querySelector<HTMLElement>('pre[role="region"]')?.tabIndex).toBe(0)
   } finally {
     dispose()
     container.remove()

@@ -744,6 +744,57 @@ test('a list whose refresh failed while the server was away is read once it is b
   for (const stop of stops) stop()
 })
 
+for (const [name, resume] of [
+  ['its first connection', undefined],
+  ['a resumed connection', 'cmVzdW1l.c2ln'],
+] as const)
+  test(`a list that could not be read before ${name} is read once the server answers`, async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    let away = true
+    const reads: string[] = []
+    // The window opened offline: its first reads fail, so there is no data to show yet.
+    const observe = (queryKey: readonly unknown[], failure: () => Error) =>
+      new QueryObserver(queryClient, {
+        queryFn: async () => {
+          reads.push(String(queryKey[2]))
+          if (away) throw failure()
+          return ['after']
+        },
+        queryKey,
+      }).subscribe(() => undefined)
+    const stops = [
+      observe(taskQueryKeys.list(workspaceId), () => new TypeError('Failed to fetch')),
+      // The server's own refusal is an answer: a connection does not ask again.
+      observe(projectQueryKeys.list(workspaceId), () =>
+        Object.assign(new Error('Forbidden'), { status: 403 })
+      ),
+    ]
+    const storage = memoryStorage()
+    if (resume) {
+      storage.setItem(`adea:workspace-events-resume:${workspaceId}`, resume)
+      storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '41')
+    }
+    await settle()
+    expect(reads).toEqual(['tasks', 'projects'])
+    away = false
+    const { fetchImpl } = scriptedFetch([[]])
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl,
+      queryClient,
+      schedule: () => () => undefined,
+      storage,
+      url,
+      workspaceId,
+    })
+    await settle()
+    expect(queryClient.getQueryData<string[]>(taskQueryKeys.list(workspaceId))).toEqual(['after'])
+    expect(reads).toEqual(['tasks', 'projects', 'tasks'])
+    subscription.stop()
+    for (const stop of stops) stop()
+  })
+
 test('a conversation read in another window while its new message is counted does not stay unread', async () => {
   const cache = openConversationCache()
   const storage = memoryStorage()

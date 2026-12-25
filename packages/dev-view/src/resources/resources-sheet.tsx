@@ -14,7 +14,8 @@
  * composition renders the same SheetContent shape with a loading body, and
  * the loaded pane swaps in its full chrome.
  */
-import { Loading, lazy } from 'solid-js'
+import { Loading } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import {
   Sheet,
   SheetBody,
@@ -30,8 +31,9 @@ import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 // The pane rides its own lazy chunk inside the Dev boundary: mounting code
 // this heavy on the entry chunk would blow the client budget the bundle check
 // enforces. It renders the whole sheet content while the sheet is open.
-const ResourcesPane = lazy(() =>
-  import('./resources-pane').then((module) => ({ default: module.ResourcesPane }))
+const ResourcesPane = lazy(
+  () => import('./resources-pane').then((module) => ({ default: module.ResourcesPane })),
+  { dismiss: (props) => props.onClose?.() }
 )
 
 /**
@@ -123,6 +125,7 @@ export function ResourcesSheet(props: ResourcesSheetProps) {
           runtime={props.runtime ?? unavailableRuntime}
           replacesPending={pending.shown}
           restoreFocusTo={props.restoreFocusTo}
+          onClose={props.onClose}
           runtimeSessionId={props.runtimeSessionId}
           openExternal={props.openExternal}
           {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}

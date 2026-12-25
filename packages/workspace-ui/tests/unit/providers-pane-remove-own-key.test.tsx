@@ -117,4 +117,9 @@ test("removing the workspace's own key sets up models from this computer's key",
 
   await until(() => lead.connectionRef === 'new', "the lead on this computer's key", 1_000)
   expect(registered).toEqual([copy.credentialId])
+  // The question and its key are gone: focus is on the same provider's row.
+  await until(
+    () => document.activeElement === button('OpenAI key actions'),
+    'focus on the provider that was changed'
+  )
 })

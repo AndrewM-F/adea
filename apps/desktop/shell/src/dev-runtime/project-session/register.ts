@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 import type {
@@ -298,8 +298,38 @@ function isPositiveInteger(value: unknown): value is number {
 const corruptRecord = () =>
   new DevAuthorityError('corrupt_state', 'authority store record failed to decode')
 
-/** Structural decode of a stored record; anything else is `corrupt_state`. */
-function validateStoredRecord(record: AuthorityRecord): void {
+/** Structural decode of one stored session; whose it is is checked by `validateStoredRecord`. */
+function isReadableSession(value: unknown): value is AnyRuntimeSession {
+  const session = value as AnyRuntimeSession | null | undefined
+  if (typeof session !== 'object' || session === null) return false
+  if (session.kind === 'control_plane_remote') {
+    try {
+      decodeRuntimeSession(session)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return (
+    typeof session.id === 'string' &&
+    typeof session.projectId === 'string' &&
+    typeof session.repoId === 'string' &&
+    typeof session.worktreeId === 'string' &&
+    typeof session.archived === 'boolean' &&
+    SESSION_STATES.has(session.lifecycle) &&
+    SESSION_PROJECTIONS.has(session.projection) &&
+    isPositiveInteger(session.version) &&
+    isPositiveInteger(session.generation) &&
+    (session.executionMode === undefined || isExecutionMode(session.executionMode)) &&
+    (session.access === undefined || isSessionAccess(session.access))
+  )
+}
+
+/**
+ * Structural decode of a stored record; anything else is `corrupt_state`. `unreadable` names the
+ * sessions whose own row was passed over: their owner history is kept.
+ */
+function validateStoredRecord(record: AuthorityRecord, unreadable: ReadonlySet<string>): void {
   const fail = corruptRecord
   if (!isScope(record.scope)) throw fail()
   if (!Array.isArray(record.projects)) throw fail()
@@ -322,6 +352,8 @@ function validateStoredRecord(record: AuthorityRecord): void {
         new Set(history.ownerInstanceIds).size !== history.ownerInstanceIds.length
       )
         throw fail()
+      sessions.add(history.sessionId)
+      if (unreadable.has(history.sessionId)) continue
       const session = record.sessions.find((item) => item.id === history.sessionId)
       if (
         !session ||
@@ -330,7 +362,6 @@ function validateStoredRecord(record: AuthorityRecord): void {
         history.ownerInstanceIds.includes(session.remote.ownerInstanceId)
       )
         throw fail()
-      sessions.add(history.sessionId)
     }
   }
   if (record.checkpointRestoreCommits !== undefined) {
@@ -392,34 +423,8 @@ function validateStoredRecord(record: AuthorityRecord): void {
     )
       throw fail()
   }
-  for (const session of record.sessions) {
-    if (session?.kind === 'control_plane_remote') {
-      try {
-        decodeRuntimeSession(session)
-      } catch {
-        throw fail()
-      }
-      if (!inScope(session.scope)) throw fail()
-      continue
-    }
-    if (
-      typeof session !== 'object' ||
-      session === null ||
-      typeof session.id !== 'string' ||
-      typeof session.projectId !== 'string' ||
-      typeof session.repoId !== 'string' ||
-      typeof session.worktreeId !== 'string' ||
-      typeof session.archived !== 'boolean' ||
-      !SESSION_STATES.has(session.lifecycle) ||
-      !SESSION_PROJECTIONS.has(session.projection) ||
-      !positive(session.version) ||
-      !positive(session.generation) ||
-      !inScope(session.scope) ||
-      (session.executionMode !== undefined && !isExecutionMode(session.executionMode)) ||
-      (session.access !== undefined && !isSessionAccess(session.access))
-    )
-      throw fail()
-  }
+  for (const session of record.sessions)
+    if (!isReadableSession(session) || !inScope(session.scope)) throw fail()
   for (const archive of record.archiveRecords) {
     if (
       typeof archive !== 'object' ||
@@ -717,18 +722,23 @@ export function registerProjectSessionRuntime(input: {
   const loaded = store.load()
   const storedRow = loaded.records[0]
   const rowsFormat = storedRow !== undefined && loaded.schemaVersion === AUTHORITY_SCHEMA_VERSION
+  // One damaged session row must not hide every project and session. It stays in the store unread.
+  const rows = rowsFormat
+    ? store.loadItems((id, value) => isReadableSession(value) && value.id === id)
+    : undefined
+  const unreadable: ReadonlySet<string> = new Set(rows?.unreadable)
   let record: AuthorityRecord = storedRow
     ? {
         ...storedRow,
-        sessions: rowsFormat
-          ? store.loadItems().map((item) => item.value as AnyRuntimeSession)
+        sessions: rows
+          ? rows.items.map((item) => item.value as AnyRuntimeSession)
           : storedRow.sessions,
       }
     : emptyRecord()
   // The row of a version-3 store holds no sessions; sessions found there are not this format.
   if (rowsFormat && storedRow.sessions.length > 0)
     throw new DevAuthorityError('corrupt_state', 'authority row holds sessions beside its rows')
-  validateStoredRecord(record)
+  validateStoredRecord(record, unreadable)
   if (!sameScope(record.scope, input.scope))
     throw new DevAuthorityError(
       'corrupt_state',
@@ -942,6 +952,26 @@ export function registerProjectSessionRuntime(input: {
       lifecycle: project.lifecycle,
       observedAt: new Date().toISOString(),
     })
+  }
+
+  /**
+   * Refuses a folder no session could start in: the repository registry proves a repository by its
+   * own `.git` folder, so a linked worktree or submodule (a `.git` file) and a bare repository
+   * would bind a project that never gets a checkout.
+   */
+  function requireOwnRepositoryOrFolder(canonicalRoot: string): void {
+    const dotGit = lstatSync(join(canonicalRoot, '.git'), { throwIfNoEntry: false })
+    if (dotGit?.isDirectory()) return
+    if (dotGit?.isFile())
+      throw new WorktreeError(
+        'not_git_repo',
+        'that folder is a Git worktree or submodule. Add the main repository folder instead'
+      )
+    if (['HEAD', 'objects', 'refs'].every((name) => existsSync(join(canonicalRoot, name))))
+      throw new WorktreeError(
+        'not_git_repo',
+        'that folder is a bare Git repository. Add a folder with its files checked out instead'
+      )
   }
 
   /**
@@ -1185,6 +1215,7 @@ export function registerProjectSessionRuntime(input: {
         )
       }
       const root = input.resolveImportRoot(body.rootBookmarkId as string)
+      requireOwnRepositoryOrFolder(root.canonicalRoot)
       return afterAdoption(
         projectId,
         importAuthorizedRoot(
@@ -1765,6 +1796,12 @@ export function registerProjectSessionRuntime(input: {
         )
       if (deleting.has(session.id))
         throw new DevAuthorityError('invalid_state', 'this session is being deleted')
+      // No list shows a session without its project, so taking it off the archive would lose it.
+      if (!record.projects.some((project) => project.projectId === session.projectId))
+        throw new DevAuthorityError(
+          'invalid_state',
+          'This session’s project was removed, so it can’t be opened again.'
+        )
       const next = { ...session, archived: false, version: session.version + 1 }
       const restored = archiveRecord(next, input.scope, 'restored')
       record = {
@@ -2065,6 +2102,9 @@ export function registerProjectSessionRuntime(input: {
           entry.remote.intentId === selector.intentId &&
           entry.remote.delegationId === selector.delegationId
       )
+      // The unread session may be this one, archived or with this owner already superseded.
+      if (!prior && unreadable.size > 0)
+        throw new DevAuthorityError('corrupt_state', 'a saved session could not be read')
       if (prior?.archived)
         throw new DevAuthorityError('invalid_state', 'archived remote session cannot attach')
       if (

@@ -68,6 +68,10 @@ describe('content search results', () => {
       matchSummary([row(), row({ path: { ...scope, relativePath: 'src/other.ts' } })], false)
     ).toBe('2 matches in 2 files')
     expect(matchSummary([row()], true)).toBe('1 match in 1 file (showing the first 1)')
+    // A search the host stopped early has not shown that there is nothing to find.
+    expect(matchSummary([], true)).toBe(
+      'The search stopped before it finished and found no matches. Narrow the query and try again.'
+    )
   })
 
   test('cuts the preview around the matched ranges', () => {

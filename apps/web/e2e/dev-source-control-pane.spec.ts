@@ -10,9 +10,9 @@ test.use({ headless: true })
 const harnessPath = '/__dev-source-control-pane'
 const paneWidth = 240
 
-async function mountPane(page: Page) {
+async function mountPane(page: Page, query = '') {
   await page.setViewportSize({ width: 960, height: 720 })
-  await page.route(`**${harnessPath}`, (route) =>
+  await page.route(`**${harnessPath}*`, (route) =>
     route.fulfill({
       contentType: 'text/html',
       body: [
@@ -24,7 +24,7 @@ async function mountPane(page: Page) {
       ].join(''),
     })
   )
-  await page.goto(harnessPath)
+  await page.goto(harnessPath + query)
   await page.evaluate(
     async (url) => import(url),
     '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/dev-source-control-pane-harness-app.tsx')
@@ -143,4 +143,23 @@ test('the list keys walk the rows, stage with S and discard with D', async ({ pa
   await expect(page.getByRole('alertdialog', { name: 'Discard changes?' })).toContainText(
     'files-pane.css'
   )
+})
+
+// A box disabled while git works, and a staged hunk's button, both used to drop focus on the page.
+test('staging by keyboard keeps its place while git works', async ({ page }) => {
+  const { pane, list } = await mountPane(page, '?slow=1')
+  await list.getByRole('checkbox', { name: 'Stage docs/guides/removed.md' }).focus()
+  await page.keyboard.press('Space')
+  const staged = list.getByRole('checkbox', { name: 'Unstage docs/guides/removed.md' })
+  await expect(staged).toBeChecked()
+  await expect(staged).toBeFocused()
+
+  await list.locator('[data-sc-row]').nth(1).focus()
+  await page.keyboard.press('Enter')
+  await pane.getByRole('button', { name: /^Stage hunk/ }).press('Enter')
+  await expect
+    .poll(async () => (await calls(page)).map((call) => call.operation))
+    .toContain('dev.git.hunkStagingCommit')
+  await expect(pane.getByRole('button', { name: /^Stage hunk/ })).toHaveCount(0)
+  await expect(pane.getByRole('button', { name: 'Close diff' })).toBeFocused()
 })

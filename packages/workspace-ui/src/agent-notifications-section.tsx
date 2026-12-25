@@ -2,6 +2,7 @@
 // person, and the quiet hours every update waits behind except approvals and input requests. Saved
 // with this computer's preferences, which the desktop shell reads at each event, so a choice holds
 // across restarts. Unchanged results and quiet checks never notify; they stay in history.
+import { keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import {
   agentNotificationChoices,
@@ -25,6 +26,7 @@ import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid
 
 import type { WorkspacePreferences, WorkspaceSettingsProvider } from './platform'
 import { createPreferenceSaver } from './preference-saver'
+import { changeWorkspacePreferences } from './preferences'
 
 type Option = Readonly<{ value: string; label: string }>
 
@@ -91,7 +93,12 @@ export function AgentNotificationsSection(props: {
   let alive = true
   onCleanup(() => (alive = false))
   const [loadFailed, setLoadFailed] = createSignal(false)
-  const load = () => {
+  let section: HTMLElement | undefined
+  const load = (retried = false) => {
+    // Try again leaves when it is pressed: the first setting, or the next Try again, has focus after.
+    const restoreFocus = keepFocus(() =>
+      section?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')
+    )
     setLoadFailed(false)
     void props.settings
       .load()
@@ -103,8 +110,11 @@ export function AgentNotificationsSection(props: {
         setLoadFailed(true)
         notifyError(LOAD_FAILED, { key: 'agent-notifications' })
       })
+      .finally(() => {
+        if (retried) restoreFocus()
+      })
   }
-  onSettled(load)
+  onSettled(() => load())
 
   let latestChange: Partial<WorkspacePreferences> = {}
   let unsure = false
@@ -122,7 +132,7 @@ export function AgentNotificationsSection(props: {
     if (!preferences()) return
     latestChange = change
     void saver
-      .saveOrRevert((current) => ({ ...current, ...change }))
+      .saveOrRevert((current) => changeWorkspacePreferences(current, change))
       .then((saved) => {
         if (saved || !alive) return
         notifyError(SAVE_FAILED, { key: 'agent-notifications' })
@@ -136,14 +146,10 @@ export function AgentNotificationsSection(props: {
     return current ? agentNotificationChoices(current, props.agent.id) : undefined
   })
   const toggle = (key: AgentNotificationEvent) => {
-    const current = preferences()
     const now = choices()
-    if (!current || !now) return
+    if (!now) return
     save({
-      agentNotifications: {
-        ...current.agentNotifications,
-        [props.agent.id]: { ...now, [key]: !now[key] },
-      },
+      agentNotifications: { [props.agent.id]: { ...now, [key]: !now[key] } },
     })
   }
   const setQuiet = (patch: Partial<QuietHours>) => {
@@ -173,6 +179,7 @@ export function AgentNotificationsSection(props: {
 
   return (
     <section
+      ref={(element) => (section = element)}
       class="flex min-w-0 flex-col gap-4"
       aria-label={`${props.agent.name}'s notifications`}
       data-slot="agent-notifications"
@@ -184,7 +191,7 @@ export function AgentNotificationsSection(props: {
             when={loadFailed()}
             fallback={<LoadingSkeleton label="Loading notifications" shape="lines" count={2} />}
           >
-            <Button size="sm" variant="outline" class="self-center" onClick={load}>
+            <Button size="sm" variant="outline" class="self-center" onClick={() => load(true)}>
               Try again
             </Button>
           </Show>

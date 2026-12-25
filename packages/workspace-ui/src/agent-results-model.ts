@@ -12,6 +12,7 @@
  * artifact whose provenance names the conversation (`octy_result`, its `conversationRef`), and it
  * shows here for that conversation.
  */
+import { matchesSearch } from '@adea-ai/ui/lib/text'
 import type { ArtifactSummary, TaskSummary } from '@adea-ai/types'
 
 /** The agent whose results Agent view shows. */
@@ -420,16 +421,16 @@ export function filterResults(
   results: readonly AgentResult[],
   filter: ResultsFilter
 ): readonly AgentResult[] {
-  const words = filter.query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const words = filter.query.trim().split(/\s+/).filter(Boolean)
   return results.filter(
     (result) =>
       (filter.group === 'all' || result.kind.group === filter.group) &&
       (filter.projectId === 'all' || result.projectId === filter.projectId) &&
       words.every(
         (word) =>
-          result.title.toLowerCase().includes(word) ||
-          result.source.title.toLowerCase().includes(word) ||
-          result.kind.label.toLowerCase().includes(word)
+          matchesSearch(result.title, word) ||
+          matchesSearch(result.source.title, word) ||
+          matchesSearch(result.kind.label, word)
       )
   )
 }

@@ -58,11 +58,11 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  lazy,
   onCleanup,
   onSettled,
   untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
 
@@ -204,36 +204,61 @@ import {
 } from '../layout/focus-history'
 import type { DevWindowTarget } from '../open-window'
 
-const DevNameDialog = lazy(() =>
-  import('./dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
+const DevNameDialog = lazy(
+  () => import('./dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog })),
+  { dismiss: (props) => props.onClose() }
 )
-const DevConfirmDialog = lazy(() =>
-  import('./dev-nav-dialogs').then((module) => ({ default: module.DevConfirmDialog }))
+const DevConfirmDialog = lazy(
+  () => import('./dev-nav-dialogs').then((module) => ({ default: module.DevConfirmDialog })),
+  { dismiss: (props) => props.onClose() }
 )
-const ProjectPicker = lazy(() =>
-  import('./project-picker').then((module) => ({ default: module.ProjectPicker }))
+const DevSecretFilesDialog = lazy(
+  () => import('./dev-nav-dialogs').then((module) => ({ default: module.DevSecretFilesDialog })),
+  {
+    // Whoever asked waits for an answer, also when the question could not be shown.
+    dismiss: (props) => {
+      props.onAnswer(undefined)
+      props.onClose()
+    },
+  }
 )
-const DevProjectSettingsDialog = lazy(() =>
-  import('./dev-nav-dialogs').then((module) => ({ default: module.DevProjectSettingsDialog }))
+const ProjectPicker = lazy(
+  () => import('./project-picker').then((module) => ({ default: module.ProjectPicker })),
+  { dismiss: (props) => props.onClose() }
 )
-const PlacementDialog = lazy(() =>
-  import('./placement-dialog').then((module) => ({ default: module.PeerPlacementDialog }))
+const DevProjectSettingsDialog = lazy(
+  () =>
+    import('./dev-nav-dialogs').then((module) => ({ default: module.DevProjectSettingsDialog })),
+  { dismiss: (props) => props.onClose() }
 )
-const AddFolderDialog = lazy(() =>
-  import('./add-folder-dialog').then((module) => ({ default: module.AddFolderDialog }))
+const PlacementDialog = lazy(
+  () => import('./placement-dialog').then((module) => ({ default: module.PeerPlacementDialog })),
+  { dismiss: (props) => props.onClose() }
 )
-const ProjectActionsDialog = lazy(() =>
-  import('../project-actions/project-actions-dialog').then((module) => ({
-    default: module.ProjectActionsDialog,
-  }))
+const AddFolderDialog = lazy(
+  () => import('./add-folder-dialog').then((module) => ({ default: module.AddFolderDialog })),
+  { dismiss: (props) => props.onClose() }
 )
-const TaskFoldersDialog = lazy(() =>
-  import('../task-folders/task-folders-dialog').then((module) => ({
-    default: module.TaskFoldersDialog,
-  }))
+const ProjectActionsDialog = lazy(
+  () =>
+    import('../project-actions/project-actions-dialog').then((module) => ({
+      default: module.ProjectActionsDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
-const GitButlerConsentCard = lazy(() =>
-  import('../gitbutler/consent-card').then((module) => ({ default: module.GitButlerConsentCard }))
+const TaskFoldersDialog = lazy(
+  () =>
+    import('../task-folders/task-folders-dialog').then((module) => ({
+      default: module.TaskFoldersDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
+)
+const GitButlerConsentCard = lazy(
+  () =>
+    import('../gitbutler/consent-card').then((module) => ({
+      default: module.GitButlerConsentCard,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 const loadActions = () => import('./dev-nav-actions')
 const loadSleepActions = () => import('../sleep/sleep-actions')
@@ -508,6 +533,12 @@ type DialogState =
       baseRef: string
       /** Other bases the popover offers after `baseRef`. */
       baseRefs?: readonly string[]
+    }>
+  | Readonly<{
+      /** The secret-like files a new worktree could copy: the person ticks the ones to copy. */
+      kind: 'secret-files'
+      paths: readonly string[]
+      answer: (chosen: readonly string[] | undefined) => void
     }>
   | Readonly<{
       kind: 'rename-worktree'
@@ -1318,8 +1349,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (done) props.announce(done)
     return undefined
   }
-  const addLeafToGroup = (leaf: NavLeaf, choice: string | undefined) => {
-    const member = memberOfLeaf(leaf.id)
+  const addLeafToGroup = (leafId: string, choice: string | undefined) => {
+    const member = memberOfLeaf(leafId)
     if (!member || !choice) return
     if (choice === NEW_GROUP_CHOICE) {
       setDialog({ kind: 'group-name', member })
@@ -2100,7 +2131,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return
     }
     if (id === 'add-to-group') {
-      addLeafToGroup(leaf, choice)
+      addLeafToGroup(leaf.id, choice)
       return
     }
     if (isSessionLeafId(leaf.id)) {
@@ -2953,7 +2984,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         true,
         mark
       )
-    if (!problem) return
+    if (!problem || problem.cancelled) return
     // The folder prompt belongs to the New worktree dialog, which New session does not open.
     setWorktreeNeedsRoot(false)
     // A Worktree that failed never becomes a Local session in the project's checkout: the session
@@ -2980,6 +3011,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const kind = scope
       ? await (await loadActions()).recheckPlainFolders(props.runtime, scope, project.id, repoId)
       : undefined
+    if (typeof kind === 'object')
+      return `${project.name} is a folder inside the Git repository ${kind.insideGitRoot}. Add that folder as a project to start sessions.`
     return kind === 'folder'
       ? `${project.name} is not a Git repository. Run git init in its folder, then try again.`
       : kind
@@ -3353,8 +3386,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     state: Extract<DialogState, { kind: 'new-worktree' }>,
     branchName: string,
     startSession = true
-  ): Promise<string | undefined> =>
-    (await createWorktreeSession(state, branchName, startSession))?.message
+  ): Promise<string | undefined> => {
+    const problem = await createWorktreeSession(state, branchName, startSession)
+    if (!problem?.asked) return problem?.message
+    // The question took the place of the popover the name was typed in, so the reason is said here.
+    if (!problem.cancelled) fail(problem.message)
+    return undefined
+  }
 
   /** Creates the worktree (and, by default, its session); what went wrong, with its code. */
   const createWorktreeSession = async (
@@ -3362,16 +3400,41 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     branchName: string,
     startSession = true,
     mark?: (phase: string) => void
-  ): Promise<Readonly<{ message: string; code?: string }> | undefined> => {
+  ): Promise<
+    | Readonly<{
+        message: string
+        code?: string
+        /** The person was asked which secret-like files to copy. */
+        asked?: boolean
+        /** They closed the question without an answer, so nothing was made. */
+        cancelled?: boolean
+      }>
+    | undefined
+  > => {
     const scope = props.scope
     if (!scope) return { message: 'Dev Runtime is unavailable.' }
     const actions = await loadActions()
-    const result = await actions.createWorktree(props.runtime, scope, {
-      projectId: state.project.id,
-      repoId: state.repoId,
-      baseRef: state.baseRef,
-      branchName,
-    })
+    const create = (includeApprovals?: readonly string[]) =>
+      actions.createWorktree(props.runtime, scope, {
+        projectId: state.project.id,
+        repoId: state.repoId,
+        baseRef: state.baseRef,
+        branchName,
+        ...(includeApprovals ? { includeApprovals } : {}),
+      })
+    let result = await create()
+    const secretFiles = actions.secretFilesToChoose(result)
+    if (secretFiles) {
+      const chosen = await new Promise<readonly string[] | undefined>((answer) => {
+        setDialog({ kind: 'secret-files', paths: secretFiles, answer })
+      })
+      if (!chosen) {
+        props.announce('No worktree was created.')
+        return { message: 'No worktree was created.', asked: true, cancelled: true }
+      }
+      result = await create(chosen)
+      if (!result.ok) return { message: result.message, asked: true }
+    }
     if (!result.ok) {
       if (result.code === 'unauthorized_root' && props.pickFolder) {
         setWorktreeNeedsRoot(true)
@@ -3385,6 +3448,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const notes = [
       actions.baseNotUpdatedNote(result.value),
       actions.projectFolderLinkedNote(result.value),
+      actions.secretFilesLeftOutNote(result.value),
     ]
     for (const note of notes) {
       if (!note) continue
@@ -4326,7 +4390,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                       production() ? (
                         <>
                           {groupsSection(!context.mobile, closeSheet)}
-                          {worktreesOn() && activeProjects().length > 0
+                          {/* Worktrees off: the row shows only while the shortcut has it open. */}
+                          {(worktreesOn() || worktreePopover()) && activeProjects().length > 0
                             ? newWorktreeRow()
                             : undefined}
                         </>
@@ -4390,6 +4455,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 if (sleepPlanOf(leafId) !== undefined) rereadRunsForMenu(leafId)
               }}
               onClose={closeTab}
+              groupItems={groupItems}
+              onAddToGroup={addLeafToGroup}
               {...(production()
                 ? { onRename: renameTab, onDeleteWorktree: deleteClosedWorktree }
                 : {})}
@@ -4588,6 +4655,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     close()
                   }}
                 />
+              )
+            if (state.kind === 'secret-files')
+              return (
+                <DevSecretFilesDialog paths={state.paths} onAnswer={state.answer} onClose={close} />
               )
             if (state.kind === 'rename-worktree')
               return (

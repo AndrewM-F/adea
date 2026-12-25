@@ -324,6 +324,8 @@ test('provider copy keeps the latest result when writes settle out of order', as
       () => document.body.textContent?.includes('Command could not be copied.') === false
     )
     expect(writes).toBe(3)
+    // Only the name tells a screen reader that the copy worked.
+    expect(copy.getAttribute('aria-label')).toBe('Copied gh auth login')
   } finally {
     dispose()
     root.remove()

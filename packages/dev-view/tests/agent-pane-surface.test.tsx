@@ -14,7 +14,9 @@ const { Button } = await import('@adea-ai/ui/components/ui/button')
 const { Textarea } = await import('@adea-ai/ui/components/ui/textarea')
 const { PaneActions } = await import('../src/layout/pane-actions')
 const { AgentPaneSurface } = await import('../src/layout/agent-pane-surface')
-const { paneTerminalInput, typeInClickedPane } = await import('../src/layout/pane-keyboard')
+const { FloatingPane } = await import('../src/layout/floating-pane')
+const { focusPaneFrame, paneTerminalInput, typeInClickedPane } =
+  await import('../src/layout/pane-keyboard')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -113,7 +115,7 @@ test('chat covers only its pane and keeps the terminal under it mounted', async 
   }
 })
 
-test('typing goes to what the pane shows, also after a click on its title', async () => {
+test('typing goes to what the pane shows, also after a click on its title or tips', async () => {
   const [target, setTarget] = createSignal<string | undefined>(undefined)
   const host = document.createElement('div')
   document.body.append(host)
@@ -131,11 +133,14 @@ test('typing goes to what the pane shows, also after a click on its title', asyn
           <Button type="button">Close</Button>
         </header>
         <AgentPaneSurface chat={target()} renderChat={() => <Textarea aria-label="Message" />}>
-          <Textarea
-            aria-label="Terminal input"
-            ref={(input: HTMLTextAreaElement) => input.classList.add('xterm-helper-textarea')}
-            data-pane-focus-target=""
-          />
+          <div class="dev-terminal-pane">
+            <header data-tips="">New terminal session</header>
+            <Textarea
+              aria-label="Terminal input"
+              ref={(input: HTMLTextAreaElement) => input.classList.add('xterm-helper-textarea')}
+              data-pane-focus-target=""
+            />
+          </div>
         </AgentPaneSurface>
       </section>
     ),
@@ -150,7 +155,12 @@ test('typing goes to what the pane shows, also after a click on its title', asyn
       return document.activeElement
     }
     expect(press('[data-title]', pane)).toBe(field('Terminal input'))
+    expect(press('[data-tips]', pane)).toBe(field('Terminal input'))
     expect(paneTerminalInput(pane)).toBe(field('Terminal input'))
+    // Text the person just selected there stays selected.
+    document.getSelection()!.selectAllChildren(host.querySelector('[data-tips]')!)
+    expect(press('[data-tips]', pane)).toBe(pane)
+    document.getSelection()!.removeAllRanges()
     // A button in the header keeps the focus its click gave it.
     const close = host.querySelector<HTMLElement>('button')!
     expect(press('button', close)).toBe(close)
@@ -165,4 +175,45 @@ test('typing goes to what the pane shows, also after a click on its title', asyn
     dispose()
     host.remove()
   }
+})
+
+test('a floating pane takes the focus, and leaves the pane shortcuts alone', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <FloatingPane
+        leaf={() => ({ kind: 'leaf', id: 'dev-editor-1', pane: 'editor' })}
+        label="editor pane"
+        name="editor pane"
+        focused
+        title="Editor"
+        actions={undefined}
+        onFocus={() => undefined}
+      >
+        <p>file</p>
+      </FloatingPane>
+    ),
+    host
+  )
+  const pane = host.querySelector<HTMLElement>('[data-pane-id="dev-editor-1"]')!
+  // As in a browser: a section without a tabindex refuses the focus.
+  pane.focus = () => undefined
+  focusPaneFrame(pane)
+  const handle = document.activeElement!
+  expect(handle.getAttribute('aria-label')).toBe('Move editor pane')
+  const press = (altKey: boolean) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'ArrowLeft',
+      altKey,
+      bubbles: true,
+      cancelable: true,
+    })
+    handle.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(press(false)).toBe(true)
+  expect(press(true)).toBe(false)
+  dispose()
+  host.remove()
 })

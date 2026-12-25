@@ -18,6 +18,14 @@ test('nothing statically imports the task board or the task panel implementation
   expect(staticImports('task-detail')).toEqual([])
 })
 
+// They bring the turn, model and payer rules along, about 70 kB the first screen does not draw.
+test('the shell loads the task runner, the brief and the linked agents carrier on demand', () => {
+  expect(staticImports('task-agent-runner')).toEqual(['task-turn-stop.ts'])
+  expect(staticImports('octy-proactive-runner')).toEqual([])
+  expect(staticImports('external-agent-carrier')).toEqual([])
+  expect(staticImports('unattended-work')).toEqual([])
+})
+
 test('the Tasks surface loads the board, and the board loads the panel, on demand', () => {
   expect(readFileSync(join(source, 'task-board-surface.tsx'), 'utf8')).toContain(
     "import('./task-board')"

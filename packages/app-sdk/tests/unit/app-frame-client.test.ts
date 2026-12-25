@@ -88,3 +88,45 @@ test('a link goes to the browser unless the app handled it or it stays in the pa
   await openedOne.promise
   expect(opened).toEqual(['https://example.com/row', 'https://example.com/plain'])
 })
+
+const pressEscape = () =>
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+test('Escape leaves full screen before the app sees the key', () => {
+  const seen: string[] = []
+  document.body.addEventListener('keydown', (event) => seen.push(event.key))
+  let full: Element | null = document.body
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => full })
+  Object.assign(document, { exitFullscreen: async () => void (full = null) })
+  installFrameShims(
+    window as unknown as Window & typeof globalThis,
+    { localStorage: {} } as unknown as import('../../src/frame-protocol').FrameInit,
+    (async () => {}) as unknown as Parameters<typeof installFrameShims>[2]
+  )
+  pressEscape()
+  expect(full).toBeNull()
+  expect(seen).toEqual([])
+  pressEscape()
+  expect(seen).toEqual(['Escape'])
+  Reflect.deleteProperty(document, 'exitFullscreen')
+  Reflect.deleteProperty(document, 'fullscreenElement')
+})
+
+test('a mail link leaves the frame only after a click or key press in the app', () => {
+  const opened: unknown[] = []
+  installFrameShims(
+    window as unknown as Window & typeof globalThis,
+    { external: true, localStorage: {} } as unknown as import('../../src/frame-protocol').FrameInit,
+    (async (_: string, href: unknown) => void opened.push(href)) as unknown as Parameters<
+      typeof installFrameShims
+    >[2]
+  )
+  const activation = { isActive: false }
+  Object.defineProperty(navigator, 'userActivation', { configurable: true, value: activation })
+  window.open('mailto:ada@example.com')
+  expect(opened).toEqual([])
+  activation.isActive = true
+  window.open('mailto:ada@example.com')
+  expect(opened).toEqual(['mailto:ada@example.com'])
+  Reflect.deleteProperty(navigator, 'userActivation')
+})

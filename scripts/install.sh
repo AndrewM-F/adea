@@ -9,7 +9,8 @@
 # Environment:
 #   ADEA_INSTALL            what to install: desktop (Adea Desktop) or server (Adea Server)
 #                           (default: desktop; cli, the old name for server, still works)
-#   ADEA_CHANNEL            release to follow: stable or daily (default: stable)
+#   ADEA_CHANNEL            release to follow: stable or daily (default: stable,
+#                           or daily while no Stable release exists yet)
 #   ADEA_VERSION            exact release, such as v0.112.0 (overrides ADEA_CHANNEL)
 #   ADEA_INSTALL_DIR        macOS only: where Adea.app goes
 #                           (default: /Applications, or ~/Applications if it is not writable)
@@ -219,6 +220,17 @@ else
   esac
   # The release scripts write the channel pointer last, after every file is uploaded.
   fetch "${release_url}/channels/${channel}.json" "$release" application/json || fetch_status=$?
+  if [ "$fetch_status" -eq 44 ] && [ -z "${ADEA_CHANNEL:-}" ]; then
+    # Before the first Stable, a plain install takes the Daily, which passed its own channel's
+    # gate. A channel asked for by name is never swapped for another.
+    fetch_status=0
+    fetch "${release_url}/channels/daily.json" "$release" application/json || fetch_status=$?
+    if [ "$fetch_status" -eq 0 ]; then
+      name="Daily"
+      if "$interactive"; then printf '\r\033[2K' >&2; fi
+      printf '  There is no Stable release yet, so this installs the newest Daily.\n' >&2
+    fi
+  fi
   if [ "$fetch_status" -eq 44 ]; then
     # A build becomes the channel's only once it passes that channel's gate, so a missing pointer
     # is never filled in from the ledger; the newest published build is named for ADEA_VERSION.

@@ -23,8 +23,9 @@ import {
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { Camera, ClipboardCopy, GalleryVerticalEnd, MessageSquarePlus, X } from '@lucide/solid'
-import { For, Show, createSignal, onCleanup, type Accessor } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup, type Accessor } from 'solid-js'
 
+import { focusReturn } from '../focus-return'
 import { isTerminalTarget } from '../keyboard'
 import { followShortcuts } from '../shortcut-tooltip'
 import { chordCaps, matchShortcut, shortcutTaken } from '../shortcuts'
@@ -441,6 +442,21 @@ export function BrowserCaptureMenu(props: { controller: SendToChat; disabled?: b
 
 /** Shown when more than one place could take the send: the person picks one. */
 export function SendTargetPicker(props: { controller: SendToChat }) {
+  let group: HTMLElement | undefined
+  let returnFocus: (() => void) | undefined
+  // It asks a question somewhere else in the pane, so it takes the keys, and gives them back.
+  createEffect(
+    () => props.controller.pending() !== undefined,
+    (asking) => {
+      if (!asking) return returnFocus?.()
+      // After the menu that asked has closed and put focus back on its button.
+      setTimeout(() => {
+        returnFocus = focusReturn(() => undefined)
+        group?.querySelector('button')?.focus()
+      }, 0)
+    },
+    { defer: true }
+  )
   return (
     <Show when={props.controller.pending()}>
       {(pending) => (
@@ -449,6 +465,12 @@ export function SendTargetPicker(props: { controller: SendToChat }) {
           role="group"
           aria-label={`Send the ${pending().what} to`}
           data-send-target-picker=""
+          ref={(element) => (group = element)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            event.stopPropagation()
+            props.controller.cancelPick()
+          }}
         >
           <span class="dev-browser__row-meta">Send to</span>
           <For each={pending().targets}>

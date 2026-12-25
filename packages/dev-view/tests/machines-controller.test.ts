@@ -52,6 +52,8 @@ type World = {
   trusted: string[]
   /** Hosts the person's own known_hosts already trusts. */
   knownToYou: string[]
+  /** Hosts whose add fails. */
+  unreachable?: string[]
   failing: Set<string>
   /** Machines paired directly; the code that pairs is `RIGHT-CODE`. */
   direct?: DirectMachine[]
@@ -125,6 +127,8 @@ function fakeRuntime(world: World) {
           world.trusted.push(String(body.fingerprint))
           return ok(body)
         case 'dev.machine.add': {
+          if (world.unreachable?.includes(String(body.host)))
+            return refuse('remote_unavailable', 'no answer')
           if (!world.trusted.includes(FINGERPRINT))
             return refuse('remote_host_untrusted', 'host key not trusted')
           if (world.coreMissing && body.install !== true)
@@ -410,6 +414,28 @@ describe('Add all, nicknames and directions', () => {
       for (let index = 0; index < 4; index += 1) await settle()
       expect(added()).toHaveLength(1)
       expect(controller.add().step).toBe('idle')
+    })
+  })
+
+  test('a host that cannot be added is named once the others are done', async () => {
+    const state = world({ knownToYou: ['devbox', 'gone', 'lost'], unreachable: ['gone', 'lost'] })
+    await withController(state, async (controller) => {
+      await controller.addAll([
+        { name: 'gone', host: 'gone', nickname: 'Gone' },
+        { name: 'devbox', host: 'devbox' },
+      ])
+      for (let index = 0; index < 4; index += 1) await settle()
+      expect(controller.machines().map((machine) => machine.name)).toContain('devbox')
+      expect(controller.actionError()).toBe("Couldn't add Gone.")
+      await controller.addAll([
+        { name: 'gone', host: 'gone', nickname: 'Gone' },
+        { name: 'lost', host: 'lost' },
+      ])
+      for (let index = 0; index < 4; index += 1) await settle()
+      expect(controller.actionError()).toBe("Couldn't add Gone, lost.")
+      // One host on its own keeps the reason it gave.
+      await controller.startAdd({ name: 'gone', host: 'gone' })
+      expect(controller.actionError()).toBe('no answer')
     })
   })
 

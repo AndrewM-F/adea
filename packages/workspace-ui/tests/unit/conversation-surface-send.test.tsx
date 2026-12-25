@@ -124,3 +124,52 @@ test('a message sent while the history could not be read does not hide the older
   await until(() => earlier() !== undefined, 'the control for the older history')
   expect(oldestShown()).toBe(152)
 })
+
+test('a message that had arrived before a restart is not said to be unsent, and leaves the field', async () => {
+  const { ApiClientError } = await import('@adea-ai/api-client')
+  let sends = 0
+  const [draft, setDraft] = createSignal('Plan the launch')
+  const client = {
+    // Sealed anew after the restart, so the server only says that it has this key.
+    createMessage: async () => {
+      sends += 1
+      throw new ApiClientError('Message idempotency conflict', 409, 'conversation_conflict')
+    },
+    listMessages: async () => ({ messages: [message(1)], nextBeforeSequence: null }),
+  }
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  dispose = render(
+    () => (
+      <QueryClientProvider client={queryClient}>
+        <ConversationSurface
+          agents={[]}
+          artifacts={[]}
+          channel={channel}
+          client={client as never}
+          draft={draft()}
+          onDraftChange={setDraft}
+          onOpenTask={noop}
+          onMarkRead={settled}
+          onMarkThreadRead={settled}
+          onMarkThreadUnread={settled}
+          onThreadDraftChange={noop}
+          onThreadChange={noop}
+          searchTargetMessageId={null}
+          tasks={[]}
+          threadDraft=""
+          threadRootMessageId={null}
+          workspaceId={channel.workspaceId}
+        />
+      </QueryClientProvider>
+    ),
+    document.body
+  )
+  await until(() => document.querySelector('form') !== null, 'the composer')
+  await promisesSettled()
+  document
+    .querySelector('form')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => draft() === '', 'the empty field')
+  expect(sends).toBe(1)
+  expect(document.body.textContent).not.toContain('Not sent')
+})

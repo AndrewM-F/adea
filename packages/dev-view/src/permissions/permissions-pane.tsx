@@ -9,6 +9,8 @@
  * unprobed row degrades honestly with its exact System Settings deep link.
  * See NOTICE and docs/research/dev-view-donor-audit.md.
  */
+import { keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -65,6 +67,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
   // Donor refresh-sequence semantics: only the latest probe may paint or
   // announce, so a slow earlier probe can never overwrite a newer answer.
   let refreshSequence = 0
+  let pane: HTMLElement | undefined
   let previousStates = new Map<MacPermissionId, MacPermissionReport>()
 
   const announceStateDifferences = (reports: readonly MacPermissionReport[]) => {
@@ -105,7 +108,14 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
     }
   }
 
+  /** The first action a permission's row still offers, else Check again. */
+  const nextAction = (id: MacPermissionId) =>
+    pane?.querySelector<HTMLElement>(`[data-permission="${id}"] [data-permission-action]`) ??
+    pane?.querySelector<HTMLElement>('.dev-permissions__header button')
+
   const request = (meta: { id: MacPermissionId; title: string }) => {
+    // Once macOS has answered, the row no longer offers Request.
+    const restoreFocus = keepFocus(() => nextAction(meta.id))
     setPending(meta.id)
     setAnnouncement(`Requesting ${meta.title}; macOS may show a consent prompt.`)
     // A service that can ask (the desktop shell) shows the prompt from the app itself; otherwise
@@ -118,7 +128,14 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
       .then(() => refresh({ force: true }))
       .finally(() => {
         if (pending() === meta.id) setPending(undefined)
+        restoreFocus()
       })
+  }
+
+  /** An action that failed changes nothing on its row, so it is said on screen too. */
+  const failed = (text: string) => {
+    setAnnouncement(text)
+    notifyError(text, { key: 'permission-action' })
   }
 
   const relaunch = async (meta: { id: MacPermissionId; title: string }) => {
@@ -127,7 +144,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
       await service().relaunch?.()
       setAnnouncement('Relaunching ADEA.')
     } catch {
-      setAnnouncement('Could not relaunch ADEA. Quit and reopen it.')
+      failed('Could not relaunch ADEA. Quit and reopen it.')
       if (pending() === meta.id) setPending(undefined)
     }
   }
@@ -159,7 +176,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
       await service().openSettings(meta.id)
       setAnnouncement(`System Settings opened for ${meta.title}.`)
     } catch {
-      setAnnouncement(`Could not open System Settings for ${meta.title} from this lane.`)
+      failed(`Could not open System Settings for ${meta.title}.`)
     } finally {
       if (pending() === meta.id) setPending(undefined)
     }
@@ -198,6 +215,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
 
   return (
     <section
+      ref={(element: HTMLElement) => (pane = element)}
       class="dev-permissions"
       aria-label="macOS permissions"
       aria-busy={busy() ? 'true' : 'false'}
@@ -286,6 +304,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                                 }
                                 size="sm"
                                 data-permission-action={kind}
+                                aria-label={`${actions().find((action) => action.kind === kind)?.label}: ${meta.title}`}
                                 aria-disabled={pending() !== undefined ? 'true' : 'false'}
                                 onClick={() => {
                                   if (pending() !== undefined) return

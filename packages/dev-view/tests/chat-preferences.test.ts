@@ -97,4 +97,27 @@ describe('chat preferences', () => {
       expect(messageDateTimeLabel(bad)).toBe('')
     }
   })
+
+  test('a time label follows the device to another time zone', async () => {
+    const stamp = '2026-09-27T14:32:10Z'
+    messageTimeLabel(stamp)
+    messageDateTimeLabel(stamp)
+    const original = Intl.DateTimeFormat.prototype.resolvedOptions
+    Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions() {
+      return { ...original.call(this), timeZone: 'Pacific/Auckland' }
+    }
+    try {
+      await Promise.resolve()
+      const timeZone = 'Pacific/Auckland'
+      expect(messageTimeLabel(stamp)).toBe(
+        new Date(stamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone })
+      )
+      expect(messageDateTimeLabel(stamp)).toBe(
+        new Date(stamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium', timeZone })
+      )
+    } finally {
+      Intl.DateTimeFormat.prototype.resolvedOptions = original
+      await Promise.resolve()
+    }
+  })
 })

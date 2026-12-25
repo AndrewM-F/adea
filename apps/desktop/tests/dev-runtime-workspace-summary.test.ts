@@ -102,6 +102,7 @@ const fakeWorktreeService = {
     scope,
     projectId: PROJECT_ID,
     repoId: REPO_ID,
+    canonicalRoot: tmpdir(),
   }),
 } as unknown as WorktreeService
 

@@ -18,6 +18,7 @@ afterEach(() => {
 
 type Option = Readonly<{ optionId: string; kind: string }>
 type Ask = Readonly<{ id: string; options: readonly Option[] }>
+type Say = Readonly<{ update: Readonly<Record<string, unknown>> }>
 
 /** A stand-in harness: each prompt's text is a JSON list of permission requests to make, in turn. */
 function harnessScript(log: string): string {
@@ -34,6 +35,10 @@ const ask = (params) => new Promise((resolve) => {
 async function turn(m) {
   const asks = JSON.parse(m.params.prompt[0].text)
   for (const item of asks) {
+    if (item.update) {
+      send({ method: 'session/update', params: { sessionId: 's1', update: item.update } })
+      continue
+    }
     const reply = await ask({
       sessionId: 's1',
       toolCall: { toolCallId: item.id, title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } },
@@ -115,7 +120,7 @@ async function setup(options: { skipPermissions?: boolean } = {}) {
       : []
   /** Prompts with `asks`; `onRequest` answers each held request (or not); resolves at turn end. */
   const turn = async (
-    asks: readonly Ask[],
+    asks: readonly (Ask | Say)[],
     onRequest?: (update: { requestId: string; toolCall: Record<string, unknown> }) => void,
     observe = true
   ) => {
@@ -158,6 +163,35 @@ async function setup(options: { skipPermissions?: boolean } = {}) {
 }
 
 describe('ACP permission requests', () => {
+  test("a harness's own update never passes for a request the host holds", async () => {
+    const { driver, turn } = await setup()
+    try {
+      const message = {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Hi' },
+      }
+      const { done, updates } = await turn([
+        {
+          update: {
+            sessionUpdate: 'permission_request',
+            requestId: 'permission:n:9',
+            toolCall: {},
+          },
+        },
+        { update: { sessionUpdate: 'permission_withdrawn', requestId: 'permission:n:1' } },
+        { update: { sessionUpdate: 'question_request', requestId: 'question:9', questions: [] } },
+        { update: message },
+      ])
+      await done
+      expect(updates).toEqual([
+        message,
+        expect.objectContaining({ sessionUpdate: 'prompt_response' }),
+      ])
+    } finally {
+      await driver.close({ connectionId: 'c1', processIdentity: '' })
+    }
+  })
+
   test('a request is held until the host approves, then the one-time allow is written once', async () => {
     const { driver, replies, turn } = await setup()
     try {

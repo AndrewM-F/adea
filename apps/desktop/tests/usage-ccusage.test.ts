@@ -204,6 +204,39 @@ describe('the Usage host', () => {
     expect(usage.calls[0]).toContain('--offline')
   })
 
+  test('a month with more models than a row may carry keeps the most used', async () => {
+    const scan = JSON.parse(sections) as {
+      daily: Array<{
+        period: string
+        agents: Array<{ modelBreakdowns: Array<Record<string, unknown>> }>
+      }>
+    }
+    const [first, last] = [scan.daily[0]!, scan.daily.at(-1)!]
+    const like = first.agents[0]!.modelBreakdowns[0]!
+    // 40 models on each of two days of one month: 80 in the month.
+    for (const [day, name] of [
+      [first, 'early'],
+      [last, 'late'],
+    ] as const) {
+      day.agents.splice(1)
+      day.agents[0]!.modelBreakdowns = Array.from({ length: 40 }, (_, index) => ({
+        ...like,
+        modelName: `${name}-${index}`,
+        totalTokens: name === 'late' ? 1_000 : 10,
+      }))
+    }
+    const created = host({
+      run: async () => ({ exitCode: 0, stdout: JSON.stringify(scan), stderr: '' }),
+    })
+    await created.setEnabled(true)
+    const month = decodeUsageReport(
+      await created.report({ granularity: 'monthly', since: first.period, until: last.period })
+    )
+    const models = month.rows[0]!.agents[0]!.models.map((model) => model.model)
+    expect(models).toHaveLength(64)
+    expect(models.filter((model) => model.startsWith('late-'))).toHaveLength(40)
+  })
+
   test('a saved scan answers at once after a restart, and an old one refreshes behind it', async () => {
     const scanDir = join(tempDir(), 'scans')
     let clock = Date.parse('2026-11-10T08:00:00Z')

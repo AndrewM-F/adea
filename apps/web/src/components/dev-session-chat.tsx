@@ -70,6 +70,7 @@ import {
   deviceLaunchChoice,
   readInstallations,
   effectiveLaunchFamily,
+  ignoresLaunchModel,
   launchCustomization,
   launchSelectionWithEffort,
   rememberedLaunchSelection,
@@ -947,6 +948,7 @@ export function DevFirstRun(
             harnessInstallationId: choice.installation.id,
             attachTerminal: !choice.installation.acp,
             ...(choice.modelId ? { modelId: choice.modelId } : {}),
+            ...(ignoresLaunchModel(choice.installation) ? { harnessDefaultModel: true } : {}),
           }
       }
       const portForLaunch = createFirstRunRuntimePort(runtime, scope, model, context)

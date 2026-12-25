@@ -34,6 +34,7 @@ import {
   withTailPage,
   type TranscriptHistory,
 } from './transcript-history'
+import { keepFocus } from './keep-focus'
 import { keyedRows } from './keyed-rows'
 import {
   composerFailureMessage,
@@ -159,6 +160,19 @@ export function ThreadPanel(props: {
   }
   let lastMarkedRead = 0
   const [panel, setPanel] = createSignal<HTMLElement>()
+  // Load earlier replies is off while it reads and goes with the last page: the first reply then gets
+  // its focus, where the earlier ones start.
+  createEffect(panel, (element) =>
+    element
+      ? keepFocus(
+          element,
+          () =>
+            element.querySelector<HTMLElement>(
+              '[aria-label="Thread replies"] [data-message-id] button'
+            ) ?? element.querySelector('textarea')
+        )
+      : undefined
+  )
   // Replies committed locally while the mutation's invalidation refetches the
   // thread page — deduplicated by id once the authoritative list catches up.
   const [committedReplies, setCommittedReplies] = createSignal<readonly OpenedMessage[]>([])

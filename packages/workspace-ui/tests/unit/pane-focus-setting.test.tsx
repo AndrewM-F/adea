@@ -8,6 +8,7 @@ const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { paneFocusMode, setPaneFocusMode } =
   await import('@adea-ai/ui/components/layout/split-layout/pane-focus')
+const { otherWindowSaved } = await import('../../src/other-window-storage')
 const { PaneFocusSetting } = await import('../../src/pane-focus-setting')
 
 const disposers: Array<() => void> = []
@@ -36,5 +37,14 @@ describe('the pane focus row', () => {
     setPaneFocusMode('hover')
     flush()
     expect(hover.getAttribute('aria-pressed')).toBe('true')
+  })
+  test('follows a choice made in another window', () => {
+    const key = 'adea:pane-focus-mode:v1'
+    localStorage.setItem(key, 'click')
+    otherWindowSaved({ key })
+    expect(paneFocusMode()).toBe('click')
+    localStorage.removeItem(key)
+    otherWindowSaved({ key })
+    expect(paneFocusMode()).toBe('hover')
   })
 })

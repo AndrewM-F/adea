@@ -27,17 +27,21 @@ const at = '2026-12-15T08:40:00.000Z'
 interface MemoryStore extends ReleaseStore {
   objects: Record<string, string>
   writes: string[]
+  types: Record<string, string | undefined>
 }
 
 function memoryStore(objects: Record<string, string> = {}): MemoryStore {
   const writes: string[] = []
+  const types: Record<string, string | undefined> = {}
   return {
     objects,
     writes,
+    types,
     async read(key) {
       return Object.hasOwn(objects, key) ? objects[key] : null
     },
-    async write(key, text) {
+    async write(key, text, type) {
+      types[key] = type
       writes.push(key)
       objects[key] = text
     },
@@ -120,6 +124,33 @@ test('writes release.json and the ledger, verifies them publicly, and moves Dail
     daily: tag,
   })
   assert.deepEqual(store.writes, [])
+})
+
+test('serves the install scripts of the released commit before Daily moves', async () => {
+  const installers = { 'install.sh': '#!/bin/sh\n', 'install.ps1': 'Write-Host\n' }
+  const store = memoryStore({ 'adea/install/install.sh': 'older script' })
+  await run(store, publicFrom(store), { installers })
+  assert.deepEqual(store.writes.slice(-3), [
+    'adea/install/install.sh',
+    'adea/install/install.ps1',
+    'adea/channels/daily.json',
+  ])
+  assert.equal(store.objects['adea/install/install.sh'], installers['install.sh'])
+  assert.equal(store.types['adea/install/install.ps1'], 'text/plain')
+  // A rerun changes nothing.
+  store.writes.length = 0
+  await run(store, publicFrom(store), { installers })
+  assert.deepEqual(store.writes, [])
+  // A release that never becomes the Daily leaves the served scripts alone.
+  const newer = memoryStore({
+    'adea/channels/daily.json': releaseDocument({ tag: 'v0.161.0', publishedAt: at, assets }),
+  })
+  await run(newer, publicFrom(newer), { installers })
+  assert.equal(newer.objects['adea/install/install.sh'], undefined)
+  await assert.rejects(
+    run(memoryStore(), publicFrom(store), { installers: { 'install.sh': '' } }),
+    /install.sh is empty/
+  )
 })
 
 test('keeps the previous pointer when adea.dev does not serve the new assets', async () => {

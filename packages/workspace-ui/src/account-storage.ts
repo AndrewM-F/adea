@@ -13,7 +13,8 @@
  *
  * Sealed IndexedDB stores (relay sessions, queued relay commands, the synced-library index) hold
  * only ciphertext and queued writes that have not reached the account yet, so signing out keeps
- * them for the same account's return; another account signing in deletes them.
+ * them for the same account's return; another account signing in deletes them. The uploaded Home
+ * background (`adea-home`) belongs to the account that added it, and is kept and deleted with them.
  *
  * `classifyStorageKey` sorts keys; `tests/unit/account-storage.test.ts` lists the device keys and
  * fails when a source file writes a key that is in neither list.
@@ -25,7 +26,7 @@ type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'le
 
 /** The account whose account-scoped keys this device holds; empty while signed out. */
 export const ACCOUNT_STORAGE_OWNER_KEY = 'adea:account-storage-owner:v1'
-/** The account whose sealed IndexedDB stores this device holds. */
+/** The account whose IndexedDB stores (sealed ones, the uploaded background) this device holds. */
 export const ACCOUNT_SEALED_OWNER_KEY = 'adea:account-sealed-owner:v1'
 const SIGNED_OUT = ''
 
@@ -144,17 +145,28 @@ function keysOf(storage: KeyStore): string[] {
 }
 
 function removeKeys(storage: KeyStore, keep: (key: string) => boolean): number {
-  let removed = 0
+  const removed: string[] = []
   for (const key of keysOf(storage)) {
     if (keep(key)) continue
     try {
       storage.removeItem(key)
-      removed += 1
+      removed.push(key)
     } catch {
       // Best effort: a refused removal leaves the key for the next sign-in to retry.
     }
   }
-  return removed
+  announceRemoved(storage, removed)
+  return removed.length
+}
+
+/**
+ * Tells this window's own stores their keys are gone. The browser sends `storage` events to the
+ * other windows only, and a store still holding the last account's value would show it to the next
+ * account and write it back.
+ */
+function announceRemoved(storage: KeyStore, keys: readonly string[]) {
+  if (storage !== localStore() || typeof StorageEvent === 'undefined') return
+  for (const key of keys) globalThis.dispatchEvent(new StorageEvent('storage', { key }))
 }
 
 function read(storage: KeyStore, key: string): string | null {
@@ -267,13 +279,16 @@ export function pruneForeignDevScopes(
   })
 }
 
-/** Sealed IndexedDB databases (relay sessions, queued relay commands, synced-library indexes). */
-export function isSealedAccountDatabase(name: string): boolean {
-  return (
-    name === 'adea-relay-session' ||
-    name === 'adea-relay-queued' ||
-    name.startsWith('adea-device-sync:')
-  )
+/** Relay sessions, queued relay commands, and the uploaded Home background. */
+const ACCOUNT_DATABASES: readonly string[] = [
+  'adea-relay-session',
+  'adea-relay-queued',
+  'adea-home',
+]
+
+/** IndexedDB databases that belong to one account: the fixed ones and synced-library indexes. */
+export function isAccountDatabase(name: string): boolean {
+  return ACCOUNT_DATABASES.includes(name) || name.startsWith('adea-device-sync:')
 }
 
 type DatabaseFactory = Pick<IDBFactory, 'deleteDatabase'> & Partial<Pick<IDBFactory, 'databases'>>
@@ -286,17 +301,15 @@ function indexedDatabases(): DatabaseFactory | undefined {
   }
 }
 
-/** Deletes the sealed IndexedDB stores; a factory that cannot list them loses the fixed ones. */
-export async function deleteSealedAccountDatabases(
+/** Deletes the account's IndexedDB stores; a factory that cannot list them loses the fixed ones. */
+export async function deleteAccountDatabases(
   factory: DatabaseFactory | undefined = indexedDatabases()
 ): Promise<void> {
   if (!factory) return
-  let names = ['adea-relay-session', 'adea-relay-queued']
+  let names = [...ACCOUNT_DATABASES]
   try {
     if (factory.databases)
-      names = (await factory.databases())
-        .map(({ name }) => name ?? '')
-        .filter(isSealedAccountDatabase)
+      names = (await factory.databases()).map(({ name }) => name ?? '').filter(isAccountDatabase)
   } catch {
     // Listing is unavailable: the fixed names are still deleted.
   }
@@ -337,6 +350,17 @@ export type AccountStorageEnvironment = Readonly<{
 
 let signedInAs: string | undefined
 let signedOutHere = false
+let claiming: Promise<void> = Promise.resolve()
+
+/** Tells the open windows that the uploaded background went; only an account change loads this. */
+const announceDeleted = () =>
+  import('./home-upload-store').then(
+    ({ announceHomeUploadDeleted }) => announceHomeUploadDeleted(),
+    () => undefined
+  )
+
+/** Resolves once no other account's IndexedDB stores are left to delete: read them after it. */
+export const accountStorageClaimed = (): Promise<void> => claiming
 
 /** Whether everything this device keeps was already claimed for `principalId`. */
 export function accountStorageIsFor(
@@ -352,7 +376,7 @@ export function accountStorageIsFor(
 
 /**
  * Makes this device's browser storage `principalId`'s, deleting another account's. Resolves once
- * another account's sealed stores, its relay keys among them, are gone.
+ * another account's IndexedDB stores, its relay keys among them, are gone.
  */
 export async function claimAccountStorage(
   principalId: string,
@@ -364,7 +388,11 @@ export async function claimAccountStorage(
   const sealedOwner = read(storage, ACCOUNT_SEALED_OWNER_KEY)
   if (sealedOwner === principalId) return
   write(storage, ACCOUNT_SEALED_OWNER_KEY, principalId)
-  if (sealedOwner) await deleteSealedAccountDatabases(environment.databases ?? indexedDatabases())
+  if (!sealedOwner) return
+  claiming = deleteAccountDatabases(environment.databases ?? indexedDatabases()).then(
+    announceDeleted
+  )
+  await claiming
 }
 
 /**
@@ -407,6 +435,24 @@ export function signOutAccountStorage(environment: AccountStorageEnvironment = {
   signedInAs = undefined
   signedOutHere = true
   clearAccountStorage(environment.storage ?? localStore())
+}
+
+/**
+ * Calls `left` when another tab signs out or signs in as someone else while this one still shows
+ * `principalId`: its session is gone, and everything on screen is that account's. Answers with how
+ * to stop.
+ */
+export function watchAccountLeavesElsewhere(
+  principalId: () => string | undefined,
+  left: () => void,
+  target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window
+): () => void {
+  const changed = (event: StorageEvent) => {
+    const shown = principalId()
+    if (event.key === ACCOUNT_STORAGE_OWNER_KEY && shown && event.newValue !== shown) left()
+  }
+  target.addEventListener('storage', changed)
+  return () => target.removeEventListener('storage', changed)
 }
 
 /** Tests only: forgets which account this module last saw signed in. */

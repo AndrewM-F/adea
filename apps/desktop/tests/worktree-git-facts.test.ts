@@ -604,6 +604,30 @@ describe('submodules of a worktree', () => {
     }
   })
 
+  test('a clone in an ignored folder keeps the worktree while it has work no remote has', async () => {
+    const f = fixture()
+    try {
+      writeFileSync(join(f.repoPath, '.gitignore'), 'vendor/\n')
+      git(f.repoPath, ['add', '.'])
+      git(f.repoPath, ['commit', '-q', '-m', 'ignore vendor'])
+      const worktree = await createdWorktree(f)
+      const library = initRepo(join(f.root, 'library'))
+      const inner = join(worktree.canonicalRoot, 'vendor', 'org', 'library')
+      git(worktree.canonicalRoot, ['clone', '-q', library, inner])
+      const submoduleWork = async () => (await planRemoval(f, worktree, true)).facts.submoduleWork
+      expect(await submoduleWork()).toEqual([])
+      git(inner, ['commit', '-q', '--allow-empty', '-m', 'work'])
+      expect(await submoduleWork()).toEqual(['vendor/org/library'])
+      git(inner, ['push', '-q', 'origin', 'HEAD:refs/heads/work'])
+      expect(await submoduleWork()).toEqual([])
+      writeFileSync(join(inner, 'README.md'), 'set aside\n')
+      git(inner, ['stash', '-q'])
+      expect(await submoduleWork()).toEqual(['vendor/org/library'])
+    } finally {
+      f.cleanup()
+    }
+  }, 20_000)
+
   test('a repository committed as a plain folder keeps the worktree', async () => {
     const f = fixture()
     try {

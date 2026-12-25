@@ -2810,6 +2810,21 @@ test('switching between Agent view and Kanban keeps both built', async ({ page }
   expect(await board.evaluate((node) => 'keptMark' in node)).toBe(true)
 })
 
+test('Virtual view says why the sim did not start where the map does not cover it', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/?view=virtual')
+  const map = page.getByRole('region', { name: 'Workspace map' })
+  await expect(map.getByRole('button', { name: 'Hide workspace map' })).toBeVisible()
+  const title = page.locator('[data-agent-sim-notice]').getByText('Agent Sim', { exact: false })
+  await expect(title.first()).toBeVisible()
+  const mapBox = (await map.boundingBox())!
+  const titleBox = (await title.first().boundingBox())!
+  expect(titleBox.y).toBeGreaterThan(mapBox.y + mapBox.height)
+})
+
 test('Virtual view keeps its sidebar, scene and map while another view shows', async ({ page }) => {
   await mockWorkspace(page)
   await page.goto('/?view=agent')
@@ -3952,6 +3967,45 @@ test('the settings dialog survives re-selecting its active tab and keeps its dis
   await expect(page.locator('.conventional-workspace')).toBeVisible()
   expect(await page.locator('[inert]').count()).toBe(0)
   expect(pageErrors).toEqual([])
+})
+
+test('the address names the open Settings page after a link and the Settings shortcut', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'User settings' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings.getByRole('tab', { name: 'Account & app' })).toBeVisible()
+  const prompts = settings.getByRole('tab', { name: 'Prompt templates' })
+  const link = () => page.evaluate(() => (window.location.hash = '#settings/prompts'))
+  await link()
+  await expect(prompts).toHaveAttribute('aria-selected', 'true')
+  // The shortcut goes back to the first page, and the address with it.
+  await page.keyboard.press('Control+,')
+  await expect(settings.getByRole('tab', { name: 'Account & app' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await expect(page).toHaveURL(/#settings\/account$/)
+  // So the same link opens its page again.
+  await link()
+  await expect(prompts).toHaveAttribute('aria-selected', 'true')
+})
+
+test('history back closes Settings that a link opened', async ({ page }) => {
+  await mockWorkspace(page)
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'User settings' })).toBeVisible()
+  await page.evaluate(() => (window.location.hash = '#settings/prompts'))
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings).toBeVisible()
+  await expect(settings.getByRole('tab', { name: 'Prompt templates' })).toBeVisible()
+  await page.goBack()
+  await expect(settings).toBeHidden()
+  await page.goForward()
+  await expect(settings).toBeVisible()
 })
 
 for (const { width, fontSize } of [

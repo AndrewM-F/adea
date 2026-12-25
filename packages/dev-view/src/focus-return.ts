@@ -41,8 +41,8 @@ export function focusStart(element: HTMLElement | null | undefined): void {
 
 /**
  * Keeps the place inside one region. `watch` its element, and call `settle` after a change that can
- * take the focused control away: a control that is only disabled gets focus back on a later
- * `settle`, and a removed one hands it to `home`.
+ * take the focused control away: one that is only disabled while the change is `working` gets focus
+ * back on the `settle` after it, and one removed or left disabled hands it to `home`.
  */
 export function createFocusKeeper(home: () => void) {
   let last: Element | undefined
@@ -56,11 +56,11 @@ export function createFocusKeeper(home: () => void) {
         last = undefined
       })
     },
-    settle: () => {
+    settle: (working = false) => {
       setTimeout(() => {
         if (last === undefined || !focusWasDropped()) return
         if (canFocus(last)) last.focus()
-        else if (!last.isConnected) home()
+        else if (!working || !last.isConnected) home()
       }, 0)
     },
   }

@@ -21,6 +21,7 @@ import {
   appLibraryNavigationForPreferenceChange,
   appLibraryNavigationForRecovery,
   appLibraryNavigationForRequestedView,
+  awaitsInstalledApp,
   devSessionNavigation,
   taskLinkApp,
 } from '../src/lib/app-library-navigation'
@@ -163,6 +164,31 @@ describe('App Library selection', () => {
         libraryOpen: false,
       })
     ).toEqual({ kind: 'stay' })
+  })
+})
+
+describe('opening on an installed app', () => {
+  const on = { ...defaultRailPreferences, order: ['agent', 'dev', 'dev.example.notes'] }
+  const request = { preferences: on, requestedAppId: 'dev.example.notes', libraryOpen: false }
+
+  test('waits for the app while the apps load, then falls back if it never came', () => {
+    expect(appLibraryNavigationForRecovery({ ...request, starting: true })).toEqual({
+      kind: 'stay',
+    })
+    expect(appLibraryNavigationForRecovery({ ...request, starting: false })).toEqual({
+      kind: 'open-app',
+      appId: 'agent',
+      replace: true,
+    })
+  })
+
+  test('waits for nothing the rail does not have on', () => {
+    const awaits = (preferences: typeof on, requestedAppId: string) =>
+      awaitsInstalledApp({ preferences, requestedAppId, starting: true })
+    expect(awaits(on, 'dev.example.notes')).toBe(true)
+    expect(awaits({ ...on, hidden: ['dev.example.notes'] }, 'dev.example.notes')).toBe(false)
+    expect(awaits(on, 'dev.example.other')).toBe(false)
+    expect(awaits(on, 'agent')).toBe(false)
   })
 })
 

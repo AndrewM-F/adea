@@ -208,7 +208,7 @@ export const crawlAppCatalogEffect = (options: CrawlOptions) =>
       apps: sorted,
       revoked: [],
     }
-    const checked = verifyCatalog(catalog, { source: SOURCE, keys: [] })
+    const checked = verifyCatalog(catalog, { source: SOURCE, keys: [], everyEntry: true })
     if (!checked.ok) return yield* refuse(`cannot publish third-party app catalog: ${checked.code}`)
     if (Buffer.byteLength(`${JSON.stringify(checked.value.catalog)}\n`) > MAX_CATALOG_BYTES)
       return yield* refuse('third-party app catalog exceeds the download limit')

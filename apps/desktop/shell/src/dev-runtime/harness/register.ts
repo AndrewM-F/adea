@@ -22,10 +22,12 @@
 // rewriting, no compaction, no tool interception; status transitions are
 // applied only from OBSERVED facts carried by the gate or by this register's
 // own launch/resume/cancel decisions.
+import type { NotifiedRun } from '@adea-ai/dev-view/chat/notifications'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
+import type { RuntimeQuestionAnswer } from '../../../../../../packages/types/src/dev-runtime-interactions'
 import type { AuthorityAudit } from '../audit'
 import {
   createRuntimeConnectionInventory,
@@ -495,6 +497,8 @@ export type HarnessRuntimeRegistration = Readonly<{
   preferences: HarnessPreferenceAuthority
   /** Bounded run history store (test/ops seam). */
   history: RunHistoryStore
+  /** The runs as a person is told about them (notifications), never what decides on one. */
+  presentedRuns(): readonly NotifiedRun[]
   /**
    * Whether the run's last turn was stopped before it finished, as its harness's own session says.
    * The run's state cannot tell: a stopped turn waits for input like a finished one, and Pi exits
@@ -530,6 +534,11 @@ export type HarnessRuntimeRegistration = Readonly<{
     /** The real path of a user-managed install. */
     executable?: string
   }[]
+  /**
+   * Looks for installed harnesses and their sign-ins again (detection only, nothing is run) before
+   * a settings page lists them; a scan that just ended counts.
+   */
+  renewInventory(): Promise<void>
   /** Probes this machine's harnesses again and stores what it finds. */
   /** Probes this harness, or every one when none is named (an explicit rescan). */
   rescan(harnessId?: string): Promise<void>
@@ -675,6 +684,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   const stoppedTurns = new Set<string>()
   /** Runs whose first message was recorded as not sent; `firstPromptUnsent` in the registration. */
   const unsentFirstPrompts = new Set<string>()
+  /** Runs whose terminal program says it is blocked on an answer, not on its next message. */
+  const askingRuns = new Set<string>()
   const noteTurnEnd = (runId: string, stopReason: unknown) => {
     if (stopReason === 'cancelled') stoppedTurns.add(runId)
     else stoppedTurns.delete(runId)
@@ -771,8 +782,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     lane,
     resolveSession: input.resolveSession,
     runState: (harnessRunId) => runs.get(harnessRunId)?.state,
-    onChanged: ({ harnessRunId, runtimeSessionId }) =>
-      syncApprovalState(harnessRunId, runtimeSessionId),
+    onChanged: ({ harnessRunId, runtimeSessionId, asked }) => {
+      syncApprovalState(harnessRunId, runtimeSessionId)
+      // An approval beside an open question, or a question beside an approval, leaves the run's
+      // state as it was: said apart, or a person told of only one of them would hear nothing.
+      if (asked) publish('run.waiting', { harnessRunId, runtimeSessionId, asked })
+    },
     now,
   })
 
@@ -819,7 +834,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
               .read(input.scope)
               .connections.find((connection) => connection.id === run.installationId)?.family
           ),
-        pendingRequest: (runId) => approvals.pendingFor(runId).length > 0,
+        pendingRequest: (runId) => approvals.waiting(runId),
         send: async ({ runtimeSessionId, key, prompt }) => {
           const session = input.resolveSession(runtimeSessionId)
           if (!session) return 'refused'
@@ -855,12 +870,29 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       })
     : undefined
 
+  /**
+   * The runs as a person is told about them. A run held by a question alone waits for a reply, not
+   * an approval; its own state stays `awaiting_approval`, so nothing sends it another message or
+   * takes its turn for finished (`awaiting_input`) meanwhile.
+   */
+  function presentedRuns(): readonly NotifiedRun[] {
+    return runs.list().map((run) => {
+      if (run.state === 'awaiting_input' && !askingRuns.has(run.id))
+        return { ...run, turn: stoppedTurns.has(run.id) ? 'stopped' : 'finished' }
+      return run.state === 'awaiting_approval' &&
+        approvals.questionFor(run.id) !== undefined &&
+        approvals.pendingFor(run.id).length === 0
+        ? { ...run, state: 'awaiting_input' as const }
+        : run
+    })
+  }
+
   /** The run waits on the person while a request is held, and works again once none is. */
   function syncApprovalState(harnessRunId: string, runtimeSessionId: string): void {
     const session = input.resolveSession(runtimeSessionId)
     let run = runs.get(harnessRunId)
     if (!session || !run || RUN_TERMINAL_STATES.includes(run.state)) return
-    const waiting = approvals.pendingFor(harnessRunId).length > 0
+    const waiting = approvals.waiting(harnessRunId)
     try {
       if (waiting && run.state !== 'awaiting_approval') {
         // A run waiting for its next message works again before it can wait on an approval.
@@ -1621,6 +1653,19 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         })
         return
       }
+      if (
+        typeof update === 'object' &&
+        update !== null &&
+        (update as { sessionUpdate?: unknown }).sessionUpdate === 'question_request'
+      ) {
+        approvals.ask({
+          session: input.resolveSession(params.session.id) ?? params.session,
+          harnessRunId: params.run.id,
+          connection: params.connection,
+          update,
+        })
+        return
+      }
       const observed = producer.observe(update)
       // The host has published this turn's first reply text; the paint is the renderer's.
       if (observed.outcome === 'appended' && observed.event.kind === 'turn.assistant_delta')
@@ -1638,7 +1683,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           !RUN_TERMINAL_STATES.includes(current.state) &&
           current.state !== 'working' &&
           // Still waiting on the person: a reply streamed meanwhile does not end the wait.
-          approvals.pendingFor(current.id).length === 0
+          !approvals.waiting(current.id)
         ) {
           try {
             applyRunTransition(
@@ -2523,12 +2568,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
    * working, idle/done → awaiting_input, blocked(permission) →
    * awaiting_approval, other blocked → awaiting_input. `error` is the
    * program's own report of a problem, not an end of the run, so it moves
-   * nothing; the run ends only through the observed exit. A report that is not
-   * a legal edge from the run's current state, or that names another
-   * generation, is ignored.
+   * nothing; the run ends only through the observed exit. A program at its
+   * prompt that then asks something, or one that left its own request, worked
+   * in between without saying so: the run passes `working`, or that request
+   * would be lost or untold. A request the host holds stands until it is
+   * answered there. A report that names another generation is ignored.
    */
   function observeBoundRunStatus(run: HarnessRun, session: RuntimeSession): void {
     if (!input.observeTerminalStatus || run.terminalId === undefined) return
+    let reported: TerminalStatusNotice['status']['state'] | undefined
     const apply = (notice: TerminalStatusNotice): void => {
       if (notice.terminalId !== run.terminalId) return
       if (notice.generation !== run.terminalGeneration) return
@@ -2538,6 +2586,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         return
       }
       const { state, kind } = notice.status
+      if (state === 'blocked') askingRuns.add(run.id)
+      else if (state !== 'error') askingRuns.delete(run.id)
+      const atPrompt = reported === 'idle' || reported === 'done'
+      reported = state
       const desired: HarnessRunState | undefined =
         state === 'working'
           ? 'working'
@@ -2548,7 +2600,23 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
                 ? 'awaiting_approval'
                 : 'awaiting_input'
               : undefined
-      if (!desired || desired === current.state || !canTransitionRun(current.state, desired)) return
+      if (!desired) return
+      const asksAgain = desired === current.state && atPrompt && state === 'blocked'
+      if (desired === current.state && !asksAgain) return
+      if (canTransitionRun(current.state, desired)) {
+        move(notice.status, desired)
+        return
+      }
+      if (approvals.waiting(run.id) || !canTransitionRun(current.state, 'working')) return
+      if (move(notice.status, 'working')) move(notice.status, desired)
+    }
+    /** Records the move and tells it; false when the record refused it. */
+    const move = (
+      { state, kind, message }: TerminalStatusNotice['status'],
+      desired: HarnessRunState
+    ): boolean => {
+      const current = runs.get(run.id)
+      if (!current) return false
       const detail = `program reported ${state}${kind ? ` (${kind})` : ''} over OSC 7501`
       let next: HarnessRun
       try {
@@ -2560,7 +2628,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           detail,
         })
       } catch {
-        return // an illegal edge can no longer be applied; the record stays truthful
+        return false // an illegal edge can no longer be applied; the record stays truthful
       }
       const live = input.resolveSession(session.id) ?? session
       const eventKind = runEventKind(desired)
@@ -2576,7 +2644,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
             source: 'terminal_fallback',
             reported: state,
             ...(kind ? { reportedKind: kind } : {}),
-            ...(notice.status.message ? { reportedMessage: notice.status.message } : {}),
+            ...(message ? { reportedMessage: message } : {}),
           },
           sourceEventId: `host:run-status:${run.id}:${next.version}:${desired}`,
         })
@@ -2587,10 +2655,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         from: current.state,
         to: desired,
       })
+      return true
     }
     const unsubscribeStatus = input.observeTerminalStatus(apply)
-    const reported = input.readTerminalStatus?.(run.terminalId)
-    if (reported) apply(reported)
+    const before = input.readTerminalStatus?.(run.terminalId)
+    if (before) apply(before)
     // The subscription ends with the terminal's process.
     const unsubscribeExit = input.observeTerminalExit?.((exit: TerminalExitNotice) => {
       if (exit.terminalId !== run.terminalId) return
@@ -3014,6 +3083,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         throw devError(
           'capability_unavailable',
           'a harness runs under a chosen account only in a terminal for now'
+        )
+      // A Sandbox session's harness runs on the sign-in made in its guest, which no host folder reaches.
+      if (input.sandboxHarnessView?.(params.session.id) !== undefined)
+        throw devError(
+          'capability_unavailable',
+          'A sandbox uses its own sign-in, not an account kept on this computer. Choose System sign-in.'
         )
       if (account?.connection === 'workspace')
         throw devError(
@@ -3595,15 +3670,20 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     (candidate) =>
       candidate === family
 
-  /** One scan nobody waits for; a failed one leaves the stored observation as it was. */
-  function refreshInBackground(): void {
-    if (input.keepInventoryFresh !== true || (input.discoverySources?.length ?? 0) === 0) return
-    if (scansInFlight > 0) return
-    void runRescan(detectOnly)
+  const keepsFresh = input.keepInventoryFresh === true && (input.discoverySources?.length ?? 0) > 0
+  /** One detection pass; a failed one leaves the stored observation as it was. */
+  const redetect = (): Promise<void> =>
+    runRescan(detectOnly)
       .then((snapshot) =>
         publish('inventory.refreshed', { connections: snapshot.connections.length })
       )
       .catch(() => undefined)
+  /** One scan nobody waits for. */
+  function refreshInBackground(): void {
+    if (keepsFresh && scansInFlight === 0) void redetect()
+  }
+  async function renewInventory(): Promise<void> {
+    if (keepsFresh && now() - lastScanAt > RESCAN_EMPTY_AFTER_MS) await redetect()
   }
   refreshInBackground()
 
@@ -4130,10 +4210,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const items = seeked.slice(0, limit).map((run) => {
         const pendingApprovals = approvals.pendingFor(run.id)
         const reopens = RUN_ACTIVE_STATES.includes(run.state) && canReopenInTerminal(run)
-        return pendingApprovals.length > 0 || reopens
+        const pendingQuestion = approvals.questionFor(run.id)
+        return pendingApprovals.length > 0 || pendingQuestion || reopens
           ? {
               ...run,
               ...(pendingApprovals.length > 0 ? { pendingApprovals } : {}),
+              ...(pendingQuestion ? { pendingQuestion } : {}),
               ...(reopens ? { reopensInTerminal: true as const } : {}),
             }
           : run
@@ -4397,6 +4479,28 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         requestId: body.approvalRequestId as string,
         effectDigest: body.effectDigest as string,
         decision: body.decision as 'approved' | 'denied',
+        // The person signed in to this workspace answered it, on this machine.
+        actorId: command.scope.accountId,
+      })
+      publish('run.approval', { harnessRunId: run.id, runtimeSessionId: session.id })
+      return runs.get(run.id) ?? run
+    },
+    'dev.session.answerHarnessQuestion': (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.session.answerHarnessQuestion'].request(command.body)
+      const session = resolveSessionOrThrow(body.runtimeSessionId as string)
+      requireSessionResource(command, session)
+      requireGeneration(command, session)
+      const run = runs.get(body.harnessRunId as string)
+      if (!run) throw devError('not_found', 'harness run not found')
+      if (run.runtimeSessionId !== session.id)
+        throw devError('identity_mismatch', 'harness run belongs to another runtime session')
+      approvals.answerQuestion({
+        runtimeSessionId: session.id,
+        expectedGeneration: body.expectedGeneration as number,
+        harnessRunId: run.id,
+        requestId: body.questionRequestId as string,
+        answers: body.answers as readonly RuntimeQuestionAnswer[],
         // The person signed in to this workspace answered it, on this machine.
         actorId: command.scope.accountId,
       })
@@ -4788,11 +4892,13 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     events,
     preferences,
     history: runs,
+    presentedRuns,
     turnStopped: (harnessRunId) => stoppedTurns.has(harnessRunId),
     firstPromptUnsent: (harnessRunId) => unsentFirstPrompts.has(harnessRunId),
     ...(limitRecoveryHost ? { limitRecovery: limitRecoveryHost } : {}),
     ingestSessionPublish,
     discoveredFamilies,
+    renewInventory,
     signIn,
     rescan: async (harnessId) => {
       if ((input.discoverySources?.length ?? 0) === 0) return

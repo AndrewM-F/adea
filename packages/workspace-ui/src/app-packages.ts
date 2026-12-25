@@ -52,6 +52,8 @@ export type AppPackage = Readonly<{
    */
   publisherTrusted?: boolean
   updateAvailable: boolean
+  /** The installed files changed or are missing, so the app doesn't load. */
+  damaged?: boolean
   /** Set while an install or update downloads. */
   progress?: Readonly<{ bytes: number; total: number }>
 }>
@@ -75,7 +77,15 @@ export type AppPackagesState = Readonly<{
    */
   windowsSandbox?: 'ready' | 'needs-setup' | 'unavailable'
   /** Apps a catalog revoked and this machine removed (their data kept), with the reason. */
-  revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
+  revoked: readonly Readonly<{
+    id: string
+    /** Absent from older shells. */
+    name?: string
+    reason: string
+    removedByAdea?: true
+  }>[]
+  /** Folders in `~/.adea/apps` that didn't install, and why. Absent from older shells. */
+  personalSkipped?: readonly Readonly<{ folder: string; reason: string; detail?: string }>[]
 }>
 
 /** A package from a link or a folder, staged by the shell until the owner installs or cancels. */
@@ -85,6 +95,9 @@ export type AppPackagePreview = Readonly<{ token: string; app: AppPackage }>
 export type AppPackageLinkResult =
   | Readonly<{ kind: 'source'; state: AppPackagesState }>
   | Readonly<{ kind: 'package'; preview: AppPackagePreview }>
+
+/** An installed app that hasn't registered since the window opened. */
+export type StartingApp = Readonly<{ name?: string; failed?: boolean }>
 
 /** An installed app's module, ready for the window to import. */
 export type LoadableAppPackage = Readonly<{
@@ -114,6 +127,8 @@ export type LoadableAppPackage = Readonly<{
   icon?: string
   /** Optional monochrome SVG icon used on the siderail. */
   railIcon?: string
+  /** Installed, and no window has turned it on in its rail yet. */
+  justInstalled?: boolean
 }>
 
 /**
@@ -132,8 +147,15 @@ export type AppPackagesLibraryService = Readonly<{
   /** `grants`: what the new version asks for that the owner allowed in the update dialog. */
   update(id: string, grants?: readonly AppPackagePermission[]): Promise<AppPackagesState>
   /**
+   * Cancels an app's running install or update (its call fails with `cancelled`), or without an id
+   * the package link being read. Absent from older shells.
+   */
+  cancel?(id?: string): Promise<void>
+  /** Changes what an installed app may do, within what it asked for. Absent from older shells. */
+  setGrants?(id: string, grants: readonly AppPackagePermission[]): Promise<AppPackagesState>
+  /**
    * Switches a downloaded app's Full access (it then runs in ADEA's window, its background
-   * process without the sandbox) from the next start. Absent where the shell has no switch.
+   * process without the sandbox) once `load` ran. Absent where the shell has no switch.
    */
   setFullAccess?(id: string, on: boolean): Promise<AppPackagesState>
   /**
@@ -148,6 +170,8 @@ export type AppPackagesLibraryService = Readonly<{
   setUpWindowsSandbox?(): Promise<AppPackagesState>
   /** A catalog or package link the owner pasted. */
   addLink(url: string): Promise<AppPackageLinkResult>
+  /** Drops a link still being read, so its catalog isn't added. Absent from older shells. */
+  cancelLink?(url: string): Promise<void>
   /**
    * Opens the desktop's folder picker and stages the picked folder (the owner's own app); resolves
    * undefined when nothing was picked. Absent where there is no folder picker.
@@ -166,6 +190,19 @@ export type AppPackagesLibraryService = Readonly<{
    * that are now registered. Called after an install or update, and once at start.
    */
   load(): Promise<readonly string[]>
+  /**
+   * An app this window's first `load` hasn't registered: on its way (its name unknown until the
+   * shell has listed the apps), or failed. Undefined once it loaded, and for an app that isn't
+   * installed.
+   */
+  startingApp?(id: string): StartingApp | undefined
+  /**
+   * Calls `listener` after apps changed without an action here (a personal app's folder); returns
+   * the stop. Absent where nothing else changes them.
+   */
+  onChanged?(listener: () => void): () => void
+  /** Apps the last `load` found just installed: the rail turns them on, whoever installed them. */
+  justInstalled?(): readonly string[]
   /** Removes an uninstalled app from this window. */
   unload(id: string): void
   /** The permissions the owner granted a loaded app, or undefined for an app that isn't one. */
@@ -217,6 +254,34 @@ export type AppPackageSidecarState =
   | Readonly<{ status: 'running'; info: Readonly<Record<string, unknown>> }>
   | Readonly<{ status: 'failed'; message: string }>
   | Readonly<{ status: 'unavailable' }>
+
+/** Why a personal app's folder didn't install, for "Personal app skipped". */
+export function personalSkipCopy(skip: Readonly<{ reason: string; detail?: string }>): string {
+  switch (skip.reason) {
+    case 'manifest_invalid':
+      return skip.detail?.startsWith('missing ')
+        ? `${skip.detail.slice('missing '.length)} is missing`
+        : `adea-app.json needs a valid ${skip.detail ?? 'manifest'}`
+    case 'folder_invalid':
+      return skip.detail === 'no adea-app.json'
+        ? "adea-app.json isn't valid JSON"
+        : skip.detail === 'too_large'
+          ? 'the folder is too large'
+          : "ADEA couldn't read the folder"
+    case 'id_taken':
+      return 'an installed app has the same id'
+    case 'adea_too_old':
+      return 'it needs a newer ADEA'
+    case 'policy':
+      return "your organization doesn't allow it"
+    case 'revoked':
+      return 'ADEA withdrew this app'
+    case 'disk_full':
+      return 'the disk is full'
+    default:
+      return "it couldn't be installed"
+  }
+}
 
 const PERMISSION_COPY: Readonly<Record<string, string>> = {
   'project-files': 'Read and change files in the open project',
@@ -375,6 +440,8 @@ export function appPackageFailureCopy(code: string): string {
     case 'redirect_loop':
     case 'download_failed':
       return "The app source couldn't be reached. Try again."
+    case 'download_stalled':
+      return 'The download stopped. Try again.'
     case 'forbidden':
       return 'The app source refused the request. Check its token.'
     case 'catalog_unreadable':

@@ -372,18 +372,11 @@ test('desktop settings persist changes after loading a missing preferences file'
   await mentions.press('Space')
   await expect(mentions).not.toBeChecked()
   await expect(dialog.getByText('Settings saved', { exact: true })).toHaveCount(1)
-  await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
-  const previews = dialog.getByRole('switch', { name: 'Private notification previews' })
-  await expect(previews).not.toBeChecked()
-  await previews.locator('..').click()
-  await expect(previews).toBeChecked()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await page.getByRole('button', { name: 'Open settings fixture', exact: true }).click()
   await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
   await expect(mentions).not.toBeChecked()
-  await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
-  await expect(previews).toBeChecked()
 })
 
 test('an uncertain native settings write can be checked before another save', async ({ page }) => {
@@ -407,7 +400,7 @@ test('an uncertain native settings write can be checked before another save', as
   await expect(dialog.getByText('Settings saved', { exact: true })).toHaveCount(1)
   await expect(outcomeCheck).toHaveCount(0)
   await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
-  await expect(dialog.getByRole('switch', { name: 'Private notification previews' })).toBeVisible()
+  await expect(settingsPanel(page, 'Privacy & data')).toContainText('Local/private content')
 })
 
 test('missing desktop bridge degrades private health and offers no System Settings actions without crashing', async ({
@@ -444,7 +437,7 @@ test('Settings holds a Workspaces group between Account and Workflows', async ({
   const labels = await tablist.getByRole('tab').allTextContents()
   expect(labels.indexOf('Your workspaces')).toBeGreaterThan(labels.indexOf('Appearance'))
   expect(labels.indexOf('Your workspaces')).toBeLessThan(labels.indexOf('Agents'))
-  for (const group of ['Account', 'Workspaces', 'Automations', 'Data & access'])
+  for (const group of ['Account', 'Workspaces', 'Agents & input', 'Data & access'])
     await expect(tablist.getByText(group, { exact: true }).first()).toBeVisible()
 })
 

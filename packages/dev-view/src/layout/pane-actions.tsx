@@ -150,8 +150,9 @@ function PaneActionsMenu(props: PaneActionsProps) {
         >
           <Rows2 aria-hidden="true" />
         </PaneMenuItem>
+        {/* The row shows a floating pane as a pressed button; a menu row has only its words. */}
         <PaneMenuItem
-          title="Float Pane"
+          title={props.floating ? 'Restore Pane' : 'Float Pane'}
           shortcut="dev.float-pane"
           disabled={!props.floating && !props.canFloat}
           onSelect={() => props.onFloat()}

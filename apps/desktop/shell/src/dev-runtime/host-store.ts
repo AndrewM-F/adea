@@ -289,9 +289,15 @@ class MigrationInterruptedError extends Error {
   }
 }
 
+function retainedMessage(code: 'corrupt_state' | 'unsupported_version', label: string): string {
+  return code === 'unsupported_version'
+    ? `${label} was saved by a newer version of Adea; update Adea to use it (unsupported_version)`
+    : `${label} SQLite store was retained unread (corrupt_state)`
+}
+
 class RetainedStoreError extends Error {
   constructor(code: 'corrupt_state' | 'unsupported_version', label: string) {
-    super(`${label} SQLite store was retained unread (${code})`)
+    super(retainedMessage(code, label))
     this.name = 'RetainedStoreError'
     this.code = code
   }
@@ -436,7 +442,7 @@ function sqliteFailure(file: string, label: string, failure: unknown): never {
     failure instanceof DevAuthorityError && failure.code === 'unsupported_version'
       ? 'unsupported_version'
       : 'corrupt_state'
-  throw new DevAuthorityError(code, `${label} SQLite store was retained unread (${code})`)
+  throw new DevAuthorityError(code, retainedMessage(code, label))
 }
 
 function ensureSqliteOwnerOnly(file: string): void {
@@ -487,6 +493,17 @@ function readMigrationLedger(
     throw new DevAuthorityError('corrupt_state', `${options.label} migration ledger is corrupt`)
   }
   const candidate = parsed as Partial<MigrationLedger> | null
+  if (
+    candidate &&
+    typeof candidate === 'object' &&
+    candidate.scopeKey === expectedScopeKey &&
+    (Number(candidate.formatVersion) > MIGRATION_LEDGER_VERSION ||
+      Number(candidate.schemaVersion) > options.schemaVersion)
+  )
+    throw new DevAuthorityError(
+      'unsupported_version',
+      `${options.label} migration ledger is a newer version's`
+    )
   if (
     !candidate ||
     typeof candidate !== 'object' ||
@@ -1035,8 +1052,15 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
     }
   }
 
-  /** Every item row, in the order each was first written. */
-  function loadItems(): Array<Readonly<{ id: string; value: unknown }>> {
+  /**
+   * Every item row, in the order each was first written. One that is not JSON or that `readable`
+   * refuses is named in `unreadable` and stays in the store as it is; it never keeps the others
+   * from loading.
+   */
+  function loadItems(readable: (id: string, value: unknown) => boolean): Readonly<{
+    items: ReadonlyArray<Readonly<{ id: string; value: unknown }>>
+    unreadable: readonly string[]
+  }> {
     let db: Database | undefined
     let failure: unknown
     try {
@@ -1045,15 +1069,24 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
       const stored = db
         .query('SELECT id, scope_key AS scopeKey, payload FROM durable_store_items ORDER BY seq')
         .all() as Array<{ id: string; scopeKey: string; payload: string }>
-      return stored.map((row) => {
+      const unreadable: string[] = []
+      const items = stored.flatMap((row) => {
         if (row.scopeKey !== expectedScope.key)
           throw new DevAuthorityError('corrupt_state', `${options.label} item is not in this scope`)
         try {
-          return { id: row.id, value: JSON.parse(row.payload) as unknown }
+          const value = JSON.parse(row.payload) as unknown
+          if (readable(row.id, value)) return [{ id: row.id, value }]
         } catch {
-          throw new DevAuthorityError('corrupt_state', `${options.label} item is not valid JSON`)
+          // Damaged, as below.
         }
+        unreadable.push(row.id)
+        return []
       })
+      if (unreadable.length > 0)
+        console.error(
+          `[dev-runtime] ${options.label}: damaged items were passed over (${unreadable.join(', ')})`
+        )
+      return { items, unreadable }
     } catch (error) {
       failure = error
     } finally {

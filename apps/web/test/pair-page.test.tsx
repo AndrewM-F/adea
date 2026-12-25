@@ -32,7 +32,15 @@ async function waitFor<T>(read: () => T | null | undefined | false, message: str
   }
 }
 
-test("after a code for someone else's workspace, this account's own can still be paired", async () => {
+const REFUSED = 'This account is not in that workspace'
+const link = new URLSearchParams({
+  v: '1',
+  w: '11111111-1111-4111-8111-111111111111',
+  c: 'ABCD-EFGH-JKMN-PQRS',
+  e: String(Math.floor(Date.now() / 1000) + 300),
+})
+
+async function open(address: string) {
   const root = createRootRoute()
   const route = createRoute({
     getParentRoute: () => root,
@@ -43,31 +51,44 @@ test("after a code for someone else's workspace, this account's own can still be
       </RemoteShell>
     ),
   })
-  const link = new URLSearchParams({
-    v: '1',
-    w: '11111111-1111-4111-8111-111111111111',
-    c: 'ABCD-EFGH-JKMN-PQRS',
-    e: String(Math.floor(Date.now() / 1000) + 300),
-  })
   const router = createRouter({
     routeTree: root.addChildren([route]),
-    history: createMemoryHistory({ initialEntries: [`/machines/pair#${link}`] }),
+    history: createMemoryHistory({ initialEntries: [address] }),
   })
   await router.load()
   const host = document.body.appendChild(document.createElement('div'))
   const dispose = render(() => <RouterProvider router={router as never} />, host)
+  const close = () => {
+    dispose()
+    host.remove()
+  }
+  return { close, router }
+}
 
-  const code = await waitFor(
-    () =>
-      document.body.textContent?.includes('This account is not in that workspace') &&
-      document.querySelector<HTMLInputElement>('input[name="pair-code"]'),
-    'the code was not refused'
-  )
-  code.value = 'ABCD-EFGH-JKMN-PQRS'
-  code.dispatchEvent(new Event('input', { bubbles: true }))
-  await waitFor(
-    () => document.querySelector('form button[type="submit"]:not([disabled])'),
+const field = () => document.querySelector<HTMLInputElement>('input[name="pair-code"]')
+async function type(text: string) {
+  const input = field()!
+  input.value = text
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  return waitFor(
+    () => document.querySelector<HTMLButtonElement>('form button[type="submit"]:not([disabled])'),
     'Pair stays disabled'
   )
-  dispose()
+}
+
+test("a pasted link to someone else's workspace is refused as a scanned one is", async () => {
+  const { close } = await open('/machines/pair')
+  await waitFor(field, 'no form')
+  const pair = await type(`https://octy.test/machines/pair#${link}`)
+  pair.click()
+  await waitFor(() => document.body.textContent?.includes(REFUSED), 'not refused')
+  close()
+})
+
+test("after a code for someone else's workspace, this account's own can still be paired", async () => {
+  const { close, router } = await open(`/machines/pair#${link}`)
+  // The page takes the code out of the address once it has read it.
+  await waitFor(() => !router.state.location.hash && field(), 'the code was not read')
+  await type('ABCD-EFGH-JKMN-PQRS')
+  close()
 })

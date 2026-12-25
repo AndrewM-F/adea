@@ -15,6 +15,7 @@
  * passwords and installing Core are the pane's existing steps, drawn above the choices while an add
  * is under way. Pure rendering: the controller owns every operation.
  */
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type {
   MachineDirection,
   MachineKind,
@@ -32,6 +33,7 @@ import {
   SquareTerminal,
   UserRound,
 } from '@lucide/solid'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -56,6 +58,7 @@ import {
   createSignal,
   createUniqueId,
   untrack,
+  type Accessor,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -334,9 +337,23 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
     if (!props.clientOnly && !directionChosen()) return 'direction' as const
     return chosen
   }
+  // Each step replaces the one before, the pressed button included, so the keyboard moves into
+  // the step now on show. Back returns to the way that was open.
+  let stepBody: HTMLDivElement | undefined
+  const find = (selector: string) => stepBody?.querySelector<HTMLElement>(selector)
+  const enterStep = (from?: AddWay) =>
+    focusWhenDrawn(
+      () =>
+        (from ? find(`[data-add-way="${from}"]`) : undefined) ??
+        find('[role="radio"][aria-checked="true"]') ??
+        find('input:not(:disabled)') ??
+        find('button:not(:disabled)')
+    )
   const back = () => {
+    const from = method()
     if (!props.clientOnly && directionChosen() && method() === 'pairing') setDirectionChosen(false)
     else setMethod(undefined)
+    enterStep(from)
   }
   const choose = (next: AddWay) => {
     setMethod(next)
@@ -346,6 +363,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
     setPairingWith(undefined)
     setTakenBefore(props.taken)
     if (next === 'ssh') setDirection('this-controls-it')
+    enterStep()
   }
   const justAdded = createMemo(() =>
     step() === 'ssh' && !props.inProgress && props.onSetUpAdea
@@ -439,6 +457,16 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
 
   const typedId = createUniqueId()
   const inviteId = createUniqueId()
+  /** What was typed for the add under way: cleared once it is added, kept when it fails. */
+  let connecting: { name: string; text: string } | undefined
+  createEffect(
+    () => props.taken,
+    (taken) => {
+      if (!connecting || !taken.includes(connecting.name)) return
+      if (untrack(typed) === connecting.text) setTyped('')
+      connecting = undefined
+    }
+  )
   const typedForm = (label: string) => (
     <form
       aria-label="Type a host"
@@ -457,7 +485,10 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           },
           props.taken
         )
-        if (!draft) return
+        if (!draft) {
+          notifyError('Check the host and the port (1 to 65535).', { key: 'machines-typed-host' })
+          return
+        }
         const nickname = text('nickname').trim()
         const kind = text('kind') as MachineKind
         props.onStartAdd({
@@ -466,7 +497,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           ...(kind ? { kind } : {}),
           direction: 'this-controls-it',
         })
-        setTyped('')
+        connecting = { name: draft.name, text: typed() }
       }}
     >
       <Label for={typedId}>{label}</Label>
@@ -567,7 +598,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
   )
 
   /** The code shown on a nearby machine, typed here; the routes come from its advert. */
-  const nearbyPairForm = (machine: () => NearbyMachine) => {
+  const nearbyPairForm = (machine: Accessor<NearbyMachine>) => {
     const codeId = createUniqueId()
     const [code, setCode] = createSignal('')
     return (
@@ -619,7 +650,14 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => setPairingWith(undefined)}
+            onClick={() => {
+              setPairingWith(undefined)
+              focusWhenDrawn(() =>
+                document.querySelector<HTMLElement>(
+                  `[data-pair-nearby="${CSS.escape(machine().id)}"]`
+                )
+              )
+            }}
           >
             Cancel
           </Button>
@@ -652,7 +690,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
         </Match>
         <Match when={(props.nearby?.items.length ?? 0) > 0}>
           <ul aria-label="Machines on this network">
-            {/* Keyed: nearby machines are read every few seconds while a code is typed. */}
+            {/* Read again every few seconds: by id, so the open form keeps its text and focus. */}
             <For each={props.nearby?.items ?? []} keyed={(machine) => machine.id}>
               {(machine) => (
                 <li>
@@ -672,6 +710,8 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                           variant="outline"
                           disabled={props.busy || props.inProgress}
                           aria-label={`Pair ${machine().label}`}
+                          aria-expanded={pairingWith() === machine().id ? 'true' : 'false'}
+                          data-pair-nearby={machine().id}
                           onClick={() => setPairingWith(machine().id)}
                         >
                           Pair
@@ -736,7 +776,12 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
     METHODS.filter((entry) => (entry.method === 'pairing' ? props.canPair : !props.clientOnly))
 
   const body = (
-    <div class="dev-machines-sheet flex flex-col gap-4 text-xs">
+    <div
+      class="dev-machines-sheet flex flex-col gap-4 text-xs"
+      ref={(element) => {
+        stepBody = element
+      }}
+    >
       {props.progress()}
       <Switch>
         <Match when={step() === 'method'}>
@@ -771,6 +816,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                     leading={entry.icon()}
                     description={entry.description}
                     disabled={props.inProgress}
+                    data-add-way={entry.method}
                     onClick={() => choose(entry.method)}
                   >
                     {entry.title}
@@ -809,7 +855,15 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
               )}
             </For>
           </RadioGroup>
-          <Button type="button" size="sm" class="self-end" onClick={() => setDirectionChosen(true)}>
+          <Button
+            type="button"
+            size="sm"
+            class="self-end"
+            onClick={() => {
+              setDirectionChosen(true)
+              enterStep()
+            }}
+          >
             Continue
           </Button>
         </Match>
@@ -863,14 +917,14 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
               value={query()}
               onInput={(event) => setQuery(event.currentTarget.value)}
             />
-            <Show
-              when={sshHosts().length > 0}
-              fallback={
-                <p class="text-muted-foreground">
-                  {query().trim() ? 'No matching hosts.' : 'No hosts in your SSH config.'}
-                </p>
-              }
-            >
+            <p role="status" class={sshHosts().length > 0 ? 'sr-only' : 'text-muted-foreground'}>
+              {sshHosts().length > 0
+                ? ''
+                : query().trim()
+                  ? 'No matching hosts.'
+                  : 'No hosts in your SSH config.'}
+            </p>
+            <Show when={sshHosts().length > 0}>
               <ul aria-label="SSH hosts">
                 <For each={sshHosts()}>{hostRow}</For>
               </ul>

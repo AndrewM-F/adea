@@ -32,6 +32,7 @@ import { errorText, type ScmClient } from '../client'
 import { plural } from '../model/format'
 import { mergeWhenReadyCopy, preferredMethod } from '../model/merge-dock'
 import { providerLabel, termsFor, type ScmProvider } from '../model/types'
+import { createUnsentText } from '../model/unsent'
 import type { AccountState } from '../state'
 import { ChangeCounts } from './bits'
 import { GitHostMark } from './host-mark'
@@ -69,7 +70,8 @@ export function NewPullRequestDialog(props: {
   const [head, setHead] = createSignal('')
   const [title, setTitle] = createSignal('')
   const [titleEdited, setTitleEdited] = createSignal(false)
-  const [body, setBody] = createSignal('')
+  // Kept while the window lives, so closing the dialog by accident does not lose it.
+  const body = createUnsentText(untrack(() => `new:${props.repoId}`))
   const [reviewers, setReviewers] = createSignal<readonly string[]>([])
   const [labels, setLabels] = createSignal<readonly string[]>([])
   const [draft, setDraft] = createSignal(true)
@@ -111,7 +113,6 @@ export function NewPullRequestDialog(props: {
       setHead('')
       setTitle('')
       setTitleEdited(false)
-      setBody('')
       setReviewers([])
       setLabels([])
       setDraft(true)
@@ -155,9 +156,10 @@ export function NewPullRequestDialog(props: {
         head(),
         base(),
         title().trim(),
-        body()
+        body.text()
       )
       created = pr.id
+      body.set('')
       const followUps: string[] = []
       if (!draft())
         await props.client
@@ -240,7 +242,8 @@ export function NewPullRequestDialog(props: {
         </div>
         <div class="dev-scm-summary" role="status" aria-live="polite">
           <Show
-            when={compare()}
+            // A pair that is not compared keeps the last answer, which is about other branches.
+            when={base() !== head() && compare()}
             fallback={
               <span class="dev-scm-caption">
                 {branches.error ? (
@@ -298,8 +301,8 @@ export function NewPullRequestDialog(props: {
           <Textarea
             id="dev-scm-new-body"
             rows={5}
-            value={body()}
-            onInput={(event) => setBody(event.currentTarget.value)}
+            value={body.text()}
+            onInput={(event) => body.set(event.currentTarget.value)}
           />
         </FormField>
         <div class="dev-scm-form__grid">
@@ -365,7 +368,10 @@ export function NewPullRequestDialog(props: {
             type="button"
             variant="ghost"
             disabled={creating()}
-            onClick={() => props.onClose()}
+            onClick={() => {
+              body.set('')
+              props.onClose()
+            }}
           >
             Cancel
           </Button>
@@ -499,13 +505,16 @@ function ProviderAccountRow(props: {
             variant="ghost"
             size="icon-sm"
             tooltip={copied() ? 'Copied' : 'Copy the command'}
-            aria-label={`Copy ${props.row.login}`}
+            aria-label={`${copied() ? 'Copied' : 'Copy'} ${props.row.login}`}
             onClick={copy}
           >
             <Copy aria-hidden="true" />
           </ActionButton>
           <span class="dev-scm-caption" role="status">
             {copyError()}
+            <Show when={copied()}>
+              <span class="sr-only">Command copied.</span>
+            </Show>
           </span>
         </div>
       </Show>

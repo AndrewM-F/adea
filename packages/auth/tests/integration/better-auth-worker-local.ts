@@ -611,8 +611,8 @@ async function exerciseWorker(): Promise<Record<string, number>> {
 }
 
 // Production bundle, fail-closed only. The built Worker has no verification or reset
-// transport, so a reset request must be answered generically, issue no session, and
-// deliver nothing. Completing a reset from a token read out of PostgreSQL is not
+// transport, so a reset request must say the email could not be sent, issue no session,
+// and deliver nothing. Completing a reset from a token read out of PostgreSQL is not
 // delivery, so it is not asserted here; the fixture acceptance covers reset through
 // a recorded message instead.
 async function exerciseFailClosedReset(): Promise<{
@@ -632,7 +632,8 @@ async function exerciseFailClosedReset(): Promise<{
       { method: 'POST', body: { email, redirectTo: `${baseUrl as string}/reset` } },
     ],
   ])
-  assert.equal(requested.status, 200, `reset request: ${requested.text}`)
+  assert.equal(requested.status, 503, `reset request: ${requested.text}`)
+  assert.match(requested.text, /EMAIL_DELIVERY_FAILED/)
   assert.match(requested.headers['cache-control'] ?? '', /no-store/)
   assert.equal(responseCookies(requested), '', 'a reset request must not issue a session')
 
@@ -776,7 +777,8 @@ async function runRequiredEmailFixture(tokenPool: Pool): Promise<Record<string, 
       { method: 'POST', body: { email, redirectTo: `${baseUrl as string}/reset` } },
     ],
   ])
-  assert.equal(requested.status, 200, `reset request: ${requested.text}`)
+  assert.equal(requested.status, 503, `reset request: ${requested.text}`)
+  assert.match(requested.text, /EMAIL_DELIVERY_FAILED/)
   assert.match(requested.headers['cache-control'] ?? '', /no-store/)
   assert.equal(responseCookies(requested), '', 'a reset request must not issue a session')
   const [reset] = await waitForOutbox(email, 'password-reset', 1)

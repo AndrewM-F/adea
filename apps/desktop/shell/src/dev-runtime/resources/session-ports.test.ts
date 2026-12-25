@@ -99,3 +99,24 @@ test('finds a server that listens on every address through one IPv6 socket', asy
   // A server on `::1` alone is not reachable at 127.0.0.1, which a preview connects to.
   expect(observed.map((record) => record.port)).toEqual([3000])
 })
+
+test('the browser pane also finds a server on `::1` alone, unless another program shares its port', async () => {
+  const listing = [shell, child, ps(300, 60, 'another-server')].join('\n')
+  const find = async (listeners: string) =>
+    (
+      await observeSessionPorts(
+        async (argv) => ({
+          exitCode: 0,
+          stdout: argv[0] === 'ps' ? listing : listeners,
+          timedOut: false,
+          truncated: false,
+          spawnFailed: false,
+        }),
+        async () => [terminal],
+        { ipv6Loopback: true }
+      )
+    ).map((record) => record.port)
+  expect(await find('p200\nn[::1]:5173\n')).toEqual([5173])
+  // `localhost` could reach either one.
+  expect(await find('p200\nn127.0.0.1:5173\np300\nn[::1]:5173\n')).toEqual([])
+})

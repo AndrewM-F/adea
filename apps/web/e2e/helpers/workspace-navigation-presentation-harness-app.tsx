@@ -1,5 +1,6 @@
 import './harness.css'
 import { ApiClientError } from '@adea-ai/api-client'
+import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
@@ -74,6 +75,12 @@ if (scmGeometry) await import('@adea-ai/app-ui/dev-view.css')
 const deviceLocal =
   (window as unknown as { workspaceNavigationDeviceLocal?: boolean })
     .workspaceNavigationDeviceLocal === true
+// A test may set `window.workspaceNavigationHosted` to mount a hosted workspace that can be saved.
+// The host keeps the copy it started with, as the desktop entry does; the list has the saved one.
+const hosted =
+  (window as unknown as { workspaceNavigationHosted?: boolean }).workspaceNavigationHosted === true
+let savedWorkspace: Record<string, unknown> = workspace
+const hasActiveWorkspace = scmGeometry || deviceLocal || hosted
 let hostedBootstrapRequests = 0
 let archivedSessionAvailable = true
 let delayNextArchiveList = false
@@ -346,6 +353,18 @@ const client = {
     if (deviceLocal) throw new ApiClientError('Workspace unavailable', 403, 'workspace_unavailable')
     return hostedBootstrap()
   },
+  ...(hosted
+    ? {
+        listWorkspaces: async () => [savedWorkspace],
+        updateWorkspace: async (
+          _workspaceId: string,
+          { expectedVersion, ...update }: Readonly<{ expectedVersion: number }>
+        ) => {
+          savedWorkspace = { ...savedWorkspace, ...update, version: expectedVersion + 1 }
+          return { workspace: savedWorkspace }
+        },
+      }
+    : {}),
   getWorkspace: async () => ({ workspace, agents: [], tasks: [] }),
   // The Dev sidebar's New project flow names the cloud project first; the
   // production host resolves that through the mutation's client call.
@@ -407,8 +426,8 @@ const appRoute = createRoute({
           virtual={false}
           virtualProps={{} as WorkspaceShellProps}
           utilityOwner={utilityOwner}
-          activeWorkspace={scmGeometry || deviceLocal ? workspace : undefined}
-          workspaces={scmGeometry || deviceLocal ? [workspace] : []}
+          activeWorkspace={hasActiveWorkspace ? workspace : undefined}
+          workspaces={hasActiveWorkspace ? [workspace] : []}
           {...(deviceLocal
             ? {
                 deviceLocal: true,
@@ -448,7 +467,17 @@ if (initialEntry.includes('devE2e=preserved')) {
 
 const root = document.getElementById('harness-root')
 if (!root) throw new Error('workspace navigation harness root missing')
-render(() => <RouterProvider router={router} />, root)
+render(
+  () =>
+    hosted ? (
+      <ThemeProvider>
+        <RouterProvider router={router} />
+      </ThemeProvider>
+    ) : (
+      <RouterProvider router={router} />
+    ),
+  root
+)
 window.addEventListener('pagehide', () => {
   utilityOwner.dispose()
   disposeUtilityOwner()

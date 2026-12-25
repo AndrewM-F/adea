@@ -420,14 +420,18 @@ export function fingerprintOf(publicKey: string): string {
 }
 
 /**
- * Rotate a node's keys from a verified proof made with the *new* key. The old
- * key is retired only after the new one is stored and verified, and the public
- * record of the retired key stays so queued remote-command envelopes that
- * reference its version remain auditable.
+ * Rotate a node's keys from two verified proofs: one made with the *new* signing
+ * key, one made with the node's current one. `approvedByFingerprint` names the
+ * current key the caller verified; it is checked again under the node's lock, so
+ * a key another rotation has just retired approves nothing. The old key is retired
+ * only after the new one is stored and verified, and the public record of the
+ * retired key stays so queued remote-command envelopes that reference its
+ * version remain auditable.
  */
 export async function rotateRuntimeNodeKeys(
   database: AgentHqDatabase,
   input: Readonly<{
+    approvedByFingerprint: string
     challengeId: string
     keys: readonly RuntimeNodeKeyInput[]
     ownerUserId: string
@@ -439,6 +443,10 @@ export async function rotateRuntimeNodeKeys(
     const node = await requireNode(transaction, input.workspaceId, input.runtimeNodeId, true)
     if (node.pairingState === 'revoked') {
       throw new RuntimeNodeError('revoked', 'Runtime node is revoked')
+    }
+    const current = await activeRuntimeNodeSigningKey(transaction, input.workspaceId, node.id)
+    if (current.fingerprint !== input.approvedByFingerprint) {
+      throw new RuntimeNodeError('unauthorized', 'The current signing key must approve a rotation')
     }
     await consumeRuntimeNodeChallenge(transaction, {
       challengeId: input.challengeId,
@@ -901,7 +909,7 @@ export async function findRuntimeNodeChallenge(
  * so a node cannot present a key it never registered.
  */
 export async function activeRuntimeNodeSigningKey(
-  database: AgentHqDatabase,
+  database: AgentHqDatabase | AgentHqTransaction,
   workspaceId: string,
   runtimeNodeId: string
 ): Promise<Readonly<{ fingerprint: string; publicKey: string }>> {

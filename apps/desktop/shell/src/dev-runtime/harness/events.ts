@@ -271,6 +271,7 @@ export function createSessionEventLog(input: {
     version: 1,
     label: 'runtime session events',
     decode: decodeJournalLine,
+    skipDamagedLines: true,
   })
   // The whole-file store the journal replaced: read while no journal exists, and folded into a new
   // journal by the first append, which then removes it.
@@ -455,6 +456,36 @@ export function createSessionEventLog(input: {
     return copy
   }
 
+  /**
+   * A damaged line leaves a gap in its session's sequence, and a reader must never take what is
+   * left for the whole conversation. Everything before the gap is given up, as retention does with
+   * the oldest events, so an approval asked for before it can no longer be answered either. Other
+   * scopes' sessions too: a compaction from here drops the line that explains their gap.
+   */
+  function dropBeforeGaps(state: Snapshot): Snapshot {
+    const sessions = Map.groupBy(allRecords(state), ({ scope, runtimeSessionId, generation }) =>
+      JSON.stringify([
+        scope.accountId,
+        scope.workspaceId,
+        scope.runtimeNodeId,
+        runtimeSessionId,
+        generation,
+      ])
+    )
+    const lost = new Set<StoredEvent>()
+    for (const records of sessions.values()) {
+      const ordered = records.toSorted(compareRetentionOrder)
+      const start = ordered.findLastIndex(
+        (event, index) => index > 0 && seqOf(event) > seqOf(ordered[index - 1]!) + 1n
+      )
+      for (const event of ordered.slice(0, Math.max(0, start))) lost.add(event)
+    }
+    if (lost.size === 0) return state
+    const kept = emptySnapshot(state.source)
+    for (const record of allRecords(state)) if (!lost.has(record)) addRecord(kept, record)
+    return kept
+  }
+
   const projectedOf = (state: Snapshot): readonly RuntimeEvent[] =>
     (state.projected ??= [...state.scoped.values()])
 
@@ -486,7 +517,8 @@ export function createSessionEventLog(input: {
           if (read.lines.length === 0) return snapshot!
           return (snapshot = applyLines(snapshot!, read.lines, read.bytes))
         case 'reload':
-          return (snapshot = applyLines(emptySnapshot('journal'), read.lines, read.bytes))
+          snapshot = applyLines(emptySnapshot('journal'), read.lines, read.bytes)
+          return (snapshot = read.skipped ? dropBeforeGaps(snapshot) : snapshot)
         case 'missing':
           return (snapshot = legacySnapshot())
       }

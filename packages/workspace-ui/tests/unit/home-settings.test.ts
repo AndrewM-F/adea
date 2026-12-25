@@ -426,6 +426,17 @@ describe('reminder due dates', () => {
     expect(homeReminderDueLabel(at(13, 15), now, '24h')!.short).toBe('15:00')
     expect(homeReminderDueLabel(at(13, 15), now, '12h')!.short).toMatch(/^3:00\sPM$/u)
   })
+
+  test('a date more than half a year away says its year', () => {
+    for (const year of [now.getFullYear() + 2, now.getFullYear() - 2]) {
+      const far = homeReminderDueLabel(new Date(year, 0, 5, 9).toISOString(), now)!
+      expect(far.short).toContain(String(year))
+      expect(far.label).toContain(String(year))
+    }
+    const newYear = new Date(2026, 0, 5, 9)
+    const label = homeReminderDueLabel(newYear.toISOString(), new Date(2025, 11, 20))!
+    expect(label.short).not.toContain('2026')
+  })
 })
 
 describe('home background', () => {
@@ -513,11 +524,10 @@ describe('home background', () => {
     expect(normalizeHomeSettings({ ...defaultHomeSettings, color: 'plum' }).color).toBe('theme')
   })
 
-  test('a dark custom color takes the light header text, a light one keeps the theme text', () => {
-    expect(isDarkHomeColor('#1e3a8a')).toBe(true)
-    expect(isDarkHomeColor('#000000')).toBe(true)
-    expect(isDarkHomeColor('#fde68a')).toBe(false)
-    expect(isDarkHomeColor('#ffffff')).toBe(false)
+  test('a custom color darker than a light card puts the header on a card', () => {
+    for (const color of ['#1e3a8a', '#000000', '#996699', '#fde68a'] as const)
+      expect(isDarkHomeColor(color)).toBe(true)
+    for (const color of ['#ffffff', '#fafafa'] as const) expect(isDarkHomeColor(color)).toBe(false)
   })
 
   test('upload mode needs a stored upload', () => {
@@ -593,6 +603,25 @@ describe('reminder picker', () => {
     expect(homeReminderTime(homeReminderAt(current, now, { time: '07:00' }))).toBe('07:00')
     expect(new Date(homeReminderAt(current, now, { time: '07:00' })).getDate()).toBe(8)
   })
+})
+
+const pickedAt = (clock: string, time: string) =>
+  homeReminderAt(undefined, new Date(clock), { time })
+
+test('a time picked in the hour that repeats in autumn is today’s second one', () => {
+  const zone = process.env.TZ
+  process.env.TZ = 'America/New_York'
+  try {
+    // 01:10 for the second time: 01:30 comes again in 20 minutes.
+    expect(pickedAt('2026-11-01T01:10:00-05:00', '01:30')).toBe('2026-11-01T06:30:00.000Z')
+    expect(pickedAt('2026-11-01T01:10:00-04:00', '01:30')).toBe('2026-11-01T05:30:00.000Z')
+    expect(pickedAt('2026-11-01T01:40:00-05:00', '01:30')).toBe('2026-11-02T06:30:00.000Z')
+    expect(pickedAt('2026-11-01T01:10:00-05:00', '00:30')).toBe('2026-11-02T05:30:00.000Z')
+    expect(pickedAt('2026-03-08T03:10:00-04:00', '01:30')).toBe('2026-03-09T05:30:00.000Z')
+  } finally {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  }
 })
 
 describe('Home clock and reminder times', () => {

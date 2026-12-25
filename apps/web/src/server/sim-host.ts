@@ -103,7 +103,7 @@ export function createSimHostEffect(
           return new Response(
             // UI SDK treats this empty marker as a request to use constructable stylesheets.
             // The frame policy continues to forbid inline style elements.
-            '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta property="csp-nonce"><title>Agent Sim</title><link rel="stylesheet" href="/frame.css"></head><body><div id="sim"></div><script type="module" src="/frame.js"></script></body></html>',
+            '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta property="csp-nonce"><title>Agent Sim</title><link rel="stylesheet" href="/frame.css"></head><body><div id="sim"></div><script type="module" src="/frame.js"></script></body></html>',
             { headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } }
           )
         if (url.pathname === '/frame.css')

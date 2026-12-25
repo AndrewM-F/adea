@@ -2,7 +2,8 @@
 // Electrobun cancels `target="_blank"` and `window.open` and reports a `new-window-open` event,
 // but that event does not say which frame asked, so the shell cannot tell the app's own links
 // from an embedded page's. The top document hands its links to the shell's external-link
-// command instead (`shell_open_external`, which opens only plain credential-free http(s) links).
+// command instead (`shell_open_external`, which opens only plain credential-free http(s) and mail
+// links).
 // Frames are out of reach by construction: their clicks never reach this document, and their
 // `window.open` is their own window's.
 import { openExternalUrl } from './desktop-bridge'
@@ -11,7 +12,7 @@ type LinkWindow = Pick<Window, 'addEventListener' | 'open'> & {
   location: Pick<Location, 'href' | 'origin'>
 }
 
-/** The link to hand to the system browser, or null when the window keeps it. */
+/** The link to hand to the system browser or mail program, or null when the window keeps it. */
 export function externalLinkTarget(href: string, base: Pick<Location, 'href' | 'origin'>) {
   let url: URL
   try {
@@ -19,6 +20,7 @@ export function externalLinkTarget(href: string, base: Pick<Location, 'href' | '
   } catch {
     return null
   }
+  if (url.protocol === 'mailto:') return url.href
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
   if (url.username !== '' || url.password !== '') return null
   // The app's own loopback origin never goes to a browser: its documents carry the launch

@@ -196,11 +196,11 @@ function AskpassForm(props: {
       <span class="flex flex-wrap items-center gap-2">
         <span class="flex min-w-0 flex-1 basis-40 flex-col">
           <Input
+            ref={(element) => focusWhenDrawn(() => element)}
             id={id}
             name="secret"
             type="password"
             autocomplete="off"
-            autofocus
             spellcheck={false}
             maxlength={1024}
           />
@@ -368,6 +368,7 @@ export function MachinesPane(props: {
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
   createNoticeToast(() => props.readError, { key: 'machines-read' })
+  const questionId = createUniqueId()
   const [sheetOpen, setSheetOpen] = createSignal(false)
   const [sheetMethod, setSheetMethod] = createSignal<AddMethod | undefined>()
   const [setUpFor, setSetUpFor] = createSignal<{ machine: string; title: string } | undefined>()
@@ -437,8 +438,16 @@ export function MachinesPane(props: {
 
       <Show when={props.add.step === 'confirm' ? props.add : undefined}>
         {(step) => (
-          <div role="group" aria-label="Confirm host key" class="text-xs">
-            <p>
+          <div
+            // The press that asked for this is disabled while it waits: the question has focus.
+            ref={(element) => focusWhenDrawn(() => element)}
+            role="group"
+            aria-label="Confirm host key"
+            aria-describedby={questionId}
+            tabindex={-1}
+            class="text-xs outline-none"
+          >
+            <p id={questionId}>
               {step().draft.host} presented these keys. Trust one only if its fingerprint matches
               what the machine's owner gave you.
             </p>
@@ -480,8 +489,15 @@ export function MachinesPane(props: {
 
       <Show when={props.add.step === 'install' ? props.add : undefined}>
         {(step) => (
-          <div role="group" aria-label="Install Herdr Core" class="text-xs">
-            <p>
+          <div
+            ref={(element) => focusWhenDrawn(() => element)}
+            role="group"
+            aria-label="Install Herdr Core"
+            aria-describedby={questionId}
+            tabindex={-1}
+            class="text-xs outline-none"
+          >
+            <p id={questionId}>
               {step().why} ADEA can install Herdr Core under your account on {step().draft.host}.
               This changes that machine, so it only happens if you say so.
             </p>
@@ -504,6 +520,8 @@ export function MachinesPane(props: {
     </>
   )
 
+  // Rows are keyed and read their machine through an accessor: each new reading (a machine that drops
+  // or answers again) brings new objects, and a redrawn row would lose what is typed in its forms.
   /** Edit beside a machine's other actions, and the form it opens in place of them. */
   const editButton = (key: () => string, label: () => string) => (
     <Show when={props.onDescribe}>
@@ -560,20 +578,23 @@ export function MachinesPane(props: {
   const folders = (machine: () => Machine) => (
     <>
       <ul aria-label={`Approved folders on ${machine().name}`}>
-        <For each={rootsOf(machine().name)}>
+        <For each={rootsOf(machine().name)} keyed={(root) => root.id}>
           {(root) => (
             <li class="text-xs">
               <ListRowControl
                 as="div"
-                description={gitSummary(props.gitStatus(root.id)) ?? root.path}
+                description={gitSummary(props.gitStatus(root().id)) ?? root().path}
                 trailing={
                   <span class="flex flex-wrap justify-end gap-1">
+                    <span role="status" class="sr-only">
+                      {gitSummary(props.gitStatus(root().id)) ?? ''}
+                    </span>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      aria-label={`Git status of ${root.label}`}
-                      onClick={() => props.onCheckGit(root.id)}
+                      aria-label={`Git status of ${root().label}`}
+                      onClick={() => props.onCheckGit(root().id)}
                     >
                       Git status
                     </Button>
@@ -582,15 +603,15 @@ export function MachinesPane(props: {
                       variant="outline"
                       size="sm"
                       disabled={props.busy}
-                      aria-label={`Stop allowing ${root.label}`}
-                      onClick={() => props.onRemoveRoot(root.id)}
+                      aria-label={`Stop allowing ${root().label}`}
+                      onClick={() => props.onRemoveRoot(root().id)}
                     >
                       Stop allowing
                     </Button>
                   </span>
                 }
               >
-                {root.label}
+                {root().label}
               </ListRowControl>
             </li>
           )}

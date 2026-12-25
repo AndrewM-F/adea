@@ -76,6 +76,8 @@ export function FloatingPane(props: {
   }
 
   const nudge = (event: KeyboardEvent) => {
+    // With a modifier it is a pane shortcut: Alt and an arrow go to the next pane.
+    if (event.altKey || event.ctrlKey || event.metaKey) return
     const step = {
       ArrowLeft: [-16, 0],
       ArrowRight: [16, 0],
@@ -124,6 +126,7 @@ export function FloatingPane(props: {
             // The same grab / grabbing cursor a tiled pane's header shows while it moves.
             class="w-full min-w-0 cursor-grab justify-start data-[dragging]:cursor-grabbing"
             aria-label={`Move ${props.name}`}
+            data-pane-handle=""
             tooltip="Drag to move. Arrow keys move it, with Shift they resize it."
             onPointerDown={start}
             onPointerMove={move}

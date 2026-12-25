@@ -109,7 +109,7 @@ import type {
   Plan,
   ProjectSettings,
 } from './register-support'
-import { devError } from '../dev-error'
+import { devError, refuseBlocked } from '../dev-error'
 export { parseGitLabRemote, pipelineState, displayTitle } from './register-support'
 export type { GlabRunner, GitLabRegistrarInput } from './register-support'
 
@@ -246,6 +246,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     const stderr = redact(result.stderr.trim().slice(0, 512))
     // Matched without the URLs glab quotes: a request for merge request 401 is not a refusal.
     const words = stderr.replace(/https?:\/\/\S+/gi, '')
+    // Only the status glab names, never a number in the merge request it repeats.
+    const status = /\bHTTP (\d{3})\b/i.exec(words)?.[1] ?? /^glab: (\d{3}) /m.exec(words)?.[1] ?? ''
     if (result.spawnCode === 'capability_unavailable')
       return devError(
         'capability_unavailable',
@@ -255,17 +257,20 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     // The bounded runner ends a glab that never answers with a signal, so it exits without a word.
     if (result.exitCode === 143 || result.exitCode === 137)
       return devError('timeout', `${operation} took too long; GitLab did not answer`, true)
-    if (/\b401\b|unauthorized|not authenticated|glab auth login/i.test(words))
+    if (status === '401' || /unauthorized|not authenticated|glab auth login/i.test(words))
       return devError('unauthenticated', `glab is not authenticated for this operation: ${stderr}`)
-    if (/\b429\b|rate limit/i.test(words))
+    if (status === '429' || /rate limit/i.test(words))
       return devError('rate_limited', `GitLab rate limit was hit: ${stderr}`, true)
-    if (/\b404\b|not found/i.test(words))
+    if (status === '404' || /not found/i.test(words))
       return devError('not_found', `${operation} target was not found: ${stderr}`)
-    if (/\b403\b|forbidden/i.test(words))
+    if (status === '403' || /forbidden/i.test(words))
       return devError('unauthorized', `GitLab refused the operation: ${stderr}`)
-    if (/\b(?:400|405|406|409|422)\b|conflict|unprocessable/i.test(words))
+    if (/^40[0569]$|^422$/.test(status) || /conflict|unprocessable/i.test(words))
       return devError('invalid_state', `GitLab rejected the request: ${stderr}`)
-    if (/\bHTTP 5\d\d\b|could not resolve|dial tcp|connection refused|timeout|network/i.test(words))
+    if (
+      status.startsWith('5') ||
+      /could not resolve|dial tcp|connection refused|timeout|network/i.test(words)
+    )
       return devError('remote_unavailable', `GitLab was unreachable: ${stderr}`, true)
     return devError(
       'invalid_state',
@@ -1777,6 +1782,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         headSha: summary.headSha,
         method,
         deleteBranch,
+        blockers,
         expiresAt: now() + PLAN_TTL_MS,
         digest: digestOf({
           kind: 'merge',
@@ -1784,6 +1790,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           headSha: summary.headSha,
           method,
           deleteBranch,
+          blockers,
         }),
       }
       return issuePlan(
@@ -1809,6 +1816,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           'stale_version',
           'the merge request head moved on since the merge plan was made'
         )
+      refuseBlocked(entry.blockers)
       const cross = String(current.source_project_id) !== String(current.target_project_id)
       await rest(host, `${projectId(parts.fullPath)}/merge_requests/${parts.iid}/merge`, {
         method: 'PUT',
@@ -1887,6 +1895,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         headSha: summary.headSha,
         enabled,
         method,
+        blockers,
         expiresAt: now() + PLAN_TTL_MS,
         digest: digestOf({
           kind: 'auto-merge',
@@ -1894,6 +1903,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           headSha: summary.headSha,
           enabled,
           method,
+          blockers,
         }),
       }
       return issuePlan(
@@ -1914,6 +1924,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       const current = await readRest(parts)
       if (gitSha(current.sha, 'sha') !== entry.headSha)
         throw devError('stale_version', 'the merge request head moved on since the plan was made')
+      refuseBlocked(entry.blockers)
       const base = `${projectId(parts.fullPath)}/merge_requests/${parts.iid}`
       if (entry.enabled)
         await rest(host, `${base}/merge`, {
@@ -1961,8 +1972,9 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         kind: 'rebase',
         pullRequestId,
         headSha: summary.headSha,
+        blockers,
         expiresAt: now() + PLAN_TTL_MS,
-        digest: digestOf({ kind: 'rebase', pullRequestId, headSha: summary.headSha }),
+        digest: digestOf({ kind: 'rebase', pullRequestId, headSha: summary.headSha, blockers }),
       }
       return issuePlan(
         entry,
@@ -1981,6 +1993,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       const current = await readRest(parts)
       if (gitSha(current.sha, 'sha') !== entry.headSha)
         throw devError('stale_version', 'the merge request head moved on since the plan was made')
+      refuseBlocked(entry.blockers)
       await rest(
         hostOf(parts.fullPath),
         `${projectId(parts.fullPath)}/merge_requests/${parts.iid}/rebase`,

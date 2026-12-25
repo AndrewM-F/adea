@@ -97,6 +97,7 @@ export function DetailsPanel(props: {
             size="icon-sm"
             tooltip="Hide details panel"
             aria-label="Hide details panel"
+            data-details-toggle=""
             onClick={() => props.onClose?.()}
           >
             <PanelRightClose aria-hidden="true" />

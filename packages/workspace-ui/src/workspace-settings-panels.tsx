@@ -10,7 +10,8 @@ import type { RoamPromptOps } from '@adea-ai/types/roam/prompts'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { lazy, Loading, Show } from 'solid-js'
+import { Loading, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
@@ -215,7 +216,8 @@ export function WorkspaceSettingsSectionBody(props: {
           <Show when={apiClient()}>
             {(client) => <WorkspaceArchivedSettings client={client()} />}
           </Show>
-          <Show when={apiClient()}>
+          {/* The Home kept on this computer answers for its own projects. */}
+          <Show when={deviceClient()}>
             {(client) => (
               <WorkspaceArchivedProjectsSettings client={client()} workspace={props.workspace} />
             )}

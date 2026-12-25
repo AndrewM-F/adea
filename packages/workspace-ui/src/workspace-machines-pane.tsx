@@ -15,7 +15,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 
 const ready = (runtime: DevRuntimeService | undefined) =>
   runtime?.state().status === 'ready' && runtime.preferenceScope?.() !== undefined
@@ -34,18 +34,22 @@ export function WorkspaceMachinesPane(props: {
   onCleanup(() => {
     disposed = true
   })
-  onSettled(() => {
-    const platform = typeof navigator !== 'undefined' ? { localPlatform: navigator.platform } : {}
-    if (!ready(props.runtime)) {
-      setTargets(machineTargets(platform))
-      return
+  // Read again when the runtime becomes ready: Settings can open while it is still connecting.
+  createEffect(
+    () => (ready(props.runtime) ? props.runtime : undefined),
+    (runtime) => {
+      const platform = typeof navigator !== 'undefined' ? { localPlatform: navigator.platform } : {}
+      if (!runtime) {
+        setTargets(machineTargets(platform))
+        return
+      }
+      void listMachines(runtime)
+        .catch(() => ({ ssh: [], direct: [], peers: [] }))
+        .then((found) => {
+          if (!disposed) setTargets(machineTargets({ ...found, ...platform }))
+        })
     }
-    void listMachines(props.runtime)
-      .catch(() => ({ ssh: [], direct: [], peers: [] }))
-      .then((found) => {
-        if (!disposed) setTargets(machineTargets({ ...found, ...platform }))
-      })
-  })
+  )
   return (
     <SettingsSection
       title="Machines in this workspace"

@@ -354,6 +354,27 @@ test('the sidebar lists the sessions by activity, then the sections, and opens o
   await until(() => button(root, 'page c1 m1 w1') === undefined)
 })
 
+test('a session that leaves the sidebar leaves the keyboard on the next one', async () => {
+  const [sessions, setSessions] = createSignal([session('A', 3), session('B', 2), session('C', 1)])
+  const host: RoamHost = {
+    ...hostOf([]),
+    sessions: { ...flat(), value: () => ({ sessions: sessions() }) },
+  }
+  const { client } = servedClient(false)
+  const root = show(() => (
+    <RoamSessionList host={host} client={client} workspaceId="w1" onOpen={host.open} />
+  ))
+  await settle()
+  const row = (name: string) =>
+    [...root.querySelectorAll<HTMLElement>('[data-conventional-nav-item]')].find(
+      (each) => each.textContent === name
+    )
+  row('B')!.focus()
+  setSessions((all) => all.filter(({ id }) => id !== 'B'))
+  await until(() => row('B') === undefined)
+  await until(() => document.activeElement === row('C'))
+})
+
 test('a session whose agent waits for the person says so in its row and its header', async () => {
   const sessions = [session('Asks', 5, { status: 'working' }), session('Other', 1)]
   const host = hostOf(sessions, { kind: 'session', session: 'Asks' }, undefined, ['Asks'])

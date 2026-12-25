@@ -82,6 +82,12 @@ export function createTranscriptDayProjection(
   }
 }
 
+/** The day dividers of a transcript whose days are read, and written, by one formatter. */
+export const createTranscriptDays = (formatter: Intl.DateTimeFormat) =>
+  createTranscriptDayProjection(createTranscriptDayKey(formatter), (timestamp) =>
+    formatter.format(new Date(timestamp))
+  )
+
 /** Merges by message id (the incoming copy wins), ascending by sequence. */
 export function mergeMessages(
   current: readonly OpenedMessage[],

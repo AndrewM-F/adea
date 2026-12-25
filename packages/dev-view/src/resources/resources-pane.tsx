@@ -40,7 +40,6 @@ import {
 import {
   For,
   Loading,
-  lazy,
   createEffect,
   createMemo,
   createProjection,
@@ -52,6 +51,7 @@ import {
   Switch,
   untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -120,6 +120,8 @@ export type ResourcesPaneProps = {
   replacesPending?: boolean
   /** Where focus goes when the sheet closes, when that is not its opener (the Dev terminal). */
   restoreFocusTo?: HTMLElement | undefined
+  /** Closes the sheet for its host, when the panel did not load. */
+  onClose?: () => void
   runtimeSessionId?: string
   /** Opens a link outside the app (the desktop shell's external-link
    * handoff); without it the browser opens a new tab. */
@@ -211,7 +213,17 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     return reply.value as T
   }
 
-  const [view, setView] = createSignal<View>({ kind: 'main' })
+  const [view, showView] = createSignal<View>({ kind: 'main' })
+  // The views share one scroller: each opens at its top, and the list comes back where it was.
+  let body: HTMLElement | undefined
+  let listScroll = 0
+  const setView = (next: View) => {
+    if (view().kind === 'main') listScroll = body?.scrollTop ?? 0
+    showView(next)
+  }
+  createEffect(view, ({ kind }) => {
+    if (body) body.scrollTop = kind === 'main' ? listScroll : 0
+  })
   const [tab, setTab] = createSignal<'servers' | 'storage' | 'usage' | 'janitor'>('servers')
   const [actionError, setActionError] = createSignal<string>()
   createNoticeToast(actionError, { key: 'resources-action' })
@@ -236,10 +248,15 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       sample.error && snapshot() ? `Not updated: ${commandError(sample.error).message}` : undefined,
     { key: 'resources-sample' }
   )
-  const [usage, { refetch: refetchUsage }] = createReadResource(serviceReady, async (ready) => {
-    if (!ready) return { items: [] as readonly UsageRecord[] }
-    return execute<Page<UsageRecord>>('dev.resources.usage', { limit: 500 })
+  const [usageRead, { refetch: refetchUsage }] = createReadResource(serviceReady, async (ready) => {
+    if (!ready) return undefined
+    const { items = [] } = await execute<Page<UsageRecord>>('dev.resources.usage', { limit: 500 })
+    // A record is stale when it had already expired as it was read, not by when it is drawn.
+    return { items, readAt: Date.now() }
   })
+  // As with the sample, a read that fails keeps the rows of the one before it.
+  type UsageRead = Readonly<{ items: readonly UsageRecord[]; readAt: number }>
+  const usage = createMemo<UsageRead | undefined>((shown) => usageRead() ?? shown)
   const [storedPreferences, { mutate: setStoredPreferences }] = createReadResource(
     serviceReady,
     async (ready) => {
@@ -426,6 +443,21 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     },
     () => (serviceReady() ? Math.max(2, preferences().sampling.visibleSeconds) * 1000 : false),
     { immediate: false }
+  )
+
+  // The host answers within two seconds, with old figures while a slow source is still being read:
+  // the tab asks again as its figures expire, until they are current.
+  createPoll(
+    () =>
+      untrack(() => {
+        const now = Date.now()
+        const expired = usage()?.items.some((record) => Date.parse(record.expiresAt ?? '') <= now)
+        return expired && !usageRead.loading ? refetchUsage() : undefined
+      }),
+    () =>
+      serviceReady() && tab() === 'usage'
+        ? Math.max(2, preferences().sampling.visibleSeconds) * 1000
+        : false
   )
 
   const refresh = () => {
@@ -737,7 +769,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
 
       {/* The sheet never scrolls sideways as a whole: a part too wide for it (the tab strip, a
           legend) scrolls on its own line. */}
-      <SheetBody class="overflow-x-hidden">
+      <SheetBody class="overflow-x-hidden" ref={(element: HTMLElement) => (body = element)}>
         <div
           ref={(element) => (content = element)}
           onFocusIn={(event) => (lastFocused = event.target)}
@@ -1117,7 +1149,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       </Show>
                     </TabsContent>
                     <TabsContent value="usage">
-                      <UsageTab cards={usageCards(usage()?.items ?? [], Date.now())} />
+                      <UsageTab cards={usageCards(usage()?.items ?? [], usage()?.readAt ?? 0)} />
                     </TabsContent>
                   </Tabs>
                 </Match>

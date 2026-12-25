@@ -38,6 +38,8 @@ test('each view of the plugins holds its own, added ones first', () => {
     plugin('Linear', { kind: 'connector', surfaces: ['mcp'] as never, installed: true }),
     plugin('Slack', { kind: 'connector', installationStatus: 'pending-authorization' }),
     plugin('Files', { surfaces: ['mcp'] as never }),
+    // Nobody can add it, so no view or search shows it.
+    plugin('Blocked', { surfaces: ['mcp'] as never, installationStatus: 'unavailable' }),
   ]
   const names = (view: Parameters<typeof pluginsIn>[1], query = '') =>
     pluginsIn(all, view, query).map((entry) => entry.name)

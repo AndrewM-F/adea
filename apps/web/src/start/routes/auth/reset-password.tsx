@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/solid-router'
+import { createSignal } from 'solid-js'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 import { PasswordResetForm } from '../../../components/password-reset-form'
@@ -27,19 +28,22 @@ export const Route = createFileRoute('/auth/reset-password')({
 function PasswordResetPage() {
   const search = Route.useSearch()
   const token = () => search()?.token ?? null
+  const [refused, setRefused] = createSignal(false)
+  const choosing = () => token() !== null && !refused()
   return (
     <main class="auth-shell">
       <section class="auth-panel" aria-labelledby="password-reset-title">
         <p class="auth-eyebrow">Account</p>
         <Heading as="h1" size="display" data-auth-title id="password-reset-title">
-          {token() ? 'Choose a new password' : 'Reset your password'}
+          {choosing() ? 'Choose a new password' : 'Reset your password'}
         </Heading>
         <p class="auth-introduction">
-          {token() ? 'This signs out every device.' : 'We’ll email you a reset link.'}
+          {choosing() ? 'This signs out every device.' : 'We’ll email you a reset link.'}
         </p>
         <PasswordResetForm
           token={token()}
           invalidLink={search()?.error !== undefined}
+          onLinkRefused={() => setRefused(true)}
           returnTo={normalizeDesktopAuthorizationReturnTo(search()?.returnTo)}
         />
       </section>

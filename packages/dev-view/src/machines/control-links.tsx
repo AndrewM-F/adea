@@ -148,7 +148,14 @@ export function createControlLinksController(readContext: DevUtilityContextReade
     setError(undefined)
     for (const id of typeof ids === 'string' ? [ids] : ids)
       try {
-        await executeDevUtilityCommand(fence, 'dev.machine.grantRevoke', { id })
+        const left = await executeDevUtilityCommand<MachineControlGrant>(
+          fence,
+          'dev.machine.grantRevoke',
+          { id }
+        )
+        // Adea Server revokes its own grants: past a short wait the shell answers with it unrevoked.
+        if (left.revokedAt === undefined)
+          setError("Adea Server hasn't revoked that access yet. Check that it is running.")
       } catch (failure) {
         if (!isDevUtilityContextChanged(failure)) setError("Couldn't revoke that access.")
       }
@@ -434,26 +441,26 @@ export function SshMachineGrantsPane(props: {
           aria-label={`Who can use ${props.machine}`}
           class="flex flex-col divide-y divide-border"
         >
-          <For each={props.controllers}>
+          <For each={props.controllers} keyed={(grant) => grant.id}>
             {(grant) => (
               <li>
                 <HostRow
-                  icon={<GrantIcon grant={grant} />}
-                  title={grant.peerLabel}
-                  detail={grantDescription(grant)}
+                  icon={<GrantIcon grant={grant()} />}
+                  title={grant().peerLabel}
+                  detail={grantDescription(grant())}
                   actions={
                     <NativeSelect
                       size="sm"
-                      aria-label={`Access for ${grant.peerLabel}`}
+                      aria-label={`Access for ${grant().peerLabel}`}
                       disabled={props.busy}
-                      value={props.accessOf(grant)}
+                      value={props.accessOf(grant())}
                       // Never wider than its access to this computer.
                       options={ACCESS_OPTIONS.map((option) => ({
                         ...option,
-                        disabled: option.value === 'full' && grant.access !== 'full',
+                        disabled: option.value === 'full' && grant().access !== 'full',
                       }))}
                       onChange={(event) =>
-                        props.onSetAccess(grant, event.currentTarget.value as SshMachineAccess)
+                        props.onSetAccess(grant(), event.currentTarget.value as SshMachineAccess)
                       }
                     />
                   }

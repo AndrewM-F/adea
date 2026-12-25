@@ -140,7 +140,15 @@ export function WindowCaptureReview(props: {
           )}
         </Show>
         <Show when={choices().length > 0}>
-          <div class="flex flex-col gap-2" role="group" aria-label="Choose a chat">
+          <div
+            class="flex flex-col gap-2"
+            role="group"
+            aria-label="Choose a chat"
+            ref={(element) =>
+              // It asks above the button that was pressed.
+              queueMicrotask(() => element.querySelector('button')?.focus())
+            }
+          >
             <Text variant="caption" tone="muted">
               Several chats are open. Choose the draft to attach it to.
             </Text>

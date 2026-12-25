@@ -20,7 +20,10 @@ const loadResourcesSheet = () =>
     void module.preloadResourcesPane().catch(() => undefined)
     return module.ResourcesSheet
   })
-const ResourcesSheet = lazyComponent(loadResourcesSheet, { loading: () => null })
+const ResourcesSheet = lazyComponent(loadResourcesSheet, {
+  loading: () => null,
+  dismiss: (props) => props.onClose(),
+})
 let prefetched: Promise<unknown> | undefined
 /** The latest the idle prefetch waits after the top bar shows. */
 const PREFETCH_IDLE_TIMEOUT_MS = 4_000

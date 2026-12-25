@@ -14,7 +14,8 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
-import { For, lazy, Loading, Show } from 'solid-js'
+import { For, Loading, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 
 import { toggleSetupMachine } from './model'
@@ -22,10 +23,12 @@ import { toggleSetupMachine } from './model'
 const MachinesSettings = lazy(() =>
   import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachinesSettings }))
 )
-const InfoHint = lazy(() =>
-  import('@adea-ai/dev-view/machines').then((module) => ({
-    default: module.InfoHint,
-  }))
+const InfoHint = lazy(
+  () =>
+    import('@adea-ai/dev-view/machines').then((module) => ({
+      default: module.InfoHint,
+    })),
+  { quiet: true }
 )
 
 /** The three ways in, behind the info button beside Add machine. */

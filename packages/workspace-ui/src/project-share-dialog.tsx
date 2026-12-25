@@ -46,7 +46,7 @@ import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { X } from '@lucide/solid'
-import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 
 import {
   canManageSharing,
@@ -115,7 +115,31 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
   const pending = createMemo(() => pendingInvitations(settledData(invitations)?.invitations ?? []))
   const candidates = createMemo(() => shareCandidates(members(), listed()))
 
-  const run = async (work: () => Promise<unknown>, failure: string) => {
+  // A change disables the control that made it, or removes its row. Once it is saved focus goes
+  // back to that control, or to its section's heading, unless the person moved on.
+  let changed: { control: Element | null; section: string } | undefined
+  createEffect(
+    () =>
+      setVisibility.isPending ||
+      setMember.isPending ||
+      removeMember.isPending ||
+      createInvitation.isPending ||
+      revokeInvitation.isPending,
+    (saving) => {
+      if (saving || !changed) return
+      const { control, section } = changed
+      changed = undefined
+      const active = document.activeElement
+      const fell = !active || active === document.body || active.matches('[role="dialog"]')
+      if (!fell) return
+      if (control instanceof HTMLElement && control.isConnected) control.focus()
+      if (document.activeElement !== control)
+        document.getElementById(`project-share-${section}`)?.focus()
+    }
+  )
+
+  const run = async (section: string, work: () => Promise<unknown>, failure: string) => {
+    changed = { control: document.activeElement, section }
     setError(null)
     try {
       await work()
@@ -130,6 +154,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
     const previous = visibility()
     setVisibilityValue(next)
     void run(
+      'visibility',
       () => setVisibility.mutateAsync(next),
       'Visibility could not be changed. Try again.'
     ).then((saved) => {
@@ -141,6 +166,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
     const userId = candidate()
     if (!userId) return
     void run(
+      'members',
       () => setMember.mutateAsync({ role: candidateRole(), userId }),
       'That member could not be added. Try again.'
     ).then((saved) => {
@@ -153,15 +179,20 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
     if (!email) return
     setInviteLink(null)
     setCopied(false)
-    void run(async () => {
-      const created = await createInvitation.mutateAsync({ email, role: inviteRole() })
-      setInviteLink(new URL(created.acceptPath, window.location.origin).toString())
-      setInviteEmail('')
-    }, 'Couldn’t create the invite. Check the email.')
+    void run(
+      'invite',
+      async () => {
+        const created = await createInvitation.mutateAsync({ email, role: inviteRole() })
+        setInviteLink(new URL(created.acceptPath, window.location.origin).toString())
+        setInviteEmail('')
+      },
+      'Couldn’t create the invite. Check the email.'
+    )
   }
 
   const revoke = (invitation: WorkspaceInvitationSummary) =>
     void run(
+      'pending',
       () => revokeInvitation.mutateAsync(invitation.id),
       'The invitation could not be revoked. Try again.'
     )
@@ -185,7 +216,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
     >
       <div class="flex min-w-0 flex-col gap-6">
         <section class="flex flex-col gap-3" aria-labelledby="project-share-visibility">
-          <Heading as="h3" size="subsection" id="project-share-visibility">
+          <Heading as="h3" size="subsection" id="project-share-visibility" tabindex={-1}>
             Who can see this project
           </Heading>
           <RadioGroup
@@ -203,7 +234,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
         </section>
 
         <section class="flex flex-col gap-3" aria-labelledby="project-share-members">
-          <Heading as="h3" size="subsection" id="project-share-members">
+          <Heading as="h3" size="subsection" id="project-share-members" tabindex={-1}>
             People on this project
           </Heading>
           <Show
@@ -215,21 +246,22 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
             }
           >
             <ul class="flex flex-col gap-2" aria-label="Project members">
-              <For each={listed()}>
+              <For each={listed()} keyed={(member) => member.userId}>
                 {(member) => (
                   <li class="flex flex-wrap items-center justify-end gap-2">
-                    <span class="min-w-32 flex-1 truncate text-sm" title={memberLabel(member)}>
-                      {memberLabel(member)}
+                    <span class="min-w-32 flex-1 truncate text-sm" title={memberLabel(member())}>
+                      {memberLabel(member())}
                     </span>
                     <ChoiceGroup
-                      aria-label={`Role for ${memberLabel(member)}`}
+                      aria-label={`Role for ${memberLabel(member())}`}
                       size="xs"
-                      value={member.role}
+                      value={member().role}
                       disabled={!canManage() || setMember.isPending}
                       options={PROJECT_ROLE_OPTIONS}
                       onChange={(role) =>
                         void run(
-                          () => setMember.mutateAsync({ role, userId: member.userId }),
+                          'members',
+                          () => setMember.mutateAsync({ role, userId: member().userId }),
                           'The role could not be changed. Try again.'
                         )
                       }
@@ -239,12 +271,13 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        tooltip={`Remove ${memberLabel(member)} from this project`}
-                        aria-label={`Remove ${memberLabel(member)}`}
+                        tooltip={`Remove ${memberLabel(member())} from this project`}
+                        aria-label={`Remove ${memberLabel(member())}`}
                         disabled={removeMember.isPending}
                         onClick={() =>
                           void run(
-                            () => removeMember.mutateAsync(member.userId),
+                            'members',
+                            () => removeMember.mutateAsync(member().userId),
                             'That member could not be removed. Try again.'
                           )
                         }
@@ -343,6 +376,8 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                   <Label for="project-share-invite-link">Invitation link</Label>
                   <div class="flex items-center gap-2">
                     <Input
+                      // Shown once, and only here: the person who asked for it is taken to it.
+                      ref={(element) => queueMicrotask(() => element.focus())}
                       id="project-share-invite-link"
                       class="min-w-0 flex-1"
                       readonly
@@ -362,7 +397,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
           </section>
 
           <section class="flex flex-col gap-3" aria-labelledby="project-share-pending">
-            <Heading as="h3" size="subsection" id="project-share-pending">
+            <Heading as="h3" size="subsection" id="project-share-pending" tabindex={-1}>
               Pending invitations
             </Heading>
             <Show

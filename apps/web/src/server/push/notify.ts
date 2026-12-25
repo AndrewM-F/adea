@@ -2,6 +2,7 @@ import 'server-only'
 
 import {
   forgetPushAddresses,
+  holdPushes,
   leadTurnPushTargets,
   prunePush,
   recordPushNotice,
@@ -40,24 +41,29 @@ const withDatabase = <Value>(task: (database: AgentHqDatabase) => Promise<Value>
 async function deliver(
   database: AgentHqDatabase,
   deliveries: readonly PushDelivery[]
-): Promise<number> {
+): Promise<void> {
   const keys = pushKeys(runtimeEnvironment())
   const outcomes = await Promise.all(deliveries.map((push) => sendPush(keys, push)))
   await forgetPushAddresses(
     database,
     deliveries.filter((_, index) => outcomes[index] === 'gone')
   )
-  return outcomes.filter((outcome) => outcome === 'sent').length
+  await holdPushes(
+    database,
+    deliveries.filter((_, index) => outcomes[index] === 'busy')
+  )
 }
 
-/** Records each fact once and sends it to the devices that asked. Returns how many pushes went. */
-export async function notifyPeople(
+/** Records each fact once and sends it to the devices that asked; `recorded` hears how many. */
+async function notifyPeople(
   database: AgentHqDatabase,
-  notices: readonly PushNoticeInput[]
-): Promise<number> {
+  notices: readonly PushNoticeInput[],
+  recorded?: (devices: number) => void
+): Promise<void> {
   const deliveries: PushDelivery[] = []
   for (const notice of notices) deliveries.push(...(await recordPushNotice(database, notice)))
-  return deliver(database, deliveries)
+  recorded?.(deliveries.length)
+  await deliver(database, deliveries)
 }
 
 /** Nothing is read or written for notifications while no push service has its keys. */
@@ -69,11 +75,26 @@ export function notifyAfterResponse(notices: readonly PushNoticeInput[]): void {
 }
 
 /**
+ * As `notifyAfterResponse`, for a caller that asks again until it is recorded: resolves then, with
+ * how many devices it goes to. The sending outlives the request, also one that is cut off.
+ */
+export function notifyOnceRecorded(notices: readonly PushNoticeInput[]): Promise<number> {
+  const recorded = Promise.withResolvers<number>()
+  runAfterResponse(() =>
+    withDatabase((database) => notifyPeople(database, notices, recorded.resolve)).catch(
+      recorded.reject
+    )
+  )
+  return recorded.promise
+}
+
+/**
  * Facts this isolate already handed on. A turn that waits for its person is read every few seconds,
  * and each read says the same; the store would refuse the repeat, but at the cost of a query.
  */
 const recent = new Set<string>()
 const RECENT_LIMIT = 500
+const nameOf = ({ eventKey, again }: LeadTurnPushFact) => again ?? eventKey
 
 /** What a turn's machine just reported, for the person who started the turn. */
 export function notifyLeadTurn(
@@ -82,11 +103,11 @@ export function notifyLeadTurn(
   facts: readonly LeadTurnPushFact[]
 ): void {
   if (!facts.length || !configured()) return
-  const fresh = facts.filter(({ eventKey }) => !recent.has(eventKey))
+  const fresh = facts.filter((fact) => !recent.has(nameOf(fact)))
   if (!fresh.length) return
-  for (const { eventKey } of fresh) {
+  for (const fact of fresh) {
     if (recent.size >= RECENT_LIMIT) recent.clear()
-    recent.add(eventKey)
+    recent.add(nameOf(fact))
   }
   runAfterResponse(async () => {
     try {
@@ -95,13 +116,13 @@ export function notifyLeadTurn(
       )
     } catch (error) {
       // Not told yet: the next read of the turn tries again.
-      for (const { eventKey } of fresh) recent.delete(eventKey)
+      for (const fact of fresh) recent.delete(nameOf(fact))
       throw error
     }
   })
 }
 
-/** The hourly run: summaries that quiet hours or a burst held back, then old rows. Counts only. */
+/** The hourly run: summaries that quiet hours, a burst or a busy service held back, then old rows. Counts only. */
 export async function runScheduledPush(): Promise<void> {
   if (!configured()) return
   try {

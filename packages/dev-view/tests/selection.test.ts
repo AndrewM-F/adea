@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  createSelectionNotices,
+  requestedProjectRemoved,
   resolveDevSelection,
   selectableDevProjects,
   selectionRecoveryNotice,
@@ -279,4 +281,76 @@ test('archiving the open session says so without calling it a broken link', () =
   const notice = selectionRecoveryNotice('session_archived')
   expect(notice).toContain('That session is archived, so another one is open.')
   expect(notice).not.toContain('link')
+})
+
+const projectWith = (...sessions: { id: string; archived?: boolean }[]) => [
+  {
+    id: 'project-a',
+    sessions: sessions.map(({ id, archived = false }) => ({ id, archived })),
+  },
+]
+
+const selecting = (id: string) => {
+  const notice = createSelectionNotices()
+  return (listed: ReturnType<typeof projectWith>) => {
+    const requested = { requestedProjectId: 'project-a', requestedSessionId: id }
+    return notice(requested, resolveDevSelection({ projects: listed, ...requested }))
+  }
+}
+
+describe('createSelectionNotices', () => {
+  test('closing the open session, which deletes one nothing was asked in, is no broken link', () => {
+    const say = selecting('session-1')
+    expect(say(projectWith({ id: 'session-1' }, { id: 'session-2' }))).toBeUndefined()
+    expect(say(projectWith({ id: 'session-2' }))).toBeUndefined()
+  })
+
+  test('a link that never opened, and an archived open session, are still said', () => {
+    expect(selecting('session-1')(projectWith({ id: 'session-2' }))).toContain(
+      'no longer available'
+    )
+    const say = selecting('session-1')
+    say(projectWith({ id: 'session-1' }, { id: 'session-2' }))
+    expect(say(projectWith({ id: 'session-1', archived: true }, { id: 'session-2' }))).toContain(
+      'restore it'
+    )
+  })
+
+  test('a session started after the last one was closed does not stand in for it', () => {
+    const say = selecting('session-1')
+    say(projectWith({ id: 'session-1' }))
+    expect(say(projectWith({ id: 'session-1', archived: true }))).toBeUndefined()
+    expect(
+      say(projectWith({ id: 'session-1', archived: true }, { id: 'session-2' }))
+    ).toBeUndefined()
+  })
+})
+
+// Removing the open project, or a first project that could not be added, said "That project link is
+// no longer available", and with no project left the address kept asking for the removed one.
+describe('requestedProjectRemoved', () => {
+  const shown = new Set(['project-c'])
+  const removed = (requestedProjectId: string, listed = projects) =>
+    requestedProjectRemoved(
+      resolveDevSelection({ projects: listed, requestedProjectId }),
+      requestedProjectId,
+      shown
+    )
+
+  test('a project this window showed was removed; one it never showed is a failed link', () => {
+    expect(removed('project-c')).toBe(true)
+    expect(removed('project-c', [])).toBe(true)
+    expect(removed('project-z')).toBe(false)
+    expect(removed('project-z', [])).toBe(false)
+  })
+
+  test('a project that is still listed is not removed', () => {
+    expect(
+      requestedProjectRemoved(
+        resolveDevSelection({ projects, requestedProjectId: 'project-a' }),
+        'project-a',
+        new Set(['project-a'])
+      )
+    ).toBe(false)
+  })
 })

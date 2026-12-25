@@ -134,6 +134,62 @@ async function instrumentRemovals(page: Page, scopeSelector: string) {
 }
 
 test.describe('source control app', () => {
+  // The results open while a person types; they used to take the keys after two letters.
+  test('typing in the top bar search stays in the field, and Down reaches the results', async ({
+    page,
+  }) => {
+    await openHarness(page)
+    await settled(page)
+    const search = page.locator('[data-scm-search] input')
+    await search.focus()
+    await page.keyboard.type('add', { delay: 60 })
+    await expect(search).toHaveValue('add')
+    await expect(search).toBeFocused()
+    const results = page.getByRole('dialog', { name: 'Search results' })
+    await page.keyboard.press('ArrowDown')
+    await expect(results.getByRole('button').first()).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(results).toBeHidden()
+    await expect(search).toBeFocused()
+  })
+
+  test('choosing a label by keyboard keeps its place while the choice is saved', async ({
+    page,
+  }) => {
+    await openHarness(page)
+    await settled(page)
+    await page.locator('[data-pr] button').first().press('Enter')
+    await page.getByRole('button', { name: 'Edit labels' }).press('Enter')
+    const option = page.getByRole('group', { name: 'Choose labels' }).getByRole('button').first()
+    const pressed = await option.getAttribute('aria-pressed')
+    await option.press('Enter')
+    await expect(option).not.toHaveAttribute('aria-pressed', pressed!)
+    await expect(option).toBeFocused()
+  })
+
+  // Each of these takes the pressed button away, which used to drop focus on the page.
+  test('the keyboard keeps its place through opening, going back, hiding and syncing', async ({
+    page,
+  }) => {
+    await openHarness(page)
+    await settled(page)
+    const row = page.locator('[data-pr] button').first()
+    await row.press('Enter')
+    await expect(page.locator('h1')).toBeFocused()
+    await page.getByRole('button', { name: /^Back to / }).press('Enter')
+    await expect(row).toBeFocused()
+
+    const sync = page.getByRole('button', { name: 'Sync now' })
+    await sync.press('Enter')
+    await expect(sync).toBeFocused()
+
+    await page
+      .getByRole('button', { name: /^Move .+ into Show more$/ })
+      .first()
+      .press('Enter')
+    await expect(page.locator('[data-repo-id]:focus')).toHaveCount(1)
+  })
+
   test('read recovery: picker shows initial and refetch failures, retries, and genuine empty results', async ({
     page,
   }) => {
@@ -367,6 +423,45 @@ test.describe('source control app', () => {
     await expect(toolbar.getByText(/Synced/)).toBeVisible()
   })
 
+  test('typing in the top bar search keeps the field, and a press outside puts the results away', async ({
+    page,
+  }) => {
+    await openHarness(page)
+    await settled(page)
+    const search = page.getByRole('searchbox', {
+      name: 'Search pull and merge requests and branches',
+    })
+    const results = page.getByRole('dialog', { name: 'Search results' })
+    await search.click()
+    await search.press('s')
+    await search.press('t')
+    await expect(results).toBeVisible()
+    // The results opened on the second character; the rest of the word still goes in the field.
+    await expect(search).toBeFocused()
+    await page.keyboard.type('ore')
+    await expect(search).toHaveValue('store')
+
+    await page.mouse.click(1000, 950)
+    await expect(results).toBeHidden()
+    await expect(search).toHaveValue('store')
+    await search.click()
+    await expect(results).toBeVisible()
+    await search.press('ArrowDown')
+    await expect(results.getByRole('button').first()).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(
+      page.getByRole('heading', { name: /Migrate workspace store to Solid signals/ })
+    ).toBeVisible()
+    await expect(search).toHaveValue('')
+  })
+
+  test('filters that match nothing do not ask for a new branch', async ({ page }) => {
+    await openHarness(page)
+    await page.getByPlaceholder('Filter by title, branch or number').fill('nothing like this')
+    await expect(page.getByText('No pull requests match these filters')).toBeVisible()
+    await expect(page.getByText(/Push a branch/)).toHaveCount(0)
+  })
+
   test('merging from the inbox confirms, then plans and commits', async ({ page }) => {
     await openHarness(page)
     await page
@@ -454,6 +549,39 @@ test.describe('source control app', () => {
     await page.getByRole('tab', { name: /Files changed/ }).click()
     await expect(page.getByRole('article', { name: 'src/stores/workspace.ts' })).toBeVisible()
     await expect(page.getByText('GitHub does not show this diff')).toBeVisible()
+    // The pending count, Cancel and Submit share one line.
+    await page.getByRole('button', { name: /Review changes/ }).click()
+    await expect
+      .poll(() =>
+        page
+          .getByRole('dialog', { name: 'Finish your review' })
+          .locator('.dev-scm-form__footer button')
+          .evaluateAll((buttons) => new Set(buttons.map((b) => b.getBoundingClientRect().top)).size)
+      )
+      .toBe(1)
+    await page.keyboard.press('Escape')
+    // The old and new numbers of an unchanged line read as one gutter: same size, same inset,
+    // although only the new one is a button.
+    const numbers = page
+      .locator('.dev-scm-diff__line')
+      .filter({ hasText: 'const client = useClient()' })
+      .locator('.dev-scm-diff__num')
+    await expect
+      .poll(() =>
+        numbers.evaluateAll((cells) => {
+          const [old, current] = cells.map((cell) => {
+            const range = document.createRange()
+            range.selectNodeContents(cell.querySelector('*') ?? cell)
+            const text = range.getBoundingClientRect()
+            return {
+              size: getComputedStyle(cell.querySelector('*') ?? cell).fontSize,
+              inset: Math.round(cell.getBoundingClientRect().right - text.right),
+            }
+          })
+          return JSON.stringify(old) === JSON.stringify(current) ? 'same' : { old, current }
+        })
+      )
+      .toBe('same')
     await page.getByRole('button', { name: 'Comment on src/stores/workspace.ts line 16' }).click()
     await page
       .getByRole('textbox', { name: /Review comment on src\/stores\/workspace.ts line 16/ })
@@ -469,6 +597,18 @@ test.describe('source control app', () => {
     await expect(page.getByText('1 of 3 files viewed')).toBeVisible()
 
     await page.getByRole('button', { name: /Review changes/ }).click()
+    // The popover pads for menu rows only, so the form brings the rest of its inset.
+    await expect
+      .poll(() =>
+        page
+          .getByRole('heading', { name: 'Finish your review' })
+          .last()
+          .evaluate((heading) => {
+            const surface = heading.closest('[role="dialog"]')!
+            return heading.getBoundingClientRect().left - surface.getBoundingClientRect().left
+          })
+      )
+      .toBeGreaterThanOrEqual(12)
     await page.getByRole('textbox', { name: 'Review summary' }).fill('One question on ordering.')
     await page.getByText('Approve', { exact: true }).click()
     await expect(page.getByRole('radio', { name: /Approve/ })).toBeChecked()
@@ -533,6 +673,11 @@ test.describe('source control app', () => {
     await expect(dialog.getByText('6 commits · 9 files')).toBeVisible()
     await expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('New feature')
     await shot(page, '07-new-pr')
+    const into = dialog.getByRole('combobox', { name: 'Into' })
+    await into.selectOption('agent/juno/new-feature')
+    await expect(dialog.getByText('Choose two different branches.')).toBeVisible()
+    await into.selectOption('main')
+    await expect(dialog.getByText('6 commits · 9 files')).toBeVisible()
     await dialog.getByRole('button', { name: 'Create pull request' }).click()
     await expect(page.getByRole('heading', { name: /New feature/ })).toBeVisible()
     const sent = await page.evaluate(() =>
@@ -550,6 +695,8 @@ test.describe('source control app', () => {
   test('a disconnected GitHub CLI explains how to connect', async ({ page }) => {
     await openHarness(page, '?scenario=disconnected')
     await expect(page.getByText('Connect GitHub', { exact: true })).toBeVisible()
+    // Nothing is on its way, so the status bar does not say it is.
+    await expect(page.getByText('Loading pull requests')).toHaveCount(0)
     await openProviders(page)
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expectInsideWindow(page, dialog)
@@ -806,6 +953,8 @@ test.describe('source control app', () => {
     await sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000105"]').click()
     await expect(page.getByRole('heading', { name: 'platform/infra / runner' })).toBeVisible()
     await expect(page.locator('[data-pr="12"]')).toContainText('!12')
+    await expect(page.getByText('1 open merge request', { exact: true })).toBeVisible()
+    await expect(sidebar.getByLabel('1 open merge request', { exact: true })).toBeVisible()
     await page
       .getByRole('button', { name: /Cache Go modules between jobs/ })
       .first()

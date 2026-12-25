@@ -13,6 +13,7 @@ import { searchConversationHistory, type ConversationSearchJump } from '../chat/
 import { keepEqual } from '../source-control-app/model/keep-equal'
 import { AllSessionsResults, type AllSessionsFeed } from './all-sessions-results'
 import type { ResumeTarget } from './all-sessions-model'
+import { createFocusKeeper } from '../focus-return'
 import { Entry, EntryList, ResultRow } from './history-parts'
 import {
   buildHistoryTurns,
@@ -117,6 +118,9 @@ const TURN_STATUS: Record<HistoryTurn['state'], { label: string; tone: StatusTon
   unanswered: { label: 'No reply recorded', tone: 'neutral' },
 }
 
+/** How much of a prompt names its button. */
+const NAME_CHARS = 80
+
 function TurnRow(props: {
   turn: HistoryTurn
   nowMs: number
@@ -138,7 +142,7 @@ function TurnRow(props: {
           variant="ghost"
           size="icon-sm"
           tooltip={expanded() ? 'Show less' : 'Show full prompt and reply'}
-          aria-label={expanded() ? 'Show less of this prompt' : 'Show full prompt and reply'}
+          aria-label={`${expanded() ? 'Show less of this prompt' : 'Show full prompt and reply'}: ${props.turn.prompt.slice(0, NAME_CHARS)}`}
           aria-expanded={expanded() ? 'true' : 'false'}
           aria-controls={bodyId()}
           onClick={() => props.onToggle()}
@@ -299,6 +303,14 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
     }
     return { ...result, items }
   }
+
+  // Retrying, and loading the last page, take their own button away.
+  const resultsFocus = createFocusKeeper(() => searchInput?.focus())
+  createEffect(
+    () => [props.status, props.all?.status, pageCount()] as const,
+    () => resultsFocus.settle(),
+    { defer: true }
+  )
 
   const updateQuery = (value: string) => {
     setQuery(value)
@@ -486,7 +498,10 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
               size="icon-sm"
               tooltip="Clear search"
               aria-label="Clear search"
-              onClick={() => updateQuery('')}
+              onClick={() => {
+                updateQuery('')
+                searchInput?.focus()
+              }}
             >
               <X aria-hidden="true" />
             </ActionButton>
@@ -511,7 +526,10 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
         </Show>
       </div>
       <div
-        ref={(element) => (body = element)}
+        ref={(element) => {
+          body = element
+          resultsFocus.watch(element)
+        }}
         class="min-h-0 flex-1 overflow-y-auto"
         onKeyDown={moveThroughResults}
       >

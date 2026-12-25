@@ -427,6 +427,11 @@
   grid-template-columns: 9.5rem minmax(0, 1fr) 4.5rem 4.5rem auto;
 }
 
+/* Another app's row names its ports without an address (`:65535 +9`); the name gets the rest. */
+.dev-resources__server--elsewhere {
+  grid-template-columns: 6rem minmax(0, 1fr) 4.5rem 4.5rem auto;
+}
+
 .dev-resources__storage-row {
   grid-template-columns: minmax(0, 1fr) auto 4.5rem;
 }

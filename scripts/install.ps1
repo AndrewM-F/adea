@@ -9,7 +9,8 @@
 # Environment:
 #   ADEA_INSTALL            what to install: desktop (Adea Desktop) or server (Adea Server)
 #                           (default: desktop; cli, the old name for server, still works)
-#   ADEA_CHANNEL            release to follow: stable or daily (default: stable)
+#   ADEA_CHANNEL            release to follow: stable or daily (default: stable,
+#                           or daily while no Stable release exists yet)
 #   ADEA_VERSION            exact release, such as v0.112.0 (overrides ADEA_CHANNEL)
 #   ADEA_RELEASE_URL        where releases are published (default: https://adea.dev/releases/adea)
 #   ADEA_CLI_HOME           server only: where Adea Server releases are unpacked and the
@@ -146,10 +147,26 @@ if ($version) {
   # The release scripts write the channel pointer last, after every file is uploaded.
   # A build becomes the channel's only once it passes that channel's gate, so a missing pointer
   # is never filled in from the ledger; the newest published build is named for ADEA_VERSION.
+  $release = $null
   try {
     $release = Invoke-RestMethod -Uri "$releaseUrl/channels/$channel.json" -Headers $headers
   } catch {
     if (-not ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 404)) { throw }
+  }
+  if (-not $release -and -not $env:ADEA_CHANNEL) {
+    # Before the first Stable, a plain install takes the Daily, which passed its own channel's
+    # gate. A channel asked for by name is never swapped for another.
+    try {
+      $release = Invoke-RestMethod -Uri "$releaseUrl/channels/daily.json" -Headers $headers
+    } catch {
+      if (-not ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 404)) { throw }
+    }
+    if ($release) {
+      if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
+      [Console]::Error.WriteLine("  There is no Stable release yet, so this installs the newest Daily.")
+    }
+  }
+  if (-not $release) {
     $newest = $null
     try {
       $ledger = Invoke-RestMethod -Uri "$releaseUrl/index.json" -Headers $headers

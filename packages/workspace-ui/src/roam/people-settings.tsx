@@ -17,6 +17,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { X } from '@lucide/solid'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 
+import { keepFocus, typeOn } from './keep-place'
 import { CandidatePicker } from './candidate-picker'
 import { GroupDialog } from './group-dialog'
 import { ConfirmDialog, type Confirmation, createChange, RoleSelect } from './people-controls'
@@ -124,12 +125,13 @@ export function RoamPeopleSettings(props: {
         joined.map(({ name }) => name)
       )
     })
-  const makeGroup = () => {
+  const makeGroup = (form: HTMLElement) => {
     const name = groupName().trim()
     if (!name) return
     void run('create the group', async () => {
       const made = await props.roam.call('people.makeGroup', { place: place(), name })
       setGroupName('')
+      typeOn(form)
       setGroup({ id: made.group, name })
     })
   }
@@ -164,7 +166,7 @@ export function RoamPeopleSettings(props: {
         }
       >
         {(shown) => (
-          <>
+          <div ref={keepFocus} class="contents">
             <SettingsSection title="People">
               <Show when={shown().share}>
                 <SettingsRow
@@ -263,6 +265,7 @@ export function RoamPeopleSettings(props: {
                                 variant="ghost"
                                 size="sm"
                                 disabled={busy()}
+                                aria-label={`Revoke ${invite().note || 'invite link'}`}
                                 onClick={() => revoke(invite(), false, [])}
                               >
                                 Revoke
@@ -273,6 +276,7 @@ export function RoamPeopleSettings(props: {
                                   variant="ghost"
                                   size="sm"
                                   disabled={busy()}
+                                  aria-label={`Remove people of ${invite().note || 'invite link'}`}
                                   onClick={() => void revokeWithPeople(invite())}
                                 >
                                   Remove people
@@ -303,6 +307,7 @@ export function RoamPeopleSettings(props: {
                             type="button"
                             variant="outline"
                             size="sm"
+                            aria-label={`Manage ${candidate().name}`}
                             onClick={() => setGroup(candidate())}
                           >
                             Manage
@@ -315,7 +320,7 @@ export function RoamPeopleSettings(props: {
                         class="flex items-center gap-2"
                         onSubmit={(event) => {
                           event.preventDefault()
-                          makeGroup()
+                          makeGroup(event.currentTarget)
                         }}
                       >
                         <Input
@@ -352,7 +357,7 @@ export function RoamPeopleSettings(props: {
                 />
               )}
             </Show>
-          </>
+          </div>
         )}
       </Show>
       <RoamEveryoneSection roam={props.roam} onConfirm={setAsked} />
@@ -375,6 +380,7 @@ function RoamEveryoneSection(props: {
     <Show when={everyone.value()}>
       {(shown) => (
         <SettingsSection
+          ref={keepFocus}
           title="Everyone on this Pi"
           help="Signing someone out ends their sessions on every device. They keep their roles."
         >
@@ -397,6 +403,7 @@ function RoamEveryoneSection(props: {
                       variant="outline"
                       size="sm"
                       disabled={busy()}
+                      aria-label={`Sign out ${person().name}`}
                       onClick={() =>
                         props.onConfirm({
                           title: `Sign ${person().name} out?`,
@@ -417,6 +424,7 @@ function RoamEveryoneSection(props: {
                       variant="ghost"
                       size="sm"
                       disabled={busy()}
+                      aria-label={`Remove ${person().name}`}
                       onClick={() =>
                         props.onConfirm({
                           title: `Remove ${person().name} from this Pi?`,

@@ -2,6 +2,7 @@
 // canvas ChM6Orchestrator): each fact with Reject and Save, at the revision shown. Saving keeps it
 // for the Agent's later chats with this person; nothing is kept before. Edit and the full list stay
 // in Customize › Memory.
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { ApiAgentMemoryEntry } from '@adea-ai/api-client'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -9,6 +10,7 @@ import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import { Sparkles } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
+import { agentMemoryDecisions } from './agent-memory-service'
 import { firstPress } from './first-press'
 import {
   UNREADABLE_COPY,
@@ -37,7 +39,14 @@ export function AgentMemoryReviewCard(props: {
   // Every proposal of the Agent, as last read; the card shows the ones of the conversation open now.
   const [read, setRead] = createSignal<readonly ApiAgentMemoryEntry[]>([])
   const proposals = createMemo(() => conversationProposals(read(), props.channelId))
-  const [busy, setBusy] = createSignal(false)
+  const [busy, markBusy] = createSignal(false)
+  let card: HTMLElement | undefined
+  // A decided proposal leaves with its buttons: the next one has focus after, or the message field.
+  const setBusy = keepFocusWhile(markBusy, () =>
+    card?.isConnected
+      ? card.querySelector<HTMLElement>('button:not(:disabled)')
+      : document.querySelector<HTMLElement>('textarea[id^="composer-"]')
+  )
   const [failed, setFailed] = createSignal(false)
   createNoticeToast(() => failed() && 'Memory could not be updated. Try again.', {
     key: 'agent-memory-card-error',
@@ -56,7 +65,7 @@ export function AgentMemoryReviewCard(props: {
   }
   // A memo: an effect alone runs again on each poll of the turn, even when its key is unchanged.
   const readKey = createMemo(() =>
-    [props.agentId, props.channelId, props.refreshKey].join('\u0000')
+    [props.agentId, props.channelId, props.refreshKey, agentMemoryDecisions()].join('\u0000')
   )
   createEffect(readKey, (key) => {
     // A read that fails leaves the card as it was: memory never gets in the chat's way.
@@ -82,6 +91,7 @@ export function AgentMemoryReviewCard(props: {
   return (
     <Show when={proposals().length > 0}>
       <section
+        ref={(element) => (card = element)}
         aria-label={`${props.agentName} wants to remember`}
         class="flex min-w-0 flex-col gap-2 rounded-lg border p-3"
       >
@@ -101,6 +111,7 @@ export function AgentMemoryReviewCard(props: {
                       size="xs"
                       variant="ghost"
                       disabled={busy()}
+                      aria-label={entry().unreadable ? undefined : `Reject: ${entry().text}`}
                       onClick={firstPress(() => void decide(entry(), 'reject'))}
                     >
                       Reject
@@ -111,6 +122,7 @@ export function AgentMemoryReviewCard(props: {
                         size="xs"
                         variant="outline"
                         disabled={busy()}
+                        aria-label={`Save: ${entry().text}`}
                         onClick={firstPress(() => void decide(entry(), 'accept'))}
                       >
                         Save

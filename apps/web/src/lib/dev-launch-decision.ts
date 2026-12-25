@@ -27,6 +27,7 @@ import {
   DEVICE_LEAD_PROFILE_PIN,
   HARNESS_EFFORT_LABELS,
   offeredEffortLevels,
+  takesTerminalModel,
 } from '@adea-ai/types'
 
 /**
@@ -54,6 +55,26 @@ export type LaunchInstallation = Readonly<{
   acp: boolean
   models: readonly Readonly<{ id: string; displayName: string; capabilities: readonly string[] }>[]
 }>
+
+/** Whether a launch runs in a terminal (always, without ACP) whose harness ignores a named model. */
+export function ignoresLaunchModel(
+  installation: Pick<LaunchInstallation, 'family' | 'acp'>,
+  inTerminal = false
+): boolean {
+  return (inTerminal || !installation.acp) && !takesTerminalModel(installation.family)
+}
+
+/** The installations with only the models a launch would run on, so no picker offers another. */
+export function withLaunchableModels(
+  installations: readonly LaunchInstallation[],
+  inTerminal = false
+): readonly LaunchInstallation[] {
+  return installations.map((installation) =>
+    installation.models.length > 0 && ignoresLaunchModel(installation, inTerminal)
+      ? { ...installation, models: [] }
+      : installation
+  )
+}
 
 /** The model a locally decided launch names when nothing chose one: the harness's own default. */
 const HARNESS_DEFAULT_MODEL = 'harness-default'
@@ -154,6 +175,35 @@ export async function readInstallations(runtime: DevRuntimeService, scope: Scope
     })
   )
   return installationsOf(await read())
+}
+
+/**
+ * The person's first installed harness, or the one named, when it cannot be started for them: its
+ * sign-in is missing or cannot be checked, or it does not run. Undefined when none is installed.
+ */
+export async function readUnstartableHarness(
+  runtime: DevRuntimeService,
+  scope: Scope,
+  installationId?: string
+): Promise<Readonly<{ name: string; signedOut: boolean }> | undefined> {
+  const { items } = await executeChatCommand<RuntimeConnectionInventorySnapshot>(
+    runtime,
+    buildDevCommand({ operation: 'dev.harness.inventory', scope, body: {} })
+  )
+  for (const family of preferredFamilies()) {
+    const found = items.find(
+      (entry) =>
+        entry.family === family &&
+        !launchableEntry(entry) &&
+        (installationId === undefined || entry.id === installationId)
+    )
+    if (found)
+      return {
+        name: found.displayName,
+        signedOut: found.auth === 'required' || found.auth === 'expired',
+      }
+  }
+  return undefined
 }
 
 /** The installation a machine deciding for itself starts a conversation on: the first launchable family. */
@@ -323,7 +373,7 @@ export function effectiveLaunchFamily(
 export function agentChoicesFromFacts(facts: LaunchFacts): AgentChoices {
   return {
     agentProfile: { id: facts.agent.profileId, version: facts.agent.profileVersion },
-    harnesses: facts.installations.map((installation) => ({
+    harnesses: withLaunchableModels(facts.installations).map((installation) => ({
       installationId: installation.id,
       family: installation.family,
       name: installation.name,
@@ -349,7 +399,8 @@ export function launchCustomization(
 ): ComposerCustomization {
   const families = launchableFamilies(facts)
   const family = selection.harnessId ?? families[0]
-  const models = facts.installations
+  const installations = withLaunchableModels(facts.installations)
+  const models = installations
     .filter((installation) => installation.family === family)
     .flatMap((installation) => installation.models)
   // A model advertises the levels it takes (Codex); the harness's own pick has none to go on.
@@ -364,7 +415,7 @@ export function launchCustomization(
     harnessModels: families.map((id) => ({
       id,
       label: harnessDisplayName(id),
-      models: facts.installations
+      models: installations
         .filter((installation) => installation.family === id)
         .flatMap((installation) => installation.models)
         .map((model) => ({ id: model.id, label: model.displayName })),
@@ -404,7 +455,7 @@ export function rememberedLaunchSelection(
 ): LaunchSelection {
   const harnessId = remembered.harnessId
   if (!harnessId || !launchableFamilies(facts).includes(harnessId)) return {}
-  const models = facts.installations
+  const models = withLaunchableModels(facts.installations)
     .filter((installation) => installation.family === harnessId)
     .flatMap((installation) => installation.models)
   const modelId = remembered.modelId
@@ -473,13 +524,18 @@ export function deviceLaunchChoice(
   }
 }
 
-/** The launch the device panel asks the conversation model for, from the panel's choice. */
+/**
+ * The launch the device panel asks the conversation model for, from the panel's choice.
+ * `inTerminal` starts a harness that also speaks ACP in the terminal.
+ */
 export function deviceLaunchInput(
   facts: Pick<LaunchFacts, 'agent'>,
   chosen: DeviceLaunchChoice,
   initialPrompt: string,
-  idempotencyKey: string
+  idempotencyKey: string,
+  inTerminal = false
 ): ConversationLaunchInput {
+  const ignoresModel = ignoresLaunchModel(chosen.installation, inTerminal)
   return {
     agentProfileId: facts.agent.profileId,
     agentProfileVersion: facts.agent.profileVersion,
@@ -487,13 +543,15 @@ export function deviceLaunchInput(
     // Pi and OpenCode name a model `<provider>/<model>`; the listing already spells it so,
     // which is what lets the host credit usage and show Context (#246). No model named means
     // the workspace default, which the conversation model resolves at launch.
-    ...(chosen.modelId ? { modelId: chosen.modelId } : {}),
+    ...(chosen.modelId && !ignoresModel ? { modelId: chosen.modelId } : {}),
     // A harness picked without a model starts on its own default, never on the workspace's
-    // model, which may belong to another harness's provider.
-    ...(!chosen.modelId && !chosen.workspaceDefault ? { harnessDefaultModel: true } : {}),
+    // model, which may belong to another harness's provider. So does one that takes no model.
+    ...(ignoresModel || (!chosen.modelId && !chosen.workspaceDefault)
+      ? { harnessDefaultModel: true }
+      : {}),
     ...(initialPrompt ? { initialPrompt } : {}),
     // An ACP harness runs as its own process; any other runs in the session's terminal.
-    attachTerminal: !chosen.installation.acp,
+    attachTerminal: inTerminal || !chosen.installation.acp,
     idempotencyKey,
   }
 }
@@ -517,19 +575,23 @@ function buildRequest(
   input: PendingDecision,
   ids: Readonly<{ requestId: string; traceId: string }>
 ): DecisionResolutionRequest {
+  const harnessIds = launchableFamilies(facts)
+  const family = input.explicitPins.harness?.harnessId ?? harnessIds[0]
+  const installation = facts.installations.find((candidate) => candidate.family === family)
+  // The person picks no model for a harness that takes none, but the resolver still asks for one:
+  // it is named here, and left out of the launch.
+  const unasked = input.mode === 'customize' && !!installation && ignoresLaunchModel(installation)
   if (
     facts.defaultModelBlocker !== undefined &&
+    !unasked &&
     (input.mode !== 'customize' || !input.explicitPins.model)
   )
     throw new Error(facts.defaultModelBlocker || 'The stored direct-session model is unavailable.')
-  const harnessIds = launchableFamilies(facts)
-  if (harnessIds.length === 0) throw new Error('No harness on this machine can start a session.')
-  const family = input.explicitPins.harness?.harnessId ?? harnessIds[0]!
+  if (!family) throw new Error('No harness on this machine can start a session.')
   const model =
     input.mode === 'customize'
-      ? input.explicitPins.model?.modelId
-      : (facts.defaultModelId ??
-        facts.installations.find((installation) => installation.family === family)?.models[0]?.id)
+      ? (input.explicitPins.model?.modelId ?? (unasked ? installation.models[0]?.id : undefined))
+      : (facts.defaultModelId ?? installation?.models[0]?.id)
   // A machine deciding for itself may leave the model to the harness; a hosted workspace may not.
   if (!model && !facts.local)
     throw new Error('Choose a model for this session. None is set for this workspace.')
@@ -686,9 +748,11 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
           agentProfileId: facts.agent.profileId,
           agentProfileVersion: facts.agent.profileVersion,
           harnessInstallationId: installation.id,
-          ...(modelChoice.modelId === HARNESS_DEFAULT_MODEL
-            ? {}
-            : { modelId: modelChoice.modelId }),
+          ...(ignoresLaunchModel(installation)
+            ? { harnessDefaultModel: true }
+            : modelChoice.modelId === HARNESS_DEFAULT_MODEL
+              ? {}
+              : { modelId: modelChoice.modelId }),
           // A level is the person's Customize pick for this launch, and only goes to a harness
           // that takes it: the host refuses one that does not, so it is never sent blind.
           // The Reasoning pill always shows a level, so Customize sends the one it shows.

@@ -1107,7 +1107,10 @@ export function createPiDeviceManager(
         .catch(() => undefined)
         .then(nameGrants)
         .catch(() => undefined)
-    const wrapsKeeper = setInterval(keepWraps, RELAY_MEMBERSHIP_POLL_MS)
+    const wrapsKeeper = setInterval(() => {
+      relay.tick?.()
+      keepWraps()
+    }, RELAY_MEMBERSHIP_POLL_MS)
     // A manager device keeps the workspace's sender keyring published, and wraps the content key,
     // before this machine's host reads its own wraps; a failure is retried on the next reconcile
     // and never stops this machine's own host. Any other machine does nothing there.
@@ -1152,6 +1155,7 @@ export function createPiDeviceManager(
     // Every machine asks; one that does not manage the keyring hears `not_manager` and waits.
     const approvals = confirm
       ? setInterval(() => {
+          relay.tick?.()
           void approvalPoll.tick()
         }, RELAY_APPROVAL_POLL_MS)
       : undefined

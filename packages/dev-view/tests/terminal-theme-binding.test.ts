@@ -7,6 +7,7 @@ import {
   observeTerminalTheme,
   resolveTerminalTheme,
   createColorResolver,
+  matchBackground,
 } from '../src/terminal/theme-binding'
 
 test('terminal roles map all ANSI slots without retaining an unrelated palette', () => {
@@ -260,6 +261,29 @@ test('every theme role reaches xterm as hex: an OKLCH theme paints the same in D
   expect(theme.foreground).toBe('#ecebef')
   expect(theme.brightWhite).toBe('#ffffff')
   for (const value of Object.values(theme)) expect(value).toMatch(/^#[\da-f]{6}$/)
+})
+
+test('selected text can be read when the selection has the colour of the text', () => {
+  const resolve = createColorResolver(undefined)
+  // ADEA's light theme.
+  const theme = resolveTerminalTheme(
+    {
+      background: 'oklch(100% 0 0)',
+      foreground: 'oklch(25.42% .0111 254.04)',
+      cursor: 'oklch(53.99% .1906 257.48)',
+      selectionBackground: 'oklch(25.42% .0111 254.04)',
+    },
+    resolve
+  )
+  expect(theme.selectionForeground).toBe('#ffffff')
+  // The other search matches keep the text's colour, so theirs is a light tint.
+  expect(matchBackground(theme)).toBe('#c2daf6')
+  const readable = resolveTerminalTheme(
+    { background: '#112233', foreground: '#ddeeff', selectionBackground: '#445566' },
+    resolve
+  )
+  expect('selectionForeground' in readable).toBe(false)
+  expect(matchBackground(readable)).toBe('#445566')
 })
 
 test('a translucent background is made opaque; translucent text lies over it; selection keeps alpha', () => {

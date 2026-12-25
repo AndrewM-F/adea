@@ -63,11 +63,14 @@ test('a browser asks its devices, compares codes, and then runs Octy end to end'
   button('Ask again')!.click()
   await until(() => button('The codes match') !== undefined, 'the workspace code')
   expect(root.textContent).toContain('WXYZ-0123-4567-89AB')
+  button('The codes match')!.focus()
   button('The codes match')!.click()
   await until(
     () => root.textContent!.includes('This browser can run Octy on your machines.'),
     'the trusted browser'
   )
+  // The pressed button is gone: focus is on the state it led to, not back at the top.
+  await until(() => document.activeElement?.textContent === 'Approved', 'focus on the state')
   expect(trusted).toEqual([keyring])
 })
 

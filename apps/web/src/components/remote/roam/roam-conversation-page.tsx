@@ -1,4 +1,5 @@
-import { createEffect, createSignal, Match, onSettled, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, Match, onSettled, Show, Switch, untrack } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import { useNavigate } from '@tanstack/solid-router'
 import { MonitorOff } from '@lucide/solid'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
@@ -15,6 +16,7 @@ import {
   roamChannelId,
   type RoamSessionRef,
 } from '../../../lib/remote-roam-conversations'
+import { useKeptRoamDrafts } from '../offline/unsent-messages'
 import { AgentPicker } from '../agents/agent-picker'
 import { WaitingForApproval } from '../machines/waiting-for-approval'
 import { RemotePage } from '../shell/remote-page'
@@ -79,36 +81,43 @@ export function RoamConversationPage(props: { workspaceId: string; at: RoamSessi
       <Switch>
         <Match when={roam.latest}>
           {(connection) => (
-            <Show
-              when={props.at.session !== NEW_ROAM_SESSION}
-              fallback={
-                <RoamNewSession
-                  roam={connection()}
-                  // Unsent words, and the chat they may already have gone to, belong to one machine.
-                  workspaceId={`${props.workspaceId}:${props.at.machineId}`}
-                  onMade={({ session }) =>
-                    void navigate({
-                      to: '/agents/$workspaceId/$channelId',
-                      params: {
-                        workspaceId: props.workspaceId,
-                        channelId: roamChannelId({ machineId: props.at.machineId, session }),
-                      },
-                      replace: true,
-                    })
-                  }
-                />
-              }
-            >
-              <Session
-                roam={connection()}
-                session={props.at.session}
-                away={remoteRoam.away(props.workspaceId, props.at.machineId)}
-              />
+            <Show when={`${props.at.machineId}:${props.at.session}`} keyed>
+              {(_chat) => (
+                <KeptDrafts workspaceId={props.workspaceId} at={props.at}>
+                  <Show
+                    when={props.at.session !== NEW_ROAM_SESSION}
+                    fallback={
+                      <RoamNewSession
+                        roam={connection()}
+                        // Unsent words, and the chat they may already have gone to, belong to one machine.
+                        workspaceId={`${props.workspaceId}:${props.at.machineId}`}
+                        onMade={({ session }) =>
+                          void navigate({
+                            to: '/agents/$workspaceId/$channelId',
+                            params: {
+                              workspaceId: props.workspaceId,
+                              channelId: roamChannelId({ machineId: props.at.machineId, session }),
+                            },
+                            replace: true,
+                          })
+                        }
+                      />
+                    }
+                  >
+                    <Session
+                      roam={connection()}
+                      session={props.at.session}
+                      away={remoteRoam.away(props.workspaceId, props.at.machineId)}
+                    />
+                  </Show>
+                </KeptDrafts>
+              )}
             </Show>
           )}
         </Match>
         <Match when={standing.latest?.state === 'offline'}>
           <EmptyState
+            announceAs="alert"
             icon={<MonitorOff aria-hidden="true" />}
             title={`${name()} is offline`}
             detail="This conversation is on that computer. It opens here when the computer is back."
@@ -123,6 +132,7 @@ export function RoamConversationPage(props: { workspaceId: string; at: RoamSessi
         </Match>
         <Match when={standing.latest?.state === 'closed'}>
           <EmptyState
+            announceAs="alert"
             icon={<MonitorOff aria-hidden="true" />}
             title="Can't open this conversation"
             detail={`Check in ADEA on ${name()} that Pi Roam is on and that this device may control the computer.`}
@@ -132,6 +142,7 @@ export function RoamConversationPage(props: { workspaceId: string; at: RoamSessi
         </Match>
         <Match when={standing.latest?.state === 'unknown'}>
           <EmptyState
+            announceAs="alert"
             icon={<MonitorOff aria-hidden="true" />}
             title="Can't reach your computer"
             detail="Check your connection, and that this device is approved."
@@ -141,6 +152,7 @@ export function RoamConversationPage(props: { workspaceId: string; at: RoamSessi
         </Match>
         <Match when={standing.error || roam.error}>
           <EmptyState
+            announceAs="alert"
             title="Can't load this conversation"
             detail="Check your connection and try again."
             actionLabel="Try again"
@@ -152,6 +164,22 @@ export function RoamConversationPage(props: { workspaceId: string; at: RoamSessi
         </Match>
       </Switch>
     </RemotePage>
+  )
+}
+
+/** The chat, once what was typed in it before is back. */
+function KeptDrafts(props: { workspaceId: string; at: RoamSessionRef; children: JSX.Element }) {
+  const { machineId, session } = untrack(() => props.at)
+  const ready = useKeptRoamDrafts(
+    { workspaceId: untrack(() => props.workspaceId), channelId: `${machineId}/${session}` },
+    session === NEW_ROAM_SESSION
+      ? `${untrack(() => props.workspaceId)}:${machineId}`
+      : `${session}:`
+  )
+  return (
+    <Show when={ready()} fallback={<LoadingBar label="Opening conversation" />}>
+      {props.children}
+    </Show>
   )
 }
 
@@ -189,6 +217,7 @@ function Session(props: { roam: RoamConnection<RemoteRoamOps>; session: string; 
       </Match>
       <Match when={sessions.ended()}>
         <EmptyState
+          announceAs="alert"
           icon={<MonitorOff aria-hidden="true" />}
           title="Can't open this conversation"
           detail="Check in ADEA on your computer that Pi Roam is on and that this device may control it."
@@ -210,6 +239,7 @@ function Gone() {
   onSettled(forgetConversation)
   return (
     <EmptyState
+      announceAs="alert"
       title="Conversation not found"
       detail="It may have been archived."
       actionLabel="All conversations"

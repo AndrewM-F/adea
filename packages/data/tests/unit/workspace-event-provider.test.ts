@@ -20,7 +20,7 @@ test('mounted workspace event subscriptions respect the local/hosted lifecycle',
   expect(child.error).toBeUndefined()
   expect(child.signal).toBeNull()
   expect(child.status, output).toBe(0)
-  expect(output).toContain('10 pass')
+  expect(output).toContain('11 pass')
   expect(output).toContain('0 fail')
 }, 12_000)
 

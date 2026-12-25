@@ -5,9 +5,10 @@ import type {
   MessagingProvider,
 } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
 
 import { newConversationAgents } from './new-conversation-model'
 import { ServiceRow } from './service-mark'
@@ -19,7 +20,7 @@ type ProviderStatus = Readonly<{
   available: boolean
   /** Every Agent's host says this computer cannot run the provider at all. */
   unsupported?: boolean
-  connections: readonly Readonly<{ agent: string; binding: MessagingConnection }>[]
+  connections: readonly Readonly<{ agent: AgentSummary; binding: MessagingConnection }>[]
 }>
 
 type MessagingStatus = Readonly<Record<MessagingProvider, ProviderStatus>>
@@ -48,22 +49,27 @@ export function messagingProviderUnsupported(
   return state.unsupported.includes(provider)
 }
 
+/** Paired bots first: the row names the first one, and Manage opens on its Agent. */
+const pairedFirst = (status: ProviderStatus) =>
+  status.connections.toSorted(
+    (left, right) => Number(right.binding.paired) - Number(left.binding.paired)
+  )
+
 /** What a provider's row says: who is connected, or why nothing can be yet. */
 function summary(
   provider: MessagingProvider,
   status: ProviderStatus | undefined,
-  hasService: boolean
+  hasService: boolean,
+  unread: boolean
 ): string {
   if (!hasService) return 'Needs ADEA Desktop on this computer.'
-  if (!status) return 'Checking…'
-  const [first, ...rest] = status.connections.toSorted(
-    (left, right) => Number(right.binding.paired) - Number(left.binding.paired)
-  )
+  if (!status) return unread ? 'Couldn’t load.' : 'Checking…'
+  const [first, ...rest] = pairedFirst(status)
   if (first && !first.binding.paired)
-    return `@${first.binding.username} is not paired with ${first.agent} yet.`
+    return `@${first.binding.username} is not paired with ${first.agent.name} yet.`
   if (first) {
     const others = rest.length > 0 ? ` and ${rest.length} more` : ''
-    return `@${first.binding.username} talks to ${first.agent}${others}.`
+    return `@${first.binding.username} talks to ${first.agent.name}${others}.`
   }
   if (!status.available)
     return status.unsupported
@@ -87,6 +93,11 @@ export function MessagingSettingsSection(props: {
   const [agents, setAgents] = createSignal<readonly AgentSummary[]>([])
   const [status, setStatus] = createSignal<MessagingStatus>()
   const [open, setOpen] = createSignal<MessagingProvider>()
+  /** The last read failed. What an earlier one showed stays. */
+  const [unread, setUnread] = createSignal(false)
+  createNoticeToast(() => unread() && 'Couldn’t load messaging. Try again.', {
+    key: 'messaging-settings-load',
+  })
   let revision = 0
   const read = async () => {
     const client = props.client
@@ -99,6 +110,7 @@ export function MessagingSettingsSection(props: {
       const states = await Promise.all(listed.map((agent) => current.list(agent.id)))
       if (mine !== revision) return
       setAgents(listed)
+      setUnread(false)
       const of = (provider: MessagingProvider): ProviderStatus => ({
         available: states.some((state) => messagingProviderAvailable(state, provider, canPair)),
         unsupported:
@@ -107,28 +119,26 @@ export function MessagingSettingsSection(props: {
         connections: states.flatMap((state, index) =>
           state.bindings
             .filter((binding) => binding.provider === provider)
-            .map((binding) => ({ agent: listed[index]!.name, binding }))
+            .map((binding) => ({ agent: listed[index]!, binding }))
         ),
       })
       setStatus({ telegram: of('telegram'), slack: of('slack'), discord: of('discord') })
     } catch {
-      if (mine === revision) {
-        const none = { available: false, connections: [] }
-        setStatus({ telegram: none, slack: none, discord: none })
-      }
+      if (mine === revision) setUnread(true)
     }
   }
   createEffect(
     () => props.workspaceId,
     () => {
       setStatus(undefined)
+      setUnread(false)
       void read()
     }
   )
   const connected = (provider: MessagingProvider) =>
     (status()?.[provider].connections.length ?? 0) > 0
   const summaryOf = (provider: MessagingProvider) =>
-    summary(provider, status()?.[provider], Boolean(service()))
+    summary(provider, status()?.[provider], Boolean(service()), unread())
   const canOpen = (provider: MessagingProvider) =>
     Boolean(service()) &&
     agents().length > 0 &&
@@ -167,6 +177,10 @@ export function MessagingSettingsSection(props: {
               <MessagingConnectDialog
                 provider={provider}
                 agents={agents()}
+                agentId={untrack(() => {
+                  const shown = status()?.[provider]
+                  return shown && pairedFirst(shown)[0]?.agent.id
+                })}
                 service={current()}
                 onChanged={() => void read()}
                 onClose={() => {

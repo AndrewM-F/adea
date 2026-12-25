@@ -269,6 +269,8 @@ describe('inbox grouping', () => {
       filterPullRequests(prs, { text: '!8', agentsOnly: false }).map((pr) => pr.number)
     ).toEqual([8])
     expect(filterPullRequests(prs, { text: 'juno/login', agentsOnly: false })).toHaveLength(1)
+    const accented = [{ ...prs[0]!, title: 'Ajouter le café' }]
+    expect(filterPullRequests(accented, { text: 'CAFE', agentsOnly: false })).toHaveLength(1)
     expect(filterPullRequests(prs, { text: '', agentsOnly: true }).map((pr) => pr.number)).toEqual([
       8,
     ])

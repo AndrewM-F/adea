@@ -79,8 +79,8 @@ const keepMenuPress = (event: Event) => {
  * takes the height its rows need (with its padding below the last one) up to half the sidebar,
  * and Files fills the rest, so Files never has less than half. Only past that half does Projects
  * scroll. A drag or an arrow key on the divider is kept per device instead (still within that
- * half), and a double click on it goes back to fitting the projects. Without a bottom section the
- * top fills the sidebar.
+ * half), and a double click or Enter on it goes back to fitting the projects. Without a bottom
+ * section the top fills the sidebar.
  */
 export function SidebarSplit(props: {
   top: JSX.Element
@@ -120,6 +120,7 @@ export function SidebarSplit(props: {
     writeSidebarSplit(undefined)
     setChosenShare(undefined)
   }
+  const onKeyDown = (event: KeyboardEvent) => (event.key === 'Enter' ? reset : choose)(event)
   let observer: ResizeObserver | undefined
   let content: HTMLDivElement | undefined
   let projectsSection: HTMLDivElement | undefined
@@ -137,12 +138,12 @@ export function SidebarSplit(props: {
   const observe = (element: HTMLDivElement): (() => void) => {
     element.addEventListener('pointerdown', choose)
     element.addEventListener('pointerdown', keepMenuPress)
-    element.addEventListener('keydown', choose)
+    element.addEventListener('keydown', onKeyDown)
     element.addEventListener('dblclick', reset)
     const unlisten = () => {
       element.removeEventListener('pointerdown', choose)
       element.removeEventListener('pointerdown', keepMenuPress)
-      element.removeEventListener('keydown', choose)
+      element.removeEventListener('keydown', onKeyDown)
       element.removeEventListener('dblclick', reset)
     }
     if (typeof ResizeObserver === 'undefined') {

@@ -131,6 +131,7 @@ export function createRunHistoryStore(input: {
     version: 1,
     label: 'harness runs',
     decode: decodeJournalLine,
+    skipDamagedLines: true,
   })
   const legacyFile = join(input.dataDir, LEGACY_RUNS_FILE)
   const legacy = createDurableJsonStore<StoredHarnessRun>({

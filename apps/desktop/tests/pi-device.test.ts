@@ -513,7 +513,11 @@ function relayHarness(
     timer.callback()
     return timer.ms
   }
-  return { relay, sockets, timers, fire }
+  /** Time passes with no timer running, as on a machine that sleeps. */
+  const sleep = (ms: number) => {
+    clock += ms
+  }
+  return { relay, sockets, timers, fire, sleep }
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
@@ -815,6 +819,27 @@ describe('Pi device relay client', () => {
     expect(sockets[0]!.closed).toEqual([1000])
     expect(sockets[1]!.sent).toEqual([])
     relay.stop()
+  })
+
+  test('a machine that slept takes a new socket at its next tick, not minutes later', () => {
+    const { sockets, fire, relay, sleep } = relayHarness(fetch)
+    sockets[0]!.emit('open')
+    sleep(60_000)
+    relay.tick!()
+    sleep(5_000)
+    relay.tick!()
+    // Ticks as they come while it is awake change nothing: the next socket is the planned one.
+    expect(sockets).toHaveLength(1)
+    sleep(10 * 60_000)
+    relay.tick!()
+    expect(fire()).toBe(0)
+    expect(sockets).toHaveLength(2)
+    sockets[1]!.emit('open')
+    expect(sockets[0]!.closed).toEqual([1000])
+    relay.stop()
+    sleep(10 * 60_000)
+    relay.tick!()
+    expect(sockets).toHaveLength(2)
   })
 
   test('reconnects a dropped or refused socket with capped backoff, and stops for good', () => {

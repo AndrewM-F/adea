@@ -1,13 +1,14 @@
 /**
  * The one list of apps the shell knows. Built-in apps register at start (`@adea-ai/apps`);
  * installed apps register when the App Library loads them and leave when they are uninstalled.
- * Everything that lists apps (rail, App Library, settings, command palette) reads from here, so a
+ * Everything that lists apps (rail, App Library, settings) reads from here, so a
  * new app needs no edits anywhere else.
  */
 import { createSignal } from 'solid-js'
 
+import { guardedIcon } from './app-icon'
 import type { ComponentNode, ComponentSlot, FileIconMaps } from './component-tree'
-import type { AppDefinition, AppOrigin, AppSettingsPage, AppWidget } from './define'
+import type { AppDefinition, AppIcon, AppOrigin, AppSettingsPage, AppWidget } from './define'
 
 export type RegisteredApp = AppDefinition & Readonly<{ origin: AppOrigin }>
 
@@ -39,11 +40,30 @@ export function findApp(id: string): RegisteredApp | undefined {
   return current.find((app) => app.id === id)
 }
 
+const guardIcon = <Item extends { icon: AppIcon }>(item: Item): Item => ({
+  ...item,
+  icon: guardedIcon(item.icon),
+})
+
+function withGuardedIcons(definition: AppDefinition): AppDefinition {
+  return {
+    ...guardIcon(definition),
+    ...(definition.railIcon ? { railIcon: guardedIcon(definition.railIcon) } : {}),
+    ...(definition.widgets ? { widgets: definition.widgets.map(guardIcon) } : {}),
+    ...(definition.settingsPages ? { settingsPages: definition.settingsPages.map(guardIcon) } : {}),
+  }
+}
+
 /**
  * Registers apps. An id registers once: a second registration replaces the first only when both
- * are installed apps (an update). A built-in id can never be taken by an installed app.
+ * are installed apps (an update). A built-in id can never be taken by an installed app. Apps go
+ * last, or ahead of the first of `before`: apps that load side by side finish in any order.
  */
-export function registerApps(definitions: readonly AppDefinition[], origin: AppOrigin): void {
+export function registerApps(
+  definitions: readonly AppDefinition[],
+  origin: AppOrigin,
+  options: Readonly<{ before?: readonly string[] }> = {}
+): void {
   let next = [...current]
   for (const definition of definitions) {
     const existing = next.find((app) => app.id === definition.id)
@@ -52,7 +72,15 @@ export function registerApps(definitions: readonly AppDefinition[], origin: AppO
       throw new Error(`app ${definition.id} is already registered`)
     }
     next = next.filter((app) => app.id !== definition.id)
-    next.push(Object.freeze({ ...definition, origin }))
+    const place = next.findIndex((app) => options.before?.includes(app.id))
+    next.splice(
+      place === -1 ? next.length : place,
+      0,
+      Object.freeze({
+        ...(origin === 'installed' ? withGuardedIcons(definition) : definition),
+        origin,
+      })
+    )
   }
   publish(
     next.toSorted((left, right) =>
@@ -140,6 +168,18 @@ export function settingsPageContributions(
         ]
       : []),
   ]) as readonly SettingsPageContribution[]
+}
+
+/**
+ * Where an app's own settings are: the page for its `settings` fields, else the first page it
+ * gives. Undefined for an app with neither.
+ */
+export function appSettingsPageKey(
+  id: string,
+  from: readonly RegisteredApp[] = registeredApps()
+): string | undefined {
+  const pages = settingsPageContributions(from).filter((page) => page.app.id === id)
+  return (pages.find((page) => page.fields) ?? pages[0])?.key
 }
 
 /**

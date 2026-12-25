@@ -20,12 +20,19 @@ const NotificationsSheet = lazyComponent(loadNotificationsSheet, { loading: () =
  * The bell's accessible name. The corner dot draws no number, so the name carries the count.
  */
 function notificationsName(count: number): string {
+  const waiting = waitingCount(count)
+  return waiting ? `Notifications, ${waiting}` : 'Notifications'
+}
+
+function waitingCount(count: number): string {
   const label = cornerBadgeLabel(count)
-  return label ? `Notifications, ${label} ${count === 1 ? 'needs' : 'need'} you` : 'Notifications'
+  return label ? `${label} ${count === 1 ? 'needs' : 'need'} you` : ''
 }
 
 export function NotificationsControl(props: {
   items: readonly HomeApproval[]
+  /** Something behind the items has never been read. */
+  unavailable?: boolean
   now?: number
   onAnswer(itemId: string, choiceId: string): void
   /** Opens where the item waits; the sheet closes first so it is in view. */
@@ -85,6 +92,10 @@ export function NotificationsControl(props: {
       {/* The same corner dot as the sidebar toggle. It wears the accent, not the destructive
           fill: needing you is a prompt, not a failure. */}
       <CornerBadge count={count()} />
+      {/* The dot is the only sign that an agent stopped to ask, so it is said as well as drawn. */}
+      <span class="sr-only" role="status">
+        {waitingCount(count())}
+      </span>
       <Show when={open()}>
         <NotificationsSheet
           open
@@ -94,6 +105,7 @@ export function NotificationsControl(props: {
             setOpenState(false)
           }}
           items={props.items}
+          unavailable={props.unavailable}
           now={props.now}
           onAnswer={props.onAnswer}
           onOpenItem={(itemId) => {

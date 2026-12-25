@@ -128,7 +128,7 @@ const memoryLaneEffect = (input: {
     ]) {
       yield* requireFile(
         resolve(sourceRoot, path),
-        'memory acceptance prerequisite missing: ' + path + '; use reviewed #1466 source'
+        'memory acceptance prerequisite missing: ' + path + '; use a source tree that has it'
       )
     }
     if (input.argv.includes('--preflight')) {
@@ -304,7 +304,7 @@ export const mainEffect = (argv: readonly string[] = process.argv) =>
     ]) {
       yield* requireFile(
         repositoryFile(path),
-        'fresh-schema prerequisite missing: ' + path + '; integrate reviewed #1466 first'
+        'fresh-schema prerequisite missing: ' + path + '; run this from a complete checkout'
       )
     }
     const authModuleText = yield* hostNative(() =>
@@ -318,7 +318,7 @@ export const mainEffect = (argv: readonly string[] = process.argv) =>
     if (!authDependencies['better-auth'] || !authDependencies.pg) {
       return yield* Effect.fail(
         new Error(
-          'fresh-schema acceptance requires reviewed #1466 Better Auth/PostgreSQL dependencies'
+          'fresh-schema acceptance requires the better-auth and pg dependencies of packages/auth'
         )
       )
     }

@@ -161,6 +161,37 @@ test.describe('task links and the task panel', () => {
     await expect(editTask(page)).toHaveCount(0)
   })
 
+  test('a started task says whose computer it waits for, on the board and in the Tasks sidebar', async ({
+    page,
+    context,
+  }) => {
+    test.slow()
+    const task = await seedTask(page, context, 'Started task')
+    await page.goto('/?view=agent')
+    const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
+    await rail.getByRole('button', { name: 'Kanban', exact: true }).click({ timeout: 40_000 })
+    const card = page.getByRole('article').filter({ hasText: task.title })
+    const queued = page.waitForResponse(
+      (response) => response.request().method() !== 'GET' && response.url().includes(task.id)
+    )
+    await card.getByRole('button', { name: /^Start(?!ed)/ }).click()
+    expect((await queued).ok()).toBe(true)
+    await expect(card.getByText('Waiting for ADEA to be open on your computer.')).toBeVisible()
+
+    // The same person as a plain member: Octy never runs for them.
+    await connection.db
+      .update(workspaceMemberships)
+      .set({ role: 'member' })
+      .where(eq(workspaceMemberships.workspaceId, task.workspaceId))
+    await page.reload()
+    const reason = 'Waiting for an owner’s or admin’s computer.'
+    await expect(card.getByText(reason)).toBeVisible({ timeout: 40_000 })
+    await rail.getByRole('button', { name: 'Agent view', exact: true }).click()
+    const sidebar = page.getByRole('complementary', { name: 'Tasks' })
+    if (!(await sidebar.isVisible())) await page.keyboard.press('ControlOrMeta+Shift+X')
+    await expect(sidebar.getByText(reason)).toBeVisible()
+  })
+
   test('a task without a conversation says so', async ({ page, context }) => {
     test.slow()
     const task = await seedTask(page, context, 'Quiet task')

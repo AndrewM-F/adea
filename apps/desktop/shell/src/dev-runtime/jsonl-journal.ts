@@ -16,6 +16,9 @@
 //   the file is retained under `.corrupt-<time>` and the read fails closed (`corrupt_state`), as the
 //   whole-file stores do. A header version this build does not know is refused as
 //   `unsupported_version` and the file stays where it is, for the build that wrote it.
+// - With `skipDamagedLines` a line that cannot be read is passed over instead and the others are
+//   served. It stays in the file until a compaction, which keeps the whole file under
+//   `.corrupt-<time>` first.
 // - A compaction that died before its rename leaves only a temporary file, which no read looks at;
 //   the next compaction removes temporaries older than a minute.
 //
@@ -23,10 +26,12 @@
 import {
   chmodSync,
   closeSync,
+  copyFileSync,
   fdatasyncSync,
   fstatSync,
   fsyncSync,
   ftruncateSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -54,7 +59,13 @@ export type JournalRead<L> =
   /** No journal file exists. */
   | Readonly<{ kind: 'missing' }>
   /** The whole file, header excluded: replace what is held. */
-  | Readonly<{ kind: 'reload'; lines: readonly L[]; bytes: readonly number[] }>
+  | Readonly<{
+      kind: 'reload'
+      lines: readonly L[]
+      bytes: readonly number[]
+      /** Damaged lines were passed over (`skipDamagedLines`). */
+      skipped: boolean
+    }>
   /** Only the lines another writer appended since the last read: apply them in order. */
   | Readonly<{ kind: 'tail'; lines: readonly L[]; bytes: readonly number[] }>
 
@@ -79,11 +90,15 @@ export function createJsonlJournal<L>(options: {
   label: string
   /** Checks one parsed line; throwing marks the file corrupt. */
   decode: (value: unknown) => L
+  /** Serve the lines that can be read when others cannot (history, never decisions or audit). */
+  skipDamagedLines?: boolean
 }) {
   const { file, format, version, label } = options
   const directory = dirname(file)
   const header = JSON.stringify({ format, version })
   let known: Known | undefined
+  /** The file holds lines that were passed over. */
+  let skipped = false
 
   function ensureDirectory(): void {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -163,7 +178,9 @@ export function createJsonlJournal<L>(options: {
       try {
         lines.push(options.decode(JSON.parse(line)))
       } catch {
-        return 'corrupt'
+        if (!options.skipDamagedLines) return 'corrupt'
+        skipped = true
+        continue
       }
       // Lines are ASCII in practice (JSON.stringify output of ASCII-safe records); the length
       // only sizes compaction, so a multi-byte character merely undercounts.
@@ -256,11 +273,13 @@ export function createJsonlJournal<L>(options: {
     }
     const end = buffer.lastIndexOf(0x0a) + 1
     if (end === 0) retain()
+    skipped = false
     const parsed = parse(buffer.toString('utf8', 0, end), true)
+    if (skipped) console.error(`[dev-runtime] ${label}: damaged lines were passed over`)
     if (parsed === 'corrupt') retain()
     if (parsed === 'unsupported') refuseVersion()
     remember(stats, end, guardOf(buffer, end))
-    return { kind: 'reload', ...parsed }
+    return { kind: 'reload', ...parsed, skipped }
   }
 
   /**
@@ -314,6 +333,16 @@ export function createJsonlJournal<L>(options: {
     }
   }
 
+  /** Keeps a file with damaged lines whole under another name, before a compaction replaces it. */
+  function keepDamagedFile(): void {
+    const kept = `${file}.corrupt-${Date.now()}`
+    try {
+      linkSync(file, kept)
+    } catch {
+      copyFileSync(file, kept)
+    }
+  }
+
   /** Replaces the whole file with `lines` (each without its newline), atomically. */
   function rewrite(lines: readonly string[]): void {
     ensureDirectory()
@@ -333,7 +362,9 @@ export function createJsonlJournal<L>(options: {
       } finally {
         closeSync(handle)
       }
+      if (skipped) keepDamagedFile()
       renameSync(temporary, file)
+      skipped = false
     } catch (error) {
       try {
         unlinkSync(temporary)

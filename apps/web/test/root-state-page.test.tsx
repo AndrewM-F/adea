@@ -16,12 +16,13 @@ afterEach(() => {
 })
 afterAll(() => GlobalRegistrator.unregister())
 
-function show(focusOnShow = false) {
+function show(focusOnShow = false, onReconnect?: () => void) {
   const host = document.body.appendChild(document.createElement('div'))
   dispose = render(
     () => (
       <RootStatePage
         focusOnShow={focusOnShow}
+        onReconnect={onReconnect}
         eyebrow="ADEA"
         title="Unable to open ADEA"
         detail="Reload to try again."
@@ -56,4 +57,20 @@ test('an ordinary fallback does not move focus or add a stop to the tab order', 
   const { heading } = show()
   expect(document.activeElement).toBe(initial)
   expect(heading.hasAttribute('tabindex')).toBe(false)
+})
+
+test('a page the lost connection caused opens again once the browser is back online', () => {
+  let reopened = 0
+  show(true, () => (reopened += 1))
+  expect(reopened).toBe(0)
+  window.dispatchEvent(new Event('online'))
+  window.dispatchEvent(new Event('online'))
+  expect(reopened).toBe(1)
+
+  dispose?.()
+  show(true, () => (reopened += 1))
+  dispose?.()
+  dispose = undefined
+  window.dispatchEvent(new Event('online'))
+  expect(reopened).toBe(1)
 })

@@ -372,6 +372,21 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
       return count
     },
     /**
+     * Revokes every live grant on an SSH machine, for when it is removed: another host added later
+     * under the same name starts with none.
+     */
+    revokeTarget(target: SshTarget): void {
+      const file = read()
+      if (!file.grants.some((grant) => on(grant, target) && live(grant))) return
+      const at = now().toISOString()
+      write({
+        ...file,
+        grants: file.grants.map((grant) =>
+          on(grant, target) && live(grant) ? { ...grant, revokedAt: at } : grant
+        ),
+      })
+    },
+    /**
      * When this machine first ran a control gate, in ms; the first call records now. Keys
      * approved after it are never carried in, so they reach the ask (round-2 N7).
      */
@@ -470,6 +485,7 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
   return {
     ...store,
     grant: alone(store.grant),
+    deny: alone(store.deny),
     revoke: alone(store.revoke),
     setDirection: alone(store.setDirection),
     describe: alone(store.describe),

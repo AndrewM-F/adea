@@ -8,9 +8,10 @@
  * and every value it renders comes from a value-free plan fact.
  */
 import type { DevError, DevOperation, MutationPlan } from '@adea-ai/types/dev-runtime'
-import { createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show } from 'solid-js'
 import { createNoticeToast, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 
+import { createFocusKeeper, focusStart } from '../focus-return'
 import { createShownResource } from '../shown-resource'
 import {
   canCommit,
@@ -128,7 +129,23 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
   const listed = () => (domains()?.sourceProfileId === chosen()?.id ? (domains()?.items ?? []) : [])
   const shown = () => filterCookieDomains(listed(), query())
 
+  // Every step replaces the one before it, with the button that was pressed. The preview starts at
+  // what it says, not on Import, so a second press of Enter does not import unread.
+  let panel: HTMLElement | undefined
+  const focusKeeper = createFocusKeeper(() => {
+    if (preview()) focusStart(panel?.querySelector<HTMLElement>('[data-cookie-preview]'))
+    else panel?.querySelector<HTMLElement>('[data-cookie-step] button:not(:disabled)')?.focus()
+  })
+  createEffect(
+    () => [busy(), chosen(), preview()] as const,
+    ([working]) => focusKeeper.settle(working),
+    { defer: true }
+  )
+
   createNoticeToast(failure, { key: 'cookie-import-error' })
+  createNoticeToast(() => (typedInvalid() ? 'Enter a domain, such as example.com.' : undefined), {
+    key: 'cookie-import-typed',
+  })
   createNoticeToast(() => (chosen() ? undefined : sources()?.failure), {
     key: 'cookie-import-sources-error',
   })
@@ -218,7 +235,13 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
   }
 
   return (
-    <div class="dev-browser__cookies">
+    <div
+      class="dev-browser__cookies"
+      ref={(element) => {
+        panel = element
+        focusKeeper.watch(element)
+      }}
+    >
       <div class="dev-browser__row">
         <Text variant="overline" class="mt-1.5 mx-2 block">
           Import cookies
@@ -246,7 +269,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
       >
         <Show when={chosen()}>
           {(source) => (
-            <div class="dev-browser__cookies-domains">
+            <div class="dev-browser__cookies-domains" data-cookie-step="">
               <div class="dev-browser__row">
                 <span>{cookieSourceLabel(source())}</span>
                 <div class="dev-browser__actions">
@@ -356,7 +379,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
             {(source) => {
               const state = () => cookieSourceState(source)
               return (
-                <div class="dev-browser__diagnostic">
+                <div class="dev-browser__diagnostic" data-cookie-step="">
                   <span>{cookieSourceLabel(source)}</span>
                   <Show when={state().note}>
                     {(note) => <span class="dev-browser__row-meta">{note()}</span>}
@@ -367,6 +390,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
                       variant="outline"
                       size="sm"
                       disabled={!state().selectable || busy()}
+                      aria-label={`Preview import from ${cookieSourceLabel(source)}`}
                       onClick={() => void planFor(source, [])}
                     >
                       Preview import
@@ -376,6 +400,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
                       variant="outline"
                       size="sm"
                       disabled={!state().selectable || busy()}
+                      aria-label={`Choose domains from ${cookieSourceLabel(source)}`}
                       onClick={() => choose(source)}
                     >
                       Choose domains
@@ -404,7 +429,7 @@ function Preview(props: {
 }) {
   return (
     <div class="dev-browser__cookies-preview">
-      <p>{previewSummary(props.preview)}</p>
+      <p data-cookie-preview="">{previewSummary(props.preview)}</p>
       <p class="dev-browser__row-meta">{props.preview.domains.join(', ')}</p>
       <For each={props.preview.blockers}>
         {(blocker) => <p class="dev-browser__row">{blocker}</p>}

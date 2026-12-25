@@ -10,7 +10,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { MessagingSettingsSection } = await import('../../src/messaging-settings')
-const { until } = await import('./until')
+const { promisesSettled, until } = await import('./until')
 
 const mounted: (() => void)[] = []
 afterEach(() => {
@@ -76,6 +76,9 @@ function mount(client: AgentHqApiClient) {
 
 const button = (root: ParentNode, label: string) =>
   [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)
+
+const token = () => document.querySelector<HTMLInputElement>('input[name="token"]')
+const status = () => document.querySelector('section [aria-live="polite"]')
 
 describe('Messaging in Settings › Connections', () => {
   test('lists Telegram, Slack and Discord, and opens the BotFather steps for the lead', async () => {
@@ -227,6 +230,69 @@ describe('Messaging in Settings › Connections', () => {
     )
   })
 
+  test('a status check neither clears the token being typed nor replaces the status line', async () => {
+    const ticks: (() => void)[] = []
+    const real = globalThis.setInterval
+    globalThis.setInterval = ((run: () => void) => ticks.push(run)) as unknown as typeof setInterval
+    try {
+      const row = {
+        id: 'binding-1',
+        provider: 'telegram' as const,
+        username: 'octy_home_bot',
+        paired: true,
+        read: true,
+        post: true,
+        provedAt: 1,
+        activity: 'ready' as const,
+      }
+      let state: MessagingConnections = { bindings: [], unsupported: [], telegramAvailable: true }
+      const client = {
+        listAgents: async () => [octy],
+        messagingConnections: () => ({
+          list: async () => state,
+          connect: notUsed,
+          configure: notUsed,
+          revoke: async () => {
+            state = { ...state, bindings: [] }
+          },
+        }),
+      } as unknown as AgentHqApiClient
+      const root = mount(client)
+      const check = () => {
+        for (const run of ticks) run()
+      }
+      await until(() => button(root, 'Connect')?.disabled === false)
+      button(root, 'Connect')!.click()
+      await until(() => token() !== null)
+      const typed = token()!
+      typed.value = '123:abc'
+      state = { ...state, available: { telegram: true, slack: true, discord: true } }
+      check()
+      await until(() => button(root, 'Connect') !== undefined)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(token()).toBe(typed)
+      expect(typed.value).toBe('123:abc')
+
+      state = { ...state, bindings: [row] }
+      check()
+      await until(() => status() !== null)
+      const line = status()!
+      const before = line.textContent
+      state = { ...state, bindings: [{ ...row, activity: 'expired' }] }
+      check()
+      await until(() => status()?.textContent !== before)
+      // The same live region changed its words, so a screen reader says them.
+      expect(status()).toBe(line)
+
+      const disconnect = button(document, 'Disconnect Telegram')!
+      disconnect.focus()
+      disconnect.click()
+      await until(() => token() !== null && document.activeElement === token())
+    } finally {
+      globalThis.setInterval = real
+    }
+  })
+
   test('a bot that is linked but not paired does not read as talking to its Agent', async () => {
     const waiting = {
       id: 'binding-1',
@@ -247,6 +313,92 @@ describe('Messaging in Settings › Connections', () => {
     await until(() => button(root, 'Manage') !== undefined)
     expect(root.textContent).toContain('@octy_home_bot is not paired with Octy yet.')
     expect(root.textContent).not.toContain('talks to')
+  })
+
+  test('a read that fails keeps the bots already shown, and says so when none were read', async () => {
+    let failing = false
+    const { client } = fakeClient({ bindings: [], unsupported: [], telegramAvailable: true })
+    const service = {
+      ...client.messagingConnections('workspace-1')!,
+      list: async (): Promise<MessagingConnections> => {
+        if (failing) throw new Error('unavailable')
+        return {
+          bindings: [
+            {
+              id: 'binding-1',
+              provider: 'telegram',
+              username: 'octy_home_bot',
+              paired: true,
+              read: true,
+              post: true,
+              provedAt: 1,
+              activity: 'ready',
+            },
+          ],
+          unsupported: [],
+          telegramAvailable: true,
+        }
+      },
+    }
+    const failingClient = {
+      ...client,
+      messagingConnections: () => service,
+    } as unknown as AgentHqApiClient
+    const root = mount(failingClient)
+    await until(() => button(root, 'Manage') !== undefined)
+    failing = true
+    button(root, 'Manage')!.click()
+    await until(() => document.querySelector('[role="dialog"]') !== null)
+    document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label^="Close"]')!.click()
+    await until(() => document.querySelector('[role="dialog"]') === null)
+    await promisesSettled()
+    expect(root.textContent).toContain('@octy_home_bot talks to Octy.')
+    const cold = mount(failingClient)
+    await until(() => !cold.textContent?.includes('Checking'))
+    expect(cold.textContent).toContain('Couldn’t load.')
+    expect(cold.textContent).not.toContain('Needs Octy’s Pi host')
+  })
+
+  test('Manage opens on the Agent whose bot the row names', async () => {
+    const scout: AgentSummary = {
+      ...octy,
+      id: 'agent-scout',
+      name: 'Scout',
+      isWorkspaceLead: false,
+    }
+    const { client } = fakeClient({ bindings: [], unsupported: [], telegramAvailable: true })
+    const service = {
+      ...client.messagingConnections('workspace-1')!,
+      list: async (agentId: string): Promise<MessagingConnections> => ({
+        bindings:
+          agentId === scout.id
+            ? [
+                {
+                  id: 'binding-1',
+                  provider: 'telegram',
+                  username: 'scout_bot',
+                  paired: true,
+                  read: true,
+                  post: true,
+                  provedAt: 1,
+                  activity: 'ready',
+                },
+              ]
+            : [],
+        unsupported: [],
+        telegramAvailable: true,
+      }),
+    }
+    const root = mount({
+      ...client,
+      listAgents: async () => [octy, scout],
+      messagingConnections: () => service,
+    } as unknown as AgentHqApiClient)
+    await until(() => root.textContent?.includes('@scout_bot talks to Scout.') ?? false)
+    button(root, 'Manage')!.click()
+    await until(() => button(document, 'Disconnect Telegram') !== undefined).catch(() => undefined)
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('@scout_bot')
+    expect(document.querySelector('[data-telegram-steps]')).toBeNull()
   })
 
   test('a pairing that lands after its dialog closed shows on the row', async () => {

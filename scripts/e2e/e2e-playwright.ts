@@ -33,6 +33,7 @@ const measuredSeconds: Record<string, number> = {
   'agent-view-keep-alive.spec.ts': 2,
   'agent-view-local.spec.ts': 140,
   'agent-view-streaming-performance.spec.ts': 11,
+  'app-frame-focus.spec.ts': 1,
   'app-library-history.spec.ts': 11,
   'app-library-navigation-mount.spec.ts': 2,
   'appearance-popover.spec.ts': 54,

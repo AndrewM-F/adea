@@ -1,4 +1,4 @@
-import { focusWhenDrawn, keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
+import { focusWhenDrawn, keepFocus, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { AgentHqApiClient, ApiRuntimeConnection, ApiRuntimeNode } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import { useRuntimeNodesQuery, useRuntimeNodeConnectionsQuery } from '@adea-ai/data/runtime-nodes'
@@ -296,11 +296,15 @@ function ManagerChoiceSection(props: {
   choice: RelayManagerChoice
   machines: ReadonlyMap<string, ManagerCandidateMachine>
   choose: (deviceIds: readonly string[]) => Promise<string>
+  /** What takes focus once the answer removed this section. */
+  afterConfirm: () => HTMLElement | undefined
 }) {
   const [chosen, setChosen] = createSignal<ReadonlySet<string>>(
     new Set(props.choice.candidates.map((candidate) => candidate.deviceId))
   )
-  const [saving, setSaving] = createSignal(false)
+  const [saving, markSaving] = createSignal(false)
+  // Confirming answers the question for good, so this section goes: the machine list has focus.
+  const setSaving = keepFocusWhile(markSaving, props.afterConfirm)
   const [notice, setNotice] = createSignal<string | null>(null)
   createNoticeToast(notice, { key: 'manager-choice-error' })
   const outdated = createMemo(
@@ -555,7 +559,8 @@ function RuntimeNodesContent(props: {
     return current?.workspaceId === props.workspaceId ? current : null
   }
   const enrollment = () => activeObservation()?.pending ?? null
-  const [retrying, setRetrying] = createSignal(false)
+  const [retrying, markRetrying] = createSignal(false)
+  const setRetrying = keepFocusWhile(markRetrying)
   const [retryFailed, setRetryFailed] = createSignal(false)
   let refreshEnrollment: (() => Promise<void>) | undefined
   async function retryEnrollment() {
@@ -575,6 +580,14 @@ function RuntimeNodesContent(props: {
     const current = enrollment()
     return current !== null && Date.parse(current.expiresAt) <= now()
   }
+  const enrollmentLabel = () =>
+    !enrollment()
+      ? ''
+      : enrollment()!.denied
+        ? 'Denied on another of your machines'
+        : enrollmentExpired()
+          ? 'Code expired, asking again'
+          : 'Waiting for approval'
   // A renewed code and a failed retry are toasts; the row keeps its label, code and Retry button.
   createNoticeToast(
     () =>
@@ -1202,6 +1215,7 @@ function RuntimeNodesContent(props: {
                 })
               )
             }
+            afterConfirm={() => refreshControl}
             choose={async (deviceIds) => {
               const result = await props.chooseManagers!(props.workspaceId, deviceIds)
               if (result === 'done') {
@@ -1213,17 +1227,15 @@ function RuntimeNodesContent(props: {
           />
         )}
       </Show>
+      {/* The answer comes from another machine while this page is open: it is said here. */}
+      <p role="status" class="sr-only">
+        {enrollmentLabel()}
+      </p>
       <Show when={enrollment()}>
         {(pending) => (
           <SettingsSection title="This computer">
             <SettingsRow
-              label={
-                pending().denied
-                  ? 'Denied on another of your machines'
-                  : enrollmentExpired()
-                    ? 'Code expired, asking again'
-                    : 'Waiting for approval'
-              }
+              label={enrollmentLabel()}
               description={
                 pending().denied || enrollmentExpired()
                   ? undefined
@@ -1328,6 +1340,16 @@ function RuntimeConnectionsContent(props: {
       ? result
       : undefined
   }
+  // Nothing reports runtimes yet. An empty answer says nothing about the machine, so the list is
+  // left out and only the machine's own facts show, until one is reported.
+  const noRuntimes = () => {
+    const result = page()
+    return (
+      previous().length === 0 &&
+      result?.discovery.state === 'available' &&
+      result.connections.length === 0
+    )
+  }
   // The harnesses this machine reported, once each, in the order it listed them.
   const harnessFamilies = () => [
     ...new Set((page()?.connections ?? []).map((entry) => entry.family)),
@@ -1346,7 +1368,7 @@ function RuntimeConnectionsContent(props: {
   return (
     <>
       <SettingsSection
-        title={`Runtimes on ${props.node.displayName}`}
+        title={noRuntimes() ? props.node.displayName : `Runtimes on ${props.node.displayName}`}
         description={[
           props.node.platform,
           `v${props.node.softwareVersion}`,
@@ -1394,21 +1416,12 @@ function RuntimeConnectionsContent(props: {
         </Show>
         <Show when={page()}>
           {(result) => (
-            <>
-              <Show when={result().discovery.state === 'unavailable'}>
-                <EmptyDescription role="status">
-                  The Control Plane is unavailable for this host. Registration is retained; refresh
-                  to try again.
-                </EmptyDescription>
-              </Show>
-              <Show
-                when={result().discovery.state === 'available' && result().connections.length === 0}
-              >
-                <EmptyDescription role="status">
-                  No runtimes were reported for this host.
-                </EmptyDescription>
-              </Show>
-            </>
+            <Show when={result().discovery.state === 'unavailable'}>
+              <EmptyDescription role="status">
+                The Control Plane is unavailable for this host. Registration is retained; refresh to
+                try again.
+              </EmptyDescription>
+            </Show>
           )}
         </Show>
         <Show when={previous().length > 0 || page()?.nextCursor}>

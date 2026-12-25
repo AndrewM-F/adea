@@ -610,19 +610,11 @@ export function createFolderSyncRoot(input: {
     }
   }
 
-  /** The object each path names in `commit`; paths it lacks are left out. */
+  /** The object each path, from the folder, names in `commit`; paths it lacks are left out. */
   const objectsIn = async (commit: string, paths: readonly string[]) => {
     const objects = new Map<string, string>()
     for (const some of argumentChunks(paths)) {
-      const listed = await git([
-        '--literal-pathspecs',
-        'ls-tree',
-        '-z',
-        '--full-tree',
-        commit,
-        '--',
-        ...some,
-      ])
+      const listed = await git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', ...some])
       if (listed.exitCode !== 0) continue
       // `<mode> <type> <object>\t<path>`
       for (const line of listed.stdout.split(GIT_FIELD_SEPARATOR)) {
@@ -661,18 +653,23 @@ export function createFolderSyncRoot(input: {
     }
     const status = await workInProgress()
     if (status === '') return false
+    // Status names files from the top of the checkout, which may be above the folder.
+    const above = await git(['rev-parse', '--show-prefix'])
+    if (above.exitCode !== 0) return true
+    const prefix = above.stdout.replace(/\n$/, '')
     const fields = status.split(GIT_FIELD_SEPARATOR)
     const changed = new Map<string, Readonly<{ code: string; absolute: string; seen: string }>>()
     for (let index = 0; index < fields.length; index++) {
       const field = fields[index]!
       if (field.length < 4) continue
       const code = field.slice(0, 2)
-      const path = field.slice(3)
+      const path = field.slice(3 + prefix.length)
       // A rename's original path follows it; neither is touched.
       if (code.includes('R') || code.includes('C')) {
         index++
         continue
       }
+      if (!field.startsWith(prefix, 3)) continue
       if ((code !== '??' && code[0] !== ' ') || !folderSyncPath(path)) continue
       const absolute = join(root, ...path.split('/'))
       const seen = fileVersion(absolute)

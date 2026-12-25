@@ -88,6 +88,33 @@ test('launches the default harness into a terminal', async () => {
   expect(dispatches(seen)).toBe(1)
 })
 
+const signedOut = {
+  ...installation,
+  id: 'inst-claude',
+  family: 'claude-code',
+  displayName: 'Claude Code',
+  auth: 'required',
+  eligibility: { eligible: false, blockers: [{ code: 'auth_required', message: 'sign in' }] },
+}
+
+test('a harness that is installed but signed out is named, never called missing', async () => {
+  const { runtime, seen } = runtimeWith({}, [signedOut])
+  const result = await launch(runtime)
+  expect(result).toMatchObject({ ok: false, unstarted: { name: 'Claude Code', signedOut: true } })
+  expect(result).not.toHaveProperty('noHarness')
+  expect(dispatches(seen)).toBe(0)
+  expect(await launch(runtimeWith({}, []).runtime)).toMatchObject({ ok: false, noHarness: true })
+})
+
+test('a harness signed in to since the last launch starts with the next one', async () => {
+  const before = runtimeWith({}, [signedOut])
+  expect(await launch(before.runtime)).toMatchObject({ ok: false })
+  const { runtime } = runtimeWith({}, [
+    { ...signedOut, auth: 'ready', eligibility: { eligible: true, blockers: [] } },
+  ])
+  expect(await launch(runtime)).toEqual({ ok: true, terminalId: 'term_1' })
+})
+
 test('a deadline during the inventory read answers at once and never dispatches', async () => {
   const gate = Promise.withResolvers<void>()
   const { runtime, seen } = runtimeWith({ 'dev.harness.inventory': gate.promise })
@@ -222,6 +249,21 @@ test('a model last picked for the default harness rides along', async () => {
   expect(launched[0]?.['modelId']).toBe('pi-model')
 })
 
+test('a remembered model is not named for a harness whose terminal takes none', async () => {
+  const goose = { ...installation, id: 'inst-goose', family: 'goose' }
+  const { runtime, launched } = runtimeWith({}, [goose])
+  await launchDefaultHarnessTerminal({
+    client: { getWorkspace: async () => ({ agents: [] }) as never },
+    runtime,
+    workspaceId: scope.workspaceId,
+    target: { scope, projectId: 'p', runtimeSessionId },
+    selection: { harnessId: 'goose', modelId: 'pi-model' },
+    harness: 'goose',
+  })
+  expect(launched[0]?.['harnessInstallationId']).toBe('inst-goose')
+  expect(launched[0]).not.toHaveProperty('modelId')
+})
+
 test('a harness picked for a new pane starts as itself, alongside the running agent', async () => {
   const { runtime, launched } = runtimeWith({}, [installation, opencode])
   const result = await launchDefaultHarnessTerminal({
@@ -300,6 +342,53 @@ const refusing = (code: string, message: string) => {
         : answer(command),
   } as unknown as DevRuntimeService
 }
+
+test('a harness that fails the check its launch runs is named, not reported in runtime words', async () => {
+  const refused =
+    'harness authentication is unknown; it cannot launch until the owner authorizes it'
+  const unchecked = {
+    ...installation,
+    eligibility: { eligible: false, blockers: [{ code: 'unavailable', message: 'not checked' }] },
+  }
+  // Found on disk, then run by the launch: it exits with an error and reads as broken.
+  const broken = () => {
+    const found = [unchecked]
+    const { runtime } = runtimeWith({}, found)
+    return {
+      ...runtime,
+      execute: async (command: DevCommand) => {
+        if (command.operation !== 'dev.session.launchHarness') return runtime.execute(command)
+        found[0] = {
+          ...unchecked,
+          eligibility: {
+            eligible: false,
+            blockers: [{ code: 'auth_required', message: 'unknown' }],
+          },
+        }
+        return {
+          ok: false,
+          error: { code: 'auth_required', retryable: false, message: refused },
+        } as unknown as DevReply
+      },
+    } as unknown as DevRuntimeService
+  }
+  expect(await launch(broken())).toEqual({
+    ok: false,
+    message: 'Pi cannot start on this machine',
+    unstarted: { name: 'Pi', signedOut: false },
+  })
+  // Picked by name in the terminal menu: its command is typed instead, where its error shows.
+  expect(
+    await launchDefaultHarnessTerminal({
+      client: { getWorkspace: async () => ({ agents: [] }) as never },
+      runtime: broken(),
+      workspaceId: scope.workspaceId,
+      target: { scope, projectId: 'p', runtimeSessionId },
+      selection: {},
+      harness: 'pi',
+    })
+  ).toMatchObject({ ok: false, notLaunchable: true })
+})
 
 // Mac check R10 (Nov 28): a replaced folder refused the harness, then a shell opened in it anyway.
 // A folder refusal is marked, so the view says why and opens nothing in its place.

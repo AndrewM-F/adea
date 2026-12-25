@@ -88,7 +88,7 @@ export function createLeadTurnProductEffect(
           principal(scope),
           pin
         ),
-      observe: async (scope, value) => {
+      observe: async (scope, value, prior) => {
         const stored = await observeLeadTurnRuntime(
           database,
           scope.workspaceId,
@@ -97,10 +97,20 @@ export function createLeadTurnProductEffect(
           value
         )
         const kind = notified(NOTIFIED_STATES, stored.state)
-        if (kind)
+        if (kind) {
+          const eventKey = `lead:${scope.intentId}:${stored.attemptId}:${kind}`
           dependencies.notify?.(scope.workspaceId, scope.intentId, [
-            { kind, eventKey: `lead:${scope.intentId}:${stored.attemptId}:${kind}` },
+            {
+              kind,
+              eventKey,
+              // It ran since it last waited, so it asks something new.
+              ...(kind === 'awaiting_input' &&
+              (prior?.state === 'running' || prior?.state === 'starting')
+                ? { again: `${eventKey}:${prior.observedAt ?? ''}` }
+                : {}),
+            },
           ])
+        }
         return stored
       },
       recover: (scope, bound) =>
@@ -338,7 +348,7 @@ export function createLeadTurnProductEffect(
       if (page.availability === 'available' && page.children.length > 0)
         yield* Effect.catchCause(
           settledStep(async () => {
-            const changed = await recordLeadJobTasks(
+            const { changed, waiting } = await recordLeadJobTasks(
               database,
               scope.workspaceId,
               principal(scope),
@@ -355,12 +365,19 @@ export function createLeadTurnProductEffect(
             dependencies.notify?.(
               scope.workspaceId,
               scope.intentId,
-              page.children.flatMap(({ delegationId, childExecutionId, state }) => {
-                const kind = notified(NOTIFIED_JOB_STATES, state)
-                return kind
-                  ? [{ kind, delegationId, eventKey: `job:${childExecutionId}:${kind}` }]
-                  : []
-              })
+              page.children.flatMap(
+                ({ delegationId, childExecutionId, revision, state }): LeadTurnPushFact[] => {
+                  const kind = notified(NOTIFIED_JOB_STATES, state)
+                  if (!kind) return []
+                  const eventKey = `job:${childExecutionId}:${kind}`
+                  if (kind !== 'awaiting_input') return [{ kind, delegationId, eventKey }]
+                  // Each wait is a fact of its own, named by the job's own count: the Task's
+                  // version also moves when an older answer lands late.
+                  return waiting.has(delegationId)
+                    ? [{ kind, delegationId, eventKey: `${eventKey}:${revision}` }]
+                    : []
+                }
+              )
             )
           }),
           (cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.void)

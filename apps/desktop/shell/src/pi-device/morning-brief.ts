@@ -72,7 +72,7 @@ export async function readBriefSources(read: BriefRead): Promise<BriefSources> {
     if (!provider || typeof repo.id !== 'string') return []
     const path = typeof remote?.ownerPath === 'string' ? remote.ownerPath : ''
     // Two checkouts of one repository are read once.
-    const key = path ? `${provider}:${String(remote?.host)}:${path}` : repo.id
+    const key = path ? `${provider}:${String(remote?.host)}:${path}`.toLowerCase() : repo.id
     if (seen.has(key)) return []
     seen.add(key)
     return [{ id: repo.id, name: path.split('/').at(-1) || provider, provider }]
@@ -116,14 +116,21 @@ function link(label: string, url: string): string {
   return `[${label}](${parsed.href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`
 }
 
-/** What an open pull request of the viewer's own waits for them to do, or undefined. */
+/**
+ * What an open pull request of the viewer's own waits for them to do, or undefined. A repository
+ * that requires no review gives no decision: there the reviews say it, as in Source control.
+ */
 function needs(pr: GitHubPullRequestSummary): string | undefined {
   if (pr.draft) return undefined
   if (pr.checks.state === 'failure' || pr.checks.failing > 0) return 'checks failed'
-  if (pr.reviewDecision === 'changes_requested') return 'changes requested'
+  const reviewed = (state: 'approved' | 'changes_requested') =>
+    pr.reviews.some((review) => review.state === state)
+  if (pr.reviewDecision === 'changes_requested' || reviewed('changes_requested'))
+    return 'changes requested'
   if (pr.mergeable === 'conflicting') return 'has conflicts'
-  if (pr.reviewDecision === 'approved' && pr.checks.state !== 'pending' && !pr.autoMerge)
-    return 'approved, ready to merge'
+  const approved =
+    pr.reviewDecision === 'approved' || (pr.reviewDecision === undefined && reviewed('approved'))
+  if (approved && pr.checks.state !== 'pending' && !pr.autoMerge) return 'approved, ready to merge'
   return undefined
 }
 

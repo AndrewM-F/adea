@@ -28,6 +28,10 @@ declare global {
       restoreSignIn(): void
       /** The last workspace the page asked the shell to open. */
       scope(): 'none' | 'local' | 'cloud'
+      /** Another window refreshed the sign-in: the store holds this credential from now on. */
+      rotate(credential: string): void
+      /** Adea ends the sign-in: the next refresh is refused. */
+      end(): void
     }
   }
 }
@@ -39,7 +43,7 @@ function installShell(cloudWorkspaceId: string) {
     workspaceId: '00000000-0000-4000-8000-000000000002',
     runtimeNodeId: '00000000-0000-4000-8000-000000000003',
   }
-  const session = {
+  let session = {
     credential: 'synthetic-fixture-credential-for-the-signed-in-start',
     expiresAt: '2099-01-01T00:00:00.000Z',
     sessionId: '00000000-0000-4000-8000-000000000005',
@@ -47,7 +51,13 @@ function installShell(cloudWorkspaceId: string) {
   const restored = Promise.withResolvers<void>()
   let selected = cloudWorkspaceId
   let opened: 'none' | 'local' | 'cloud' = 'none'
-  window.signedInStart = { restoreSignIn: () => restored.resolve(), scope: () => opened }
+  let ended = false
+  window.signedInStart = {
+    restoreSignIn: () => restored.resolve(),
+    scope: () => opened,
+    rotate: (credential) => void (session = { ...session, credential }),
+    end: () => void (ended = true),
+  }
   window.__adeaDesktop = {
     async invoke(command, args) {
       switch (command) {
@@ -55,11 +65,17 @@ function installShell(cloudWorkspaceId: string) {
           return session
         case 'desktop_user_session_refresh':
           await restored.promise
+          if (ended) return { status: 'refused', reason: 'revoked' }
           return { status: 'authenticated', session }
         case 'desktop_identity_startup_scope':
-        case 'desktop_identity_use_device_local':
+          // The shell's scope as it stands: opening the window again never moves it off a workspace.
+          if (opened === 'cloud')
+            return { scope: { ...local, workspaceId: selected }, kind: 'device' }
           opened = 'local'
           return { scope: local, kind: 'device' }
+        case 'desktop_identity_use_device_local':
+          opened = 'local'
+          return { scope: local, kind: 'guest' }
         case 'desktop_identity_select_workspace':
           opened = 'cloud'
           selected = (args as { workspaceId?: string } | undefined)?.workspaceId ?? cloudWorkspaceId
@@ -74,6 +90,7 @@ function installShell(cloudWorkspaceId: string) {
         case 'desktop_startup_marks':
         case 'desktop_temporary_workspace_load':
         case 'desktop_user_session_save':
+        case 'desktop_user_session_clear':
         case 'local_content_authorize_workspace':
         case 'terminal_appearance_set':
           return null
@@ -164,6 +181,49 @@ test('a workspace created in the desktop opens and stays open', async ({ page })
   expect(errors).toEqual([])
 })
 
+// The window kept its first list, so an archived workspace stayed open: no name in the switcher,
+// and every read of it refused.
+test('archiving the open workspace in the desktop goes back to Home', async ({ page }) => {
+  const home = { ...CLOUD_WORKSPACE, isPersonal: true }
+  const second = { ...NEW_WORKSPACE, isPersonal: false, canArchive: true }
+  let workspaces: unknown[] = [home, second]
+  await openSignedInDesktop(page)
+  await page.route('**/api/workspaces/bootstrap', (route) =>
+    route.fulfill({
+      json: {
+        activeWorkspace: home,
+        principal: { displayName: 'Fixture account', temporary: false, userId: 'fixture-user' },
+        workspaces,
+      },
+    })
+  )
+  await page.route('**/api/workspaces', (route) => route.fulfill({ json: workspaces }))
+  await page.route(`**/api/v1/workspaces/${second.id}/members`, (route) =>
+    route.fulfill({ json: { members: [{ userId: 'fixture-user', role: 'owner' }] } })
+  )
+  await page.route(`**/api/workspaces/${second.id}/archive`, (route) => {
+    workspaces = [home]
+    return route.fulfill({ json: { archived: true, workspaceId: second.id } })
+  })
+  await page.goto('/')
+  await page.evaluate(() => window.signedInStart.restoreSignIn())
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/, { timeout: 60_000 })
+  await workspace.click()
+  await page.getByRole('menuitemradio', { name: /Second workspace/ }).click()
+  await expect(workspace).toHaveAccessibleName(/current: Second workspace/)
+
+  await workspace.click()
+  await page.getByRole('menuitem', { name: 'Workspace settings…' }).click()
+  const archive = page.getByRole('button', { name: 'Archive workspace', exact: true })
+  await archive.click()
+  await expect(page.getByText('Archive Second workspace?')).toBeVisible()
+  await archive.click()
+  await expect(page.locator('[data-slot="workspace-switcher"]')).toContainText(
+    'Signed-in workspace'
+  )
+})
+
 // Virtual kept the world and the character the window started with: a world chosen in Settings did
 // not show until a reload, and one workspace's character followed the person into the next.
 test('Virtual follows the chosen world, and a character stays in its workspace', async ({
@@ -226,4 +286,139 @@ test('a saved sign-in opens from Virtual with Agent Sim showing', async ({ page 
   await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/)
   await expect(page.locator('[data-agent-sim-hosted]')).toBeAttached()
   expect(errors).toEqual([])
+})
+
+/** Adea from now on: it accepts one desktop credential, or none. Counts what it refused. */
+async function acceptOnly(page: Page, credential?: string) {
+  const refused: string[] = []
+  await page.route('**/api/**', (route) => {
+    const sent = route.request().headers().authorization
+    if (!sent?.startsWith('Desktop ') || sent === `Desktop ${credential}`) return route.fallback()
+    refused.push(new URL(route.request().url()).pathname)
+    return route.fulfill({
+      status: 401,
+      json: { code: 'workspace_unavailable', message: 'Workspace unavailable' },
+    })
+  })
+  return refused
+}
+
+test('a sign-in ended while the app is open is said, and the workspace stays', async ({ page }) => {
+  await openSignedInDesktop(page)
+  await page.goto('/')
+  await page.evaluate(() => window.signedInStart.restoreSignIn())
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/, { timeout: 60_000 })
+  const refused = await acceptOnly(page)
+  await page.evaluate(() => window.signedInStart.end())
+
+  await expect.poll(() => refused.length, { timeout: 60_000 }).toBeGreaterThan(0)
+  const notice = page.getByText(
+    'Signed out: this sign-in was ended on another device or the website.'
+  )
+  await expect(notice).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true }).first()).toBeVisible()
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/)
+})
+
+test('a sign-in refreshed for another window keeps this one working', async ({ page }) => {
+  await openSignedInDesktop(page)
+  await page.goto('/')
+  await page.evaluate(() => window.signedInStart.restoreSignIn())
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/, { timeout: 60_000 })
+  const next = 'synthetic-fixture-credential-after-another-window'
+  const refused = await acceptOnly(page, next)
+  await page.evaluate((credential) => window.signedInStart.rotate(credential), next)
+
+  const accepted = page.waitForResponse(
+    async (response) =>
+      response.ok() && (await response.request().allHeaders()).authorization === `Desktop ${next}`,
+    { timeout: 60_000 }
+  )
+  await accepted
+  expect(refused.length).toBeGreaterThan(0)
+  await expect(page.getByText(/^Signed out/)).toHaveCount(0)
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/)
+})
+
+test("signing out returns to this computer's own Home and keeps none of the account's state", async ({
+  page,
+}) => {
+  await openSignedInDesktop(page)
+  await page.route('**/api/auth/desktop/logout', (route) => route.fulfill({ status: 204 }))
+  await page.goto('/')
+  await page.evaluate(() => window.signedInStart.restoreSignIn())
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/, { timeout: 60_000 })
+  expect(await page.evaluate(() => window.signedInStart.scope())).toBe('cloud')
+  const accountRecords = () =>
+    page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('fixture-user')))
+  await expect.poll(async () => (await accountRecords()).length).toBeGreaterThan(0)
+
+  await page.evaluate(() => {
+    window.location.hash = '#settings/account'
+  })
+  await page.getByRole('button', { name: 'Sign out' }).first().click()
+  await expect(workspace).toHaveAccessibleName(/current: Home/)
+  expect(await page.evaluate(() => window.signedInStart.scope())).toBe('local')
+  // The views closed by signing out save what they held as they close; none of it may stay.
+  expect(await accountRecords()).toEqual([])
+})
+
+// The desktop checks a workspace with the cloud before it opens it. A second choice made meanwhile
+// was dropped.
+test('the workspace picked last opens while an earlier one is still being authorised', async ({
+  page,
+}) => {
+  const slow = { ...NEW_WORKSPACE, name: 'Slow workspace' }
+  const last = { ...NEW_WORKSPACE, id: '00000000-0000-4000-8000-000000000007', name: 'Last one' }
+  const workspaces = [CLOUD_WORKSPACE, slow, last]
+  await openSignedInDesktop(page)
+  await page.addInitScript((slowId) => {
+    const shell = window.__adeaDesktop!
+    const invoke = shell.invoke.bind(shell)
+    const released = Promise.withResolvers<void>()
+    Object.assign(window, { releaseSlowWorkspace: () => released.resolve() })
+    shell.invoke = async (command, args) => {
+      const target = (args as { workspaceId?: string } | undefined)?.workspaceId
+      if (command === 'desktop_identity_select_workspace' && target === slowId)
+        await released.promise
+      return invoke(command, args)
+    }
+  }, slow.id)
+  await page.route('**/api/workspaces/bootstrap', (route) =>
+    route.fulfill({
+      json: {
+        activeWorkspace: CLOUD_WORKSPACE,
+        principal: { displayName: 'Fixture account', temporary: false, userId: 'fixture-user' },
+        workspaces,
+      },
+    })
+  )
+  await page.route('**/api/workspaces', (route) => route.fulfill({ json: workspaces }))
+  await page.goto('/')
+  await page.evaluate(() => window.signedInStart.restoreSignIn())
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/, { timeout: 60_000 })
+  await workspace.click()
+  await page.getByRole('menuitemradio', { name: /Slow workspace/ }).click()
+  await expect(page.getByRole('status', { name: 'Switching workspace' })).toBeVisible()
+  await workspace.click()
+  await page.getByRole('menuitemradio', { name: /Last one/ }).click()
+  await expect(workspace).toHaveAccessibleName(/current: Last one/)
+  await page.evaluate(() =>
+    (window as unknown as { releaseSlowWorkspace(): void }).releaseSlowWorkspace()
+  )
+  await expect(workspace).toHaveAccessibleName(/current: Last one/)
+})
+
+// The sentence was only on the start surface, which an open workspace hides: Sign in did nothing.
+test('a sign-in that cannot start says so over the open workspace', async ({ page }) => {
+  await openSignedInDesktop(page)
+  await page.goto('/#settings/account')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click({ timeout: 60_000 })
+  await expect(
+    page.getByText('Couldn’t open sign-in. Nothing changed.', { exact: true }).last()
+  ).toBeVisible()
 })

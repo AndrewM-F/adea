@@ -1,3 +1,4 @@
+import { matchesSearch } from '@adea-ai/ui/lib/text'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   createNoticeToast,
@@ -21,6 +22,7 @@ import {
   ShieldCheck,
   ShieldOff,
   Trash2,
+  X,
 } from '@lucide/solid'
 import { type JSX } from '@solidjs/web'
 import {
@@ -48,6 +50,7 @@ import {
   appPackageShareable,
   appPermissionCopy,
   formatAppSize,
+  personalSkipCopy,
   type AppPackage,
   type AppPackagePreview,
   type AppPackagesLibraryService,
@@ -102,7 +105,10 @@ function AppPackageTile(props: {
   onInstall(app: AppPackage): void
   onUpdate(app: AppPackage): void
   onRemove(app: AppPackage): void
+  /** Cancels the app's running download. */
+  onCancel?(app: AppPackage): void
 }): JSX.Element {
+  const cancel = () => (props.app().progress ? props.onCancel : undefined)
   return (
     <div
       class="workspace-app-library__tile"
@@ -112,17 +118,35 @@ function AppPackageTile(props: {
       <div class="workspace-app-library__tile-media">
         <AppPackageIcon app={props.app()} size="tile" />
         <Show when={!props.app().installed && props.app().available}>
-          <ActionButton
-            variant="outline"
-            size="icon-xs"
-            class="absolute -top-1.5 -end-1.5"
-            aria-label={`Install ${props.app().name}`}
-            tooltip={props.app().description}
-            disabled={props.busy() !== undefined}
-            onClick={() => props.onInstall(props.app())}
+          <Show
+            when={cancel()}
+            fallback={
+              <ActionButton
+                variant="outline"
+                size="icon-xs"
+                class="absolute -top-1.5 -end-1.5"
+                aria-label={`Install ${props.app().name}`}
+                tooltip={props.app().description}
+                disabled={props.busy() !== undefined}
+                onClick={() => props.onInstall(props.app())}
+              >
+                <Download aria-hidden="true" />
+              </ActionButton>
+            }
           >
-            <Download aria-hidden="true" />
-          </ActionButton>
+            {(onCancel) => (
+              <ActionButton
+                variant="outline"
+                size="icon-xs"
+                class="absolute -top-1.5 -end-1.5"
+                aria-label={`Cancel ${props.app().name}`}
+                tooltip="Cancel"
+                onClick={() => onCancel()(props.app())}
+              >
+                <X aria-hidden="true" />
+              </ActionButton>
+            )}
+          </Show>
         </Show>
       </div>
       <span class="workspace-app-library__tile-name" title={props.app().name}>
@@ -141,11 +165,11 @@ function AppPackageTile(props: {
             <Button
               size="sm"
               variant="ghost"
-              aria-label={`Update ${props.app().name}`}
-              disabled={props.busy() !== undefined}
-              onClick={() => props.onUpdate(props.app())}
+              aria-label={`${cancel() ? 'Cancel' : 'Update'} ${props.app().name}`}
+              disabled={props.busy() !== undefined && !cancel()}
+              onClick={() => (cancel() ?? props.onUpdate)(props.app())}
             >
-              Update
+              {cancel() ? 'Cancel' : 'Update'}
             </Button>
           </Show>
           <Button
@@ -175,6 +199,8 @@ function AppPackageGrid(props: {
   onInstall(app: AppPackage): void
   onUpdate(app: AppPackage): void
   onRemove(app: AppPackage): void
+  /** Cancels the app's running download. */
+  onCancel?(app: AppPackage): void
 }): JSX.Element {
   const rows = keyedRows(props.apps, (app) => `${app.source}:${app.id}`, sameAppPackage)
   return (
@@ -188,6 +214,7 @@ function AppPackageGrid(props: {
             onInstall={props.onInstall}
             onUpdate={props.onUpdate}
             onRemove={props.onRemove}
+            onCancel={props.onCancel}
           />
         )}
       </For>
@@ -200,8 +227,10 @@ function caption(app: AppPackage): string {
     const percent = app.progress.total > 0 ? (app.progress.bytes / app.progress.total) * 100 : 0
     return `Downloading ${Math.round(percent)}%`
   }
-  if (app.installed)
-    return app.updateAvailable ? 'Update available' : `Installed ${app.installed.version}`
+  if (app.installed) {
+    if (app.updateAvailable) return 'Update available'
+    return app.damaged ? 'Damaged. Reinstall it.' : `Installed ${app.installed.version}`
+  }
   return app.available ? formatAppSize(app.available.bytes) : 'Not available'
 }
 
@@ -212,6 +241,8 @@ type Consent = Readonly<{ app: AppPackage; token?: string }>
 export type AppPackagesControls = Readonly<{
   uninstall(id: string): void
   update(id: string): void
+  /** Cancels the app's running update. */
+  cancel?(id: string): void
   /** Updates every installed app with an available update (reviewing any that ask for new permissions). */
   updateAll(): void
   /** The active package operation id (`'update-all'`, an app id, etc.), when one is running. */
@@ -280,26 +311,41 @@ export function InstalledAppTileExtras(props: {
             </ActionButton>
           )}
         </Show>
-        <ActionButton
-          variant="ghost"
-          size="icon-xs"
-          aria-label={
-            props.app.updateAvailable
-              ? `Update ${props.app.name}`
-              : `${props.app.name} is up to date`
-          }
-          tooltip={
-            props.app.updateAvailable
-              ? props.app.available?.version
-                ? `Update ${props.app.name} to ${props.app.available.version}`
-                : `Update ${props.app.name}`
-              : `Already on latest${props.app.installed?.version ? ` (${props.app.installed.version})` : ''}`
-          }
-          disabled={!props.app.updateAvailable || props.controls.busy() !== undefined}
-          onClick={() => props.controls.update(props.app.id)}
-        >
-          <Download aria-hidden="true" />
-        </ActionButton>
+        <Show when={props.app.progress && props.controls.cancel}>
+          {(cancel) => (
+            <ActionButton
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`Cancel ${props.app.name}`}
+              tooltip="Cancel"
+              onClick={() => cancel()(props.app.id)}
+            >
+              <X aria-hidden="true" />
+            </ActionButton>
+          )}
+        </Show>
+        <Show when={!(props.app.progress && props.controls.cancel)}>
+          <ActionButton
+            variant="ghost"
+            size="icon-xs"
+            aria-label={
+              props.app.updateAvailable
+                ? `Update ${props.app.name}`
+                : `${props.app.name} is up to date`
+            }
+            tooltip={
+              props.app.updateAvailable
+                ? props.app.available?.version
+                  ? `Update ${props.app.name} to ${props.app.available.version}`
+                  : `Update ${props.app.name}`
+                : `Already on latest${props.app.installed?.version ? ` (${props.app.installed.version})` : ''}`
+            }
+            disabled={!props.app.updateAvailable || props.controls.busy() !== undefined}
+            onClick={() => props.controls.update(props.app.id)}
+          >
+            <Download aria-hidden="true" />
+          </ActionButton>
+        </Show>
         <ActionButton
           variant="ghost"
           size="icon-xs"
@@ -319,13 +365,16 @@ export function InstalledAppTileExtras(props: {
  * An app's mark: the catalog icon when it has one, else the package glyph. A catalog icon keeps
  * its colours whether or not the app is installed. A glyph (SVG) is drawn in the text colour
  * through a mask, since an <img> can't inherit it. `tile` is the Library grid's 72px mark;
- * `summary` is the 40px mark at the head of the install and uninstall dialogs.
+ * `summary` is the 40px mark at the head of the install and uninstall dialogs. An icon that can't be
+ * read shows the package glyph too.
  */
 function AppPackageIcon(props: { app: AppPackage; size: 'tile' | 'summary' }) {
   const summary = () => props.size === 'summary'
+  /** The icon that couldn't be read (its source is slow or down, or the file is another one). */
+  const [unread, setUnread] = createSignal<string>()
   return (
     <Show
-      when={props.app.icon}
+      when={props.app.icon !== unread() && props.app.icon}
       fallback={
         <span
           class={
@@ -355,6 +404,7 @@ function AppPackageIcon(props: { app: AppPackage; size: 'tile' | 'summary' }) {
               <img
                 src={icon()}
                 alt=""
+                onError={() => setUnread(icon())}
                 class="size-full object-contain"
                 loading="lazy"
                 decoding="async"
@@ -364,9 +414,14 @@ function AppPackageIcon(props: { app: AppPackage; size: 'tile' | 'summary' }) {
           >
             <span
               class={`${summary() ? 'size-5' : 'size-8'} bg-foreground mask-(--app-icon) mask-contain mask-center mask-no-repeat`}
-              ref={(element) =>
-                element.style.setProperty('--app-icon', `url("${encodeURI(icon())}")`)
-              }
+              ref={(element) => {
+                const url = icon()
+                element.style.setProperty('--app-icon', `url("${encodeURI(url)}")`)
+                // A mask that doesn't load says nothing and hides the mark; an image reports it.
+                const probe = new Image()
+                probe.addEventListener('error', () => setUnread(url))
+                probe.src = url
+              }}
             />
           </Show>
         </span>
@@ -450,7 +505,10 @@ export function AppPackagesSection(props: {
   const [unreadable, setUnreadable] = createSignal(false)
   /** The sources' catalogs are being read, so what they offer isn't known yet. */
   const [reading, setReading] = createSignal(true)
-  const [busy, setBusy] = createSignal<string>()
+  const [running, setBusy] = createSignal<string>()
+  /** An install this view didn't start: it was closed and opened again, or another window did. */
+  const elsewhere = () => state()?.apps.find((app) => app.progress)?.id
+  const busy = () => running() ?? elsewhere()
   const [consent, setConsent] = createSignal<Consent>()
   const [linkOpen, setLinkOpen] = createSignal(false)
   const [link, setLink] = createSignal('')
@@ -471,8 +529,13 @@ export function AppPackagesSection(props: {
     key: 'app-packages-unreadable',
   })
   createNoticeToast(failure, { key: 'app-packages-failure' })
+  /** The person just switched it on here, and that answer already says so. */
+  const [safeModeChosen, setSafeModeChosen] = createSignal(false)
   createNoticeToast(
-    () => state()?.safeMode?.on && 'Safe mode is on: apps you added or downloaded are off.',
+    () =>
+      state()?.safeMode?.on &&
+      !safeModeChosen() &&
+      'Safe mode is on: apps you added or downloaded are off.',
     { key: 'app-packages-safe-mode' }
   )
   // Removals and sources that didn't answer are toasts: the library keeps its layout.
@@ -480,8 +543,8 @@ export function AppPackagesSection(props: {
     (state()?.revoked ?? [])
       .map((entry) =>
         entry.removedByAdea
-          ? `ADEA removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
-          : `${entry.id} was removed by its publisher: ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
+          ? `ADEA removed ${entry.name ?? entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
+          : `${entry.name ?? entry.id} was removed by its publisher: ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
       )
       .join(' ')
   )
@@ -490,6 +553,16 @@ export function AppPackagesSection(props: {
       .map((source) => `${source.name} ${SOURCE_COPY[source.status] ?? source.status}.`)
       .join(' ')
   )
+  const personalSkips = createMemo(() =>
+    (state()?.personalSkipped ?? [])
+      .map((skip) => `${skip.folder}: ${personalSkipCopy(skip)}.`)
+      .join(' ')
+  )
+  createEffect(personalSkips, (description) => {
+    if (description)
+      notifyWarning('Personal app skipped', { description, key: 'app-packages-personal' })
+    else dismissNotice('app-packages-personal')
+  })
   createEffect(removals, (description) => {
     if (description) notifyWarning('App removed', { description, key: 'app-packages-revoked' })
     else dismissNotice('app-packages-revoked')
@@ -506,6 +579,21 @@ export function AppPackagesSection(props: {
     poll = undefined
   }
   onCleanup(stopPolling)
+  // A personal app added, changed or deleted on disk: its tile's actions come from the new state.
+  const stopListening = props.service.onChanged?.(() => {
+    void props.service.state().then(setState, () => undefined)
+  })
+  if (stopListening) onCleanup(stopListening)
+  createEffect(
+    () => running() === undefined && elsewhere() !== undefined,
+    (follow) => {
+      if (!follow) return
+      const timer = setInterval(() => {
+        void props.service.state().then(setState, () => undefined)
+      }, PROGRESS_POLL_MS)
+      return () => clearInterval(timer)
+    }
+  )
 
   createEffect(state, (next) => {
     if (next) props.onState?.(next)
@@ -537,6 +625,7 @@ export function AppPackagesSection(props: {
         if (app?.updateAvailable) askUpdate(app)
       },
       updateAll: () => void updateAll(),
+      ...(cancel() ? { cancel: (id: string) => cancel()?.(id) } : {}),
       busy,
       ...(props.service.setFullAccess ? { access: (id: string) => setAccessId(id) } : {}),
       share: (id) => void share(id),
@@ -572,10 +661,20 @@ export function AppPackagesSection(props: {
           `Saved ${saved.archive.split(/[\\/]/).at(-1)}. Share its link for Install from link, list it in your team's catalog, or publish it in a GitHub or GitLab release with the adea-app topic.`
         )
     } catch (error) {
-      setFailure(appPackageFailureCopy(failureCode(error)))
+      fail(error)
     } finally {
       setBusy(undefined)
     }
+  }
+
+  /** Says why an action failed; one the person cancelled needs no word. */
+  const fail = (error: unknown) => {
+    const code = failureCode(error)
+    if (code !== 'cancelled') setFailure(appPackageFailureCopy(code))
+  }
+  const cancel = () => {
+    const stop = props.service.cancel
+    return stop && ((id?: string) => void stop(id).catch(() => undefined))
   }
 
   async function run(
@@ -594,16 +693,18 @@ export function AppPackagesSection(props: {
       setState(await action())
       await after?.()
     } catch (error) {
-      setFailure(appPackageFailureCopy(failureCode(error)))
+      fail(error)
     } finally {
       stopPolling()
       setBusy(undefined)
     }
   }
 
-  const loadUpdate = async (id: string) => {
+  /** Loads the new version; answers false when it didn't start. */
+  const loadUpdate = async ({ id, kind }: AppPackage) => {
     const loaded = await props.service.load()
     if (loaded.includes(id)) props.onUpdated?.(id)
+    return loaded.includes(id) || kind !== 'module' || safeModeOn() === true
   }
   const install = (target: Consent) =>
     run(
@@ -627,20 +728,41 @@ export function AppPackagesSection(props: {
         followApp(id)
       }
     )
+  /** A pasted package is downloading; a catalog link is a short read that isn't cancelled. */
+  const readingPackage = () =>
+    running() === 'link' && link().trim() !== '' && !/\.json(?:[?#]|$)/i.test(link().trim())
   const cancelConsent = () => {
     const token = consent()?.token
     setConsent(undefined)
     if (token !== undefined) void props.service.discardStaged(token).catch(() => undefined)
   }
+  /** Counts reads of a link or folder, so closing the dialog can drop the one still running. */
+  let reads = 0
+  let readingLink: string | undefined
+  const closeLink = () => {
+    setLinkOpen(false)
+    if (busy() !== 'link') return
+    cancel()?.()
+    reads += 1
+    setBusy(undefined)
+    if (readingLink !== undefined)
+      void props.service.cancelLink?.(readingLink).catch(() => undefined)
+  }
   /** Reads a link or a picked folder; a package opens the install dialog, a catalog is listed. */
   async function stage(action: () => Promise<AppPackagePreview | 'source' | undefined>) {
     if (busy()) return
     cancelConsent()
+    const read = ++reads
+    readingLink = undefined
     setBusy('link')
     setFailure(undefined)
     setNotice(undefined)
     try {
       const result = await action()
+      if (read !== reads) {
+        if (result && result !== 'source') await props.service.discardStaged(result.token)
+        return
+      }
       if (result === 'source') {
         setLink('')
         setLinkOpen(false)
@@ -651,14 +773,15 @@ export function AppPackagesSection(props: {
         setConsent({ app: result.app, token: result.token })
       }
     } catch (error) {
-      setFailure(appPackageFailureCopy(failureCode(error)))
+      if (read === reads) fail(error)
     } finally {
-      setBusy(undefined)
+      if (read === reads) setBusy(undefined)
     }
   }
   const addLink = () =>
     stage(async () => {
-      const result = await props.service.addLink(link().trim())
+      readingLink = link().trim()
+      const result = await props.service.addLink(readingLink)
       if (result.kind === 'package') return result.preview
       setState(result.state)
       return 'source'
@@ -672,8 +795,9 @@ export function AppPackagesSection(props: {
         return grants ? props.service.update(app.id, grants) : props.service.update(app.id)
       },
       async () => {
-        await loadUpdate(app.id)
-        setNotice(`${app.name} was updated. Restart ADEA to use the new version.`)
+        if (await loadUpdate(app)) setNotice(`${app.name} was updated.`)
+        else setFailure(`${app.name} was updated, but it couldn't start.`)
+        followApp(app.id)
       }
     )
   /** An update that asks for more opens a dialog listing what; any other runs at once. */
@@ -703,14 +827,15 @@ export function AppPackagesSection(props: {
     }, PROGRESS_POLL_MS)
     let updatedCount = 0
     const failedNames: string[] = []
+    const stoppedNames: string[] = []
     try {
       for (const app of autoApps) {
         try {
           setState(await props.service.update(app.id))
-          await loadUpdate(app.id)
+          if (!(await loadUpdate(app))) stoppedNames.push(app.name)
           updatedCount += 1
-        } catch {
-          failedNames.push(app.name)
+        } catch (error) {
+          if (failureCode(error) !== 'cancelled') failedNames.push(app.name)
         }
       }
       if (updatedCount > 0) {
@@ -718,14 +843,16 @@ export function AppPackagesSection(props: {
           needsReview.length > 0
             ? ` ${needsReview.length} ${needsReview.length === 1 ? 'app needs' : 'apps need'} permission review.`
             : ''
-        setNotice(
-          `Updated ${updatedCount} ${updatedCount === 1 ? 'app' : 'apps'}. Restart ADEA to use the new versions.${reviewNote}`
-        )
+        setNotice(`Updated ${updatedCount} ${updatedCount === 1 ? 'app' : 'apps'}.${reviewNote}`)
       }
       if (failedNames.length > 0) {
         setFailure(`Couldn't update ${failedNames.join(', ')}.`)
+      } else if (stoppedNames.length > 0) {
+        setFailure(`Updated, but couldn't start: ${stoppedNames.join(', ')}.`)
       }
       if (needsReview[0]) setUpdating(needsReview[0])
+      // The pressed Update all leaves with the last update.
+      else if (updatedCount > 0) followApp(autoApps[0]!.id)
     } finally {
       stopPolling()
       setBusy(undefined)
@@ -738,16 +865,30 @@ export function AppPackagesSection(props: {
   /** How the app runs with these permissions, for its dialogs. */
   const sandboxCopy = (app: AppPackage, permissions: readonly string[]) =>
     appPackageSandboxCopy(app, permissions, state()?.windowsSandbox)
+  /** What the installed version asked for and wasn't given: an update "without them". */
+  const refused = (app: AppPackage) =>
+    app.fullAccess || !props.service.setGrants
+      ? []
+      : (app.installedPermissions ?? []).filter((item) => !app.installed?.grants.includes(item))
+  const allowAll = (app: AppPackage) =>
+    run(
+      app.id,
+      () => props.service.setGrants!(app.id, app.installedPermissions ?? []),
+      async () => {
+        if (!(await loadUpdate(app))) setFailure(`${app.name} couldn't start.`)
+      }
+    )
   const setFullAccess = (app: AppPackage, on: boolean) =>
     run(
       FULL_ACCESS,
       () => props.service.setFullAccess!(app.id, on),
       async () => {
-        setNotice(
-          on
-            ? `${app.name} has Full access from the next start. Restart ADEA to apply it.`
-            : `${app.name} runs in its sandbox again from the next start.`
-        )
+        if (!(await loadUpdate(app))) setFailure(`${app.name} couldn't start.`)
+        else if (on) setNotice(`${app.name} has Full access.`)
+        else
+          setNotice(
+            `${app.name} runs in its sandbox again. Restart ADEA to clear anything it left running.`
+          )
       }
     )
   const uninstall = (app: AppPackage, keepData: boolean) =>
@@ -768,7 +909,6 @@ export function AppPackagesSection(props: {
       }
     )
 
-  const query = () => props.search.trim().toLowerCase()
   /**
    * What the lists show: apps to install, and installed ones that aren't in the grid (one that
    * failed to load), so they can still be updated or removed.
@@ -777,7 +917,7 @@ export function AppPackagesSection(props: {
     (state()?.apps ?? []).filter(
       (app) =>
         !(app.installed && props.isLoaded?.(app.id)) &&
-        `${app.name} ${app.publisher} ${app.description}`.toLowerCase().includes(query())
+        matchesSearch(`${app.name} ${app.publisher} ${app.description}`, props.search)
     )
   )
   const appSourceKind = (app: AppPackage) =>
@@ -811,7 +951,10 @@ export function AppPackagesSection(props: {
   const setSafeMode = (on: boolean) =>
     run(
       'safe-mode',
-      () => props.service.setSafeMode!(on),
+      () => {
+        setSafeModeChosen(on)
+        return props.service.setSafeMode!(on)
+      },
       async () => {
         await props.service.load()
         setNotice(
@@ -906,12 +1049,14 @@ export function AppPackagesSection(props: {
     <div class="flex flex-col gap-8" data-app-packages="">
       <Show
         when={
-          (listed() && !reading() && state() && apps().length === 0 && query()) ||
+          (listed() && !reading() && state() && apps().length === 0 && props.search.trim()) ||
           (listed() && state() && !linkHost())
         }
       >
         <div class="flex min-w-0 flex-col gap-1 wrap-anywhere" data-app-packages-messages="">
-          <Show when={listed() && !reading() && state() && apps().length === 0 && query()}>
+          <Show
+            when={listed() && !reading() && state() && apps().length === 0 && props.search.trim()}
+          >
             <Text variant="caption">No apps to install match this search.</Text>
           </Show>
           <Show when={listed() && state() && !linkHost()}>
@@ -947,7 +1092,8 @@ export function AppPackagesSection(props: {
                   when={listings().length > 0}
                   fallback={
                     <Text variant="caption">
-                      No {section.kind} apps to install{query() ? ' match this search' : ''}.
+                      No {section.kind} apps to install
+                      {props.search.trim() ? ' match this search' : ''}.
                     </Text>
                   }
                 >
@@ -958,6 +1104,7 @@ export function AppPackagesSection(props: {
                     onInstall={(app) => setConsent({ app })}
                     onUpdate={(app) => askUpdate(app)}
                     onRemove={(app) => setRemoving(app)}
+                    onCancel={cancel() && ((app) => cancel()?.(app.id))}
                   />
                 </Show>
               </section>
@@ -980,6 +1127,7 @@ export function AppPackagesSection(props: {
             onInstall={(app) => setConsent({ app })}
             onUpdate={(app) => askUpdate(app)}
             onRemove={(app) => setRemoving(app)}
+            onCancel={cancel() && ((app) => cancel()?.(app.id))}
           />
         </section>
       </Show>
@@ -1170,10 +1318,34 @@ export function AppPackagesSection(props: {
                   </ul>
                 </div>
               </Show>
+              <Show when={refused(app()).length > 0}>
+                <div class="flex items-start justify-between gap-4" data-refused="">
+                  <div class="flex min-w-0 flex-col gap-1">
+                    <Text variant="caption">Not allowed:</Text>
+                    <ul class="list-disc ps-5" aria-label={`${app().name} refused permissions`}>
+                      <For each={refused(app())}>
+                        {(permission) => (
+                          <li>
+                            <Text variant="caption">{appPermissionCopy(permission)}</Text>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy() !== undefined}
+                    onClick={() => void allowAll(app())}
+                  >
+                    Allow
+                  </Button>
+                </div>
+              </Show>
               <div class="flex items-start justify-between gap-4" data-full-access="">
                 <div class="flex min-w-0 flex-col gap-1">
                   <Text variant="label">Full access</Text>
-                  <Text variant="caption">
+                  <Text id="app-packages-full-access" variant="caption">
                     {state()?.policy?.fullAccess === false
                       ? 'Your organization turned Full access off.'
                       : APP_PACKAGE_FULL_ACCESS_COPY}
@@ -1188,6 +1360,7 @@ export function AppPackagesSection(props: {
                   }
                   onChange={(checked: boolean) => void setFullAccess(app(), checked)}
                   aria-label={`Full access for ${app().name}`}
+                  aria-describedby="app-packages-full-access"
                   children={false}
                 />
               </div>
@@ -1229,19 +1402,15 @@ export function AppPackagesSection(props: {
             <div class="flex min-w-0 flex-col gap-3 wrap-anywhere" data-step="uninstall">
               <AppPackageSummary app={app} version={app.installed?.version} />
               <Text variant="caption">
-                Uninstall keeps its data, so a reinstall picks up where it left off.
+                Uninstall keeps its data and the keys you saved for it, so a reinstall picks up
+                where it left off.
               </Text>
             </div>
           </ModalDialog>
         )}
       </Show>
 
-      <ModalDialog
-        open={linkOpen()}
-        onClose={() => setLinkOpen(false)}
-        title="Install from link"
-        class="max-w-lg"
-      >
+      <ModalDialog open={linkOpen()} onClose={closeLink} title="Install from link" class="max-w-lg">
         <form
           class="flex flex-wrap items-center gap-2"
           data-step="link"
@@ -1262,15 +1431,31 @@ export function AppPackagesSection(props: {
             readonly={busy() !== undefined}
             onInput={(event) => setLink(event.currentTarget.value)}
           />
-          <Button type="submit" size="sm" disabled={busy() !== undefined || !link().trim()}>
-            Add
-          </Button>
+          <Show
+            when={readingPackage() && cancel()}
+            fallback={
+              <Button
+                type="submit"
+                size="sm"
+                disabled={!link().trim()}
+                aria-disabled={busy() !== undefined ? 'true' : undefined}
+              >
+                Add
+              </Button>
+            }
+          >
+            {(stop) => (
+              <Button type="button" size="sm" variant="outline" onClick={() => stop()()}>
+                Cancel
+              </Button>
+            )}
+          </Show>
           <Show when={props.service.stageFolder}>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={busy() !== undefined}
+              aria-disabled={busy() !== undefined ? 'true' : undefined}
               onClick={() => void pickFolder()}
             >
               Choose folder

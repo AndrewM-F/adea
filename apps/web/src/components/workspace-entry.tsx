@@ -65,7 +65,7 @@ if (typeof window !== 'undefined') {
 // route's recoverable error component (pinned by start/browser/entry.e2e.ts).
 const WorkspaceNavigationEntry = lazyComponent(
   () => import('./workspace-navigation-entry').then(({ WorkspaceNavigationEntry: Entry }) => Entry),
-  { loading: () => <WorkspaceEntryLoading /> }
+  { loading: () => <WorkspaceEntryLoading />, essential: true }
 )
 
 export function WorkspaceEntry({

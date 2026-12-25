@@ -40,6 +40,7 @@ function computer(options: { keys?: Key[]; own?: string[]; hostUp?: boolean } = 
     own: options.own ?? [],
     hostUp: options.hostUp ?? true,
     copies: [] as Key[],
+    declined: [] as string[],
     connections: [] as { ref: string; provider: string; from: string; status: string }[],
     lead: undefined as { connectionRef: string; providerModel: string } | undefined,
     secrets: [] as string[],
@@ -84,15 +85,23 @@ function computer(options: { keys?: Key[]; own?: string[]; hostUp?: boolean } = 
       return { connection: state.keys.find((entry) => entry.credentialId === credentialId) }
     },
     revokeProviderKey: async (_workspace: string, credentialId: string) => {
-      const gone = state.keys.find((entry) => entry.credentialId === credentialId)!
+      const gone = [...state.keys, ...state.copies].find(
+        (entry) => entry.credentialId === credentialId
+      )!
       state.keys = state.keys.filter((entry) => entry !== gone)
+      // As on the desktop: a copy the workspace removed is not made again.
+      if (state.copies.includes(gone)) state.declined.push(gone.connectorRef)
+      state.copies = state.copies.filter((entry) => entry !== gone)
       return { connection: { ...gone, status: 'revoked' } }
     },
     syncMachineProviderKeys: async () => {
       served()
       const before = state.copies
       state.copies = state.keys
-        .filter((entry) => !state.own.includes(entry.provider))
+        .filter(
+          (entry) =>
+            !state.own.includes(entry.provider) && !state.declined.includes(entry.connectorRef)
+        )
         .map((entry) => ({
           ...entry,
           credentialId: entry.credentialId.replace('01J', '01K'),
@@ -166,7 +175,11 @@ function computer(options: { keys?: Key[]; own?: string[]; hostUp?: boolean } = 
 
 const disposers: (() => void)[] = []
 let workspaces = 0
-function mount(client: Client, connections?: Connections) {
+function mount(
+  client: Client,
+  connections?: Connections,
+  scope: 'machine' | 'workspace' = 'machine'
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div')
   document.body.append(host)
@@ -178,7 +191,7 @@ function mount(client: Client, connections?: Connections) {
           <ProvidersPane
             client={client}
             workspaceId={workspaceId}
-            scope="machine"
+            scope={scope}
             {...(connections ? { connections } : {})}
           />
         </QueryClientProvider>
@@ -193,6 +206,10 @@ const named = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].findLast(
     (item) => item.getAttribute('aria-label') === name || item.textContent?.trim() === name
   )
+const close = () => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+}
 const press = async (name: string) => {
   await until(() => Boolean(named(name)), name)
   const item = named(name)!
@@ -208,6 +225,7 @@ const type = async (selector: string, value: string) => {
   input.dispatchEvent(new Event('input', { bubbles: true }))
   await promisesSettled()
 }
+const inNewKeyField = () => document.activeElement?.getAttribute('aria-label') === 'New OpenAI key'
 const submit = (label: string) =>
   document
     .querySelector(`form[aria-label="${label}"]`)!
@@ -401,4 +419,116 @@ test('a replacement being typed is dropped when another key takes that one over'
   pc.state.keys = [key('B', 'openai', 'work')]
   await queryClient.invalidateQueries()
   await until(() => !field('input[aria-label="New OpenAI key"]'), 'the form to close')
+})
+
+test('sign-ins that could not be read at first are read again when Add provider opens', async () => {
+  let ready = false
+  const connections = {
+    load: async () => {
+      if (!ready) throw new Error('the desktop runtime is not connected')
+      return {
+        connections: { availableHarnesses: [{ harnessId: 'claude-code', auth: 'required' }] },
+      }
+    },
+  } as unknown as Connections
+  mount(computer().client, connections)
+  await until(() => Boolean(named('Add provider')), 'the page')
+  await promisesSettled()
+  ready = true
+  await press('Add provider')
+  await press('Sign in with a subscription')
+  await until(() => Boolean(named('Sign in to Anthropic')), 'the sign-in')
+})
+
+test('a key added just before Settings closes is set up and reported', async () => {
+  const pc = computer()
+  let open!: () => void
+  pc.state.gate = new Promise((resolve) => (open = resolve))
+  mount(pc.client)
+  await openAddKey()
+  await type('#provider-key', SECRET)
+  submit('Add an API key')
+  await promisesSettled()
+  close()
+  open()
+  await until(() => pc.active().length === 1, 'the models')
+  await until(() => recordedTitles().some((title) => title.includes('connected')), 'the outcome')
+})
+
+test('a key refused just after Settings closes is reported', async () => {
+  const pc = computer()
+  let refuse!: () => void
+  pc.state.gate = new Promise((_, reject) => {
+    refuse = () => reject(new ApiClientError('unavailable', 503, 'machine_keys_unavailable'))
+  })
+  mount(pc.client)
+  await openAddKey()
+  await type('#provider-key', SECRET)
+  submit('Add an API key')
+  await promisesSettled()
+  close()
+  refuse()
+  await until(() => recordedTitles().length > 0, 'the outcome')
+})
+
+test("a workspace that removed this computer's key is not said to have its own", async () => {
+  const pc = computer({ keys: [key('A', 'openai'), key('B', 'openai', 'work')], own: ['openai'] })
+  mount(pc.client)
+  await until(() => Boolean(picker()), 'the key picker')
+  await promisesSettled()
+  pick(id('A'))
+  await until(() => recordedTitles().length > 0, 'an answer')
+  // The workspace's own list holds no OpenAI key: it gave its copy up, it did not replace it.
+  expect(recordedTitles().join(' ')).not.toContain('keeps its own')
+})
+
+test('Replace key puts the cursor in the new key field', async () => {
+  const pc = computer({ keys: [key('A', 'openai')] })
+  mount(pc.client)
+  await press('OpenAI key actions')
+  await press('Replace key')
+  await until(inNewKeyField, 'focus in the new key field')
+})
+
+test('the provider picker shows one arrow', async () => {
+  mount(computer({ keys: [] }).client)
+  await openAddKey()
+  expect(named('Show providers')!.querySelectorAll('svg')).toHaveLength(1)
+})
+
+test("removing one of this computer's keys from a workspace does not say it left the computer", async () => {
+  const pc = computer({ keys: [key('A', 'openai'), key('B', 'openai', 'work')] })
+  await (
+    pc.client as unknown as { syncMachineProviderKeys: () => Promise<unknown> }
+  ).syncMachineProviderKeys()
+  mount(pc.client, undefined, 'workspace')
+  await press('OpenAI key actions')
+  await press('Remove key')
+  await until(() => Boolean(document.querySelector('[role="alertdialog"]')), 'the question')
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
+    'This computer keeps the key.'
+  )
+  await press('Remove')
+  await until(() => recordedTitles().includes('OpenAI now uses the Main key.'), 'the next key')
+  expect(pc.state.copies.map((copy) => copy.connectorRef)).toEqual(['connector:openai'])
+  expect(pc.state.keys).toHaveLength(2)
+})
+
+test('closing the new key field returns to the key menu it was opened from', async () => {
+  const pc = computer({ keys: [key('A', 'openai')] })
+  mount(pc.client)
+  await press('OpenAI key actions')
+  await press('Replace key')
+  await until(inNewKeyField, 'focus in the new key field')
+  await press('Cancel')
+  await promisesSettled()
+  expect(document.activeElement).toBe(named('OpenAI key actions')!)
+
+  await press('OpenAI key actions')
+  await press('Replace key')
+  await until(inNewKeyField, 'focus in the new key field again')
+  await type('input[aria-label="New OpenAI key"]', SECRET)
+  submit('Replace the OpenAI key')
+  await until(() => !field('input[aria-label="New OpenAI key"]'), 'the field to close')
+  expect(document.activeElement).toBe(named('OpenAI key actions')!)
 })

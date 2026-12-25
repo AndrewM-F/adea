@@ -7,7 +7,9 @@
 //      Daily descriptor (bytes must hash to the listed SHA-256) and a one-byte range of every
 //      updater and CLI archive. The site serves listed GitHub assets for a tag whose R2 folder
 //      holds only release.json (adea-ai/misc/site worker/github-receipt-origin.ts).
-//   4. <app>/channels/daily.json last, with the same bytes as release.json. A newer Daily is never
+//   4. <app>/install/install.sh and install.ps1, when the caller passes them: the scripts that
+//      https://adea.dev/install.sh and install.ps1 serve, from the released commit.
+//   5. <app>/channels/daily.json last, with the same bytes as release.json. A newer Daily is never
 //      replaced by an older tag.
 // Any failure leaves the previous pointer in place. A rerun is idempotent.
 import { createHash } from 'node:crypto'
@@ -35,6 +37,9 @@ export interface AssetRow {
   sha256: string
 }
 
+/** The install scripts adea.dev serves from the bucket. */
+export type InstallerName = 'install.sh' | 'install.ps1'
+
 /** One row of the release ledger. */
 export interface LedgerRow {
   tag?: string
@@ -47,7 +52,8 @@ export interface LedgerRow {
 /** The metadata store for the release bucket. */
 export interface ReleaseStore {
   read(key: string): Promise<string | null>
-  write(key: string, text: string): Promise<void>
+  /** Stored as JSON unless `type` says otherwise. */
+  write(key: string, text: string, type?: string): Promise<void>
 }
 
 /** One anonymous read of the public feed. */
@@ -167,8 +173,8 @@ export function r2Store(
       if (!(await file.exists())) return null
       return file.text()
     },
-    async write(key, text) {
-      await client.write(key, text, { type: 'application/json' })
+    async write(key, text, type = 'application/json') {
+      await client.write(key, text, { type })
     },
   }
 }
@@ -261,6 +267,7 @@ export async function advanceGithubDaily({
   sourceSha,
   publishedAt,
   assets,
+  installers = {},
   store,
   readPublic,
   log = console.log,
@@ -272,6 +279,8 @@ export async function advanceGithubDaily({
   sourceSha: string
   publishedAt?: string
   assets: readonly AssetInput[]
+  /** The install scripts to serve beside this Daily. */
+  installers?: Partial<Record<InstallerName, string>>
   store: ReleaseStore
   readPublic: ReadPublic
   log?: (message: string) => void
@@ -314,6 +323,12 @@ export async function advanceGithubDaily({
   ) {
     log(`Daily stays on ${currentTag}: it is newer than ${tag}`)
     return { advanced: false, daily: currentTag }
+  }
+  for (const [name, text] of Object.entries(installers)) {
+    require(text.trim() !== '', `${name} is empty`)
+    const key = `${app}/install/${name}`
+    if ((await store.read(key)) !== text) await store.write(key, text, 'text/plain')
+    require((await store.read(key)) === text, `${key} did not read back`)
   }
   if (current !== published) await store.write(channelKey, published)
   require((await store.read(channelKey)) === published, `${channelKey} did not read back`)

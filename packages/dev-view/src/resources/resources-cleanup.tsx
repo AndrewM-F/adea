@@ -24,6 +24,7 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 import { commandError } from './resources-stop-dialog'
 import {
   formatSize,
+  rowIdentity,
   type CleanupCandidate,
   type ReviewFlag,
   type ServerRow,
@@ -383,7 +384,12 @@ export function CleanupReview(props: {
                               )}
                             </Show>
                           </span>
-                          <span class="dev-resources__row-detail">{item().reason}</span>
+                          <span
+                            class="dev-resources__row-detail dev-resources__truncate"
+                            title={item().row.detail}
+                          >
+                            {[item().reason, rowIdentity(item().row)].filter(Boolean).join(' · ')}
+                          </span>
                         </span>
                         <Button
                           type="button"

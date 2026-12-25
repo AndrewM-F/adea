@@ -116,3 +116,23 @@ describe('desktop runtime session projection pagination', () => {
     await expect(runtime.projection(SCOPE)).rejects.toThrow(/duplicate ids/i)
   })
 })
+
+test('a request the shell never received is refused in words a person can read', async () => {
+  // What fetch throws while the shell is gone: Chromium's words, then WebKit's.
+  for (const words of ['Failed to fetch', 'Load failed']) {
+    const runtime = installRuntime(async () => {
+      throw new TypeError(words)
+    })
+    const answer = await runtime.execute({
+      operation: 'dev.machine.list',
+      requestId: 'request-1',
+      scope: SCOPE,
+      body: {},
+    } as DevCommand)
+    expect(answer.ok ? undefined : answer.error).toMatchObject({
+      code: 'channel_unauthenticated',
+      message: "Adea isn't answering. Try again.",
+      retryable: true,
+    })
+  }
+})

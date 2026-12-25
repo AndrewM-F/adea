@@ -58,7 +58,9 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
   }
 }
 
-async function openBoard(overrides: Partial<ComponentProps<typeof TaskBoard>> = {}) {
+type BoardProps = ComponentProps<typeof TaskBoard>
+
+async function openBoard(overrides: Partial<BoardProps> = {}, Board = TaskBoard) {
   const [tasks, setTasks] = createSignal<readonly TaskSummary[]>([task()])
   const [selected, setSelected] = createSignal<string | null>(null)
   const root = document.createElement('div')
@@ -66,7 +68,7 @@ async function openBoard(overrides: Partial<ComponentProps<typeof TaskBoard>> = 
   mounted.push(
     render(
       () => (
-        <TaskBoard
+        <Board
           agents={[]}
           busy={false}
           onArchive={noop}
@@ -352,4 +354,104 @@ test('edits refused as their account signs out are not shown to the next one', a
   const next = await openBoard()
   await next.openTask()
   expect(description().value).toBe('Say what ships')
+})
+
+/** The board of an app that has just started: nothing the last one had in memory is there. */
+const restarted = async (overrides: Partial<BoardProps> = {}) => {
+  for (const dispose of mounted.splice(0)) dispose()
+  document.body.innerHTML = ''
+  for (const id of ['../../src/task-drafts', '../../src/task-board'])
+    delete require.cache[require.resolve(id)]
+  const fresh = (await import('../../src/task-board')) as { TaskBoard: typeof TaskBoard }
+  expect(fresh.TaskBoard).not.toBe(TaskBoard)
+  return openBoard(overrides, fresh.TaskBoard)
+}
+
+test('edits whose save failed, or never got an answer, are there after a restart', async () => {
+  const { write, refuse } = refusable()
+  const board = await openBoard({ onUpdate: write })
+  await board.openTask()
+  type(description(), 'A long description')
+  await press('Save')
+  await closed()
+  const unanswered = await restarted({ onUpdate: write })
+  await unanswered.openTask()
+  expect(description().value).toBe('A long description')
+  await press('Save')
+  await closed()
+  refuse()
+  await closed()
+  const sent: unknown[] = []
+  const failed = await restarted({ onUpdate: async (_task, update) => void sent.push(update) })
+  await failed.openTask()
+  expect(description().value).toBe('A long description')
+  await press('Save')
+  await closed()
+  expect(sent).toEqual([{ objective: 'A long description' }])
+  const saved = await restarted()
+  await saved.openTask()
+  expect(description().value).toBe('Say what ships')
+})
+
+test('a new task that was not made is there after a restart, and is made once', async () => {
+  const { write, refuse } = refusable()
+  const keys: string[] = []
+  const board = await openBoard({
+    onCreate: (_input, key) => {
+      keys.push(key)
+      return write()
+    },
+  })
+  await board.openNew()
+  type(titleField(), 'Plan the offsite')
+  await press('Create task')
+  refuse()
+  await settle()
+  const again = await restarted({ onCreate: async (_input, key) => void keys.push(key) })
+  await again.openNew()
+  expect(titleField().value).toBe('Plan the offsite')
+  await press('Create task')
+  await closed()
+  expect(keys).toHaveLength(2)
+  expect(keys[1]).toBe(keys[0]!)
+  const made = await restarted()
+  await made.openNew()
+  expect(titleField().value).toBe('')
+})
+
+test('words still being typed are there after a restart', async () => {
+  const board = await openBoard()
+  await board.openNew()
+  type(titleField(), 'Plan the offsite')
+  type(description(), 'Two days by the sea')
+  const again = await restarted()
+  await again.openNew()
+  expect(titleField().value).toBe('Plan the offsite')
+  expect(description().value).toBe('Two days by the sea')
+  await press('Cancel')
+  await closed()
+  await again.openTask()
+  type(description(), 'A long description')
+  const edited = await restarted()
+  await edited.openTask()
+  expect(description().value).toBe('A long description')
+  await press('Cancel')
+  await closed()
+  const closedBoth = await restarted()
+  await closedBoth.openTask()
+  expect(description().value).toBe('Say what ships')
+})
+
+test('a new task the person closed the panel on stays gone', async () => {
+  const board = await openBoard({
+    onCreate: async () => Promise.reject(new TypeError('Failed to fetch')),
+  })
+  await board.openNew()
+  type(titleField(), 'Plan the offsite')
+  await press('Create task')
+  await press('Cancel')
+  await closed()
+  const again = await restarted()
+  await again.openNew()
+  expect(titleField().value).toBe('')
 })

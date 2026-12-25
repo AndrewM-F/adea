@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { until } from '../../../packages/dev-view/tests/until'
 import { createRuntimeConnectionInventory } from '../shell/src/dev-runtime/discovery/inventory'
 import { harnessFamilySpec } from '../shell/src/dev-runtime/discovery/families'
 import {
@@ -309,6 +310,24 @@ describe('login shell PATH', () => {
         rmSync(directory, { recursive: true, force: true })
       }
     }, 15_000)
+
+    test('a profile slower than the wait still adds its PATH when it finishes', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'adea-login-path-'))
+      try {
+        const shell = scriptedShell(
+          directory,
+          'sleep 6\nPATH="$PATH:/opt/profile/bin" exec /bin/sh -c "$2"'
+        )
+        const env: Record<string, string | undefined> = { SHELL: shell, PATH: '/usr/bin:/bin' }
+        await importLoginShellPath(env)
+        // The first scan goes ahead without it.
+        expect(env['PATH']).toBe('/usr/bin:/bin')
+        const both = '/usr/bin:/bin:/opt/profile/bin'
+        await until(() => env['PATH'] === both, 'the late PATH', 10_000)
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
+    }, 20_000)
 
     test('a shell that prints no marked PATH or fails leaves PATH as it was', async () => {
       const directory = mkdtempSync(join(tmpdir(), 'adea-login-path-'))

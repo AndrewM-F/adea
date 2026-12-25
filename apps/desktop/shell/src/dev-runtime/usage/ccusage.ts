@@ -41,6 +41,8 @@ const CCUSAGE_TIMEOUT_MS = 180_000
 const CCUSAGE_OUTPUT_CAP_BYTES = 32 * 1024 * 1024
 /** A cached report is served for this long before a request rescans. */
 const CCUSAGE_CACHE_MS = 5 * 60_000
+/** The most models one agent's row may carry (the wire decoder refuses more). */
+const MODELS_PER_AGENT = 64
 
 export class UsageHostError extends Error {
   constructor(
@@ -197,7 +199,7 @@ function parseAgent(entry: unknown, path: string): UsageAgentRow {
   return {
     agent: str(item.agent, `${path}.agent`).slice(0, 64),
     ...tokenCounts(item, path, item.totalCost, `${path}.totalCost`),
-    models: parseModels(item.modelBreakdowns, `${path}.modelBreakdowns`).slice(0, 64),
+    models: parseModels(item.modelBreakdowns, `${path}.modelBreakdowns`).slice(0, MODELS_PER_AGENT),
   }
 }
 
@@ -485,7 +487,11 @@ function mergeRows(period: string, rows: readonly UsageReportRow[]): UsageReport
     return {
       agent,
       ...sum(parts),
-      models: [...byModel].map(([model, items]) => ({ model, ...sum(items) })),
+      // A row carries this many models at most; a long range keeps the most used.
+      models: [...byModel]
+        .map(([model, items]) => ({ model, ...sum(items) }))
+        .toSorted((a, b) => Number(BigInt(b.totalTokens) - BigInt(a.totalTokens)))
+        .slice(0, MODELS_PER_AGENT),
     }
   })
   return { period, ...sum(agents), agents }

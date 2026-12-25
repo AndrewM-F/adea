@@ -27,6 +27,11 @@ const folder = (label: string, canonicalRoot: string) => ({
   state: 'active',
 })
 
+const repositoryOf = (url: string) => {
+  const remote = parseGitRemote(url)
+  return remote && `${remote.ownerPath}/${remote.repository}`
+}
+
 describe('project picker model', () => {
   test('a pick names the project after its folder or repository', () => {
     expect(inferProjectTitleFromPath('/Users/me/Developer/adea/')).toBe('adea')
@@ -78,6 +83,16 @@ describe('project picker model', () => {
     expect(parseGitRemote('http://github.com/a/b')).toBeUndefined()
     expect(parseGitRemote('https://github.com/only-owner')).toBeUndefined()
     expect(parseGitRemote('-uhttps://github.com/a/b')).toBeUndefined()
+  })
+
+  // Copied from the browser's address bar: the clone was of `o/r/tree/main`, named "main".
+  test('the address of a page in a repository names that repository', () => {
+    expect(repositoryOf('https://github.com/o/r/tree/main')).toBe('o/r')
+    expect(repositoryOf('https://github.com/o/r/blob/main/src/app.ts')).toBe('o/r')
+    expect(repositoryOf('https://github.com/o/r/issues')).toBe('o/r')
+    expect(repositoryOf('https://gitlab.com/g/sub/r/-/tree/main')).toBe('g/sub/r')
+    expect(repositoryOf('https://git.example.com/g/r/-/issues')).toBe('g/r')
+    expect(repositoryOf('https://git.example.com/scm/team/app.git')).toBe('scm/team/app.git')
   })
 
   test('owner/repo shorthand reads as a GitHub URL (T3)', () => {

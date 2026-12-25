@@ -10,6 +10,13 @@ export const DESKTOP_BROWSER_OPEN_FAILED = 'browser_open_failed'
 export const DESKTOP_SIGN_IN_LINK_MESSAGE =
   'Your browser didn’t open. Copy the sign-in link and open it in your browser. ADEA reopens on its own.'
 
+/** What a sign-in that could not start says. The attempt is kept in the system keyring, or not at all. */
+export function desktopSignInStartFailureMessage(error: unknown): string {
+  return error instanceof Error && error.message.startsWith('credential store unavailable')
+    ? 'ADEA couldn’t use your system keyring to sign in. Set up or unlock it, then restart ADEA.'
+    : 'Couldn’t open sign-in. Nothing changed.'
+}
+
 export type DesktopSignInStart = { opened: true } | { opened: false; link: string }
 
 /**

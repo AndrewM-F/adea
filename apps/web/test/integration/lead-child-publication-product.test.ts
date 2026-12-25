@@ -16,6 +16,7 @@ import {
   workspaceMemberships,
   workspaces,
   type DatabaseConnection,
+  type LeadTurnPushFact,
 } from '@adea-ai/db'
 import { createLeadTurnProduct } from '../../src/server/lead-turn-product'
 import type { LeadRuntimeAdapter } from '../../src/server/lead-turn-runtime'
@@ -199,6 +200,58 @@ describe.skipIf(!url)('connected child terminal to canonical timeline', () => {
     expect(emitted[0]).toMatchObject({
       bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'completed' },
     })
+  })
+
+  test('each time a turn or its job starts waiting for its person is its own fact', async () => {
+    const f = await fixture()
+    const turnFacts: LeadTurnPushFact[] = []
+    let state: 'running' | 'awaiting_input' = 'running'
+    let revision = 1
+    let clock = Date.now()
+    const children = await f.adapter.children!({} as never, {} as never)
+    const { outcome: _, ...child } = (children as { children: Record<string, unknown>[] })
+      .children[0]!
+    const product = createLeadTurnProduct(connection.db, {
+      adapter: {
+        ...f.adapter,
+        status: async () => ({
+          ...f.binding,
+          state,
+          status: { state, observedAt: new Date((clock += 60_000)).toISOString() },
+        }),
+        children: async () => ({
+          ...(children as object),
+          children: [{ ...child, state, revision, awaitingInput: state === 'awaiting_input' }],
+        }),
+      } as unknown as LeadRuntimeAdapter,
+      notify: (_workspaceId, _intentId, facts) => void turnFacts.push(...facts),
+    })
+    for (const next of [
+      'running',
+      'awaiting_input',
+      'awaiting_input',
+      'running',
+      'awaiting_input',
+    ] as const) {
+      if (next !== state) revision += 1
+      state = next
+      for (const read of [product.status, product.children]) await read(f.scope)
+    }
+    // Another page's older answer lands late, and the next read finds the same wait again.
+    for (const [late, at] of [
+      ['running', revision - 1],
+      ['awaiting_input', revision],
+    ] as const) {
+      state = late
+      revision = at
+      await product.children(f.scope)
+    }
+    const waits = turnFacts.filter(({ kind }) => kind === 'awaiting_input')
+    const turn = waits.filter(({ delegationId }) => !delegationId)
+    expect(new Set(turn.map(({ eventKey }) => eventKey)).size).toBe(1)
+    expect(new Set(turn.flatMap(({ again }) => again ?? [])).size).toBe(2)
+    const jobs = waits.filter(({ delegationId }) => delegationId)
+    expect(new Set(jobs.map(({ eventKey }) => eventKey)).size).toBe(2)
   })
 
   test('a retained lead refusal remains visible in a fresh product snapshot', async () => {

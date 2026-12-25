@@ -41,6 +41,7 @@ const toastText = () =>
 const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
 const { UsageApp } = await import('../src/usage-app/app')
+const { UsageClientError } = await import('../src/usage-app/client')
 const { pause } = await import('./until')
 
 // Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
@@ -210,8 +211,10 @@ function answering(
       if (command.operation !== 'dev.usage.report') return { ok: true, value: enabled }
       reports.push(command.body)
       const answered = answer(command.body)
-      if (answered instanceof Error)
-        return { ok: false, error: { code: 'unavailable', message: answered.message } }
+      if (answered instanceof Error) {
+        const code = answered instanceof UsageClientError ? answered.code : 'unavailable'
+        return { ok: false, error: { code, message: answered.message } }
+      }
       return { ok: true, value: { ...reportFor(command.body), ...answered } }
     },
   } as unknown as DevRuntimeService
@@ -399,6 +402,26 @@ describe('Usage app view (#251)', () => {
     expect(text()).toContain('Claude Code 5-hour blocks')
   })
 
+  test('opens when the browser refuses storage', async () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get: () => {
+        throw new DOMException('Access is denied for this document.', 'SecurityError')
+      },
+    })
+    try {
+      const { runtime } = fakeRuntime({})
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      disposers.push(render(() => <UsageApp runtime={runtime} />, container))
+      await waitFor(() => (container.textContent ?? '').includes('By agent'), 'the report')
+    } finally {
+      if (own) Object.defineProperty(globalThis, 'localStorage', own)
+      else Reflect.deleteProperty(globalThis, 'localStorage')
+    }
+  })
+
   test('the loading bar alone holds the page until Usage knows its state', async () => {
     const { runtime, release } = fakeRuntime({ holdStatus: true })
     const container = document.createElement('div')
@@ -521,6 +544,38 @@ describe('Usage app view (#251)', () => {
     expect(document.activeElement === refresh).toBe(true)
   })
 
+  test('the arrow keys read the chart one period at a time', async () => {
+    const { runtime } = answering(() => ({
+      rows: [
+        row('2026-11-09', { claude: { tokens: 1, cost: 2_000_000 } }),
+        row('2026-11-10', { claude: { tokens: 1, cost: 3_000_000 } }),
+      ],
+    }))
+    const { container, text } = mountAt(runtime, () => new Date(2026, 10, 10, 12))
+    await waitFor(() => text().includes('By agent'), 'the report')
+    const cursor = container.querySelector<HTMLInputElement>('figure input[type="range"]')!
+    const readout = () => container.querySelector('.dev-usage__readout')?.textContent
+    // What an arrow key does to a range in the browser.
+    const step = async (by: number) => {
+      cursor.value = String(Number(cursor.value) + by)
+      cursor.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await pause(0)
+    }
+    expect(readout()).toBeUndefined()
+    cursor.focus()
+    await pause(0)
+    // It starts on the newest period, and shows the same words to the eye and to a screen reader.
+    expect(cursor.value).toBe(cursor.max)
+    expect(readout()).toEndWith(': $3.00')
+    expect(cursor.getAttribute('aria-valuetext')).toBe(readout()!)
+    await step(-1)
+    expect(readout()).toEndWith(': $2.00')
+    expect(cursor.getAttribute('aria-valuetext')).toBe(readout()!)
+    cursor.blur()
+    await pause(0)
+    expect(readout()).toBeUndefined()
+  })
+
   // Each value was rounded to whole millions: a day of 300,000 tokens was drawn as "0M".
   test('the token chart labels a day under a million tokens with its count', async () => {
     const { runtime } = answering(() => ({
@@ -571,6 +626,37 @@ describe('Usage app view (#251)', () => {
     const { text } = mountAt(runtime, () => new Date(2026, 10, 10, 12))
     await waitFor(() => text().includes('No usage in the last 14 days'), 'the empty state')
     expect(text()).not.toContain('transcripts on this Mac')
+  })
+
+  test('an active 5-hour window without a price says so instead of $0.00', async () => {
+    const at = new Date('2026-11-10T12:00:00.000Z')
+    const block = {
+      id: 'b',
+      startTime: '2026-11-10T08:00:00.000Z',
+      endTime: '2026-11-10T13:00:00.000Z',
+      active: true,
+      gap: false,
+      totalTokens: '10',
+      costMicros: '0',
+      models: ['new-model'],
+    }
+    const { runtime } = answering((body) => ({
+      generatedAt: at.toISOString(),
+      ...(body.granularity === 'blocks' ? { rows: [], blocks: [block] } : {}),
+    }))
+    const { container, press, text } = mountAt(runtime, () => at)
+    await waitFor(() => text().includes('By agent'), 'the report')
+    press('5-hour blocks')
+    await waitFor(() => text().includes('Claude 5-hour window'), 'the active window')
+    expect(container.querySelector('.dev-usage__big')!.textContent).toBe('No price')
+  })
+
+  // Every scan reads all transcripts, whatever range is on screen.
+  test('a scan that timed out does not advise a shorter range', async () => {
+    const { runtime } = answering(() => new UsageClientError('timeout', 'too slow'))
+    const { text } = mountAt(runtime, () => new Date(2026, 10, 10, 12))
+    await waitFor(() => text().includes("Usage couldn't run"), 'the error state')
+    expect(text()).toContain('Timed out. Try again.')
   })
 
   // The host keeps 5-hour blocks in a scan of their own: a fresh daily report said nothing about it.

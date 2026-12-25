@@ -111,7 +111,10 @@ export function createOctyProactiveRunner(options: OctyProactiveRunnerOptions) {
       for (const automation of await service.list(workspaceId)) {
         const kind = automation.builtInKind
         if (!kind) continue
-        const runs = (await service.runs(workspaceId, automation.automationId)).slice(0, RUNS_READ)
+        // The host lists the newest first; the conversation reads oldest first.
+        const runs = (await service.runs(workspaceId, automation.automationId))
+          .slice(0, RUNS_READ)
+          .toReversed()
         for (const run of runs) {
           if (
             settled.has(run.runId) ||

@@ -1,3 +1,4 @@
+import { matchesSearch } from '@adea-ai/ui/lib/text'
 import type { ApiGroupSelection } from '@adea-ai/api-client'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -28,7 +29,16 @@ import { InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Bot, EllipsisVertical, Lock, Search, X } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -62,6 +72,8 @@ import {
   type GroupStandingView,
   type RosterDraft,
 } from './group-audience-model'
+import { focusDropped } from './keep-focus'
+import { keyedRows } from './keyed-rows'
 
 /** What the server needs to replace a group's roster: who should be in it, and the version seen. */
 export type GroupRosterSaveRequest = Readonly<{
@@ -175,10 +187,7 @@ function MemberPicker(props: {
     )
   )
   const chosen = createMemo(() => new Set(props.selected))
-  const matches = (label: string, detail: string) => {
-    const text = query().trim().toLocaleLowerCase()
-    return !text || `${label} ${detail}`.toLocaleLowerCase().includes(text)
-  }
+  const matches = (label: string, detail: string) => matchesSearch(`${label} ${detail}`, query())
   const shownHumans = createMemo(() =>
     humans().filter(({ detail, label }) => matches(label, detail))
   )
@@ -197,38 +206,43 @@ function MemberPicker(props: {
     const names = agents().map(({ choice }) => choice.name)
     return new Set(names).size !== names.length
   })
-  const row = (item: {
-    choice: { key: string }
-    code?: string
-    detail: string
-    kind: 'agent' | 'user'
-    label: string
-  }) => (
+  // Keyed: every pick and each re-read of the group brings new objects, and a rebuilt row or token
+  // would drop the focus on it.
+  const humanRows = keyedRows(shownHumans, ({ choice }) => choice.key)
+  const agentRows = keyedRows(shownAgents, ({ choice }) => choice.key)
+  const tokenRows = keyedRows(tokens, ({ choice }) => choice.key)
+  const [search, setSearch] = createSignal<HTMLInputElement>()
+  const row = (
+    kind: 'agent' | 'user',
+    item: Accessor<
+      Readonly<{ choice: { agentId?: string; key: string }; detail: string; label: string }>
+    >
+  ) => (
     <li
       class={cn('flex items-center gap-2.5 rounded-md px-2 py-1.5', {
-        'bg-primary-subtle': chosen().has(item.choice.key),
+        'bg-primary-subtle': chosen().has(item().choice.key),
       })}
-      data-choice-key={item.choice.key}
-      data-choice-selected={chosen().has(item.choice.key) ? '' : undefined}
+      data-choice-key={item().choice.key}
+      data-choice-selected={chosen().has(item().choice.key) ? '' : undefined}
     >
-      <MemberAvatar kind={item.kind} label={item.label} />
+      <MemberAvatar kind={kind} label={item().label} />
       <div class="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
         <Checkbox
           class="items-center"
-          checked={chosen().has(item.choice.key)}
+          checked={chosen().has(item().choice.key)}
           disabled={props.disabled}
-          onChange={() => props.onToggle(item.choice.key)}
-          aria-invalid={props.problems[item.choice.key] ? 'true' : undefined}
+          onChange={() => props.onToggle(item().choice.key)}
+          aria-invalid={props.problems[item().choice.key] ? 'true' : undefined}
         >
           <div class="flex min-w-0 flex-1 flex-col gap-0.5">
             <CheckboxLabel class="min-w-0">
-              <span class="block truncate" title={item.label}>
-                {item.label}
+              <span class="block truncate leading-tight" title={item().label}>
+                {item().label}
               </span>
             </CheckboxLabel>
             <CheckboxDescription>
-              {item.detail}
-              <Show when={item.code}>
+              {item().detail}
+              <Show when={kind === 'agent' && agentCode(item().choice.agentId!)}>
                 {(code) => (
                   <>
                     {' '}
@@ -239,7 +253,7 @@ function MemberPicker(props: {
             </CheckboxDescription>
           </div>
         </Checkbox>
-        <Show when={props.problems[item.choice.key]}>
+        <Show when={props.problems[item().choice.key]}>
           {(problem) => <FieldError match>{problem()}</FieldError>}
         </Show>
       </div>
@@ -252,22 +266,26 @@ function MemberPicker(props: {
     >
       <div class="border-border flex flex-wrap items-center gap-1.5 border-b px-2.5 py-2">
         <Search aria-hidden="true" class="text-muted-foreground size-4 shrink-0" />
-        <For each={tokens()}>
-          {(token) => (
+        <For each={tokenRows()}>
+          {({ item: token }) => (
             <span
               class="bg-primary-subtle inline-flex h-7 max-w-full items-center gap-1.5 rounded-full ps-1 text-xs font-medium"
-              data-member-token={token.choice.key}
+              data-member-token={token().choice.key}
             >
-              <MemberAvatar kind={token.kind} label={token.label} size="xs" />
-              <span class="truncate">{token.label}</span>
+              <MemberAvatar kind={token().kind} label={token().label} size="xs" />
+              <span class="truncate">{token().label}</span>
               <ActionButton
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                tooltip={`Remove ${token.label} from your selection`}
-                aria-label={`Remove ${token.label} from your selection`}
+                tooltip={`Remove ${token().label} from your selection`}
+                aria-label={`Remove ${token().label} from your selection`}
                 disabled={props.disabled}
-                onClick={() => props.onToggle(token.choice.key)}
+                onClick={() => {
+                  props.onToggle(token().choice.key)
+                  // The token leaves with its button.
+                  search()?.focus()
+                }}
               >
                 <X aria-hidden="true" />
               </ActionButton>
@@ -275,6 +293,7 @@ function MemberPicker(props: {
           )}
         </For>
         <InputGroupInput
+          ref={setSearch}
           class="h-7 min-w-36"
           type="search"
           aria-label="Add people or agents"
@@ -302,7 +321,7 @@ function MemberPicker(props: {
             }
           >
             <ul class="flex flex-col">
-              <For each={shownHumans()}>{(item) => row({ ...item, kind: 'user' })}</For>
+              <For each={humanRows()}>{(entry) => row('user', entry.item)}</For>
             </ul>
           </Show>
         </section>
@@ -323,9 +342,7 @@ function MemberPicker(props: {
             }
           >
             <ul class="flex flex-col">
-              <For each={shownAgents()}>
-                {(item) => row({ ...item, code: agentCode(item.choice.agentId), kind: 'agent' })}
-              </For>
+              <For each={agentRows()}>{(entry) => row('agent', entry.item)}</For>
             </ul>
           </Show>
           <Show when={hasSameNames()}>
@@ -666,6 +683,21 @@ export function GroupManageDialog(props: {
     return [...current, ...adding]
   })
 
+  // Keyed: each draft change and each re-read brings new objects, and a rebuilt row would drop the
+  // focus its menu gives back.
+  const memberRows = keyedRows(rows, ({ key }) => key)
+  // Revoking swaps the row's menu for its confirmation, and back once it is answered.
+  createEffect(
+    confirmRevoke,
+    (key, previous) => {
+      const row = body()?.querySelector(`[data-roster-key="${CSS.escape(key ?? previous ?? '')}"]`)
+      const active = document.activeElement
+      if (key || focusDropped() || active === body() || active?.contains(body() ?? null))
+        row?.querySelector('button')?.focus()
+    },
+    { defer: true }
+  )
+
   const present = createMemo(() => new Set(props.channel.participants.map(participantKey)))
 
   const toggleRemove = (key: string) =>
@@ -763,38 +795,38 @@ export function GroupManageDialog(props: {
     `${memberCount()} ${memberCount() === 1 ? 'member' : 'members'}${archived() ? ' · Archived' : ''}`
 
   /** The options a manager has for one current member, in its own menu. */
-  const memberMenu = (row: MemberRowView) => {
-    const inForce = () => props.grants && standing()?.get(row.key)?.inForce === true
+  const memberMenu = (row: Accessor<MemberRowView>) => {
+    const inForce = () => props.grants && standing()?.get(row().key)?.inForce === true
     return (
       <DropdownMenu placement="bottom-end">
         <DropdownMenuTrigger
           as={ActionButton}
           variant="ghost"
           size="icon-sm"
-          tooltip={`Options for ${row.label}`}
-          aria-label={`Options for ${row.label}`}
+          tooltip={`Options for ${row().label}`}
+          aria-label={`Options for ${row().label}`}
           disabled={pending() || grantBusy() !== null}
         >
           <EllipsisVertical aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent hideArrow class="w-auto min-w-56">
-          <Show when={inForce() && row.tag !== 'removing'}>
-            <DropdownMenuItem onSelect={() => void shareEarlier(row.key, row.label)}>
+          <Show when={inForce() && row().tag !== 'removing'}>
+            <DropdownMenuItem onSelect={() => void shareEarlier(row().key, row().label)}>
               Share earlier messages
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void stopSharing(row.key, row.label)}>
+            <DropdownMenuItem onSelect={() => void stopSharing(row().key, row().label)}>
               Stop sharing earlier messages
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setConfirmRevoke(row.key)}>
+            <DropdownMenuItem onSelect={() => setConfirmRevoke(row().key)}>
               Revoke access
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </Show>
           <DropdownMenuItem
-            variant={row.tag === 'removing' ? undefined : 'destructive'}
-            onSelect={() => toggleRemove(row.key)}
+            variant={row().tag === 'removing' ? undefined : 'destructive'}
+            onSelect={() => toggleRemove(row().key)}
           >
-            {row.tag === 'removing' ? 'Keep in group' : 'Remove from group'}
+            {row().tag === 'removing' ? 'Keep in group' : 'Remove from group'}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -871,38 +903,47 @@ export function GroupManageDialog(props: {
                 Members
               </Text>
               <Show when={stale()}>
-                <Button size="xs" variant="outline" onClick={review} data-group-stale="">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    review()
+                    // The button leaves with the review.
+                    body()?.focus({ preventScroll: true })
+                  }}
+                  data-group-stale=""
+                >
                   Review updated roster
                 </Button>
               </Show>
             </div>
             <ul class="flex flex-col" aria-label="Participants" data-group-roster="">
-              <For each={rows()}>
-                {(row) => (
+              <For each={memberRows()}>
+                {({ item: row }) => (
                   <li
                     class={cn('flex items-center gap-3 rounded-md px-2 py-1.5', {
-                      'bg-primary-subtle': row.tag === 'adding',
+                      'bg-primary-subtle': row().tag === 'adding',
                     })}
-                    data-roster-key={row.key}
+                    data-roster-key={row().key}
                     data-roster-state={
-                      row.tag === 'adding'
+                      row().tag === 'adding'
                         ? 'adding'
-                        : row.tag === 'removing'
+                        : row().tag === 'removing'
                           ? 'removing'
                           : 'current'
                     }
                   >
-                    <MemberAvatar kind={row.kind} label={row.label} />
+                    <MemberAvatar kind={row().kind} label={row().label} />
                     <span class="flex min-w-0 flex-1 flex-col">
-                      <span class="truncate text-sm font-medium">{row.label}</span>
-                      <SubLine code={row.code} text={row.sub} />
-                      <Show when={row.problem}>
+                      <span class="truncate text-sm font-medium">{row().label}</span>
+                      <SubLine code={row().code} text={row().sub} />
+                      <Show when={row().problem}>
                         <FieldError match data-roster-problem="">
-                          {row.problem}
+                          {row().problem}
                         </FieldError>
                       </Show>
                     </span>
-                    <Show when={row.tag}>
+                    <Show when={row().tag}>
                       {(tag) => (
                         <Badge
                           variant={tag() === 'removing' ? 'outline' : 'subtle'}
@@ -914,18 +955,18 @@ export function GroupManageDialog(props: {
                       )}
                     </Show>
                     <Show
-                      when={canChange() && row.tag !== 'adding' && !unavailable() && !addMode()}
+                      when={canChange() && row().tag !== 'adding' && !unavailable() && !addMode()}
                     >
-                      <Show when={confirmRevoke() === row.key} fallback={memberMenu(row)}>
+                      <Show when={confirmRevoke() === row().key} fallback={memberMenu(row)}>
                         <span class="flex shrink-0 gap-1.5" data-roster-actions="">
                           <Button
                             size="xs"
                             variant="destructive"
                             disabled={grantBusy() !== null}
-                            aria-label={`Confirm revoking access for ${row.label}`}
-                            onClick={() => void revokeAccess(row.key, row.label)}
+                            aria-label={`Revoke now: ${row().label}`}
+                            onClick={() => void revokeAccess(row().key, row().label)}
                           >
-                            <Show when={grantBusy() === row.key}>
+                            <Show when={grantBusy() === row().key}>
                               <Spinner size="inline" label={false} />
                             </Show>
                             Revoke now
@@ -992,25 +1033,18 @@ export function GroupManageDialog(props: {
                 </span>
               }
             >
-              <Show
-                when={!draftIsEmpty(draft())}
-                fallback={
-                  <Button variant="ghost" onClick={() => props.onClose()}>
-                    Done
-                  </Button>
-                }
+              {/* One button for both, so discarding the changes keeps the focus on it. */}
+              <Button
+                variant="ghost"
+                disabled={pending()}
+                onClick={() => {
+                  if (draftIsEmpty(draft())) return props.onClose()
+                  setDraft(emptyDraft)
+                  setLocal(null)
+                }}
               >
-                <Button
-                  variant="ghost"
-                  disabled={pending()}
-                  onClick={() => {
-                    setDraft(emptyDraft)
-                    setLocal(null)
-                  }}
-                >
-                  Cancel
-                </Button>
-              </Show>
+                {draftIsEmpty(draft()) ? 'Done' : 'Cancel'}
+              </Button>
               <Button
                 disabled={pending() || draftIsEmpty(draft()) || stale() || unavailable()}
                 onClick={() => void save()}

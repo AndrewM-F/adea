@@ -85,6 +85,20 @@ describe('editor mirror theme wiring', () => {
     expect(stringLeaves(EDITOR_CHROME_SPEC)).toContain('var(--editor-search-match)')
   })
 
+  test('the active line and matches put no fill under the text', () => {
+    for (const key of [
+      '& .cm-activeLine',
+      '& .cm-selectionMatch, & .cm-searchMatch',
+      '& .cm-searchMatch-selected',
+    ] as const)
+      expect(EDITOR_CHROME_SPEC[key].backgroundColor).toBe('transparent')
+  })
+
+  test('the find panel’s buttons drop the base theme’s light gradient', () => {
+    expect(EDITOR_CHROME_SPEC['& .cm-button, & .cm-button:active'].backgroundImage).toBe('none')
+    expect(EDITOR_CHROME_SPEC['& .cm-textfield::placeholder'].color).toBe('var(--muted-foreground)')
+  })
+
   test('the chrome covers the light-only base-theme surfaces', () => {
     const keys = Object.keys(EDITOR_CHROME_SPEC)
     // The base theme paints these with hardcoded light greys through

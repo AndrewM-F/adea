@@ -1,8 +1,8 @@
 /**
  * What an Adea app is. Every destination in the rail, built in or installed from the App Library,
  * is one `defineApp(...)` result: its identity, the frame regions it uses, how its views load, its
- * settings and its commands. The shell draws the frame (rail, top bar, sidebars, settings page,
- * command palette) from this description, so an app only writes its own content.
+ * settings and its commands. The shell draws the frame (rail, top bar, sidebars, settings page)
+ * from this description, so an app only writes its own content.
  */
 import type { JSX } from '@solidjs/web'
 import type { Component } from 'solid-js'
@@ -78,10 +78,11 @@ export type AppSettingsPage = Readonly<{
   body: AppViewLoader
 }>
 
+/** What a `slots['topbar.end']` button runs. Commands show nowhere else: not in Search. */
 export type AppCommand = Readonly<{
   id: string
   title: string
-  /** A default chord in the shortcut registry's notation (`mod+shift+u`); users can rebind it. */
+  /** Reserved: ADEA binds no keys to an app's commands yet. */
   shortcut?: string
   run: () => void | Promise<void>
 }>

@@ -5,7 +5,7 @@ import {
   leadApprovalClosed,
   leadApprovalErrorMessage,
 } from '@adea-ai/workspace-ui/lead-approval-decision'
-import { createHomeAnswers, createOpenedAt } from '../src/lib/home-answers'
+import { createHomeAnswers, createOpenedAt, harnessAnswerFailed } from '../src/lib/home-answers'
 import { homeData, type HomeAgentMemoryProposal } from '../src/lib/home-data'
 import type { HomeLeadApproval } from '../src/lib/home-lead'
 
@@ -97,6 +97,28 @@ test('an approval refused as already decided stays gone; one that was not taken 
   }
   expect(await refuse('MACHINE_NOT_CONNECTED')).toEqual(['lead:d1:a1'])
   expect(await refuse('PI_APPROVAL_NOT_PENDING')).toEqual([])
+})
+
+test('an answer an agent never got keeps its item and says so; a request that ended leaves', async () => {
+  const { answers, ids } = setup()
+  const refuse = async (error: Error) => {
+    const answer = Promise.reject(error)
+    const toasts: string[] = []
+    answers.send('harness-approval:run1:q1', answer, (failure) =>
+      harnessAnswerFailed(failure, (message) => toasts.push(message))
+    )
+    await answer.catch(() => undefined)
+    await Promise.resolve()
+    return { toasts, listed: ids({ dev: session }) }
+  }
+  expect(await refuse(new Error('The runtime is unavailable.'))).toEqual({
+    toasts: ['Your answer could not be sent. Try again.'],
+    listed: ['harness-approval:run1:q1'],
+  })
+  expect(await refuse(Object.assign(new Error('expired'), { code: 'already_completed' }))).toEqual({
+    toasts: ['This request is no longer waiting.'],
+    listed: [],
+  })
 })
 
 test('opening Home or the notifications reads again; closing or moving within one does not', () => {

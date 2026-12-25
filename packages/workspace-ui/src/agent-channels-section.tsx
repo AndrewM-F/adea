@@ -1,6 +1,7 @@
 // An Agent's Channels, in its Customize dialog: the chat apps the person can talk to this Agent
 // from, outside ADEA. Each provider pairs, pauses and disconnects on its own through the shared
 // messaging gateway; "Ready" shows only after a reply went out and the provider confirmed it.
+import { focusWhenDrawn, keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type {
   MessagingConnection,
   MessagingConnections,
@@ -76,6 +77,10 @@ export function AgentChannelsSection(props: {
 }) {
   const [state, setState] = createSignal<MessagingConnections>()
   const [busy, setBusy] = createSignal(false)
+  let section: HTMLElement | undefined
+  /** The first control of a chat app's row, once its own button has gone. */
+  const rowControl = (provider: MessagingProvider) => () =>
+    section?.querySelector<HTMLElement>(`[data-channel="${provider}"] button:not(:disabled)`)
   const [failed, setFailed] = createSignal<string | false>(false)
   const [unread, setUnread] = createSignal(false)
   const [open, setOpen] = createSignal<MessagingProvider>()
@@ -110,6 +115,7 @@ export function AgentChannelsSection(props: {
     return current ? messagingProviderUnsupported(current, provider) : false
   }
   const disconnect = async (row: MessagingConnection) => {
+    const restoreFocus = keepFocus(rowControl(row.provider))
     setBusy(true)
     setFailed(false)
     try {
@@ -120,10 +126,12 @@ export function AgentChannelsSection(props: {
       // Off until the row is gone: a second press would fail on a channel already disconnected.
       await load()
       if (alive) setBusy(false)
+      restoreFocus()
     }
   }
   return (
     <section
+      ref={(element) => (section = element)}
       class="flex min-w-0 flex-col gap-2"
       aria-label={`${props.agent.name}'s channels`}
       data-agent-channels
@@ -139,7 +147,11 @@ export function AgentChannelsSection(props: {
               size="sm"
               onClick={() => {
                 setFailed(false)
-                void load()
+                // Pressing it takes it away: the channels, or the next Try again, have focus after.
+                const restoreFocus = keepFocus(() =>
+                  section?.querySelector<HTMLElement>('button:not(:disabled)')
+                )
+                void load().then(restoreFocus)
               }}
             >
               Try again
@@ -165,6 +177,7 @@ export function AgentChannelsSection(props: {
                           type="button"
                           variant="outline"
                           size="sm"
+                          aria-label={`Connect ${MESSAGING_PROVIDER_NAMES[provider]}`}
                           disabled={!state() || !available(provider)}
                           onClick={() => setOpen(provider)}
                         >
@@ -181,6 +194,7 @@ export function AgentChannelsSection(props: {
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                aria-label={`Manage ${MESSAGING_PROVIDER_NAMES[provider]}`}
                                 onClick={() => setOpen(provider)}
                               >
                                 Manage
@@ -194,6 +208,7 @@ export function AgentChannelsSection(props: {
                             variant="ghost"
                             size="sm"
                             disabled={busy()}
+                            aria-label={`Disconnect ${MESSAGING_PROVIDER_NAMES[provider]}`}
                             onClick={() => void disconnect(row())}
                           >
                             Disconnect
@@ -234,7 +249,8 @@ export function AgentChannelsSection(props: {
             onChanged={() => void load()}
             onClose={() => {
               setOpen(undefined)
-              void load()
+              // Connecting swaps the button that opened this for Manage and Disconnect.
+              void load().then(() => focusWhenDrawn(rowControl(provider)))
             }}
           />
         )}

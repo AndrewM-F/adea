@@ -21,7 +21,7 @@ import { onReconnect } from '../../../lib/offline/refetch'
 import { loadRemoteAgents, remoteOpenings } from '../../../lib/remote-chat'
 import { remoteClient } from '../../../lib/remote-client'
 import { RemoteSignedOutError } from '../../../lib/remote-machines'
-import { useKeptDraft } from '../offline/unsent-messages'
+import { queueUnsent, useKeptDraft } from '../offline/unsent-messages'
 import { RemotePage } from '../shell/remote-page'
 import { useRemoteShell } from '../shell/remote-shell-context'
 import { AgentPicker } from './agent-picker'
@@ -93,6 +93,11 @@ function NewConversation(props: Chosen) {
       idempotencyKey: `topic:${submission.idempotencyKey}`,
       title: known?.channelId ? newConversationTitle(submission.bodyText) : DEFAULT_DIRECT_TITLE,
       ...(started.projectId ? { projectId: started.projectId } : {}),
+    })
+    // Kept before the draft goes: the conversation's page may be closed before it could send this.
+    await queueUnsent(workspace, channel.id, {
+      submission,
+      requestedChoices: started.requestedChoices,
     })
     const store = workspaceStore.getState()
     const next = newConversationDraftAfterStart(

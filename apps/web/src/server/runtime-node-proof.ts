@@ -20,7 +20,9 @@ export type RuntimeNodeProofInput = Readonly<{
   kind?: 'local_device'
   nonce: string
   publicKey: string
-  purpose: 'pair' | 'proof' | 'rotate'
+  purpose: 'pair' | 'proof' | 'rotate' | 'rotate_approval'
+  /** The keys a rotation puts in place, by fingerprint: what the node's current key approves. */
+  replacementFingerprints?: Readonly<{ commandEncryption: string; signing: string }>
   runtimeNodeId?: string
   signature: string
   workspaceId: string
@@ -47,6 +49,19 @@ export function runtimeNodeProofMessage(input: RuntimeNodeProofInput): string {
         input.runtimeNodeId,
         input.challengeId,
         input.nonce,
+      ].join(':')
+    case 'rotate_approval':
+      if (!input.runtimeNodeId) throw new Error('Rotation approvals name the runtime node')
+      if (!input.replacementFingerprints)
+        throw new Error('Rotation approvals name the replacement keys')
+      return [
+        'adea-runtime-node-rotation-approval',
+        RUNTIME_NODE_PROOF_VERSION,
+        input.runtimeNodeId,
+        input.challengeId,
+        input.nonce,
+        input.replacementFingerprints.signing,
+        input.replacementFingerprints.commandEncryption,
       ].join(':')
     case 'proof':
       if (!input.runtimeNodeId) throw new Error('Liveness proofs name the runtime node')

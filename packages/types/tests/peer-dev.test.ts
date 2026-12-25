@@ -119,7 +119,11 @@ describe('peer Dev requests', () => {
 
   test('remote control: prompts and runs read with view, answers and follow-ups need full', () => {
     expect(peerDevTier('dev.harness.runs')).toBe('read')
-    for (const operation of ['dev.session.answerHarnessApproval', 'dev.session.followUps']) {
+    for (const operation of [
+      'dev.session.answerHarnessApproval',
+      'dev.session.answerHarnessQuestion',
+      'dev.session.followUps',
+    ]) {
       expect(peerDevTier(operation)).toBe('operate')
       expect(peerAccessAllows('view', peerDevTier(operation)!)).toBe(false)
       expect(peerAccessAllows('full', peerDevTier(operation)!)).toBe(true)

@@ -15,12 +15,15 @@ export function useViewerOwnsWorkspace(
     /** This machine serves the workspace itself, so its person is the owner. */
     servedHere?: () => boolean
   }>
-): () => boolean {
+): (() => boolean) & {
+  /** The members were never read and the last try failed: the viewer may be the owner. */
+  unread: () => boolean
+} {
   const servedHere = () => input.servedHere?.() === true
   const members = useWorkspaceMembersQuery(input.client, () =>
     servedHere() ? undefined : input.workspaceId()
   )
-  return () => {
+  const owns = () => {
     if (servedHere()) return true
     const userId = input.userId()
     return (
@@ -31,4 +34,8 @@ export function useViewerOwnsWorkspace(
       ) === true
     )
   }
+  return Object.assign(owns, {
+    unread: () =>
+      !servedHere() && !!input.userId() && members.isError && settledData(members) === undefined,
+  })
 }

@@ -1,10 +1,12 @@
-import { Show } from 'solid-js'
+import { createEffect, Show } from 'solid-js'
 import { Link } from '@tanstack/solid-router'
 import { ChevronDown, ChevronLeft, LayoutGrid, Menu } from '@lucide/solid'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+
+import { dropped, land } from '@adea-ai/workspace-ui/roam/keep-place'
 
 import { isPlainClick, useRemoteBack } from '../../../lib/remote-back'
 import type { RemotePageChrome } from './remote-shell-context'
@@ -24,6 +26,20 @@ export function RemoteTopBar(props: {
   onOpenConversations: () => void
 }) {
   const goBack = useRemoteBack()
+  let title: HTMLHeadingElement | undefined
+  let opened = false
+  createEffect(
+    () => props.page,
+    (page) => {
+      if (!page) return
+      // The link that led here went with its page: a keyboard goes on from the new page's name.
+      if (opened)
+        queueMicrotask(() => {
+          if (title && dropped()) land(title)
+        })
+      opened = true
+    }
+  )
   return (
     <header
       class={cn('bg-background/95 @container sticky top-0 z-10 pt-safe backdrop-blur', {
@@ -70,7 +86,12 @@ export function RemoteTopBar(props: {
             )}
           </Show>
         </div>
-        <h1 class="min-w-0 truncate text-center text-base font-semibold @max-[18rem]:flex-1 @max-[18rem]:text-start @max-[18rem]:text-sm">
+        <h1
+          ref={(element) => {
+            title = element
+          }}
+          class="min-w-0 truncate text-center text-base font-semibold @max-[18rem]:flex-1 @max-[18rem]:text-start @max-[18rem]:text-sm"
+        >
           <Show when={props.page?.titleAction} fallback={props.page?.title}>
             {(titleAction) => (
               <Button

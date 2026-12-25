@@ -301,6 +301,9 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
     const closed = adea && block.state === 'done' && lineOf(block.end) >= 0
     const bottom = bottomOf(block, index) + (closed ? 1 : 0)
     const height = Math.max(1, Math.min(bottom - top, 1000))
+    // A shell's greeting or a line left with Ctrl+C has no blank row after it: the frame starts at
+    // its own row there, so its border is not drawn through that text.
+    const tight = adea && top > 0 && readLines(top - 1, top) !== ''
     // Every shell event passes over every block: a frame that would come out the same is kept, or
     // each command costs more than the one before it. One that scrolled out of view is made again,
     // which takes its hidden element off the page.
@@ -308,6 +311,7 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
       terminal.cols,
       height,
       adea,
+      tight,
       block.state,
       block.exitCode,
       block.id === selected,
@@ -332,7 +336,9 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
     block.decoration = decoration
     decoration.onRender((element) => {
       const rowPx = Number.parseFloat(element.style.height) / height
-      element.style.translate = adea && rowPx > 0 ? `0 ${-(rowPx / 2)}px` : ''
+      element.style.translate = adea && !tight && rowPx > 0 ? `0 ${-(rowPx / 2)}px` : ''
+      // xterm sets the height again before each render.
+      if (tight && rowPx > 0) element.style.height = `${rowPx * (height - 0.5)}px`
       element.classList.add('dev-terminal-block-frame')
       element.dataset.state = block.state
       element.dataset.exit =

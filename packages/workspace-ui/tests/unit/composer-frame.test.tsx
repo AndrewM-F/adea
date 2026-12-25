@@ -92,7 +92,11 @@ test('the lead turn card is the end of the conversation, and the setup line keep
   const failure = Object.assign(new Error('unavailable'), { status: 500 })
   const client = new Proxy(
     // No local agent port: the browser path, which reads through the failing methods below.
-    { listMessages: async () => ({ messages: [] }), localAgentPort: () => undefined },
+    {
+      hasLocalAgent: () => false,
+      listMessages: async () => ({ messages: [] }),
+      localAgentPort: () => undefined,
+    },
     {
       get: (target, key) => {
         // Not a promise or an iterator: only named methods answer.

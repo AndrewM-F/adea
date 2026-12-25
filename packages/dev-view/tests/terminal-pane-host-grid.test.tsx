@@ -28,6 +28,21 @@ globalThis.ResizeObserver = class {
 const resized = () => {
   for (const heard of observers) heard()
 }
+/** The browser's word on whether the grid is on screen; xterm draws and measures only while it is. */
+const watchers = new Set<(entries: { isIntersecting: boolean }[]) => void>()
+globalThis.IntersectionObserver = window.IntersectionObserver = class {
+  constructor(private readonly heard: (entries: { isIntersecting: boolean }[]) => void) {}
+  observe() {
+    watchers.add(this.heard)
+  }
+  unobserve() {}
+  disconnect() {
+    watchers.delete(this.heard)
+  }
+} as unknown as typeof IntersectionObserver
+const onScreen = (isIntersecting: boolean) => {
+  for (const heard of watchers) heard([{ isIntersecting }])
+}
 
 type Size = { cols: number; rows: number }
 type Sized = Size & { resize(cols: number, rows: number): void }
@@ -92,6 +107,7 @@ function mount(mayResize = true) {
     sent,
     setEnabled,
     setHostGrid,
+    container,
     async size(cols: number, rows: number) {
       box = { cols, rows }
       resized()
@@ -147,5 +163,25 @@ test("another view's size is drawn, and the size of the box is still what is rep
   await settle()
   expect([grid!.cols, grid!.rows]).toEqual([90, 25])
   expect(pane.sent).toEqual(['100x30', '90x25'])
+  pane.done()
+})
+
+// Bug hunt 2026-12-25: a build ended while its session was not on show, the window got another size
+// meanwhile, and coming back its last lines were below the view. xterm had scrolled by the measures
+// it had before it left the page.
+test('a pane back on the page fits only once xterm draws again', async () => {
+  box = { cols: 100, rows: 30 }
+  const pane = mount()
+  await settle()
+  pane.container.remove()
+  onScreen(false)
+  await pane.size(80, 20)
+  document.body.append(pane.container)
+  await pane.size(80, 20)
+  expect([grid!.cols, grid!.rows]).toEqual([100, 30])
+  onScreen(true)
+  await settle()
+  expect([grid!.cols, grid!.rows]).toEqual([80, 20])
+  expect(pane.sent).toEqual(['100x30', '80x20'])
   pane.done()
 })

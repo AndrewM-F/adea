@@ -17,6 +17,7 @@ describe('phone activity destination', () => {
   test('tells Adea the kind and a hash, and nothing of the work', async () => {
     const posts: [string, unknown][] = []
     const phones = createPhoneActivityDestination({
+      session: () => 'sign-in-1',
       cloud: () => async (path, body) => (posts.push([path, body]), { status: 200 }),
     })
     const notice = { title: 'ADEA', body: 'A task needs your approval.', event }
@@ -37,6 +38,7 @@ describe('phone activity destination', () => {
     let signedIn = false
     let tries = 0
     const phones = createPhoneActivityDestination({
+      session: () => 'sign-in-1',
       cloud: () => (signedIn ? async () => (tries++, { status: 503 }) : undefined),
       wait: async () => {
         signedIn = false
@@ -51,10 +53,45 @@ describe('phone activity destination', () => {
     expect(tries).toBe(1)
   })
 
+  test("an agent's answer goes by a phone's Replies switch, a session's turn by Task finished", async () => {
+    const kinds: string[] = []
+    const phones = createPhoneActivityDestination({
+      session: () => 'sign-in-1',
+      cloud: () => async (_, body) => {
+        kinds.push((body as { kind: string }).kind)
+        return { status: 200 }
+      },
+    })
+    const agent = { ...event, source: 'agent' } as const
+    for (const told of [
+      { ...agent, kind: 'completed' },
+      { ...agent, kind: 'ready_for_review' },
+      { ...event, kind: 'completed' },
+    ] as const)
+      phones.send({ title: 'ADEA', body: '', event: told })
+    await settle()
+    expect(kinds).toEqual(['reply', 'ready_for_review', 'completed'])
+  })
+
+  test('never tells the account that signed in between tries', async () => {
+    let session = 'sign-in-1'
+    const told: string[] = []
+    createPhoneActivityDestination({
+      session: () => session,
+      cloud: () => async () => (told.push(session), { status: 503 }),
+      wait: async () => {
+        session = 'sign-in-2'
+      },
+    }).send({ title: 'ADEA', body: '', event })
+    await settle()
+    expect(told).toEqual(['sign-in-1'])
+  })
+
   test('retries a lost network, never a refusal', async () => {
     const run = async (answers: number[]) => {
       let tries = 0
       createPhoneActivityDestination({
+        session: () => 'sign-in-1',
         cloud: () => async () => {
           const status = answers[tries++]!
           if (status === 0) throw new Error('offline')

@@ -1,3 +1,4 @@
+import { matchesSearch } from '@adea-ai/ui/lib/text'
 import { createSignal } from 'solid-js'
 import type { RuntimeSessionWork, Scope } from '@adea-ai/types/dev-runtime'
 import { sameScope } from '@adea-ai/types/dev-runtime-scope'
@@ -326,7 +327,7 @@ export function groupArchivedSessions(
   }> = {},
   previous: readonly ArchivedSessionGroup[] = []
 ): ArchivedSessionGroup[] {
-  const query = options.query?.trim().toLocaleLowerCase() ?? ''
+  const query = options.query ?? ''
   const groups = new Map<string, ArchivedSessionSummary[]>()
   for (const item of items) {
     if (options.projectId && item.projectId !== options.projectId) continue
@@ -335,10 +336,9 @@ export function groupArchivedSessions(
     const branch =
       item.branch ?? (item.worktreeId ? options.branches?.get(item.worktreeId) : undefined)
     if (
-      query &&
-      !item.title.toLocaleLowerCase().includes(query) &&
-      !name.toLocaleLowerCase().includes(query) &&
-      !branch?.toLocaleLowerCase().includes(query)
+      !matchesSearch(item.title, query) &&
+      !matchesSearch(name, query) &&
+      !matchesSearch(branch ?? '', query)
     )
       continue
     const group = groups.get(item.projectId)

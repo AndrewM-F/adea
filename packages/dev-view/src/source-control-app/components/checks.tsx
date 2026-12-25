@@ -11,6 +11,7 @@ import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { Empty, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
@@ -20,6 +21,7 @@ import { RefreshCw } from '@lucide/solid'
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { focusReturn, focusStart } from '../../focus-return'
 import { createReadResource } from '../resource'
 import { errorText, type ScmClient } from '../client'
 import { failed, hasCheckLog, rerunTargets, runTiming } from '../model/checks'
@@ -179,9 +181,15 @@ export function ChecksView(props: {
   const commit = () => (props.commits ?? []).find((entry) => entry.sha === sha())
 
   const rerunnable = () => rerunTargets(checks() ?? [], providerOf(props.pr.id))
+  let summaryHeading: HTMLElement | undefined
   const rerun = async () => {
     const targets = rerunnable()
     if (targets.length === 0) return
+    // Off while it runs, and gone once nothing is failing.
+    const keepPlace = focusReturn(() => {
+      focusStart(summaryHeading)
+      return undefined
+    })
     setRerunning(true)
     try {
       for (const target of targets) await props.client.rerunFailedJobs(props.pr.id, target.id)
@@ -189,9 +197,10 @@ export function ChecksView(props: {
     } catch (error) {
       props.actions.notify(errorText(error), 'error')
     } finally {
-      // Also after a refusal: the runs before it have started.
-      void refetch()
+      // Also after a refusal: the runs before it have started. The view shows a failed read itself.
+      await refetch().catch(() => undefined)
       setRerunning(false)
+      keepPlace()
     }
   }
 
@@ -226,7 +235,12 @@ export function ChecksView(props: {
       <div class="dev-scm-checks__run">
         <div class="dev-scm-header__row">
           <div class="flex min-w-0 flex-1 flex-col">
-            <Heading as="h2" size="subsection" data-scm-title="">
+            <Heading
+              as="h2"
+              size="subsection"
+              data-scm-title=""
+              ref={(element: HTMLElement) => (summaryHeading = element)}
+            >
               {[
                 summary().failing ? `${summary().failing} failing` : '',
                 summary().passing ? `${summary().passing} passing` : '',
@@ -326,7 +340,7 @@ export function ChecksView(props: {
                           variant="link"
                           size="sm"
                           aria-pressed={check.id === selected() ? 'true' : 'false'}
-                          aria-label={`View log for ${check.name}`}
+                          aria-label={`${check.id === selected() ? 'Log below' : 'View log'} for ${check.name}`}
                           onClick={() => setSelected(check.id)}
                         >
                           {check.id === selected() ? 'Log below' : 'View log'}
@@ -380,40 +394,44 @@ export function ChecksView(props: {
                   Copy
                 </Button>
               </div>
-              <div class="dev-scm-log__body" role="log" aria-label="Log lines">
-                <Show
-                  when={!log.loading}
-                  fallback={<LoadingSkeleton label="Loading the log" shape="lines" count={8} />}
-                >
-                  <Show when={log.error}>
-                    <Empty>
-                      <EmptyDescription>{errorText(log.error)}</EmptyDescription>
-                    </Empty>
+              {/* A region, not role="log": that reads every line aloud as a finished log lands.
+                  ScrollArea takes focus: the macOS app and Safari cannot scroll it by key otherwise. */}
+              <ScrollArea orientation="both" class="max-h-112" role="region" aria-label="Log lines">
+                <div class="dev-scm-log__body">
+                  <Show
+                    when={!log.loading}
+                    fallback={<LoadingSkeleton label="Loading the log" shape="lines" count={8} />}
+                  >
+                    <Show when={log.error}>
+                      <Empty>
+                        <EmptyDescription>{errorText(log.error)}</EmptyDescription>
+                      </Empty>
+                    </Show>
+                    <Show when={log()?.truncated}>
+                      <p class="dev-scm-caption px-3">Showing the end of a long log.</p>
+                    </Show>
+                    <Show when={log() && shown().length === 0}>
+                      <p class="dev-scm-caption px-3">
+                        {mode() === 'failures'
+                          ? 'No failure lines found. Switch to Full log.'
+                          : 'The log is empty.'}
+                      </p>
+                    </Show>
+                    <For each={shown()}>
+                      {(line) => (
+                        <div
+                          class={cn('dev-scm-log__line', {
+                            'dev-scm-log__line--failure': line.failure,
+                          })}
+                        >
+                          <span class="dev-scm-diff__num">{line.number}</span>
+                          <span class="dev-scm-diff__code">{line.text}</span>
+                        </div>
+                      )}
+                    </For>
                   </Show>
-                  <Show when={log()?.truncated}>
-                    <p class="dev-scm-caption px-3">Showing the end of a long log.</p>
-                  </Show>
-                  <Show when={log() && shown().length === 0}>
-                    <p class="dev-scm-caption px-3">
-                      {mode() === 'failures'
-                        ? 'No failure lines found. Switch to Full log.'
-                        : 'The log is empty.'}
-                    </p>
-                  </Show>
-                  <For each={shown()}>
-                    {(line) => (
-                      <div
-                        class={cn('dev-scm-log__line', {
-                          'dev-scm-log__line--failure': line.failure,
-                        })}
-                      >
-                        <span class="dev-scm-diff__num">{line.number}</span>
-                        <span class="dev-scm-diff__code">{line.text}</span>
-                      </div>
-                    )}
-                  </For>
-                </Show>
-              </div>
+                </div>
+              </ScrollArea>
             </section>
           )}
         </Show>

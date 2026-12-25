@@ -1887,6 +1887,7 @@ describe('github remote provider', () => {
     const headSha = fixture.headSha()
     let draft = true
     let mergeCalled = 0
+    let checkRuns = CHECK_RUNS_JSON
     const { runner } = ghFixture((path, args) => {
       if (path === 'repos/acme/widgets/pulls/7')
         return { stdout: prJson({ headSha, baseSha: headSha, draft }) }
@@ -1896,7 +1897,7 @@ describe('github remote provider', () => {
         path === 'repos/acme/widgets/pulls/7/check-runs?per_page=100' ||
         path.endsWith('/check-runs?per_page=100')
       )
-        return { stdout: CHECK_RUNS_JSON }
+        return { stdout: checkRuns }
       if (path === 'repos/acme/widgets/pulls/7/merge' && args.includes('PUT')) {
         mergeCalled += 1
         return { stdout: JSON.stringify({ merged: true, sha: headSha }) }
@@ -1997,13 +1998,42 @@ describe('github remote provider', () => {
     )
     expect(driftCommit).toMatchObject({ ok: false, error: { code: 'stale_version' } })
 
-    // Happy path: the merge runs with the explicit method and conditional sha.
-    const commit = await execute(
+    // A plan that reported a blocker cannot be committed: the host refuses it, not only the app.
+    const blocked = await execute(
       channel,
       authority,
       makeCommand(
         'dev.github.mergeCommit',
         { planId: plan.value.id, planDigest: plan.value.digest },
+        resource
+      )
+    )
+    expect(blocked).toMatchObject({ ok: false, error: { code: 'invalid_state' } })
+    if (!blocked.ok) expect(blocked.error.message).toContain('check build is in_progress')
+    expect(mergeCalled).toBe(0)
+
+    // Happy path: once the check passed, a new plan's merge runs with the explicit method and
+    // conditional sha.
+    checkRuns = JSON.stringify({ total_count: 0, check_runs: [] })
+    const clear = await execute(
+      channel,
+      authority,
+      makeCommand(
+        'dev.github.mergePlan',
+        { pullRequestId: prId, expectedHeadSha: headSha, method: 'squash' },
+        resource
+      )
+    )
+    expect(clear.ok).toBe(true)
+    if (!clear.ok) return
+    expect(clear.value.blockers).toEqual([])
+    expect(clear.value.digest).not.toBe(plan.value.digest)
+    const commit = await execute(
+      channel,
+      authority,
+      makeCommand(
+        'dev.github.mergeCommit',
+        { planId: clear.value.id, planDigest: clear.value.digest },
         resource
       )
     )
@@ -2291,6 +2321,26 @@ describe('github remote provider', () => {
     expect(() => parseGitHubRemote('/local/path/repo', hosts)).toThrow()
     expect(() => parseGitHubRemote('https://github.com/acme/../etc.git', hosts)).toThrow()
     expect(() => parseGitHubRemote('https://github.com/only-owner', hosts)).toThrow()
+  })
+
+  test('every way git writes a GitHub remote names the same repository', () => {
+    for (const remote of [
+      // GitHub's documented address for networks that block port 22.
+      'ssh://git@ssh.github.com:443/acme/widgets.git',
+      'ssh://git@github.com:22/acme/widgets.git',
+      'github.com:acme/widgets.git',
+      'git@github.com:acme/widgets.git/',
+      'git@github.com:/acme/widgets.git',
+      'https://github.com/acme/widgets.git/',
+    ])
+      expect(parseGitHubRemote(remote, ['github.com']), remote).toEqual({
+        host: 'github.com',
+        owner: 'acme',
+        repo: 'widgets',
+      })
+    // Only over SSH: nothing serves repositories on that name over HTTPS.
+    expect(() => parseGitHubRemote('https://ssh.github.com/acme/widgets', ['github.com'])).toThrow()
+    expect(() => parseGitHubRemote('file:///srv/widgets.git', ['github.com'])).toThrow()
   })
 
   test('foreign scope fails closed before any transport call', async () => {

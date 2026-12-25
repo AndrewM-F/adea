@@ -14,14 +14,14 @@ import {
  */
 export function withShellSessionRefresh(
   broker: DesktopSessionBroker,
-  refreshInShell: (session: unknown) => Promise<unknown>
+  refreshInShell: (session: unknown, refused?: boolean) => Promise<unknown>
 ): DesktopSessionBroker {
   return {
     ...broker,
-    async refresh(session) {
+    async refresh(session, refused) {
       let answer: unknown
       try {
-        answer = await refreshInShell(session)
+        answer = await refreshInShell(session, refused)
       } catch {
         return broker.refresh(session)
       }

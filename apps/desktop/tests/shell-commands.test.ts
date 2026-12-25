@@ -281,6 +281,24 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('hears which conversation a window shows, and takes anything else for none', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    const shown: Array<string | undefined> = []
+    try {
+      const invoke = createCommandSurface(dataDir, {
+        onConversationPresentation: (channelId) => shown.push(channelId),
+      })
+      for (const channelId of ['channel-1', undefined, 42, 'x'.repeat(129)])
+        expect(invoke('desktop_conversation_presentation', { channelId })).toEqual({
+          ok: true,
+          value: null,
+        })
+      expect(shown).toEqual(['channel-1', undefined, undefined, undefined])
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('round-trips the local content and preferences families', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {

@@ -11,7 +11,7 @@ import { registerChatAttachmentRuntime } from './attachments/register'
 // Ownership: browser/device internals (#422), terminal internals (#396),
 // worktree internals (#397), and supervision (#185) are other slices' code —
 // this file only composes their existing registration seams.
-import { realpathSync, rmdirSync } from 'node:fs'
+import { realpathSync, rmdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -348,6 +348,8 @@ export type CreateDevRuntimeHostInput = {
   appMcpServers?: (
     cwd: string | undefined
   ) => readonly HarnessMcpServer[] | Promise<readonly HarnessMcpServer[]>
+  /** Told the root bookmarks a removed project gave up, which apps' sidecars know it by. */
+  appProjectsReleased?: (bookmarkIds: readonly string[]) => void
   /**
    * How a waiting SSH question reaches the person when Settings, Machines is not open: the shell's
    * fixed OS notification (notifications/askpass-notifications.ts). Absent, nothing is sent.
@@ -604,6 +606,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         ...(input.publish ? { publish: input.publish } : {}),
         // Every discovered family is listed; one that takes no account simply has none to pick.
         discoveredHarnesses: () => harness?.discoveredFamilies() ?? [],
+        renewHarnesses: async () => harness?.renewInventory(),
         updater: {
           resolve: (entry) => {
             const resolved = entry.executable
@@ -805,6 +808,14 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               message: 'session creation requires a live, unarchived worktree',
             } satisfies DevError
           }
+          // Nothing can run in a folder that was moved or deleted; a session there is only a dead tab.
+          if (!statSync(worktree.canonicalRoot, { throwIfNoEntry: false })?.isDirectory()) {
+            throw {
+              code: 'not_found',
+              retryable: false,
+              message: `Project folder is missing: ${worktree.canonicalRoot}`,
+            } satisfies DevError
+          }
           return { folderPath: worktree.canonicalRoot, worktreeKind: worktree.kind }
         },
         // Import resolves the authorized root fail-closed through the roots
@@ -823,13 +834,14 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           return { id: minted.id }
         },
         releaseProjectRoots: ({ removed, remaining }) => {
-          revokeReleasedRoots({
+          const revoked = revokeReleasedRoots({
             roots,
             scope: input.scope!,
             removed,
             remaining,
             repoRecords: scopedRepos(),
           })
+          input.appProjectsReleased?.(revoked)
           // The removed project's repository and worktree records go too (files stay on disk):
           // left `ready`, they still resolved the folder through the bookmark just revoked. The
           // records are read first: the prepared checkouts are found through them.
@@ -868,6 +880,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               harness?.endTerminalRuns(new Set(ending), PROJECT_REMOVED)
               await terminal.endTerminals(ending, PROJECT_REMOVED)
             }
+            // The sandbox kept warm for its next session would run on for good.
+            void sandboxSessions?.releaseWarm()
             await Promise.all(actions)
           }
         },
@@ -1062,6 +1076,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           }
         })()
       : undefined
+  // Who can control this machine, who can use each of its SSH machines through it, and the
+  // machines this app controls (adea#313). The app's own store comes first: it keeps the grants on
+  // SSH machines, since this app holds their keys.
+  const grantSources = controlGrantSources({
+    dataDir: input.dataDir,
+    ...(input.serveDataDir ? { serveDataDir: input.serveDataDir } : {}),
+  })
   if (machineRoots && input.scope)
     registerMachinesRuntime({
       authority: input.authority,
@@ -1069,6 +1090,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       machines: machineRoots.machines,
       roots: machineRoots.roots,
       meta: machineMeta,
+      grants: grantSources[0]!.store,
       askpass: {
         // Settings, Machines reads this while it is open; a question then needs no notification.
         pending: () => {
@@ -1147,13 +1169,6 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         ? { directIds: () => directMachines.list().map((machine) => machine.id) }
         : {}),
     })
-  // Who can control this machine, who can use each of its SSH machines through it, and the
-  // machines this app controls (adea#313). The app's own store comes first: it keeps the grants on
-  // SSH machines, since this app holds their keys.
-  const grantSources = controlGrantSources({
-    dataDir: input.dataDir,
-    ...(input.serveDataDir ? { serveDataDir: input.serveDataDir } : {}),
-  })
   const sshMachineNames = machineRoots
     ? async () => (await machineRoots.machines.list()).map((machine) => machine.name)
     : undefined
@@ -1864,6 +1879,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       : undefined
   attachmentReader = attachments
 
+  // Bound with the resource commands below: what a session's own terminals serve on this machine.
+  let sessionServices:
+    | ((runtimeSessionId: string) => Promise<readonly AdeaOwnedService[]>)
+    | undefined
   const browserDevices = registerBrowserDeviceRuntime({
     authority: input.authority,
     ...(input.gateway ? { gateway: input.gateway } : {}),
@@ -1871,6 +1890,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(input.runLsof ? { runLsof: input.runLsof } : {}),
     ...(input.resolveDns ? { resolveDns: input.resolveDns } : {}),
     ...(input.ownedServices ? { ownedServices: input.ownedServices } : {}),
+    sessionServices: async (runtimeSessionId) => (await sessionServices?.(runtimeSessionId)) ?? [],
     ...(input.pickFiles ? { pickFiles: input.pickFiles } : {}),
   })
 
@@ -1965,8 +1985,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               join(input.dataDir, 'dev-runtime', 'sandboxes', 'sessions.json')
             ),
             handoffDir: join(input.dataDir, 'dev-runtime', 'sandboxes', 'handoff'),
-            // One Claude Code sign-in for every sandbox on this computer.
-            claudeHome: join(input.dataDir, 'dev-runtime', 'sandboxes', 'claude'),
+            // One Claude Code sign-in per project. Beside the older `claude` folder, never in it:
+            // sandboxes made before still write there.
+            claudeHome: join(input.dataDir, 'dev-runtime', 'sandboxes', 'claude-projects'),
             // Claude Code's and Codex's sign-in in a sandbox need sbx's approval (Andrew, Dec 11).
             ...(sbxCredentialsFile() ? { credentialsFile: sbxCredentialsFile() } : {}),
             git: (args, cwd) => runGit(args, { cwd, timeoutMs: 120_000 }),
@@ -1999,6 +2020,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         const mode = project.executionMode ?? readExecutionModePreference(input.dataDir)
         return mode === 'sandbox' ? target : undefined
       },
+      hasProject: (projectId) =>
+        !projectSession || projectSession.listProjects().some((entry) => entry.id === projectId),
     })
     registerSandboxRuntime({ authority: input.authority, sessions: sandboxSessions })
     // Half-made sandboxes a failed create could not remove (#336 Q15) are removed on start, then
@@ -2008,6 +2031,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     void execution.sandbox
       .reconcile()
       .catch(() => undefined)
+      .then(() => startedSessions.releaseWarm())
       .then(() => {
         startedSessions.prewarm()
         return startedSessions.followArchives(
@@ -2421,6 +2445,25 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
                 )),
           }))
         : undefined
+    if (terminal && runResourceCommand) {
+      const scope = input.scope
+      sessionServices = async (runtimeSessionId) => {
+        const session = projectSession?.getSession(runtimeSessionId)
+        if (!session || session.archived) return []
+        if (sessionResourceMode(scope, runtimeSessionId) !== 'host') return []
+        const ports = await observeSessionPorts(
+          runResourceCommand,
+          () => terminal.observeSessionProcesses(runtimeSessionId, session.worktreeId),
+          { ipv6Loopback: true }
+        )
+        return ports.map((port) => ({
+          host: port.host,
+          port: port.port,
+          ownerId: port.processRecordId ?? port.id,
+          runtimeSessionId,
+        }))
+      }
+    }
     if (sandboxSessions || (terminal && runResourceCommand)) {
       const scope = input.scope
       resolvePreview = async ({ runtimeSessionId, worktreeId, listenerId }) => {

@@ -10,6 +10,7 @@ import {
   type PushNoticeKind,
   type PushNoticeLink,
   type PushPreferences,
+  type PushPreferencesChange,
 } from '@adea-ai/types/push'
 
 import { isWebPushEndpoint } from './send'
@@ -42,7 +43,12 @@ function address(body: Record<string, unknown>): PushAddress | undefined {
 }
 
 export type PushDeviceInput = PushAddress &
-  Readonly<{ deviceId?: string; preferences?: PushPreferences; timeZone: string }>
+  Readonly<{
+    deviceId?: string
+    preferences?: PushPreferences
+    change?: PushPreferencesChange
+    timeZone: string
+  }>
 
 /** What a device sends to register, renew or change its choices; undefined when it is not that. */
 export function pushDeviceInput(value: unknown): PushDeviceInput | undefined {
@@ -51,12 +57,15 @@ export function pushDeviceInput(value: unknown): PushDeviceInput | undefined {
   if (!target) return undefined
   if (value.deviceId !== undefined && !isPushId(value.deviceId)) return undefined
   if (value.preferences !== undefined && !record(value.preferences)) return undefined
+  if (value.change !== undefined && !record(value.change)) return undefined
   return {
     ...target,
     ...(isPushId(value.deviceId) ? { deviceId: value.deviceId } : {}),
     ...(value.preferences === undefined
       ? {}
       : { preferences: normalizePushPreferences(value.preferences) }),
+    // Its values are checked where it is applied, against the stored choices.
+    ...(value.change === undefined ? {} : { change: value.change as PushPreferencesChange }),
     timeZone:
       typeof value.timeZone === 'string' && isKnownTimeZone(value.timeZone) ? value.timeZone : '',
   }

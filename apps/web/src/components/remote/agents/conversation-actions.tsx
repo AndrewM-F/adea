@@ -31,7 +31,7 @@ const RenameDialog = lazyComponent(
     import('@adea-ai/workspace-ui/create-workspace-dialogs').then(
       ({ RenameConversationDialog }) => RenameConversationDialog
     ),
-  { ssr: false }
+  { ssr: false, dismiss: (props) => props.onClose() }
 )
 
 /** What can be done with a conversation from its row: pin, rename, mark unread, delete. */
