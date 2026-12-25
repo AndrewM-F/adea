@@ -3,8 +3,10 @@ import type { AgentHqDatabase } from '../../src/connection'
 import {
   consumeDesktopAuthorizationCode,
   createDesktopSessionRecord,
+  inspectDesktopSessionRecord,
   resolveDesktopSessionRecord,
   revokeDesktopSessionRecord,
+  revokeDesktopSessionsForAuthIdentity,
   rotateDesktopSessionRecord,
   saveDesktopAuthorizationCode,
 } from '../../src/desktop-auth'
@@ -12,6 +14,7 @@ import {
   resolveDesktopSessionWithMembershipAndScope,
   resolveDesktopSessionWithRoster,
 } from '../../src/desktop-session-reads'
+import { desktopAuthorizationCodes } from '../../src/schema'
 
 const time = 1_700_000_000_000
 const code = {
@@ -52,6 +55,7 @@ function recordDatabase(...responses: unknown[][]) {
   const limit = async () => responses.shift() ?? []
   const where = () => ({ returning: limit, limit, orderBy: limit })
   const join = { leftJoin: () => join, where }
+  const deleted: unknown[] = []
   const db = {
     insert: () => ({ values: async (values: unknown) => inserted.push(values) }),
     update: () => ({
@@ -60,10 +64,14 @@ function recordDatabase(...responses: unknown[][]) {
         return { where }
       },
     }),
-    delete: () => ({ where }),
-    select: () => ({ from: () => ({ innerJoin: () => join }) }),
+    delete: (table: unknown) => {
+      deleted.push(table)
+      return { where }
+    },
+    select: () => ({ from: () => ({ innerJoin: () => join, where }) }),
+    transaction: async (run: (transaction: unknown) => unknown) => run(db),
   }
-  return { db: db as unknown as AgentHqDatabase, inserted, updated }
+  return { db: db as unknown as AgentHqDatabase, deleted, inserted, updated }
 }
 
 test('stores the authorization code dates and returns its immutable record only when consumed', async () => {
@@ -120,6 +128,35 @@ test('maps returned session updates and reports whether revoke changed a row', a
   expect(await revokeDesktopSessionRecord(db, next)).toBeTrue()
   expect(updated[2]).toEqual({ revokedAt: expect.any(Date), updatedAt: expect.any(Date) })
   expect(await revokeDesktopSessionRecord(db, next)).toBeFalse()
+})
+
+test('refuses a stored code whose callback is not one of ours', async () => {
+  const { db } = recordDatabase([{ ...codeRow, redirectUri: 'https://elsewhere.example.test' }])
+  await expect(consumeDesktopAuthorizationCode(db, code.codeDigest)).rejects.toThrow(
+    'Stored desktop authorization redirect is invalid'
+  )
+})
+
+test('an inspected session tells only when it ends and whether it was revoked', async () => {
+  const { db } = recordDatabase(
+    [{ expiresAt: sessionRow.expiresAt, revokedAt: null }],
+    [{ expiresAt: sessionRow.expiresAt, revokedAt: new Date(time) }],
+    []
+  )
+  const inspect = () => inspectDesktopSessionRecord(db, session.sessionId)
+  expect(await inspect()).toEqual({ expiresAt: session.expiresAt, revokedAt: null })
+  expect(await inspect()).toEqual({ expiresAt: session.expiresAt, revokedAt: time })
+  expect(await inspect()).toBeNull()
+})
+
+test('a password reset drops unused codes, ends the live sessions and names them', async () => {
+  const { db, deleted, updated } = recordDatabase([{ sessionId: 'one' }, { sessionId: 'two' }])
+  const now = new Date(time)
+  expect(
+    await revokeDesktopSessionsForAuthIdentity(db, { provider: 'fixture', subject: 'person' }, now)
+  ).toEqual(['one', 'two'])
+  expect(deleted).toEqual([desktopAuthorizationCodes])
+  expect(updated).toEqual([{ revokedAt: now, updatedAt: now }])
 })
 
 const lookup = {

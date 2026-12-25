@@ -103,9 +103,8 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
   })
   /**
    * Through the relay adapter a status poll starts from its own single read of the turn, which in an
-   * active direct conversation is one statement and no transaction: a turn with nothing to ask
-   * (prepared) and a dispatch-pending turn whose receipt is not there yet cost that read alone, and a
-   * running turn adds only the transaction that records the machine's answer. A turn that needs the
+   * active direct conversation is one statement and no transaction: a prepared turn and a
+   * dispatch-pending turn whose machine has no receipt yet cost that read alone, and a running turn adds only the transaction that records the machine's answer. A turn that needs the
    * full proof (an archived conversation here) costs that one transaction. It used to cost 83
    * statements in six transactions.
    */
@@ -183,7 +182,8 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
     const relay = createLeadTurnProduct(db, { adapter })
     const scope = { workspaceId: workspace.id, intentId, userId: owner.principal.userId }
 
-    // Prepared: nothing to ask the machine, so the poll is the snapshot read.
+    // Prepared: the machine is asked whether the turn started after all. It has no receipt, so
+    // nothing is recorded and the poll is the snapshot read.
     await prepareLeadTurnRuntime(db, workspace.id, intentId, owner.principal, pin)
     const preparedSnapshot = await counted(() => relay.snapshot(scope))
     const prepared = await counted(() => relay.status(scope))
@@ -191,11 +191,12 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
     expect(preparedSnapshot.statements).toBe(1)
     expect(prepared.statements).toBe(1)
     expect(prepared.transactions).toBe(0)
-    expect(calls).toEqual([])
+    expect(calls).toEqual(['lookup'])
 
     // Dispatch pending with no receipt yet: the machine is asked, nothing is recorded, and the
     // poll still costs the one read.
     await markLeadTurnDispatchPending(db, workspace.id, intentId, owner.principal, pin)
+    calls.length = 0
     const pendingSnapshot = await counted(() => relay.snapshot(scope))
     const pending = await counted(() => relay.status(scope))
     expect(calls).toEqual(['lookup'])

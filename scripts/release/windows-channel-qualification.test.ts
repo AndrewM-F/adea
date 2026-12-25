@@ -1,6 +1,7 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hasPlanner, stage } from './package-channels.ts'
@@ -8,6 +9,7 @@ import {
   acceptReceipt,
   ARTIFACT_PREFIX,
   assetOf,
+  main,
   MIRROR,
   type Observed,
   pickArtifact,
@@ -147,6 +149,25 @@ test('the qualification workflow runs on the free hosted Windows runner and need
   expect(workflow).toContain('contents: read')
 })
 
+/** The assets of one release that the package channels use. */
+const assetNames = (name: string) =>
+  [
+    'macos-arm64.dmg',
+    'windows-x64-Setup.exe',
+    'windows-x64-Setup.zip',
+    'linux-x64.deb',
+    'linux-x64.AppImage',
+    'windows-x64.tar.zst',
+  ].map((suffix) => `Adea-${name}-${suffix}`)
+
+/** What the feed says about one daily release. */
+const feedRelease = (name: string) => ({
+  tag: name,
+  channel: 'daily',
+  publishedAt: '2026-12-20T00:00:00Z',
+  assets: assetNames(name).map((asset) => ({ name: asset, size: 10, sha256: 'a'.repeat(64) })),
+})
+
 const scratches: string[] = []
 afterEach(() => {
   for (const dir of scratches.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -161,14 +182,7 @@ test.skipIf(!hasPlanner())(
     const stableTag = 'v1.2.3'
     mkdirSync(join(feed, stableTag), { recursive: true })
     mkdirSync(join(feed, 'channels'))
-    const names = [
-      'macos-arm64.dmg',
-      'windows-x64-Setup.exe',
-      'windows-x64-Setup.zip',
-      'linux-x64.deb',
-      'linux-x64.AppImage',
-      'windows-x64.tar.zst',
-    ].map((suffix) => `Adea-${stableTag}-${suffix}`)
+    const names = assetNames(stableTag)
     const assets = names.map((name) => {
       const bytes = Buffer.from(`${name} bytes`)
       writeFileSync(join(feed, stableTag, name), bytes)
@@ -209,5 +223,139 @@ test.skipIf(!hasPlanner())(
     expect(installer).toContain('InstallerType: exe')
     expect(installer).toContain('Silent: "--package-manager=winget"')
     expect(installer).toContain(`InstallerSha256: ${run.winget.sha256.toUpperCase()}`)
+  }
+)
+
+const scratch = (name: string) => {
+  const dir = mkdtempSync(join(tmpdir(), name))
+  scratches.push(dir)
+  return dir
+}
+
+/** Answers each request from `answer`, records it, and restores fetch and the token afterwards. */
+async function withMirror<T>(
+  answer: (requested: string) => Response,
+  run: (calls: { url: string; authorization: string | null }[]) => Promise<T>
+): Promise<T> {
+  const calls: { url: string; authorization: string | null }[] = []
+  const token = process.env.WINGET_GITHUB_TOKEN
+  process.env.WINGET_GITHUB_TOKEN = 'fixture-token'
+  const fetched = spyOn(globalThis, 'fetch').mockImplementation((async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
+    const requested = input instanceof Request ? input.url : String(input)
+    calls.push({ url: requested, authorization: new Headers(init?.headers).get('authorization') })
+    return answer(requested)
+  }) as typeof fetch)
+  try {
+    return await run(calls)
+  } finally {
+    fetched.mockRestore()
+    if (token === undefined) delete process.env.WINGET_GITHUB_TOKEN
+    else process.env.WINGET_GITHUB_TOKEN = token
+  }
+}
+
+const listing = {
+  artifacts: [
+    {
+      id: 1,
+      name: ARTIFACT_PREFIX + tag,
+      expired: false,
+      created_at: '2026-12-20T01:00:00Z',
+      archive_download_url: url(1),
+      workflow_run: { repository_id: 7, head_repository_id: 7 },
+    },
+  ],
+}
+
+test('fetched receipts for this tag are kept, others dropped, and storage never sees the token', async () => {
+  const dir = scratch('windows-receipts-test-')
+  const files = {
+    'scoop.json': scoopReceipt(plan, allGood),
+    'winget.json': wingetReceipt({ ...plan, tag: 'v0.166.0' }, allGood),
+  }
+  for (const [name, value] of Object.entries(files))
+    writeFileSync(join(dir, name), JSON.stringify(value))
+  const zipped = spawnSync(
+    'python3',
+    ['-m', 'zipfile', '-c', 'receipts.zip', ...Object.keys(files)],
+    { cwd: dir }
+  )
+  expect(zipped.status).toBe(0)
+  const storage = 'https://storage.example.test/signed'
+  await withMirror(
+    (requested) =>
+      requested === storage
+        ? new Response(readFileSync(join(dir, 'receipts.zip')))
+        : requested === url(1)
+          ? new Response(null, { status: 302, headers: { location: storage } })
+          : Response.json(listing),
+    async (calls) => {
+      const out = join(dir, 'out')
+      expect(await main(['fetch-receipts', tag, out])).toBe(0)
+      expect(readdirSync(out)).toEqual(['scoop.json'])
+      expect(JSON.parse(readFileSync(join(out, 'scoop.json'), 'utf8'))).toEqual(files['scoop.json'])
+      expect(calls.map((call) => call.authorization)).toEqual([
+        'Bearer fixture-token',
+        'Bearer fixture-token',
+        null,
+      ])
+    }
+  )
+})
+
+test('without an artifact, a token or a usable download, no receipts are fetched', async () => {
+  const out = join(scratch('windows-receipts-test-'), 'out')
+  const fetchFor = (name: string) => main(['fetch-receipts', name, out])
+  await withMirror(
+    () => Response.json({ artifacts: [] }),
+    async () => {
+      expect(await fetchFor(tag)).toBe(1)
+      await expect(fetchFor('0.167.0')).rejects.toThrow('Not a release tag')
+    }
+  )
+  await withMirror(
+    (requested) => (requested === url(1) ? new Response('zip') : Response.json(listing)),
+    async (calls) => {
+      await expect(fetchFor(tag)).rejects.toThrow('No artifact download location')
+      delete process.env.WINGET_GITHUB_TOKEN
+      const asked = calls.length
+      expect(await fetchFor(tag)).toBe(1)
+      expect(calls).toHaveLength(asked)
+    }
+  )
+  await withMirror(
+    () => new Response(null, { status: 503 }),
+    async () => {
+      await expect(fetchFor(tag)).rejects.toThrow('returned 503')
+    }
+  )
+})
+
+test('an unknown command answers with the usage', async () => {
+  expect(await main([])).toBe(2)
+  expect(await main(['plan', tag])).toBe(2)
+})
+
+test.skipIf(!hasPlanner())(
+  'a plan writes both package managers’ files for the release and the one before it',
+  async () => {
+    const out = scratch('windows-plan-test-')
+    await withMirror(
+      (requested) => {
+        if (requested.endsWith('/channels/daily.json')) return Response.json({ tag })
+        if (requested.endsWith('/index.json'))
+          return Response.json({ releases: [{ tag }, { tag: 'v0.166.0' }] })
+        const name = /\/(v[0-9.]+)\/release\.json$/.exec(requested)?.[1]
+        return Response.json(name ? feedRelease(name) : { commit: { id: 'd'.repeat(40) } })
+      },
+      async () => {
+        expect(await main(['plan', 'daily', out])).toBe(0)
+      }
+    )
+    expect(readFileSync(join(out, 'tag.txt'), 'utf8')).toBe(tag)
+    expect(readdirSync(join(out, 'manifests')).toSorted()).toEqual(['v0.166.0', tag])
   }
 )

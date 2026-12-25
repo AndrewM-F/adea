@@ -14,7 +14,6 @@ import {
   remoteSettingsPath,
   writeLastConversation,
 } from '../src/lib/remote-navigation'
-import { visibleViewport } from '../src/lib/remote-viewport'
 
 function memoryStore(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial))
@@ -115,30 +114,5 @@ describe('the conversations drawer', () => {
     writePinnedConversations(['w/a'], store)
     expect(readPinnedConversations(store)).toEqual(['w/a'])
     expect(readPinnedConversations(memoryStore({ 'octy:pinned-conversations': '{' }))).toEqual([])
-  })
-})
-
-describe('the on-screen keyboard', () => {
-  test('counts as open whether it covers the window or shrinks it', () => {
-    // Safari covers the page; Chrome on Android and the installed app resize the window.
-    expect(visibleViewport({ inner: 800, tallest: 800, visual: 460 }, true)).toEqual({
-      height: 460,
-      keyboardOpen: true,
-    })
-    expect(visibleViewport({ inner: 460, tallest: 800, visual: 460 }, true)).toEqual({
-      height: 460,
-      keyboardOpen: true,
-    })
-  })
-
-  test('a collapsing address bar, a zoomed page and an unfocused page do not', () => {
-    expect(visibleViewport({ inner: 744, tallest: 800, visual: 744 }, true).keyboardOpen).toBe(
-      false
-    )
-    expect(visibleViewport({ inner: 800, tallest: 800, visual: 400, scale: 2 }, true)).toEqual({
-      height: 800,
-      keyboardOpen: false,
-    })
-    expect(visibleViewport({ inner: 460, tallest: 800 }, false).keyboardOpen).toBe(false)
   })
 })

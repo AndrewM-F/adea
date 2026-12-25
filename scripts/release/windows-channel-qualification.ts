@@ -30,12 +30,11 @@ export const MIRROR = 'andrewm-f/adea'
 export const ARTIFACT_PREFIX = 'windows-channel-receipts-'
 const TAG = /^v(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})$/
 const SHA = /^[0-9a-f]{40}$/
-const APP_ID = 'dev.adea.desktop'
 
 export type Asset = { name: string; size: number; sha256: string }
 type Release = { tag?: string; assets?: Asset[]; [key: string]: unknown }
 type File = { path: string; contents: string }
-type Plan = {
+export type Plan = {
   tag: string
   sourceSha: string
   scoop: Asset
@@ -247,7 +246,8 @@ async function planTag(tag: string): Promise<Plan> {
   }
 }
 
-function writePlan(plan: Plan, dir: string) {
+/** Writes a plan's manifests; answers where the package managers find them. */
+export function writePlan(plan: Plan, dir: string) {
   const files = [plan.scoopManifest, ...plan.wingetFiles]
   for (const file of files) {
     const path = join(dir, plan.tag, file.path)
@@ -257,129 +257,6 @@ function writePlan(plan: Plan, dir: string) {
   return {
     scoopManifest: join(dir, plan.tag, plan.scoopManifest.path),
     wingetDir: dirname(join(dir, plan.tag, plan.wingetFiles[0]!.path)),
-  }
-}
-
-/** Runs a PowerShell script; its exit code and output, with a hard time limit. */
-function ps(script: string, timeoutMs = 15 * 60_000) {
-  const result = spawnSync(
-    'powershell.exe',
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    { encoding: 'utf8', timeout: timeoutMs }
-  )
-  const out = `${result.stdout ?? ''}${result.stderr ?? ''}`
-  console.log(`> ${script.split('\n')[0]}\n${out.trim()}`)
-  return { ok: result.status === 0 && !result.error, out: (result.stdout ?? '').trim() }
-}
-
-const quote = (path: string) => `'${path.replaceAll("'", "''")}'`
-const appRoot = `$env:LOCALAPPDATA\\${APP_ID}\\stable`
-const scoopPath = `$env:PATH = "$env:USERPROFILE\\scoop\\shims;$env:PATH";`
-const wingetFlags =
-  '--silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
-
-function installedVersion(): string {
-  return ps(
-    `$keys = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
-     Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Adea*' } | Select-Object -First 1 -ExpandProperty DisplayVersion`
-  ).out
-}
-
-function wingetInstall(manifestDir: string): boolean {
-  return ps(`winget install --manifest ${quote(manifestDir)} ${wingetFlags}`).ok
-}
-
-function wingetUninstall(): boolean {
-  const removed = ps(`winget uninstall --name Adea --exact ${wingetFlags}`).ok
-  return (
-    removed && installedVersion() === '' && !ps(`Test-Path "${appRoot}\\app"`).out.includes('True')
-  )
-}
-
-function launch(): boolean {
-  return ps(
-    `$exe = Get-ChildItem -Path "${appRoot}\\app" -Recurse -Filter launcher.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-     if (-not $exe) { exit 1 }
-     $p = Start-Process -FilePath $exe.FullName -PassThru
-     Start-Sleep -Seconds 30
-     $alive = -not $p.HasExited
-     Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("${appRoot}") } | Stop-Process -Force -ErrorAction SilentlyContinue
-     if ($alive) { exit 0 } else { exit 1 }`
-  ).ok
-}
-
-/** Windows only: the native Scoop and WinGet runs. */
-function observe(
-  plan: Plan,
-  files: ReturnType<typeof writePlan>,
-  previous?: ReturnType<typeof writePlan>
-): Observed {
-  const host = ps(
-    `$os = Get-CimInstance Win32_OperatingSystem; "GitHub-hosted windows-2025 runner: $($os.Caption) build $($os.BuildNumber) (Windows Server, the Windows 11 24H2 base)"`
-  ).out
-  const windowsBuild = Number(ps('[Environment]::OSVersion.Version.Build').out) || 0
-
-  ps(
-    `if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) { iex "& {$(irm get.scoop.sh)} -RunAsAdmin" }; ${scoopPath} scoop install 7zip zstd`
-  )
-  const installed = ps(`${scoopPath} scoop install ${quote(files.scoopManifest)}`).ok
-  const shim = ps(
-    `${scoopPath} if (Get-Command adea -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }`
-  ).ok
-  const managerMarker = ps(
-    `${scoopPath} $dir = scoop prefix adea; if ((Get-Content -Raw (Join-Path $dir '.package-manager')) -eq 'scoop') { exit 0 } else { exit 1 }`
-  ).ok
-  const uninstalled =
-    ps(`${scoopPath} scoop uninstall adea`).ok &&
-    !ps(
-      `${scoopPath} if (Test-Path "$env:USERPROFILE\\scoop\\apps\\adea") { 'present' }`
-    ).out.includes('present')
-
-  ps(
-    'winget --version; if ($LASTEXITCODE -ne 0) { Install-PackageProvider NuGet -Force | Out-Null; Install-Module Microsoft.WinGet.Client -Force -Scope AllUsers; Repair-WinGetPackageManager -AllUsers -Latest }'
-  )
-  ps('winget settings --enable LocalManifestFiles')
-  const want = plan.tag.slice(1)
-  const fresh = wingetInstall(files.wingetDir)
-  const freshInstall = fresh && installedVersion() === want
-  const managerOwnsUpdates = ps(
-    `if ((Get-Content -Raw "${appRoot}\\app\\.package-manager" -ErrorAction SilentlyContinue).Trim() -eq 'winget') { exit 0 } else { exit 1 }`
-  ).ok
-  const launched = freshInstall && launch()
-  const uninstall = wingetUninstall()
-  let upgrade: boolean | null = null
-  let profileRetained: boolean | null = null
-  let upgradeUnattended = true
-  if (previous) {
-    const before = wingetInstall(previous.wingetDir)
-    ps(
-      `New-Item -ItemType Directory -Force "${appRoot}" | Out-Null; Set-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Value '${plan.tag}'`
-    )
-    const after = wingetInstall(files.wingetDir)
-    upgradeUnattended = before && after
-    upgrade = before && after && installedVersion() === want
-    profileRetained = ps(
-      `if ((Get-Content -Raw "${appRoot}\\qualification-sentinel" -ErrorAction SilentlyContinue).Trim() -eq '${plan.tag}') { exit 0 } else { exit 1 }`
-    ).ok
-    wingetUninstall()
-  }
-  const authenticode = ps(
-    `$f = Join-Path $env:TEMP ${quote(plan.winget.name)}; Invoke-WebRequest -UseBasicParsing -Uri ${quote(`https://adea.dev/releases/adea/${plan.tag}/${plan.winget.name}`)} -OutFile $f; (Get-AuthenticodeSignature $f).Status`
-  ).out.endsWith('Valid')
-  return {
-    host,
-    windowsBuild,
-    scoop: { installed, shim, managerMarker, uninstalled },
-    winget: {
-      freshInstall,
-      launch: launched,
-      upgrade,
-      profileRetained,
-      managerOwnsUpdates,
-      unattended: fresh && upgradeUnattended,
-      uninstall,
-      authenticode,
-    },
   }
 }
 
@@ -458,6 +335,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.log(JSON.stringify({ tag, previous: previousName ?? null, ...files }, null, 2))
     if (command === 'plan') return 0
     if (process.platform !== 'win32') throw new Error('run needs Windows')
+    const { observe } = await import('./windows-channel-native.ts')
     const seen = observe(plan, files, previous)
     const receipts = join(out, 'receipts')
     mkdirSync(receipts, { recursive: true })
