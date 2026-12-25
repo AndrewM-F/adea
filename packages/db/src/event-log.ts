@@ -5,7 +5,7 @@
 // cursor in `workspace_sequence` order. Nothing here consults a transport, and
 // nothing here returns private content — payloads were validated on the way in.
 
-import { and, asc, count, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, lte, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
 import type { WorkspaceEventActorKind } from './event-contract'
@@ -226,19 +226,4 @@ export async function markEventDispatchesNotified(
     )
     .returning({ id: workspaceEventDispatches.id })
   return updated.length
-}
-
-/** The newest events for a workspace, newest first: diagnostics and tests. */
-export async function latestWorkspaceEvents(
-  database: AgentHqDatabase,
-  workspaceId: string,
-  limit = 20
-): Promise<WorkspaceEventView[]> {
-  const rows = await database
-    .select()
-    .from(workspaceEvents)
-    .where(eq(workspaceEvents.workspaceId, workspaceId))
-    .orderBy(desc(workspaceEvents.workspaceSequence))
-    .limit(limit)
-  return rows.map(toView)
 }

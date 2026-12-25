@@ -375,23 +375,6 @@ export const channelMutationOptions = {
     onMutate: () => conversationMutationContext(workspaceId),
     onSuccess: channelMutationSuccess(queryClient, workspaceId),
   }),
-  participants: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        channelId: string
-        expectedVersion: number
-        participants: Parameters<AgentHqApiClient['setChannelParticipants']>[2]
-      }>
-    ) =>
-      client.setChannelParticipants(
-        workspaceId,
-        input.channelId,
-        input.participants,
-        input.expectedVersion
-      ),
-    onMutate: () => conversationMutationContext(workspaceId),
-    onSuccess: channelMutationSuccess(queryClient, workspaceId),
-  }),
   groupSelection: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (
       input: Readonly<{
@@ -1238,11 +1221,6 @@ export function useReopenWorkspaceMutation(client: AgentHqApiClient) {
   return useMutation(() => workspaceMutationOptions.reopen(client, queryClient))
 }
 
-export function useDeleteWorkspaceMutation(client: AgentHqApiClient) {
-  const queryClient = useQueryClient()
-  return useMutation(() => workspaceDeleteMutationOptions(client, queryClient))
-}
-
 export function useReorderWorkspacesMutation(client: AgentHqApiClient) {
   const queryClient = useQueryClient()
   return useMutation(() => workspaceMutationOptions.reorder(client, queryClient))
@@ -1833,14 +1811,6 @@ export function useRefreshChannels(workspaceId: MaybeAccessor<string>) {
     void queryClient.invalidateQueries({
       queryKey: channelQueryKeys.all(resolveAccessor(workspaceId)),
     })
-}
-export function useSetChannelParticipantsMutation(
-  client: AgentHqApiClient,
-  workspaceId: MaybeAccessor<string>
-) {
-  return useMutation(() =>
-    channelMutationOptions.participants(client, useQueryClient(), resolveAccessor(workspaceId))
-  )
 }
 /** Replaces a group's roster from a selection of qualified identities; the server issues the grants. */
 export function useSetGroupSelectionMutation(

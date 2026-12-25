@@ -28,7 +28,7 @@ import type { AgentHqDatabase, DesktopSessionLookup, StoredDesktopSession } from
 import { provideRequestDatabase } from './database'
 import { desktopTrustedOrigins } from './desktop-workspace'
 import { runWriteRequest } from './effect/boundary'
-import { runEffectPromise, settledStep } from './effect/promise-boundary'
+import { settledStep } from './effect/promise-boundary'
 import { requestDatabaseOpener } from './effect/database'
 import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
 import { Effect } from 'effect'
@@ -195,13 +195,6 @@ export function desktopExchangeResponseEffect(
       )
     )
   })
-}
-
-export function desktopExchangeResponse(
-  request: Request,
-  ports: DesktopAuthPorts
-): Promise<Response> {
-  return runEffectPromise(desktopExchangeResponseEffect(request, ports))
 }
 
 /**

@@ -25,10 +25,6 @@ export type FolderSyncMode = (typeof FOLDER_SYNC_MODES)[number]
 /** A pair's mode while it exists. */
 export type FolderSyncActiveMode = Exclude<FolderSyncMode, 'off'>
 
-export function isFolderSyncMode(value: unknown): value is FolderSyncMode {
-  return typeof value === 'string' && (FOLDER_SYNC_MODES as readonly string[]).includes(value)
-}
-
 /** Where a pair stands. */
 export const FOLDER_SYNC_STATES = [
   'waiting',
@@ -226,8 +222,6 @@ export type FolderSyncPeerRequest =
       from: string
       to: string
     }>
-
-export type FolderSyncPeerOperation = FolderSyncPeerRequest['operation']
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

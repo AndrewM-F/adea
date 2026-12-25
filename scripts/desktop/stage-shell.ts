@@ -129,6 +129,15 @@ export function stageShellBuildInputs(
   return runHostEffect(stageShellBuildInputsEffect(env))
 }
 
+/**
+ * Dictation and read aloud: the Voice helpers this app pins in `voice-helpers.lock.json`
+ * (version, archive sha256, executable sha256), staged into build/voice-helpers for the copy stage.
+ * A release build (`ADEA_DESKTOP_RELEASE_BUILD=true`) stages from the lock or fails; a development
+ * build that cannot (offline, a pin not yet released) stages nothing and records why, so the shell
+ * reports voice as unavailable with that reason. `ADEA_VOICE_HELPER_DIR` points a development build
+ * at helpers packaged from a voice checkout (`scripts/package-release-helpers.sh`); a release
+ * refuses it. Nothing here compiles speech code.
+ */
 function stageVoiceHelpersEffect(
   env: Readonly<Record<string, string | undefined>>,
   stage: (options: StageAppVoiceOptions) => Promise<StageAppVoiceResult>
@@ -156,22 +165,6 @@ function stageVoiceHelpersEffect(
     yield* hostSync(() => mkdirSync(outDir, { recursive: true }))
     return result
   })
-}
-
-/**
- * Dictation and read aloud: the Voice helpers this app pins in `voice-helpers.lock.json`
- * (version, archive sha256, executable sha256), staged into build/voice-helpers for the copy stage.
- * A release build (`ADEA_DESKTOP_RELEASE_BUILD=true`) stages from the lock or fails; a development
- * build that cannot (offline, a pin not yet released) stages nothing and records why, so the shell
- * reports voice as unavailable with that reason. `ADEA_VOICE_HELPER_DIR` points a development build
- * at helpers packaged from a voice checkout (`scripts/package-release-helpers.sh`); a release
- * refuses it. Nothing here compiles speech code.
- */
-export function stageVoiceHelpers(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  stage: (options: StageAppVoiceOptions) => Promise<StageAppVoiceResult> = stageAppVoiceHelpers
-): Promise<StageAppVoiceResult> {
-  return runHostEffect(stageVoiceHelpersEffect(env, stage))
 }
 
 const PI_HOST_RELEASES = 'https://adea.dev/releases/control-plane'

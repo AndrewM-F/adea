@@ -4,7 +4,7 @@
  * Pure and small, so the eager sidebar and the desktop shell share one rule; `dev-runtime`
  * re-exports all of it.
  */
-import { LOCAL_FOLDER_HOST_ID, parseFolderHostId, type FolderHostId } from './machine-host'
+import { parseFolderHostId, type FolderHostId } from './machine-host'
 
 /**
  * One folder of a project. A folder on this computer is one of the project's repository bindings
@@ -46,10 +46,6 @@ export const PROJECT_FOLDERS_MAX = 64
 /** One spelling for a folder across hosts: two `/repo` paths on two machines never collide. */
 export function projectFolderKey(folder: Pick<ProjectFolder, 'hostId' | 'path'>): string {
   return `${folder.hostId}::${folder.path}`
-}
-
-export function isLocalProjectFolder(folder: Pick<ProjectFolder, 'hostId'>): boolean {
-  return folder.hostId === LOCAL_FOLDER_HOST_ID
 }
 
 /** What a launch or a read names: a folder by id, or by its host and path. */

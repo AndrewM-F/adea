@@ -303,12 +303,6 @@ export const runOwnedHutchCommandEffect = ({
     return yield* refuse(`${label} finished without an outcome`)
   })
 
-export function runOwnedHutchCommand(
-  options: RunOwnedCommandOptions
-): Promise<CommandResult & { attempts: number }> {
-  return runHostEffect(runOwnedHutchCommandEffect(options))
-}
-
 function visibleResolverOutput(output: string): string {
   const lines = output.split(/\r?\n/).filter((line) => !line.startsWith(resolverMarker))
   const visible = lines.join('\n')

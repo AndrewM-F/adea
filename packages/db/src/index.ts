@@ -315,7 +315,6 @@ export {
 } from './runtime-nodes'
 export {
   countWorkspaceEvents,
-  latestWorkspaceEvents,
   listWorkspaceEventsAfter,
   markEventDispatchesNotified,
   pendingEventDispatches,
@@ -733,7 +732,6 @@ export {
   ExternalAgentDeliveryConflictError,
   deleteExternalAgentSubscription,
   externalAgentCallbackVerified,
-  externalAgentConnectionForToken,
   externalAgentLinkForBearer,
   externalAgentOAuthClient,
   externalAgentReplyTarget,
@@ -778,7 +776,6 @@ export {
   createGuestShare,
   decideGuestFeedback,
   GUEST_FEEDBACK_PENDING_MAX,
-  GUEST_SHARE_MAX_LIFETIME_MS,
   GUEST_SHARE_REFUSED_OPENS_MAX,
   GUEST_SHARE_RETENTION_MS,
   GUEST_SHARE_SWEEP_BATCH,

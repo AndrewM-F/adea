@@ -6,7 +6,6 @@ import { Effect } from 'effect'
 
 import {
   MAX_CATALOG_BYTES,
-  type CatalogBody,
   type CatalogEntry,
   verifyCatalog,
 } from '../../apps/desktop/shell/src/app-packages/catalog'
@@ -25,12 +24,7 @@ import {
   publicRepository,
   topicRepositories,
 } from './third-party-repositories'
-import {
-  HostOperationFailure,
-  hostNative,
-  runHostEffect,
-  runHostMain,
-} from '../tooling/host-effect.ts'
+import { HostOperationFailure, hostNative, runHostMain } from '../tooling/host-effect.ts'
 
 const SOURCE = 'third-party'
 const MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
@@ -220,11 +214,6 @@ export const crawlAppCatalogEffect = (options: CrawlOptions) =>
       return yield* refuse('third-party app catalog exceeds the download limit')
     return checked.value.catalog
   })
-
-/** Reads author repos and returns an unsigned catalog. Downloaded packages are used once for validation. */
-export function crawlAppCatalog(options: CrawlOptions): Promise<CatalogBody> {
-  return runHostEffect(crawlAppCatalogEffect(options))
-}
 
 /** The command line: writes the crawled catalog to `output`. */
 export const mainEffect = (argv: readonly string[]) =>

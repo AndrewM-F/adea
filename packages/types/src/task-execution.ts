@@ -10,12 +10,6 @@ import type { ExecutionLocationKind } from './execution-location'
  *  authorized reroute. Mirrors `ExecutionRetryResolution.change`. */
 export type ExecutionAttemptChange = 'initial' | 'sticky_retry' | 'authorized_reroute'
 
-export const executionAttemptChanges = [
-  'initial',
-  'sticky_retry',
-  'authorized_reroute',
-] as const satisfies readonly ExecutionAttemptChange[]
-
 export type ExecutionAttemptSummary = Readonly<{
   /** 1 for the first attempt; `ExecutionLocationAttempt.attempt` on the wire. */
   attempt: number
