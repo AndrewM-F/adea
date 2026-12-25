@@ -65,7 +65,8 @@ export async function publicationReceipt({
     object(run) &&
       run.id === intake.githubRunId &&
       run.head_sha === source &&
-      run.run_attempt === 1 &&
+      (intake.githubRunAttempt === 1 || intake.githubRunAttempt === 2) &&
+      run.run_attempt === intake.githubRunAttempt &&
       run.event === 'workflow_dispatch' &&
       run.status === 'completed' &&
       run.conclusion === 'success' &&
@@ -184,7 +185,7 @@ export async function publicationReceipt({
     coordinatorPipelineId: coordinator,
     logicalRunId: `fleet-${coordinator}`,
     githubRunId: intake.githubRunId,
-    githubRunAttempt: 1,
+    githubRunAttempt: intake.githubRunAttempt,
     installers: expected,
     coordinatorJobId: coordinatorJob,
     githubReleaseId: release.id,

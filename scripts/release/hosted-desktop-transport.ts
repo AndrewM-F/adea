@@ -24,13 +24,14 @@ import {
 // Hosted control from Test Suite !1101, commit f58251afb36bfb4f0a1919dbecd2f59ecd53ada8.
 // The hosted control carries no preview time window (the route marker and bindings are unchanged).
 // hosted_desktop_release.py also accepts the .tar.gz command-line archive on Windows (Test Suite fix(hosted)).
+// It also validates a cohort whose passed first-attempt jobs are reused after a lost runner.
 // Envelope and age pins are unchanged from !1093.
 const vendor = fileURLToPath(new URL('./vendor/hosted-desktop/', import.meta.url))
 const envelope = 'hosted_release_envelope.py'
 const pins = 'hosted-release-age.json'
 const sourcePins = {
   [envelope]: '51c79a8a639c2c4bc0251e74bafcb2fdfb250c00a7c69dfeeffdd3bbb4d05fcd',
-  'hosted_desktop_release.py': '024dc806bbce65d26a63803073649cf2916fc658dd853abf57e38326bb735fd1',
+  'hosted_desktop_release.py': '51c1529199f8a8ebfc1d58015d982c2e129cefe582361b767c6bb2cb9675b820',
   [pins]: 'a14354df43a877b160ddd759d9c8085ffc812d35abcbb4133475d8caab05343e',
 }
 

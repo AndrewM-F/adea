@@ -12,6 +12,7 @@ import {
   type PreviewAsset,
   type PublishPorts,
 } from './github-unsigned-preview-publish.ts'
+import { publicationReceipt } from './production-publication-receipt.ts'
 
 const tag = 'v0.152.0'
 const source = 'a'.repeat(40)
@@ -92,6 +93,19 @@ test('rejects missing exact protected admission, incomplete matrix, other jobs a
     () => authorizePreview({ ...env, CI_PIPELINE_CREATED_AT: 'not-a-time' }, admission, fixture),
     /creation time/
   )
+})
+
+test('accepts the first or the second hosted attempt and no other', () => {
+  for (const githubRunAttempt of [1, 2])
+    assert.equal(
+      authorizePreview(env, admission, { ...fixture, githubRunAttempt }).intake.githubRunAttempt,
+      githubRunAttempt
+    )
+  for (const githubRunAttempt of [0, 3, '2', undefined])
+    assert.throws(
+      () => authorizePreview(env, admission, { ...fixture, githubRunAttempt }),
+      /transport intake is missing/
+    )
 })
 
 test('rehashes bytes, signs the desktop and CLI Framework descriptors, and never writes an untrusted release', async () => {
@@ -260,4 +274,52 @@ test('rehashes bytes, signs the desktop and CLI Framework descriptors, and never
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+const receipt = (githubRunAttempt: number, reported: number) => {
+  const context = authorizePreview(env, admission, { ...fixture, githubRunAttempt })
+  const publishedAt = '2026-01-01T00:00:00Z'
+  const { assets } = context.intake
+  return publicationReceipt({
+    context,
+    admissionJob: 1,
+    coordinator: 2,
+    coordinatorJob: 3,
+    publisherJob: 4,
+    publishedAssets: assets,
+    daily: async () => ({ tag, channel: 'daily', publishedAt, assets }),
+    github: async (path) =>
+      path.includes('/actions/runs/')
+        ? {
+            id: fixture.githubRunId,
+            head_sha: source,
+            run_attempt: reported,
+            event: 'workflow_dispatch',
+            status: 'completed',
+            conclusion: 'success',
+            path: '.github/workflows/desktop-release.yml',
+          }
+        : path.includes('/commits/')
+          ? { sha: source }
+          : {
+              id: 5,
+              tag_name: tag,
+              draft: false,
+              published_at: publishedAt,
+              assets: assets.map(({ name, size, sha256 }) => ({
+                name,
+                size,
+                state: 'uploaded',
+                digest: `sha256:${sha256}`,
+                browser_download_url: `https://github.com/AndrewM-F/adea/releases/download/${tag}/${name}`,
+              })),
+            },
+  })
+}
+
+test('the publication receipt names the exact attempt that the public run reports', async () => {
+  for (const attempt of [1, 2])
+    assert.equal((await receipt(attempt, attempt)).githubRunAttempt, attempt)
+  await assert.rejects(receipt(1, 2), /Hosted build readback refused/)
+  await assert.rejects(receipt(2, 3), /Hosted build readback refused/)
 })
