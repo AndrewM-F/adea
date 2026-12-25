@@ -179,7 +179,7 @@ live('a Pi store crosses the Pi runtime upgrade on the real hosts', () => {
     const answer = result.outcomes.find((outcome) => outcome.action === 'answer')
     if (changedProfile && answer?.error === 'PI_LEAD_UNAVAILABLE: PI_LEAD_UNAVAILABLE') {
       // An older profile may fence the newer turn before it reaches the runtime. Prove
-      // that this earlier refusal did not consume its question or alter settled messages.
+      // that this earlier refusal did not alter settled messages.
       expect(answer).toEqual({
         action: 'answer',
         ok: false,
@@ -194,9 +194,13 @@ live('a Pi store crosses the Pi runtime upgrade on the real hosts', () => {
         "can't open your agent data"
       )
       const recovered = run(newShell, NEW!, 'profile', upgraded, ['verify', 'answer', 'verify'])
-      passed(recovered)
-      expect(recovered.state.turns).toHaveLength(upgraded.turns.length + 1)
-      expect(recovered.state.waiting).toBeUndefined()
+      // The older app recorded the turn it cannot serve as failed, so its question closed with it.
+      const closed = 'PI_QUESTION_NOT_PENDING: PI_QUESTION_NOT_PENDING'
+      expect(recovered.outcomes).toEqual([
+        { action: 'verify', ok: true },
+        { action: 'answer', ok: false, error: closed },
+        { action: 'verify', ok: true },
+      ])
       return
     }
     // The older runtime raises the mismatch without logging it, and the turn reads `unknown`.
