@@ -14,6 +14,7 @@ import type {
   ComputerUseLane,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 export type ComputerUseLaneRecord = ComputerUseLane &
   Readonly<{
@@ -245,10 +246,7 @@ export function createComputerUseLaneRegistry(options: ComputerUseRegistryOption
       const all = [...lanes.values()]
         .filter(
           (record) =>
-            (filter.scope === undefined ||
-              (record.scope.accountId === filter.scope.accountId &&
-                record.scope.workspaceId === filter.scope.workspaceId &&
-                record.scope.runtimeNodeId === filter.scope.runtimeNodeId)) &&
+            (filter.scope === undefined || sameScope(record.scope, filter.scope)) &&
             (filter.runtimeSessionId === undefined ||
               record.runtimeSessionId === filter.runtimeSessionId) &&
             (filter.state === undefined || record.state === filter.state)

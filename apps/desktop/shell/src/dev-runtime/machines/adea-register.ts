@@ -23,6 +23,7 @@ import type { Machines } from '../../herdr-core/machines'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
 import { machineRefusal } from './register'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 const ERROR_CODE: Record<MachineAdeaErrorCode, DevError['code']> = {
   unsupported: 'capability_unavailable',
@@ -31,14 +32,6 @@ const ERROR_CODE: Record<MachineAdeaErrorCode, DevError['code']> = {
   failed: 'invalid_state',
   busy: 'invalid_state',
   invalid: 'invalid_state',
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 export function registerMachineAdeaRuntime(input: {

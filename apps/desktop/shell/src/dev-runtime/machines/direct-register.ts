@@ -22,6 +22,7 @@ import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { LanBrowser } from '../../lan/lan-discovery'
 import type { ChannelAuthority } from '../channel/authority'
 import { devError } from '../dev-error'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 const ERROR_CODE: Record<DirectMachineErrorCode, DevError['code']> = {
   invite_invalid: 'invalid_state',
@@ -38,14 +39,6 @@ function toDevError(error: unknown): unknown {
   if (error instanceof DirectMachineError)
     return devError(ERROR_CODE[error.code], error.message, error.code === 'unreachable')
   return error
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 export function registerDirectMachinesRuntime(input: {

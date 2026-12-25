@@ -62,6 +62,7 @@ import {
   assertVisibleSummaryReplay,
   type VisibleSummaryVerifier,
 } from './visible-summaries'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** The event journal (jsonl-journal.ts): a header line, then one line per append. */
 export const SESSION_EVENTS_FILE = join('dev-runtime', 'harness', 'session-events.jsonl')
@@ -132,14 +133,6 @@ export const EVENT_PAGE_DEFAULT = 100
 export const EVENT_PAGE_MAX = 500
 
 type StoredEvent = RuntimeEvent & { scope: Scope }
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
 
 function decodeQueueUpdate(
   event: Pick<

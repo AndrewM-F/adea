@@ -38,6 +38,7 @@ import { RootError, type MachineRoots, type RootErrorCode } from '../../herdr-co
 import type { ChannelAuthority } from '../channel/authority'
 import { mapCoreError } from '../terminal/core-terminals'
 import { devError } from '../dev-error'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 export type MachinesRuntimeRegistration = Readonly<{
   commands: readonly DevOperation[]
@@ -214,14 +215,6 @@ export function machineTerminalTargets(input: {
       }
     },
   }
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 function shown(offer: HostKeyOffer): Omit<HostKeyOffer, 'entry'> {

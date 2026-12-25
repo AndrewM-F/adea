@@ -356,6 +356,11 @@ describe('desktop packaging and single-UI client boundary', () => {
       join(root, 'apps/web/src/server/marketplace-route-programs.ts'),
       'utf8'
     )
+    // Both programs resolve their caller in one place.
+    expect(programs.match(/requestPrincipalEffect\(/g)).toHaveLength(1)
+    expect(programs).toMatch(
+      /const marketplaceCaller = [\s\S]*?requestPrincipalEffect\(authority, request, \{\s*createTemporary: true,\s*database,?\s*\}\)/
+    )
     for (const [route, name] of [
       ['catalog', 'marketplaceCatalogProgram'],
       ['install', 'marketplaceInstallProgram'],
@@ -367,12 +372,8 @@ describe('desktop packaging and single-UI client boundary', () => {
       expect(source).toContain(`${name}(request)`)
       const program =
         programs.split(`export function ${name}(`)[1]?.split('export function ')[0] ?? ''
-      expect(program).toMatch(
-        /requestPrincipalEffect\(authority, request, \{\s*createTemporary: true,\s*database,?\s*\}\)/
-      )
-      expect(program).not.toMatch(
-        /requestPrincipalEffect\(authority, request, \{\s*database[,\s]*\}\)/
-      )
+      expect(program).toContain('yield* marketplaceCaller(request)')
+      expect(program).not.toContain('requestPrincipalEffect(')
     }
   })
 

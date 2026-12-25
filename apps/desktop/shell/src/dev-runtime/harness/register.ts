@@ -151,6 +151,7 @@ import { forgetAcpModelListings } from '../discovery/models'
 import { createHostFirstReplyRecorder } from './first-reply'
 import type { FirstReplyRecorder } from '../../../../../../packages/types/src/first-reply-latency'
 import { devError } from '../dev-error'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** The reason a stopped terminal run carries once its agent was seen to end. */
 const AGENT_STOPPED = 'stopped; the agent and its processes ended'
@@ -536,14 +537,6 @@ function requireSessionFolder(root: string | undefined): void {
     exists = false
   }
   if (!exists) throw devError('not_found', `Project folder is missing: ${root}`)
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 /**

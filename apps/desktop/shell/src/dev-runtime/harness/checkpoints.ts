@@ -32,6 +32,7 @@ import {
 } from '../../../../../../packages/types/src/dev-runtime-validation-internal'
 import { createDurableSqliteStore } from '../host-store'
 import type { SessionEventLog } from './events'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 export type CheckpointRestoreAdapter = Readonly<{
   installationId: string
@@ -82,14 +83,6 @@ const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(valu
 function refuse(code: DevErrorCode, message: string): never {
   throw { code, message, retryable: false } satisfies DevError
 }
-function sameScope(a: Scope, b: Scope): boolean {
-  return (
-    a.accountId === b.accountId &&
-    a.workspaceId === b.workspaceId &&
-    a.runtimeNodeId === b.runtimeNodeId
-  )
-}
-
 function validateJournal(entries: readonly AuditRecord[]): void {
   const requests = new Map<string, AuditRecord>()
   const outcomes = new Map<string, CheckpointRestoreOutcome>()

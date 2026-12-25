@@ -9,6 +9,10 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { createDurableJsonStore } from './host-store'
+import { sameScope } from '../../../../../packages/types/src/dev-runtime-scope'
+
+/** Cross-scope access reads as not found: record existence never leaks. */
+export { sameScope }
 
 export type DevAuthorityCode =
   | 'not_found'
@@ -245,15 +249,6 @@ const defaultClock = (): Date => new Date()
 
 export function nowIso(clock: () => Date = defaultClock): string {
   return clock().toISOString()
-}
-
-/** Cross-scope access reads as not found: record existence never leaks. */
-export function sameScope(a: DevScope, b: DevScope): boolean {
-  return (
-    a.accountId === b.accountId &&
-    a.workspaceId === b.workspaceId &&
-    a.runtimeNodeId === b.runtimeNodeId
-  )
 }
 
 export function requireApproval(approval: OwnerApproval | undefined, what: string): OwnerApproval {

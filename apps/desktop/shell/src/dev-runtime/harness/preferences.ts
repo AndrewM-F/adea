@@ -20,6 +20,7 @@ import { join } from 'node:path'
 
 import type { HarnessPreference, Scope } from '../../../../../../packages/types/src/dev-runtime'
 import { createDurableJsonStore } from '../host-store'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 const PREFS_STORE_FILE = join('dev-runtime', 'harness', 'preferences.json')
 /** Maximum stored preference records per scope (bounded like every store). */
@@ -27,14 +28,6 @@ const MAX_PREFERENCES = 128
 
 /** Sort positions are padded record-array positions (register convention). */
 const sortKeyFor = (index: number): string => String(index).padStart(10, '0')
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
 
 type HarnessPreferenceRecord = HarnessPreference
 

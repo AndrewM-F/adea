@@ -37,6 +37,7 @@ import { randomUUID } from 'node:crypto'
 import { startDirectPreview } from '../peer/preview-controller'
 import { parsePlacementPlan, planDirectPlacement, type PlacementProof } from './placement-plan'
 import { devError } from '../dev-error'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** How long one machine's `peer.hello` answer stands before the list asks again. */
 const HELLO_TTL_MS = 30_000
@@ -74,14 +75,6 @@ function placementRefusal(answer: PeerDevAnswer, name: string): DevError | undef
           `Placement requirements changed on ${name}. Compare machines again.`
         )
   }
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 export type PeerRuntime = Readonly<{

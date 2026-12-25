@@ -24,6 +24,7 @@ import type {
 import { createDurableJsonStore } from '../host-store'
 import { createJsonlJournal, removeLegacyFile } from '../jsonl-journal'
 import { RUN_TERMINAL_STATES, RunStatusError, assertRunTransition } from './status'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** One observed status transition on a run (bounded per run). */
 type RunTransition = Readonly<{
@@ -40,14 +41,6 @@ type StoredHarnessRun = HarnessRun & { transitions?: RunTransition[] }
 export const MAX_RETAINED_RUNS = 200
 /** Maximum retained observed transitions per run. */
 export const MAX_TRANSITIONS_PER_RUN = 50
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
 
 function stripTransitions(run: StoredHarnessRun): HarnessRun {
   const { transitions: _, ...rest } = run
