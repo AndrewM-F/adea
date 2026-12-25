@@ -5,7 +5,7 @@ import {
   FOCUSED_WINDOW_EVENTS_MS,
   UNFOCUSED_AFTER_MS,
   UNFOCUSED_WINDOW_EVENTS_MS,
-} from '../shell/src/linux-window-events'
+} from '../shell/src/window-event-rate'
 
 const settle = () => Bun.sleep(UNFOCUSED_AFTER_MS + 50)
 

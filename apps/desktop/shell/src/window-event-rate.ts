@@ -1,10 +1,13 @@
-// How often the Linux window looks for X11 events.
+// How often the desktop shell looks for events where Electrobun 2.x only offers polling. While no
+// Adea window has the focus it looks less often, and at full rate again from the first focus event.
 //
-// Electrobun 2.x reads its windows' X11 events (resize, focus, close) on a fixed 10 ms GLib timer,
-// so the app's main thread wakes 100 times a second even when nothing happens; that was the
-// largest part of what an idle Adea cost on Linux. While no Adea window has the focus this swaps
-// that timer for a slower one, and swaps it back with the first focus event. The page's own input
-// (pointer, keys, wheel) reaches CEF on another connection and is never slowed.
+// - Linux: Electrobun reads its windows' X11 events (resize, focus, close) on a fixed 10 ms GLib
+//   timer, so the main thread wakes 100 times a second even when nothing happens. This swaps that
+//   timer for a slower one. The page's own input (pointer, keys, wheel) reaches CEF on another
+//   connection and is never slowed.
+// - Windows: messages from the page are polled every 16 ms. The packaged main process reads the
+//   interval set here (scripts/electrobun-idle-wakeups.ts).
+// - macOS: nothing to slow; window events and page messages both arrive without polling.
 import { dlopen, FFIType, ptr, read, type Pointer } from 'bun:ffi'
 import { dirname, join } from 'node:path'
 
@@ -12,13 +15,15 @@ export const FOCUSED_WINDOW_EVENTS_MS = 10
 export const UNFOCUSED_WINDOW_EVENTS_MS = 50
 /** Focus moving between two Adea windows arrives as a blur and then a focus. */
 export const UNFOCUSED_AFTER_MS = 1_000
+/** The global the packaged main process reads its page message interval from (Windows). */
+export const HOST_MESSAGE_POLL_MS = 'adeaHostMessagePollMs'
 
-/** Sets the interval of the X11 event timer; false when it could not be changed. */
+/** Sets the interval of the polling timer; false when it could not be changed. */
 export type WindowEventTimer = (ms: number) => boolean
 
 export type WindowEventRate = Readonly<{ setFocused(focused: boolean): void }>
 
-/** Slows the X11 event timer while no window has the focus. A no-op without a timer. */
+/** Slows the polling timer while no window has the focus. A no-op without a timer. */
 export function createWindowEventRate(setInterval: WindowEventTimer | undefined): WindowEventRate {
   let current = FOCUSED_WINDOW_EVENTS_MS
   let pending: ReturnType<typeof setTimeout> | undefined
@@ -39,11 +44,16 @@ export function createWindowEventRate(setInterval: WindowEventTimer | undefined)
 const cString = (text: string) => ptr(Buffer.from(`${text}\0`, 'utf8'))
 const RTLD_NOW_NOLOAD = 2 | 4
 
-/** Electrobun's own X11 event timer, or undefined where this Electrobun has none we recognise. */
+/** Electrobun's own polling timer on this platform, or undefined where this Electrobun has none we recognise. */
 export function electrobunWindowEventTimer(
   log: (line: string) => void,
   wrapper = join(dirname(process.execPath), 'libNativeWrapper.so')
 ): WindowEventTimer | undefined {
+  if (process.platform === 'win32')
+    return (ms) => {
+      Object.assign(globalThis, { [HOST_MESSAGE_POLL_MS]: ms })
+      return true
+    }
   if (process.platform !== 'linux') return undefined
   try {
     const libc = dlopen('libc.so.6', {

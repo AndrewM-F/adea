@@ -3,13 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { removeIdleWakeups, withoutIdleWakeups } from '../shell/scripts/electrobun-idle-wakeups'
+import { HOST_MESSAGE_POLL_MS } from '../shell/src/window-event-rate'
 
 // The three places Electrobun 2.0.5 polls or registers, as its packaged main process has them,
 // in a runnable harness around a fake core.
-const STOCK = `return (core_, native_, process, Bun, setInterval, native) => {
+const STOCK = `return (core_, native_, process, Bun, setInterval, setTimeout, native) => {
   const calls = [];
   const drainQueuedHostMessages = () => { calls.push("drain"); };
-  const startHostMessagePolling = (error) => { calls.push(error ? "poll:" + error.message : "poll"); };
+  const startHostMessagePolling = (error) => {
+  calls.push(error ? "poll:" + error.message : "poll");
+  setInterval(drainQueuedHostMessages, 16);
+  drainQueuedHostMessages();
+  };
   const wakeupReadFd = core_.symbols.getHostMessageWakeupReadFD();
   const isRealBunRuntime = true;
   if (true) {
@@ -41,6 +46,7 @@ const STOCK = `return (core_, native_, process, Bun, setInterval, native) => {
 function run(source: string, platform: string, stream: () => AsyncIterable<unknown>, fd = 7) {
   const native: string[] = []
   const intervals: number[] = []
+  const polls: { poll: () => void; ms: number }[] = []
   const app = new Function(source)()(
     {
       symbols: {
@@ -57,12 +63,13 @@ function run(source: string, platform: string, stream: () => AsyncIterable<unkno
     { platform },
     { file: () => ({ stream }) },
     (_callback: () => void, ms: number) => intervals.push(ms),
+    (poll: () => void, ms: number) => polls.push({ poll, ms }),
     true
   ) as {
     calls: string[]
     GlobalShortcut: { register(accelerator: string, callback: () => void): boolean }
   }
-  return { ...app, native, intervals }
+  return { ...app, native, intervals, polls }
 }
 
 const never = async function* () {
@@ -85,13 +92,27 @@ test('an ended or failed signal stream goes back to polling', async () => {
     throw new Error('closed')
   })
   await Bun.sleep(5)
-  expect(ended.calls).toEqual(['poll'])
-  expect(failed.calls).toEqual(['drain', 'poll:closed'])
+  expect(ended.calls).toEqual(['poll', 'drain'])
+  expect(failed.calls).toEqual(['drain', 'poll:closed', 'drain'])
 })
 
 test('Windows, and a core without a signal pipe, keep polling', () => {
-  expect(run(withoutIdleWakeups(STOCK), 'win32', never).calls).toEqual(['poll'])
-  expect(run(withoutIdleWakeups(STOCK), 'linux', never, -1).calls).toEqual(['poll'])
+  expect(run(withoutIdleWakeups(STOCK), 'win32', never).calls).toEqual(['poll', 'drain'])
+  expect(run(withoutIdleWakeups(STOCK), 'linux', never, -1).calls).toEqual(['poll', 'drain'])
+})
+
+test('polling follows the interval the shell sets, and never goes below 16 ms', () => {
+  const app = run(withoutIdleWakeups(STOCK), 'win32', never)
+  try {
+    for (const ms of [50, 10]) {
+      Object.assign(globalThis, { [HOST_MESSAGE_POLL_MS]: ms })
+      app.polls.at(-1)?.poll()
+    }
+    expect(app.polls.map(({ ms }) => ms)).toEqual([16, 50, 16])
+    expect(app.calls).toEqual(['poll', 'drain', 'drain', 'drain'])
+  } finally {
+    Reflect.deleteProperty(globalThis, HOST_MESSAGE_POLL_MS)
+  }
 })
 
 test('Linux listens for global shortcuts from the first registration; elsewhere from the start', () => {
