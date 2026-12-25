@@ -196,6 +196,11 @@ export type DesktopIdentityAuthority = Readonly<{
    */
   personalWorkspace(): boolean
   /**
+   * Whether the active workspace is one the signed-in person is a member of, and not their personal
+   * one. Not the opposite of the above: for a missing or lapsed word both are false.
+   */
+  sharedWorkspace(): boolean
+  /**
    * Asks the account server about the active device workspace again with the saved sign-in, when
    * its membership lapses within `withinMs` or already has. The active scope never changes. An
    * answer of no removes the membership at once; no answer leaves it as it was, so offline it
@@ -733,6 +738,22 @@ export function createDesktopIdentityAuthority(options: {
       )
   }
 
+  /** Whether the active workspace is the person's personal one, or one of their others. */
+  function memberOf(personal: boolean): boolean {
+    const active = activeIdentity()
+    if (active.kind !== 'device') return false
+    const { principal, workspaceId } = active.selection
+    const membership = cachedMembership(principal, workspaceId)
+    if (!membership || (membership.personal === true) !== personal) return false
+    try {
+      return Boolean(options.readSession())
+    } catch {
+      // A store that can't be read now, as while a renewed sign-in is being saved, says nothing
+      // about a sign-out. The membership above still ends the right by itself.
+      return true
+    }
+  }
+
   function notify(reason: 'bound' | 'unbound' | 'selected'): void {
     for (const listener of listeners) listener(reason)
   }
@@ -776,19 +797,8 @@ export function createDesktopIdentityAuthority(options: {
     identityKind() {
       return activeIdentity().kind
     },
-    personalWorkspace() {
-      const active = activeIdentity()
-      if (active.kind !== 'device') return false
-      const { principal, workspaceId } = active.selection
-      if (cachedMembership(principal, workspaceId)?.personal !== true) return false
-      try {
-        return Boolean(options.readSession())
-      } catch {
-        // A store that can't be read now, as while a renewed sign-in is being saved, says nothing
-        // about a sign-out. The membership above still ends the right by itself.
-        return true
-      }
-    },
+    personalWorkspace: () => memberOf(true),
+    sharedWorkspace: () => memberOf(false),
     async renewMembership(withinMs) {
       const active = activeIdentity()
       if (active.kind !== 'device') return

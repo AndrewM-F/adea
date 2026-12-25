@@ -92,7 +92,8 @@ const placeOf = (workspaceId: string) =>
 function setup(
   startMs?: number,
   renewMs?: number,
-  right: Partial<ReturnType<typeof roamRight>> = {}
+  right: Partial<ReturnType<typeof roamRight>> = {},
+  paid?: Parameters<typeof createRoamOwner>[0]['paid']
 ) {
   const dataDir = mkdtempSync(join(root, 'data-'))
   const instance = join(dataDir, 'roam', 'default')
@@ -128,7 +129,11 @@ function setup(
     },
     bridge: (staged) => placeRoamBridge({ source, dataDir, release: staged }),
     host: () => {
-      const bound = { generation: 'g', port: server.port, scope: (right.scope ?? scope)() } as never
+      const bound = {
+        generation: 'g',
+        port: server.port,
+        scope: (right.scope ?? scope)() ?? paid?.scope(),
+      } as never
       return {
         currentHost: () => bound,
         refresh: async () => (asked.starts ? bound : undefined),
@@ -153,6 +158,7 @@ function setup(
     ...right,
     capUsd: () => asked.caps.shift() ?? asked.cap,
     ...(startMs === undefined ? {} : { startMs }),
+    paid,
   })
   owners.push(owner)
   const told = () => {
@@ -625,6 +631,59 @@ test('a window that asks while Roam stops to start again waits for it', async ()
   asked.wanted = false
   await owner.apply()
   expect(owner.session('w')).toBeUndefined()
+})
+
+test('a workspace that pays goes through its endpoint, and its own right always wins', async () => {
+  let pays: { accountId: string; workspaceId: string; runtimeNodeId: string } | undefined
+  const calls: string[] = []
+  const chats = new Map<string, { session: string; conversation: string }>()
+  const { owner, asked, told, reach, events } = setup(
+    undefined,
+    undefined,
+    {},
+    {
+      sync: async (active) => void calls.push(`sync ${active}`),
+      scope: () => pays,
+      provide: (_folder, scope) => void calls.push(`provide ${scope?.workspaceId}`),
+      openChat: async (requestId) => chats.get(requestId),
+      bindChat: async (requestId, chat) => {
+        if (!chats.has(requestId)) chats.set(requestId, chat)
+        return chats.get(requestId)
+      },
+    }
+  )
+  const authority = () =>
+    JSON.parse(told().findLast((line) => line.includes('"open"')) ?? '{}').open?.authority
+  asked.workspaceId = undefined
+  await owner.apply()
+  expect(owner.status()).toEqual({ on: false, state: 'off' })
+  expect(owner.session('p')).toBeUndefined()
+
+  pays = { accountId: 'a', workspaceId: 'p', runtimeNodeId: 'n' }
+  await owner.apply()
+  await reach('ready')
+  expect(authority()).toBe('workspace_endpoint')
+  expect(calls).toContain('provide p')
+  chats.set('again', { session: 's', conversation: '1' })
+  expect(await owner.session('p')?.call('sessions.create', { requestId: 'again' }, never)).toEqual({
+    ok: { session: 's', conversation: '1' },
+  })
+  expect(told().some((line) => line.includes('sessions.create'))).toBe(false)
+
+  // The same workspace on the person's own account: another payer, so another start.
+  asked.workspaceId = 'p'
+  expect(owner.session('p')).toBeUndefined()
+  await owner.apply()
+  await reach('ready')
+  expect(calls.at(-1)).toBe('provide undefined')
+  expect(calls.findLast((call) => call.startsWith('sync'))).toBe('sync false')
+  expect(authority()).toBe('own_account')
+  expect(events.filter((event) => event === 'stop')).toHaveLength(1)
+
+  asked.workspaceId = undefined
+  pays = undefined
+  await owner.apply()
+  expect(owner.status()).toEqual({ on: false, state: 'off' })
 })
 
 test('places that cannot be read are never replaced by new ones', async () => {

@@ -310,6 +310,7 @@ import { createRoamChats } from '../pi-device/roam-chats'
 import { createRoamMemory } from '../pi-device/roam-memory'
 import { createRoamOwner, roamRight } from '../pi-device/roam-owner'
 import { createRoamRuntime } from '../pi-device/roam-runtime-install'
+import { createRoamWorkspaceLaunch } from '../pi-device/roam-workspace-launch'
 import { createRoamShellLifecycle } from '../pi-device/roam-shell-lifecycle'
 import {
   loadPackagedRoamRelease,
@@ -1496,6 +1497,18 @@ function createDesktopRoamOwner() {
     host: (release) => createDesktopRoamHost({ release, identity, clientOnly: false }),
     ...roamRight(identity, roamTurnedOn),
     capUsd: (workspaceId) => spendCapAmount(piHostSpendCaps.capUsd(workspaceId)),
+    // A shared workspace pays only with `roamTurns`, and while Adea's server gives a ticket for it.
+    // How Roam reads the ticket has not been checked on Windows.
+    paid:
+      process.platform === 'win32'
+        ? undefined
+        : createRoamWorkspaceLaunch({
+            dataDir,
+            scope: () =>
+              roamTurnsOn() && identity.sharedWorkspace() ? identity.currentScope() : undefined,
+            cloud: signedInCloud,
+            changed: () => void roamOwner?.apply(),
+          }),
     log: shellLog,
   })
 }

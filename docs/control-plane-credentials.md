@@ -173,6 +173,11 @@ one. Control Plane asks
 `POST /api/v1/roam-spending/person` whether the person still holds `runtime.invoke`, before each paid
 request. The answer is yes or no and nothing else.
 
+The desktop uses such a ticket only while its `roamTurns` setting is on, which is off by default and
+has no switch in the app yet. Pi Roam then gets the workspace's model as its only one in that workspace's
+place: the person's own providers are turned off there and stay on in their own workspace. The model's
+key never leaves that host. Windows is left out until Roam has been checked reading the ticket there.
+
 All three signing values are in the client-bundle denylist (`apps/web/start/client-policy.ts`).
 
 ## Provisioning runbook
