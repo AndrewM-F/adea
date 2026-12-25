@@ -253,6 +253,8 @@ export function AgentTasks(props: {
   /** The lead's suggested tasks, above the task groups. */
   suggestions?: AgentTasksSuggestions
   onClose: () => void
+  /** Whether Tasks shows at full size: the app frame then steps the view beside it aside. */
+  onFullSizeChange?: (fullSize: boolean) => void
   /** Dictation for the composers; without it they have no microphone. */
   voice?: VoiceClient
 }) {
@@ -490,6 +492,12 @@ export function AgentTasks(props: {
   // switches: back on Automations it opens as it was left.
   const [automationsExpanded, setAutomationsExpanded] = createSignal(false)
   const fullSize = () => expanded() || (showsAutomations() && automationsExpanded())
+  createEffect(fullSize, (full) => {
+    if (!full) return
+    const report = props.onFullSizeChange
+    report?.(true)
+    return () => report?.(false)
+  })
   const automationsExpandLabel = () =>
     automationsExpanded()
       ? 'Collapse automations to the sidebar'

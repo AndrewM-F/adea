@@ -111,8 +111,9 @@
   flex: 1 1 auto;
   border-inline-start: 0;
 }
-.workspace-contextual-utility-frame:has(> .workspace-tasks[data-expanded])
-  > :not(.workspace-tasks) {
+/* The frame carries Tasks' full size itself. A `:has()` here said the same thing, but Chromium
+   restyled everything in the frame through it whenever a view added or removed anything. */
+.workspace-contextual-utility-frame[data-tasks-full-size] > :not(.workspace-tasks) {
   display: none;
 }
 .workspace-tasks[data-expanded] .workspace-tasks__list {
@@ -141,7 +142,7 @@
   display: flex;
 }
 .workspace-tasks:has(> .workspace-tasks__message-thread > [data-slot='thread-panel'])
-  > :not(.workspace-tasks__message-thread, .workspace-tasks__splitter) {
+  > .workspace-tasks__body {
   display: none;
 }
 .workspace-tasks__message-thread > [data-slot='thread-panel'] {
@@ -658,6 +659,14 @@
   color: var(--muted-foreground);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+}
+/* A card scrolled out of its lane skips its contents: a board of a few hundred tasks otherwise
+   restyles every card each time a dialog makes the page inert, so Settings opened slowly over
+   it. The height stands in until a card first shows. A lane's last card stays laid out, because
+   the marker inside it asks for the lane's next page before it scrolls into view. */
+.conventional-kanban article:not(:has([data-lane-end])) {
+  contain-intrinsic-block-size: auto 10rem;
+  content-visibility: auto;
 }
 .conventional-kanban-card__header {
   display: flex;

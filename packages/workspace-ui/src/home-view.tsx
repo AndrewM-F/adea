@@ -592,7 +592,9 @@ export function HomeView(props: HomeViewProps) {
     if ([...keys].some((key) => current[key] !== next[key])) setAllocation(next)
   }
   // Re-measure when the columns change size or what a card shows changes (its data, its rows):
-  // a measure only flips rows in and out of sight, so it settles after one more pass.
+  // a measure only flips rows in and out of sight, so it settles after one more pass. Observing a
+  // column again reports it once, after the frame's own layout and before it paints, so however
+  // many widgets land their data in a frame, they share one measure and force no extra layout.
   createEffect(
     () => ({ root: grid(), wide: wide() }),
     ({ root }) => {
@@ -601,17 +603,8 @@ export function HomeView(props: HomeViewProps) {
       const observe = () => {
         resizes.disconnect()
         for (const column of root.querySelectorAll('[data-home-column]')) resizes.observe(column)
-        measure()
       }
-      let queued = false
-      const changes = new MutationObserver(() => {
-        if (queued) return
-        queued = true
-        queueMicrotask(() => {
-          queued = false
-          observe()
-        })
-      })
+      const changes = new MutationObserver(observe)
       changes.observe(root, { childList: true, subtree: true, characterData: true })
       queueMicrotask(observe)
       return () => {
