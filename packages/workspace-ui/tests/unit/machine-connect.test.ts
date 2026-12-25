@@ -3,6 +3,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import {
   connectMachine,
   createAccountPeerLink,
+  readMachineSelection,
   readMachineSessions,
   type MachineRelaySession,
 } from '../../src/machine-relay'
@@ -52,8 +53,9 @@ function client(
   }
 }
 
-const session = (state: 'pending' | 'approved', scope?: 'content') =>
+const session = (state: 'pending' | 'approved', scope?: 'content' | 'own', ownMachines?: boolean) =>
   ({
+    ...(ownMachines === undefined ? {} : { ownMachines: async () => ownMachines }),
     pinned: async () => state === 'approved',
     identity: async () => ({ keyId: 'key-1' }),
     // This server does not guard a kept keyring, so each call reads it.
@@ -243,6 +245,37 @@ test('a member with no machine of their own runs nothing, and is told to connect
     })
   ).toMatchObject({ historyOpens: true, choice: { machine: null, reason: 'no_own_machine' } })
   expect(host.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
+})
+
+const connectMember = (scope: 'content' | 'own', ready: boolean, canInvoke = false) =>
+  connectMachine({
+    client: client([], [], primaryDeviceId).client,
+    workspaceId: 'workspace',
+    canManage: async () => false,
+    canInvoke: async () => canInvoke,
+    session: session('approved', scope, ready),
+  })
+
+test('a member is offered to connect a computer only when the workspace can take one', async () => {
+  expect((await connectMember('content', true)).ownMachineOffered).toBe(true)
+  expect((await connectMember('own', true)).ownMachineOffered).toBe(true)
+  expect((await connectMember('content', false)).ownMachineOffered).toBeUndefined()
+  // An owner or admin uses the workspace's machines.
+  expect((await connectMember('content', true, true)).ownMachineOffered).toBeUndefined()
+})
+
+const readMemberSelection = (scope: 'content' | 'own') =>
+  readMachineSelection({
+    client: client([laptop], [], primaryDeviceId).client,
+    workspaceId: 'workspace',
+    chosenDeviceId: null,
+    canInvoke: async () => false,
+    session: session('approved', scope),
+  })
+
+test('a browser that only reads history shows no machine as its own when presence is read again', async () => {
+  expect(await readMemberSelection('content')).toEqual({ machines: [], choice: null })
+  expect((await readMemberSelection('own'))?.choice).toMatchObject({ reason: 'own_machine' })
 })
 
 test('an owner, or a person whose role cannot be read, keeps the Octy host', async () => {

@@ -32,6 +32,7 @@ import {
   seedPairingKeyringHead,
   verifiedRelayKeyring,
   revokeDepartedMembers,
+  setRelayDeviceManager,
   requestRelayDeviceApproval,
   relayDeviceEnrolled,
   revokeRelaySessionKey,
@@ -514,7 +515,7 @@ describe('manager device session approvals', () => {
         expect.objectContaining({
           memberName: 'Dana',
           isSelf: false,
-          access: 'content',
+          access: 'own',
           sessionFingerprint: await piRelayKeyFingerprint(colleague.publicKey),
         }),
       ])
@@ -528,13 +529,13 @@ describe('manager device session approvals', () => {
         workspaceId: CP_WORKSPACE,
       })
       expect(keyring.revision).toBe(5)
-      // The colleague, a plain member, reads history but never commands a machine.
+      // The colleague, a plain member, commands only machines they paired.
       expect(
         keyring.entries.map((entry) => [entry.kind, entry.principalId, entry.scope ?? 'commands'])
       ).toEqual([
         ['device', 'user:user-1', 'commands'],
         ['session', 'user:user-1', 'commands'],
-        ['session', 'user:member-2', 'content'],
+        ['session', 'user:member-2', 'own'],
       ])
       expect(keyring.entries[1]!.signingPublicKey).toBe(browser.publicKey)
       // The content key is wrapped only to the encryption key the browser itself vouched for.
@@ -592,7 +593,7 @@ describe('manager device session approvals', () => {
       ).toBeNull()
 
       // The colleague becomes an admin and asks again: a person approves, and the same key is no
-      // longer limited to reading.
+      // longer limited to their own machines.
       danaRole = 'admin'
       prompts.length = 0
       expect(await answer()).toEqual({ approved: 1, declined: 2 })
@@ -1043,9 +1044,7 @@ describe('primary device rounds read the roster only for another member', () => 
         })
       ).toEqual({ approved: 1, declined: 0 })
       // The colleague's role decides their access, so it came from the roster.
-      expect(prompts.map((prompt) => [prompt.memberName, prompt.access])).toEqual([
-        ['Dana', 'content'],
-      ])
+      expect(prompts.map((prompt) => [prompt.memberName, prompt.access])).toEqual([['Dana', 'own']])
       expect(calls.filter((call) => call.endsWith('/members'))).toHaveLength(1)
       // The colleague's key is on the keyring, so each departures round reads the roster, and
       // revokes the key once they leave.
@@ -1069,6 +1068,314 @@ describe('primary device rounds read the roster only for another member', () => 
       ).toBe('refused')
     } finally {
       rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+// adea#503: a plain member's keys command only machines they paired, once every machine reads that.
+describe("a plain member's keys", () => {
+  const MEMBER_NODE = 'rnr_01JABCDEF0123456789ABCDEFK'
+  const memberDevice = derivePiDeviceIdentity(Buffer.alloc(32, 12))
+  const input = (statePath: string, fetchImpl: typeof fetch) => ({
+    cloudOrigin: 'https://octy.ink',
+    shellOrigin: 'http://127.0.0.1:4789',
+    session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+    workspaceId: WORKSPACE,
+    pairing,
+    identity,
+    statePath,
+    now: () => new Date('2026-10-30T22:00:00.000Z'),
+    fetchImpl,
+  })
+  async function requests() {
+    const vouch = async (
+      signing: { publicKey: string; privateKey: CryptoKey },
+      encryption: string
+    ) => ({
+      signingPublicKey: signing.publicKey,
+      encryptionPublicKey: encryption,
+      encryptionKeySignature: encodeBase64Url(
+        new Uint8Array(
+          await crypto.subtle.sign(
+            'Ed25519',
+            signing.privateKey,
+            piRelayEncryptionKeySigningInput(signing.publicKey, encryption)
+          )
+        )
+      ),
+    })
+    const times = {
+      requestedAt: '2026-10-30T21:59:00.000Z',
+      expiresAt: '2026-10-30T22:09:00.000Z',
+    }
+    const browser = await generateRelaySigningKeyPair('session')
+    const device = await relaySigningKeyPairFromSeed(
+      'device',
+      memberDevice.relaySecrets.signingSeed
+    )
+    return {
+      browser: {
+        requestId: 'a'.repeat(32),
+        principalId: 'user:member-2',
+        label: 'Browser',
+        ...(await vouch(browser, (await generateRelayEncryptionKeyPair()).publicKey)),
+        ...times,
+      },
+      machine: {
+        requestId: 'b'.repeat(32),
+        principalId: 'user:member-2',
+        label: 'Dana laptop',
+        deviceId: MEMBER_NODE,
+        ...(await vouch(device, memberDevice.encryptionPublicKey)),
+        ...times,
+      },
+    }
+  }
+  function adea(approvals: readonly unknown[]) {
+    const state = { role: 'member' as string | null, version: '0.172.0' }
+    const contentKeys = contentKeyStore()
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      const kept = contentKeys(url, init)
+      if (kept) return kept
+      if (url.endsWith('/members'))
+        return Response.json({
+          members: [
+            { displayName: 'Andrew', role: 'owner', userId: 'user-1' },
+            ...(state.role ? [{ displayName: 'Dana', role: state.role, userId: 'member-2' }] : []),
+          ],
+        })
+      if (url.endsWith('/runtime-nodes'))
+        return Response.json({
+          nodes: [
+            {
+              controlPlaneRuntimeNodeRefId: MEMBER_NODE,
+              displayName: 'Dana laptop',
+              pairingState: 'paired',
+              softwareVersion: state.version,
+            },
+          ],
+        })
+      if (init.method === 'GET') return Response.json({ approvals })
+      return Response.json({}, { status: 200 })
+    }) as unknown as typeof fetch
+    return { state, fetchImpl }
+  }
+  const listed = (statePath: string) =>
+    JSON.parse(readFileSync(statePath, 'utf8')).entries.map(
+      (entry: { kind: string; principalId: string; revokedAt?: string; scope?: string }) => [
+        entry.kind,
+        entry.principalId,
+        entry.revokedAt ? 'revoked' : (entry.scope ?? 'commands'),
+      ]
+    )
+
+  test('their browser and machine are listed for their own machines, and leave with them', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-own-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const asked = await requests()
+      const { state, fetchImpl } = adea([asked.browser, asked.machine])
+      const prompts: RelaySessionApprovalPrompt[] = []
+      expect(
+        await answerRelaySessionApprovals({
+          ...input(statePath, fetchImpl),
+          confirm: async (prompt) => {
+            prompts.push(prompt)
+            return true
+          },
+        })
+      ).toEqual({ approved: 2, declined: 0 })
+      expect(prompts.map((prompt) => [prompt.kind, prompt.access])).toEqual([
+        ['session', 'own'],
+        ['device', 'own'],
+      ])
+      expect(listed(statePath)).toEqual([
+        ['device', 'user:user-1', 'commands'],
+        ['session', 'user:member-2', 'own'],
+        ['device', 'user:member-2', 'own'],
+      ])
+      // A plain member needs no role to keep them.
+      expect(await revokeDepartedMembers(input(statePath, fetchImpl))).toEqual({ revoked: 0 })
+      // Their machine never manages the workspace.
+      expect(
+        await setRelayDeviceManager({
+          ...input(statePath, fetchImpl),
+          deviceId: MEMBER_NODE,
+          manage: true,
+        })
+      ).toBe('not_owner')
+      // Leaving revokes both in one revision.
+      const before = JSON.parse(readFileSync(statePath, 'utf8')).revision
+      state.role = null
+      expect(await revokeDepartedMembers(input(statePath, fetchImpl))).toEqual({ revoked: 2 })
+      expect(JSON.parse(readFileSync(statePath, 'utf8')).revision).toBe(before + 1)
+      expect(listed(statePath).map((entry: string[]) => entry[2])).toEqual([
+        'commands',
+        'revoked',
+        'revoked',
+      ])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('a machine too old to read the limit is denied unasked, and nothing is signed with it', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-own-old-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const asked = await requests()
+      const { state, fetchImpl } = adea([asked.machine])
+      for (const version of ['0.171.9', '', 'dev']) {
+        state.version = version
+        expect(
+          await answerRelaySessionApprovals({
+            ...input(statePath, fetchImpl),
+            confirm: async () => {
+              throw new Error('a machine that could not be listed must not prompt')
+            },
+          })
+        ).toEqual({ approved: 0, declined: 1 })
+      }
+      expect(readFileSync(statePath, 'utf8')).not.toContain('"own"')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('while another machine is too old, a browser reads only, and asks again later', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-own-later-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const asked = await requests()
+      // The member's machine is approved as an admin's, on a release that is then found too old.
+      const machine = adea([asked.machine])
+      machine.state.role = 'admin'
+      await answerRelaySessionApprovals({
+        ...input(statePath, machine.fetchImpl),
+        confirm: async () => true,
+      })
+      const browser = adea([asked.browser])
+      browser.state.version = '0.171.0'
+      const accesses: string[] = []
+      const round = () =>
+        answerRelaySessionApprovals({
+          ...input(statePath, browser.fetchImpl),
+          confirm: async (prompt) => {
+            accesses.push(prompt.access)
+            return true
+          },
+        })
+      expect(await round()).toEqual({ approved: 1, declined: 0 })
+      expect(listed(statePath).at(-1)).toEqual(['session', 'user:member-2', 'content'])
+      // Nothing more to give yet, so nobody is asked again.
+      expect(await round()).toEqual({ approved: 0, declined: 0 })
+      browser.state.version = '0.172.0'
+      expect(await round()).toEqual({ approved: 1, declined: 0 })
+      expect(accesses).toEqual(['content', 'own'])
+      expect(listed(statePath).at(-1)).toEqual(['session', 'user:member-2', 'own'])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('a machine found too old while the person was deciding keeps the limit unsigned', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-own-race-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const asked = await requests()
+      const { state, fetchImpl } = adea([asked.machine])
+      const steps: string[] = []
+      expect(
+        await answerRelaySessionApprovals({
+          ...input(statePath, async (url, init) => {
+            // The request stays listed: closing it would leave the member waiting for nothing.
+            if (init?.method === 'DELETE') throw new Error('the request must stay listed')
+            return fetchImpl(url, init)
+          }),
+          onRefused: (step) => steps.push(step),
+          confirm: async () => {
+            state.version = '0.171.0'
+            return true
+          },
+        })
+      ).toBe('refused')
+      expect(steps).toEqual(['machine_outdated'])
+      expect(readFileSync(statePath, 'utf8')).not.toContain('"own"')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("an admin's older machine waits, unasked, while the keyring holds a limited key", async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-own-join-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const asked = await requests()
+      const browser = adea([asked.browser])
+      await answerRelaySessionApprovals({
+        ...input(statePath, browser.fetchImpl),
+        confirm: async () => true,
+      })
+      const machine = adea([asked.machine])
+      machine.state.role = 'admin'
+      machine.state.version = '0.171.0'
+      let prompts = 0
+      const round = () =>
+        answerRelaySessionApprovals({
+          ...input(statePath, machine.fetchImpl),
+          confirm: async () => {
+            prompts += 1
+            return true
+          },
+        })
+      expect(await round()).toBe('refused')
+      expect(prompts).toBe(0)
+      machine.state.version = '0.172.0'
+      expect(await round()).toEqual({ approved: 1, declined: 0 })
+      expect(listed(statePath).at(-1)).toEqual(['device', 'user:member-2', 'commands'])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("a demoted admin's browser and machine go on for them alone", async () => {
+    for (const [version, after] of [
+      ['0.172.0', 'own'],
+      // A machine that cannot read the limit leaves only the revocation.
+      ['0.171.0', 'revoked'],
+    ] as const) {
+      const directory = mkdtempSync(join(tmpdir(), 'relay-own-demoted-'))
+      try {
+        const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+        const asked = await requests()
+        const { state, fetchImpl } = adea([asked.browser, asked.machine])
+        state.role = 'admin'
+        await answerRelaySessionApprovals({
+          ...input(statePath, fetchImpl),
+          confirm: async () => true,
+        })
+        expect(listed(statePath).map((entry: string[]) => entry[2])).toEqual([
+          'commands',
+          'commands',
+          'commands',
+        ])
+        state.role = 'member'
+        state.version = version
+        const revision = JSON.parse(readFileSync(statePath, 'utf8')).revision
+        expect(await revokeDepartedMembers(input(statePath, fetchImpl))).toEqual({
+          revoked: after === 'revoked' ? 2 : 0,
+        })
+        expect(JSON.parse(readFileSync(statePath, 'utf8')).revision).toBe(revision + 1)
+        expect(listed(statePath).map((entry: string[]) => entry[2])).toEqual([
+          'commands',
+          after,
+          after,
+        ])
+        // Nothing is left to change.
+        expect(await revokeDepartedMembers(input(statePath, fetchImpl))).toEqual({ revoked: 0 })
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
     }
   })
 })

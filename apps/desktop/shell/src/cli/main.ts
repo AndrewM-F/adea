@@ -797,7 +797,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           if (approved.length > 0) io.out('Approved (adea sessions revoke <code>):')
           for (const entry of approved)
             io.out(
-              `${entry.fingerprint}  ${entry.kind === 'device' ? 'machine' : 'session'}, ${entry.access === 'commands' ? 'runs work' : 'reads history'}, approved ${entry.approvedAt}`
+              `${entry.fingerprint}  ${entry.kind === 'device' ? 'machine' : 'session'}, ${entry.access === 'commands' ? 'runs work' : entry.access === 'own' ? 'runs work on their own machines' : 'reads history'}, approved ${entry.approvedAt}`
             )
           return 0
         }

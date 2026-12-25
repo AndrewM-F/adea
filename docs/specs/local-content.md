@@ -357,10 +357,37 @@ while the file's identity (device, inode, size, mtime) is unchanged.
 
 ## Group conversations and the workspace content key (#388)
 
-Only workspace owners and admins ask a group's agents; plain members read and write. The signed
-sender keyring lists a member's session with the `content` scope, which no machine takes commands
-from, and has no such scope for a machine, so a manager denies a member's machine without asking
-its person. Letting members ask on their own machine needs a reviewed change to that rule.
+Workspace owners and admins ask a group's agents on the workspace's machines. A plain member asks
+them on a machine they paired themselves, and on no other (#503). The signed sender keyring carries
+that limit as the `own` scope, on the member's browser session and on their machine:
+
+- A session listed with `own` commands only machines whose keyring entry names the same person.
+- A machine listed with `own` takes work only from sessions and machines of its own person, so an
+  owner's or admin's key does not command it.
+- Each machine checks this itself, against the signed keyring, for sealed relay commands
+  (`RELAY_SENDER_OTHER_MACHINE`) and for commands over a direct connection. Adea cannot widen it.
+- The `content` scope still means reading history only. No machine takes commands from it.
+
+Adea Desktop before 0.172.0 cannot read `own`
+(`KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION`). While any live machine in the workspace runs an
+older version, or an unknown one, a manager lists a member's session with `content` and denies their
+machine without asking its person, and the app does not offer the member to connect a computer.
+The version is read again just before the new keyring is signed.
+
+A member in a group also adds the model keys of a computer they paired themselves, and picks its
+model, because that machine answers only them. The shell checks that Adea lists this machine as
+theirs, so signing in on somebody else's computer gives no say over its keys.
+
+A person still approves each session and machine, and the request says what it will be able to do.
+Approving `own` never makes a manager. When someone stops being an owner or admin, the next signed
+revision limits their browsers and machines to `own`, and they go on without asking. While a live
+machine cannot read `own`, those keys are revoked instead: a browser asks again with a new key, but
+a machine's key comes from the machine and is never listed again. When a member becomes an owner or
+admin, a browser asks again for the wider access; their machine keeps running only their own work.
+Someone who leaves the workspace loses all their keys.
+
+Once the keyring holds an `own` entry, an older release could not read it at all. A machine on one
+that asks to join waits, still listed and without a prompt, until it is updated.
 A member who becomes an owner or admin asks again from the same browser; once a person approves it,
 the same key is listed without that limit. A browser whose key was removed asks with a new key,
 because a removed key is never listed again.

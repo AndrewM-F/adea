@@ -89,6 +89,8 @@ export function createAccountControlGate(
     workspaceId: string
     /** This machine's device id: the target every command to it names. */
     deviceId: string
+    /** This machine's own signing key id, whose keyring entry says who may command it. */
+    deviceSigningKeyId: () => Promise<string>
     /** The newest keyring this machine verified; undefined before it has one. */
     keyring: () => Promise<AuthorizedSenderKeyring | undefined>
     /** This machine's own keys, which are never gated. */
@@ -159,6 +161,7 @@ export function createAccountControlGate(
         keyring,
         workspaceId: input.workspaceId,
         deviceId: input.deviceId,
+        deviceSigningKeyId: await input.deviceSigningKeyId(),
         ...(input.now ? { now: input.now() } : {}),
       })
       if (signer.senderKeyId !== entry.senderKeyId) return refusal

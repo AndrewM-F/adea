@@ -153,6 +153,8 @@ type CronSchedule = Readonly<{
   dayOfWeek: ReadonlySet<number>
   dayOfMonthAny: boolean
   dayOfWeekAny: boolean
+  /** Fires at an interval, which keeps to real time when the clock changes, not at set times. */
+  interval: boolean
 }>
 
 const CRON_FIELDS = [
@@ -195,17 +197,136 @@ function parseCron(expression: string): CronSchedule | undefined {
     dayOfWeek: new Set([...parsed[4]!].map((day) => (day === 7 ? 0 : day))),
     dayOfMonthAny: fields[2] === '*',
     dayOfWeekAny: fields[4] === '*',
+    interval:
+      fields[0]!.startsWith('*') || fields[1]!.startsWith('*') || parsed[1]!.size === HOURS_PER_DAY,
   }
 }
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const HOURS_PER_DAY = 24
 const MINUTE_MS = 60_000
-const SEARCH_WINDOW_MS = 366 * 24 * 60 * MINUTE_MS
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = HOURS_PER_DAY * HOUR_MS
+/**
+ * Leap days are at most eight years apart (2096 to 2104). A schedule that matches no day within
+ * this window (for example 30 February) never fires.
+ */
+const SEARCH_WINDOW_DAYS = 8 * 366
+
+/** What the clock on the wall shows at an instant, written as if it were UTC, to the minute. */
+type WallClock = (at: number) => number
+
+function wallClock(timeZone: string): WallClock {
+  const format = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    calendar: 'gregory',
+    numberingSystem: 'latn',
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+  })
+  return (at) => {
+    const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {}
+    for (const part of format.formatToParts(at)) parts[part.type] = part.value
+    return Date.UTC(
+      Number(parts.year),
+      Number(parts.month) - 1,
+      Number(parts.day),
+      Number(parts.hour),
+      Number(parts.minute)
+    )
+  }
+}
+
+/**
+ * The first instant at which the clock shows `wall` or later: the first of two when the clock went
+ * back over it, and the end of the gap when the clock went forward past it.
+ */
+function firstInstantAt(wall: number, clock: WallClock): number {
+  const offsets = [wall - DAY_MS, wall + DAY_MS].map((at) => clock(at) - at)
+  // The clock shows `wall` at `before` or `after` unless a gap leaves it out; then the gap ends
+  // between the two.
+  let before = wall - Math.max(...offsets)
+  let after = wall - Math.min(...offsets)
+  if (clock(before) === wall) return before
+  while (after - before > MINUTE_MS) {
+    const middle = before + Math.floor((after - before) / MINUTE_MS / 2) * MINUTE_MS
+    if (clock(middle) < wall) before = middle
+    else after = middle
+  }
+  return after
+}
+
+/** The first matching calendar day from `day` (a midnight on the wall clock) on. */
+function nextMatchingDay(schedule: CronSchedule, day: number, end: number): number | undefined {
+  for (let at = day; at <= end; at += DAY_MS) {
+    const date = new Date(at)
+    if (!schedule.month.has(date.getUTCMonth() + 1)) continue
+    const dayOfMonth = schedule.dayOfMonth.has(date.getUTCDate())
+    const dayOfWeek = schedule.dayOfWeek.has(date.getUTCDay())
+    if (
+      schedule.dayOfMonthAny || schedule.dayOfWeekAny
+        ? dayOfMonth && dayOfWeek
+        : dayOfMonth || dayOfWeek
+    )
+      return at
+  }
+  return undefined
+}
+
+/** The next set time of day after `after`, each once a day whatever the clock does. */
+function nextSetTime(schedule: CronSchedule, clock: WallClock, after: number): number | undefined {
+  const now = clock(after)
+  const today = Math.floor(now / DAY_MS) * DAY_MS
+  const end = today + SEARCH_WINDOW_DAYS * DAY_MS
+  const hours = [...schedule.hour].toSorted((left, right) => left - right)
+  const minutes = [...schedule.minute].toSorted((left, right) => left - right)
+  let day = nextMatchingDay(schedule, today, end)
+  while (day !== undefined) {
+    for (const hour of hours)
+      for (const minute of minutes) {
+        const wall = day + hour * HOUR_MS + minute * MINUTE_MS
+        // The clock has shown this time already, or skipped it.
+        if (wall <= now) continue
+        const at = firstInstantAt(wall, clock)
+        // Not so when the clock went back since: the time shows again, but has been.
+        if (at > after) return at
+      }
+    day = nextMatchingDay(schedule, day + DAY_MS, end)
+  }
+  return undefined
+}
+
+/** The next minute after `after` whose wall clock matches, in real time. */
+function nextInInterval(
+  schedule: CronSchedule,
+  clock: WallClock,
+  after: number
+): number | undefined {
+  const end = after + SEARCH_WINDOW_DAYS * DAY_MS
+  for (let at = after + MINUTE_MS; at <= end;) {
+    const wall = clock(at)
+    const today = Math.floor(wall / DAY_MS) * DAY_MS
+    const day = nextMatchingDay(schedule, today, end + DAY_MS)
+    if (day === undefined) return undefined
+    const minute = new Date(wall).getUTCMinutes()
+    // Whole-hour steps stay on the local hour across clock changes; a step to the next local
+    // midnight would not. A far day is reached from the day before it.
+    if (day !== today) at = Math.max(at + (60 - minute) * MINUTE_MS, day - DAY_MS)
+    else if (!schedule.hour.has(new Date(wall).getUTCHours())) at += (60 - minute) * MINUTE_MS
+    else if (!schedule.minute.has(minute)) at += MINUTE_MS
+    else return at
+  }
+  return undefined
+}
 
 /**
  * The next `count` times the schedule fires strictly after `after`, as the host's
  * `nextCronOccurrence` finds them: whole minutes, in the schedule's own time zone, day of month
- * and day of week combined as in cron. Fewer when the schedule matches nothing within a year.
+ * and day of week combined as in cron. A set time of day runs once when the clock shows it twice,
+ * and at the end of the gap when the clock skips it. Fewer when the schedule never fires.
  */
 export function nextOccurrences(
   schedule: Pick<AutomationSchedule, 'cron' | 'timeZone'>,
@@ -214,44 +335,18 @@ export function nextOccurrences(
 ): Date[] {
   const cron = parseCron(schedule.cron)
   if (!cron) return []
-  let format: Intl.DateTimeFormat
+  let clock: WallClock
   try {
-    format = new Intl.DateTimeFormat('en-US', {
-      timeZone: schedule.timeZone,
-      hourCycle: 'h23',
-      month: 'numeric',
-      day: 'numeric',
-      weekday: 'short',
-      hour: 'numeric',
-      minute: 'numeric',
-    })
+    clock = wallClock(schedule.timeZone)
   } catch {
     return []
   }
   const found: Date[] = []
-  let cursor = after.getTime()
+  let cursor = Math.floor(after.getTime() / MINUTE_MS) * MINUTE_MS
   while (found.length < count) {
-    const start = Math.floor(cursor / MINUTE_MS) * MINUTE_MS + MINUTE_MS
-    let next: number | undefined
-    for (let at = start; at - start <= SEARCH_WINDOW_MS;) {
-      const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {}
-      for (const part of format.formatToParts(at)) parts[part.type] = part.value
-      const day = Number(parts.day)
-      const weekday = WEEKDAYS.indexOf(parts.weekday ?? '')
-      const hour = Number(parts.hour) % 24
-      const minute = Number(parts.minute)
-      const dayOfMonth = cron.dayOfMonth.has(day)
-      const dayOfWeek = cron.dayOfWeek.has(weekday)
-      const dayMatches =
-        cron.dayOfMonthAny || cron.dayOfWeekAny ? dayOfMonth && dayOfWeek : dayOfMonth || dayOfWeek
-      if (!cron.month.has(Number(parts.month)) || !dayMatches || !cron.hour.has(hour))
-        at += (60 - minute) * MINUTE_MS
-      else if (!cron.minute.has(minute)) at += MINUTE_MS
-      else {
-        next = at
-        break
-      }
-    }
+    const next = cron.interval
+      ? nextInInterval(cron, clock, cursor)
+      : nextSetTime(cron, clock, cursor)
     if (next === undefined) break
     found.push(new Date(next))
     cursor = next

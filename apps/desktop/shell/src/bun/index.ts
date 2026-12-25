@@ -656,6 +656,7 @@ for (let attempt = 0; !server; attempt++) {
             const localContext = {
               host: () => piDevice?.localHost(),
               control: piHostControl,
+              signingPublicKey: () => piDevice?.signingPublicKey(),
               machineKeys: machineProviderKeys,
               session: loadDesktopSession,
               cloud,

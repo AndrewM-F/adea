@@ -66,6 +66,8 @@ import type {
   GroupRosterSaveRequest,
 } from './group-audience'
 import { GroupLeadTurnRun } from './group-lead-turn-run'
+import { CONNECT_OWN_MACHINE_COPY, machineSelection } from './machine-selection'
+import { settingsSectionHash } from './settings-section'
 import { createStandingToast, type StandingToast } from './standing-toast'
 import { createWithdrawnTurnStopper } from './withdrawn-turns'
 
@@ -191,10 +193,13 @@ export type GroupAddressing = Readonly<{
   agentAvatar: (agentId: string) => string | undefined
   audience: Accessor<string>
   /**
-   * Whether the signed-in member may ask the group's lead to run (owner or admin); null until the
-   * member list is read. The server re-checks on every request.
+   * Whether the signed-in member may ask the group's lead to run: an owner or admin, or a member
+   * whose own computer runs it; null until the member list is read. The server re-checks on every
+   * request.
    */
   canRunLead: Accessor<boolean | null>
+  /** A plain member with no computer of their own here yet, who could connect one. */
+  offersOwnMachine: Accessor<boolean>
   /** Whether this view asked for the turn, so it is prepared by itself instead of on a press. */
   askedHere: (turn: Pick<ApiAddressedTurn, 'agentId' | 'triggerMessageId'>) => boolean
   /** What the addresser's own admitted turn runs against: the same client and scope as a 1:1 lead. */
@@ -278,7 +283,10 @@ export function GroupAddressingController(props: {
   // A recipient who left the roster since it was chosen is not addressed.
   const ownRole = () =>
     settledData(membersQuery)?.members.find((member) => member.userId === props.currentUserId)?.role
-  const canRunLead = createMemo(() => canAskGroupAgents(ownRole()))
+  const machines = () => machineSelection(props.workspaceId)
+  const canRunLead = createMemo(() =>
+    canAskGroupAgents(ownRole(), machines()?.choice?.reason === 'own_machine')
+  )
   const canAsk = (agentId: string) => {
     const owner = context().agents.get(agentId)?.external?.ownerUserId
     return owner === undefined || owner === props.currentUserId
@@ -384,6 +392,7 @@ export function GroupAddressingController(props: {
     agentAvatar: (agentId) => agentAvatarSrc(context().agents.get(agentId)),
     audience: () => audienceLabel(props.channel.visibility),
     canRunLead,
+    offersOwnMachine: () => canRunLead() === false && machines()?.ownMachineOffered === true,
     leadTurnHost: {
       get client() {
         return props.client
@@ -619,6 +628,12 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
 }
 
 /** Opens Settings › Machines, where Add machine pairs this person's own computer. */
+/** Opens Settings › Machines, where this person's own computer is approved. */
+function openOwnMachines() {
+  const hash = settingsSectionHash('machines')
+  if (globalThis.location && globalThis.location.hash !== hash) globalThis.location.hash = hash
+}
+
 /** Chooses who the next message addresses. Nothing is addressed unless an Agent is chosen here. */
 export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
   const addressing = () => props.addressing
@@ -677,10 +692,17 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
         fallback={
           <div class="flex flex-wrap items-center gap-2">
             <Text variant="caption" tone="muted" role="status">
-              {addressing().roster().length
-                ? `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`
-                : 'No Agents are enlisted in this conversation, so nothing can be addressed.'}
+              {!addressing().roster().length
+                ? 'No Agents are enlisted in this conversation, so nothing can be addressed.'
+                : addressing().offersOwnMachine()
+                  ? CONNECT_OWN_MACHINE_COPY
+                  : `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`}
             </Text>
+            <Show when={addressing().roster().length && addressing().offersOwnMachine()}>
+              <Button size="xs" variant="outline" onClick={openOwnMachines}>
+                Connect
+              </Button>
+            </Show>
             {readAgain()}
           </div>
         }

@@ -267,9 +267,15 @@ export function turnsByTrigger(
 
 export type AddressingFailure = Readonly<{ retryable: boolean; text: string }>
 
-/** Whether the signed-in person may ask the group's Agents; null until their role is read. */
-export function canAskGroupAgents(role: string | undefined): boolean | null {
-  return role === undefined ? null : role === 'owner' || role === 'admin'
+/**
+ * Whether the signed-in person may ask the group's Agents: owners and admins, and a plain member
+ * whose own computer runs their turns (adea#503). Null until their role is read.
+ */
+export function canAskGroupAgents(
+  role: string | undefined,
+  hasOwnMachine: boolean
+): boolean | null {
+  return role === undefined ? null : role === 'owner' || role === 'admin' || hasOwnMachine
 }
 
 const CONFLICT_COPY: Readonly<Record<string, string>> = {

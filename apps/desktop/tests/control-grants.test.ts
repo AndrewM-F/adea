@@ -65,6 +65,8 @@ describe('control grant store', () => {
     expect(controlAccessScope('view')).toBe('content')
     expect(controlAccessFromScope(undefined)).toBe('full')
     expect(controlAccessFromScope('content')).toBe('view')
+    // The protocol keeps such a key to its own person's machines; there it has full access.
+    expect(controlAccessFromScope('own')).toBe('full')
   })
 
   test('grants, finds, revokes and keeps the revocation listed', () => {
@@ -388,6 +390,7 @@ describe('control gate', () => {
       store: grants,
       workspaceId: 'ws',
       deviceId: 'dev',
+      deviceSigningKeyId: async () => k.own.keyId,
       keyring: async () => current,
       own: async () => new Set([k.own.keyId]),
       now: () => now,
@@ -498,6 +501,7 @@ describe('control gate', () => {
       },
       workspaceId: 'ws',
       deviceId: 'dev',
+      deviceSigningKeyId: async () => k.own.keyId,
       keyring: async () => current,
       own: async () => new Set([k.own.keyId]),
       ask: () => new Promise((resolve) => answers.push(resolve)),
@@ -601,6 +605,7 @@ describe('control gate', () => {
       store: grants,
       workspaceId: 'ws',
       deviceId: 'dev',
+      deviceSigningKeyId: async () => k.own.keyId,
       keyring: async () => current,
       own: async () => new Set([k.own.keyId]),
       ownWindow: async (entry) => windowKeys.has(entry.senderKeyId),
@@ -639,6 +644,77 @@ describe('control gate', () => {
     })
   })
 
+  test('a key that may not command this machine is not carried in as a grant (adea#503)', async () => {
+    const k = await keyring()
+    const run = async (machine: object, sender: object) => {
+      const grants = store()
+      const entries = [
+        k.entry(k.own.keyId, k.own.publicKey, { deviceId: 'dev', ...machine }),
+        k.entry(k.full.keyId, k.full.publicKey, sender),
+      ]
+      const gate = createControlGate({
+        store: grants,
+        workspaceId: 'ws',
+        via: 'account',
+        keyring: async () => ({ ...k.value, entries }) as unknown as AuthorizedSenderKeyring,
+        own: async () => new Set([k.own.keyId]),
+      })
+      await gate.carryIn()
+      return grants.list().length
+    }
+    // The owner's key on a member's machine, and a member's limited key on the owner's.
+    expect(await run({ principalId: 'user:2', scope: 'own' }, {})).toBe(0)
+    expect(await run({ principalId: 'user:2' }, { scope: 'own' })).toBe(0)
+    // Their own machine, and a workspace without the limit, as before.
+    expect(await run({ scope: 'own' }, { scope: 'own' })).toBe(1)
+    expect(await run({ principalId: 'user:2' }, {})).toBe(1)
+  })
+
+  test("a machine limited to its own person never asks about anyone else's key (adea#503)", async () => {
+    const k = await keyring()
+    const grants = store()
+    grants.migrate('account:ws', [])
+    const signed = await signer(() => new Date())
+    const asked: string[] = []
+    const machine = (extra: Record<string, unknown>) =>
+      k.entry(k.own.keyId, k.own.publicKey, { deviceId: 'dev', ...extra })
+    let entries: unknown[] = []
+    const gate = createAccountControlGate({
+      store: grants,
+      workspaceId: 'ws',
+      deviceId: 'dev',
+      deviceSigningKeyId: async () => k.own.keyId,
+      keyring: async () => ({ ...k.value, entries }) as unknown as AuthorizedSenderKeyring,
+      own: async () => new Set([k.own.keyId]),
+      ask: (entry) => {
+        asked.push(entry.senderKeyId)
+        return new Promise(() => {})
+      },
+    })
+    const refused = { status: 403, code: 'CONTROL_GRANT_REQUIRED' }
+    const fromFresh = await signed(k.fresh)
+    // The owner's unlimited key, on a member's machine.
+    entries = [
+      machine({ principalId: 'user:2', scope: 'own' }),
+      k.entry(k.fresh.keyId, k.fresh.publicKey),
+    ]
+    expect(await gate(fromFresh)).toEqual(refused)
+    // A member's limited key, on the owner's machine.
+    entries = [
+      machine({ principalId: 'user:2' }),
+      k.entry(k.fresh.keyId, k.fresh.publicKey, { scope: 'own' }),
+    ]
+    expect(await gate(fromFresh)).toEqual(refused)
+    expect(asked).toEqual([])
+    // The same limited key, on its own person's machine: that person is asked, as before.
+    entries = [
+      machine({ scope: 'own' }),
+      k.entry(k.fresh.keyId, k.fresh.publicKey, { scope: 'own' }),
+    ]
+    expect(await gate(fromFresh)).toEqual({ status: 403, code: 'CONTROL_GRANT_PENDING' })
+    expect(asked).toEqual([k.fresh.keyId])
+  })
+
   test('through the account relay without anyone to ask, a key with no grant is refused', async () => {
     const k = await keyring()
     const grants = store()
@@ -647,6 +723,7 @@ describe('control gate', () => {
       store: grants,
       workspaceId: 'ws',
       deviceId: 'dev',
+      deviceSigningKeyId: async () => k.own.keyId,
       keyring: async () => current,
       own: async () => new Set([k.own.keyId]),
     })

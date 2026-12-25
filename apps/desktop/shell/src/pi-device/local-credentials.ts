@@ -118,6 +118,8 @@ export type LocalCredentialContext = Readonly<{
   localOwner?: boolean
   /** The host's manager: its status names why keys are unavailable, and Start asks it to start. */
   control?: PiHostControl
+  /** This machine's public signing key, which names it while no host runs. */
+  signingPublicKey?: () => string | undefined
   /** This machine's own keys, which every workspace inherits. Without it they are refused. */
   machineKeys?: MachineProviderKeys
   fetchImpl?: typeof fetch
@@ -579,10 +581,13 @@ async function inherit(
 const refuseCloud = () => Promise.reject(new Error('NO_CLOUD'))
 
 /**
- * Whether the caller may change the workspace's keys: it must hold this machine's own session, and
- * the cloud must let that session read the workspace's invitations, which needs
- * `membership.manage`, held by exactly the owners and admins who hold `workspace.update`. A
- * response is a refusal to return as is.
+ * Whether the caller may change the keys this machine keeps for the workspace: it must hold this
+ * machine's own session, and the cloud must let that session read the workspace's invitations,
+ * which needs `membership.manage`, held by exactly the owners and admins who hold
+ * `workspace.update`. A plain member in one of the workspace's groups may too, on the machine they
+ * paired themselves (adea#503): it runs their questions and nobody else's. Adea lists a plain
+ * member only their own machines, so this one must be among them; signing in on somebody else's
+ * computer gives no say over its keys. A response is a refusal to return as is.
  */
 async function managerAccess(
   request: Request,
@@ -599,20 +604,53 @@ async function managerAccess(
     !sameText(request.headers.get('x-adea-desktop-session') ?? '', session.sessionId)
   )
     return failure(401, 'unauthenticated')
-  const url = new URL(`/api/v1/workspaces/${workspaceId}/invitations`, request.url)
   const headers = new Headers({ accept: 'application/json' })
   for (const name of ['authorization', 'x-adea-desktop-session', 'x-adea-client'])
     if (request.headers.has(name)) headers.set(name, request.headers.get(name)!)
   try {
-    const response = await context.cloud(new Request(url, { method: 'GET', headers }))
-    await response.body?.cancel()
-    if (response.status === 401) return failure(401, 'unauthenticated')
-    if (response.ok) return true
-    if (response.status === 403 || response.status === 404) return false
+    const read = (list: string) =>
+      context.cloud(
+        new Request(new URL(`/api/v1/workspaces/${workspaceId}/${list}`, request.url), {
+          method: 'GET',
+          headers,
+        })
+      )
+    const invitations = await read('invitations')
+    await invitations.body?.cancel()
+    if (invitations.ok) return true
+    if (invitations.status === 401) return failure(401, 'unauthenticated')
+    if (invitations.status !== 403 && invitations.status !== 404)
+      return failure(503, 'cloud_unreachable')
+    const signingPublicKey =
+      context.host()?.identity.signingPublicKey ?? context.signingPublicKey?.()
+    if (!signingPublicKey) return false
+    const machines = await read('runtime-nodes')
+    if (machines.ok) return listsMachine(await machines.json(), signingPublicKey)
+    await machines.body?.cancel()
+    if (machines.status === 401) return failure(401, 'unauthenticated')
+    if (machines.status !== 403 && machines.status !== 404) return failure(503, 'cloud_unreachable')
+    return false
   } catch {
-    // The cloud could not answer; refused below like any other answer.
+    return failure(503, 'cloud_unreachable')
   }
-  return failure(503, 'cloud_unreachable')
+}
+
+/** Whether the machines Adea lists include the one that holds this signing key, still paired. */
+function listsMachine(body: unknown, signingPublicKey: string): boolean {
+  const nodes = isRecord(body) && Array.isArray(body.nodes) ? body.nodes : []
+  return nodes.some(
+    (node) =>
+      isRecord(node) &&
+      node.pairingState === 'paired' &&
+      Array.isArray(node.keys) &&
+      node.keys.some(
+        (key) =>
+          isRecord(key) &&
+          key.role === 'signing' &&
+          key.publicKey === signingPublicKey &&
+          !key.retiredAt
+      )
+  )
 }
 
 function hostClient(host: PiDeviceLocalHost, context: LocalCredentialContext) {

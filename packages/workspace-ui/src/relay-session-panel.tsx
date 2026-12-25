@@ -16,6 +16,9 @@ const POLL_MS = 5_000
 const HELP =
   'Octy runs on your machines. Any machine that manages this workspace approves each browser or phone once, so ADEA only ever carries encrypted messages.'
 
+/** What a session approved for less than any machine may do, and whether asking again gives more. */
+type SessionLimit = Readonly<{ scope: 'content' | 'own'; askable: boolean }>
+
 /** This browser's relay approval: ask your devices, compare codes, and see where it stands. */
 export function RelaySessionPanel(props: {
   client: AgentHqApiClient
@@ -48,25 +51,32 @@ export function RelaySessionPanel(props: {
   // state it led to.
   const setBusy = keepFocusWhile(setBusySignal, () => status)
   const [unreachable, setUnreachable] = createSignal(false)
-  // Approved for reading only, as a plain member's browser is; `askable` once their role allows more.
-  const [readOnly, setReadOnly] = createSignal<false | 'member' | 'askable'>(false)
+  // Approved for less than any machine, as a plain member's browser is: reading only (`content`) or
+  // their own computers (`own`). `askable` once a new approval would give it more.
+  const [limit, setLimit] = createSignal<SessionLimit | false>(false)
   // What this browser could do at the last read, to tell the open pages when it gains access.
   let access: string | undefined
   const [approvers, setApprovers] = createSignal<readonly PiRelayApprover[]>([])
   let session:
     | (Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'> &
-        Partial<Pick<MachineRelaySession, 'approvers'>>)
+        Partial<Pick<MachineRelaySession, 'approvers' | 'ownMachines'>>)
     | undefined
 
-  async function limitOf(keyId: string, current: RelaySessionApprovalState) {
+  async function limitOf(
+    keyId: string,
+    current: RelaySessionApprovalState
+  ): Promise<SessionLimit | false> {
     if (current.state !== 'approved') return false
     const own = current.keyring.entries.find((entry) => entry.senderKeyId === keyId)
-    if (own?.scope !== 'content') return false
+    if (!own?.scope) return false
     const members = await props.client
       .listWorkspaceMembers(props.workspaceId)
       .then((read) => read.members)
       .catch(() => [])
-    return memberCanInvoke(members, own.principalId.replace(/^user:/, '')) ? 'askable' : 'member'
+    const askable =
+      memberCanInvoke(members, own.principalId.replace(/^user:/, '')) ||
+      (own.scope === 'content' && (await session?.ownMachines?.().catch(() => false)))
+    return { scope: own.scope, askable: askable === true }
   }
 
   async function refresh() {
@@ -75,16 +85,16 @@ export function RelaySessionPanel(props: {
       const { fingerprint: code, keyId } = await session.identity()
       setFingerprint(code)
       const current = await session.approval()
-      const limit = await limitOf(keyId, current)
+      const next = await limitOf(keyId, current)
       setState(current)
-      setReadOnly(limit)
-      const next = `${current.state}${limit ? ':read' : ''}`
-      if (access !== undefined && access !== next && current.state === 'approved') {
+      setLimit(next)
+      const read = `${current.state}:${next ? next.scope : 'all'}`
+      if (access !== undefined && access !== read && current.state === 'approved') {
         setAsked(false)
         relayAccessChanged(props.workspaceId)
       }
-      access = next
-      if (current.state === 'pending' || current.state === 'revoked' || limit === 'askable')
+      access = read
+      if (current.state === 'pending' || current.state === 'revoked' || (next && next.askable))
         setApprovers((await session.approvers?.().catch(() => [])) ?? [])
       setNotice(null)
       setUnreachable(false)
@@ -102,7 +112,7 @@ export function RelaySessionPanel(props: {
     void refresh()
     // Only while this browser waits on an approval it asked for, so the pane stays quiet otherwise.
     return visibleInterval(() => {
-      if (asked() && (state()?.state === 'pending' || readOnly() === 'askable')) void refresh()
+      if (asked() && (state()?.state === 'pending' || askable())) void refresh()
     }, POLL_MS)
   })
 
@@ -119,6 +129,14 @@ export function RelaySessionPanel(props: {
     }
   }
 
+  const askable = () => {
+    const current = limit()
+    return current !== false && current.askable
+  }
+  const readOnly = () => {
+    const current = limit()
+    return current !== false && current.scope === 'content'
+  }
   const statusLabel = () => {
     switch (state()?.state) {
       case 'approved':
@@ -146,7 +164,13 @@ export function RelaySessionPanel(props: {
           description={
             unreachable()
               ? undefined
-              : relayApprovalCopy(readOnly() ? 'read_only' : (state()?.state ?? 'unknown'))
+              : relayApprovalCopy(
+                  readOnly()
+                    ? 'read_only'
+                    : limit()
+                      ? 'own_machines'
+                      : (state()?.state ?? 'unknown')
+                )
           }
         >
           <Show
@@ -177,11 +201,7 @@ export function RelaySessionPanel(props: {
             </SettingsRow>
           )}
         </Show>
-        <Show
-          when={
-            state()?.state === 'pending' || state()?.state === 'revoked' || readOnly() === 'askable'
-          }
-        >
+        <Show when={state()?.state === 'pending' || state()?.state === 'revoked' || askable()}>
           <SettingsRow
             label="Approval"
             description={

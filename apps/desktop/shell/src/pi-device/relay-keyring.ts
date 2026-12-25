@@ -43,6 +43,7 @@ import {
 import { isReleaseVersion, versionLessThan } from '@adea-ai/app-framework/release-version'
 
 import {
+  KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION,
   KEYRING_V2_MINIMUM_SOFTWARE_VERSION,
   isPiRelayRecoveryDeviceId,
   parsePiRelayApprovers,
@@ -55,6 +56,8 @@ import {
   type PiDeviceOctyHost,
   type PiRelayApprover,
   type PiRelaySessionApproval,
+  type RelayKeyAccess,
+  relayKeyAccess,
 } from '../../../../../packages/types/src/pi-device-relay'
 
 import { cloudFetch } from '../cloud-fetch'
@@ -304,8 +307,11 @@ export type RelaySessionApprovalPrompt = Readonly<{
   memberName: string
   /** Whether the member is this device's own person. */
   isSelf: boolean
-  /** `commands` also runs work on the machines; `content` only reads history. */
-  access: 'commands' | 'content'
+  /**
+   * `commands` runs work on the workspace's machines; `own` only on machines the asking member
+   * paired (a machine approved with it works only for them); `content` only reads history.
+   */
+  access: RelayKeyAccess
   label: string
   /** Must match the fingerprint the session or machine shows. */
   sessionFingerprint: string
@@ -323,7 +329,7 @@ export type RelayApprovalDecision = true | false | 'denied'
 /** A workspace member as a manager device reads them from Adea. */
 type WorkspaceMember = Readonly<{ displayName: string | null; role: string; userId: string }>
 
-/** Roles whose sessions may run work on the machines; every other member only reads history. */
+/** Roles whose keys may run work on any machine; every other member's only on their own machines. */
 const COMMAND_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
 
 async function workspaceMembers(input: KeyringInput): Promise<Map<string, WorkspaceMember> | null> {
@@ -376,9 +382,11 @@ async function listSessionApprovals(
  * On every manager device, answers each workspace member's session or machine that asked for the
  * workspace's keys. Every manager sees the same requests; the first answer wins, and the request is
  * then gone for the others, also while one of them is asking its person. A key is approved only
- * after this device's person confirmed that both fingerprints match. Sessions of members who may run
- * work get command access; every other member's session only reads history, and their machine is
- * denied without asking. Approving never makes a manager. An approval adds the key in a new signed
+ * after this device's person confirmed that both fingerprints match. Keys of members who may run
+ * work get command access. Every other member's session commands only machines they paired, and
+ * their machine takes work only from them (adea#503). While a live machine runs a release that
+ * cannot read that limit, such a session only reads history and such a machine is denied without
+ * asking. Approving never makes a manager. An approval adds the key in a new signed
  * revision; any other answer only removes the request. Once `signal` aborts (this machine's relay stopped) nothing more is asked or removed: the
  * requests wait for another manager, or for this one's next start.
  */
@@ -408,9 +416,22 @@ export async function answerRelaySessionApprovals(
   const members = others ? await workspaceMembers(input) : new Map<string, WorkspaceMember>()
   if (!members) return refusedAt(input, 'members_unreadable')
   const deviceFingerprint = await piRelayKeyFingerprint(input.pairing.relay.primarySigningPublicKey)
+  // Whether every live machine reads a key limited to its own person's machines. Read once a round,
+  // only when a member without a command role asks.
+  let ownScopeReads: Promise<boolean> | undefined
+  const readsOwnScope = async (keyring: AuthorizedSenderKeyring, askingDeviceId?: string) =>
+    (
+      await relayKeyringOutdatedDevices(
+        input,
+        keyring,
+        KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION,
+        askingDeviceId
+      )
+    ).length === 0
   let approved = 0
   let declined = 0
   let denialRefused = false
+  let outdated = false
   /** Asks the person, until they answer, the request is no longer listed or the relay stops. */
   const ask = async (prompt: RelaySessionApprovalPrompt) => {
     const gone = new AbortController()
@@ -435,16 +456,23 @@ export async function answerRelaySessionApprovals(
     const senderKeyId = await relaySigningKeyId(kind, approval.signingPublicKey)
     const isSelf = approval.principalId === input.pairing.relay.principalId
     const member = members.get(approval.principalId)
-    const access = isSelf || COMMAND_ROLES.has(member?.role ?? '') ? 'commands' : 'content'
-    // A session approved for reading while its person was a plain member, who may run work now:
-    // approving it again, by a person here, lifts that limit from the same key.
+    let access: RelayKeyAccess = 'commands'
+    if (!isSelf && !COMMAND_ROLES.has(member?.role ?? '')) {
+      const reads =
+        approval.deviceId === undefined
+          ? await (ownScopeReads ??= readsOwnScope(current.keyring))
+          : await readsOwnScope(current.keyring, approval.deviceId)
+      access = reads ? 'own' : 'content'
+    }
+    // A session approved with less than its person may have now: approving it again, by a person
+    // here, lifts that limit from the same key.
     const widens = (entry: AuthorizedSenderKey) =>
-      access === 'commands' &&
       kind === 'session' &&
       entry.senderKeyId === senderKeyId &&
       entry.principalId === approval.principalId &&
-      entry.scope === 'content' &&
-      entry.revokedAt === undefined
+      entry.revokedAt === undefined &&
+      ((entry.scope === 'content' && access !== 'content') ||
+        (entry.scope === 'own' && access === 'commands'))
     const known = (keyring: AuthorizedSenderKeyring) =>
       // A revoked key is never listed again, and a machine still listed, this one above all, is
       // never listed twice under a new key.
@@ -455,9 +483,21 @@ export async function answerRelaySessionApprovals(
             entry.deviceId === approval.deviceId &&
             entry.revokedAt === undefined)
       )
+    // A key limited to its person's machines makes a keyring an older release refuses whole, so
+    // nothing may put the two together. Read again on whatever another manager published meanwhile.
+    const readable = async (keyring: AuthorizedSenderKeyring) =>
+      (access !== 'own' &&
+        (approval.deviceId === undefined ||
+          !keyring.entries.some((entry) => entry.scope === 'own'))) ||
+      readsOwnScope(keyring, approval.deviceId)
     const wasKnown = known(current.keyring)
-    // The protocol limits only a session's key to content, so the machine of a member who may not
-    // run work has no entry this device could sign. It is denied without a prompt: approving it
+    // It waits, still listed, until that machine is updated.
+    if (!wasKnown && access === 'commands' && !(await readable(current.keyring))) {
+      outdated = true
+      continue
+    }
+    // A machine's key is never limited to content, so while the keyring cannot say `own` a member's
+    // machine has no entry this device could sign. It is denied without a prompt: approving it
     // could only fail, and would keep every other request waiting behind it.
     const unsignable = approval.deviceId !== undefined && access === 'content'
     const decision =
@@ -482,9 +522,12 @@ export async function answerRelaySessionApprovals(
     if (decision === 'withdrawn') continue
     if (decision === true) {
       const encryptionKeyId = await relayEncryptionKeyId(approval.encryptionPublicKey)
+      let held = false
       const committed = await commitKeyringChange(input, current, async (keyring, issuedAt) => {
         // Another manager approved it meanwhile: nothing more to sign.
         if (known(keyring)) return null
+        held = !(await readable(keyring))
+        if (held) return null
         const entry: AuthorizedSenderKey = {
           senderKeyId,
           kind,
@@ -494,7 +537,7 @@ export async function answerRelaySessionApprovals(
           encryptionKeyId,
           encryptionPublicKey: approval.encryptionPublicKey,
           approvedAt: issuedAt,
-          ...(access === 'content' ? { scope: 'content' as const } : {}),
+          ...(access === 'commands' ? {} : { scope: access }),
         }
         // Approving never makes a manager: only a manager's explicit choice does.
         return { entries: [...keyring.entries.filter((old) => !widens(old)), entry] }
@@ -502,6 +545,11 @@ export async function answerRelaySessionApprovals(
       if (committed === 'refused' || committed === 'not_manager')
         return refusedAt(input, `commit_${committed}`)
       current = committed
+      // Nothing was signed: the request stays listed, and the next round decides it again.
+      if (held) {
+        outdated = true
+        continue
+      }
       approved += 1
     } else if (!wasKnown) declined += 1
     const explicitDeviceDenial = decision === 'denied' && approval.deviceId !== undefined
@@ -537,13 +585,26 @@ export async function answerRelaySessionApprovals(
   }
   if (approved > 0 && (await publishContentKeys(input, current)) === 'refused')
     return refusedAt(input, 'publish_content_keys')
-  return denialRefused ? refusedAt(input, 'device_denial') : { approved, declined }
+  if (denialRefused) return refusedAt(input, 'device_denial')
+  // Logged by its name, so whoever looks for the waiting request learns it needs an update first.
+  return outdated ? refusedAt(input, 'machine_outdated') : { approved, declined }
+}
+
+/** Whether the entry's access fits its person's role: a limited key fits any member. */
+function mayCommand(
+  entry: AuthorizedSenderKey,
+  members: ReadonlyMap<string, WorkspaceMember>
+): boolean {
+  return entry.scope !== undefined || COMMAND_ROLES.has(members.get(entry.principalId)?.role ?? '')
 }
 
 /**
- * On a manager device, revokes the session keys of anyone who left the workspace, and the command
- * access of a member whose role no longer runs work. The revision is signed and published, and the
- * content key then rotates, so a revoked key never receives a version written after it.
+ * On a manager device, revokes every key of anyone who left the workspace, and limits those of a
+ * member whose role no longer runs work to that person's own machines (adea#503): their browsers
+ * and machines go on for them alone. A machine's key comes from the machine and is never listed
+ * again once revoked, so it is revoked only while a live machine runs a release that cannot read
+ * the limit. The revision is signed and published. After a revocation the content key rotates, so
+ * a revoked key never receives a version written after it.
  */
 export async function revokeDepartedMembers(
   input: KeyringInput
@@ -561,10 +622,28 @@ export async function revokeDepartedMembers(
     return { revoked: 0 }
   const members = await workspaceMembers(input)
   if (!members) return 'refused'
-  return revokeSenderKeys(input, current, (entry) => {
-    if (entry.principalId === input.pairing.relay.principalId) return false
-    const member = members.get(entry.principalId)
-    return member === undefined || (entry.scope !== 'content' && !COMMAND_ROLES.has(member.role))
+  return changeSenderKeys(input, current, async (keyring) => {
+    const limits =
+      keyring.entries.some(
+        (entry) =>
+          entry.principalId !== input.pairing.relay.principalId &&
+          entry.revokedAt === undefined &&
+          members.has(entry.principalId) &&
+          !mayCommand(entry, members)
+      ) &&
+      (
+        await relayKeyringOutdatedDevices(
+          input,
+          keyring,
+          KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION
+        )
+      ).length === 0
+    return (entry) => {
+      if (entry.principalId === input.pairing.relay.principalId) return undefined
+      if (!members.has(entry.principalId)) return 'revoke'
+      if (mayCommand(entry, members)) return undefined
+      return limits ? 'limit' : 'revoke'
+    }
   })
 }
 
@@ -579,7 +658,11 @@ export async function revokeRelaySessionKey(
 ): Promise<Readonly<{ revoked: number }> | 'not_manager' | 'refused'> {
   const current = await managedKeyring(input)
   if (typeof current === 'string') return current
-  return revokeSenderKeys(input, current, (entry) => entry.senderKeyId === input.senderKeyId)
+  return changeSenderKeys(
+    input,
+    current,
+    async () => (entry) => (entry.senderKeyId === input.senderKeyId ? 'revoke' : undefined)
+  )
 }
 
 /** Why a change to who manages the keyring was not made. */
@@ -666,7 +749,7 @@ export type RelayKeyringMember = Readonly<{
   principalId: string
   manager: boolean
   genesis: boolean
-  access: 'commands' | 'content'
+  access: RelayKeyAccess
   approvedAt: string
 }>
 
@@ -693,29 +776,42 @@ export async function relayKeyringMembers(
       principalId: entry.principalId,
       manager: isKeyringManager(keyring, entry.senderKeyId),
       genesis: entry.senderKeyId === genesis.signingKeyId,
-      access: entry.scope === 'content' ? ('content' as const) : ('commands' as const),
+      access: relayKeyAccess(entry.scope),
       approvedAt: entry.approvedAt,
     }))
 }
 
-async function revokeSenderKeys(
+/** Revokes keys, or limits them to their person's own machines, in one signed revision. */
+async function changeSenderKeys(
   input: KeyringInput,
   current: Managed,
-  revokes: (entry: AuthorizedSenderKeyring['entries'][number]) => boolean
+  decide: (
+    keyring: AuthorizedSenderKeyring
+  ) => Promise<(entry: AuthorizedSenderKey) => 'revoke' | 'limit' | undefined>
 ): Promise<Readonly<{ revoked: number }> | 'refused'> {
   let revoked = 0
   const committed = await commitKeyringChange(input, current, async (keyring, issuedAt) => {
     revoked = 0
-    const entries = keyring.entries.map((entry) => {
+    let limited = 0
+    const decision = await decide(keyring)
+    const entries = keyring.entries.map((entry): AuthorizedSenderKey => {
       // This device's own key signs the revision and is never revoked here.
       if (entry.senderKeyId === current.signer.keyId || entry.revokedAt !== undefined) return entry
-      if (!revokes(entry)) return entry
+      const change = decision(entry)
+      if (change === undefined) return entry
+      if (change === 'limit') {
+        limited += 1
+        return { ...entry, scope: 'own' }
+      }
       revoked += 1
       return { ...entry, revokedAt: issuedAt }
     })
-    if (revoked === 0) return null
+    if (revoked + limited === 0) return null
+    // Only a live key without a limit manages.
     const live = new Set(
-      entries.filter((entry) => entry.revokedAt === undefined).map((entry) => entry.senderKeyId)
+      entries
+        .filter((entry) => entry.revokedAt === undefined && entry.scope === undefined)
+        .map((entry) => entry.senderKeyId)
     )
     const managers = keyringManagers(keyring)
     const kept = managers.filter((manager) => live.has(manager.signingKeyId))
@@ -997,43 +1093,42 @@ export async function relayOctyHost(input: KeyringInput): Promise<PiDeviceOctyHo
 }
 
 /**
- * The live machines of `keyring` that Adea lists with a release older than
- * KEYRING_V2_MINIMUM_SOFTWARE_VERSION, or does not list at all: they could not read a version 2
- * keyring, so the switch to one waits for them. Every machine counts as outdated when Adea cannot
+ * The live machines of `keyring`, and the one asking to join it, that Adea lists with a release
+ * older than `minimum`, or does not list at all: they could not read what that release added (by
+ * default a version 2 keyring), so it waits for them. Every machine counts as outdated when Adea cannot
  * say. Browser and phone sessions run the web app Adea serves, which is current.
  */
 export async function relayKeyringOutdatedDevices(
   input: KeyringInput,
-  keyring: AuthorizedSenderKeyring
+  keyring: AuthorizedSenderKeyring,
+  minimum: string = KEYRING_V2_MINIMUM_SOFTWARE_VERSION,
+  joiningDeviceId?: string
 ): Promise<readonly RelayOutdatedDevice[]> {
   // This device runs this release, whatever Adea last heard from it.
-  const live = keyring.entries.filter(
-    (entry) =>
-      entry.kind === 'device' &&
-      entry.revokedAt === undefined &&
-      entry.deviceId !== undefined &&
-      entry.deviceId !== input.pairing.runtimeNodeRefId &&
-      // A recovery key is no machine: it runs no release, and reads what its holder's machine reads.
-      !isPiRelayRecoveryDeviceId(entry.deviceId)
+  const live = keyring.entries.flatMap((entry) =>
+    entry.kind === 'device' &&
+    entry.revokedAt === undefined &&
+    entry.deviceId !== undefined &&
+    entry.deviceId !== input.pairing.runtimeNodeRefId &&
+    // A recovery key is no machine: it runs no release, and reads what its holder's machine reads.
+    !isPiRelayRecoveryDeviceId(entry.deviceId)
+      ? [entry.deviceId]
+      : []
   )
+  if (joiningDeviceId !== undefined && !live.includes(joiningDeviceId)) live.push(joiningDeviceId)
   // Unknown: every machine counts as outdated below.
   const nodes = await workspaceRuntimeNodes(input)
-  return live.flatMap((entry) => {
+  return live.flatMap((deviceId) => {
     const node = nodes.find(
       (candidate) =>
-        candidate?.controlPlaneRuntimeNodeRefId === entry.deviceId &&
-        candidate.pairingState === 'paired'
+        candidate?.controlPlaneRuntimeNodeRefId === deviceId && candidate.pairingState === 'paired'
     )
     const version = typeof node?.softwareVersion === 'string' ? node.softwareVersion : null
-    if (
-      version !== null &&
-      isReleaseVersion(version) &&
-      !versionLessThan(version, KEYRING_V2_MINIMUM_SOFTWARE_VERSION)
-    )
+    if (version !== null && isReleaseVersion(version) && !versionLessThan(version, minimum))
       return []
     return [
       {
-        deviceId: entry.deviceId!,
+        deviceId,
         displayName: typeof node?.displayName === 'string' ? node.displayName : null,
         softwareVersion: version,
       },
@@ -1384,7 +1479,7 @@ export async function approvedOwnSessionManager(
       entry.kind !== 'session' ||
       entry.principalId !== input.pairing.relay.principalId ||
       entry.revokedAt !== undefined ||
-      entry.scope === 'content'
+      entry.scope !== undefined
     )
       continue
     if ((await piRelayKeyFingerprint(entry.signingPublicKey)) === sessionFingerprint)

@@ -120,10 +120,16 @@ export function createControlGate(
     if (input.store.migrated(scope)) return
     const before = installed()
     const own = await input.own()
+    const self = keyring.entries.find((entry) => own.has(entry.senderKeyId))
+    // A key that may not command this machine (adea#503) gets no grant that would let it through,
+    // unasked, if that limit were lifted later.
+    const barred = (entry: KeyringEntry) =>
+      (self?.scope === 'own' || entry.scope === 'own') && entry.principalId !== self?.principalId
     const peers: ControlGrantInput[] = []
     for (const entry of keyring.entries)
       if (
         !own.has(entry.senderKeyId) &&
+        !barred(entry) &&
         entry.revokedAt === undefined &&
         Date.parse(entry.approvedAt) < before
       )

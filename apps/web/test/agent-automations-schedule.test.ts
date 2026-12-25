@@ -13,6 +13,7 @@ const SCHEDULES: readonly (readonly [string, string])[] = [
   ['0 0 1,15 * 1', 'Asia/Kolkata'],
   ['45 23 31 * *', 'Australia/Lord_Howe'],
   ['*/20 1-3 * 3,10,11 0', 'Europe/Berlin'],
+  ['0 9 29 2 *', 'Europe/Madrid'],
 ]
 // Around both daylight-saving changes and a plain day.
 const FROM = [

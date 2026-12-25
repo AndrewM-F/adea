@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path'
 
 import {
   piRelayKeyFingerprint,
+  relayKeyAccess,
   type PiRelayApprover,
 } from '../../../../../packages/types/src/pi-device-relay'
 
@@ -103,6 +104,7 @@ import {
   type RelayManagerChangeRefusal,
   type RelayApprovalDecision,
   type RelayDeviceApprovalRequest,
+  deviceSigningKey,
   revokeDepartedMembers,
   type RelaySessionApprovalPrompt,
 } from './relay-keyring'
@@ -445,6 +447,8 @@ export function createPiDeviceManager(
   relayAdmission(): PiDeviceRelayAdmission
   /** The Pi host running for the current workspace, for the keys entered on this machine. */
   localHost(): PiDeviceLocalHost | undefined
+  /** This machine's public signing key, also while no host runs; undefined when it cannot be read. */
+  signingPublicKey(): string | undefined
   /** The loopback port this machine's Pi host runs on, or will start on. */
   hostPort(): number
   /** The synced folder running with the relay, with the folder it syncs. */
@@ -989,6 +993,7 @@ export function createPiDeviceManager(
         store: controlGrants,
         workspaceId: pairing.controlPlaneWorkspaceId,
         deviceId: pairing.runtimeNodeRefId,
+        deviceSigningKeyId: () => deviceSigningKey(identity).then(({ keyId }) => keyId),
         keyring: () => storedRelayKeyring(keyringStatePath, pairing),
         own: () => ownKeys,
         ownWindow: (entry: AuthorizedSenderKey) =>
@@ -1474,6 +1479,13 @@ export function createPiDeviceManager(
       return running?.keyringInput && running.state !== 'store_held' ? 'paired' : 'local'
     },
     localHost: () => running?.local,
+    signingPublicKey() {
+      try {
+        return derivePiDeviceIdentity(loadPiDeviceSeed(options.credentialStore)).signingPublicKey
+      } catch {
+        return undefined
+      }
+    },
     hostPort: () => port,
     deviceSync: () => running?.sync,
     thisDevice(workspaceId) {
@@ -1695,7 +1707,7 @@ async function controlPrompt(
     kind: 'control',
     memberName: isSelf ? 'You' : 'A workspace member',
     isSelf,
-    access: entry.scope === 'content' ? 'content' : 'commands',
+    access: relayKeyAccess(entry.scope),
     label: controllerLabel({ kind: entry.kind, isSelf, ...(name ? { name } : {}) }),
     sessionFingerprint: await piRelayKeyFingerprint(entry.signingPublicKey),
     deviceFingerprint: await piRelayKeyFingerprint(input.pairing.relay.primarySigningPublicKey),

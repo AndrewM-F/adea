@@ -133,7 +133,9 @@ export function relayApprovalItems(requests: readonly RelayApprovalRequest[]): H
         ? 'Compare the code in Machines settings'
         : request.access === 'content'
           ? 'Wants to read content'
-          : 'Wants to run commands',
+          : request.access === 'own'
+            ? 'Wants to run commands on their own computers'
+            : 'Wants to run commands',
     choices: request.kind === 'device' ? [] : [...APPROVE_DENY],
   }))
 }

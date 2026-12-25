@@ -57,6 +57,7 @@ import {
 import { createDirectPairing } from '../pi-device/direct-pairing'
 import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
 import { isDeviceLocalPairing } from '../pi-device/local-pairing'
+import { deviceSigningKey } from '../pi-device/relay-keyring'
 import {
   processAlive,
   readDirectPairRequest,
@@ -292,6 +293,7 @@ export function startDirectService(options: DirectServiceOptions): DirectService
         keyring: await currentKeyring(),
         workspaceId,
         deviceId: input.pairing.relay.primaryDeviceId,
+        deviceSigningKeyId: (await deviceSigningKey(input.identity)).keyId,
         encryption: await relayEncryptionKeyPairFromPrivateKey(
           input.identity.relaySecrets.encryptionPrivateKey
         ),

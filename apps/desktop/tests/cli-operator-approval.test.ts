@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { createOperatorApproval } from '../shell/src/cli/serve'
+import { createOperatorApproval, relayApprovalAsk } from '../shell/src/cli/serve'
 import { decideRelaySession, readRelayApprovals } from '../shell/src/cli/state'
 
 const dirs: string[] = []
@@ -78,5 +78,45 @@ describe('an operator answering at the last moment', () => {
     expect(clock).toBe(2_000)
     expect(lines.join('\n')).not.toContain('was not answered in time')
     expect(readRelayApprovals(dataDir)).toEqual({ pending: [], decisions: {} })
+  })
+})
+
+describe('what the operator is asked (adea#503)', () => {
+  const dana = { ...prompt, isSelf: false, memberName: 'Dana', label: 'Browser' } as const
+  test('says whose key it is and what it may do', () => {
+    expect(relayApprovalAsk(prompt)).toBe('"Chrome on laptop" asks to run work on your machines.')
+    expect(relayApprovalAsk({ ...prompt, access: 'own' })).toBe(
+      '"Chrome on laptop" asks to run work on your own machines.'
+    )
+    expect(relayApprovalAsk({ ...dana, access: 'own' })).toBe(
+      '"Browser" of Dana asks to run work on their own machines only.'
+    )
+    expect(relayApprovalAsk({ ...dana, access: 'own', kind: 'device' })).toBe(
+      '"Browser" of Dana asks to join this workspace. It runs work only for them.'
+    )
+    expect(relayApprovalAsk({ ...dana, access: 'content' })).toBe(
+      `"Browser" of Dana asks to read this workspace's history.`
+    )
+  })
+
+  test("a name cannot drive the operator's terminal", () => {
+    expect(relayApprovalAsk({ ...dana, access: 'own', memberName: 'Da\u001b[2Kna' })).toContain(
+      '"Browser" of Da[2Kna asks'
+    )
+  })
+
+  test('a listed request names the member', async () => {
+    const dataDir = scratch()
+    let listed = ''
+    const confirm = createOperatorApproval({
+      dataDir,
+      log: () => {},
+      sleep: async () => {
+        listed = readRelayApprovals(dataDir).pending[0]!.label
+        decideRelaySession(dataDir, code, 'approve')
+      },
+    })
+    expect(await confirm({ ...dana, access: 'own' })).toBe(true)
+    expect(listed).toBe('Browser (Dana)')
   })
 })
