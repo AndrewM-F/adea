@@ -1506,14 +1506,83 @@ desktop-github-installers:
   script:
     - bun scripts/release/github-installer-publish.ts
 
-# Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed; otherwise
-# it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true holds it. The package-manager
-# channels are then staged from the exact Stable release the feed serves, with the Windows Scoop
-# and WinGet receipts the hosted windows-2025 qualification kept for that tag
+# The package-manager channels, staged from the exact Stable release the feed serves with the Windows
+# Scoop and WinGet receipts the hosted windows-2025 qualification kept for that tag
 # (.github/workflows/windows-channel-qualification.yml), and published: publish --execute pushes
 # the open Homebrew and Scoop channels, publish-winget --execute opens the winget-pkgs pull
 # request. Each publisher acts only for a live channel with ADEA_CHANNELS_PUBLISH=1 and its token,
 # and none of these steps can fail the job or hold back promotion.
+.desktop-stable-channels:
+  script:
+    - |
+      set -euo pipefail
+      out="$CI_PROJECT_DIR/package-channels"
+      rm -rf "$out" && mkdir -p "$out"
+      tag=$(bun -e 'const r = await fetch("https://adea.dev/releases/adea/channels/stable.json"); if (!r.ok) process.exit(1); console.log((await r.json()).tag)') ||
+        { echo "could not read the Stable pointer; nothing staged"; exit 0; }
+      receipts="$out/receipts"
+      mkdir -p "$receipts"
+      bun scripts/release/windows-channel-qualification.ts fetch-receipts "$tag" "$receipts" ||
+        echo "no Windows channel receipts for $tag; Scoop and WinGet stay unstaged"
+      bun scripts/release/package-channels.ts stage "$tag" "$out/stage" --phase published-stable \
+        --receipts "$receipts" ||
+        echo "a channel failed to stage; see channels.json (promotion is not affected)"
+      [ -f "$out/stage/channels.json" ] || { echo "nothing staged; nothing to publish"; exit 0; }
+      bun scripts/release/package-channels.ts publish "$out/stage" --execute ||
+        echo "a channel failed to publish (promotion is not affected)"
+      bun scripts/release/package-channels.ts publish-winget "$out/stage" --execute ||
+        echo "the WinGet pull request failed (promotion is not affected)"
+
+# Moves Stable to the newest GitHub-hosted Daily that has soaked 96 h and passes every check, or
+# finishes an interrupted promotion, then publishes the package-manager channels. It runs by
+# itself on every release merge; any other main pipeline offers it as a manual retry.
+desktop-github-stable:
+  extends: .adea-linux
+  stage: static
+  tags: [linux-x64, size-medium-plus]
+  timeout: 45m
+  interruptible: false
+  resource_group: adea-desktop-release
+  environment:
+    name: github-public-installers
+    action: prepare
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+  needs: []
+  rules:
+    - if: $SHADOW_EXPECTED_SHA || $ADEA_QUALIFICATION == "1" || $STABLE_PROMOTION_HELD == "true"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_TAG == null && $CI_COMMIT_MESSAGE =~ /^Merge branch 'release-please--/
+      when: on_success
+      allow_failure: true
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_TAG == null
+      when: manual
+      allow_failure: true
+    - when: never
+  script:
+    - !reference [.adea-qualification-guard, script]
+    - !reference [.desktop-release-linux-prepare, script]
+    - |
+      set -euo pipefail
+      bun apps/desktop/scripts/github-release-config.ts > "$TMPDIR/release-config.json"
+      # The key exists only for the promotion, not for the channel steps after it.
+      (
+        ADEA_RELEASE_SIGNING_KEY="$(printf %s "$DESKTOP_UPDATE_SIGNING_KEY_B64" | base64 -d)"
+        export ADEA_RELEASE_SIGNING_KEY
+        cd apps/desktop
+        bunx --no-install --bun adea-release promote-hosted "$TMPDIR/release-config.json" \
+          --bucket adea-releases --github AndrewM-F/adea
+      )
+    - !reference [.desktop-stable-channels, script]
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [package-channels/]
+
+# Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed; otherwise
+# it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true holds it. The package-manager
+# channels follow (see .desktop-stable-channels).
 desktop-stable:
   extends: [.adea-linux, .desktop-release-lane]
   tags: [linux-x64, size-medium-plus]
@@ -1546,24 +1615,7 @@ desktop-stable:
       scratch="$(mktemp -d "${TMPDIR:-/tmp}/adea-channel.XXXXXXXX")"
       trap 'rm -rf -- "$scratch"' EXIT
       TMPDIR="$scratch" bash scripts/release/desktop-release.sh stable
-    - |
-      set -euo pipefail
-      out="$CI_PROJECT_DIR/package-channels"
-      rm -rf "$out" && mkdir -p "$out"
-      tag=$(bun -e 'const r = await fetch("https://adea.dev/releases/adea/channels/stable.json"); if (!r.ok) process.exit(1); console.log((await r.json()).tag)') ||
-        { echo "could not read the Stable pointer; nothing staged"; exit 0; }
-      receipts="$out/receipts"
-      mkdir -p "$receipts"
-      bun scripts/release/windows-channel-qualification.ts fetch-receipts "$tag" "$receipts" ||
-        echo "no Windows channel receipts for $tag; Scoop and WinGet stay unstaged"
-      bun scripts/release/package-channels.ts stage "$tag" "$out/stage" --phase published-stable \
-        --receipts "$receipts" ||
-        echo "a channel failed to stage; see channels.json (promotion is not affected)"
-      [ -f "$out/stage/channels.json" ] || { echo "nothing staged; nothing to publish"; exit 0; }
-      bun scripts/release/package-channels.ts publish "$out/stage" --execute ||
-        echo "a channel failed to publish (promotion is not affected)"
-      bun scripts/release/package-channels.ts publish-winget "$out/stage" --execute ||
-        echo "the WinGet pull request failed (promotion is not affected)"
+    - !reference [.desktop-stable-channels, script]
   artifacts:
     when: always
     expire_in: 30 days
