@@ -66,6 +66,8 @@ lines.on('line', (text) => {
   if (existsSync('refuse') && [op, op + ' ' + at].includes(readFileSync('refuse', 'utf8'))) return send({ id, error: { code: 'forbidden' } })
   if (op === 'die') process.exit(1)
   if (op === 'gone') send({ id: watched, error: { code: 'not_found' } })
+  if (op === 'machines.list') return send({ id, ok: [{ machine: 'm', access: 'use' }, { machine: 'seen', access: 'watch' }] })
+  if (op === 'terminals.watchMachine') return send({ id, event: { terminals: [{ kept: 'k1', exitCode: null }, { kept: 'k2', exitCode: 0 }] } })
   if (op === 'roam.watchPlace') return (watched = id), send({ id, event: {} })
   send({ id, ok: op === 'roam.makePlace' ? { workspace: 'place of ' + input.folder.split(/[\\\\/]/).at(-1) } : null })
 })
@@ -410,6 +412,30 @@ test('another workspace gets its own place, and turning it off stops Roam', asyn
   expect(owner.status()).toEqual({ on: false, state: 'off' })
   expect(events.filter((event) => event === 'stop')).toHaveLength(2)
   expect(told().at(-1)).toBe('closed')
+})
+
+test('turning it off ends the terminals that still run; a quit and another workspace keep them', async () => {
+  const { owner, asked, reach, told } = setup()
+  const killed = () => told().filter((line) => line.includes('terminals.killOnMachine'))
+  await owner.apply()
+  await reach('ready')
+  asked.workspaceId = 'v'
+  await owner.apply()
+  await reach('ready')
+  expect(killed()).toEqual([])
+  asked.wanted = false
+  await owner.apply()
+  expect(killed().map((line) => JSON.parse(line).input)).toEqual([
+    { workspace: placeOf('v'), machine: 'm', kept: 'k1' },
+  ])
+  // They end before the bridge does, which stops Roam.
+  expect(told().at(-1)).toBe('closed')
+
+  const quitting = setup()
+  await quitting.owner.apply()
+  await quitting.reach('ready')
+  await quitting.owner.close()
+  expect(quitting.ops()).not.toContain('terminals.killOnMachine')
 })
 
 test('a run in the personal workspace ends when a shared one opens, which gets no Roam', async () => {

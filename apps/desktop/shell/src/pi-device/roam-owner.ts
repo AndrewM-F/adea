@@ -79,6 +79,8 @@ const START_MS = 180_000
 const RENEW_MS = 60 * 60_000
 /** A renewal that gets no answer must not hold up a stop for longer. */
 const RENEW_WAIT_MS = 10_000
+/** Ending the terminals must not hold up turning Roam off for longer, as on a machine that is away. */
+const TERMINALS_MS = 10_000
 const RETRY_MS = 1_000
 const RETRY_LIMIT_MS = 30_000
 const OWNER_LINK = /http:\/\/127\.0\.0\.1:(\d{1,5})(\/_pi-roam\/sign-in\/owner\/)#([^\s#]+)/
@@ -88,6 +90,8 @@ class RoamFailure extends Error {
     super(code)
   }
 }
+
+type KeptTerminal = Readonly<{ kept: string; exitCode: number | null }>
 
 type Run = {
   readonly scope: Scope
@@ -382,9 +386,48 @@ export function createRoamOwner(options: Options) {
     return stopped && (quiet || !answered)
   }
 
+  /** A terminal's programs belong to its machine, so they outlive Roam. That is meant for a quit of
+   * Adea; once Roam is turned off nobody could see or stop them any more. */
+  async function endTerminals({ bridge, scope }: Run): Promise<void> {
+    const signal = AbortSignal.timeout(TERMINALS_MS)
+    const workspace = places()[scope.workspaceId]
+    if (!bridge || !workspace) return
+    const answer = await bridge.call('machines.list', { workspace }, signal)
+    if (!('ok' in answer)) throw new RoamFailure('terminals_unknown')
+    const machines = answer.ok as readonly Readonly<{ machine: string; access: string }>[]
+    await Promise.all(
+      machines.map(async ({ machine, access }) => {
+        if (access !== 'use') return
+        const at = { workspace, machine }
+        const kept = await new Promise<readonly KeptTerminal[]>((resolve) => {
+          const stop = bridge.watch('terminals.watchMachine', at, {
+            event: (event) => {
+              resolve((event as { terminals: readonly KeptTerminal[] }).terminals)
+              queueMicrotask(() => stop())
+            },
+            end: () => resolve([]),
+          })
+          signal.addEventListener('abort', () => (stop(), resolve([])), { once: true })
+        })
+        await Promise.all(
+          kept
+            .filter(({ exitCode }) => exitCode === null)
+            .map((each) =>
+              bridge.call('terminals.killOnMachine', { ...at, kept: each.kept }, signal)
+            )
+        )
+      })
+    )
+  }
+
   async function end(ending: Run): Promise<void> {
     if (state === 'installing') runtime.cancel()
+    const turnedOff = !closed && !options.wanted()
+    const { ready } = ending
+    ending.ready = false
     set('stopping')
+    if (turnedOff && ready)
+      await endTerminals(ending).catch(() => options.log?.('desktop shell: Pi Roam terminals kept'))
     ending.life.abort()
     await ending.done
     if (await finish(ending)) set('off')

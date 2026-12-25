@@ -113,7 +113,7 @@ import { observeVisibleReply, type ReplyPaintTarget } from './model/renderer-fir
 import { useChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
 
 export type ChatUserDetails = Readonly<{
-  /** Shown above the prompt; left out for the reader's own. */
+  /** Who wrote it, when not the reader: named above it and drawn apart from the reader's own. */
   author?: string
   content?: () => JSX.Element
 }>
@@ -747,11 +747,13 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
       <Show when={!props.chat.hideUser && props.turn().user}>
         {(user) => (
           <Message
-            role="user"
+            // Somebody else's words stand on the other side, without the indent of the reader's own.
+            role={details()?.author ? 'system' : 'user'}
             label={details()?.author ?? 'You'}
             anchorId={`${props.turn().key}:user`}
             data-entry-id={user().id}
             data-event-id={user().id}
+            class={details()?.author ? 'items-start' : undefined}
           >
             <Show when={details()?.author}>
               {(author) => (
@@ -760,7 +762,9 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
                 </span>
               )}
             </Show>
-            <Bubble>{user().body ?? user().text ?? user().label}</Bubble>
+            <Bubble tone={details()?.author ? 'neutral' : 'user'}>
+              {user().body ?? user().text ?? user().label}
+            </Bubble>
             {details()?.content?.()}
             <Show when={showTimes() && messageTimeLabel(user().event?.occurredAt)}>
               {(time) => (

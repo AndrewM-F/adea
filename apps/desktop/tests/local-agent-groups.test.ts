@@ -519,6 +519,14 @@ describe('a group on this machine', () => {
     await context.local.invoke('turns', 'prepare', [researcherSecond!.intentId]).catch(() => null)
     expect(context.delivered.map((intent) => intent.intentId)).toEqual([researcherSecond!.intentId])
     expect(await context.local.invoke('turns', 'queued', [researcherSecond!.intentId])).toBe(false)
+    // A turn that ran out of time is over: it holds nothing back.
+    context.store.saveLeadTurnStatus(octyFirst!.intentId, {
+      ...octyFirst!.status,
+      state: 'timed_out',
+      dispatchId: 'dsp-1',
+    })
+    await context.local.invoke('turns', 'prepare', [octySecond!.intentId]).catch(() => null)
+    expect(await context.local.invoke('turns', 'queued', [octySecond!.intentId])).toBe(false)
   })
 
   test("each agent's host session is its own, and is told the group and what was said, by whom", async () => {

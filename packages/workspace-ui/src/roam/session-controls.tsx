@@ -99,8 +99,8 @@ const FOLDS = {
     'contents @max-[34rem]/composer:[&_[data-control-label]]:hidden @max-[34rem]/composer:[&_button>svg:last-child:not(:first-child)]:hidden',
   '36rem':
     'contents @max-[36rem]/composer:[&_[data-control-label]]:hidden @max-[36rem]/composer:[&_button>svg:last-child:not(:first-child)]:hidden',
-  '42rem':
-    'contents @max-[42rem]/composer:[&_[data-control-label]]:hidden @max-[42rem]/composer:[&_button>svg:last-child:not(:first-child)]:hidden',
+  '47rem':
+    'contents @max-[47rem]/composer:[&_[data-control-label]]:hidden @max-[47rem]/composer:[&_button>svg:last-child:not(:first-child)]:hidden',
 } as const
 
 /**

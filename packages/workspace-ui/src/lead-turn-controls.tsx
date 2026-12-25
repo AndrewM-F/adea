@@ -539,7 +539,12 @@ export function LeadTurnControls(props: {
     }
   )
   const transcriptEvents = createMemo(() =>
-    eventsBesideApprovals(namedTurnEvents(), approvals(), currentTurn()?.state === 'awaiting_input')
+    eventsBesideApprovals(
+      namedTurnEvents(),
+      approvals(),
+      currentTurn()?.state === 'awaiting_input',
+      leadTurnEnded(currentTurn())
+    )
   )
   const decideApproval = async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
     const dispatchId = currentTurn()?.dispatchId

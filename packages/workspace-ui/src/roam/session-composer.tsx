@@ -344,7 +344,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
                     : undefined
                 }
               />
-              <RoamFoldingPill below={props.state.live?.working ? '42rem' : '36rem'}>
+              <RoamFoldingPill below={props.state.live?.working ? '47rem' : '36rem'}>
                 <For each={props.items ?? ROAM_COMPOSER_ITEMS}>
                   {(item) => (
                     <Loading fallback={null}>

@@ -9,10 +9,13 @@ import type {
   RoamLocation,
   RoamModelChoice,
 } from '@adea-ai/types/roam/sessions'
+import type { RoamSetupOps } from '@adea-ai/types/roam/setup'
 import { ChatEmpty, ChatHeader } from '@adea-ai/ui/components/composites/chat'
 import { ConversationPane } from '@adea-ai/ui/components/conversation'
-import { createEffect, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { createEffect, createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
+import { settingsSectionHash } from '../settings-section'
 import type { RoamAgentOps } from './areas'
 import {
   EMPTY_DRAFT,
@@ -33,8 +36,10 @@ import { roamFailure, spendBlocked } from './session-words'
 const NEW_FOLDER = 'New empty folder'
 /** A new session's folder is known as soon as Roam made it. */
 const FOLDER_WAIT_MS = 30_000
+/** How long a first message waits to hear which model new sessions start with. */
+const DEFAULT_WAIT_MS = 10_000
 /** What was typed and not sent. As in a session, it stays while the window is open. */
-const drafts = new WeakMap<object, RoamDraft>()
+const drafts = new WeakMap<object, ReturnType<typeof createSignal<RoamDraft>>>()
 /** The starts whose text is in it. */
 const added = new WeakSet<object>()
 
@@ -76,14 +81,10 @@ export function RoamNewSession(props: {
     'spend.watch',
     () => ({})
   )
-  const [draft, showDraft] = createSignal(untrack(() => drafts.get(props.roam)) ?? EMPTY_DRAFT)
-  const setDraft = (next: RoamDraft) => {
-    drafts.set(
-      untrack(() => props.roam),
-      next
-    )
-    showDraft(next)
-  }
+  const roam = untrack(() => props.roam)
+  const own = drafts.get(roam) ?? createSignal<RoamDraft>(EMPTY_DRAFT)
+  drafts.set(roam, own)
+  const [draft, setDraft] = own
   createEffect(
     () => props.start,
     (start) => {
@@ -96,22 +97,52 @@ export function RoamNewSession(props: {
   const [picked, setPicked] = createSignal<RoamModelChoice>()
   const [folder, setFolder] = createSignal<RoamLocation>()
   const [made, setMade] = createSignal<RoamCreatedSession & { location?: RoamLocation }>()
-  const model = () => picked() ?? firstModel(choices.models())
+  // The model new sessions start with, as chosen in Settings or on Home, and the connected providers.
+  const setup = followRoamOp(
+    () => props.roam as unknown as RoamConnection<RoamSetupOps>,
+    'setup.status',
+    () => ({})
+  )
+  const setupKnown = () => setup.value()?.ready === true || setup.ended() !== undefined
+  const known = Promise.withResolvers<void>()
+  createEffect(setupKnown, (now) => {
+    if (now) known.resolve()
+  })
+  const model = (): RoamModelChoice | undefined => {
+    if (picked()) return picked()
+    const usual = setup.value()?.model
+    if (usual?.offered) {
+      const { provider, model: name, thinking } = usual
+      return { provider, model: name, thinking }
+    }
+    return setupKnown() ? firstModel(choices.models()) : undefined
+  }
   const machine = () =>
     choices
       .machines()
       ?.machines.find(({ access, agentsWork, ready }) => access === 'use' && agentsWork && ready)
       ?.id
+  const noModel = () => choices.models()?.complete === true && setupKnown() && !model()
   const blocked = () => {
     const ended = spend.ended()
     if (ended && ended !== true && ended.reason) return roamFailure(ended, 'start here')
     return (
       spendBlocked(spend.value()) ??
-      (choices.models()?.complete && !model()
-        ? 'Pi Roam has no model to use yet. Add a provider first.'
-        : undefined)
+      (noModel() ? 'Pi Roam has no model to use yet. Add a provider first.' : undefined)
     )
   }
+  const toConnect = () => noModel() && !spend.ended() && spendBlocked(spend.value()) === undefined
+  // A provider is connected in Settings, over this page: its models are here when that closes.
+  createEffect(
+    () =>
+      setup
+        .value()
+        ?.providers.map(({ provider }) => provider)
+        .join('\u0000'),
+    (now, before) => {
+      if (before !== undefined && now !== undefined && now !== before) choices.reload()
+    }
+  )
 
   let creating: Promise<RoamCreatedSession> | undefined
   /** Chosen after the session was asked for, by kind, until Roam took it. */
@@ -122,6 +153,9 @@ export function RoamNewSession(props: {
   let tried = false
   const create = () => {
     creating ??= (async () => {
+      const waited = setTimeout(known.resolve, DEFAULT_WAIT_MS)
+      await known.promise
+      clearTimeout(waited)
       const set = untrack(model)
       const at = untrack(folder)
       const scratch = untrack(machine)
@@ -164,6 +198,7 @@ export function RoamNewSession(props: {
   }
 
   const send = async (message: RoamMessage) => {
+    const { text } = untrack(draft)
     const session = await create()
     // What Roam did not take is asked for again: a first message never runs with another choice.
     await settle()
@@ -173,12 +208,13 @@ export function RoamNewSession(props: {
       ...message,
     })
     sent = true
+    // Here, not in the message field: that is gone once the conversation opens or the person left.
+    if (untrack(draft).text === text) setDraft(EMPTY_DRAFT)
     // The person may be in another conversation by now.
     if (!left) props.onMade({ session: session.session, conversation: session.conversation })
   }
   onCleanup(() => {
     left = true
-    const roam = untrack(() => props.roam)
     // After a send without an answer it may hold the message, so it stays.
     if (!sent && !tried)
       creating?.then(({ session }) => roam.call('sessions.remove', { session })).catch(() => {})
@@ -255,6 +291,13 @@ export function RoamNewSession(props: {
       <ChatEmpty
         title="What should the agent do?"
         description="It works in a new empty folder unless you choose one below."
+        suggestions={
+          <Show when={toConnect()}>
+            <Button as="a" href={settingsSectionHash('machine-providers')} size="sm">
+              Connect a provider
+            </Button>
+          </Show>
+        }
       />
     </ConversationPane>
   )

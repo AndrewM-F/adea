@@ -81,6 +81,27 @@ test('turning it on saves the choice first and then shows the download', async (
   expect(page.text()).toContain('20 of 110 MB')
 })
 
+test('turned off or reinstalled, Roam no longer counts as one that worked here', async () => {
+  const KEPT = 'adea.roam.usable-once'
+  localStorage.setItem(KEPT, '["w1"]')
+  const failed = await show({ on: true, state: 'failed', code: 'start_failed' })
+  failed.button('Try again')!.click()
+  await failed.settle()
+  expect(localStorage.getItem(KEPT)).toBe('["w1"]')
+  failed.button('Reinstall')!.click()
+  await failed.settle()
+  expect(localStorage.getItem(KEPT)).toBeNull()
+  dispose()
+  localStorage.setItem(KEPT, '["w1"]')
+  const page = await show({ on: true, state: 'ready' })
+  page.answer({ on: false, state: 'stopping' })
+  page.toggle()
+  await page.settle()
+  await page.settle()
+  expect(page.log).toEqual(['save false', 'apply'])
+  expect(localStorage.getItem(KEPT)).toBeNull()
+})
+
 test('unpacking and a slow first start say that they can take minutes, not that they failed', async () => {
   const bytes = { receivedBytes: 110_000_000, totalBytes: 110_000_000 }
   const unpacking = await show({ on: true, state: 'installing', phase: 'unpacking', ...bytes })
