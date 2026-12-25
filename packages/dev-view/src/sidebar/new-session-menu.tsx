@@ -168,6 +168,14 @@ export function NewSessionMenu(props: {
                         </DropdownMenuItem>
                       )}
                     </For>
+                    {/* Above the folders: the menu's height is capped, and they pushed it out of sight. */}
+                    <Show when={menu().onPlacement}>
+                      {(open) => (
+                        <DropdownMenuItem onSelect={() => open()()}>
+                          Choose a machine…
+                        </DropdownMenuItem>
+                      )}
+                    </Show>
                   </DropdownMenuGroup>
                 )}
               </Show>
@@ -217,14 +225,6 @@ export function NewSessionMenu(props: {
             </>
           )}
         </MenuSearch>
-        <Show when={props.modes?.onPlacement}>
-          {(open) => (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => open()()}>Choose a machine…</DropdownMenuItem>
-            </>
-          )}
-        </Show>
         <Show when={props.modes?.onOpenSettings}>
           {(open) => (
             <>

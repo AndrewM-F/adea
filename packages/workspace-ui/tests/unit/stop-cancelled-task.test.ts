@@ -8,7 +8,11 @@ const { cancelTaskAndTurn } = await import('../../src/stop-cancelled-task')
 const { taskPrompt } = await import('../../src/task-agent-runner')
 const { until } = await import('./until')
 
-beforeEach(() => GlobalRegistrator.register())
+beforeEach(() => {
+  // Another file's toast may still arrive after its own tests ended.
+  clearRecordedToasts()
+  GlobalRegistrator.register()
+})
 afterEach(async () => {
   clearRecordedToasts()
   await GlobalRegistrator.unregister()

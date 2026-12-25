@@ -101,6 +101,13 @@ export function reviewDecisionLabel(
   }
 }
 
+/** A pane notice in sentence case: provider and runtime messages arrive as
+ *  lowercase fragments ("the worktree is dirty"). */
+export function sentenceCase(message: string): string {
+  const text = message.trim()
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text
+}
+
 /** Untrusted provider content (PR titles/bodies, check names, error text) is
  *  bounded plain text: control characters are stripped and the length capped.
  *  The pane renders it through Solid text nodes, so it can never become HTML
@@ -171,6 +178,16 @@ export function describeError(reply: unknown, forge: RemoteProvider | 'git' = 'g
     return 'Another git command is running here. Try again when it is done.'
   if (code === 'remote_changed' && /\((?:fetch first|non-fast-forward)\)/.test(message))
     return 'The remote branch has commits this one does not. Pull them first, then push again.'
+  // The rest of a refused push arrives as git's whole output, remote address included.
+  if (code === 'branch_protected')
+    return 'This branch is protected on the remote. Push another branch and ask for it to be merged.'
+  if (code === 'auth_required')
+    return 'The remote did not accept this machine’s sign-in. Sign in to it with Git, then try again.'
+  const said = /(?:^|\n)\s*(?:fatal|error|remote): (.+)/i.exec(message)?.[1]
+  if (code === 'remote_unavailable' && said)
+    return `Git could not reach the remote: ${truncateUntrusted(said)}`
+  if (code === 'remote_changed' && /\[(?:remote )?rejected\]/.test(message))
+    return 'The remote refused this push. Its rules may not allow it.'
   // The message only: a raw error code means nothing to a person reading the pane.
   return truncateUntrusted(message)
 }

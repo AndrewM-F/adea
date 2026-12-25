@@ -1069,3 +1069,25 @@ test('each automation’s buttons are named with the automation', async () => {
     'History: Morning triage',
   ])
 })
+
+test('a list that could not be read says so and can be read again', async () => {
+  let broken = true
+  const container = document.createElement('div')
+  document.body.append(container)
+  const failing = service({
+    list: async () => {
+      if (broken) throw new Error('offline')
+      return [automation()]
+    },
+  })
+  dispose = render(() => <AutomationsPane service={failing} workspaceId={WORKSPACE} />, container)
+  await settle()
+  expect(container.textContent).toContain('Your automations could not be loaded.')
+  expect(container.textContent).not.toContain('No automations yet.')
+  broken = false
+  ;[...container.querySelectorAll('button')]
+    .find((button) => button.textContent?.trim() === 'Try again')!
+    .click()
+  await settle()
+  expect(container.textContent).toContain('Morning triage')
+})

@@ -60,7 +60,8 @@ export function StopDialog(props: {
   intent: StopIntent | undefined
   run: ResourceCommandRunner
   onClose(): void
-  onDone(message: string): void
+  /** `stopped` is false when the process is still there after all. */
+  onDone(message: string, stopped: boolean): void
 }) {
   const [plan, setPlan] = createSignal<MutationPlan>()
   const [force, setForce] = createSignal(false)
@@ -162,21 +163,24 @@ export function StopDialog(props: {
           id: current.resource.id,
           generation: current.resource.generation,
         })
-        props.onDone(`${intent.row.title}: ${OUTCOME_TEXT[result.outcome]}`)
+        props.onDone(
+          `${intent.row.title}: ${OUTCOME_TEXT[result.outcome]}`,
+          result.outcome !== 'still_running'
+        )
       } else if (intent.mode === 'restart') {
         await props.run('dev.resources.restartCommit', body, {
           kind: 'process',
           id: current.resource.id,
           generation: current.resource.generation,
         })
-        props.onDone(`${intent.row.title} restarted.`)
+        props.onDone(`${intent.row.title} restarted.`, true)
       } else {
         await props.run('dev.resources.stopCommit', body, {
           kind: 'process',
           id: current.resource.id,
           generation: current.resource.generation,
         })
-        props.onDone(`${intent.row.title} stopped.`)
+        props.onDone(`${intent.row.title} stopped.`, true)
       }
     } catch (failure) {
       setError(commandError(failure))

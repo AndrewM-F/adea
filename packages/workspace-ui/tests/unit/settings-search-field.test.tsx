@@ -214,7 +214,18 @@ describe('Settings navigation follows the open page', () => {
     tab('voice').getBoundingClientRect = () => new DOMRect(0, 130, 200, 30)
     mountSearch()
     await nextFrame()
-    expect(nav.scrollTop).toBe(20)
+    // 20 to the row's edge and 8 for its focus ring.
+    expect(nav.scrollTop).toBe(28)
+  })
+
+  test('in the strip of a narrow window, the open section is scrolled in sideways', async () => {
+    const { nav, tab, mountSearch } = settingsDialog(['account', 'voice'], 'voice')
+    nav.getBoundingClientRect = () => new DOMRect(17, 40, 356, 48)
+    tab('voice').getBoundingClientRect = () => new DOMRect(354, 48, 82, 32)
+    mountSearch()
+    await nextFrame()
+    expect(nav.scrollLeft).toBe(71)
+    expect(nav.scrollTop).toBe(0)
   })
 
   test('focus goes from the old section to the one a link opened', async () => {

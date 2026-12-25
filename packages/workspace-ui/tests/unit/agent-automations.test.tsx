@@ -471,6 +471,26 @@ test('nextOccurrences follows the schedule’s zone across a daylight-saving cha
   expect(model.nextOccurrences({ cron: '0 0 30 2 *', timeZone: 'UTC' }, new Date(), 1)).toEqual([])
 })
 
+test('a list that could not be read says so and can be read again', async () => {
+  let broken = true
+  const { container, button } = mount(
+    service({
+      list: async () => {
+        if (broken) throw new Error('offline')
+        return [automation()]
+      },
+    })
+  )
+  await settle()
+  expect(container.textContent).toContain('Your automations could not be loaded.')
+  expect(container.textContent).not.toContain('No automations yet.')
+  broken = false
+  button('Try again')!.click()
+  await settle()
+  expect(container.querySelector('[data-automation-row]')).not.toBeNull()
+  expect(container.textContent).not.toContain('could not be loaded')
+})
+
 test('a change answered after a workspace switch never lands in the new workspace’s list', async () => {
   let release: ((automation: Automation) => void) | undefined
   const { container, setWorkspaceId } = mount(

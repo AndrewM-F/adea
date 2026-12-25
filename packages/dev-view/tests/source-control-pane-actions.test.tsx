@@ -14,15 +14,20 @@ GlobalRegistrator.register()
 const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
 const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
 const toasts: string[] = []
+const tones = new Map<string, string>()
 const shown = (title: string) => toasts.push(title)
+const toned = (tone: string) => (title: string) => {
+  tones.set(title, tone)
+  return shown(title)
+}
 mock.module(TOAST_MODULE, () => ({
   ...realToastModule,
   toast: {
     ...realToastModule.toast,
     show: (options: { title: string }) => shown(options.title),
-    error: shown,
+    error: toned('error'),
     warning: shown,
-    info: shown,
+    info: toned('info'),
     success: shown,
     dismiss: () => undefined,
   },
@@ -827,6 +832,27 @@ test('a diff that cannot be read says why and does not look like one loading', a
   await promisesSettled()
   expect(pane.container.querySelector('[aria-label="Rendering diff"]')).toBeNull()
   expect(pane.named('Close diff')).toBeNull()
+})
+
+test('the question before a push is information, and a refused push is an error', async () => {
+  const source = scripted()
+  source.repo.id = 'repo-1'
+  source.repo.entries = [{ path: 'a.txt', staged: '.', unstaged: 'M' }]
+  source.answer('dev.github.repository', elsewhere)
+  source.answer('dev.gitlab.repository', elsewhere)
+  source.answer('dev.git.pushPlan', () => refused('the branch is held'))
+  const pane = await mount(source)
+  const push = () =>
+    [...pane.container.querySelectorAll('button')].find((entry) =>
+      /Publish Branch|Confirm push/.test(entry.textContent ?? '')
+    )!
+  await until(() => push() !== undefined, 'the push button')
+  push().click()
+  await until(() => push().textContent!.includes('Confirm push'), 'the armed push')
+  push().click()
+  await until(() => toasts.includes('The branch is held'), 'the refusal')
+  expect(tones.get('Select Confirm push to push feat.')).toBe('info')
+  expect(tones.get('The branch is held')).toBe('error')
 })
 
 describe('a project folder without Git', () => {

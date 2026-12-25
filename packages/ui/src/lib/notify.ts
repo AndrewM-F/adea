@@ -79,7 +79,11 @@ export function dismissNotice(key: string): void {
  */
 export function createNoticeToast(
   message: () => string | null | undefined | false,
-  options: NotifyOptions & { key: string; tone?: NotifyTone }
+  options: NotifyOptions & {
+    key: string
+    /** Read as each text is shown, for a signal that holds both questions and failures. */
+    tone?: NotifyTone | (() => NotifyTone)
+  }
 ): void {
   // The memo's equality keeps a recomputed but unchanged text from toasting again.
   const text = createMemo(() => message() || null)
@@ -90,7 +94,9 @@ export function createNoticeToast(
     shown = undefined
   }
   createEffect(text, (current) => {
-    if (current) shown = notify(options.tone ?? 'error', current, options)
+    const { tone } = options
+    if (current)
+      shown = notify((typeof tone === 'function' ? tone() : tone) ?? 'error', current, options)
     else takeDown()
   })
   // A persistent toast stands for a condition of its component, and nothing takes it down once

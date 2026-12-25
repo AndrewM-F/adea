@@ -70,7 +70,6 @@ import {
   commitHint,
   listCheckState,
   moveChangeFocus,
-  sentenceCase,
   stageAllPaths,
   type ChangeEntry,
 } from './source-control-model'
@@ -83,6 +82,7 @@ import {
   pullRequestStateLabel,
   remoteWords,
   reviewDecisionLabel,
+  sentenceCase,
   summarizeChecks,
   truncateUntrusted,
   type CheckSummary,
@@ -2344,13 +2344,23 @@ function createRemote(input: {
   const [pushingFrom, setPushingFrom] = createSignal<string | undefined>()
   const pushing = () => pushingFrom() !== undefined && pushingFrom() === props.worktree?.worktreeId
   const [updateArmed, setUpdateArmed] = createSignal(false)
-  const [remoteNotice, setRemoteNotice] = createSignal<string | undefined>()
+  const [remoteNotice, setRemoteText] = createSignal<string | undefined>()
+  const [remoteTone, setRemoteTone] = createSignal<'info' | 'error'>('info')
+  const setRemoteNotice = (text: string | undefined) => {
+    setRemoteTone('info')
+    setRemoteText(text)
+  }
+  /** Something the person asked for was refused or failed. */
+  const refuseRemote = (text: string) => {
+    setRemoteTone('error')
+    setRemoteText(text)
+  }
   createNoticeToast(
     () => {
       const shown = remoteNotice()
       return shown ? sentenceCase(shown) : undefined
     },
-    { key: 'source-control-remote', tone: 'info' }
+    { key: 'source-control-remote', tone: () => remoteTone() }
   )
 
   const repoCache = remoteCacheFor(props.runtime)
@@ -2564,7 +2574,7 @@ function createRemote(input: {
     } catch (reply) {
       if (!isLatest()) return false
       setOpenPullRequests([])
-      setRemoteNotice(describeError(reply, provider()))
+      refuseRemote(describeError(reply, provider()))
       return false
     }
   }
@@ -2607,9 +2617,7 @@ function createRemote(input: {
         target
       )
       if (plan.blockers.length > 0) {
-        setRemoteNotice(
-          plan.blockers.map((blocker) => truncateUntrusted(blocker.message)).join('; ')
-        )
+        refuseRemote(plan.blockers.map((blocker) => truncateUntrusted(blocker.message)).join('; '))
         return
       }
       await executeOperation(
@@ -2623,7 +2631,7 @@ function createRemote(input: {
       setRemoteBranchReads((reads) => reads + 1)
       props.onRefresh()
     } catch (reply) {
-      setRemoteNotice(describeError(reply, viaGitHub ? 'github' : 'git'))
+      refuseRemote(describeError(reply, viaGitHub ? 'github' : 'git'))
     } finally {
       setPushingFrom((running) => (running === context.worktreeId ? undefined : running))
     }
@@ -2636,7 +2644,7 @@ function createRemote(input: {
     if (!activeScope || !repoId || !ref) return
     const base = prBase().trim()
     if (base.length === 0 || base === ref) {
-      setRemoteNotice('Choose a base branch other than the head.')
+      refuseRemote('Choose a base branch other than the head.')
       return
     }
     try {
@@ -2661,7 +2669,7 @@ function createRemote(input: {
           : `Draft ${words().noun} created.`
       )
     } catch (reply) {
-      setRemoteNotice(describeError(reply, provider()))
+      refuseRemote(describeError(reply, provider()))
     }
   }
 
@@ -2679,7 +2687,7 @@ function createRemote(input: {
       )
       setChecks(page.items)
     } catch (reply) {
-      setRemoteNotice(describeError(reply, provider()))
+      refuseRemote(describeError(reply, provider()))
     }
   }
 
@@ -2724,9 +2732,7 @@ function createRemote(input: {
         { kind: 'pull_request', id: pr.id, generation: context.generation }
       )
       if (plan.blockers.length > 0) {
-        setRemoteNotice(
-          plan.blockers.map((blocker) => truncateUntrusted(blocker.message)).join('; ')
-        )
+        refuseRemote(plan.blockers.map((blocker) => truncateUntrusted(blocker.message)).join('; '))
         return
       }
       const result = await executeOperation<{ state: string; conflictedPaths?: readonly string[] }>(
@@ -2737,7 +2743,7 @@ function createRemote(input: {
         { kind: 'pull_request', id: pr.id, generation: context.generation }
       )
       if (result.state === 'conflicted') {
-        setRemoteNotice(
+        refuseRemote(
           `The merge conflicted in ${(result.conflictedPaths ?? []).length === 1 ? '1 path' : `${(result.conflictedPaths ?? []).length} paths`}; abort with git merge --abort.`
         )
       } else {
@@ -2750,7 +2756,7 @@ function createRemote(input: {
       props.onRefresh()
       await loadPullRequest()
     } catch (reply) {
-      setRemoteNotice(describeError(reply, provider()))
+      refuseRemote(describeError(reply, provider()))
     }
   }
 
@@ -2771,9 +2777,7 @@ function createRemote(input: {
         target
       )
       if (plan.blockers.length > 0) {
-        setRemoteNotice(
-          plan.blockers.map((blocker) => truncateUntrusted(blocker.message)).join('; ')
-        )
+        refuseRemote(plan.blockers.map((blocker) => truncateUntrusted(blocker.message)).join('; '))
         return
       }
       const summary = await executeOperation<RemotePullRequest>(
@@ -2786,7 +2790,7 @@ function createRemote(input: {
       upsertPullRequest(summary)
       setRemoteNotice('GitLab rebased the branch. Fetch to update your local copy.')
     } catch (reply) {
-      setRemoteNotice(describeError(reply, 'gitlab'))
+      refuseRemote(describeError(reply, 'gitlab'))
     }
   }
 

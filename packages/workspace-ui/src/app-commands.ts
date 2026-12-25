@@ -17,7 +17,9 @@ export type AppCommandResult = Readonly<{
 }>
 
 const [enabledApps, setEnabledApps] = createSignal<Accessor<readonly RegisteredApp[]>>(
-  () => () => []
+  () => () => [],
+  // The workspace names its apps while it renders; without this a development build stops there.
+  { ownedWrite: true }
 )
 
 /** Names the apps whose commands the search lists. */

@@ -683,7 +683,6 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                   onShell={setWrapperShell}
                   shellProfiles={shellProfiles()}
                   currentShellProfileId={shown().terminal.shellProfileId}
-                  started
                   {...(props.agentTools ? { agentTools: props.agentTools } : {})}
                   completePath={(prefix) =>
                     completeTerminalPath({

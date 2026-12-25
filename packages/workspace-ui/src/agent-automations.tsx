@@ -163,6 +163,8 @@ export function AgentAutomations(props: {
   const [showProblems, setShowProblems] = createSignal(false)
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
+  /** Why the first read failed, while there is no list to show. */
+  const [unread, setUnread] = createSignal<string>()
   const [described, setDescribed] = createSignal('')
   const [inputs, setInputs] = createSignal<Record<string, string | boolean>>()
   const [builtInOpen, setBuiltInOpen] = createSignal(true)
@@ -186,13 +188,14 @@ export function AgentAutomations(props: {
       ])
       if (!current(asked, askedScope)) return
       setAutomations(list)
+      setUnread(undefined)
       setAllRuns(every)
       const open = openId()
       if (open && !list.some((entry) => entry.automationId === open)) show(undefined)
     } catch (failure) {
       if (!current(asked, askedScope)) return
-      setAutomations((shown) => shown ?? [])
-      setError(automationErrorMessage(failure))
+      if (automations()) setError(automationErrorMessage(failure))
+      else setUnread(automationErrorMessage(failure))
     }
   }
   const readRuns = async (automationId: string) => {
@@ -219,6 +222,7 @@ export function AgentAutomations(props: {
       epoch += 1
       setAvailable(undefined)
       setAutomations(undefined)
+      setUnread(undefined)
       setAllRuns([])
       setRuns(undefined)
       setEditing(undefined)
@@ -482,7 +486,33 @@ export function AgentAutomations(props: {
         {props.header}
         <Show
           when={automations()}
-          fallback={<LoadingSkeleton label="Loading automations" count={3} />}
+          fallback={
+            <Show
+              when={unread()}
+              fallback={<LoadingSkeleton label="Loading automations" count={3} />}
+            >
+              {(reason) => (
+                <div class="flex flex-col items-start gap-2" data-agent-automations-unread="">
+                  <EmptyDescription>
+                    Your automations could not be loaded. {reason()}
+                  </EmptyDescription>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setUnread(undefined)
+                      const askedScope = scope()
+                      if (askedScope && props.workspaceId)
+                        void readList(askedScope, props.workspaceId)
+                    }}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              )}
+            </Show>
+          }
         >
           {(shown) => (
             <Show

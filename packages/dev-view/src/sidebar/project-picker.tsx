@@ -82,6 +82,7 @@ import {
   projectNameFromRepository,
   type PickerRemote,
 } from './project-picker-model'
+import { pickerErrorText } from './project-picker-errors'
 import { bookmarkRows, importBodyFor, type ScanBookmarkRow } from './scan-preview-model'
 import { discoverFolders, searchDiscoveredFolders, type DiscoveredFolder } from './folder-discovery'
 import {
@@ -333,7 +334,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
     do {
       const reply = await run('dev.project.bookmarks', cursor === undefined ? {} : { cursor })
       if (!reply.ok) {
-        setFolders({ status: 'failed', message: reply.error.message })
+        setFolders({ status: 'failed', message: pickerErrorText(reply.error) })
         return
       }
       const page = reply.value as {
@@ -357,7 +358,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
     put({ status: 'loading' })
     const reply = await run(FORGES[forge].operation, {})
     if (!reply.ok) {
-      put({ status: 'failed', message: reply.error.message })
+      put({ status: 'failed', message: pickerErrorText(reply.error, forge) })
       return
     }
     put({ status: 'ready', rows: repositoryRows(reply.value as readonly unknown[]) })
@@ -366,7 +367,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
   /** `dev.project.browse` for the shared folder typeahead: one listing per directory, cached. */
   const browseFolders = async (directoryPath: string): Promise<PathBrowseListing> => {
     const reply = await run('dev.project.browse', { partialPath: directoryPath })
-    if (!reply.ok) throw new Error(reply.error.message)
+    if (!reply.ok) throw new Error(pickerErrorText(reply.error))
     return reply.value as PathBrowseListing
   }
   const browser = createPathBrowser({
@@ -483,7 +484,10 @@ export function ProjectPicker(props: ProjectPickerProps) {
           .then((reply): ProjectAddOutcome =>
             reply.ok
               ? { ok: true, message: describe(reply.value) }
-              : { ok: false, message: `Could not add ${projectName}: ${reply.error.message}` }
+              : {
+                  ok: false,
+                  message: `Could not add ${projectName}: ${pickerErrorText(reply.error)}`,
+                }
           )
       const bound = before
         ? before.bound.then((outcome) => (outcome.ok ? outcome : bindNow()))
@@ -537,8 +541,9 @@ export function ProjectPicker(props: ProjectPickerProps) {
       holdBusy(undefined)
       // A created project stays, without code; the picker stays open for another source.
       if (created && projectId) props.onCreated?.(projectId)
-      setError(`Could not add ${projectName}: ${reply.error.message}`)
-      props.announce(`Could not add ${projectName}: ${reply.error.message}`)
+      const refusal = `Could not add ${projectName}: ${pickerErrorText(reply.error)}`
+      setError(refusal)
+      props.announce(refusal)
       return
     }
     props.announce(typeof done === 'string' ? done : done(reply.value))

@@ -613,9 +613,10 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     setActionError(undefined)
     setStopIntent({ mode: 'restart', row })
   }
-  const actionDone = (message: string) => {
+  const actionDone = (message: string, stopped: boolean) => {
     setStopIntent(undefined)
-    showNotice(message)
+    if (stopped) showNotice(message)
+    else notifyError(message, { key: 'resources-notice' })
     void refetchSnapshot()
   }
 

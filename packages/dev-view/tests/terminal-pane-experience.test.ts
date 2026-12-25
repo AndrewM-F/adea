@@ -1,9 +1,7 @@
 // Issue #396 pane experience models: permissioned clipboard copy with typed
-// denial degradation, in-pane search state with match counts, typed fallback
-// shell selection (never a silent default), and the TUI/IME-safe surface key
-// routing.
+// denial degradation, in-pane search state with match counts, shell kinds, and
+// the TUI/IME-safe surface key routing.
 import { describe, expect, test } from 'bun:test'
-import type { ShellProfile } from '@adea-ai/types/dev-runtime'
 
 import {
   applyCopyOutcome,
@@ -13,13 +11,7 @@ import {
   OSC52_MAX_BYTES,
   osc52ClipboardText,
 } from '../src/terminal/clipboard'
-import {
-  chooseShellProfile,
-  createShellSelection,
-  profileIntegrationNote,
-  shellKindOf,
-  shellSelectionPresentation,
-} from '../src/terminal/shell-fallback'
+import { shellKindOf } from '../src/terminal/shell-fallback'
 import { isImeComposing, routePaneKey } from '../src/terminal/pane-keys'
 import { terminalConnectionErrorMessage } from '../src/terminal/connection-errors'
 import {
@@ -47,18 +39,6 @@ describe('terminal connection error feedback', () => {
     )
   })
 })
-
-function profile(id: string, label: string, argv0: string): ShellProfile {
-  return {
-    id,
-    scope: { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'r' },
-    label,
-    argv: [argv0, '-l'],
-    envAllowlistKeys: ['HOME'],
-    builtin: true,
-    version: 1,
-  }
-}
 
 describe('permissioned clipboard copy', () => {
   test('a denial degrades the affordance typed, with a repair hint', () => {
@@ -181,62 +161,12 @@ describe('in-pane search state', () => {
   })
 })
 
-describe('typed fallback shell selection', () => {
-  const profiles = [profile('p-zsh', 'zsh', '/bin/zsh'), profile('p-bash', 'bash', '/bin/bash')]
-  const profilesWithUnknown = [...profiles, profile('p-elvish', 'elvish', '/usr/local/bin/elvish')]
-
-  test('an available preferred shell is confirmed implicitly', () => {
-    const selection = createShellSelection({ preferredShell: '/bin/zsh', profiles })
-    expect(selection.choice).toMatchObject({ status: 'preferred', profile: profiles[0] })
-    expect(selection.confirmed).toBe(true)
-    expect(shellSelectionPresentation(selection).showChooser).toBe(false)
-  })
-
-  test('a missing preferred shell proposes a fallback that needs explicit confirmation', () => {
-    const selection = createShellSelection({ preferredShell: '/usr/bin/nu', profiles })
-    expect(selection.choice).toMatchObject({
-      status: 'fallback',
-      reason: 'preferred_missing',
-      preferredShell: '/usr/bin/nu',
-    })
-    expect(selection.confirmed).toBe(false)
-    const presentation = shellSelectionPresentation(selection)
-    expect(presentation.showChooser).toBe(true)
-    expect(presentation.heading).toContain('/usr/bin/nu')
-    expect(presentation.detail).toContain('nothing starts until you pick')
-  })
-
-  test('an explicit pick confirms and reports exactly the chosen profile', () => {
-    let selection = createShellSelection({ preferredShell: '/usr/bin/nu', profiles })
-    selection = chooseShellProfile(selection, profiles, 'p-bash')
-    expect(selection.confirmed).toBe(true)
-    expect(selection.selectedProfileId).toBe('p-bash')
-    expect(shellSelectionPresentation(selection).showChooser).toBe(false)
-  })
-
-  test('an unknown profile id never confirms', () => {
-    const selection = createShellSelection({ preferredShell: '/usr/bin/nu', profiles })
-    expect(chooseShellProfile(selection, profiles, 'p-ghost').confirmed).toBe(false)
-  })
-
-  test('no preference or no profiles resolves without inventing a default', () => {
-    const noPreference = createShellSelection({ profiles })
-    expect(noPreference.choice).toMatchObject({ status: 'unresolved', reason: 'no_preference' })
-    expect(shellSelectionPresentation(noPreference).showChooser).toBe(true)
-    const noProfiles = createShellSelection({ preferredShell: '/bin/zsh', profiles: [] })
-    expect(noProfiles.choice).toMatchObject({ status: 'unresolved', reason: 'no_profiles' })
-    const presentation = shellSelectionPresentation(noProfiles)
-    expect(presentation.showChooser).toBe(false)
-    expect(presentation.detail).toContain('cannot start')
-  })
-
-  test('unknown-kind shells are selectable but honestly marked integration-less', () => {
+describe('shell kinds', () => {
+  test('a path names its shell, on Windows too', () => {
     expect(shellKindOf('/usr/local/bin/elvish')).toBe('unknown')
     expect(shellKindOf('/bin/bash')).toBe('bash')
     expect(shellKindOf('C:\\Program Files\\PowerShell\\7\\pwsh.exe')).toBe('pwsh')
     expect(shellKindOf('C:\\WINDOWS\\system32\\cmd.exe')).toBe('unknown')
-    expect(profileIntegrationNote(profilesWithUnknown[2]!)).toContain('No shell integration')
-    expect(profileIntegrationNote(profiles[0]!)).toBeUndefined()
   })
 })
 

@@ -112,7 +112,6 @@ function AttachedTerminal(props: { roam: Roam; session: string; row: RoamTermina
         <TerminalPane
           connect={connect}
           fromSequence="0"
-          started
           sessionTipsReady={false}
           ended={ended() || props.row.run.kind === 'ended'}
           resizeEnabled={access() === 'use'}

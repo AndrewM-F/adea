@@ -84,14 +84,14 @@ describe('Project picker browsing', () => {
       container
     )
     for (let tick = 0; tick < 5; tick += 1) await settle()
-    expect(document.body.textContent).toContain('Listing failed.')
+    expect(document.body.textContent).toContain('This machine is not answering.')
     const input = document.querySelector('input') as HTMLInputElement
     typeInto(input, '~/')
     for (let tick = 0; tick < 5; tick += 1) await settle()
     typeInto(input, '~/work/')
     for (let tick = 0; tick < 5; tick += 1) await settle()
     expect(browsed.filter((path) => path === '~/work/')).toHaveLength(2)
-    expect(document.body.textContent).not.toContain('Listing failed.')
+    expect(document.body.textContent).not.toContain('This machine is not answering.')
     dispose()
   })
 })

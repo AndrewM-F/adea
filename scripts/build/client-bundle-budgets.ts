@@ -1337,7 +1337,7 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
     chat: { rawBytes: 361_500, gzipBytes: 139_100 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_490 },
     devShell: { rawBytes: 551_800, gzipBytes: 205_000 },
-    devUtilityPanes: { rawBytes: 635_500, gzipBytes: 228_900 },
+    devUtilityPanes: { rawBytes: 638_500, gzipBytes: 230_300 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
     devTerminal: { rawBytes: 1_190_500, gzipBytes: 382_500 },
     devEditor: { rawBytes: 962_500, gzipBytes: 342_200 },

@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { DiffHunk, GitStatus } from '@adea-ai/types/dev-runtime'
 
-import { checkStateLabel, describeError } from '../src/source-control/remote-model'
+import { checkStateLabel, describeError, sentenceCase } from '../src/source-control/remote-model'
 import {
   keepStatusEntries,
   branchLabel,
@@ -16,7 +16,6 @@ import {
   groupStatus,
   listCheckState,
   moveChangeFocus,
-  sentenceCase,
   hunkHeader,
   renderUnifiedDiff,
   splitFileHunks,
@@ -293,6 +292,29 @@ describe('describeError', () => {
         'git'
       )
     ).toBe('The remote branch has commits this one does not. Pull them first, then push again.')
+    expect(
+      describeError(
+        reply(
+          'branch_protected',
+          'remote: error: GH006: Protected branch update failed\nTo https://github.com/a/b.git'
+        )
+      )
+    ).toBe(
+      'This branch is protected on the remote. Push another branch and ask for it to be merged.'
+    )
+    expect(
+      describeError(reply('auth_required', 'fatal: Authentication failed for https://h/a.git'))
+    ).toBe(
+      'The remote did not accept this machine’s sign-in. Sign in to it with Git, then try again.'
+    )
+    expect(
+      describeError(reply('remote_unavailable', 'fatal: Could not resolve host: example.com'))
+    ).toBe('Git could not reach the remote: Could not resolve host: example.com')
+    expect(
+      describeError(
+        reply('remote_changed', 'To /remote.git\n ! [remote rejected] main -> main (hook declined)')
+      )
+    ).toBe('The remote refused this push. Its rules may not allow it.')
     expect(describeError(reply('invalid_state', 'the worktree is dirty'))).toBe(
       'the worktree is dirty'
     )

@@ -198,7 +198,7 @@ function LeadTurnModelChoicesForClient(props: {
       id: choiceId(model.choice),
       label: modelDisplayName(model.choice.providerModel),
       provider: providerName(model.provider),
-      description: modelCostLatencyHint(model.costLatency) ?? model.accountRef,
+      description: modelCostLatencyHint(model.costLatency) || model.accountRef,
     })),
     ...lostRow(role),
     ...unready()
