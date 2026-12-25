@@ -246,6 +246,9 @@ export const rotationBridge: DesktopShell = {
       case 'app_packages_loadable':
         // The window asks which installed apps it can load; this host has none installed.
         return []
+      case 'app_packages_take_lost_list':
+        // Its list of installed apps was read, so there is nothing to tell the person.
+        return false
       case 'desktop_startup_marks':
         // Startup timing sent to the shell once the workspace mounts, not a workspace operation.
         return null
