@@ -99,6 +99,8 @@ export type CodeEditorProps = Readonly<{
   machineLabel?: string
   /** Shows a close button; the tabbed editor closes from its tab instead. */
   onClose?(): void
+  /** The open file has another name on the machine that owns it: show it under that name. */
+  onMoved?(relativePath: string, identity: FileIdentity): void
   /** Reports unsaved edits, so the tab can mark them and pin itself. */
   onDirtyChange?(dirty: boolean): void
   /** The session the tab belongs to: text not saved yet is kept for it while it is off screen. */
@@ -150,6 +152,12 @@ const FOLLOW_DISK_DEBOUNCE_MS = 150
 /** The host stream transport, when this runtime can attach minted grants. */
 function streamTransportOf(runtime: DevRuntimeService) {
   return runtime.streams?.() ?? undefined
+}
+
+/** For a refused read: undefined when nothing is at the path. */
+function absent(reply: unknown): undefined {
+  const code = (reply as { error?: { code?: string } } | undefined)?.error?.code
+  if (code !== 'not_found') throw reply
 }
 
 export function CodeEditor(props: CodeEditorProps): JSX.Element {
@@ -269,9 +277,25 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
           return
         scheduleFollowDisk()
       })
+    // A paired machine pushes no events here: it is asked.
+    let stopWatch: (() => void) | undefined
+    if (scope && props.runtime.peerWorktreeWatch?.() === true)
+      void import('./paired-file')
+        .then(({ watchPeerWorktree }) => {
+          if (disposed) return
+          stopWatch = watchPeerWorktree(
+            props.runtime,
+            scope,
+            props.worktree,
+            scheduleFollowDisk,
+            () => undefined
+          )
+        })
+        .catch(() => undefined)
     return () => {
       stopPreferences()
       stopEvents?.()
+      stopWatch?.()
     }
   })
 
@@ -727,18 +751,58 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     }
   }
 
+  /** The new path of this file, when it was renamed on disk. */
+  async function movedTo(identity: FileIdentity): Promise<string | undefined> {
+    const { movedFilePath } = await import('./paired-file')
+    const at = (relativePath: string) => ({
+      path: {
+        worktreeId: props.worktree.worktreeId,
+        rootIdentity: props.worktree.rootIdentity,
+        relativePath,
+      },
+    })
+    return movedFilePath(
+      {
+        stat: (path) =>
+          onFile<{ identity: FileIdentity }>('dev.files.stat', at(path)).then(
+            ({ identity: found }) => found,
+            absent
+          ),
+        list: async (folder) => {
+          const entries: FileEntry[] = []
+          let cursor: string | undefined
+          do {
+            const page = await onFile<{ items: readonly FileEntry[]; nextCursor?: string }>(
+              'dev.files.list',
+              { ...at(folder || '.'), limit: 500, ...(cursor === undefined ? {} : { cursor }) }
+            ).catch(absent)
+            if (!page) return undefined
+            entries.push(...page.items)
+            cursor = page.nextCursor
+          } while (cursor !== undefined)
+          return entries
+        },
+      },
+      props.relativePath,
+      identity
+    )
+  }
+
   /** Shows a change made on disk by something else, when there are no edits here to lose. A file
    *  that did not change may still have been staged or committed: its change marks are read again. */
   async function followDisk(): Promise<void> {
     await savesSettled(documentKey)
     if (disposed || cas().conflict || status() !== 'ready') return
-    const live = await liveIdentity().catch((reply: unknown) => {
-      const code = (reply as { error?: { code?: string } } | undefined)?.error?.code
-      if (code === 'not_found') return undefined
-      throw reply
-    })
+    const live = await liveIdentity().catch(absent)
     if (disposed) return
     if (!live) {
+      const { pinnedIdentity } = cas()
+      const moved = props.onMoved && (await movedTo(pinnedIdentity).catch(() => undefined))
+      if (disposed) return
+      if (moved !== undefined) {
+        props.onMoved?.(moved, pinnedIdentity)
+        return
+      }
       setDeleted(true)
       // Saving puts the file back, as it would write a new one; not over one made there since.
       if (!props.requireContentIdentity) setCas(editorCasAfterOverwritePin(ABSENT_IDENTITY))

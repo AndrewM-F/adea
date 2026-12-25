@@ -820,7 +820,7 @@ describe('the primary checkout record (ADR 0011)', () => {
     }
   })
 
-  test('a folder registration has no primary worktree record', async () => {
+  test('a folder registration has a primary worktree record without a branch, and no worktrees', async () => {
     const f = fixture()
     try {
       const folder = join(f.workspace, 'notes')
@@ -838,7 +838,22 @@ describe('the primary checkout record (ADR 0011)', () => {
         absolutePath: folder,
         bookmarkId: bookmark.id,
       })
-      expect(f.service.listWorktrees({ scope, repoId: repo.id })).toHaveLength(0)
+      const [checkout, ...others] = f.service.listWorktrees({ scope, repoId: repo.id })
+      expect(others).toEqual([])
+      expect(checkout).toMatchObject({ kind: 'primary', canonicalRoot: realpathSync(folder) })
+      expect(checkout?.headRef ?? checkout?.headSha).toBeUndefined()
+      await expect(
+        f.service.createWorktree({
+          scope,
+          projectId: projectIdA,
+          repoId: repo.id,
+          baseRef: 'HEAD',
+          worktreeBaseDir: f.workspace,
+        })
+      ).rejects.toMatchObject({
+        code: 'invalid_state',
+        message: 'This folder is not a Git repository of its own, so it has no worktrees.',
+      })
     } finally {
       f.cleanup()
     }

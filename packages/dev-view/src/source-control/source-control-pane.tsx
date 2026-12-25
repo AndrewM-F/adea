@@ -15,6 +15,7 @@ import type {
   GitHubCheck,
   GitHubPullRequest,
   GitHubRepository,
+  Repo,
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import type { SandboxGitIndexInput } from '@adea-ai/types/sandbox-guest-operations'
@@ -287,6 +288,10 @@ function commitShortcut(): string {
   return chordCaps('focus.submit', isMacPlatform() ? '⌘' : 'Ctrl').join(isMacPlatform() ? '' : '+')
 }
 
+function withoutGit(reply: unknown): boolean {
+  return (reply as { error?: { code?: unknown } } | undefined)?.error?.code === 'not_git_repo'
+}
+
 export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const scope = () => props.runtime.preferenceScope?.()
   // The status cache follows the watcher lane's honesty contract (#399
@@ -333,6 +338,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // busy and the others wait, so two index writes never interleave. A fetch touches neither, and a
   // slow network must not hold them back.
   const [busy, setBusy] = createSignal<string | undefined>()
+  /** The project is a folder without a Git repository. */
+  const [noGit, setNoGit] = createSignal(false)
   const [fetching, setFetching] = createSignal(false)
   const [sections, setSections] = createSignal({
     changes: true,
@@ -911,6 +918,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     historyRead.invalidate()
     historyHead = undefined
     setStatusCache(emptyStatusCache<GitStatusReply>(0))
+    setNoGit(false)
     setHistory([])
     setMessage('')
     setNotice(undefined)
@@ -971,6 +979,34 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     return worktree()?.worktreeId === context.worktreeId
   }
 
+  /** Starts a Git repository in a project's plain folder; its files stay as they are. */
+  async function startRepository(): Promise<void> {
+    const repoId = worktree()?.repoId
+    const activeScope = scope()
+    if (!repoId || !activeScope) return
+    try {
+      const { items } = await executeOperation<{ items: readonly Repo[] }>(
+        props.runtime,
+        activeScope,
+        'dev.repo.list',
+        { limit: 500 }
+      )
+      const repo = items.find((entry) => entry.id === repoId)
+      if (repo?.kind === 'folder')
+        await executeOperation(
+          props.runtime,
+          activeScope,
+          'dev.repo.initialize',
+          { repoId, expectedVersion: repo.version },
+          { kind: 'repository', id: repoId, generation: repo.version }
+        )
+    } catch (reply) {
+      setNotice(describeError(reply))
+      return
+    }
+    await refresh()
+  }
+
   async function refreshStatus(): Promise<void> {
     const context = worktree()
     const activeScope = scope()
@@ -982,6 +1018,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         limit: STATUS_PAGE,
       })
       if (!isLatest() || !sameWorktree(context)) return
+      setNoGit(false)
       const place = untrack(() => {
         const path = focusedPath()
         return path === undefined ? -1 : rows().findIndex((row) => row.path === path)
@@ -1003,7 +1040,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       // A failed read publishes nothing: the cache goes undefined (honest
       // miss), never stale-fresh.
       setStatusCache(invalidateStatus)
-      setNotice(describeError(reply))
+      setNoGit(withoutGit(reply))
+      if (!withoutGit(reply)) setNotice(describeError(reply))
     }
   }
 
@@ -1208,7 +1246,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       setHistoryNow(Date.now())
       setHistory(page.items)
     } catch (reply) {
-      if (!isLatest() || !sameWorktree(context)) return
+      // The status read of the same folder says that it has no Git.
+      if (!isLatest() || !sameWorktree(context) || withoutGit(reply)) return
       setNotice(describeError(reply))
     }
   }
@@ -1469,7 +1508,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // once, so the label kept the first branch after a checkout or a re-read.
   const headerLabel = (): string => {
     const current = status()
-    return current ? branchLabel(current) : 'no repository state'
+    return current ? branchLabel(current) : noGit() ? 'No Git repository' : 'no repository state'
   }
   const hunkDirection = () => (diffMode() === 'staged' ? ('unstage' as const) : ('stage' as const))
   createEffect(status, (current) => {
@@ -1524,7 +1563,29 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           </ActionButton>
         </div>
       </Show>
-      <Show when={worktree()} fallback={<p class="dev-empty-state">No worktree ready yet.</p>}>
+      <Show
+        when={worktree() && !noGit()}
+        fallback={
+          <Show when={noGit()} fallback={<p class="dev-empty-state">No worktree ready yet.</p>}>
+            <p class="dev-sc__empty">This folder has no Git repository.</p>
+            <Show when={!props.indexOnly && worktree()?.repoId}>
+              <div class="dev-sc__publish">
+                <ActionButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  class="w-full"
+                  tooltip="Your files stay as they are"
+                  disabled={busy() !== undefined}
+                  onClick={() => void run('repository', startRepository)}
+                >
+                  Start a Git repository
+                </ActionButton>
+              </div>
+            </Show>
+          </Show>
+        }
+      >
         <div class="dev-sc__scroll">
           {/* VS Code's Source Control order: the Changes header carries Commit, Create pull
               request, Refresh and More actions; the one-line message and Publish sit inside. */}

@@ -384,12 +384,28 @@ describe('GitButler driver wrapper', () => {
       sessionTitle: () => 'Fix login',
       onOutcome: (_, o) => outcomes.push(o),
     })
+    mkdirSync(join(dir, '.git'), { recursive: true })
     await wrapped.spawn({
       connectionId: 'c1',
       runtimeSessionId: 's1',
       cwd: dir,
       installation: {} as never,
     })
+    // A folder that is no repository of its own is not GitButler's.
+    mkdirSync(join(dir, 'plain'))
+    await wrapped.spawn({
+      connectionId: 'c0',
+      runtimeSessionId: 's0',
+      cwd: join(dir, 'plain'),
+      installation: {} as never,
+    })
+    await wrapped.deliverPrompt!({
+      connectionId: 'c0',
+      processIdentity: 'p',
+      harnessRunId: 'r',
+      prompt: 'plain',
+    })
+    expect(prompts.splice(0)).toEqual(['plain'])
     const seen: unknown[] = []
     wrapped.subscribeUpdates!({
       connectionId: 'c1',

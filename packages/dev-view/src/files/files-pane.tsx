@@ -2019,7 +2019,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
               fallback={
                 <p class="dev-empty-state dev-files__empty" role="status">
                   {props.projectWithoutCheckout
-                    ? 'Files shows projects that are the main folder of a Git repository.'
+                    ? 'This project has no folder open on this computer.'
                     : 'Select a project to browse files.'}
                 </p>
               }

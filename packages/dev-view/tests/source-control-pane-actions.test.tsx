@@ -828,3 +828,46 @@ test('a diff that cannot be read says why and does not look like one loading', a
   expect(pane.container.querySelector('[aria-label="Rendering diff"]')).toBeNull()
   expect(pane.named('Close diff')).toBeNull()
 })
+
+describe('a project folder without Git', () => {
+  test('says so and starts a repository there when asked', async () => {
+    const source = scripted()
+    source.repo.id = 'repo-1'
+    let git = false
+    const withoutGit = {
+      ok: false,
+      error: {
+        code: 'not_git_repo',
+        message: 'This folder has no Git repository.',
+        retryable: false,
+      },
+    }
+    for (const operation of ['dev.git.status', 'dev.git.history'])
+      source.answer(operation, (body) => (git ? source.defaults[operation]!(body) : withoutGit))
+    source.answer('dev.repo.list', () =>
+      ok({ items: [{ id: 'repo-1', kind: git ? 'git' : 'folder', version: 3 }] })
+    )
+    for (const forge of ['github', 'gitlab']) source.answer(`dev.${forge}.repository`, elsewhere)
+    source.answer('dev.repo.initialize', () => {
+      git = true
+      return ok({ id: 'repo-1', kind: 'git', version: 4 })
+    })
+    const pane = await mount(source)
+    const start = () =>
+      [...pane.container.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === 'Start a Git repository'
+      )
+    await until(() => start() !== undefined, 'the offer')
+    expect(pane.container.textContent).toContain('This folder has no Git repository.')
+    expect(pane.message()).toBeNull()
+    // The pane says it: a toast on every session start would only repeat it.
+    expect(toasts).toEqual([])
+    start()!.click()
+    await until(() => pane.message() !== null, 'the changes')
+    expect(source.of('dev.repo.initialize')[0]!.body).toEqual({
+      repoId: 'repo-1',
+      expectedVersion: 3,
+    })
+    expect(start()).toBeUndefined()
+  })
+})

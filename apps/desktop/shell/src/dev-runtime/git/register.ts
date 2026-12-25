@@ -16,10 +16,10 @@
 // restore is an explicit plan/commit pair, never automatic.
 import { ExpiringMap } from '../bounded-map'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { chmod, copyFile, lstat, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import type {
   DevCommand,
@@ -45,7 +45,12 @@ import {
   runGit,
   runGitChecked,
 } from '../worktrees/git-run'
-import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
+import {
+  directoryIdentity,
+  gitRootOf,
+  sameIdentity,
+  type FileIdentityValue,
+} from '../worktrees/identity'
 import {
   createWorktreeStatusWatcher,
   type OpenWatcher,
@@ -63,6 +68,9 @@ const CHECKPOINT_REF_PREFIX = 'refs/adea/checkpoints/'
 function checkpointIdOfRef(ref: string): string {
   return ref.slice(ref.lastIndexOf('/') + 1)
 }
+
+/** The branch GitButler keeps checked out where it manages a checkout. */
+const GITBUTLER_WORKSPACE = 'gitbutler/workspace'
 
 const PLAN_TTL_MS = 10 * 60_000
 const STATUS_PAGE_MAX = 500
@@ -179,6 +187,33 @@ const DIFF_FORMAT = [
   '--dst-prefix=b/',
   '--unified=3',
 ] as const
+
+/** Names as the worktree's own, and only what lies in it: a project can be a folder of a repository. */
+const RELATIVE = '--relative'
+
+/** Where a worktree's root lies in its repository, as `packages/app/`; empty for a repository's own
+ *  root, undefined when it has no Git. */
+function folderInRepository(canonicalRoot: string): string | undefined {
+  const gitRoot = gitRootOf(canonicalRoot)
+  if (gitRoot === undefined) return undefined
+  const folder = relative(gitRoot, canonicalRoot).replaceAll('\\', '/')
+  return folder === '' ? '' : `${folder}/`
+}
+
+/** Status names every file from the repository's root: these are the ones in `folder`, named from it. */
+function withinFolder(records: readonly StatusRecord[], folder: string): StatusRecord[] {
+  return records.flatMap(({ origPath, ...record }) =>
+    record.path.startsWith(folder)
+      ? [
+          {
+            ...record,
+            path: record.path.slice(folder.length),
+            ...(origPath?.startsWith(folder) ? { origPath: origPath.slice(folder.length) } : {}),
+          },
+        ]
+      : []
+  )
+}
 
 /** Budget for one ignored-directory answer: small, it only gates a watcher filter. */
 const IGNORED_DIRECTORY_TIMEOUT_MS = 5_000
@@ -859,6 +894,13 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       throw devError('stale_generation', 'resource generation does not match the worktree record')
     if (record.lifecycle !== 'ready')
       throw devError('invalid_state', 'git operations require a ready worktree')
+    // The Files tree follows any folder; everything else here needs a repository.
+    if (
+      command.operation !== 'dev.git.watch' &&
+      gitRootOf(record.canonicalRoot) === undefined &&
+      existsSync(record.canonicalRoot)
+    )
+      throw devError('not_git_repo', 'This folder has no Git repository.')
     return { canonicalRoot: record.canonicalRoot, rootIdentity: record.rootIdentity }
   }
 
@@ -983,15 +1025,26 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   /** One observation of the worktree's status: branch, HEAD and every entry from a single
    *  `git status --porcelain=v2 --branch`, with the index fingerprint run beside it. */
   async function observeStatus(canonicalRoot: string): Promise<StatusObservation> {
+    const folder = folderInRepository(canonicalRoot) ?? ''
     const [listing, indexSha] = await Promise.all([
       runGitChecked(
-        [...PATHSAFE_CONFIG, 'status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'],
+        [
+          ...PATHSAFE_CONFIG,
+          'status',
+          '--porcelain=v2',
+          '-z',
+          '--branch',
+          '--untracked-files=all',
+          ...(folder === '' ? [] : ['--', '.']),
+        ],
         { cwd: canonicalRoot, maxOutputBytes: REPO_LISTING_BUDGET }
       ),
       indexShaOf(canonicalRoot),
     ])
+    const { records, ...head } = parsePorcelainV2Z(listing.stdout)
     return {
-      ...parsePorcelainV2Z(listing.stdout),
+      ...head,
+      records: folder === '' ? records : withinFolder(records, folder),
       indexSha,
       observedAt: new Date(now()).toISOString(),
     }
@@ -1046,14 +1099,15 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   ): Promise<string[]> {
     // For a conflicted file git prints a combined diff, which has no two-sided hunks to read. `--ours`
     // compares this branch's version with the file instead; no other file's diff changes.
-    if (mode === 'worktree') return [...PATHSAFE_CONFIG, 'diff', '--ours', ...DIFF_FORMAT]
-    if (mode === 'staged') return [...PATHSAFE_CONFIG, 'diff', '--cached', ...DIFF_FORMAT]
+    if (mode === 'worktree') return [...PATHSAFE_CONFIG, 'diff', RELATIVE, '--ours', ...DIFF_FORMAT]
+    if (mode === 'staged') return [...PATHSAFE_CONFIG, 'diff', RELATIVE, '--cached', ...DIFF_FORMAT]
     if (ref === undefined || ref.length === 0)
       throw devError('invalid_state', 'commit diff requires a ref')
     // A merge is compared with its first parent: what it brought into the branch.
     return [
       ...PATHSAFE_CONFIG,
       'diff-tree',
+      RELATIVE,
       ...DIFF_FORMAT,
       '-p',
       '--root',
@@ -1068,6 +1122,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       [
         LITERAL_PATHS,
         'diff',
+        RELATIVE,
         '--cached',
         '--no-renames',
         '--name-only',
@@ -1081,10 +1136,10 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     if (added.stdout !== `${spec}${NUL}`) return undefined
     // `R<score>` NUL old NUL new NUL
     const renames = (
-      await runGitChecked(['diff', '--cached', '-M', '--name-status', '--diff-filter=R', '-z'], {
-        cwd: canonicalRoot,
-        maxOutputBytes: REPO_LISTING_BUDGET,
-      })
+      await runGitChecked(
+        ['diff', RELATIVE, '--cached', '-M', '--name-status', '--diff-filter=R', '-z'],
+        { cwd: canonicalRoot, maxOutputBytes: REPO_LISTING_BUDGET }
+      )
     ).stdout.split(NUL)
     for (let at = 0; at + 2 < renames.length; at += 3)
       if (renames[at + 2] === spec) return renames[at + 1]
@@ -1143,6 +1198,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         `--skip=${skip}`,
         `--format=${format.join('%x00')}`,
         ...(body.ref !== undefined ? [safeGitRef(String(body.ref))] : []),
+        ...(folderInRepository(canonicalRoot) === '' ? [] : ['--', '.']),
       ]
       const result = await runGit(args, {
         cwd: canonicalRoot,
@@ -1244,7 +1300,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         // Everything at once never says that a conflict is resolved: a conflicted file, markers and
         // all, is staged only by its own name.
         const unmerged = await runGitChecked(
-          ['diff', '--name-only', '--no-relative', '--diff-filter=U', '-z'],
+          ['diff', '--name-only', RELATIVE, '--diff-filter=U', '-z'],
           { cwd: canonicalRoot, maxOutputBytes: REPO_LISTING_BUDGET }
         )
         const conflicts = new Set(unmerged.stdout.split(NUL).filter((path) => path.length > 0))
@@ -1328,6 +1384,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
           LITERAL_PATHS,
           ...PATHSAFE_CONFIG,
           'diff',
+          RELATIVE,
           ...(direction === 'unstage' ? ['--cached'] : []),
           ...DIFF_FORMAT,
           oldPaths.length > 0 ? '-M' : '--no-renames',
@@ -1421,10 +1478,16 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       // Offline, fixed-argv application of the plan's exact patch; the patch
       // arrives on stdin. Forward stages the hunks into the index, reverse
       // unstages them back out.
+      const folder = folderInRepository(canonicalRoot) ?? ''
       const applied = await runGit(
-        entry.reverse === true
-          ? ['apply', '--cached', '--reverse', '--whitespace=nowarn']
-          : ['apply', '--cached', '--whitespace=nowarn'],
+        [
+          'apply',
+          '--cached',
+          ...(entry.reverse === true ? ['--reverse'] : []),
+          '--whitespace=nowarn',
+          // The patch names files from the worktree's root, `git apply` from the repository's.
+          ...(folder === '' ? [] : [`--directory=${folder}`]),
+        ],
         { cwd: canonicalRoot, stdin: Buffer.from(entry.patch, 'latin1') }
       )
       if (applied.exitCode !== 0)
@@ -1480,7 +1543,9 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     'dev.git.commit': async (command) => {
       const body = devOperationDecoders['dev.git.commit'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
-      input.gitButlerGuard?.('commit', canonicalRoot)
+      const folder = folderInRepository(canonicalRoot) ?? ''
+      if (folder === '' || (await headOf(canonicalRoot)).headRef === GITBUTLER_WORKSPACE)
+        input.gitButlerGuard?.('commit', canonicalRoot)
       const message = String(body.message)
       if (message.length === 0 || message.length > COMMIT_MESSAGE_MAX)
         throw devError('invalid_state', 'commit message must be 1..10000 characters')
@@ -1534,6 +1599,21 @@ export function registerGitRuntime(input: GitRegistrarInput): {
             throw devError(
               'stale_version',
               'The checkout branch changed. Refresh before committing.'
+            )
+        }
+        if (folder !== '') {
+          // Git commits all that is staged, also what the person can't see from this folder.
+          const staged = await runGitChecked(
+            ['diff', '--cached', '--no-relative', '--no-renames', '--name-only', '-z'],
+            { cwd: canonicalRoot, env, maxOutputBytes: REPO_LISTING_BUDGET }
+          )
+          const outside = staged.stdout
+            .split(NUL)
+            .find((path) => path !== '' && !path.startsWith(folder))
+          if (outside !== undefined)
+            throw devError(
+              'invalid_state',
+              `${outside} is staged too, outside this project's folder. Commit or unstage it in the repository first.`
             )
         }
         requireLiveWorktree(command)
@@ -1923,7 +2003,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         throw devError('stale_version', 'the index moved on since the discard plan was made')
       const conflicted = new Set(
         (
-          await runGitChecked(['diff', '--name-only', '--diff-filter=U', '-z'], {
+          await runGitChecked(['diff', '--name-only', RELATIVE, '--diff-filter=U', '-z'], {
             cwd: canonicalRoot,
           })
         ).stdout.split(NUL)
@@ -2179,7 +2259,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     }
     const [listed, intended] = await Promise.all([
       names('ls-files', '--stage'),
-      names('diff', '--name-only', '--no-renames', '--diff-filter=A'),
+      names('diff', RELATIVE, '--name-only', '--no-renames', '--diff-filter=A'),
     ])
     // `git add -N` lists a file without keeping any of its content, so nothing could restore it.
     const tracked = new Set<string>()

@@ -934,7 +934,7 @@ describe('one registry, one primary checkout record (ADR 0011)', () => {
     }
   })
 
-  test('a plain folder gets its checkout once it is a Git repository and is looked at again', async () => {
+  test('a plain folder has a checkout without a branch, and gets its branch with Git', async () => {
     const fix = fixture()
     try {
       const parked = join(fix.workspace, 'parked.git')
@@ -946,7 +946,13 @@ describe('one registry, one primary checkout record (ADR 0011)', () => {
         1
       )) as Repo
       expect(folder.kind).toBe('folder')
-      expect(service.listWorktrees({ scope, repoId })).toEqual([])
+      const [plain] = service.listWorktrees({ scope, repoId })
+      expect(plain).toMatchObject({ kind: 'primary', canonicalRoot: fix.checkout })
+      expect([plain?.branchRef, plain?.headRef, plain?.headSha]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ])
 
       renameSync(parked, join(fix.checkout, '.git'))
       const seen = (await call('dev.repo.inspect', { repoId, refresh: true }, folder.version)) as {
@@ -954,7 +960,33 @@ describe('one registry, one primary checkout record (ADR 0011)', () => {
       }
       expect(seen.repo).toMatchObject({ kind: 'git', lifecycle: 'ready' })
       expect(service.listWorktrees({ scope, repoId })).toMatchObject([
-        { kind: 'primary', canonicalRoot: fix.checkout, headRef: 'refs/heads/main' },
+        {
+          id: plain?.id,
+          kind: 'primary',
+          canonicalRoot: fix.checkout,
+          headRef: 'refs/heads/main',
+        },
+      ])
+    } finally {
+      fix.cleanup()
+    }
+  })
+
+  test('a plain folder added before folders had a checkout gets one at the next start', async () => {
+    const fix = fixture()
+    try {
+      renameSync(join(fix.checkout, '.git'), join(fix.workspace, 'parked.git'))
+      const { call } = withWorktrees(fix)
+      await call(
+        'dev.repo.adopt',
+        { repoId, rootBookmarkId: fix.bookmarkId, expectedVersion: 1 },
+        1
+      )
+      rmSync(join(fix.dataDir, 'dev-runtime', 'worktrees'), { recursive: true })
+      const { service } = withWorktrees(fix)
+      await service.interruptedCreates
+      expect(service.listWorktrees({ scope, repoId })).toMatchObject([
+        { kind: 'primary', canonicalRoot: fix.checkout },
       ])
     } finally {
       fix.cleanup()
@@ -968,7 +1000,7 @@ describe('a project that is a folder inside a Git repository', () => {
     const parked = join(fix.workspace, 'parked.git')
     try {
       renameSync(join(fix.checkout, '.git'), parked)
-      const { call } = withWorktrees(fix)
+      const { service, call } = withWorktrees(fix)
       const folder = (await call(
         'dev.repo.adopt',
         { repoId, rootBookmarkId: fix.bookmarkId, expectedVersion: 1 },
@@ -984,6 +1016,16 @@ describe('a project that is a folder inside a Git repository', () => {
         repo: { kind: 'folder' },
         insideGitRoot: fix.workspace,
       })
+      // Its checkout is on the branch of the repository around it, and follows it from there.
+      const branch = async () => {
+        await service.followCheckouts()
+        return service.listWorktrees({ scope, repoId })[0]?.headRef
+      }
+      expect(await branch()).toBe('refs/heads/main')
+      git(fix.workspace, ['symbolic-ref', 'HEAD', 'refs/heads/other'])
+      expect(await branch()).toBe('refs/heads/other')
+      renameSync(join(fix.workspace, '.git'), parked)
+      expect(await branch()).toBeUndefined()
     } finally {
       fix.cleanup()
     }

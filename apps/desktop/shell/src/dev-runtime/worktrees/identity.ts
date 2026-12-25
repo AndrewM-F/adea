@@ -337,6 +337,16 @@ async function readExistenceStamp(targetPath: string): Promise<string> {
   }
 }
 
+/** The repository `folder` is in: itself, or the nearest folder above that holds a `.git`. */
+export function gitRootOf(folder: string): string | undefined {
+  let at = folder
+  while (!lstatSync(join(at, '.git'), { throwIfNoEntry: false })) {
+    if (dirname(at) === at) return undefined
+    at = dirname(at)
+  }
+  return at
+}
+
 async function resolveGitDir(repoPath: string): Promise<string | null> {
   const dotGitPath = join(repoPath, '.git')
   const dotGitStats = lstatSync(dotGitPath, { throwIfNoEntry: false })

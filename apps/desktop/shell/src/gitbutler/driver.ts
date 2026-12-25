@@ -6,7 +6,7 @@
 // Outside GitButler mode (worktrees ON, GitButler missing, Windows) the driver is untouched.
 import type { AcpLaneDriver } from '../dev-runtime/harness/acp-lane'
 import type { GitButlerHost } from './host'
-import { sessionBranchRule } from './session-branches'
+import { isPlainFolder, sessionBranchRule } from './session-branches'
 
 export type GitButlerDriverInput = Readonly<{
   host: Pick<GitButlerHost, 'gitButlerMode' | 'sessions'>
@@ -39,7 +39,7 @@ export function withGitButlerSessions(
           onExit?.(detail)
         },
       })
-      if (spawnInput.cwd && input.host.gitButlerMode())
+      if (spawnInput.cwd && input.host.gitButlerMode() && !isPlainFolder(spawnInput.cwd))
         connections.set(spawnInput.connectionId, {
           sessionId: spawnInput.runtimeSessionId,
           cwd: spawnInput.cwd,

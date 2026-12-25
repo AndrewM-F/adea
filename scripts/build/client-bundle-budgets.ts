@@ -1872,10 +1872,18 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
   if (saveAttribution.length > 1) throw new Error('Expected one on-demand save attribution chunk')
   if (saveAttribution.some(({ file }) => editorStatic.has(file) || startupFiles.has(file)))
     throw new Error('Save attribution must not load with startup or initial editor code')
+  // A file open from a paired machine is watched there and followed when it is renamed (adea#524).
+  // A file on this computer never loads this.
+  const pairedFile = dynamicChunkTargets([codeEditor.file], chunksByFile).filter(
+    ({ renderedModules }) => renderedModules?.some((id) => id.endsWith('/editor/paired-file.ts'))
+  )
+  if (pairedFile.length > 1) throw new Error('Expected one on-demand chunk for a paired file')
+  if (pairedFile.some(({ file }) => editorStatic.has(file) || startupFiles.has(file)))
+    throw new Error('Following a paired file must not load with startup or initial editor code')
   const editorExpected = new Map([
     [
       codeEditor.file,
-      [editorMirror.file, fileStream.file, ...saveAttribution.map(({ file }) => file)],
+      [editorMirror.file, fileStream.file, ...[...saveAttribution, ...pairedFile].map(({ file }) => file)],
     ],
     [editorMirror.file, editorGrammarRoots.map(({ file }) => file)],
   ])

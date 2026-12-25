@@ -272,18 +272,17 @@ describe('Dev sidebar New session', () => {
 
   // A folder that was no Git repository when it was added: New session said "main checkout is not
   // listed by the runtime yet. Try again in a moment", for good, also after `git init`.
-  for (const { mode, becomesGit, insideGitRoot } of [
+  for (const { mode, becomesGit } of [
     { mode: 'worktree', becomesGit: false },
-    { mode: 'worktree', becomesGit: false, insideGitRoot: '/work/mono' },
     { mode: 'worktree', becomesGit: true },
     { mode: 'local', becomesGit: false },
-    { mode: 'local', becomesGit: false, insideGitRoot: '/work/mono' },
     { mode: 'local', becomesGit: true },
-  ] as readonly { mode: 'worktree' | 'local'; becomesGit: boolean; insideGitRoot?: string }[])
-    test(`New session (${mode}) in a plain folder ${becomesGit ? 'works once it is a Git repository' : insideGitRoot ? 'inside a Git repository names that repository' : 'says it is not a Git repository'}`, async () => {
+  ] as readonly { mode: 'worktree' | 'local'; becomesGit: boolean }[])
+    test(`New session (${mode}) in a plain folder ${becomesGit ? 'works once it is a Git repository' : 'starts in the folder itself'}`, async () => {
       const operations: string[] = []
       let created = 0
       let git = false
+      let looked = false
       const repo = () => ({
         id: 'repo-1',
         kind: git ? 'git' : 'folder',
@@ -298,7 +297,7 @@ describe('Dev sidebar New session', () => {
         switch (command.operation) {
           case 'dev.worktree.list':
             return ok({
-              items: git
+              items: looked
                 ? [
                     {
                       id: 'wt-main',
@@ -315,7 +314,8 @@ describe('Dev sidebar New session', () => {
             return ok({ items: [repo()] })
           case 'dev.repo.inspect':
             git = becomesGit
-            return ok({ repo: repo(), ...(insideGitRoot ? { insideGitRoot } : {}) })
+            looked = true
+            return ok({ repo: repo() })
           case 'dev.worktree.create':
             created += 1
             return git
@@ -325,7 +325,8 @@ describe('Dev sidebar New session', () => {
                   ok: false,
                   error: {
                     code: 'invalid_state',
-                    message: 'folder repositories do not create git worktrees',
+                    message:
+                      'This folder is not a Git repository of its own, so it has no worktrees.',
                     retryable: false,
                   },
                 } as DevReply)
@@ -378,22 +379,9 @@ describe('Dev sidebar New session', () => {
       document.querySelector<HTMLElement>('[aria-label="New session in App"]')!.click()
       flush()
       for (let tick = 0; tick < 20; tick += 1) await pause(100)
-      if (!becomesGit && !insideGitRoot) {
-        ;[...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')]
-          .find((button) => button.textContent?.trim() === 'Cancel')!
-          .click()
-        flush()
-        await pause(100)
-      }
       expect(created).toBe(mode === 'local' ? 0 : becomesGit ? 2 : 1)
-      expect(operations.includes('dev.session.create')).toBe(becomesGit)
-      expect(pendingStarts.failures().get(PROJECT)).toBe(
-        becomesGit
-          ? undefined
-          : insideGitRoot
-            ? 'App is a folder inside the Git repository /work/mono. Add that folder as a project to start sessions.'
-            : 'App is not a Git repository, so no session can start in it.'
-      )
+      expect(operations).toContain('dev.session.create')
+      expect(pendingStarts.failures().has(PROJECT)).toBe(false)
       dispose()
     })
 })

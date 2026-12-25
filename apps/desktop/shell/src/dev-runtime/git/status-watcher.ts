@@ -24,6 +24,8 @@
 import { readFileSync, statSync, watch } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import { gitRootOf } from '../worktrees/identity'
+
 /** Named watcher/status limits (spec: "Consolidated limits registry").
  *  Tightening is allowed; relaxing one requires a spec change. */
 export const STATUS_WATCHER_LIMITS = {
@@ -164,15 +166,20 @@ function topLevelDirectory(segments: readonly string[]): string | undefined {
   return first
 }
 
-/** Where a linked worktree or a submodule keeps its index and HEAD: the folder its `.git` file
- *  names, outside the root. Undefined when `.git` is the folder itself. */
+/** Where the index and HEAD are when that is outside the root: the folder that a linked worktree's or
+ *  a submodule's `.git` file names, or the repository a plain folder lies in. Undefined when `.git`
+ *  is a folder of the root itself, and for a folder without Git. */
 function separateGitDir(canonicalRoot: string): string | undefined {
+  const gitRoot = gitRootOf(canonicalRoot)
+  if (gitRoot === undefined) return undefined
+  const own = join(gitRoot, '.git')
   try {
-    const pointer = /^gitdir: (.+?)\r?\n?$/.exec(readFileSync(join(canonicalRoot, '.git'), 'utf8'))
-    return pointer ? resolve(canonicalRoot, pointer[1]!) : undefined
+    const pointer = /^gitdir: (.+?)\r?\n?$/.exec(readFileSync(own, 'utf8'))
+    if (pointer) return resolve(gitRoot, pointer[1]!)
   } catch {
-    return undefined
+    // A folder: the repository's own.
   }
+  return gitRoot === canonicalRoot ? undefined : own
 }
 
 /** Production handle factory: recursive watch with deprecation-safe
