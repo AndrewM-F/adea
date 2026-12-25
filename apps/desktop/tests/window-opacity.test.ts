@@ -274,6 +274,37 @@ describe('window opacity host', () => {
     }
   })
 
+  test('a change that took a moment to apply is reported as things stand by then', async () => {
+    const file = preferencesFile({ windowOpacity: 'transparent' })
+    const published: { transparency: number; focused: boolean }[] = []
+    let gate = Promise.resolve()
+    const host = createWindowOpacityHost({
+      platform: 'darwin',
+      env: {},
+      home: scratch(),
+      preferencesFile: file,
+      applier: { apply: () => gate, layers: true },
+      publish: (_event, payload) => published.push(payload as (typeof published)[number]),
+    })
+    await host.snapshot()
+    let open!: () => void
+    gate = new Promise((resolve) => (open = resolve))
+    const save = (windowTransparency: number) => {
+      writeFileSync(file, JSON.stringify({ windowOpacity: 'transparent', windowTransparency }))
+      return host.refresh()
+    }
+    const first = save(0.9)
+    host.setFocused(false)
+    const second = save(0.8)
+    open()
+    await Promise.all([first, second])
+    // The page keeps the last report it heard, and never hears an older strength after a newer one.
+    expect(published.at(-1)).toMatchObject({ transparency: 0.8, focused: false })
+    expect(published.slice(1).every((report) => !report.focused)).toBe(true)
+    expect(published.slice(1).some((report) => report.transparency === 0.9)).toBe(false)
+    host.dispose()
+  })
+
   test("fades Transparent at the slider's strength, Omarchy's step below when unfocused", async () => {
     const file = preferencesFile({ windowOpacity: 'transparent' })
     const published: unknown[] = []

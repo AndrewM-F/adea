@@ -608,6 +608,25 @@ describe('Dev Runtime command envelope', () => {
     expect(() => decodeDevCommand(value)).toThrow('control payload exceeds 256 KiB')
   })
 
+  test('counts the bytes of a file save as the wire carries them', () => {
+    const identity = { mtimeNs: '1', size: '1' }
+    const save = (size: number) => {
+      const value = command('dev.files.write', {
+        worktreeId: 'worktree-1',
+        path: { worktreeId: 'worktree-1', rootIdentity: identity, relativePath: 'notes.txt' },
+        expectedIdentity: identity,
+        content: new Uint8Array(size).fill(200),
+        eolPolicy: 'preserve',
+      })
+      return {
+        ...value,
+        resource: { kind: 'workspace_root' as const, id: 'worktree-1', generation: 1 },
+      }
+    }
+    expect(decodeDevCommand(save(180 * 1024)).operation).toBe('dev.files.write')
+    expect(() => decodeDevCommand(save(200 * 1024))).toThrow('control payload exceeds 256 KiB')
+  })
+
   test('rejects stale resource bindings and unknown envelope keys', () => {
     const value = command('dev.browser.viewport', {
       browserLaneId: 'lane-1',
@@ -2047,6 +2066,16 @@ describe('worktree DTOs (ADR 0011)', () => {
     expect(
       devOperationDecoders['dev.worktree.list'].reply(
         reply('dev.worktree.list', { items: [worktree], observedAt })
+      )
+    ).toBeTruthy()
+    // One long branch name must not fail the listing of every worktree.
+    const longRef = `refs/heads/${'a'.repeat(200)}/${'b'.repeat(200)}`
+    expect(
+      devOperationDecoders['dev.worktree.list'].reply(
+        reply('dev.worktree.list', {
+          items: [worktree, { ...worktree, branchRef: longRef, headRef: longRef }],
+          observedAt,
+        })
       )
     ).toBeTruthy()
     expect(() =>

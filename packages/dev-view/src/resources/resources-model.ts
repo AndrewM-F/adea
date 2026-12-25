@@ -18,7 +18,7 @@ import type {
   UsageSource,
 } from '@adea-ai/types/dev-runtime'
 
-import { agentName } from '../usage-app/model'
+import { agentName, formatTokens } from '../usage-app/model'
 
 export type ProcessRow = Readonly<{
   record: ProcessRecord
@@ -63,6 +63,7 @@ const USAGE_SOURCE_LABELS: Record<UsageSource, string> = {
 const USAGE_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   claude: 'Claude Code',
   codex: 'Codex',
+  ccusage: 'Usage',
   'device:file-stream': 'File streams',
   'device:harness': 'Agent runs',
 }
@@ -75,6 +76,13 @@ export function usageProviderLabel(provider: string): string {
   return USAGE_PROVIDER_LABELS[provider] ?? provider
 }
 
+/** A row's figure as people read it: tokens rounded as in the Usage app, units in words. */
+function usageAmount(record: Pick<UsageRecord, 'quantity' | 'unit'>): string {
+  if (record.quantity === 'unknown') return 'unknown'
+  const count = record.unit === 'tokens' ? formatTokens(record.quantity) : record.quantity
+  return `${count} ${record.unit.replaceAll('_', ' ')}`
+}
+
 export type UsageCard = Readonly<{
   provider: string
   /** The provider's display name. */
@@ -85,6 +93,8 @@ export type UsageCard = Readonly<{
   quantity: string
   quantityIsUnknown: boolean
   unit: string
+  /** The figure and its unit as text, or "unknown". */
+  amount: string
   accountLabel?: string
   remaining?: string
   failure?: Readonly<{ code: DevError['code']; message: string }>
@@ -120,6 +130,7 @@ export function usageCards(records: readonly UsageRecord[], now: number): readon
       quantity: record.quantity,
       quantityIsUnknown: record.quantity === 'unknown',
       unit: record.unit,
+      amount: usageAmount(record),
       ...(record.accountLabel !== undefined ? { accountLabel: record.accountLabel } : {}),
       ...(record.remaining !== undefined ? { remaining: record.remaining } : {}),
       ...(record.failure !== undefined

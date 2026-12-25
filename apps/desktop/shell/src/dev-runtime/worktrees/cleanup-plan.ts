@@ -28,12 +28,20 @@ export type CleanupFacts = Readonly<{
   upstreamKnown: boolean
   ahead: number | null
   behind: number | null
-  /** Commits on the branch that no remote ref contains; null when it could
+  /** Commits on the branch that no remote ref and no other branch contains; null when it could
    *  not be measured (unknown push state fails closed). */
   unpushedCommits: number | null
   /** Commits only the worktree's detached HEAD holds, so they go with the folder; 0 on a branch,
    *  null when it could not be measured. */
   detachedCommits: number | null
+  /** Submodules with changes, stashes or commits no remote has; null when they could not be read.
+   *  Their repositories live in the worktree's own git folder and go with it. */
+  submoduleWork?: ReadonlyArray<string> | null
+  /** Changed files the person told git not to look at (skip-worktree, assume-unchanged): no status
+   *  or diff shows them, so nothing saves them; null when they could not be read. */
+  hiddenChanges?: ReadonlyArray<string> | null
+  /** `git worktree lock` holds it: git keeps the registration and the branch until it is unlocked. */
+  locked?: boolean
   isDefaultBranch: boolean
   isProtectedBranch: boolean
   hasLiveLeases: boolean
@@ -41,6 +49,8 @@ export type CleanupFacts = Readonly<{
   attachedOwnedResources: ReadonlyArray<Readonly<{ id: string; kind: string }>>
   /** Registered worktrees whose path is inside this one. */
   nestedWorktrees: ReadonlyArray<string>
+  /** The folder was already deleted by hand: only its registration and record are left to clear. */
+  folderMissing?: boolean
   /** Canonical path + directory identity + gitdir backlink all proven just now. */
   identityProven: boolean
   gitdirProven: boolean
@@ -54,6 +64,8 @@ export type CleanupBlocker = Readonly<{
   /** True when the user may deliberately narrow the plan instead of resolving
    *  the underlying condition (e.g. archive-without-delete alternatives). */
   narrowable: boolean
+  /** True for work that saving the files and keeping the branch does not keep. */
+  unsaved?: true
 }>
 
 const CLEANUP_STEP_KINDS = [
@@ -81,8 +93,11 @@ export function computeCleanupBlockers(facts: CleanupFacts): CleanupBlocker[] {
   const add = (code: WorktreeErrorCode, detail: string, narrowable = false) =>
     blockers.push({ code, detail, narrowable })
 
-  if (!facts.identityProven) add('identity_mismatch', 'worktree path/identity is unproven')
-  if (!facts.gitdirProven) add('gitdir_unproven', 'gitdir backlink could not be proven')
+  // A folder that is gone has no identity to prove, and nothing of it is deleted.
+  if (!facts.identityProven && !facts.folderMissing)
+    add('identity_mismatch', 'worktree path/identity is unproven')
+  if (!facts.gitdirProven && !facts.folderMissing)
+    add('gitdir_unproven', 'gitdir backlink could not be proven')
   if (facts.provenance === 'external') {
     blockers.push(...HARD_BLOCKERS)
   }
@@ -91,19 +106,42 @@ export function computeCleanupBlockers(facts: CleanupFacts): CleanupBlocker[] {
   if (facts.dirty) add('dirty', 'working tree has uncommitted modifications')
   if (facts.untracked) add('dirty', 'working tree has untracked files')
   if (facts.conflicted) add('conflicted', 'merge conflicts are unresolved')
-  if (!facts.upstreamKnown) add('unpushed', 'no upstream is configured; push state is unknown')
-  else {
-    if ((facts.ahead ?? 0) > 0 || facts.unpushedCommits !== 0) {
-      add('unpushed', 'the branch has unpushed commits')
-    }
-    if (facts.behind === null) add('behind', 'behind state is unknown')
-  }
+  if (facts.unpushedCommits === null)
+    add('unpushed', 'no upstream is configured; push state is unknown')
+  else if ((facts.ahead ?? 0) > 0 || facts.unpushedCommits > 0)
+    add('unpushed', 'the branch has unpushed commits')
+  if (facts.upstreamKnown && facts.behind === null) add('behind', 'behind state is unknown')
   if (facts.detachedCommits !== 0) {
-    add('unpushed', 'the detached HEAD has commits on no branch, or they could not be counted')
+    blockers.push({
+      code: 'unpushed',
+      detail:
+        facts.detachedCommits === null
+          ? 'commits on no branch could not be ruled out'
+          : `${facts.detachedCommits} commit(s) are on no branch; make a branch for them first`,
+      narrowable: false,
+      unsaved: true,
+    })
   }
+  if (facts.submoduleWork === null)
+    add('nested_worktree', 'work in its submodules could not be ruled out')
+  else if (facts.submoduleWork?.length)
+    add(
+      'nested_worktree',
+      `submodule work is saved nowhere else, push it first: ${facts.submoduleWork.slice(0, 5).join(', ')}`
+    )
+  if (facts.hiddenChanges === null)
+    add('cleanup_blocked', 'changes hidden from git status could not be ruled out')
+  else if (facts.hiddenChanges?.length)
+    add(
+      'cleanup_blocked',
+      `changes hidden from git status would be lost, run \`git update-index --no-skip-worktree --no-assume-unchanged\` on them first: ${facts.hiddenChanges.slice(0, 5).join(', ')}`
+    )
+  if (facts.locked)
+    add('cleanup_blocked', 'the worktree is locked in git; run `git worktree unlock` on it first')
   if (facts.isDefaultBranch) add('protected_branch', 'the checked-out branch is the default branch')
   if (facts.isProtectedBranch) add('protected_branch', 'the checked-out branch is protected')
-  if (facts.hasLiveLeases) add('leased', 'active or suspect leases still hold this worktree')
+  if (facts.hasLiveLeases)
+    add('leased', 'it was just made or is still in use; try again in a minute')
   if (facts.attachedOwnedResources.length > 0) {
     add('leased', `${facts.attachedOwnedResources.length} owned resource(s) are still attached`)
   }
@@ -184,16 +222,14 @@ export function cleanupHasDestructiveStep(selectedSteps: readonly CleanupStepKin
 /**
  * A blocker a plan may drop once the worktree's uncommitted and untracked files were saved and the
  * branch, with every commit on it, stays: dirty and untracked files (saved), and unpushed or unknown
- * push state (the branch is kept). Never while the plan deletes the branch, nor while a detached HEAD
- * holds commits no branch keeps.
+ * push state (the branch is kept). Never while the plan deletes the branch, and never work neither
+ * of the two keeps (`unsaved`).
  */
 function waivedForSavedWork(
-  blocker: Readonly<{ code: string }>,
-  selectedSteps: readonly CleanupStepKind[],
-  facts: CleanupFacts
+  blocker: Readonly<{ code: string; unsaved?: true }>,
+  selectedSteps: readonly CleanupStepKind[]
 ): boolean {
-  if (selectedSteps.includes('delete_branch')) return false
-  if (blocker.code === 'unpushed' && facts.detachedCommits !== 0) return false
+  if (blocker.unsaved || selectedSteps.includes('delete_branch')) return false
   return blocker.code === 'dirty' || blocker.code === 'unpushed' || blocker.code === 'behind'
 }
 
@@ -222,7 +258,7 @@ export function buildCleanupPlan(input: {
 }): CleanupPlan {
   const selected = [...new Set(input.selectedSteps)]
   const blockers = computeCleanupBlockers(input.facts).filter(
-    (blocker) => !(input.workSaved && waivedForSavedWork(blocker, selected, input.facts))
+    (blocker) => !(input.workSaved && waivedForSavedWork(blocker, selected))
   )
   const fields = {
     planId: input.planId,
@@ -247,6 +283,7 @@ export function factsChanged(planned: CleanupFacts, observed: CleanupFacts): str
     'worktreeId',
     'generation',
     'provenance',
+    'headSha',
     'dirty',
     'untracked',
     'conflicted',
@@ -255,6 +292,10 @@ export function factsChanged(planned: CleanupFacts, observed: CleanupFacts): str
     'behind',
     'unpushedCommits',
     'detachedCommits',
+    'submoduleWork',
+    'hiddenChanges',
+    'locked',
+    'folderMissing',
     'isDefaultBranch',
     'isProtectedBranch',
     'hasLiveLeases',
@@ -281,4 +322,18 @@ export function factsChanged(planned: CleanupFacts, observed: CleanupFacts): str
   const observedNested = observed.nestedWorktrees.toSorted().join(',')
   if (plannedNested !== observedNested) return 'nestedWorktrees'
   return null
+}
+
+/** What still runs in a worktree: its terminals (shells and agents), Chat agents and project actions. */
+export type WorktreeRunning = Readonly<{ terminals: number; agents: number; actions: number }>
+
+/** Why a worktree cannot be deleted now although its files and commits are safe. */
+export function runningBlocker(running: WorktreeRunning | undefined): string | undefined {
+  if (running?.terminals)
+    return `${running.terminals} ${running.terminals === 1 ? 'terminal is' : 'terminals are'} still running in it; close the session first`
+  if (running?.agents)
+    return `${running.agents} ${running.agents === 1 ? 'agent is' : 'agents are'} still running in it; close the session first`
+  if (running?.actions)
+    return `${running.actions} project ${running.actions === 1 ? 'action is' : 'actions are'} still running in it; stop ${running.actions === 1 ? 'it' : 'them'} first`
+  return undefined
 }

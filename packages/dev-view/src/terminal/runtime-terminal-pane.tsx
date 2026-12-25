@@ -127,6 +127,8 @@ export type RuntimeTerminalPaneProps = Readonly<{
   /** See `TerminalPaneProps.initialCommand`. */
   initialCommand?: string
   onInitialCommandSent?: () => void
+  /** See `TerminalPaneProps.takesFocus`. */
+  takesFocus?: () => boolean
   /** See `TerminalPaneProps.launchingHarness`; `onLaunchingHarnessSeen` once the pane read it. */
   launchingHarness?: boolean
   onLaunchingHarnessSeen?: () => void
@@ -194,8 +196,6 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
     const current = state()
     return current.status === 'ready' ? current : undefined
   })
-  /** The id of the terminal on show; the terminal pane is keyed by it (see the render). */
-  const shownTerminalId = createMemo(() => readyState()?.terminal.id)
   const unavailableMessage = () => {
     const current = state()
     return current.status === 'unavailable' ? current.message : ''
@@ -264,6 +264,8 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
         onLaunchingHarnessSeen()
       }
     )
+  /** The terminal a pane last mounted for: another pane for it attaches again on its own. */
+  let mountedTerminalId: string | undefined
   const takeLaunchCover = () => {
     const take = launchCover
     launchCover = false
@@ -356,8 +358,14 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
    * Attaches the pane to its terminal again with a fresh stream. The stream can close while the
    * terminal still runs (a dropped host stream); without this the pane read "closed" for good.
    */
-  const reattach = (command?: string) => {
+  const reattach = (command?: string, fresh?: TerminalRecord) => {
     if (command !== undefined) setHeldCommand(command)
+    // The remembered record is of the terminal as it was before the stream closed, perhaps a
+    // generation ago: only one just read from the host can be attached to at once.
+    if (readyIdentity !== undefined && readyRuntime) {
+      if (fresh) rememberTerminal(readyRuntime, readyIdentity, fresh)
+      else forgetTerminal(readyRuntime, readyIdentity)
+    }
     readyIdentity = undefined
     setRetrySequence((sequence) => sequence + 1)
   }
@@ -393,11 +401,14 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             // Said at once, not after a reload: the stream closed because the process exited.
             setEndedTerminal(terminal)
           }
+          // It runs as a new generation: this pane's stream was of the one before.
+          else if (result.status === 'ready' && result.terminal.generation !== terminal.generation)
+            reattach(undefined, result.terminal)
           // The record can still read as running or stopping right after the stream closes.
           else if (attempt < ENDED_RECHECK_MS.length)
             setTimeout(() => checkEnded(terminal, attempt + 1), ENDED_RECHECK_MS[attempt])
           // Still running after every re-read: the stream closed, not the terminal.
-          else if (result.status === 'ready') reattach()
+          else if (result.status === 'ready') reattach(undefined, result.terminal)
         })
         .catch(() => undefined)
     })
@@ -608,26 +619,25 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       }
     >
       {(ready) => (
-        // Keyed by the terminal on show: the pane below reads its connection once, so another
-        // terminal (a location's terminal tab clicked, whose record this pane remembered and so
-        // drew at once, with no Connecting state between) must mount a pane of its own. Unkeyed,
-        // the pane kept the previous terminal's stream and typed input went there (adea#346).
-        <Show when={shownTerminalId()} keyed>
-          {(terminalId) => {
-            // This pane's own terminal as last on show. Once another terminal (or none) is on
-            // show the pane is being taken down, and what it still reports is about its own.
-            let own = untrack(ready)
-            const shown = () => {
-              const now = readyState()
-              if (now?.terminal.id === terminalId) own = now
-              return own
-            }
+        // Keyed by the connection on show: the pane below reads it once, so another terminal (a
+        // location's terminal tab clicked, whose record this pane remembered and so drew at once,
+        // with no Connecting state between) or a fresh stream of the same one must mount a pane of
+        // its own. Unkeyed, the pane kept the previous terminal's stream and typed input went
+        // there (adea#346); keyed by the terminal alone, attaching again did nothing.
+        <Show when={ready()} keyed>
+          {(own) => {
+            // Once another terminal (or none) is on show the pane is being taken down, and what
+            // it still reports is about its own.
+            const shown = () => own
+            const terminalId = own.terminal.id
             const cover = takeLaunchCover()
+            const attachedAgain =
+              mountedTerminalId === terminalId && untrack(heldCommand) === undefined
+            mountedTerminalId = terminalId
             // A Sandbox pane whose guest shell has drawn nothing yet keeps the sandbox's start
             // animation until that shell is ready, instead of an empty terminal.
             const guestStarting =
-              untrack(() => props.guest) !== undefined &&
-              (cover || untrack(ready).terminal.lastSeq === '0')
+              untrack(() => props.guest) !== undefined && (cover || own.terminal.lastSeq === '0')
             // What this terminal last ran: a pane attaching again sees none of the shell's reports.
             const remembered = untrack(() => rememberedTerminalAgent(terminalId))
             return (
@@ -642,6 +652,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
               >
                 <TerminalPane
                   launchingHarness={cover}
+                  attachedAgain={attachedAgain}
                   guestStarting={guestStarting}
                   connect={shown().connect}
                   fromSequence="0"
@@ -694,6 +705,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                     listLaunchableHarnesses({
                       execute: (command) => props.runtime.execute(command),
                       scope: props.scope,
+                      shell: untrack(shellName),
                     })
                   }
                   launchAdditions={() =>
@@ -721,12 +733,12 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                   // The connection also closes while this pane is torn down, after the terminal it showed
                   // is gone or another took its place: there is nothing left to check then.
                   onConnectionClosed={() => {
-                    const terminal = untrack(readyState)?.terminal
-                    if (terminal?.id === terminalId) checkEnded(terminal)
+                    if (untrack(readyState) === own) checkEnded(own.terminal)
                   }}
                   ended={endedTerminal() === shown().terminal}
                   onReattach={reattach}
                   {...(props.onWorktreeCwd ? { onWorktreeCwd: props.onWorktreeCwd } : {})}
+                  {...(props.takesFocus ? { takesFocus: props.takesFocus } : {})}
                   openExternal={props.openExternal}
                   {...(heldCommand() !== undefined
                     ? {

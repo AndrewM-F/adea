@@ -3,14 +3,14 @@ import { and, asc, eq, ilike, not, or } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
-  requireProjectAccessScope,
+  requireTaskAccessScope,
   visibleProjectCondition,
   visibleTaskCondition,
+  visibleTaskRowCondition,
 } from './project-access'
-import { accessibleChannelPredicate } from './read-state'
+import { accessibleChannelCondition } from './read-state'
 import { searchPageWindow } from './search-paging'
 import { agents, artifacts, channels, projects, tasks } from './schema'
-import { readVisibleLeadJobCondition } from './task-visibility'
 import { inReadSnapshot } from './transactions'
 
 type Database = AgentHqDatabase | AgentHqTransaction
@@ -69,13 +69,15 @@ async function searchWorkspaceForUserInSnapshot(
   const limit = window.limit
   const candidateLimit = window.candidateLimit
   // Channels are matched under the same predicate read state uses, in the search statement
-  // itself rather than by listing every accessible id first and sending them back. Inside the
-  // snapshot both calls share one scope read.
-  const [scope, accessibleChannel] = await Promise.all([
-    requireProjectAccessScope(database, workspaceId, principal, 'Search unavailable'),
-    accessibleChannelPredicate(database, workspaceId, principal, 'Search unavailable'),
-  ])
-  const visibleLeadJob = await readVisibleLeadJobCondition(database, workspaceId, scope)
+  // itself rather than by listing every accessible id first and sending them back. Channels and
+  // tasks share one read of the scope and of the group admissions.
+  const scope = await requireTaskAccessScope(database, workspaceId, principal, 'Search unavailable')
+  const accessibleChannel = accessibleChannelCondition(
+    workspaceId,
+    principal,
+    scope,
+    scope.inForceGroupIds
+  )
   const like = pattern(normalized)
 
   const [projectRows, channelRows, agentRows, taskRows, artifactRows] = await Promise.all([
@@ -123,9 +125,8 @@ async function searchWorkspaceForUserInSnapshot(
       .where(
         and(
           eq(tasks.workspaceId, workspaceId),
-          visibleProjectCondition(tasks.projectId, scope),
+          visibleTaskRowCondition(scope),
           not(eq(tasks.lifecycleState, 'archived')),
-          visibleLeadJob,
           or(ilike(tasks.title, like), ilike(tasks.objective, like))
         )
       )

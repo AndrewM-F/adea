@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { DiffHunk, GitStatus } from '@adea-ai/types/dev-runtime'
 
-import { checkStateLabel } from '../src/source-control/remote-model'
+import { checkStateLabel, describeError } from '../src/source-control/remote-model'
 import {
   keepStatusEntries,
   branchLabel,
@@ -164,6 +164,9 @@ describe('source control model', () => {
     expect(commitHint(2, false, '⌘↩')).toBe('Enter a commit message')
     expect(commitHint(1, true, '⌘↩')).toBe('Commit 1 staged file (⌘↩)')
     expect(commitHint(2, true, 'Ctrl+Enter')).toBe('Commit 2 staged files (Ctrl+Enter)')
+    // Its shortcut turned off.
+    expect(commitHint(2, true, '')).toBe('Commit 2 staged files')
+    expect(commitHint(500, true, '⌘↩', true)).toBe('Commit 500+ staged files (⌘↩)')
   })
 
   test('pane notices and check states read as words', () => {
@@ -269,5 +272,29 @@ describe('keepStatusEntries', () => {
     const next = statusRead(['z.ts', '.', 'M'])
     expect(keepStatusEntries(statusRead(['a.ts', '.', 'M']), next)).toBe(next)
     expect(keepStatusEntries(undefined, next)).toBe(next)
+  })
+})
+
+const reply = (code: string, message: string) => ({ ok: false, error: { code, message } })
+
+describe('describeError', () => {
+  test('says in plain words that git is busy, or that the remote moved on', () => {
+    expect(
+      describeError(
+        reply(
+          'invalid_state',
+          "fatal: Unable to create '/repo/.git/index.lock': File exists.\n\nAnother git process"
+        )
+      )
+    ).toBe('Another git command is running here. Try again when it is done.')
+    expect(
+      describeError(
+        reply('remote_changed', 'To /remote.git\n ! [rejected] main -> main (fetch first)'),
+        'git'
+      )
+    ).toBe('The remote branch has commits this one does not. Pull them first, then push again.')
+    expect(describeError(reply('invalid_state', 'the worktree is dirty'))).toBe(
+      'the worktree is dirty'
+    )
   })
 })

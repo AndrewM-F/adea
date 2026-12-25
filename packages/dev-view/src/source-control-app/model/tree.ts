@@ -207,12 +207,16 @@ export function buildTree(
     }
     for (const repo of hosted) {
       const name = repositoryName(repo.displayUrl)
+      // The group is the repository's path without its name: the registry's
+      // owner path is the whole path (`adea-ai/ade/adea`), so read it from
+      // the display URL, which always ends in the repository.
+      const namespace = namespaceOf(repoPathOf(repo.displayUrl))
       const stat = stats.get(repo.id)
       const row: TreeProject = {
         key: `${project.id}:${repo.id}`,
         projectId: project.id,
         repoId: repo.id,
-        owner: repo.ownerPath,
+        owner: namespace,
         name,
         projectName: project.name,
         host: repo.host,
@@ -226,10 +230,6 @@ export function buildTree(
         archived.push(row)
         continue
       }
-      // The group is the repository's path without its name: the registry's
-      // owner path is the whole path (`adea-ai/ade/adea`), so read it from
-      // the display URL, which always ends in the repository.
-      const namespace = namespaceOf(repoPathOf(repo.displayUrl))
       const key = groupKey(repo.provider, repo.host, namespace)
       const group = owners.get(key) ?? {
         owner: namespace,

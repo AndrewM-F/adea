@@ -126,7 +126,8 @@ export function WorkspaceSettingsSectionBody(props: {
   onOpenMachineSection?: (section: MachineSetupSection) => void
   onOpenWorkspace?: (workspaceId: string) => Promise<boolean>
   onUpdateWorkspace?: (
-    update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>
+    update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>,
+    workspaceId: string
   ) => Promise<void>
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
@@ -146,14 +147,19 @@ export function WorkspaceSettingsSectionBody(props: {
   return (
     <>
       <Show when={props.section === 'general'}>
-        <WorkspaceIdentitySettings
-          workspace={props.workspace}
-          {...(props.onUpdateWorkspace ? { onUpdate: props.onUpdateWorkspace } : {})}
-        />
+        {/* Each workspace gets its own rows: a draft or a save outcome never moves to the next. */}
+        <Show when={props.workspace.id} keyed>
+          <WorkspaceIdentitySettings
+            workspace={props.workspace}
+            {...(props.onUpdateWorkspace ? { onUpdate: props.onUpdateWorkspace } : {})}
+          />
+        </Show>
         <Show when={apiClient()}>
           {(client) => (
             <SettingsSection title="Backup">
-              <WorkspaceExportSettings client={client()} workspace={props.workspace} />
+              <Show when={props.workspace.id} keyed>
+                <WorkspaceExportSettings client={client()} workspace={props.workspace} />
+              </Show>
               <WorkspaceRestoreSettings
                 client={client()}
                 {...(props.onOpenWorkspace ? { onOpenWorkspace: props.onOpenWorkspace } : {})}
@@ -218,7 +224,12 @@ export function WorkspaceSettingsSectionBody(props: {
       </Show>
       <Show when={props.section === 'memory'}>
         <Loading fallback={<LoadingBar label="Loading memory" />}>
-          <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />
+          {/* Its draft and its saves belong to one workspace. */}
+          <Show when={props.workspace.id} keyed>
+            {(workspaceId) => (
+              <MemoryPane service={props.services?.memory} workspaceId={workspaceId} />
+            )}
+          </Show>
         </Loading>
       </Show>
       <Show when={props.open && props.section === 'machines'}>
@@ -249,7 +260,10 @@ export function WorkspaceSettingsSectionBody(props: {
           <ProvidersPane client={deviceClient()} workspaceId={props.workspace.id} overrides />
         </Loading>
         <Loading fallback={<LoadingSkeleton label="Loading connections" />}>
-          <ConnectionsPane part="git" service={props.services?.connections} />
+          {/* The service answers for the workspace that is open, so another one reads it again. */}
+          <Show when={props.workspace.id} keyed>
+            {(_workspaceId) => <ConnectionsPane part="git" service={props.services?.connections} />}
+          </Show>
         </Loading>
         <Show when={props.onOpenMachineSection}>
           {(open) => (

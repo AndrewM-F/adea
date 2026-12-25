@@ -59,6 +59,28 @@ describe('workspace machines', () => {
     expect(createWorkspaceMachines(storage).off('studio')).toEqual([])
   })
 
+  test('a choice made in another window shows here and is not written over', () => {
+    const storage = memoryStorage()
+    const page = new EventTarget()
+    const globals = globalThis as { window?: unknown }
+    const before = globals.window
+    globals.window = Object.assign(page, { localStorage: storage })
+    try {
+      const store = createWorkspaceMachines(storage)
+      storage.setItem(workspaceMachinesStorageKey, JSON.stringify({ studio: ['ssh:devbox'] }))
+      page.dispatchEvent(Object.assign(new Event('storage'), { key: workspaceMachinesStorageKey }))
+      expect(store.uses('studio', 'ssh:devbox')).toBe(false)
+      store.set('lab', 'ssh:mini', false)
+      expect(JSON.parse(storage.getItem(workspaceMachinesStorageKey)!)).toEqual({
+        studio: ['ssh:devbox'],
+        lab: ['ssh:mini'],
+      })
+    } finally {
+      if (before === undefined) delete globals.window
+      else globals.window = before
+    }
+  })
+
   test('a sidebar machine is matched by every id the directory gives it', () => {
     expect(sidebarMachineIds({ ssh: 'devbox' })).toEqual(['ssh:devbox'])
     expect(sidebarMachineIds({ peer: 'account:node-1' })).toEqual([

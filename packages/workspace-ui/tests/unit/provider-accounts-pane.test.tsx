@@ -132,3 +132,28 @@ test('a refusal shows the host sentence', async () => {
   await settle()
   expect(recordedTitles()).toContain('the harness is not installed on this machine')
 })
+
+test('an account removed in another window leaves the list once a change to it is refused', async () => {
+  let profiles: Profile[] = [profile({}), profile({ id: 'p2', label: 'Personal' })]
+  const service: Service = {
+    list: async () => ({ families: ['claude-code'], profiles }),
+    add: async () => profiles,
+    signIn: async () => {
+      throw new Error('no such provider profile on this machine')
+    },
+    remove: async () => profiles,
+  }
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(() => <ProviderAccountsPane service={service} />, container)
+  await settle()
+  profiles = [profiles[0]!]
+  container
+    .querySelector('[data-profile-id="p2"]')!
+    .querySelector<HTMLButtonElement>('button')!
+    .click()
+  await settle()
+  expect(recordedTitles()).toContain('no such provider profile on this machine')
+  expect(container.querySelector('[data-profile-id="p2"]')).toBeNull()
+  expect(container.querySelector('[data-profile-id="p1"]')).not.toBeNull()
+})

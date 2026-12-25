@@ -1,4 +1,4 @@
-import { Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Confirmation } from '@adea-ai/ui/components/composites/confirmation'
 import { Trace, TraceLine } from '@adea-ai/ui/components/ui/trace'
@@ -19,6 +19,7 @@ export type ChatApprovalProps = Readonly<{
 
 const APPROVAL_PROMPT = 'Approval is required before the runtime can continue.'
 const RESPONSE_UNAVAILABLE = 'Answer in the terminal.'
+const APPROVAL_SENT = 'Answer sent. Waiting for the agent.'
 
 /** The decision time as the host reported it, in UTC so it reads the same everywhere. */
 function decidedAt(value: string | undefined): string | undefined {
@@ -37,7 +38,8 @@ function decidedAt(value: string | undefined): string | undefined {
  * in its payload is trusted to say *which* way it was resolved or which request
  * it answers, so it is drawn as a quiet line that says only what the event kind
  * says. The card never claims an outcome the runtime has not reported, and the
- * buttons stay available on an unanswered request even if a later event exists.
+ * buttons stay available on an unanswered request even if a later event exists. Once
+ * the host has taken an answer, they wait for its outcome.
  *
  * The exception is a versioned outcome the transcript model could pair with this
  * exact request (same session, generation and request ids): then the request itself
@@ -48,6 +50,13 @@ function decidedAt(value: string | undefined): string | undefined {
  */
 export function ChatApproval(props: ChatApprovalProps): JSX.Element {
   const item = () => props.item
+  // The request the host took an answer for: a second, different one is not offered while the
+  // outcome is on its way.
+  const [sent, setSent] = createSignal<string>()
+  const resolve = async (event: RuntimeEvent, resolution: 'approved' | 'denied') => {
+    await props.onResolve?.(event, resolution)
+    setSent(event.eventId)
+  }
   // An approval is only ever approved, denied or expired; the wire gate ties the decision to the
   // kind, so anything else is not a record this card can draw.
   const settled = () => {
@@ -90,7 +99,7 @@ export function ChatApproval(props: ChatApprovalProps): JSX.Element {
             ? () => {
                 const event = item().event
                 if (event && !interactionContextDisabledReason(item()))
-                  return props.onResolve?.(event, 'approved')
+                  return resolve(event, 'approved')
               }
             : undefined
         }
@@ -98,13 +107,17 @@ export function ChatApproval(props: ChatApprovalProps): JSX.Element {
           props.onResolve
             ? () => {
                 const event = item().event
-                if (event) return props.onResolve?.(event, 'denied')
+                if (event) return resolve(event, 'denied')
               }
             : undefined
         }
         disabledReason={
           interactionContextDisabledReason(item()) ??
-          (unanswerable() ? RESPONSE_UNAVAILABLE : props.disabledReason)
+          (unanswerable()
+            ? RESPONSE_UNAVAILABLE
+            : sent() !== undefined && sent() === item().event?.eventId
+              ? APPROVAL_SENT
+              : props.disabledReason)
         }
         data-entry-id={item().id}
         data-event-id={item().id}

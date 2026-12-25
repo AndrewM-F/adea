@@ -1045,7 +1045,7 @@ export function ConventionalWorkspaceShell(props: {
       flush()
       if (window.location.hash !== settingsSectionHash(setting.section))
         window.location.hash = settingsSectionHash(setting.section)
-      if (setting.flash) highlightSetting(setting.label)
+      if (setting.flash) highlightSetting(setting.label, setting.section)
       return
     }
     if (result.kind === 'action' && result.id === 'mark-all-read') {

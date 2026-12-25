@@ -129,12 +129,19 @@ export function chipName(item: AgentToolbarItem, zone: Zone, index: number, coun
   return `${name}, ${place}. Drag, or use the arrow keys, to move.`
 }
 
-/** The place among a zone's chips that a pointer at `clientX` is over. */
+/** The place among a zone's chips, which can wrap over several rows, that a pointer is over. */
 export function chipDropIndex(
-  chips: readonly Pick<DOMRect, 'left' | 'width'>[],
-  clientX: number
+  chips: readonly Pick<DOMRect, 'left' | 'width' | 'top' | 'height'>[],
+  clientX: number,
+  clientY: number
 ): number {
-  const index = chips.findIndex((chip) => clientX < chip.left + chip.width / 2)
+  const last = chips.at(-1)
+  if (!last) return 0
+  // A pointer in the zone's own padding, above or below the chips, counts for the nearest row.
+  const y = Math.min(Math.max(clientY, chips[0]!.top), last.top + last.height)
+  const index = chips.findIndex(
+    (chip) => y < chip.top || (y <= chip.top + chip.height && clientX < chip.left + chip.width / 2)
+  )
   return index < 0 ? chips.length : index
 }
 
@@ -144,8 +151,8 @@ export function chipDropIndex(
  * across to the other row, or out. The settings button is not a chip: it stays bottom right.
  *
  * From the keyboard a focused chip moves with the arrow keys: Left and Right step through the
- * rows in order (past the end of one is the start of the next), Delete hides it. From the hidden
- * chips Left brings any of them back.
+ * rows in order (past the end of one is the start of the next), Left on a hidden chip shows it at
+ * the end of the bottom row, Delete hides it.
  */
 export function TerminalToolbarChips() {
   const preferences = toolbarPreferences
@@ -165,13 +172,17 @@ export function TerminalToolbarChips() {
         : placeAgentToolbarItem(saved, item, zone, index)
     )
 
-  const indexAt = (zone: Zone, clientX: number, moving: AgentToolbarItem | undefined) => {
+  const indexAt = (
+    zone: Zone,
+    { clientX, clientY }: DragEvent,
+    moving: AgentToolbarItem | undefined
+  ) => {
     const element = zoneElements.get(zone)
     if (!element) return 0
     const rects = [...element.querySelectorAll<HTMLElement>('[data-toolbar-chip]')]
       .filter((chip) => chip.dataset['toolbarChip'] !== moving)
       .map((chip) => chip.getBoundingClientRect())
-    return chipDropIndex(rects, clientX)
+    return chipDropIndex(rects, clientX, clientY)
   }
 
   const step = (item: AgentToolbarItem, direction: -1 | 1) => {
@@ -211,7 +222,7 @@ export function TerminalToolbarChips() {
                 if (!event.dataTransfer?.types.includes(DRAG_TYPE)) return
                 event.preventDefault()
                 event.dataTransfer.dropEffect = 'move'
-                const index = indexAt(zone, event.clientX, dragging())
+                const index = indexAt(zone, event, dragging())
                 const current = target()
                 if (current?.zone !== zone || current.index !== index) setTarget({ zone, index })
               }}
@@ -229,7 +240,7 @@ export function TerminalToolbarChips() {
                 setDragging(undefined)
                 if (!isToolbarItem(item)) return
                 event.preventDefault()
-                place(item, zone, indexAt(zone, event.clientX, item))
+                place(item, zone, indexAt(zone, event, item))
               }}
             >
               <For each={chips(zone)}>

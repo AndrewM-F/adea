@@ -277,6 +277,10 @@ export function fakeSbx(options: FakeOptions = {}) {
         const commits = box.commits ?? (box.dirty ? 1 : 0)
         return ok(`${lines.map((line) => `${line}\n`).join('')}@@\n${commits}\n`)
       }
+      // No other branch, stash or merge in the guest.
+      if (script.includes('git rev-list -g refs/stash')) return ok('0 0\n')
+      // No submodule either.
+      if (script.includes('^160000')) return ok()
       const scripted = options.guest?.(script, scriptArgs, runOptions?.stdin)
       if (scripted) return scripted
       if (script.includes('ss -ltnH'))

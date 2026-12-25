@@ -97,7 +97,7 @@ describe('remoteApprovals', () => {
 
 // The machine lets a request run out by moving its turn on: it sends no `approval.expired`.
 const waiting = async (machine: () => Promise<unknown>) => {
-  const turns = await workspaceTurns(workspace, {
+  const { turns } = await workspaceTurns(workspace, {
     listChannels: async () => [{ ...channel, lifecycleState: 'active' }],
     getChannelLeadTurns: async () => ({
       leadTurns: [{ intentId: 'int_1', dispatchId: 'dsp_1', messageId: 'm', state: 'running' }],

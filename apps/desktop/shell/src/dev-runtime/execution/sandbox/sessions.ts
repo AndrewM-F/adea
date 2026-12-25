@@ -44,6 +44,7 @@ type SandboxSessionRecord = Readonly<{
   hostId?: string
   /** `locked_read_only`: a locked review (adea#452). */
   access?: SessionAccess
+  archived?: boolean
 }>
 
 export type SandboxSessionsInput = Readonly<{
@@ -96,6 +97,16 @@ export type SandboxSessions = Readonly<{
   settled(sessionId: string): Promise<void>
   status(sessionId: string): Promise<SandboxSessionReport>
   restart(sessionId: string, expectedGeneration?: number): Promise<SandboxSessionReport>
+  /**
+   * Archives or restores the session's sandbox as the session itself now is, after whatever is
+   * running on it. A sandbox still being made follows once it is made, without a wait here.
+   */
+  followArchive(sessionId: string): Promise<void>
+  /**
+   * `followArchive` for each session, one after another, when Dev starts: a session closed while
+   * Docker Sandboxes did not answer, or as the app quit, left its sandbox running.
+   */
+  followArchives(sessionIds: readonly string[]): Promise<void>
   /** The host PTY a new terminal of the session runs; refuses unless the sandbox is ready. */
   terminalLaunch(
     sessionId: string,
@@ -234,6 +245,41 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
     return context
   }
 
+  /** The archive or restore of each session's sandbox that is running now. */
+  const following = new Map<string, Promise<void>>()
+
+  function followArchive(sessionId: string): Promise<void> {
+    // Its start looks again once the sandbox is made.
+    if (pending.has(sessionId)) return Promise.resolve()
+    // One already running looks at the session again before it ends.
+    const running = following.get(sessionId)
+    if (running) return running
+    const run = (async () => {
+      try {
+        for (;;) {
+          await input.provider.idle(sessionId)
+          const session = input.session(sessionId)
+          const context = input.provider.storedContext(sessionId)
+          if (session?.executionMode !== 'sandbox' || !context) return
+          const archived = session.archived === true
+          if (input.provider.storedArchived(sessionId) === archived) return
+          try {
+            await (archived ? input.provider.archive(context) : input.provider.unarchive(context))
+          } catch (error) {
+            // Another step took the sandbox first: wait for it too.
+            if (!(error instanceof ExecutionError && error.code === 'context_unavailable'))
+              throw error
+            if (!error.retryable) throw error
+          }
+        }
+      } finally {
+        following.delete(sessionId)
+      }
+    })()
+    following.set(sessionId, run)
+    return run
+  }
+
   async function readiness() {
     return input.provider.readiness()
   }
@@ -319,6 +365,7 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       if (pending.has(session.id)) return
       failures.delete(session.id)
       const basePath = input.basePath(session.worktreeId)
+      const known = input.session(session.id) !== undefined
       // Deferred a turn, so a start that fails at once still finds itself pending and clears it.
       const run = Promise.resolve().then(async () => {
         try {
@@ -346,6 +393,14 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
           pending.delete(session.id)
           startedAt.delete(session.id)
         }
+        const left = input.session(session.id)
+        if (known && !left) {
+          // Deleted before its sandbox was recorded: nobody could remove it later.
+          const context = input.provider.storedContext(session.id)
+          if (context) await input.provider.remove(context).catch(() => undefined)
+        }
+        // Closed while its sandbox was being made: it is stopped and archived now.
+        if (left?.archived) await followArchive(session.id).catch(() => undefined)
       })
       startedAt.set(session.id, now())
       pending.set(session.id, run)
@@ -361,6 +416,12 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
           kits: input.kits?.() ?? [],
         })
         .catch(() => undefined)
+    },
+
+    followArchive,
+
+    async followArchives(sessionIds) {
+      for (const id of sessionIds) await followArchive(id).catch(() => undefined)
     },
 
     settled: async (sessionId) => pending.get(sessionId),
@@ -388,6 +449,8 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       if (!context) throw devError('invalid_state', 'The session sandbox is gone.')
       if (context.state === 'stopped')
         throw devError('invalid_state', 'Session stopped. Restart it to open a terminal.')
+      if (context.state === 'unknown')
+        throw devError('invalid_state', 'The sandbox did not answer. Try again.', true)
       if (context.state !== 'ready')
         throw devError('invalid_state', `The session sandbox is ${context.state}.`, true)
       const executable = input.sbxExecutable()

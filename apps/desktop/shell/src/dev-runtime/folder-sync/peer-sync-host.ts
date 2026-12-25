@@ -87,6 +87,7 @@ export function createFolderSyncPeerHost(input: {
           projectId: parsed.projectId,
           peerId: caller.peerId,
           peerLabel: caller.peerLabel.slice(0, 128) || 'Another machine',
+          path: root.root,
           acceptedAt: held?.acceptedAt ?? at,
           lastSeenAt: at,
         })
@@ -104,13 +105,24 @@ export function createFolderSyncPeerHost(input: {
       }
       const root = rootFor(parsed.pairId, pair.projectId)
       if (!root) return no('closed')
+      if (pair.path !== undefined && pair.path !== root.root) {
+        // The project moved to another folder: what is missing from it was never deleted, so the
+        // pair ends here rather than carry that to the other machine.
+        input.accepted.remove(parsed.pairId)
+        forget(parsed.pairId)
+        return no('closed')
+      }
       switch (parsed.operation) {
         case 'peer.sync.manifest': {
           if (parsed.cursor === undefined) {
             const pages = manifestPages(await root.manifest())
             const id = crypto.randomUUID().slice(0, 8)
             snapshots.set(parsed.pairId, { id, pages, at: now() })
-            input.accepted.put({ ...pair, lastSeenAt: new Date(now()).toISOString() })
+            input.accepted.put({
+              ...pair,
+              path: root.root,
+              lastSeenAt: new Date(now()).toISOString(),
+            })
             return ok({ ...pages[0], ...(pages.length > 1 ? { next: `${id}:1` } : {}) })
           }
           const [id, index] = parsed.cursor.split(':')

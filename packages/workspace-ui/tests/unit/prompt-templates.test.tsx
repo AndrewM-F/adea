@@ -5,6 +5,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { createSignal } = await import('solid-js')
 const { delegateEvents, render } = await import('@solidjs/web')
 delegateEvents(['click', 'input'])
 const store = await import('../../src/prompt-templates')
@@ -114,6 +115,7 @@ test('a template chip fills in its prompt, and a built-in chip its own text', as
     () => (
       <PromptSuggestions
         suggestions={['Plan the next milestone']}
+        draft=""
         onSelect={(text) => selected.push(text)}
       />
     ),
@@ -131,9 +133,30 @@ test('a template chip fills in its prompt, and a built-in chip its own text', as
   expect(selected).toEqual(['What changed since yesterday?', 'Plan the next milestone'])
 })
 
+test('a chip keeps what the person wrote, and replaces what another chip filled in', async () => {
+  addPromptTemplate({ title: 'Standup', prompt: 'What changed since yesterday?' })
+  const [draft, setDraft] = createSignal('')
+  dispose = render(
+    () => <PromptSuggestions suggestions={['Plan']} draft={draft()} onSelect={setDraft} />,
+    document.body
+  )
+  await settle()
+  const pick = async (chip: string) => {
+    button(chip)!.click()
+    await settle()
+    return draft()
+  }
+  expect(await pick('Plan')).toBe('Plan')
+  expect(await pick('Standup')).toBe('What changed since yesterday?')
+  setDraft('For the web team: ')
+  await settle()
+  expect(await pick('Plan')).toBe('For the web team:\n\nPlan')
+  expect(await pick('Standup')).toBe('For the web team:\n\nWhat changed since yesterday?')
+})
+
 test('Add template saves a title and prompt and shows the new chip', async () => {
   dispose = render(
-    () => <PromptSuggestions suggestions={[]} onSelect={() => undefined} />,
+    () => <PromptSuggestions suggestions={[]} draft="" onSelect={() => undefined} />,
     document.body
   )
   await settle()

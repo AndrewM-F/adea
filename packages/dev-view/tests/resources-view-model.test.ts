@@ -284,6 +284,40 @@ describe('memory breakdown', () => {
     expect(memoryBreakdown([], undefined)).toEqual({})
   })
 
+  test('an agent and a browser started in an ADEA terminal are not dev tools as well', () => {
+    const groups = serverGroups({
+      snapshot: snapshot({
+        foreign: [
+          foreign('f-claude', {
+            attribution: { kind: 'harness', harness: 'Claude Code' },
+            adeaTerminal: true,
+            residentBytes: String(2 * GiB),
+          }),
+          foreign('f-chrome', {
+            attribution: { kind: 'automation', label: 'Chrome for Testing' },
+            adeaTerminal: true,
+            residentBytes: String(1 * GiB),
+          }),
+          foreign('f-else', { residentBytes: String(1 * GiB) }),
+        ],
+      }),
+      worktrees: [],
+      alerts,
+    })
+    const breakdown = memoryBreakdown(groups, {
+      memoryTotalBytes: String(16 * GiB),
+      memoryUsedBytes: String(8 * GiB),
+      // The host's own sum already holds what runs in ADEA's terminals.
+      adeaResidentBytes: String(4 * GiB),
+      observedAt: new Date(0).toISOString(),
+    })
+    expect(breakdown).toMatchObject({
+      adeaBytes: 4 * GiB,
+      elsewhereBytes: 1 * GiB,
+      otherBytes: 3 * GiB,
+    })
+  })
+
   test("the host's ADEA process tree total wins over the listed rows", () => {
     const groups = serverGroups({
       snapshot: snapshot({
@@ -354,6 +388,21 @@ describe('storage rows', () => {
 })
 
 describe('storage attribution', () => {
+  test('a removed worktree is not listed, and only a running measurement reads as one', () => {
+    const worktrees = [
+      worktree('made'),
+      worktree('gone', { archived: true, lifecycle: 'cleaned' }),
+      worktree('trash', { archived: true, lifecycle: 'quarantined' }),
+      worktree('missing', { lifecycle: 'recovery_required' }),
+    ]
+    const rows = storageRows(worktrees, [
+      { worktreeId: 'made', state: 'measured', sourceBytes: '10', buildBytes: '20' },
+      { worktreeId: 'missing', state: 'unreadable' },
+    ])
+    expect(rows.map((row) => row.worktree.id)).toEqual(['made', 'trash', 'missing'])
+    expect(storageTotals(rows, []).partial).toBe(false)
+  })
+
   test('a project checkout and adopted worktrees are the person’s, not ADEA’s', () => {
     const rows = storageRows(
       [
@@ -424,6 +473,44 @@ describe('clean-up candidates', () => {
     expect(summary).not.toHaveProperty('foreignCount')
     expect(summary.count).toBe(2)
     expect(summary.leaking.map((row) => row.id)).toEqual(['p-leak'])
+  })
+
+  test('an archived worktree already moved to the trash is not offered again', () => {
+    const worktrees = [
+      worktree('wt-archived', { archived: true }),
+      worktree('wt-trash', { archived: true, lifecycle: 'quarantined' }),
+      worktree('wt-gone', { archived: true, lifecycle: 'cleaned' }),
+    ]
+    const candidates = cleanupCandidates({
+      groups: [],
+      worktrees,
+      storage: storageRows(worktrees, []),
+      preferences: FALLBACK_PREFERENCES,
+    })
+    expect(candidates.map((candidate) => candidate.id)).toEqual(['wt-archived'])
+  })
+
+  test('a busy start before the idle window does not keep a server from being idle', () => {
+    const prefs = {
+      ...FALLBACK_PREFERENCES,
+      cleanup: { ...FALLBACK_PREFERENCES.cleanup, serverIdleSeconds: 240 },
+    }
+    const reasons = (cpu: readonly number[]) => {
+      const groups = serverGroups({
+        snapshot: snapshot({
+          processes: [process('p-1')],
+          metrics: cpu.map((value, minute) => metric('p-1', minute * 60_000, 100 * MiB, value)),
+        }),
+        worktrees: [worktree('wt-1')],
+        alerts,
+      })
+      return cleanupCandidates({ groups, worktrees: [], storage: [], preferences: prefs }).map(
+        (candidate) => candidate.reason
+      )
+    }
+    expect(reasons([90, 40, 0.1, 0.1, 0.1, 0.1])).toEqual(['Idle'])
+    // The 40% was measured until the window began; anything inside it still counts.
+    expect(reasons([90, 0.1, 0.1, 40, 0.1, 0.1])).toEqual([])
   })
 
   test('an idle server needs CPU history covering the idle window', () => {

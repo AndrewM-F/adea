@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { PEER_DEV_IN_FLIGHT_PER_PEER } from '../../../packages/types/src/peer-dev'
 import { createDirectMachines } from '../shell/src/pi-device/direct-machines'
 
 const key = Buffer.alloc(32, 7)
@@ -102,5 +103,41 @@ test('rejects malformed version 1 store envelopes with the existing safe error',
         })
       )
     })
+  }
+})
+
+test('requests waiting for room are sent when the machine is found at a new address', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-direct-store-'))
+  try {
+    const path = join(dir, 'paired.json')
+    writeFileSync(path, JSON.stringify(legacyV1File()))
+    const moved = '192.168.1.9:8080'
+    const release = Promise.withResolvers<void>()
+    const session = {
+      dev: async () => {
+        await release.promise
+        return { status: 200, body: {} }
+      },
+      checkDiscoveredRoutes: async () => moved,
+      connection: () => ({}),
+    }
+    const store = createDirectMachines({
+      path,
+      key: () => key,
+      openSession: (async () => session) as never,
+    })
+    // One more than the machine lets this app have open at once.
+    const answers = Array.from({ length: PEER_DEV_IN_FLIGHT_PER_PEER + 1 }, () =>
+      store.peerDev('fixture', { v: 1, operation: 'peer.hello', body: {} })
+    )
+    expect(await store.check('fixture', () => [moved])).toMatchObject({
+      addresses: [moved, '192.168.1.4:8080'],
+    })
+    release.resolve()
+    expect((await Promise.all(answers)).map((answer) => answer.kind)).toEqual(
+      answers.map(() => 'answered')
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

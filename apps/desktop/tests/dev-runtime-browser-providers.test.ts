@@ -686,6 +686,43 @@ describe('browser capture for chat', () => {
     expect(Number(asked.at(-1)?.maxBytes)).toBeLessThanOrEqual(128 * 1024)
   })
 
+  test('the reply names the page a link led to, not the address that was opened', async () => {
+    const opened = 'https://example.test/'
+    let shown = opened
+    const { providers } = harness({
+      engine: {
+        ...captureEngine,
+        targets: () => [{ id: 'target-1', type: 'page', url: shown, title: '' }],
+        navigate: async (
+          _lane: unknown,
+          url: string,
+          hooks: { admitHop(url: string): Promise<unknown> }
+        ) => {
+          await hooks.admitHop(url)
+          return { targetId: 'target-1', finalUrl: url, hops: [{ url, status: 200 }] }
+        },
+      },
+    })
+    const lane = (await providers['dev.browser.laneCreate']!(
+      command('dev.browser.laneCreate', { runtimeSessionId: sessionId, kind: 'task_owned' })
+    )) as { id: string; generation: number }
+    const shared = { browserLaneId: lane.id, expectedGeneration: lane.generation }
+    await providers['dev.browser.navigate']!(
+      command('dev.browser.navigate', { ...shared, url: opened })
+    )
+    const address = async () =>
+      (
+        (await providers['dev.browser.capture']!(
+          command('dev.browser.capture', { ...shared, targetId: 'target-1', mode: 'viewport' })
+        )) as { page: { url: string } }
+      ).page.url
+    shown = 'https://example.test/docs#install'
+    expect(await address()).toBe('https://example.test/docs#install')
+    // Chrome's error page is not an address; the last one admitted stands.
+    shown = 'chrome-error://chromewebdata/'
+    expect(await address()).toBe(opened)
+  })
+
   test('without an engine that captures, the operation is unavailable', async () => {
     const { providers } = harness({ engine: screenshotOnlyEngine })
     const lane = (await providers['dev.browser.laneCreate']!(

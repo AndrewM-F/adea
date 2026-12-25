@@ -103,6 +103,11 @@ export type ViewAdapter = Readonly<{
   nouns: Readonly<{ project: string; leaf: string }>
   /** Whether the checkout is its own row under a "Worktrees" divider. */
   showCheckoutRow: boolean
+  /**
+   * The host has no activity times: `lastActivityAt` only orders a project's leaves, and Recent
+   * shows no time.
+   */
+  undatedLeaves?: boolean
   projectLabel(project: NavProject): NavProjectLabel
   leafLabel(leaf: NavLeaf, project?: NavProject): NavLabel
   leafSecondary(leaf: NavLeaf): string | undefined

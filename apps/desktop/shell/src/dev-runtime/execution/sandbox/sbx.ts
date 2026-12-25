@@ -26,6 +26,8 @@ type SbxRunOptions = Readonly<{
   signal?: AbortSignal
   /** How much stdout to keep (4 MiB by default); past it the call fails, never cut silently. */
   maxOutput?: number
+  /** `latin1` keeps stdout byte for byte (one character per byte), for output that is not text. */
+  stdoutEncoding?: 'latin1'
 }>
 
 /** Runs `sbx <args>`; resolves with its exit code and output, rejects only when it cannot start. */
@@ -69,8 +71,8 @@ export function sbxChildEnv(facts: HostFacts): Record<string, string> {
 const DEFAULT_TIMEOUT_MS = 120_000
 const MAX_OUTPUT = 4 * 1024 * 1024
 
-/** Where `sbx` lands after an install, before the app's PATH knows about it. */
-function sbxExtraDirs(facts: HostFacts): string[] {
+/** Where `sbx` lands after an install, before the app's PATH knows about it: also for its check. */
+export function sbxExtraDirs(facts: HostFacts): string[] {
   if (facts.platform === 'win32' && facts.env.LOCALAPPDATA)
     return [
       `${facts.env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links`,
@@ -104,17 +106,27 @@ export function createSbxRunner(facts: HostFacts = readHostFacts()): SbxRun {
         return
       }
       const child = spawnSbx(executable, args, facts)
-      let stdout = ''
-      let stderr = ''
+      // Kept as bytes until the end: a character split over two chunks decodes only as a whole.
+      const stdoutChunks: Buffer[] = []
+      const stderrChunks: Buffer[] = []
+      let stdoutBytes = 0
+      let stderrBytes = 0
+      const stdoutText = () =>
+        Buffer.concat(stdoutChunks).toString(options.stdoutEncoding ?? 'utf8')
+      const stderrText = () => Buffer.concat(stderrChunks).toString('utf8')
       // Output past the cap is cut, and a cut answer is never a success: a delete's export must
       // not write a truncated patch and call the work saved.
       let cut = false
       child.stdout.on('data', (chunk: Buffer) => {
-        if (stdout.length < (options.maxOutput ?? MAX_OUTPUT)) stdout += chunk.toString('utf8')
-        else cut = true
+        if (stdoutBytes < (options.maxOutput ?? MAX_OUTPUT)) {
+          stdoutChunks.push(chunk)
+          stdoutBytes += chunk.byteLength
+        } else cut = true
       })
       child.stderr.on('data', (chunk: Buffer) => {
-        if (stderr.length < MAX_OUTPUT) stderr += chunk.toString('utf8')
+        if (stderrBytes >= MAX_OUTPUT) return
+        stderrChunks.push(chunk)
+        stderrBytes += chunk.byteLength
       })
       let settled = false
       const finish = (fn: () => void) => {
@@ -126,7 +138,13 @@ export function createSbxRunner(facts: HostFacts = readHostFacts()): SbxRun {
       }
       const timer = setTimeout(() => {
         child.kill('SIGKILL')
-        finish(() => resolve({ exitCode: 124, stdout, stderr: `${stderr}\nsbx timed out` }))
+        finish(() =>
+          resolve({
+            exitCode: 124,
+            stdout: stdoutText(),
+            stderr: `${stderrText()}\nsbx timed out`,
+          })
+        )
       }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
       const onAbort = () => {
         child.kill('SIGTERM')
@@ -138,11 +156,17 @@ export function createSbxRunner(facts: HostFacts = readHostFacts()): SbxRun {
         finish(() =>
           resolve(
             cut && code === 0
-              ? { exitCode: 125, stdout, stderr: `${stderr}\nsbx output was cut short` }
-              : { exitCode: code ?? -1, stdout, stderr }
+              ? {
+                  exitCode: 125,
+                  stdout: stdoutText(),
+                  stderr: `${stderrText()}\nsbx output was cut short`,
+                }
+              : { exitCode: code ?? -1, stdout: stdoutText(), stderr: stderrText() }
           )
         )
       )
+      // A child that ends before it read its input breaks the pipe; its exit code says why.
+      child.stdin.on('error', () => undefined)
       child.stdin.end(options.stdin ?? '')
     })
 }

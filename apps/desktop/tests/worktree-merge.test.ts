@@ -3,7 +3,7 @@
 // Donor semantics: bb `workspace.ts` squashMergeInto (MIT); hardened with
 // durable recovery retention instead of the donor's finally-removal.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -67,6 +67,28 @@ describe('merge-back via temporary detached worktree', () => {
       const replay = await service.commitMerge({ plan, digest: plan.digest })
       expect(replay.state).toBe('merged')
       expect(replay.publishedSha).toBe(outcome.publishedSha)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("a merge keeps the person's worktree whose folder is away for now", async () => {
+    const dir = scratch()
+    try {
+      const { repoPath, worktreePath, service } = mergeFixture(dir)
+      const away = join(dir, 'away')
+      git(repoPath, ['worktree', 'add', '-q', '--detach', away])
+      renameSync(away, join(dir, 'elsewhere'))
+      const plan = await service.planMerge({
+        worktreeId: 'wt-1',
+        worktreeRoot: worktreePath,
+        repoPath,
+        targetRef: 'refs/heads/main',
+        commitMessage: 'Merge feature (squash)',
+      })
+      expect((await service.commitMerge({ plan, digest: plan.digest })).state).toBe('merged')
+      renameSync(join(dir, 'elsewhere'), away)
+      expect(git(away, ['status', '--porcelain']).code).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -15,6 +15,7 @@ import {
 import { offlineStore, outboxChanges } from '../../../lib/offline/current'
 import { onReconnect } from '../../../lib/offline/refetch'
 import { offlineStatus, savedAtLabel } from '../../../lib/offline/status'
+import { noteNoticeArrived } from '../../../lib/push/arrived'
 import {
   adoptPushAddress,
   openNotice,
@@ -63,6 +64,11 @@ export function RemoteBackground() {
   // Home shows what a notification was about, so it carries no mark of its own.
   const markHome = () => {
     if (window.location.pathname !== '/home') setNavBadge('home', true)
+  }
+  /** No banner shows while Octy is on screen, so the page reads what it was about. */
+  const noticeArrived = () => {
+    markHome()
+    noteNoticeArrived()
   }
   createEffect(
     () => location().pathname === '/home',
@@ -166,7 +172,7 @@ export function RemoteBackground() {
       'message',
       ({ data }: MessageEvent<{ type?: string; noticeId?: string } | null>) => {
         if (data?.type === 'octy-notice' && data.noticeId) void followNotice(data.noticeId)
-        else if (data?.type === 'octy-push') markHome()
+        else if (data?.type === 'octy-push') noticeArrived()
         else if (data?.type === 'octy-push-renew') void settleAccount()
       },
       { signal }
@@ -174,7 +180,7 @@ export function RemoteBackground() {
     const stops = [
       onAccountChange(() => void settleAccount()),
       onOpened(({ noticeId }) => void followNotice(noticeId)),
-      onReceivedInForeground(markHome),
+      onReceivedInForeground(noticeArrived),
       onTokenChange((device) => void adoptPushAddress(device).catch(() => undefined)),
     ]
     return () => {

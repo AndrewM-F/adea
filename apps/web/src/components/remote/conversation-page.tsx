@@ -331,6 +331,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
                     refetchConversations()
                   }}
                   onInitialSubmissionFailed={sendFailed}
+                  onHoldSubmission={unsent.hold}
                   onSubmissionUnsent={unsent.keep}
                   unsent={
                     <UnsentMessages messages={unsent.waiting()} onEdit={unsent.backToDraft} />

@@ -12,6 +12,8 @@ import type { SessionRoutingAuthority } from '@adea-ai/types/session-execution-r
 
 import { buildDevCommand } from '../src/browser/command'
 import {
+  contextRereadMs,
+  createGuestEditorRuntime,
   createRuntimeGuestBridge,
   createSandboxRestartWatch,
   SANDBOX_SLOW_MS,
@@ -210,6 +212,29 @@ describe('the context comes from the host report', () => {
     expect(done.state).toBe('ready')
     expect(sleeps).toHaveLength(2)
   })
+
+  test('a status read that fails or cannot tell does not end the wait; five in a row do', async () => {
+    const states: (SandboxSessionReport['state'] | 'unanswered')[] = [
+      'preparing',
+      'unanswered',
+      'unknown',
+      'ready',
+    ]
+    const host = fakeHost(() => {
+      const state = states.shift() ?? 'unanswered'
+      if (state === 'unanswered') throw new Error('no answer')
+      return { ...readyReport, state }
+    })
+    const sleeps: number[] = []
+    const wait = () =>
+      waitForSandbox(host.runtime, scope, 'session-1', {
+        sleep: async (ms) => void sleeps.push(ms),
+      })
+    expect((await wait()).state).toBe('ready')
+    sleeps.length = 0
+    await expect(wait()).rejects.toThrow('no answer')
+    expect(sleeps).toHaveLength(4)
+  })
 })
 
 // #336 Ubuntu run: after a sandbox stopped and was restarted only one of two panes came back. A
@@ -258,7 +283,7 @@ describe('a slow sandbox start says what it waits on', () => {
   })
 })
 
-const sandboxContext = (state: 'ready' | 'stopped') => ({
+const sandboxContext = (state: 'ready' | 'stopped' | 'unknown') => ({
   sessionId: 's1',
   projectId: 'p',
   hostId,
@@ -291,6 +316,35 @@ describe('reading the same session again', () => {
     })
     await resolver.settled()
     expect(seen).toEqual([undefined, 'ready', 'stopped', undefined, 'ready'])
+  })
+
+  test('one read that cannot tell keeps the session; two in a row show it, and reads go on', async () => {
+    const seen: (string | undefined)[] = []
+    const resolver = createSessionContextResolver((context) => void seen.push(context?.state))
+    const read = async (key: string, state: 'ready' | 'stopped' | 'unknown') => {
+      resolver.select({
+        key,
+        sessionId: 's1',
+        refresh: key !== '0',
+        resolve: async () => sandboxContext(state),
+      })
+      return (await resolver.settled())?.state
+    }
+    const states = ['ready', 'unknown', 'ready', 'unknown', 'unknown', 'stopped'] as const
+    for (const [at, state] of states.entries()) await read(String(at), state)
+    expect(seen).toEqual([undefined, 'ready', 'ready', 'ready', 'ready', 'unknown', 'stopped'])
+    // Docker Sandboxes restarting cannot tell for a while: it is asked until it can.
+    expect(contextRereadMs({ mode: 'sandbox', state: 'unknown' })).toBeGreaterThan(0)
+    expect(contextRereadMs({ mode: 'sandbox', state: 'ready' })).toBeGreaterThan(0)
+    expect(contextRereadMs({ mode: 'sandbox', state: 'failed' })).toBeUndefined()
+  })
+
+  test('a Local or Worktree session that could not be read is read until it is ready', () => {
+    expect(contextRereadMs({ mode: 'worktree', state: 'unknown' })).toBeGreaterThan(0)
+    expect(contextRereadMs({ mode: 'worktree', state: 'preparing' })).toBeGreaterThan(0)
+    // Nothing takes a worktree away under its session as Docker Sandboxes does: no polling.
+    expect(contextRereadMs({ mode: 'worktree', state: 'ready' })).toBeUndefined()
+    expect(contextRereadMs({ mode: 'worktree', state: 'archived' })).toBeUndefined()
   })
 })
 
@@ -504,4 +558,57 @@ describe("a new Sandbox session's Files wait on its guest", () => {
       sandboxGuestPending({ ...base, sessionId: undefined, contextSessionId: undefined })
     ).toBe(false)
   })
+})
+
+test('an editor of a Sandbox session reads and saves in the guest, never on this computer', async () => {
+  const host = fakeHost(() => readyReport)
+  let state: 'ready' | 'stopped' = 'ready'
+  const editor = createGuestEditorRuntime(
+    host.runtime,
+    createRuntimeGuestBridge(host.runtime, () => scope),
+    'session-1',
+    async () => ({
+      sessionId: 'session-1',
+      projectId: 'p',
+      hostId,
+      mode: 'sandbox',
+      resource: { kind: 'sandbox', sandboxId: 'adea-1', name: 'adea-1', guestPath: '/ws' },
+      state,
+      generation: 3,
+    })
+  )
+  const path = { worktreeId: ANCHOR, rootIdentity: { mtimeNs: '0', size: '0' }, relativePath: 'a' }
+  const run = (operation: 'dev.files.stat' | 'dev.files.write' | 'dev.files.readStream') =>
+    editor.execute({
+      schemaVersion: 1,
+      requestId: 'request-1',
+      scope,
+      operation,
+      body: {
+        worktreeId: ANCHOR,
+        path,
+        ...(operation === 'dev.files.write'
+          ? {
+              expectedIdentity: { mtimeNs: '1', size: '1' },
+              content: new Uint8Array([97]),
+              eolPolicy: 'preserve',
+            }
+          : {}),
+      },
+    } as DevCommand)
+  await run('dev.files.stat')
+  await run('dev.files.write')
+  expect(host.received.map((command) => [command.operation, command.body])).toMatchObject([
+    ['dev.sandbox.guest', { runtimeSessionId: 'session-1', read: 'dev.files.stat', path: 'a' }],
+    ['dev.sandbox.saveFile', { runtimeSessionId: 'session-1', path: 'a', contentBase64: 'YQ==' }],
+  ])
+  // No byte stream of this computer's file, and nothing at all once the sandbox stopped.
+  expect(editor.streams?.()).toBeUndefined()
+  expect(await run('dev.files.readStream')).toMatchObject({ ok: false })
+  state = 'stopped'
+  expect(await run('dev.files.write')).toMatchObject({
+    ok: false,
+    error: { message: 'Session stopped' },
+  })
+  expect(host.received).toHaveLength(2)
 })

@@ -8,7 +8,7 @@
 // only — every decision lives in the tested pure modules beside this file.
 import { matchShortcut, shortcutText } from '../shortcuts'
 import type { HarnessInstallPort } from '../harness-install'
-import { cliPaste, pasteText } from '../chat/model/tui-reply'
+import { pasteText } from '../chat/model/tui-reply'
 import {
   createEffect,
   createMemo,
@@ -41,12 +41,7 @@ import {
   type ClipboardOutcome,
 } from './clipboard'
 import { createCellFitWatch, readCellSize } from './cell-fit'
-import {
-  claimSurfacePaste,
-  createEditorState,
-  pasteConfirmationDescription,
-  pasteNeedsConfirmation,
-} from './editor'
+import { claimSurfacePaste, createEditorState, pasteConfirmationDescription } from './editor'
 import {
   createIntegrationState,
   integrationAnnouncement,
@@ -100,6 +95,7 @@ import { rememberCommand } from './completions'
 import { detectPasswordPrompt } from './password-prompt'
 import { registerTuiBridge } from './tui-bridge'
 import { readTuiScreen } from './tui-screen'
+import { useWideEmoji } from './unicode-widths'
 import {
   blockMarkdown,
   commandPayload,
@@ -297,6 +293,11 @@ export type TerminalPaneProps = {
   initialCommand?: string
   onInitialCommandSent?: () => void
   /**
+   * Whether the terminal may take the keyboard as it opens: false when it opens in a pane beside
+   * the one the person is in. Absent takes it.
+   */
+  takesFocus?: () => boolean
+  /**
    * The host is starting a harness here by typing it at the shell's first prompt. Read once: the
    * pane stays blank (as it was while attaching) through the shell's start and the typed command
    * line, clears them away as the harness's command starts, and fades the harness in.
@@ -318,6 +319,11 @@ export type TerminalPaneProps = {
    * Absent where the pane cannot attach again (the fixture terminal).
    */
   onReattach?: (command?: string) => void
+  /**
+   * The pane replaces one of the same terminal whose stream ended, without the person asking: it
+   * takes the keyboard only when nothing else has it. Read once.
+   */
+  attachedAgain?: boolean
   /** The shell's working directory, each time it reports one (after every `cd`). */
   onCwd?: (cwd: string) => void
   /**
@@ -369,6 +375,8 @@ export const ATTACH_SETTLE_MAX_MS = 1000
 export const HARNESS_LAUNCH_COVER_MAX_MS = 8000
 /** An agent typed before the shell's first prompt is bound to the prompt the shell draws next. */
 const LAUNCH_AT_NEXT_PROMPT = -1
+/** The longest a command sent between two prompts waits for the next one to be reported. */
+const PROMPT_WAIT_MS = 1500
 /** How long a launching harness's terminal may go without a shell event before it is shown. */
 export const HARNESS_LAUNCH_SHELL_WAIT_MS = 1500
 
@@ -433,6 +441,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       },
     },
   })
+  useWideEmoji(terminal)
   const fit = new FitAddon()
   let terminalDisposed = false
   // A full redraw and a fresh composite when the renderer changes or the surface shows (#346).
@@ -455,7 +464,13 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [altScreen, setAltScreen] = createSignal(false)
   /** The terminal modes ask for raw keys (bracketed paste, mouse, focus, cursor keys): a TUI's. */
   const [keyModes, setKeyModes] = createSignal(false)
-  const readKeyModes = () => setKeyModes(programReadsKeys(terminal.modes))
+  /** The shell itself asked for paste marks at a prompt; it takes them back while a command runs. */
+  let shellPasteMarks = false
+  const readKeyModes = () => {
+    setKeyModes(programReadsKeys(terminal.modes))
+    if (terminal.modes.bracketedPasteMode && blockTracker.current()?.state === 'prompt')
+      shellPasteMarks = true
+  }
   // A harness typed at the first prompt shows from its own first frame, never the prompt and the
   // command line before it: a raw prompt with a folder and a session id flashed in and out.
   const [launching, setLaunching] = createSignal(
@@ -773,9 +788,18 @@ export function TerminalPane(props: TerminalPaneProps) {
   const transport = createTerminalTransport({
     connect: untrack(() => props.connect),
     heartbeatMode: untrack(() => props.heartbeatMode),
-    onOutput: (_sequence, bytes, parsed) => {
+    onOutput: (sequence, bytes, parsed) => {
       guestWait?.output()
-      terminal.write(bytes, parsed)
+      if (sequence !== '0') {
+        terminal.write(bytes, parsed)
+        return
+      }
+      // A stream opens with the host's account of the shell, a command long running included.
+      terminal.write('', () => (replaying = true))
+      terminal.write(bytes, () => {
+        replaying = false
+        parsed()
+      })
     },
     onConnectionState: (state) => {
       // Disposal closes the transport synchronously while this pane is being removed.
@@ -792,11 +816,22 @@ export function TerminalPane(props: TerminalPaneProps) {
           untrack(() => props.machineTitle)
         ),
       }),
+    grid: () =>
+      untrack(() => props.hostGrid) || untrack(() => props.resizeEnabled) === false
+        ? undefined
+        : { cols: terminal.cols, rows: terminal.rows },
     onSequenceGap: () => transport.resyncFrom('0'),
     onResyncRequired: (checkpointSequence) => transport.resyncFrom(checkpointSequence),
     // The reattached stream opens with Core's repaint of the whole screen.
     // Queue reset between the old writes and the repaint, not ahead of the parser.
-    onRepaint: () => terminal.write('', () => terminal.reset()),
+    onRepaint: () =>
+      terminal.write('', () => {
+        terminal.reset()
+        // A reset leaves the old screen's markers at their rows, over whatever is painted there now.
+        blockTracker.clear()
+        setSelectedBlock(undefined)
+        setBlockVersion((version) => version + 1)
+      }),
     onInputOverflow: () => {
       // Output held for the next frame is written first, so the notice follows it.
       transport.flushOutput()
@@ -858,9 +893,29 @@ export function TerminalPane(props: TerminalPaneProps) {
     setCwd({ cwd: observation.cwd, source: 'authenticated' })
   }
 
+  /** The host tells what the shell was already doing: nothing in it starts now. */
+  let replaying = false
+  /** The multi-line command sent last, until the shell reports its start. */
+  let sentLines: string | undefined
+  /** The wrapper reports one line (newlines as spaces, or bash's first command): what was sent is whole. */
+  function wholeCommand(reported: string): string {
+    const sent = sentLines
+    sentLines = undefined
+    return sent?.replace(/\s/g, ' ').startsWith(reported.trim()) ? sent : reported
+  }
+  function sendCommand(command: string, payload: string): boolean {
+    if (!transport.write(ENCODER.encode(payload))) return false
+    sentLines = command.includes('\n') ? command : undefined
+    // As xterm does for a key typed into it: what the command prints is in view.
+    terminal.scrollToBottom()
+    return true
+  }
+
   function onShellEvent(data: string): boolean {
-    const event = parseShellEvent(data)
-    if (!event) return true
+    const parsed = parseShellEvent(data)
+    if (!parsed) return true
+    const event =
+      parsed.kind === 'C' ? { ...parsed, command: wholeCommand(parsed.command) } : parsed
     const sequence = transport.snapshot().nextOutputSeq
     shellEventSeen = true
     guestWait?.shellEvent(event.kind)
@@ -876,7 +931,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         { kind: 'preexec', command: event.command, at: new Date().toISOString(), sequence },
         sequence
       )
-      rememberRun(event.command)
+      if (!replaying) rememberRun(event.command)
     } else if (event.kind === 'D') {
       recordObservation(
         { kind: 'precmd', exitCode: event.exitCode, at: new Date().toISOString(), sequence },
@@ -921,11 +976,13 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   /** Moves focus between the input and the grid as the shell goes idle or busy. */
   function afterBlockChange(kind: string, paneFocused: boolean, inputFocused: boolean): void {
-    if (kind === 'A' && heldCommand !== undefined) {
-      const held = heldCommand
-      heldCommand = undefined
-      transport.write(ENCODER.encode(held))
-    }
+    // A stream that attached again replays the prompt of a command that still runs, its start right
+    // behind it: only a prompt that stays one takes the next held command.
+    if (kind === 'A' && heldCommands.length > 0)
+      queueMicrotask(() => {
+        if (blockTracker.current()?.state !== 'prompt') return
+        sendHeldCommand()
+      })
     if (view() !== 'adea' || !paneFocused) return
     // A prompt hands typing to the command input only when the input takes it: the host's harness
     // runs inside the wrapper shell, so the shell's first prompt comes before the harness starts,
@@ -1043,17 +1100,42 @@ export function TerminalPane(props: TerminalPaneProps) {
   })
 
   /**
-   * A command sent after the last one finished but before the shell drew its next prompt waits for
-   * that prompt, so the terminal never echoes it as type-ahead and then draws it a second time.
+   * Commands sent after the last one finished but before the shell drew its next prompt. Each waits
+   * for a prompt of its own, in order, so the terminal never echoes it as type-ahead and then draws
+   * it a second time. Ctrl+C drops them, as a terminal drops type-ahead.
    */
-  let heldCommand: string | undefined
+  const heldCommands: { command: string; payload: string }[] = []
+  let heldTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(heldTimer))
+  function sendHeldCommand(): void {
+    clearTimeout(heldTimer)
+    const held = heldCommands.shift()
+    if (held !== undefined) sendCommand(held.command, held.payload)
+  }
+  function holdCommand(command: string, payload: string): void {
+    heldCommands.push({ command, payload })
+    clearTimeout(heldTimer)
+    // A prompt that Ctrl+C reached while it was drawn is never reported: do not wait for it forever.
+    heldTimer = setTimeout(() => {
+      if (blockTracker.current()?.state === 'done') sendHeldCommand()
+    }, PROMPT_WAIT_MS)
+  }
+
+  /** The program stopped asking (it timed out, or was killed): the keys go back to the terminal. */
+  function dropPasswordPrompt(): void {
+    const active = surface()?.ownerDocument.activeElement
+    // The masked input may already be gone, taking the focus to the body with it.
+    const hadFocus =
+      active === passwordInputElement ||
+      (active === surface()?.ownerDocument.body && passwordInputElement?.isConnected === false)
+    setPasswordPrompt(undefined)
+    setPasswordDraft('')
+    if (hadFocus) terminal.focus()
+  }
 
   function syncPasswordPrompt(): void {
     if (!showCommandInput() || !inputBusy()) {
-      if (passwordPrompt()) {
-        setPasswordPrompt(undefined)
-        setPasswordDraft('')
-      }
+      if (passwordPrompt()) dropPasswordPrompt()
       dismissedPasswordLine = undefined
       return
     }
@@ -1074,10 +1156,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         : detectPasswordPrompt(raw)
     const current = passwordPrompt()
     if (detected === undefined) {
-      if (current) {
-        setPasswordPrompt(undefined)
-        setPasswordDraft('')
-      }
+      if (current) dropPasswordPrompt()
       return
     }
     if (current?.prompt !== detected || current?.lineY !== lineY) {
@@ -1133,20 +1212,25 @@ export function TerminalPane(props: TerminalPaneProps) {
   function sendInputDraft(): void {
     if (inputBusy()) return
     const typed = inputDraft()
-    const draft = withLaunchDefaults(typed, launchAdditions())
+    const draft = withLaunchDefaults(typed, launchAdditions(), blockTracker.shell()?.shell)
     if (draft.trim() === '') {
       transport.write(ENCODER.encode('\r'))
       return
     }
-    const payload = commandPayload(draft, blockTracker.shell()?.inserts === true)
+    const shell = blockTracker.shell()
+    const payload = commandPayload(
+      draft,
+      shell?.inserts === true,
+      shell?.shell !== 'bash' || shellPasteMarks || terminal.modes.bracketedPasteMode
+    )
     if (!gridBlocks()) rememberRun(typed)
-    if (gridBlocks() && currentBlock()?.state === 'done') {
-      heldCommand = payload
+    if (gridBlocks() && (currentBlock()?.state === 'done' || heldCommands.length > 0)) {
+      holdCommand(draft, payload)
       setInputDraft('')
       setInputHistoryIndex(null)
       return
     }
-    if (transport.write(ENCODER.encode(payload))) {
+    if (sendCommand(draft, payload)) {
       const agent = detectCliAgent(draft)
       setHintedAgent(agent)
       if (agent) markLaunch()
@@ -1155,10 +1239,13 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
   }
 
+  /** What was typed when Up first reached for the history; Down past the newest brings it back. */
+  let draftBeforeHistory = ''
   function stepInputHistory(direction: 'up' | 'down'): void {
     const entries = history()
     const index = inputHistoryIndex()
     if (direction === 'up') {
+      if (index === null) draftBeforeHistory = inputDraft()
       const next = index === null ? 0 : Math.min(entries.length - 1, index + 1)
       if (entries[next] === undefined) return
       setInputHistoryIndex(next)
@@ -1168,15 +1255,23 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (index === null) return
     if (index === 0) {
       setInputHistoryIndex(null)
-      setInputDraft('')
+      setInputDraft(draftBeforeHistory)
       return
     }
     setInputHistoryIndex(index - 1)
     setInputDraft(entries[index - 1]!)
   }
 
+  /**
+   * `text` as one paste, without control characters: they are keys to the program, and an escape
+   * could end the paste early. Marked as a paste only for a program that asked: others print the marks.
+   */
+  function pasteToAgent(text: string): void {
+    terminal.paste(pasteText(text, terminal.modes.bracketedPasteMode))
+  }
+
   function sendToAgent(text: string): void {
-    transport.write(ENCODER.encode(cliPaste(text)))
+    pasteToAgent(text)
     // Enter goes separately so the agent sees a finished paste first.
     setTimeout(() => transport.write(ENCODER.encode('\r')), 30)
   }
@@ -1197,7 +1292,10 @@ export function TerminalPane(props: TerminalPaneProps) {
   }
 
   /** Types text into whatever reads the terminal (the agent's input) as one paste, no Enter. */
-  const insertForAgent = (text: string) => transport.write(ENCODER.encode(cliPaste(text)))
+  function insertForAgent(text: string): void {
+    pasteToAgent(text)
+    terminal.focus()
+  }
 
   /** At the ADEA prompt, toolbar text goes into the command input; otherwise into the terminal. */
   function insertFromToolbar(text: string): void {
@@ -1240,7 +1338,10 @@ export function TerminalPane(props: TerminalPaneProps) {
   const shellLabel = () =>
     props.shellProfiles?.find((profile) => profile.id === props.currentShellProfileId)?.label
 
-  const interruptTerminal = () => transport.write(ENCODER.encode('\x03'))
+  const interruptTerminal = () => {
+    heldCommands.length = 0
+    return transport.write(ENCODER.encode('\x03'))
+  }
 
   // ── Permissioned clipboard copy ───────────────────────────────────────────
 
@@ -1298,7 +1399,11 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (action === 'search') {
       event.preventDefault()
       setSearch((state) => searchOpenState(state))
-      if (untrack(search).open) searchInputElement?.focus()
+      // The search box mounts with this update; one already open takes the keys again.
+      queueMicrotask(() => {
+        searchInputElement?.focus()
+        searchInputElement?.select()
+      })
       return true
     }
     if (action === 'leave') {
@@ -1652,14 +1757,16 @@ export function TerminalPane(props: TerminalPaneProps) {
     // on the grid.
     // A dialog open over the pane (the first project's GitButler offer) keeps the keys: typing at it
     // must not run in the shell behind it.
-    const dialog = element.ownerDocument.activeElement?.closest(
-      '[role="dialog"], [role="alertdialog"]'
-    )
-    if (dialog && !dialog.contains(element)) {
-      // Nothing to focus until the person comes to the pane.
-    } else if (view() === 'adea' && showCommandInput() && !inputBusy() && commandInputElement)
-      commandInputElement.focus()
-    else terminal.focus()
+    const { activeElement, body } = element.ownerDocument
+    const dialog = activeElement?.closest('[role="dialog"], [role="alertdialog"]')
+    // Nothing to focus until the person comes to the pane.
+    const behindDialog = dialog != null && !dialog.contains(element)
+    const typingElsewhere = props.attachedAgain && activeElement !== null && activeElement !== body
+    if ((props.takesFocus?.() ?? true) && !typingElsewhere && !behindDialog) {
+      if (view() === 'adea' && showCommandInput() && !inputBusy() && commandInputElement)
+        commandInputElement.focus()
+      else terminal.focus()
+    }
     // The resize observer must actually observe the surface: without this the
     // fit/refit ladder never runs and props.resize can never fire (found by
     // the dev-view-terminal-pane Playwright lane, #538).
@@ -1724,7 +1831,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       written.dispose()
       resized.dispose()
       if (growFrame) cancelAnimationFrame(growFrame)
-      blockTracker.dispose()
+      blockTracker.clear()
     })
     element.addEventListener('mousemove', onSurfaceMouseMove)
     // ADEA view: at the prompt the grid takes no typing. The command input above the toolbar is
@@ -1748,6 +1855,12 @@ export function TerminalPane(props: TerminalPaneProps) {
       const row = terminal.buffer.active.cursorY
       terminal.refresh(row, row)
     }
+    // The button can come up anywhere: a selection dragged out of the pane ends outside it.
+    const pointerReleased = () => {
+      if (!pointerDown) return
+      pointerDown = false
+      if (surface()?.ownerDocument.activeElement === terminal.textarea) toCommandInput()
+    }
     element.addEventListener(
       'pointerdown',
       () => {
@@ -1755,10 +1868,13 @@ export function TerminalPane(props: TerminalPaneProps) {
       },
       { capture: true }
     )
-    element.addEventListener('pointerup', () => {
-      pointerDown = false
-      if (surface()?.ownerDocument.activeElement === terminal.textarea) toCommandInput()
-    })
+    const releaseTarget = element.ownerDocument
+    for (const type of ['pointerup', 'pointercancel'] as const) {
+      releaseTarget.addEventListener(type, pointerReleased, { capture: true })
+      cleanups.push(() =>
+        releaseTarget.removeEventListener(type, pointerReleased, { capture: true })
+      )
+    }
     terminal.textarea?.addEventListener('focus', () => {
       if (pointerDown) toCommandInput()
       else queueMicrotask(toCommandInput)
@@ -1811,6 +1927,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     // rendered every key and the PTY never received a byte (#595).
     const typedInput = terminal.onData((data) => {
       noteTypedInput(data)
+      if (data === '\x03') heldCommands.length = 0
       transport.write(ENCODER.encode(data))
     })
     cleanups.push(() => typedInput.dispose())
@@ -2316,6 +2433,7 @@ export function TerminalPane(props: TerminalPaneProps) {
             onInterrupt={interruptTerminal}
             describedBy={leaveHintId}
             {...(props.completePath ? { completePath: props.completePath } : {})}
+            powershell={gridShellName() === 'pwsh'}
             {...(passwordPrompt()
               ? {
                   password: {
@@ -2332,13 +2450,6 @@ export function TerminalPane(props: TerminalPaneProps) {
               : inputBusy()
                 ? { busy: { placeholder: busyPlaceholder(), onFocus: () => terminal.focus() } }
                 : {})}
-            onPaste={(event) => {
-              const text = event.clipboardData?.getData('text/plain') ?? ''
-              if (!pasteNeedsConfirmation(text)) return
-              // Multi-line pastes stay in the input for review; nothing runs until Enter.
-              event.preventDefault()
-              setInputDraft((draft) => draft + text.replaceAll('\r\n', '\n'))
-            }}
           />
         </div>
       </Show>

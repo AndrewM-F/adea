@@ -51,6 +51,20 @@ describe('session tab order', () => {
     expect(reloaded.arrange('other', ['z', 'y'])).toEqual(['z', 'y'])
   })
 
+  test('a window keeps the orders another window saved for other projects', () => {
+    const storage = memoryStorage()
+    const main = createTabOrder(storage)
+    const popOut = createTabOrder(storage)
+    main.arrange('p', ['a', 'b'])
+    popOut.arrange('q', ['z'])
+    main.arrange('p', ['c', 'b', 'a'])
+    main.arrange('p', ['d', 'c', 'b', 'a'])
+    popOut.arrange('q', ['y', 'z'])
+    const reloaded = createTabOrder(storage)
+    expect(reloaded.arrange('p', ['d', 'c', 'b', 'a'])).toEqual(['a', 'b', 'c', 'd'])
+    expect(reloaded.arrange('q', ['y', 'z'])).toEqual(['z', 'y'])
+  })
+
   test("a tab that changes id (a closed session's kept worktree) keeps its place", () => {
     const order = createTabOrder(memoryStorage())
     order.arrange('p', ['a', 'session:s1', 'c'])

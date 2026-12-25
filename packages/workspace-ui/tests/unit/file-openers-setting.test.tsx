@@ -132,6 +132,7 @@ describe('File openers', () => {
     select.value = 'vscode'
     select.dispatchEvent(new Event('change', { bubbles: true }))
     await waitFor(() => recordedTitles().includes('Could not change this.'), 'the toast')
+    expect(container.textContent).not.toContain('Could not change this.')
     expect(select.value).toBe('zed')
   })
 })

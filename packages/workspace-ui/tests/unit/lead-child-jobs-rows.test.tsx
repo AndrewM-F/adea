@@ -104,6 +104,39 @@ test('Refresh jobs is an icon button named for what it does', async () => {
   expect(refresh.textContent?.trim()).toBe('')
 })
 
+test('a new read of the jobs keeps the focus on the control the person is on', async () => {
+  let listReads = 0
+  const client = {
+    cancelLeadTurnChild: async () => ({}),
+    getLeadTurnChildren: async () => {
+      listReads += 1
+      const children = [
+        { ...child('researcher', 'running'), revision: listReads },
+        ...(listReads > 1 ? [child('reviewer', 'running')] : []),
+      ]
+      return {
+        leadTurn: { state: 'running' },
+        childObservations: {
+          availability: 'available',
+          children,
+          totalChildren: children.length,
+          complete: true,
+        },
+      }
+    },
+  } as unknown as LeadChildJobsPort
+  dispose = render(
+    () => <LeadChildJobs client={client} workspaceId="w" intentId="i-rows-focus" live={false} />,
+    document.body
+  )
+  await until(() => rows().length === 1, 'the listed job')
+  const cancel = document.querySelector<HTMLButtonElement>('[aria-label="Cancel job: researcher"]')!
+  cancel.focus()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Refresh jobs"]')!.click()
+  await until(() => rows().length === 2, 'the second job')
+  expect(document.activeElement).toBe(cancel)
+})
+
 test('reading the jobs again keeps a job’s row, and the focus on its Cancel job', async () => {
   const jobs = [child('researcher', 'dispatched')]
   show(jobs)

@@ -80,8 +80,11 @@ const RETRY_MS = 30_000
  * octy.ink's daily quota.
  */
 export const TASK_RETRY_MAX_MS = 600_000
-/** A card held by paused background work is looked at again this often, to start soon on resume. */
-const HELD_RETRY_MS = 30_000
+/**
+ * A card held by paused background work is looked at again this soon, to start soon on resume: just
+ * under {@link RETRY_MS}, so the next look does not miss it by a moment and leave it for another.
+ */
+const HELD_RETRY_MS = 25_000
 /**
  * A fired follow-up whose task has not moved since is another machine's to finish for this long
  * (it starts the turn right after firing); then any machine may.
@@ -153,6 +156,10 @@ function storedRuns(workspaceId: string): Run[] {
     return []
   }
 }
+
+/** The turn this device's runner has on a task, while it runs. */
+export const taskRunIntent = (workspaceId: string, taskId: string): string | undefined =>
+  storedRuns(workspaceId).find((run) => run.taskId === taskId)?.intentId
 
 function saveRuns(workspaceId: string, runs: readonly Run[]) {
   try {
@@ -574,6 +581,8 @@ export function createTaskAgentRunner(options: {
     say(next)
   }
   let busy = false
+  // Set when the board changed during a pass, or a due check was held: other work may be due.
+  let lookAgain = false
   let disposed = false
   let generation = 0
   // A task that could not start waits before the next attempt, so a stopped host is not hammered.
@@ -585,11 +594,15 @@ export function createTaskAgentRunner(options: {
     attempts.set(taskId, before + 1)
     retryAt.set(taskId, now() + Math.min(TASK_RETRY_MAX_MS, RETRY_MS * 2 ** before))
   }
+  // Tasks whose start found no machine: they go on the moment it connects, not at the next look.
+  const withoutMachine = new Set<string>()
   // A machine that is not connected is known here, without asking Adea, and starts soon after it is
   // back; every other failure costs requests each time.
   const retryAfter = (taskId: string, error: unknown) => {
-    if (error instanceof MachineNotConnectedError) retryAt.set(taskId, now() + RETRY_MS)
-    else retryLater(taskId)
+    if (error instanceof MachineNotConnectedError) {
+      retryAt.set(taskId, now() + RETRY_MS)
+      withoutMachine.add(taskId)
+    } else retryLater(taskId)
   }
   // Work whose last turn had run out when this window first looked at it.
   const looked = new Set<string>()
@@ -599,6 +612,21 @@ export function createTaskAgentRunner(options: {
   // Follow-ups the agent proposed that wait on paused background work, by when to look again. Kept
   // apart from the task's own wait, so a check the person set on the same task still fires.
   const heldFollowUps = new Map<string, number>()
+  // Tasks that show they wait on paused background work.
+  const heldTasks = new Set<string>()
+  /** Background work is on again: everything it held goes on now, and none still says it is paused. */
+  function releaseHeld() {
+    if (!heldTasks.size) return
+    const next = new Map(said)
+    for (const taskId of heldTasks) {
+      retryAt.delete(taskId)
+      next.delete(taskId)
+    }
+    heldTasks.clear()
+    heldFollowUps.clear()
+    lookAgain = true
+    say(next)
+  }
   // Fired follow-ups whose turn failed or was cancelled: their task waits for the person.
   const stoppedFollowUps = new Set<string>()
   const settle = (workspaceId: string, task: TaskSummary) => {
@@ -645,6 +673,7 @@ export function createTaskAgentRunner(options: {
   ) {
     const read = options.backgroundHold?.()
     const current = await readBackgroundHold(read && (() => read(workspaceId, lead)))
+    if (current !== 'unknown' && (current === 'none' || current.state === 'running')) releaseHeld()
     return backgroundAdmission(current, source)
   }
 
@@ -662,12 +691,15 @@ export function createTaskAgentRunner(options: {
     held: Extract<BackgroundAdmission, { admitted: false }>
   ) {
     note(taskId, { tone: 'blocked', text: taskRunHeldCopy(held) })
+    heldTasks.add(taskId)
     heldFollowUps.set(followUpId, now() + HELD_RETRY_MS)
+    lookAgain = true
   }
 
   /** Leaves a held card queued, with why, and looks again shortly. */
   function holdCard(taskId: string, held: Extract<BackgroundAdmission, { admitted: false }>) {
     note(taskId, { tone: 'blocked', text: taskRunHeldCopy(held) })
+    heldTasks.add(taskId)
     retryAt.set(taskId, now() + HELD_RETRY_MS)
   }
 
@@ -1042,6 +1074,25 @@ export function createTaskAgentRunner(options: {
     }
   }
 
+  /** Turns asked to stop because their task was cancelled; one that could not be asked is not here. */
+  const stopping = new Set<string>()
+  /**
+   * A cancelled task's turn is stopped by the machine that runs it as well: whoever cancelled it
+   * may not have reached this machine, and the turn would go on, holding every task behind it.
+   */
+  async function stopIfCancelled(workspaceId: string, run: Run) {
+    const state = options.tasks()?.find((task) => task.id === run.taskId)?.lifecycleState
+    if (state !== 'cancelled' || run.stopped || stopping.has(run.intentId)) return
+    stopping.add(run.intentId)
+    try {
+      const turn = await readTurn(workspaceId, run.intentId)
+      if (!TERMINAL.has(turn.state) && turn.state !== 'cancelling')
+        await options.client.cancelLeadTurn(workspaceId, run.intentId)
+    } catch {
+      stopping.delete(run.intentId)
+    }
+  }
+
   async function followTurn(workspaceId: string, run: Run, epoch: number) {
     let turn: ApiLeadTurnStatus | undefined
     let reads = 0
@@ -1049,6 +1100,7 @@ export function createTaskAgentRunner(options: {
       turn = await readTurn(workspaceId, run.intentId)
       if (turn.dispatchId) attempts.delete(run.taskId)
       if (TERMINAL.has(turn.state)) break
+      if (turn.dispatchId) await stopIfCancelled(workspaceId, run)
       // Claimed, but the dispatch did not land (a reload or a failed call): start it now, only if
       // the runner's own start landed and the task is still the lead's and In progress.
       if (!turn.dispatchId && turn.state === 'prepared') {
@@ -1569,7 +1621,11 @@ export function createTaskAgentRunner(options: {
         return !state || state === 'queued' || state === 'in_progress'
       })
       if (open.length !== runs.length) {
-        for (const run of runs) if (!open.includes(run)) noteRan(workspaceId, run)
+        for (const run of runs)
+          if (!open.includes(run)) {
+            noteRan(workspaceId, run)
+            void stopIfCancelled(workspaceId, run)
+          }
         saveRuns(workspaceId, open)
       }
       const waits = (taskId: string) => (retryAt.get(taskId) ?? 0) > now()
@@ -1607,6 +1663,10 @@ export function createTaskAgentRunner(options: {
     } finally {
       // A pass left over from another workspace does not free the one running now.
       if (epoch === generation) busy = false
+      if (lookAgain) {
+        lookAgain = false
+        void step(generation)
+      }
     }
   }
 
@@ -1626,7 +1686,14 @@ export function createTaskAgentRunner(options: {
     )
     // Further off than the next look: that look arms it. Timers set far ahead drift over a sleep.
     if (next - at > RETRY_MS) return
-    wake = setTimeout(() => void step(generation), next - at + 1)
+    wake = setTimeout(
+      () => {
+        void step(generation)
+        // The check after this one may be due before the next look too.
+        wakeForNext()
+      },
+      next - at + 1
+    )
   }
   onCleanup(() => clearTimeout(wake))
 
@@ -1643,7 +1710,8 @@ export function createTaskAgentRunner(options: {
       }
       if (!enabled || !workspaceId) return
       if (tasks && lead) dropStaleNotes(tasks, lead.id)
-      void step(generation)
+      if (busy) lookAgain = true
+      else void step(generation)
       wakeForNext()
     }
   )
@@ -1654,6 +1722,14 @@ export function createTaskAgentRunner(options: {
     wakeForNext()
   }, RETRY_MS)
   onCleanup(() => clearInterval(timer))
+  // Right after the window opens a due check is looked at before the machine is connected.
+  const stopListening = options.client.onMachineLeadTurns?.((workspaceId) => {
+    if (workspaceId !== options.workspaceId() || !withoutMachine.size) return
+    for (const taskId of withoutMachine) retryAt.delete(taskId)
+    withoutMachine.clear()
+    void step(generation)
+  })
+  if (stopListening) onCleanup(stopListening)
 
   return {
     /** The runner's note for a task's card, if it is doing anything with it. */

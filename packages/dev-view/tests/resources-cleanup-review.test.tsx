@@ -8,6 +8,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { CleanupReview } = await import('../src/resources/resources-cleanup')
 const model = await import('../src/resources/resources-view-model')
 type Candidate = import('../src/resources/resources-view-model').CleanupCandidate
@@ -141,6 +142,68 @@ describe('Clean-up review', () => {
     // Listed once: the flagged row is not repeated in the foreign section.
     expect(container.textContent?.match(/f-big/g)).toHaveLength(1)
     expect(container.textContent).toContain('f-port')
+    dispose()
+  })
+
+  // The sheet samples every two seconds and hands the review a fresh list each time.
+  test('a new sample keeps what the person unticked and the checks already made', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const planned: string[] = []
+    const run = (async (_operation: string, body: Record<string, unknown>) => {
+      planned.push(String(body.worktreeId))
+      await settle()
+      const blocked = body.worktreeId === 'wt-2' && planned.length <= 3
+      return {
+        id: 'plan',
+        digest: 'd',
+        blockers: blocked ? [{ message: 'A terminal is open in it' }] : [],
+        resource: { generation: 1 },
+      }
+    }) as never
+    const [candidates, setCandidates] = createSignal(worktreeCandidates(3))
+    const dispose = render(
+      () => (
+        <CleanupReview
+          candidates={candidates()}
+          run={run}
+          mode="ask"
+          onBack={() => undefined}
+          onStop={() => undefined}
+          onFinished={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      ),
+      container
+    )
+    const settled = async () => {
+      for (let tick = 0; tick < 5; tick += 1) await settle()
+      flush()
+    }
+    await settled()
+    expect(container.textContent).toContain('Clean up 2 items')
+    expect(container.textContent).toContain('A terminal is open in it')
+    const row = [...container.querySelectorAll('.dev-resources__check-row')].find((item) =>
+      item.textContent?.includes('worktree-0')
+    )
+    const box = row!.querySelector<HTMLElement>('input, [role="checkbox"]')!
+    box.click()
+    box.focus()
+    flush()
+    expect(document.activeElement).toBe(box)
+    expect(container.textContent).toContain('Clean up 1 item')
+
+    setCandidates(worktreeCandidates(3))
+    flush()
+    // The same row, so the keyboard stays where it was.
+    expect(document.activeElement).toBe(box)
+    expect(container.textContent).toContain('Clean up 1 item')
+    expect(container.querySelector('[aria-label="Checking archived worktrees"]')).toBeNull()
+    await settled()
+    // Only the blocked one is asked about again, and it is free now.
+    expect(planned).toEqual(['wt-0', 'wt-1', 'wt-2', 'wt-2'])
+    expect(container.textContent).toContain('Clean up 2 items')
+    expect(container.textContent).not.toContain('A terminal is open in it')
     dispose()
   })
 })

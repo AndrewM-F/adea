@@ -183,10 +183,17 @@ export function statusLabel(code: string): string {
 }
 
 /** The Commit button's tooltip: what a press commits, or why it cannot. */
-export function commitHint(staged: number, hasMessage: boolean, shortcut: string): string {
+export function commitHint(
+  staged: number,
+  hasMessage: boolean,
+  shortcut: string,
+  more = false
+): string {
   if (staged === 0) return 'Stage changes to commit'
   if (!hasMessage) return 'Enter a commit message'
-  return `Commit ${staged.toLocaleString('en-US')} staged ${staged === 1 ? 'file' : 'files'} (${shortcut})`
+  const commit = `Commit ${staged.toLocaleString('en-US')}${more ? '+' : ''} staged ${staged === 1 && !more ? 'file' : 'files'}`
+  // Empty while the shortcut is turned off.
+  return shortcut ? `${commit} (${shortcut})` : commit
 }
 
 /** A pane notice in sentence case: provider and runtime messages arrive as

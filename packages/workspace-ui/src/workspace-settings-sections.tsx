@@ -158,6 +158,7 @@ export function startSurfaceSettings(options: {
 export {
   appearanceSettingsPlacement,
   currentSettingsHash,
+  provideSettingsDeviceWorkspace,
   settingsSectionHash,
   type SettingsSection,
 } from './settings-section'

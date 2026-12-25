@@ -28,8 +28,8 @@ const HELP =
   'ADEA on this machine, managed over SSH: start, stop, restart, update and read its logs from here.'
 
 /** The state line under the row's label. */
-export function adeaServiceLine(service: MachineAdeaService | undefined): string {
-  if (!service) return 'Checking…'
+export function adeaServiceLine(service: MachineAdeaService | undefined, failed = false): string {
+  if (!service) return failed ? "Couldn't check" : 'Checking…'
   if (!service.installed) return 'Not installed'
   const state = service.running ? 'Running' : 'Stopped'
   return service.version ? `${state} · v${service.version}` : state
@@ -121,8 +121,14 @@ export function SshAdeaSection(props: {
           </SettingsRow>
         }
       >
-        <SettingsRow label="ADEA" description={adeaServiceLine(controller.service())}>
+        <SettingsRow
+          label="ADEA"
+          description={adeaServiceLine(controller.service(), controller.error() !== undefined)}
+        >
           <span class="flex flex-wrap items-center justify-end gap-2">
+            <Show when={!controller.service() && controller.error()}>
+              {action('status', 'Retry')}
+            </Show>
             <Show when={controller.service()?.installed}>
               <Show when={running()} fallback={action('start', 'Start', 'default')}>
                 {action('restart', 'Restart')}

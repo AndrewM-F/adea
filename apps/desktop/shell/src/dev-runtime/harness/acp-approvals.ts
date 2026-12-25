@@ -13,9 +13,10 @@
 //   driver the decision (the driver picks the harness's one-time option; a renderer never names an
 //   option) and records `approval.resolved` with the decision, who answered and when.
 // - Fail closed: a request is expired (the harness told no, `approval.expired` recorded) when its
-//   run ends, its session moves to another generation or is archived, or nobody answers within
-//   `HARNESS_APPROVAL_TIMEOUT_MS`. Requests live in memory only: one an earlier app process held is
-//   recorded expired when the next start ends its run (`expireRecorded`). A request that cannot be recorded is refused at once.
+//   run ends, the harness takes it back, its session moves to another generation or is archived, or
+//   nobody answers within `HARNESS_APPROVAL_TIMEOUT_MS`. Requests live in memory only: one an
+//   earlier app process held is recorded expired when the next start ends its run
+//   (`expireRecorded`). A request that cannot be recorded is refused at once.
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
 
@@ -39,6 +40,8 @@ export const HARNESS_APPROVAL_TIMEOUT_MS = 10 * 60_000
 
 /** Requests answered or expired, remembered so a second answer is refused as already settled. */
 const SETTLED_MEMORY = 512
+/** A run lists at most this many (the wire's bound), the first to expire first. */
+const PENDING_LISTED_MAX = 8
 /** Bounds what a prompt shows of a command, path or URL, inside the contract's 4096 for a prompt. */
 const PROMPT_DETAIL_MAX = 3_000
 /** How much of the end stays in view when a longer text is cut. */
@@ -166,6 +169,14 @@ export function harnessApprovalDigest(input: {
   return `sha256:${hash.digest('hex')}`
 }
 
+/** The id the canonical events carry for a request the driver holds on a connection. */
+function canonicalRequestId(
+  connection: Readonly<{ id: string; generation: number }>,
+  driverRequestId: string
+): string {
+  return `acp:${connection.id}:${connection.generation}:${driverRequestId}`
+}
+
 function refuse(code: DevErrorCode, message: string): never {
   throw { code, message, retryable: false } satisfies DevError
 }
@@ -208,6 +219,12 @@ export type HarnessApprovals = Readonly<{
     effectDigest: string
     decision: 'approved' | 'denied'
     actorId: string
+  }): void
+  /** Expires a held request the harness took back (`permission_withdrawn`). */
+  withdraw(input: {
+    harnessRunId: string
+    connection: Readonly<{ id: string; generation: number }>
+    requestId: unknown
   }): void
   /** Expires every request a run holds (the run ended or is being stopped). */
   expireRun(harnessRunId: string): void
@@ -310,7 +327,7 @@ export function createHarnessApprovals(input: {
     const driverRequestId = update['requestId']
     if (typeof driverRequestId !== 'string') return 'refused'
     const connection = params.connection
-    const requestId = `acp:${connection.id}:${connection.generation}:${driverRequestId}`
+    const requestId = canonicalRequestId(connection, driverRequestId)
     const key = keyOf(params.harnessRunId, requestId)
     // The driver hands a request on once; a replay of one already held or settled changes nothing.
     if (pending.has(key)) return 'held'
@@ -450,6 +467,12 @@ export function createHarnessApprovals(input: {
   return Object.freeze({
     open,
     answer,
+    withdraw({ harnessRunId, connection, requestId }) {
+      const entry = pending.get(
+        keyOf(harnessRunId, canonicalRequestId(connection, String(requestId)))
+      )
+      if (entry) expire(entry)
+    },
     expireRun(harnessRunId: string) {
       for (const entry of pending.values()) if (entry.harnessRunId === harnessRunId) expire(entry)
     },
@@ -494,7 +517,7 @@ export function createHarnessApprovals(input: {
     pendingFor(harnessRunId: string) {
       return [...pending.values()]
         .filter((entry) => entry.harnessRunId === harnessRunId)
-        .slice(-8)
+        .slice(0, PENDING_LISTED_MAX)
         .map((entry) => ({
           requestId: entry.requestId,
           requestEventId: entry.requestEventId,

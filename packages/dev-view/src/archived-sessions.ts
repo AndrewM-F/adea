@@ -331,7 +331,9 @@ export function groupArchivedSessions(
   for (const item of items) {
     if (options.projectId && item.projectId !== options.projectId) continue
     const name = devProjectDisplayName(item.projectId, options.names)
-    const branch = item.worktreeId ? options.branches?.get(item.worktreeId) : undefined
+    // The branch its row shows: a Sandbox session names its own.
+    const branch =
+      item.branch ?? (item.worktreeId ? options.branches?.get(item.worktreeId) : undefined)
     if (
       query &&
       !item.title.toLocaleLowerCase().includes(query) &&

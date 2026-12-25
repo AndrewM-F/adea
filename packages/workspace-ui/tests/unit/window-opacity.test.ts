@@ -133,4 +133,32 @@ describe('Window Opacity report', () => {
     flush()
     expect(saved).toEqual([0.6, null])
   })
+
+  test('a report about an earlier pick does not move the slider back while a newer one saves', async () => {
+    const saves: (() => void)[] = []
+    registerWindowOpacityService({
+      save: () => undefined,
+      saveTransparency: () => new Promise((resolve) => saves.push(resolve)),
+    })
+    const shell = { ...following, effective: 'transparent', system: 'transparent' } as const
+    reportWindowOpacity(shell)
+    flush()
+    chooseWindowTransparency(0.98)
+    flush()
+    chooseWindowTransparency(0.975)
+    flush()
+    saves[0]!()
+    await Promise.resolve()
+    // The shell answers the first save after the second step.
+    reportWindowOpacity({ ...shell, transparency: 0.98, focused: false })
+    flush()
+    expect(windowOpacitySnapshot()).toMatchObject({ transparency: 0.975, focused: false })
+    // Once the newest pick is saved, the shell has the last word again.
+    saves[1]!()
+    await Promise.resolve()
+    await Promise.resolve()
+    reportWindowOpacity({ ...shell, transparency: 0.7 })
+    flush()
+    expect(windowOpacitySnapshot()?.transparency).toBe(0.7)
+  })
 })

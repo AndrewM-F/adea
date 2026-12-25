@@ -1400,7 +1400,6 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   onSend={wrapsTerminal() || props.onSend || props.model ? send : undefined}
                   // Steer goes through the host's steer authority, never typed into a terminal.
                   steer={steer}
-                  onSendNextTurn={wrapsTerminal() || props.onSend || props.model ? send : undefined}
                   onSteer={wrapsTerminal() ? undefined : props.onSteer}
                   onStop={wrapsTerminal() || props.onStop || props.model ? stop : undefined}
                   onDraftChange={changeDraft}

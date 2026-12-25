@@ -13,6 +13,7 @@ import { and, asc, desc, eq, isNotNull, isNull, max, inArray, or, sql } from 'dr
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { mintControlPlaneIdentifier } from './control-plane-identifiers'
+import { isEntityId } from './entity-id'
 import { revokeWorkspaceGuestShares } from './guest-share-revocation'
 import { workspaceEventsWaiting } from './event-log'
 import { withdrawSimAccess } from './sim-allowlist'
@@ -423,6 +424,7 @@ async function readWorkspaceMembership(
   principal: UserPrincipalRef,
   options: Readonly<{ afterSequence?: number; includeArchived?: boolean }>
 ): Promise<Readonly<{ eventsWaiting: boolean; membership: WorkspaceMembershipRecord | null }>> {
+  if (!isEntityId(workspaceId)) return { eventsWaiting: false, membership: null }
   const [membership] = await database
     .select({
       role: workspaceMemberships.role,
@@ -1130,6 +1132,8 @@ export async function recordWorkspaceAuthorizationDecision(
   database: AgentHqDatabase,
   record: WorkspaceAuthorizationRecord
 ): Promise<void> {
+  // No workspace could have this id, so there is none to file the decision under.
+  if (!isEntityId(record.workspaceId)) return
   await database.insert(authorizationAuditRecords).values(auditRow(record))
 }
 

@@ -160,7 +160,11 @@ describe('capabilities', () => {
     ).toEqual(ssh.worktree)
     const offline = executionCapabilities({ hostId: 'ssh:devbox', reachable: false })
     for (const mode of ['local', 'worktree', 'sandbox'] as const)
-      expect(offline[mode]).toMatchObject({ state: 'unsupported', reason: 'host_offline' })
+      expect(offline[mode]).toMatchObject({
+        state: 'unsupported',
+        reason: 'host_offline',
+        hint: 'That machine is offline.',
+      })
   })
 
   test('a registered sandbox provider reports its own readiness', () => {

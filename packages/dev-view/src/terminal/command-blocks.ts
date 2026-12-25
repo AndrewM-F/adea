@@ -35,10 +35,21 @@ export type ShellEvent =
 const INSERT_KEY = '\x1b[24;8~'
 
 /** What the command input writes to the terminal to run `command`. */
-export function commandPayload(command: string, inserts: boolean): string {
+export function commandPayload(
+  command: string,
+  inserts: boolean,
+  /** The shell reads paste marks; the bash 3.2 that macOS ships runs `0~` instead. */
+  pasteMarks = true
+): string {
   if (inserts) return `${INSERT_KEY}${command}${INSERT_KEY}\r`
-  // A multi-line command goes in as one bracketed paste so the shell runs it as typed.
-  return command.includes('\n') ? `\x1b[200~${command}\x1b[201~\r` : `${command}\r`
+  // Such a shell runs the lines one by one, and takes a key after Ctrl+V as plain text.
+  // oxlint-disable-next-line no-control-regex
+  if (!pasteMarks) return `${command.replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '\x16$&')}\r`
+  // A multi-line command goes in as one bracketed paste so the shell runs it as typed. So does one
+  // with a tab or another control character, which the shell would otherwise take as a key: a
+  // pasted tab asked for completions instead of reaching the command.
+  // oxlint-disable-next-line no-control-regex
+  return /[\x00-\x1f\x7f]/.test(command) ? `\x1b[200~${command}\x1b[201~\r` : `${command}\r`
 }
 
 /** Parses the body of one OSC 6974 sequence (`<kind>;<payload>`). */
@@ -98,7 +109,7 @@ type GridBlock = {
   readonly id: number
   state: BlockState
   /** The prompt line (where the command line is echoed). */
-  readonly prompt: IMarker
+  prompt: IMarker
   /** First output line, set when the command starts. */
   output?: IMarker
   /** The line the next prompt starts on, set when the command finishes. */
@@ -149,13 +160,15 @@ export type BlockTracker = {
   /** Frames show only in Adea view; blocks are tracked either way. */
   setFramesVisible(visible: boolean): void
   latestCwd(): string | undefined
+  /** Undefined until the shell reports; empty in a folder outside any repository. */
   latestBranch(): string | undefined
   /** The Node.js version on the shell's PATH, when it has one. */
   nodeVersion(): string | undefined
   /** The prompt context the wrapper last reported (environments, git status, cluster, …). */
   context(): PromptContext
   shell(): { shell: string; promptMode: string; inserts: boolean } | undefined
-  dispose(): void
+  /** Forgets every block; what the shell reported about itself stays. */
+  clear(): void
 }
 
 const MAX_BLOCKS = 500
@@ -241,6 +254,37 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
       old.end?.dispose()
     }
     blocks = kept
+  }
+
+  /**
+   * How far above the cursor `command`, just echoed and entered, starts. The shell reports the line
+   * breaks of a command as spaces, so its rows are counted by the text on them.
+   */
+  function echoedRows(command: string): number {
+    const buffer = terminal.buffer.normal
+    const output = buffer.baseY + buffer.cursorY
+    const textOf = (line: number) =>
+      buffer.getLine(line)?.translateToString(true).replace(/\s/g, '') ?? ''
+    let row = Math.max(0, output - 1)
+    let left = command.replace(/\s/g, '').length - textOf(row).length
+    // Up to the command's first row; an empty row above is no part of it.
+    while (row > 0 && (buffer.getLine(row)?.isWrapped || (left > 0 && textOf(row - 1) !== '')))
+      left -= textOf(--row).length
+    return output - row
+  }
+
+  function pushPrompt(rowsFromCursor: number): boolean {
+    const marker = terminal.registerMarker(rowsFromCursor)
+    if (!marker) return false
+    keepLastLine(marker)
+    blocks.push({
+      id: nextId++,
+      state: 'prompt',
+      prompt: marker,
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(branch ? { branch } : {}),
+    })
+    return true
   }
 
   function decorateBlock(block: GridBlock, index: number): void {
@@ -332,7 +376,7 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
           cwd = event.cwd
           return false
         case 'G':
-          branch = event.branch === '' ? undefined : event.branch
+          branch = event.branch
           return false
         case 'N':
           nodeVersion = /^v?\d+\.\d+/.test(event.version) ? event.version : undefined
@@ -355,26 +399,26 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
             last.prompt.dispose()
             blocks.pop()
           }
-          const marker = terminal.registerMarker(0)
-          if (!marker) return false
-          keepLastLine(marker)
-          blocks.push({
-            id: nextId++,
-            state: 'prompt',
-            prompt: marker,
-            ...(cwd !== undefined ? { cwd } : {}),
-            ...(branch !== undefined ? { branch } : {}),
-          })
+          if (!pushPrompt(0)) return false
           redecorate()
           return true
         }
         case 'C': {
+          // A new shell draws its first prompt before a pane has attached to hear of it; the host
+          // names the shell to the pane all the same.
+          // Nor is a prompt reported that Ctrl+C reached while the shell was drawing it.
+          const last = blocks.at(-1)
+          if (shell && (!last || last.state === 'done')) pushPrompt(-echoedRows(event.command))
           const block = blocks.at(-1)
           if (!block || block.state !== 'prompt') return false
           block.state = 'running'
           block.command = event.command
           block.startedAt = now
           block.output = terminal.registerMarker(0)
+          // A pane that attaches hears of the prompt before Core paints the screen, and that paint
+          // clears the prompt's marker: the first command would run with no frame around it.
+          if (block.prompt.isDisposed)
+            block.prompt = terminal.registerMarker(-echoedRows(event.command)) ?? block.prompt
           redecorate()
           return true
         }
@@ -435,7 +479,7 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
     nodeVersion: () => nodeVersion,
     context: () => context,
     shell: () => shell,
-    dispose() {
+    clear() {
       for (const block of blocks) {
         block.decoration?.dispose()
         block.prompt.dispose()
@@ -470,10 +514,12 @@ export function blockMarkdown(
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`
   const seconds = ms / 1000
-  if (seconds < 60)
+  // Below the half second that rounds up to a minute, so 59.6 s reads 1m 0s and never 60s.
+  if (seconds < 59.5)
     return `${seconds < 10 && !Number.isInteger(seconds) ? seconds.toFixed(1) : Math.round(seconds)}s`
-  const minutes = Math.floor(seconds / 60)
-  const rest = Math.round(seconds % 60)
+  const total = Math.round(seconds)
+  const minutes = Math.floor(total / 60)
+  const rest = total % 60
   if (minutes < 60) return `${minutes}m ${rest}s`
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }

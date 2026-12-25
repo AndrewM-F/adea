@@ -3,7 +3,7 @@
 // the handoff folder, while its branch and commits stay. Over a real repository and the real
 // worktree service.
 import { describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
@@ -16,7 +16,7 @@ import {
   buildCleanupPlan,
   type CleanupFacts,
 } from '../shell/src/dev-runtime/worktrees/cleanup-plan'
-import { fixture, git, projectIdA, scope } from './worktree-fixtures'
+import { fixture, git, initRepo, projectIdA, scope } from './worktree-fixtures'
 
 async function world() {
   const f = fixture()
@@ -41,7 +41,7 @@ async function world() {
     worktrees: f.service,
     sessions: () => sessions,
     handoffDir,
-    git: (args, cwd) => runGit(args, { cwd }),
+    git: (args, cwd, options) => runGit(args, { cwd, ...options }),
   })
   const find = () => f.service.getWorktree(scope, worktree.id)
   return { f, worktree, sessions, handoffDir, environment, find, session: sessions[0]! }
@@ -139,6 +139,215 @@ describe('a Worktree session owns its worktree on the archive shelf', () => {
     }
   })
 
+  test('a session whose folder was already deleted by hand can still be deleted', async () => {
+    const { f, environment, session, worktree, find } = await world()
+    try {
+      rmSync(worktree.canonicalRoot, { recursive: true })
+      expect(await environment.readWork(session)).toMatchObject({ uncommitted: 0, untracked: 0 })
+      await environment.remove(session)
+      expect(find().lifecycle).toBe('cleaned')
+      expect(git(f.repoPath, ['worktree', 'list']).stdout).not.toContain(worktree.canonicalRoot)
+      // The branch stays, free to be checked out again.
+      expect(git(f.repoPath, ['branch', '-D', worktree.branchRef!.slice(11)]).code).toBe(0)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a deleted folder that was on commits of no branch is kept registered', async () => {
+    const { f, environment, session, worktree } = await world()
+    try {
+      const root = worktree.canonicalRoot
+      git(root, ['checkout', '-q', '--detach'])
+      git(root, ['commit', '-q', '--allow-empty', '-m', 'on no branch'])
+      rmSync(root, { recursive: true })
+      await expect(environment.remove(session)).rejects.toThrow('on no branch')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('the saved changes apply again, whatever the text or the diff settings', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      const root = worktree.canonicalRoot
+      const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])
+      git(f.repoPath, ['config', 'diff.external', 'true'])
+      git(f.repoPath, ['config', 'diff.noprefix', 'true'])
+      git(f.repoPath, ['config', 'color.ui', 'always'])
+      git(f.repoPath, ['config', 'diff.context', '0'])
+      const lines = '1\n2\n3\n4\n'
+      for (const folder of [root, f.repoPath]) writeFileSync(join(folder, 'long.txt'), lines)
+      git(root, ['add', '.'])
+      git(root, ['commit', '-q', '-m', 'long'])
+      writeFileSync(join(root, 'long.txt'), '1\n2\nnew\n3\n4\n')
+      writeFileSync(join(root, 'README.md'), latin1)
+      await environment.remove(session)
+      git(f.repoPath, ['apply', join(handoffDir, worktree.id, 'changes.diff')])
+      expect(readFileSync(join(f.repoPath, 'long.txt'), 'utf8')).toBe('1\n2\nnew\n3\n4\n')
+      expect(readFileSync(join(f.repoPath, 'README.md'))).toEqual(latin1)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('changes that are not UTF-8 are saved byte for byte, whatever way git shows diffs', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      const root = worktree.canonicalRoot
+      git(root, ['config', 'color.ui', 'always'])
+      const text = Buffer.from('caf\xe9\n', 'latin1')
+      writeFileSync(join(root, 'README.md'), text)
+      await environment.remove(session)
+      const patch = join(handoffDir, worktree.id, 'changes.diff')
+      git(f.repoPath, ['checkout', '-q', '--detach', worktree.branchRef!])
+      expect(git(f.repoPath, ['apply', patch]).code).toBe(0)
+      expect(readFileSync(join(f.repoPath, 'README.md'))).toEqual(text)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a repository of its own inside the worktree is saved too', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      initRepo(join(worktree.canonicalRoot, 'nested'))
+      await environment.remove(session)
+      const saved = join(handoffDir, worktree.id, 'untracked', 'nested')
+      expect(git(saved, ['log', '-1', '--format=%s']).stdout.trim()).toBe('initial')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a change staged and then undone in the file does not hold the delete', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      const file = join(worktree.canonicalRoot, 'README.md')
+      const before = readFileSync(file)
+      writeFileSync(file, 'staged\n')
+      git(worktree.canonicalRoot, ['add', 'README.md'])
+      writeFileSync(file, before)
+      await environment.remove(session)
+      expect(existsSync(worktree.canonicalRoot)).toBe(false)
+      expect(readFileSync(join(handoffDir, worktree.id, 'changes.diff'), 'utf8')).toContain(
+        '+staged'
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a version staged under a later change is saved beside it', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      const file = join(worktree.canonicalRoot, 'README.md')
+      writeFileSync(file, 'staged\n')
+      git(worktree.canonicalRoot, ['add', 'README.md'])
+      writeFileSync(file, 'later\n')
+      await environment.remove(session)
+      const saved = (name: string) => readFileSync(join(handoffDir, worktree.id, name), 'utf8')
+      expect(saved('changes.diff')).toContain('+later')
+      expect(saved('staged.diff')).toContain('+staged')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a file staged and then deleted is saved as it was staged', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      const root = worktree.canonicalRoot
+      writeFileSync(join(root, 'plan.md'), 'the plan\n')
+      git(root, ['add', 'plan.md'])
+      rmSync(join(root, 'plan.md'))
+      writeFileSync(join(root, 'README.md'), 'edited\n')
+      await environment.remove(session)
+      const saved = join(handoffDir, worktree.id)
+      expect(readFileSync(join(saved, 'changes.diff'), 'utf8')).not.toContain('the plan')
+      expect(readFileSync(join(saved, 'staged.diff'), 'utf8')).toContain('+the plan')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test.skipIf(process.platform !== 'linux')(
+    'an untracked file whose name is not UTF-8 is saved under its own name',
+    async () => {
+      const { f, environment, handoffDir, session, worktree } = await world()
+      try {
+        const made = Bun.spawnSync(
+          [
+            'sh',
+            '-c',
+            'd=$(printf "caf\\351"); mkdir "$d"; echo menu > "$d/menu.txt"; ln -s menu.txt "$d/link"',
+          ],
+          { cwd: worktree.canonicalRoot }
+        )
+        expect(made.exitCode).toBe(0)
+        await environment.remove(session)
+        const read = Bun.spawnSync(
+          ['sh', '-c', 'd=$(printf "caf\\351"); cat "$d/menu.txt"; readlink "$d/link"'],
+          { cwd: join(handoffDir, worktree.id, 'untracked') }
+        )
+        expect(read.stdout.toString()).toBe('menu\nmenu.txt\n')
+        expect(existsSync(worktree.canonicalRoot)).toBe(false)
+      } finally {
+        f.cleanup()
+      }
+    }
+  )
+
+  test('a worktree with very many untracked files can be read and deleted', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      // 3,200 long paths: some 11 MB of names, as a `node_modules` that nothing ignores has.
+      const deep = Array.from({ length: 14 }, () => 'x'.repeat(250)).join('/')
+      mkdirSync(join(worktree.canonicalRoot, deep), { recursive: true })
+      for (let at = 0; at < 3_200; at += 1)
+        writeFileSync(join(worktree.canonicalRoot, deep, `${at}`), '')
+      expect((await environment.readWork(session))?.untracked).toBe(3_200)
+      await environment.remove(session)
+      expect(existsSync(join(handoffDir, worktree.id, 'untracked', deep, '3199'))).toBe(true)
+      expect(existsSync(worktree.canonicalRoot)).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  }, 30_000)
+
+  test('files on a new branch with no commit yet are saved', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      const root = worktree.canonicalRoot
+      git(root, ['checkout', '-q', '--orphan', 'pages'])
+      writeFileSync(join(root, 'index.html'), 'page\n')
+      git(root, ['add', 'index.html'])
+      await environment.remove(session)
+      const saved = readFileSync(join(handoffDir, worktree.id, 'changes.diff'), 'utf8')
+      expect(saved).toContain('+page')
+      expect(existsSync(root)).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('an untracked repository inside the worktree is saved with its files', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    try {
+      const nested = join(worktree.canonicalRoot, 'nested')
+      mkdirSync(nested)
+      git(nested, ['init', '-q'])
+      writeFileSync(join(nested, 'a.txt'), 'a\n')
+      await environment.remove(session)
+      expect(existsSync(worktree.canonicalRoot)).toBe(false)
+      const saved = join(handoffDir, worktree.id, 'untracked', 'nested')
+      expect(readFileSync(join(saved, 'a.txt'), 'utf8')).toBe('a\n')
+      expect(existsSync(join(saved, '.git', 'HEAD'))).toBe(true)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('a part that cannot be saved refuses the delete and keeps the worktree', async () => {
     const { f, worktree, sessions, handoffDir } = await world()
     try {
@@ -184,12 +393,19 @@ describe('a Worktree session owns its worktree on the archive shelf', () => {
   })
 
   test('the status count tells tracked changes from untracked files', () => {
+    expect(countWorktreeStatus('?? "caf\\303\\251 \\\\ \\t.txt"\n').files).toEqual([
+      'café \\ \t.txt',
+    ])
     expect(countWorktreeStatus(' M a\nA  b\n?? c d\nR  e -> f\n?? "g\\"h"\n')).toEqual({
       uncommitted: 3,
       untracked: 2,
       // Named for the delete confirm (#344): a rename by its new path, git's quoting undone.
       files: ['a', 'b', 'c d', 'f', 'g"h'],
     })
+    // Letters outside ASCII, a tab, and an arrow that is part of one file's name.
+    expect(
+      countWorktreeStatus('?? "caf\\303\\251 x.txt"\n M "a\\tb"\n?? "to -> do.md"\n').files
+    ).toEqual(['café x.txt', 'a\tb', 'to -> do.md'])
     expect(countWorktreeStatus('')).toEqual({ uncommitted: 0, untracked: 0 })
   })
 

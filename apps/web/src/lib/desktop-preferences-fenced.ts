@@ -1,4 +1,8 @@
-import type { WindowOpacityChoice } from '@adea-ai/workspace-ui/window-opacity'
+import {
+  normalizeWindowGlass,
+  normalizeWindowTransparency,
+  type WindowOpacityChoice,
+} from '@adea-ai/workspace-ui/window-opacity'
 import type {
   WorkspacePreferences,
   WorkspaceSettingsProvider,
@@ -124,12 +128,18 @@ export function createFencedDesktopSettingsProvider(
   let latestOpacity: WindowOpacityChoice | undefined
   let latestTransparency: number | null | undefined
   let latestGlass: number | null | undefined
-  // The Window Opacity intents win over an older settings write still carrying the old values.
+  // A Window Opacity intent not saved yet wins over a settings write still carrying the old value.
   const opacityIntents = () => ({
     ...(latestOpacity === undefined ? {} : { windowOpacity: latestOpacity }),
     ...(latestTransparency === undefined ? {} : { windowTransparency: latestTransparency }),
     ...(latestGlass === undefined ? {} : { windowGlass: latestGlass }),
   })
+  // Once stored, the saved value rules: another window may have changed it since.
+  const retireStoredIntents = (stored: WorkspacePreferences) => {
+    if (latestOpacity === stored.windowOpacity) latestOpacity = undefined
+    if (latestTransparency === stored.windowTransparency) latestTransparency = undefined
+    if (latestGlass === stored.windowGlass) latestGlass = undefined
+  }
   let needsFence = false
 
   const fence = async (cancellation: Cancellation) => {
@@ -254,7 +264,10 @@ export function createFencedDesktopSettingsProvider(
           cause: error,
         })
       }
-      if ((reply as { updated: boolean }).updated) return next
+      if ((reply as { updated: boolean }).updated) {
+        retireStoredIntents(next)
+        return next
+      }
       cancellation.dispatched = false
     }
     throw new Error('Desktop preferences changed repeatedly')
@@ -267,8 +280,11 @@ export function createFencedDesktopSettingsProvider(
       const input = normalizeWorkspacePreferences(preferences)
       return enqueue(
         (cancellation) =>
-          save(cancellation, () => ({
+          save(cancellation, (current) => ({
             ...input,
+            windowOpacity: current.windowOpacity,
+            windowTransparency: current.windowTransparency,
+            windowGlass: current.windowGlass,
             ...opacityIntents(),
           })),
         true
@@ -294,7 +310,7 @@ export function createFencedDesktopSettingsProvider(
       )
     },
     async updateWindowTransparency(value) {
-      latestTransparency = value
+      latestTransparency = normalizeWindowTransparency(value)
       await enqueue(
         (cancellation) =>
           save(cancellation, (current) => ({ ...current, windowTransparency: value })),
@@ -302,7 +318,7 @@ export function createFencedDesktopSettingsProvider(
       )
     },
     async updateWindowGlass(value) {
-      latestGlass = value
+      latestGlass = normalizeWindowGlass(value)
       await enqueue(
         (cancellation) => save(cancellation, (current) => ({ ...current, windowGlass: value })),
         true

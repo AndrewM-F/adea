@@ -4,7 +4,7 @@
 // resume confirmation keeps its node (and so its focus and its progress).
 // The DOM is registered before the components load because Solid's browser build
 // decides what it is when it is imported.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, jest, test } from 'bun:test'
 import type { HarnessRun, RuntimeEvent, RuntimeSession } from '@adea-ai/types/dev-runtime'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -74,6 +74,25 @@ test('a streamed reply keeps the other turn rows and the expanded prompt', () =>
   expect(rows()[0]!.querySelector('button[aria-expanded]')!.getAttribute('aria-expanded')).toBe(
     'true'
   )
+  dispose()
+  host.remove()
+})
+
+test('the chosen view and scope do not wear the colour of the pane', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(() => <HistoryPane status="ready" events={[]} runs={[]} />, host)
+  flush()
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
+  const chosen = buttons.filter((button) => button.getAttribute('aria-pressed') === 'true')
+  const other = buttons.find((button) => button.getAttribute('aria-pressed') === 'false')!
+  expect(chosen.length).toBeGreaterThan(0)
+  for (const button of chosen) {
+    // `secondary` is the pane's own fill, so a chosen button in it disappears.
+    expect(button.classList.contains('bg-secondary')).toBe(false)
+    const fills = [...button.classList].filter((name) => name.startsWith('bg-'))
+    expect(fills).not.toEqual([...other.classList].filter((name) => name.startsWith('bg-')))
+  }
   dispose()
   host.remove()
 })
@@ -216,4 +235,26 @@ test('a republished snapshot with the same values is the same snapshot', () => {
   expect(sameSnapshot({ status: 'ready', events }, { status: 'ready', events: [] })).toBe(false)
   expect(sameSnapshot({ status: 'ready' }, { status: 'ready', bounded: undefined })).toBe(false)
   expect(sameSnapshot(undefined, { status: 'ready' })).toBe(false)
+})
+
+test('a prompt that stays on screen does not stay "just now"', () => {
+  jest.useFakeTimers()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const asked = {
+    ...eventOf(1, 'turn.user_input', 'first prompt'),
+    occurredAt: new Date().toISOString(),
+  } as RuntimeEvent
+  const dispose = render(() => <HistoryPane status="ready" events={[asked]} runs={[]} />, host)
+  try {
+    flush()
+    expect(host.querySelector('time')!.textContent).toBe('just now')
+    jest.advanceTimersByTime(3 * 60_000)
+    flush()
+    expect(host.querySelector('time')!.textContent).toBe('3 min ago')
+  } finally {
+    dispose()
+    host.remove()
+    jest.useRealTimers()
+  }
 })

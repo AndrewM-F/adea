@@ -81,3 +81,26 @@ export function appLibraryNavigationForRecovery(
     return { kind: 'open-app', appId: destination.id, replace: true }
   return { kind: 'stay' }
 }
+
+/**
+ * What opening a Dev session does (Home's Running and Recent, a Needs you item, a notification).
+ * Only a Dev view already on screen needs no navigation: Home and the Virtual designers cover the
+ * app the address still names. With Dev off the rail the App Library offers it, as for any app.
+ */
+export function devSessionNavigation(
+  input: AppLibraryNavigationInput & Readonly<{ covered: boolean }>
+): 'stay' | 'navigate' | 'open-library' {
+  if (resolveWorkspaceApp(input.preferences, 'dev')?.id !== 'dev') return 'open-library'
+  const underneath = resolveWorkspaceApp(input.preferences, input.requestedAppId)
+  return underneath?.id === 'dev' && !input.covered ? 'stay' : 'navigate'
+}
+
+/**
+ * The app a Home task opens in: Kanban, or the board inside Agent view while Kanban is off the
+ * rail. Undefined with both off: the App Library opens.
+ */
+export function taskLinkApp(preferences: RailPreferencesV1): 'kanban' | 'agent' | undefined {
+  return (['kanban', 'agent'] as const).find(
+    (id) => resolveWorkspaceApp(preferences, id)?.id === id
+  )
+}

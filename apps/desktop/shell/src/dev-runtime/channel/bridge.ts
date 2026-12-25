@@ -71,7 +71,18 @@ export function createBridgeScript(options: {
     return toBase64Url(bytes)
   }
 
+  // A command's bytes (a file save) cross as tagged base64url: plain JSON turns a Uint8Array into
+  // an object of numbers, which the shell refuses. reviveCommandBytes reads the tag back.
+  function wireBytes(_key, value) {
+    return value instanceof Uint8Array ? { type: 'Uint8Array', base64url: toBase64Url(value) } : value
+  }
+
   function canonical(value) {
+    if (value instanceof Uint8Array) {
+      var hex = ''
+      for (var i = 0; i < value.length; i += 1) hex += (value[i] < 16 ? '0' : '') + value[i].toString(16)
+      return '"u8:' + hex + '"'
+    }
     if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return JSON.stringify(value)
     if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
     var keys = Object.keys(value).sort()
@@ -256,7 +267,7 @@ export function createBridgeScript(options: {
   }
 
   function signedRequestOn(open, path, bodyObject) {
-    var body = JSON.stringify(bodyObject)
+    var body = JSON.stringify(bodyObject, wireBytes)
     var nonce = randomNonce()
     var timestamp = String(Date.now())
     return sha256Hex(body)

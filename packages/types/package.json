@@ -126,6 +126,11 @@
       "development": "./src/peer-dev-answer.ts",
       "import": "./dist/peer-dev-answer.js"
     },
+    "./peer-dev-slots": {
+      "types": "./dist/peer-dev-slots.d.ts",
+      "development": "./src/peer-dev-slots.ts",
+      "import": "./dist/peer-dev-slots.js"
+    },
     "./phone-pairing": {
       "types": "./dist/phone-pairing.d.ts",
       "development": "./src/phone-pairing.ts",

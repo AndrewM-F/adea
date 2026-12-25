@@ -24,6 +24,8 @@ import { readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
+  DIRECT_PEER_HARNESS_TIMEOUT_MS,
+  directPeerUsesHarnessTimeout,
   PEER_DEV_MAX_ENVELOPE,
   parsePeerDevRequest,
   peerAccessAllows,
@@ -160,7 +162,7 @@ export function startPeerDevBridge(
     port: 0,
     maxRequestBodySize: PEER_DEV_MAX_ENVELOPE,
     idleTimeout: 15,
-    fetch: async (request) => {
+    fetch: async (request, listener) => {
       const { pathname } = new URL(request.url)
       if (pathname !== BRIDGE_PATH && pathname !== CHALLENGE_PATH)
         return reply(404, { code: 'NOT_FOUND' })
@@ -201,6 +203,9 @@ export function startPeerDevBridge(
       // Never wider than serve admitted: the tier is checked again here.
       if (!peerAccessAllows(caller.access, peerDevTier(parsed.operation)!))
         return answer(403, { code: 'CONTROL_GRANT_VIEW_ONLY' })
+      // The caller's deadline wins, as on the Direct listener.
+      if (directPeerUsesHarnessTimeout(parsed))
+        listener.timeout(request, DIRECT_PEER_HARNESS_TIMEOUT_MS / 1000 + 5)
       try {
         return answer(200, await input.host(parsed, caller))
       } catch {
@@ -244,7 +249,11 @@ export function createPeerDevBridgeClient(
     const bridge = readBridgeFile(path)
     if (!bridge || !alive(bridge.pid)) return offline
     const base = `http://127.0.0.1:${bridge.port}`
-    const signal = AbortSignal.timeout(BRIDGE_TIMEOUT_MS)
+    const signal = AbortSignal.timeout(
+      directPeerUsesHarnessTimeout(request)
+        ? DIRECT_PEER_HARNESS_TIMEOUT_MS - 1_000
+        : BRIDGE_TIMEOUT_MS
+    )
     const serveNonce = randomBytes(32).toString('base64url')
     // The listener proves it holds the key before it is sent anything.
     let appNonce: string

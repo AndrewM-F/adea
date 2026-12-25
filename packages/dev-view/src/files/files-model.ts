@@ -312,16 +312,33 @@ export function createQuickOpenIndex(paths: readonly string[]): QuickOpenIndex {
   }
 }
 
-/** Deterministic greedy subsequence score: the leftmost match wins, runs of
- *  consecutive matches and boundary-adjacent matches pay bonuses, and a
- *  filename-part match outranks a directory-part match. Returns undefined
- *  when the needle is not a subsequence of the candidate. */
+/** Deterministic subsequence score: runs of consecutive matches and
+ *  boundary-adjacent matches pay bonuses, and a filename-part match outranks a
+ *  directory-part match. The better of the leftmost match and the text as typed
+ *  (else a match inside the filename) counts, so a full file name wins whatever
+ *  its folders are called. Returns undefined when the needle is not a
+ *  subsequence of the candidate. */
 function fuzzyScore(candidate: string, needle: string): number | undefined {
   const filenameStart = candidate.lastIndexOf('/') + 1
+  const leftmost = scoreFrom(candidate, needle, 0, filenameStart)
+  if (leftmost === undefined) return undefined
+  const inName = candidate.indexOf(needle, filenameStart)
+  const typed = inName === -1 ? candidate.lastIndexOf(needle) : inName
+  const later = scoreFrom(candidate, needle, typed === -1 ? filenameStart : typed, filenameStart)
+  const whole = typed === filenameStart && typed + needle.length === candidate.length
+  return Math.max(leftmost, later ?? 0) + (whole ? 10 : 0)
+}
+
+function scoreFrom(
+  candidate: string,
+  needle: string,
+  start: number,
+  filenameStart: number
+): number | undefined {
   let score = 0
   let needleIndex = 0
   let previousMatch = -2
-  for (let index = 0; index < candidate.length && needleIndex < needle.length; index += 1) {
+  for (let index = start; index < candidate.length && needleIndex < needle.length; index += 1) {
     if (candidate[index] !== needle[needleIndex]) continue
     if (index === previousMatch + 1) score += 8
     if (index === 0 || BOUNDARY_CHARS.has(candidate[index - 1] as string)) score += 10
@@ -540,9 +557,11 @@ export function tintMap(
     const tint = markerTint(marker)
     if (!tint) continue
     tints.set(path, tint)
+    // A folder that lost a file is changed, not deleted: it is still there.
+    const below = tint === 'deleted' ? 'modified' : tint
     for (const folder of ancestorsOf(path)) {
       const existing = tints.get(folder)
-      if (!existing || TINT_RANK[tint] > TINT_RANK[existing]) tints.set(folder, tint)
+      if (!existing || TINT_RANK[below] > TINT_RANK[existing]) tints.set(folder, below)
     }
   }
   return tints

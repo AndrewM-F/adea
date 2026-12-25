@@ -19,8 +19,13 @@ import { randomUUID } from 'node:crypto'
 
 import { FilePickerBusyError } from '../folder-picker'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
-import type { CompletionSound } from '@adea-ai/types/notification-preferences'
-import type { ChatNotification, ChatNotificationKind } from '@adea-ai/dev-view/chat/notifications'
+import type { CompletionSound, QuietHours } from '@adea-ai/types/notification-preferences'
+import {
+  quietHoursActive,
+  type ChatNotification,
+  type ChatNotificationKind,
+} from '@adea-ai/dev-view/chat/notifications'
+import { systemTimeZone } from './activity-delivery'
 
 export type BuiltInCompletionSound = Exclude<CompletionSound, 'off' | 'custom'>
 
@@ -344,15 +349,19 @@ export function observedKinds(
 /**
  * Whether a finished turn whose notification was not sent still chimes: the person turned Turn
  * finished off, or the system mutes ADEA's notifications. The chime is its own setting and needs
- * neither. Quiet hours and replays stay silent.
+ * neither. Quiet hours and replays stay silent; the outcome names the switch before the clock, so
+ * quiet hours are checked here.
  */
 export function chimesWithoutNotification(
   kind: ChatNotificationKind,
-  outcomes: readonly Readonly<{ reason: string }>[]
+  outcomes: readonly Readonly<{ reason: string }>[],
+  quietHours: QuietHours,
+  now: Date = new Date()
 ): boolean {
   return (
     kind === 'completed' &&
-    outcomes.some(({ reason }) => reason === 'opted_out' || reason === 'muted_destination')
+    outcomes.some(({ reason }) => reason === 'opted_out' || reason === 'muted_destination') &&
+    !quietHoursActive(quietHours, now, systemTimeZone())
   )
 }
 

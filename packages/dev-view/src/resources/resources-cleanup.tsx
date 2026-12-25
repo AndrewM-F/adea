@@ -14,7 +14,7 @@ import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import type { DevError, MutationPlan, Worktree } from '@adea-ai/types/dev-runtime'
 import { ChevronLeft, Lock, Square, TriangleAlert } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -45,10 +45,26 @@ type WorktreeCheck =
   | { state: 'blocked'; reasons: readonly string[] }
   | { state: 'failed'; error: DevError }
 
+type WorktreeCandidate = Extract<CleanupCandidate, { kind: 'worktree' }>
+
 const WORKTREE_STEPS = ['quarantine_worktree', 'unregister_worktree'] as const
 
 /** How many worktree plans the review asks for at once. */
 const CHECKS_IN_FLIGHT = 20
+
+const candidateTitle = (candidate: CleanupCandidate) =>
+  candidate.kind === 'worktree' ? candidate.title : candidate.row.title
+
+/** What cleaning it up frees: disk for a worktree, memory for a server. */
+const candidateBytes = (candidate: CleanupCandidate) =>
+  candidate.kind === 'worktree'
+    ? candidate.diskBytes
+    : candidate.kind === 'server'
+      ? candidate.memoryBytes
+      : undefined
+
+const foreignCandidate = (candidate: CleanupCandidate) =>
+  candidate.kind === 'foreign' ? candidate : undefined
 
 async function planWorktree(run: CleanupRunner, worktree: Worktree): Promise<MutationPlan> {
   return run<MutationPlan>(
@@ -75,60 +91,75 @@ export function CleanupReview(props: {
   onFinished(message: string): void
   onOpenSettings(): void
 }) {
-  const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set())
+  // Only what the person ticked or unticked: every sample hands in a fresh candidate list, and it
+  // must not tick again what they left out.
+  const [choices, setChoices] = createSignal<ReadonlyMap<string, boolean>>(new Map())
   const [checks, setChecks] = createSignal<ReadonlyMap<string, WorktreeCheck>>(new Map())
   const [running, setRunning] = createSignal(false)
+  const isSelected = (candidate: CleanupCandidate) =>
+    choices().get(candidate.id) ?? candidate.preselected
 
-  // Every archived worktree is planned, at most CHECKS_IN_FLIGHT at a time, so
-  // none is left "checking" for good. A newer candidate list retires the
-  // answers still on their way for the old one.
-  let checkRound = 0
+  // Every archived worktree is planned, at most CHECKS_IN_FLIGHT at a time, so none is left
+  // "checking" for good. A new list keeps the answers it has: it asks about new worktrees, and
+  // again about the ones that could not be cleaned up, which keep their answer meanwhile.
+  const inFlight = new Set<string>()
+  let wanted: WorktreeCandidate[] = []
+  const checkKey = (candidate: WorktreeCandidate) =>
+    `${candidate.id}:${candidate.worktree.generation}`
+  const answered = new Map<string, WorktreeCheck>()
+  /** The generation each listed worktree is asked about; an answer for an older one is not shown. */
+  let listedKeys = new Set<string>()
+  async function checkOne(candidate: WorktreeCandidate): Promise<void> {
+    const key = checkKey(candidate)
+    inFlight.add(key)
+    let check: WorktreeCheck
+    try {
+      const plan = await planWorktree(props.run, candidate.worktree)
+      check =
+        plan.blockers.length === 0
+          ? { state: 'ready' }
+          : { state: 'blocked', reasons: plan.blockers.map((blocker) => blocker.message) }
+    } catch (error) {
+      check = { state: 'failed', error: commandError(error) }
+    }
+    inFlight.delete(key)
+    answered.set(key, check)
+    if (listedKeys.has(key)) setChecks((current) => new Map(current).set(candidate.id, check))
+    startChecks()
+  }
+  function startChecks(): void {
+    while (inFlight.size < CHECKS_IN_FLIGHT) {
+      const next = wanted.shift()
+      if (!next) return
+      void checkOne(next)
+    }
+  }
   createEffect(
     () => props.candidates,
     (candidates) => {
-      const round = ++checkRound
-      setSelected(new Set(candidates.filter((c) => c.preselected).map((c) => c.id)))
       const worktrees = candidates.filter(
-        (candidate): candidate is Extract<CleanupCandidate, { kind: 'worktree' }> =>
-          candidate.kind === 'worktree'
+        (candidate): candidate is WorktreeCandidate => candidate.kind === 'worktree'
       )
+      listedKeys = new Set(worktrees.map(checkKey))
       setChecks(
-        new Map(worktrees.map((candidate) => [candidate.id, { state: 'checking' } as const]))
+        new Map(
+          worktrees.map((candidate) => [
+            candidate.id,
+            answered.get(checkKey(candidate)) ?? ({ state: 'checking' } as const),
+          ])
+        )
       )
-      const unselect = (id: string) =>
-        setSelected((current) => {
-          const next = new Set(current)
-          next.delete(id)
-          return next
-        })
-      let nextIndex = 0
-      const checkNext = async (): Promise<void> => {
-        for (;;) {
-          if (round !== checkRound) return
-          const candidate = worktrees[nextIndex++]
-          if (!candidate) return
-          let check: WorktreeCheck
-          try {
-            const plan = await planWorktree(props.run, candidate.worktree)
-            check =
-              plan.blockers.length === 0
-                ? { state: 'ready' }
-                : { state: 'blocked', reasons: plan.blockers.map((blocker) => blocker.message) }
-          } catch (error) {
-            check = { state: 'failed', error: commandError(error) }
-          }
-          if (round !== checkRound) return
-          setChecks((current) => new Map(current).set(candidate.id, check))
-          if (check.state !== 'ready') unselect(candidate.id)
-        }
-      }
-      // Each check reads the run port as it starts, not as a dependency.
-      untrack(() => {
-        for (let lane = 0; lane < Math.min(CHECKS_IN_FLIGHT, worktrees.length); lane += 1)
-          void checkNext()
+      wanted = worktrees.filter((candidate) => {
+        const key = checkKey(candidate)
+        return !inFlight.has(key) && answered.get(key)?.state !== 'ready'
       })
+      // Each check reads the run port as it starts, not as a dependency.
+      untrack(startChecks)
     }
   )
+  onCleanup(() => {
+    wanted = []
+  })
 
   const flagged = () => props.flagged ?? []
   const flaggedIds = createMemo(() => new Set(flagged().map((flag) => flag.row.id)))
@@ -146,16 +177,14 @@ export function CleanupReview(props: {
     })
   )
   const blocked = createMemo(() =>
-    props.candidates.filter(
-      (candidate): candidate is Extract<CleanupCandidate, { kind: 'worktree' }> => {
-        if (candidate.kind !== 'worktree') return false
-        const state = checks().get(candidate.id)?.state
-        return state === 'blocked' || state === 'failed'
-      }
-    )
+    props.candidates.filter((candidate): candidate is WorktreeCandidate => {
+      if (candidate.kind !== 'worktree') return false
+      const state = checks().get(candidate.id)?.state
+      return state === 'blocked' || state === 'failed'
+    })
   )
   const foreign = () => listed().filter((candidate) => candidate.kind === 'foreign')
-  const chosen = () => actionable().filter((candidate) => selected().has(candidate.id))
+  const chosen = () => actionable().filter(isSelected)
   const freedDisk = () =>
     chosen().reduce(
       (sum, candidate) => sum + (candidate.kind === 'worktree' ? (candidate.diskBytes ?? 0) : 0),
@@ -168,12 +197,7 @@ export function CleanupReview(props: {
     )
 
   function toggle(id: string, value: boolean): void {
-    setSelected((current) => {
-      const next = new Set(current)
-      if (value) next.add(id)
-      else next.delete(id)
-      return next
-    })
+    setChoices((current) => new Map(current).set(id, value))
   }
 
   async function runSelected(): Promise<void> {
@@ -211,8 +235,7 @@ export function CleanupReview(props: {
         }
         done += 1
       } catch (error) {
-        const title = candidate.kind === 'worktree' ? candidate.title : candidate.row.title
-        failed.push(`${title}: ${commandError(error).message}`)
+        failed.push(`${candidateTitle(candidate)}: ${commandError(error).message}`)
       }
     }
     setRunning(false)
@@ -265,26 +288,26 @@ export function CleanupReview(props: {
               </Text>
             </div>
             <ul class="dev-resources__list">
-              <For each={flagged()}>
+              <For each={flagged()} keyed={(flag) => flag.row.id}>
                 {(flag) => (
-                  <li class="dev-resources__flagged-row" data-flagged={flag.row.id}>
+                  <li class="dev-resources__flagged-row" data-flagged={flag().row.id}>
                     <TriangleAlert
                       class="dev-resources__icon dev-resources__icon--warning"
                       aria-hidden="true"
                     />
-                    <span class="dev-resources__flagged-title" title={flag.row.title}>
-                      {flag.row.title}
+                    <span class="dev-resources__flagged-title" title={flag().row.title}>
+                      {flag().row.title}
                     </span>
-                    <span class="dev-resources__flagged-reason" title={flag.reason}>
-                      {flag.detail ? `${flag.reason} · ${flag.detail}` : flag.reason}
+                    <span class="dev-resources__flagged-reason" title={flag().reason}>
+                      {flag().detail ? `${flag().reason} · ${flag().detail}` : flag().reason}
                     </span>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       disabled={running()}
-                      aria-label={`Stop… ${flag.row.title}`}
-                      onClick={() => props.onStop(flag.row)}
+                      aria-label={`Stop… ${flag().row.title}`}
+                      onClick={() => props.onStop(flag().row)}
                     >
                       <Square aria-hidden="true" />
                       Stop…
@@ -298,32 +321,24 @@ export function CleanupReview(props: {
 
         <Show when={actionable().length > 0}>
           <ul class="dev-resources__list">
-            <For each={actionable()}>
+            <For each={actionable()} keyed={(candidate) => candidate.id}>
               {(candidate) => (
                 <li class="dev-resources__check-row">
                   <Checkbox
-                    checked={selected().has(candidate.id)}
+                    checked={isSelected(candidate())}
                     disabled={running()}
-                    onChange={(value: boolean) => toggle(candidate.id, value)}
+                    onChange={(value: boolean) => toggle(candidate().id, value)}
                     label={
-                      <span
-                        title={
-                          candidate.kind === 'worktree' ? candidate.title : candidate.row.title
-                        }
-                      >
-                        {candidate.kind === 'worktree' ? candidate.title : candidate.row.title}
-                      </span>
+                      <span title={candidateTitle(candidate())}>{candidateTitle(candidate())}</span>
                     }
                     description={
-                      candidate.kind === 'worktree'
-                        ? `${candidate.reason} · moved to quarantine, branch kept`
-                        : `${candidate.reason} · stopped gracefully`
+                      candidate().kind === 'worktree'
+                        ? `${candidate().reason} · moved to quarantine, branch kept`
+                        : `${candidate().reason} · stopped gracefully`
                     }
                   />
                   <span class="dev-resources__server-memory">
-                    {candidate.kind === 'worktree'
-                      ? formatSize(candidate.diskBytes)
-                      : formatSize(candidate.kind === 'server' ? candidate.memoryBytes : undefined)}
+                    {formatSize(candidateBytes(candidate()))}
                   </span>
                 </li>
               )}
@@ -348,9 +363,9 @@ export function CleanupReview(props: {
               <span class="dev-resources__row-detail">Each one asks first</span>
             </div>
             <ul class="dev-resources__list">
-              <For each={foreign()}>
+              <For each={foreign()} keyed={(candidate) => candidate.id}>
                 {(candidate) => (
-                  <Show when={candidate.kind === 'foreign' ? candidate : undefined}>
+                  <Show when={foreignCandidate(candidate())}>
                     {(item) => (
                       <li class="dev-resources__check-row">
                         <span class="dev-resources__row-main">
@@ -399,20 +414,20 @@ export function CleanupReview(props: {
               </Text>
             </div>
             <ul class="dev-resources__list">
-              <For each={blocked()}>
+              <For each={blocked()} keyed={(candidate) => candidate.id}>
                 {(candidate) => (
                   <li class="dev-resources__blocked-row">
                     <span class="dev-resources__row-title">
                       <span
                         class="dev-resources__code dev-resources__truncate"
-                        title={candidate.title}
+                        title={candidate().title}
                       >
-                        {candidate.title}
+                        {candidate().title}
                       </span>
                     </span>
                     <span class="dev-resources__row-detail">
                       {(() => {
-                        const check = worktreeState(candidate.id)
+                        const check = worktreeState(candidate().id)
                         if (check?.state === 'blocked') return check.reasons.join(' · ')
                         if (check?.state === 'failed') return check.error.message
                         return ''

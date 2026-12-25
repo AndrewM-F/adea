@@ -10,8 +10,11 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
+const { Button } = await import('@adea-ai/ui/components/ui/button')
+const { Textarea } = await import('@adea-ai/ui/components/ui/textarea')
 const { PaneActions } = await import('../src/layout/pane-actions')
 const { AgentPaneSurface } = await import('../src/layout/agent-pane-surface')
+const { paneTerminalInput, typeInClickedPane } = await import('../src/layout/pane-keyboard')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -104,6 +107,60 @@ test('chat covers only its pane and keeps the terminal under it mounted', async 
     expect(terminal().hasAttribute('data-covered')).toBe(false)
     // The terminal was never rebuilt: it kept its stream and size through the switch.
     expect(terminalMounts).toBe(1)
+  } finally {
+    dispose()
+    host.remove()
+  }
+})
+
+test('typing goes to what the pane shows, also after a click on its title', async () => {
+  const [target, setTarget] = createSignal<string | undefined>(undefined)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <section
+        data-pane-id="pane-a"
+        ref={(pane) => {
+          pane.tabIndex = 0
+          pane.addEventListener('click', typeInClickedPane)
+        }}
+      >
+        <header>
+          <span data-title="">Terminal</span>
+          <Button type="button">Close</Button>
+        </header>
+        <AgentPaneSurface chat={target()} renderChat={() => <Textarea aria-label="Message" />}>
+          <Textarea
+            aria-label="Terminal input"
+            ref={(input: HTMLTextAreaElement) => input.classList.add('xterm-helper-textarea')}
+            data-pane-focus-target=""
+          />
+        </AgentPaneSurface>
+      </section>
+    ),
+    host
+  )
+  try {
+    const pane = host.querySelector<HTMLElement>('[data-pane-id]')!
+    const field = (label: string) => host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+    const press = (selector: string, focused: HTMLElement) => {
+      focused.focus()
+      host.querySelector<HTMLElement>(selector)!.click()
+      return document.activeElement
+    }
+    expect(press('[data-title]', pane)).toBe(field('Terminal input'))
+    expect(paneTerminalInput(pane)).toBe(field('Terminal input'))
+    // A button in the header keeps the focus its click gave it.
+    const close = host.querySelector<HTMLElement>('button')!
+    expect(press('button', close)).toBe(close)
+
+    // Chat covers the terminal, which then cannot take the keys.
+    setTarget('session-a')
+    await flush()
+    // A keyboard move stops on the pane: the message field keeps every key, so it has no way out.
+    expect(paneTerminalInput(pane)).toBeUndefined()
+    expect(press('[data-title]', pane)).toBe(field('Message'))
   } finally {
     dispose()
     host.remove()

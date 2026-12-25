@@ -28,8 +28,9 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
-import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
+import { For, Show, createMemo, createSignal, onSettled, untrack } from 'solid-js'
 
+import { createOutcome } from '../sidebar/dialog-outcome'
 import type { Execute } from '../sidebar/runtime-actions'
 import {
   actionStatus,
@@ -66,6 +67,9 @@ function terminalStatus(run: ProjectActionRun): TerminalStatus {
   if (run.state === 'cancelled') return { state: 'cancelled' }
   return { state: 'exited', code: run.exitCode ?? (run.state === 'failed' ? 1 : 0) }
 }
+
+/** The palette's value of an action's row. */
+const itemValue = (action: ProjectAction | undefined) => action && `${action.label} ${action.id}`
 
 export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
   const [set, setSet] = createSignal<ProjectActionSet>()
@@ -112,11 +116,15 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
     return () => clearInterval(timer)
   })
 
+  // Work can outlive the dialog: its failure is still said.
+  const outcome = createOutcome(setError)
   const act = async (work: () => Promise<string | undefined>) => {
     if (busy()) return
     setBusy(true)
+    // Cleared first, so the same failure twice toasts twice.
+    setError(undefined)
     try {
-      setError(await work())
+      outcome(await work())
     } finally {
       setBusy(false)
     }
@@ -293,7 +301,12 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                 </Show>
                 <Show when={current().actions.length > 0}>
                   <div class="grid min-h-0 gap-4 md:grid-cols-2">
-                    <Command label="Find an action" loop class="min-h-0">
+                    <Command
+                      label="Find an action"
+                      loop
+                      class="min-h-0"
+                      defaultValue={itemValue(untrack(selected))}
+                    >
                       <CommandInput placeholder="Run an action…" />
                       <CommandEmpty>No action matches.</CommandEmpty>
                       <CommandList aria-label="Project actions" class="max-h-80">
@@ -305,7 +318,7 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                                   const status = () => actionStatus(action, latest().get(action.id))
                                   return (
                                     <CommandItem
-                                      value={`${action.label} ${action.id}`}
+                                      value={itemValue(action)}
                                       keywords={[group.label, ...action.argv]}
                                       onSelect={() => choose(action)}
                                     >

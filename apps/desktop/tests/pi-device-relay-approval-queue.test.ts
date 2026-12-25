@@ -42,6 +42,22 @@ describe('relay approval queue', () => {
     expect(queue.list()).toEqual([])
   })
 
+  test('a question withdrawn before it is answered leaves the list and is no denial', async () => {
+    const queue = createRelayApprovalQueue()
+    const asked = new AbortController()
+    const waiting = queue.confirm(prompt('one'), asked.signal)
+    asked.abort()
+    expect(queue.list()).toEqual([])
+    expect(queue.answer('one', true)).toBe(false)
+    expect(await waiting).toBe(false)
+    // One whose asker already stopped is never shown, and an old signal never ends a new question.
+    expect(await queue.confirm(prompt('one'), asked.signal)).toBe(false)
+    const again = queue.confirm(prompt('one'))
+    expect(queue.list()).toHaveLength(1)
+    queue.answer('one', true)
+    expect(await again).toBe(true)
+  })
+
   test('a request asked again declines its earlier question', async () => {
     const queue = createRelayApprovalQueue()
     const earlier = queue.confirm(prompt('same'))

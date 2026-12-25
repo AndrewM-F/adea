@@ -875,7 +875,7 @@
     "dev.gitlab.account": {
       "capabilities": ["dev.gitlab.read"],
       "resource": null,
-      "body": "{}",
+      "body": "{ refresh?: boolean }",
       "reply": "GitHubAccount"
     },
     "dev.gitlab.assignableUsers": {

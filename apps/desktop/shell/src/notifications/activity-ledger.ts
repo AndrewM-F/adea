@@ -4,7 +4,7 @@
 // second publisher racing the first, finds the row and stays silent. A failed send stays failed:
 // only a row still waiting (actionable or deferred) can settle, and only once.
 import { Database } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 import type {
@@ -14,7 +14,7 @@ import type {
   DeliveryStatus,
 } from '@adea-ai/dev-view/chat/notifications'
 
-type ActivityDeliveryRecord = Readonly<{
+export type ActivityDeliveryRecord = Readonly<{
   eventId: string
   destination: string
   scopeKey: string
@@ -30,21 +30,28 @@ type ActivityDeliveryRecord = Readonly<{
 export type ActivityLedger = Readonly<{
   /** Record a first decision. False when the event already has a row at this destination. */
   claim(record: Omit<ActivityDeliveryRecord, 'createdAt' | 'updatedAt'>): boolean
-  /** Settle a waiting row as sent or failed. False when it was already settled or never claimed. */
+  /**
+   * Settle a waiting row: sent, failed, or quiet when it may no longer be sent. False when it was
+   * already settled or never claimed. The rows of one summary share one `at`.
+   */
   settle(
     eventId: string,
     destination: string,
-    status: 'sent' | 'failed',
-    reason?: DeliveryReason
+    status: 'sent' | 'failed' | 'quiet',
+    reason?: DeliveryReason,
+    at?: number
   ): boolean
   get(eventId: string, destination: string): ActivityDeliveryRecord | undefined
-  /** Sends at this destination since `sinceMs`, for the coalescing bound. */
+  /** Sends at this destination since `sinceMs`, for the coalescing bound; a summary is one send. */
   sentSince(destination: string, sinceMs: number): number
   /** Rows still waiting for quiet hours or the coalescing window to pass, oldest first. */
   deferred(destination: string, scopeKey: string): readonly ActivityDeliveryRecord[]
   /** Newest first: what happened and why, for history and diagnostics. */
   history(scopeKey: string, limit?: number): readonly ActivityDeliveryRecord[]
-  /** Forget settled rows older than `beforeMs`; waiting rows are kept until they settle. */
+  /**
+   * Forget rows older than `beforeMs`; deferred ones are kept until they settle. One still
+   * actionable belongs to a run that ended between recording and sending.
+   */
   prune(beforeMs: number): number
   close(): void
 }>
@@ -98,17 +105,45 @@ function recordOf(row: Row): ActivityDeliveryRecord {
   }
 }
 
+function openDatabase(path: string): Database {
+  const db = new Database(path)
+  try {
+    // The CLI or a second shell may hold a write briefly: wait rather than fail.
+    db.exec('PRAGMA busy_timeout = 2000')
+    db.exec('PRAGMA journal_mode = WAL')
+    db.exec('PRAGMA synchronous = NORMAL')
+    db.exec(SCHEMA)
+    // Damaged pages open without a word and then fail every read and write.
+    const check = db.query('PRAGMA quick_check(1)').get() as Row | null
+    if (check?.quick_check !== 'ok')
+      throw Object.assign(new Error('activity ledger is damaged'), { code: 'SQLITE_CORRUPT' })
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}
+
+function isDamaged(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === 'string' && /^SQLITE_(?:CORRUPT|NOTADB)/.test(code)
+}
+
 export function openActivityLedger(
   path: string,
   now: () => number = () => Date.now()
 ): ActivityLedger {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const db = new Database(path)
-  // The CLI or a second shell may hold a write briefly: wait rather than fail.
-  db.exec('PRAGMA busy_timeout = 2000')
-  db.exec('PRAGMA journal_mode = WAL')
-  db.exec('PRAGMA synchronous = NORMAL')
-  db.exec(SCHEMA)
+  let db: Database
+  try {
+    db = openDatabase(path)
+  } catch (error) {
+    if (!isDamaged(error)) throw error
+    // A damaged record is set aside and a new one started, or no update would arrive again.
+    renameSync(path, `${path}.corrupt-${now()}`)
+    for (const suffix of ['-wal', '-shm']) rmSync(`${path}${suffix}`, { force: true })
+    db = openDatabase(path)
+  }
 
   return {
     claim(record) {
@@ -140,14 +175,14 @@ export function openActivityLedger(
         )
       return result.changes > 0
     },
-    settle(eventId, destination, status, reason) {
+    settle(eventId, destination, status, reason, at = now()) {
       const result = db
         .query(
           `UPDATE activity_deliveries
               SET status = ?, reason = COALESCE(?, reason), updated_at = ?
             WHERE event_id = ? AND destination = ? AND status IN ('actionable', 'deferred')`
         )
-        .run(status, reason ?? null, now(), eventId, destination)
+        .run(status, reason ?? null, at, eventId, destination)
       return result.changes > 0
     },
     get(eventId, destination) {
@@ -159,7 +194,9 @@ export function openActivityLedger(
     sentSince(destination, sinceMs) {
       const row = db
         .query(
-          `SELECT COUNT(*) AS n FROM activity_deliveries
+          `SELECT COUNT(DISTINCT CASE reason WHEN 'summary' THEN 'summary:' || updated_at
+                                 ELSE 'event:' || event_id END) AS n
+             FROM activity_deliveries
             WHERE destination = ? AND status = 'sent' AND updated_at >= ?`
         )
         .get(destination, sinceMs) as Row | null
@@ -190,12 +227,71 @@ export function openActivityLedger(
       return db
         .query(
           `DELETE FROM activity_deliveries
-            WHERE updated_at < ? AND status NOT IN ('actionable', 'deferred')`
+            WHERE updated_at < ? AND status <> 'deferred'`
         )
         .run(beforeMs).changes
     },
     close() {
       db.close()
     },
+  }
+}
+
+const rowKey = (eventId: string, destination: string) => JSON.stringify([eventId, destination])
+
+function readOr<T>(from: () => T, otherwise: T): T {
+  try {
+    return from()
+  } catch {
+    return otherwise
+  }
+}
+
+/**
+ * The same record, with one kept in memory for this run behind it: a row the file refuses is
+ * claimed there, and a row the file will not settle is remembered as settled, so an update still
+ * goes out, and once.
+ */
+export function withMemoryFallback(
+  ledger: ActivityLedger,
+  now: () => number = () => Date.now()
+): Pick<ActivityLedger, 'claim' | 'settle' | 'get' | 'sentSince' | 'deferred'> {
+  let memory: ActivityLedger | undefined
+  const settled = new Map<string, Pick<ActivityDeliveryRecord, 'status' | 'reason'>>()
+
+  return {
+    claim(record) {
+      try {
+        return ledger.claim(record)
+      } catch {
+        memory ??= openActivityLedger(':memory:', now)
+        return memory.claim(record)
+      }
+    },
+    settle(eventId, destination, status, reason, at) {
+      if (memory?.settle(eventId, destination, status, reason, at)) return true
+      try {
+        return ledger.settle(eventId, destination, status, reason, at)
+      } catch {
+        const id = rowKey(eventId, destination)
+        if (settled.has(id)) return false
+        settled.set(id, { status, reason: reason ?? 'summary' })
+        return true
+      }
+    },
+    get(eventId, destination) {
+      const row =
+        memory?.get(eventId, destination) ??
+        readOr(() => ledger.get(eventId, destination), undefined)
+      return row && { ...row, ...settled.get(rowKey(eventId, destination)) }
+    },
+    sentSince: (destination, sinceMs) =>
+      readOr(() => ledger.sentSince(destination, sinceMs), 0) +
+      (memory?.sentSince(destination, sinceMs) ?? 0),
+    deferred: (destination, scopeKey) =>
+      [
+        ...readOr(() => ledger.deferred(destination, scopeKey), []),
+        ...(memory?.deferred(destination, scopeKey) ?? []),
+      ].filter((row) => !settled.has(rowKey(row.eventId, row.destination))),
   }
 }

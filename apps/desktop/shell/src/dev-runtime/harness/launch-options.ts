@@ -322,8 +322,14 @@ const EXTRA_FLAG_WORD_LENGTH = 512
  * backslash escapes the way a shell would. Undefined when the text is not one a launch can take:
  * an unclosed quote, a control byte, a shell operator outside quotes (`;`, `|`, `&`, `<`, `>`,
  * backticks, `$(`), or too many or too long words. The words are passed as argv, never to a shell.
+ * On Windows a backslash is a path's own (`C:\Users`): it escapes only a double quote inside quotes.
  */
-export function parseHarnessExtraFlags(text: string): string[] | undefined {
+export function parseHarnessExtraFlags(
+  text: string,
+  platform: NodeJS.Platform = process.platform
+): string[] | undefined {
+  const windows = platform === 'win32'
+  const escapable = windows ? '"' : '"\\$`'
   // oxlint-disable-next-line no-control-regex -- control bytes are what this refuses
   if (/[\u0000-\u0008\u000a-\u001f\u007f]/.test(text)) return undefined
   const words: string[] = []
@@ -339,7 +345,7 @@ export function parseHarnessExtraFlags(text: string): string[] | undefined {
     }
     if (quote === '"') {
       if (char === '"') quote = undefined
-      else if (char === '\\' && index + 1 < text.length && '"\\$`'.includes(text[index + 1]!))
+      else if (char === '\\' && index + 1 < text.length && escapable.includes(text[index + 1]!))
         current += text[++index]!
       else if (char === '$' || char === '`') return undefined
       else current += char
@@ -350,7 +356,7 @@ export function parseHarnessExtraFlags(text: string): string[] | undefined {
       started = true
       continue
     }
-    if (char === '\\') {
+    if (char === '\\' && !windows) {
       if (index + 1 >= text.length) return undefined
       current += text[++index]!
       started = true

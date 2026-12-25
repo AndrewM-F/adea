@@ -29,7 +29,13 @@ import {
   type WorktreeRecord,
   type WorktreeService,
 } from './service'
-import type { CleanupPlan as ServiceCleanupPlan, CleanupStepKind } from './cleanup-plan'
+import {
+  cleanupHasDestructiveStep,
+  runningBlocker,
+  type CleanupPlan as ServiceCleanupPlan,
+  type CleanupStepKind,
+  type WorktreeRunning,
+} from './cleanup-plan'
 import { buildCleanupPreview } from './cleanup-preview'
 import type { MergePlan as ServiceMergePlan } from './merge'
 import { ensureManagedWorktreeBase } from '../repos/managed'
@@ -80,6 +86,8 @@ type RegistrarInput = {
   copyEnvFiles?: () => boolean
   /** Settings › Machines › Execution › Worktree location (absent: inside the project). */
   worktreeLocation?: () => WorktreeLocationPreference
+  /** What still runs in a worktree: it is not deleted under it. */
+  running?: (worktreeId: string) => WorktreeRunning
   dataDir: string
   scope: { accountId: string; workspaceId: string; runtimeNodeId: string }
   runtimeNodeId: string
@@ -91,6 +99,9 @@ type RegistrarInput = {
   resolveFetchEnv?: import('../connections/transport-env').GitRemoteEnvResolver
   now?: () => number
 }
+
+/** The longest a list waits for the checkouts' current branches. */
+const FOLLOW_CHECKOUTS_MS = 500
 
 const KNOWN_CODES: ReadonlySet<string> = new Set([
   'not_found',
@@ -335,8 +346,13 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
   const handlers: Partial<
     Record<DevOperation, (command: DevCommand) => Promise<unknown> | unknown>
   > = {
-    'dev.worktree.list': (command) => {
+    'dev.worktree.list': async (command) => {
       const body = devOperationDecoders['dev.worktree.list'].request(command.body)
+      // A folder that answers slowly (a network drive) does not hold the list back.
+      await Promise.race([
+        service.followCheckouts(),
+        new Promise((resolve) => setTimeout(resolve, FOLLOW_CHECKOUTS_MS)),
+      ])
       const records = service
         .listWorktrees({
           scope: input.scope,
@@ -570,6 +586,9 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
         facts: plan.facts,
         selectedSteps: plan.selectedSteps,
       })
+      const running = cleanupHasDestructiveStep(plan.selectedSteps)
+        ? runningBlocker(input.running?.(plan.worktreeId))
+        : undefined
       return {
         id: plan.planId,
         operation: 'dev.worktree.cleanupCommit',
@@ -586,12 +605,15 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
           targetId: plan.worktreeId,
           dependsOn: [],
         })),
-        blockers: plan.blockers.map((blocker) => ({
-          code: (KNOWN_CODES.has(blocker.code)
-            ? blocker.code
-            : 'cleanup_blocked') as DevError['code'],
-          message: blocker.detail,
-        })),
+        blockers: [
+          ...plan.blockers.map((blocker) => ({
+            code: (KNOWN_CODES.has(blocker.code)
+              ? blocker.code
+              : 'cleanup_blocked') as DevError['code'],
+            message: blocker.detail,
+          })),
+          ...(running ? [{ code: 'cleanup_blocked' as const, message: running }] : []),
+        ],
         consequences: preview.consequences.map(({ blocking, detail, kind }) => ({
           blocking,
           detail,
@@ -612,6 +634,11 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
       if (entry.boundGeneration !== command.resource!.generation) {
         throw devError('stale_generation', 'the plan is bound to another worktree generation')
       }
+      // Again: a session may have started in it while the confirmation was open.
+      const running = cleanupHasDestructiveStep(entry.plan.selectedSteps)
+        ? runningBlocker(input.running?.(entry.plan.worktreeId))
+        : undefined
+      if (running) throw devError('cleanup_blocked', running)
       const result = await service.commitCleanup({
         scope: input.scope,
         plan: entry.plan,

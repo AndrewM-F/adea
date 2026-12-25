@@ -110,6 +110,27 @@ describe('project command history', () => {
     expect(inlineSuggestion('bun r', history)).toBe('un test:unit')
     resetCommandHistoryForTests()
   })
+
+  test('two windows keep each other’s commands, and full storage keeps this window’s', () => {
+    let stored = JSON.stringify({ p: ['git status'] })
+    let full = false
+    resetCommandHistoryForTests({
+      getItem: () => stored,
+      setItem: (_key, value) => {
+        if (full) throw new Error('QuotaExceededError')
+        stored = value
+      },
+    })
+    // Another window writes after this one read the record.
+    stored = JSON.stringify({ p: ['bun dev', 'git status'], q: ['ls'] })
+    rememberProjectCommand('p', 'make')
+    expect(JSON.parse(stored)).toEqual({ p: ['make', 'bun dev', 'git status'], q: ['ls'] })
+    full = true
+    rememberProjectCommand('p', 'one')
+    rememberProjectCommand('p', 'two')
+    expect(projectCommandHistory('p').slice(0, 3)).toEqual(['two', 'one', 'make'])
+    resetCommandHistoryForTests()
+  })
 })
 
 describe('terminal pane styles', () => {

@@ -116,6 +116,9 @@ function definitive(value: unknown): boolean {
   return DEFINITIVE_REFUSALS.has(refusal.code)
 }
 
+/** Ends that say this view's lane is out of date: gone, closed, or on another generation. */
+const LANE_MOVED: ReadonlySet<string> = new Set(['stale_generation', 'not_found', 'normal'])
+
 export function connectBrowserViewportStream(options: {
   laneId: string
   generation: number
@@ -124,6 +127,8 @@ export function connectBrowserViewportStream(options: {
   /** Draws one frame; resolves true once it is on screen. */
   draw: (frame: VideoFrame) => Promise<boolean>
   setState: (state: ViewportState) => void
+  /** The host's lane is not the one this view shows any more: time to read the lanes again. */
+  onLaneMoved?: () => void
   /** The lane's control messages, in the order they came. */
   onControl?: (message: ViewportControl) => void
   schedule?: (run: () => void, ms: number) => unknown
@@ -183,6 +188,7 @@ export function connectBrowserViewportStream(options: {
    */
   const lost = (attempt: number, reason?: unknown) => {
     if (ended || attempt !== tries) return
+    if (LANE_MOVED.has(refusalOf(reason)?.code ?? '')) options.onLaneMoved?.()
     if (state === 'live') {
       lose('disconnected')
       return

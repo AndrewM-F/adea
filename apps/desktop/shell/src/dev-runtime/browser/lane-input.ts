@@ -182,7 +182,15 @@ export function cdpInputFor(
           type: 'mouseMoved',
           x: event.x,
           y: event.y,
-          button: 'none',
+          // Chrome drags (a selection, a slider, a draggable card) only with the button named.
+          button:
+            event.buttons & 1
+              ? 'left'
+              : event.buttons & 2
+                ? 'right'
+                : event.buttons & 4
+                  ? 'middle'
+                  : 'none',
           buttons: event.buttons,
           modifiers: event.modifiers,
         },

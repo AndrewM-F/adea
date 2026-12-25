@@ -12,6 +12,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   HarnessInstallDialog,
   createHarnessInstallController,
+  moreHarnesses,
   preferredHarnesses,
 } from '@adea-ai/dev-view/harness-install'
 import { For, Show, createSignal, onSettled } from 'solid-js'
@@ -64,11 +65,13 @@ export function ConnectionsPane(props: {
   const [busy, markBusy] = createSignal(false)
   const setBusy = keepFocusWhile(markBusy)
 
-  const load = async (): Promise<void> => {
+  const load = async (): Promise<WorkspaceConnectionsSnapshot | undefined> => {
     const service = props.service
-    if (!service) return
+    if (!service) return undefined
     try {
-      setState({ kind: 'ready', snapshot: await service.load() })
+      const snapshot = await service.load()
+      setState({ kind: 'ready', snapshot })
+      return snapshot
     } catch (error) {
       setState({
         kind: 'unavailable',
@@ -76,6 +79,7 @@ export function ConnectionsPane(props: {
           ? CONNECTIONS_UNAVAILABLE_TEXT
           : connectionsNotice('Loading connections', error),
       })
+      return undefined
     }
   }
   // The newest versions come from the network, so they arrive after the list is already shown.
@@ -93,7 +97,6 @@ export function ConnectionsPane(props: {
       // Offline or refused: the installed versions stay, with no update offered.
     }
   }
-  onSettled(() => void load().then(checkUpdates))
 
   const version = () => {
     const current = state()
@@ -173,6 +176,20 @@ export function ConnectionsPane(props: {
       status: (id) => props.service!.installHarness!.status(id),
     },
     { onReady: () => void load() }
+  )
+  // An install started before this page was last closed still runs: its row follows it.
+  const resumeInstalls = (snapshot: WorkspaceConnectionsSnapshot | undefined) => {
+    if (!snapshot || !showHarnesses() || !props.service?.installHarness) return
+    const installed = installedIds(snapshot)
+    for (const { id } of [...preferredHarnesses(), ...moreHarnesses()])
+      if (!installed.has(id)) void installer.resume(id)
+  }
+  onSettled(
+    () =>
+      void load().then((snapshot) => {
+        resumeInstalls(snapshot)
+        return checkUpdates()
+      })
   )
   // An update's outcome is a toast, so the sections keep their place; the install dialog below says
   // what failed to install, from a row or from the dialog.

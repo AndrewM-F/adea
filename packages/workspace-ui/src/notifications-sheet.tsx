@@ -30,6 +30,7 @@ import { createEffect, createSignal, For, lazy, Loading, Match, Show, Switch } f
 import { HarnessTile } from './harness-mark'
 import type { HomeApproval } from './home-view'
 import { createRoamWaiting } from './roam/waiting'
+import { createTickingClock } from './ticking-clock'
 
 /** Loaded only where Pi Roam is in use. */
 const RoamRequestInbox = lazy(() =>
@@ -105,6 +106,9 @@ function NotificationAvatar(props: { item: HomeApproval }) {
 }
 
 export function NotificationsSheet(props: NotificationsSheetProps) {
+  // The ages and the times left move on while the sheet stays open.
+  const clock = createTickingClock()
+  const now = () => props.now ?? clock()
   // Answered items leave the list at once; the next read drops them for good.
   const [answered, setAnswered] = createSignal<ReadonlySet<string>>(new Set())
   const pending = () => props.items.filter((item) => !answered().has(item.id))
@@ -155,25 +159,26 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
             }
           >
             <ItemGroup listLabel="Notifications">
-              <For each={pending()}>
+              {/* By id: each read hands over new objects, and a row made again would drop its focus. */}
+              <For each={pending()} keyed={(item) => item.id}>
                 {(item) => (
                   <ItemGroupEntry
                     variant="outline"
-                    data-notification={item.id}
-                    media={<NotificationAvatar item={item} />}
+                    data-notification={item().id}
+                    media={<NotificationAvatar item={item()} />}
                   >
                     <div class="flex min-w-0 items-start gap-2">
                       {/* The whole request is readable where it can be answered. */}
                       <ItemTitle
                         class={cn('min-w-0 flex-1', {
                           'max-h-48 overflow-y-auto whitespace-normal wrap-anywhere':
-                            item.choices.length > 0,
+                            item().choices.length > 0,
                         })}
-                        tabindex={item.choices.length > 0 ? 0 : undefined}
+                        tabindex={item().choices.length > 0 ? 0 : undefined}
                       >
-                        {item.title}
+                        {item().title}
                       </ItemTitle>
-                      <Show when={notificationAge(item.since, props.now ?? Date.now())}>
+                      <Show when={notificationAge(item().since, now())}>
                         {(age) => (
                           <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
                             {age()}
@@ -182,10 +187,10 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
                       </Show>
                     </div>
                     <ItemDescription>
-                      {[item.who, item.detail].filter(Boolean).join(' · ')}
+                      {[item().who, item().detail].filter(Boolean).join(' · ')}
                     </ItemDescription>
                     <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <Show when={item.need}>
+                      <Show when={item().need}>
                         {(need) => (
                           <Badge variant="warning" size="sm">
                             {need()}
@@ -193,26 +198,30 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
                         )}
                       </Show>
                       <span class="flex-1" />
-                      <For each={item.choices}>
+                      <For each={item().choices} keyed={(choice) => choice.id}>
                         {(choice) => (
                           <Button
                             size="xs"
                             class="max-w-full min-w-0"
-                            variant={choice.primary ? 'default' : 'outline'}
-                            aria-label={`${choice.label}: ${item.title}`}
-                            onClick={() => answer(item, choice.id)}
+                            variant={choice().primary ? 'default' : 'outline'}
+                            aria-label={`${choice().label}: ${item().title}`}
+                            onClick={(event) => {
+                              // A double click's second press lands on the row that moved up.
+                              if (event.detail > 1) return
+                              answer(item(), choice().id)
+                            }}
                           >
-                            <span class="truncate" title={choice.label}>
-                              {choice.label}
+                            <span class="truncate" title={choice().label}>
+                              {choice().label}
                             </span>
                           </Button>
                         )}
                       </For>
                       <Button
                         size="xs"
-                        variant={item.choices.length ? 'ghost' : 'outline'}
-                        aria-label={`Open ${item.title}`}
-                        onClick={() => props.onOpenItem?.(item.id)}
+                        variant={item().choices.length ? 'ghost' : 'outline'}
+                        aria-label={`Open ${item().title}`}
+                        onClick={() => props.onOpenItem?.(item().id)}
                       >
                         Open
                       </Button>
@@ -225,7 +234,7 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
           <Show when={props.roam}>
             {(roam) => (
               <Loading>
-                <RoamRequestInbox roam={roam()} now={props.now} onOpen={props.onOpenRequest} />
+                <RoamRequestInbox roam={roam()} now={now()} onOpen={props.onOpenRequest} />
               </Loading>
             )}
           </Show>

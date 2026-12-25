@@ -38,6 +38,7 @@ import { FileTypeIcon } from '../../file-icons/file-icon'
 import { reviewCopy } from '../model/review'
 import { viewerIsAuthor } from '../model/status'
 import { hostNameOf, type PullRequestView } from '../model/types'
+import { createUnsentText } from '../model/unsent'
 import type { AppActions } from './actions'
 import { ChangeCounts, LoadingRows, StateMessage } from './bits'
 import { ThreadCard } from './conversation'
@@ -66,12 +67,38 @@ let commentSequence = 0
 const newCommentId = () => `c${Date.now().toString(36)}${(commentSequence += 1).toString(36)}`
 
 function fileId(path: string): string {
-  return `dev-scm-file-${path.replace(/[^A-Za-z0-9_-]/g, '-')}`
+  return `dev-scm-file-${encodeURIComponent(path)}`
 }
 
 /** The changed file's type as an icon; decorative, the path names it. */
 function FileKindIcon(props: { path: string }): JSX.Element {
   return <FileTypeIcon path={props.path} />
+}
+
+/** A comment waiting for Submit review, with the way to drop it. */
+function PendingNote(props: {
+  comment: PendingComment
+  label: string
+  onRemove(id: string): void
+}): JSX.Element {
+  return (
+    <div class="dev-scm-thread__comment">
+      <Badge size="sm" variant="warning">
+        {props.label}
+      </Badge>
+      <p class="dev-scm-text flex-1">{props.comment.body}</p>
+      <ActionButton
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        tooltip="Remove this pending comment"
+        aria-label={`Remove pending comment on ${props.comment.path} line ${props.comment.line}`}
+        onClick={() => props.onRemove(props.comment.id)}
+      >
+        <Trash2 aria-hidden="true" />
+      </ActionButton>
+    </div>
+  )
 }
 
 function InlineAnnotations(props: {
@@ -82,6 +109,7 @@ function InlineAnnotations(props: {
   pending: readonly PendingComment[]
   composing: boolean
   client: ScmClient
+  storage: AppStorage
   now: number
   actions: AppActions
   onThread(thread: Thread): void
@@ -89,7 +117,15 @@ function InlineAnnotations(props: {
   onRemove(id: string): void
   onCancel(): void
 }): JSX.Element {
-  const [text, setText] = createSignal('')
+  const text = createUnsentText(
+    untrack(() => `review\n${props.pr.id}\n${props.path}\n${anchorKey(props.anchor)}`)
+  )
+  const add = () => {
+    const body = text.text().trim()
+    if (!body) return
+    text.set('')
+    props.onAdd(body)
+  }
   return (
     <Show when={props.threads.length > 0 || props.pending.length > 0 || props.composing}>
       <div class="dev-scm-diff__inline">
@@ -100,6 +136,7 @@ function InlineAnnotations(props: {
                 thread={thread}
                 pr={props.pr}
                 client={props.client}
+                storage={props.storage}
                 now={props.now}
                 actions={props.actions}
                 onChanged={props.onThread}
@@ -108,22 +145,7 @@ function InlineAnnotations(props: {
           </For>
           <For each={props.pending}>
             {(comment) => (
-              <div class="dev-scm-thread__comment">
-                <Badge size="sm" variant="warning">
-                  Pending
-                </Badge>
-                <p class="dev-scm-text flex-1">{comment.body}</p>
-                <ActionButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  tooltip="Remove this pending comment"
-                  aria-label={`Remove pending comment on ${props.path} line ${props.anchor.line}`}
-                  onClick={() => props.onRemove(comment.id)}
-                >
-                  <Trash2 aria-hidden="true" />
-                </ActionButton>
-              </div>
+              <PendingNote comment={comment} label="Pending" onRemove={props.onRemove} />
             )}
           </For>
           <Show when={props.composing}>
@@ -134,14 +156,13 @@ function InlineAnnotations(props: {
                 ref={focusOnMount}
                 placeholder="Add a review comment"
                 aria-label={`Review comment on ${props.path} line ${props.anchor.line}`}
-                value={text()}
-                onInput={(event) => setText(event.currentTarget.value)}
+                value={text.text()}
+                onInput={(event) => text.set(event.currentTarget.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Escape') props.onCancel()
-                  if (matchShortcut(event, 'focus.submit') && text().trim()) {
+                  if (event.key === 'Escape' && !event.isComposing) props.onCancel()
+                  if (matchShortcut(event, 'focus.submit') && text.text().trim()) {
                     event.preventDefault()
-                    props.onAdd(text().trim())
-                    setText('')
+                    add()
                   }
                 }}
               />
@@ -153,11 +174,8 @@ function InlineAnnotations(props: {
                   type="button"
                   variant="secondary"
                   size="sm"
-                  disabled={text().trim().length === 0}
-                  onClick={() => {
-                    props.onAdd(text().trim())
-                    setText('')
-                  }}
+                  disabled={text.text().trim().length === 0}
+                  onClick={add}
                 >
                   Add to review
                 </Button>
@@ -178,6 +196,7 @@ function FileDiff(props: {
   pending: readonly PendingComment[]
   composer: Composer | undefined
   client: ScmClient
+  storage: AppStorage
   now: number
   actions: AppActions
   onComment(anchor: DiffAnchor): void
@@ -223,6 +242,7 @@ function FileDiff(props: {
         pending={pendingAt().get(key) ?? NONE}
         composing={composingAt() === key}
         client={props.client}
+        storage={props.storage}
         now={props.now}
         actions={props.actions}
         onThread={props.onThread}
@@ -350,13 +370,34 @@ export function FilesChanged(props: {
     { key: 'scm-review-stale', tone: 'warning' }
   )
 
+  /** Pending comments no diff row can show: a push took their line or file away. The provider
+   *  refuses a review that holds one, so the review form lists them. */
+  const stranded = createMemo(() => {
+    if (!reviewOpen() || !props.files || draft().comments.length === 0) return NONE
+    return draft().comments.filter((comment) => {
+      const patch = props.files?.find((file) => file.path === comment.path)?.patch
+      return !parsePatch(patch ?? '').some((row) => {
+        const anchor = anchorOf(row)
+        return anchor !== undefined && anchorKey(anchor) === anchorKey(comment)
+      })
+    })
+  })
+  const removeComment = (id: string) =>
+    updateDraft((current) => ({
+      ...current,
+      comments: current.comments.filter((comment) => comment.id !== id),
+    }))
+
   const submit = async () => {
     const current = draft()
+    // Read now: by the time the review lands, another pull request or none can be open.
+    const { id, headSha } = props.pr
+    const storage = props.storage
     setSubmitting(true)
     try {
       const item = await props.client.submitReview(
-        props.pr.id,
-        props.pr.headSha,
+        id,
+        headSha,
         verdict(),
         current.body.trim(),
         current.comments.map((comment) => ({
@@ -367,7 +408,17 @@ export function FilesChanged(props: {
           body: comment.body,
         }))
       )
-      updateDraft(() => ({ headSha: props.pr.headSha, body: '', verdict: 'comment', comments: [] }))
+      // Only what was sent goes: the diff stays open for comments while a review is on its way.
+      const sent = new Set(current.comments.map((comment) => comment.id))
+      const left = draft()
+      const next: ReviewDraft = {
+        headSha,
+        body: left.body === current.body ? '' : left.body,
+        verdict: 'comment',
+        comments: left.comments.filter((comment) => !sent.has(comment.id)),
+      }
+      setDraft(next)
+      storage.saveDraft(id, next)
       setReviewOpen(false)
       props.actions.notify('Review submitted.', 'success')
       props.onSubmitted(item)
@@ -461,6 +512,15 @@ export function FilesChanged(props: {
                     />
                   </Show>
                 </RadioGroup>
+                <For each={stranded()}>
+                  {(comment) => (
+                    <PendingNote
+                      comment={comment}
+                      label={`${splitPath(comment.path).name}:${comment.line} is gone`}
+                      onRemove={removeComment}
+                    />
+                  )}
+                </For>
                 <div class="dev-scm-form__footer">
                   <span class="dev-scm-caption flex-1">
                     {draft().comments.length === 1
@@ -614,7 +674,7 @@ export function FilesChanged(props: {
                         aria-label={`Viewed ${file.path}`}
                       />
                     </div>
-                    <Show when={!viewed().has(file.path)}>
+                    <Show when={!viewed().has(file.path) || composer()?.path === file.path}>
                       <FileDiff
                         file={file}
                         pr={props.pr}
@@ -625,6 +685,7 @@ export function FilesChanged(props: {
                         // composer opened or closed.
                         composer={composer()}
                         client={props.client}
+                        storage={props.storage}
                         now={props.now}
                         actions={props.actions}
                         onComment={(anchor) => setComposer({ path: file.path, anchor })}
@@ -632,7 +693,10 @@ export function FilesChanged(props: {
                         onAdd={(anchor, body) => {
                           updateDraft((current) => ({
                             ...current,
-                            headSha: props.pr.headSha,
+                            // The head the first comment was written on: a later one must not
+                            // hide that the branch moved under it.
+                            headSha:
+                              current.comments.length > 0 ? current.headSha : props.pr.headSha,
                             comments: [
                               ...current.comments,
                               {
@@ -646,12 +710,7 @@ export function FilesChanged(props: {
                           }))
                           setComposer(undefined)
                         }}
-                        onRemove={(id) =>
-                          updateDraft((current) => ({
-                            ...current,
-                            comments: current.comments.filter((comment) => comment.id !== id),
-                          }))
-                        }
+                        onRemove={removeComment}
                         onCancel={() => setComposer(undefined)}
                       />
                     </Show>

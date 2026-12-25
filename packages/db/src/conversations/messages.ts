@@ -20,7 +20,8 @@ import {
   loadGroupRoster,
   loadGroupSharingGrants,
 } from '../group-participation-store'
-import { filterVisibleMessageRows } from '../message-visibility'
+import { canReferenceMessage, filterVisibleMessageRows } from '../message-visibility'
+import { requireProjectAccessScope } from '../project-access'
 import { compareByStableKey, hashPayload, stableKey } from '../stable-hash'
 import { reopenTasksForChannelMessage } from '../tasks'
 import { appendWorkspaceEvent, inReadSnapshot } from '../transactions'
@@ -387,6 +388,12 @@ async function createMessageWithBodyPolicy(
       ...new Map((input.mentions ?? []).map((entry) => [stableKey(entry), entry])).values(),
     ].toSorted(compareByStableKey)
     await validateParticipants(transaction, workspaceId, mentions)
+    // A runtime result closes a turn already under way, so only a sender's own message is refused
+    // for reaching the reference limit.
+    const mayReference = async (row: MessageRow) =>
+      runtimeResult
+        ? (await filterVisibleMessageRows(transaction, [row])).length > 0
+        : canReferenceMessage(transaction, row)
     let reply: MessageRow | undefined
     if (input.replyToMessageId) {
       reply = await requireMessage(transaction, workspaceId, input.replyToMessageId)
@@ -394,16 +401,14 @@ async function createMessageWithBodyPolicy(
         throw new Error('Message reply conflict')
       // `replyToMessageId` may be supplied without a thread root. It still names a message, so
       // creation must not disclose or link to a message whose ancestry the writer cannot see.
-      if (!(await filterVisibleMessageRows(transaction, [reply])).length)
-        throw new Error('Message unavailable')
+      if (!(await mayReference(reply))) throw new Error('Message unavailable')
     }
     if (input.threadRootMessageId) {
       const root = await requireMessage(transaction, workspaceId, input.threadRootMessageId)
       if (root.channelId !== channelId || root.threadRootMessageId)
         throw new Error('Message thread conflict')
       // A writer cannot join a thread they cannot see; it is refused as a missing message.
-      if (!(await filterVisibleMessageRows(transaction, [root])).length)
-        throw new Error('Message unavailable')
+      if (!(await mayReference(root))) throw new Error('Message unavailable')
       if (reply && (reply.threadRootMessageId ?? reply.id) !== root.id)
         throw new Error('Message thread conflict')
     }
@@ -1230,6 +1235,17 @@ export async function deleteMessage(
     // A message the writer cannot see is unavailable to change, before any version check can tell.
     if ((await filterVisibleMessageRows(transaction, [message])).length === 0)
       throw new Error('Message unavailable')
+    // Another person's words are only theirs, or an owner's or admin's, to remove. What an Agent or
+    // the product said has no author to ask, so anyone who writes here may.
+    if (message.senderKind === 'user' && message.senderUserId !== principal.userId) {
+      const access = await requireProjectAccessScope(
+        transaction,
+        workspaceId,
+        principal,
+        'Message unavailable'
+      )
+      if (!access.privileged) throw new Error('Message unavailable')
+    }
     if (message.deletedAt) throw new Error('Message unavailable')
     if (message.version !== expectedVersion) throw new Error('Message version conflict')
     const now = new Date()

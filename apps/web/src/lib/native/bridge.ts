@@ -37,7 +37,15 @@ export function tapFeedback(): void {
     .catch(() => undefined)
 }
 
-const OPENED_LINK = 'octy:opened-link'
+/**
+ * The links this run of the app opened. Not one of the `octy:` keys, which signing out removes: the
+ * app would open its first link again for whoever signs in next.
+ */
+const OPENED_LINKS = 'octy-opened-links'
+const openedLinks = () => (sessionStorage.getItem(OPENED_LINKS) ?? '').split('\n')
+const noteOpenedLink = (url: string) =>
+  sessionStorage.setItem(OPENED_LINKS, [...new Set([...openedLinks(), url])].join('\n'))
+
 const OPEN_OVERLAY =
   '[role="dialog"][data-expanded], [role="alertdialog"][data-expanded], [role="menu"][data-expanded], [role="listbox"][data-expanded]'
 
@@ -67,7 +75,7 @@ export function watchNativeApp(
     }
     keep(
       await app.addListener('appUrlOpen', ({ url }) => {
-        sessionStorage.setItem(OPENED_LINK, url)
+        noteOpenedLink(url)
         follow(url)
       })
     )
@@ -86,11 +94,11 @@ export function watchNativeApp(
         else void app.minimizeApp()
       })
     )
-    // The link that started the app. The app keeps answering with it, so it opens once: sign-in and
-    // a reload both load this page again.
+    // The link that started the app. The app keeps answering with it, whatever it opened since, so it
+    // opens once: sign-in and a reload both load this page again.
     const launch = await app.getLaunchUrl()
-    if (stopped || !launch?.url || sessionStorage.getItem(OPENED_LINK) === launch.url) return
-    sessionStorage.setItem(OPENED_LINK, launch.url)
+    if (stopped || !launch?.url || openedLinks().includes(launch.url)) return
+    noteOpenedLink(launch.url)
     follow(launch.url)
   }
   void start().catch((error: unknown) => console.warn('[octy] The app bridge did not start', error))

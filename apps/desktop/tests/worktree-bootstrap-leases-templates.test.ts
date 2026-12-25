@@ -35,6 +35,7 @@ import {
   computeValidityDigest,
 } from '../shell/src/dev-runtime/worktrees/templates'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
+import { until } from '../../../packages/dev-view/tests/until'
 import { git, initRepo, scope } from './worktree-fixtures'
 
 // Below this, a 32 MiB byte copy is cache-speed and a clone-vs-copy ratio measures only jitter:
@@ -343,6 +344,59 @@ describe('approved bootstrap', () => {
       }
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test('a step ends when its program does, and a cancel stops what that program started', async () => {
+    const dir = scratch()
+    const { repo, worktree, identity } = worktreeFixture(dir)
+    const sleepers = join(dir, 'sleepers')
+    // As `npm install` starting a daemon: the child keeps the step's output open.
+    const step = (wait: boolean) => ({
+      id: 'wf',
+      version: 1,
+      steps: [
+        {
+          id: 'spawns',
+          argv: [
+            process.execPath,
+            '-e',
+            `const child = Bun.spawn(['sleep', '60'], { stdout: 'inherit', stderr: 'inherit' })
+             require('fs').writeFileSync(${JSON.stringify(sleepers)}, String(child.pid))
+             ${wait ? 'await child.exited' : 'process.exit(0)'}`,
+          ],
+        },
+      ],
+    })
+    const run = (workflow: BootstrapWorkflow, signal?: AbortSignal) =>
+      createBootstrapRunner().run({
+        worktreeRoot: worktree,
+        worktreeIdentity: identity,
+        workflow,
+        approval: approvalFor(workflow, repo),
+        scope,
+        canonicalRepoRoot: repo,
+        ...(signal ? { signal } : {}),
+      })
+    const childGone = () => {
+      try {
+        process.kill(Number(readFileSync(sleepers, 'utf8')), 0)
+        return false
+      } catch {
+        return true
+      }
+    }
+    expect((await run(step(false)))[0]!.state).toBe('completed')
+    // A service the setup started on purpose goes on.
+    expect(childGone()).toBe(false)
+    process.kill(Number(readFileSync(sleepers, 'utf8')))
+
+    rmSync(sleepers)
+    const abort = new AbortController()
+    const cancelled = run(step(true), abort.signal).catch((error) => error)
+    await until(() => existsSync(sleepers), 'the step to start its program')
+    abort.abort()
+    expect(await cancelled).toMatchObject({ code: 'cancelled' })
+    await until(childGone, 'the cancelled program to stop')
   })
 
   test('a step that floods stdout fails at the output cap instead of retaining it unbounded', async () => {

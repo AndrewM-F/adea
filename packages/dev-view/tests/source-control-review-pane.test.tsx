@@ -3,6 +3,7 @@
 // one structured follow-up to the session that owns the worktree and clear only what was sent.
 // The DOM is registered before the components load because Solid's browser build decides what
 // it is when imported.
+import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -65,7 +66,7 @@ type Command = { operation: string; body: Record<string, unknown> }
 
 const ok = (value: unknown) => ({ ok: true, value })
 
-function fakeRuntime(options: { refuseEnqueue?: () => boolean } = {}) {
+function fakeRuntime(options: { refuseEnqueue?: () => boolean; wholeDiffFails?: boolean } = {}) {
   const calls: Command[] = []
   let queue: { id: string; text: string; bytes: number; state: 'queued' }[] = []
   let version = 1
@@ -105,6 +106,11 @@ function fakeRuntime(options: { refuseEnqueue?: () => boolean } = {}) {
           entries: [{ path: path('src/app.ts'), staged: '.', unstaged: 'M', untracked: false }],
         })
       if (command.operation === 'dev.git.history') return ok({ items: [] })
+      if (command.operation === 'dev.git.diff' && options.wholeDiffFails && !body.path)
+        return {
+          ok: false,
+          error: { code: 'limit_exceeded', retryable: false, message: 'git output is too large' },
+        }
       if (command.operation === 'dev.git.diff')
         return ok({ items: body.mode === 'worktree' ? [HUNK] : [] })
       if (command.operation === 'dev.session.followUps') {
@@ -169,6 +175,8 @@ function mount(runtime: DevRuntimeService) {
 const button = (root: ParentNode, label: string) =>
   root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
 
+const focusedLabel = () => document.activeElement?.getAttribute('aria-label') ?? ''
+
 async function addNoteOnHunk(container: HTMLElement, text: string) {
   await until(() => container.querySelector('[data-sc-row]') !== null, 'the changed file')
   container.querySelector<HTMLButtonElement>('[data-sc-row]')!.click()
@@ -217,6 +225,77 @@ const press = (key: string) =>
   )
 
 describe('review notes in the Source Control pane', () => {
+  test('a note takes the keyboard as it opens, new or edited', async () => {
+    const { container } = mount(fakeRuntime().runtime)
+    await addNoteOnHunk(container, 'Name it')
+    button(container, 'Edit note on src/app.ts lines 11–12')!.click()
+    await until(() => focusedLabel().startsWith('Edit note on'), 'focus in the edited note')
+    expect(document.activeElement?.tagName).toBe('TEXTAREA')
+    const another = button(container, 'Add a review note on hunk 1 of src/app.ts')!
+    another.focus()
+    another.click()
+    await until(() => focusedLabel().startsWith('Review note on'), 'focus in the new note')
+  })
+
+  test('moving the last line of a note being written keeps its text', async () => {
+    const { container } = mount(fakeRuntime().runtime)
+    await until(() => container.querySelector('[data-sc-row]') !== null, 'the changed file')
+    container.querySelector<HTMLButtonElement>('[data-sc-row]')!.click()
+    const noteButton = 'Add a review note on hunk 1 of src/app.ts'
+    await until(() => button(container, noteButton) !== null, 'the hunk note button')
+    button(container, noteButton)!.click()
+    const field = () =>
+      container.querySelector<HTMLTextAreaElement>('[aria-label^="Review note on"]')
+    await until(() => field() !== null, 'the composer')
+    field()!.value = 'Name the magic number'
+    field()!.dispatchEvent(new Event('input', { bubbles: true }))
+    const last = container.querySelector<HTMLInputElement>('[aria-label="Last line"]')!
+    last.value = '11'
+    last.dispatchEvent(new Event('change', { bubbles: true }))
+    await until(() => field()!.getAttribute('aria-label')!.endsWith('line 11'), 'one line')
+    expect(field()!.value).toBe('Name the magic number')
+  })
+
+  test('a review can be sent while another file has a diff too large to read', async () => {
+    const { container } = mount(fakeRuntime({ wholeDiffFails: true }).runtime)
+    await addNoteOnHunk(container, 'Name it')
+    await until(
+      () => container.querySelector('[data-review-state="current"]') !== null,
+      'the note to be checked'
+    )
+  })
+
+  test('a long path in the review list leaves room for Edit and Remove', async () => {
+    const { container } = mount(fakeRuntime().runtime)
+    await addNoteOnHunk(container, 'Name it')
+    const tray = container.querySelector('[aria-label="Pending review"]')!
+    const open = tray.querySelector('button[title^="src/app.ts"]')!
+    // The path gives way and is cut with an ellipsis; a button does not shrink by default.
+    expect(open.classList.contains('shrink-0')).toBe(false)
+    expect(open.classList.contains('min-w-0')).toBe(true)
+    const css = readFileSync(new URL('../src/files/files-pane.css', import.meta.url), 'utf8')
+    expect(css.match(/\.dev-sc__review-note-head \{[^}]*\}/)?.[0]).toContain('flex-wrap: wrap')
+  })
+
+  test('a line origin no line has says so', async () => {
+    const { container } = mount(fakeRuntime().runtime)
+    await until(() => container.querySelector('[data-sc-row]') !== null, 'the changed file')
+    container.querySelector<HTMLButtonElement>('[data-sc-row]')!.click()
+    const origin = () =>
+      container.querySelector<HTMLSelectElement>('select[aria-label="Show lines by origin"]')
+    await until(
+      () => origin() !== null && button(container, 'Stage hunk 1 of src/app.ts') !== null,
+      'the diff'
+    )
+    expect(container.textContent).not.toContain('No lines of this origin')
+    origin()!.value = 'agent'
+    origin()!.dispatchEvent(new Event('change', { bubbles: true }))
+    await until(
+      () => (container.textContent ?? '').includes('No lines of this origin'),
+      'the reason'
+    )
+  })
+
   test('a note survives a remount, a refused send keeps it, and a send clears only it', async () => {
     let refuse = true
     const { runtime, calls } = fakeRuntime({ refuseEnqueue: () => refuse })

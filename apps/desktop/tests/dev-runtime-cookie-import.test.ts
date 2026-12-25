@@ -25,6 +25,7 @@ import {
 import {
   LaneCookieStoreError,
   createChromiumLaneCookieStore,
+  createLiveLaneCookieStore,
   encryptChromiumValue,
 } from '../shell/src/dev-runtime/browser/lane-cookie-store'
 import { createBrowserLaneRegistry } from '../shell/src/dev-runtime/browser/lane-registry'
@@ -544,7 +545,7 @@ describe('cookie import through the provider seam (#610)', () => {
     const profileDirectory = mkdtempSync(join(tmpdir(), 'adea-lane-profile-'))
     const service = createCookieImportService()
     const domains: string[] = []
-    const { providers } = createBrowserProviders({
+    const { providers, setEngine } = createBrowserProviders({
       lanes,
       resolveDns: async () => [],
       ownedServices: () => [],
@@ -582,6 +583,7 @@ describe('cookie import through the provider seam (#610)', () => {
     return {
       lanes,
       providers,
+      setEngine,
       profileDirectory,
       domains,
       cleanup: () => removeScratch(profileDirectory),
@@ -705,6 +707,116 @@ describe('cookie import through the provider seam (#610)', () => {
           })
         )
       ).rejects.toThrow()
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a cookie the running browser does not accept is left out, a lost browser is an error', async () => {
+    const taken: unknown[] = []
+    let refusal = 'Sanitizing cookie failed'
+    const live = createLiveLaneCookieStore(async <T>(_method: string, params?: object) => {
+      const { name } = params as { name: string }
+      if (name === 'odd') throw new Error(refusal)
+      taken.push(name)
+      return { success: true } as T
+    })
+    const cookie = (name: string): ImportedCookie => ({
+      name,
+      value: 'v',
+      domain: '.example.com',
+      path: '/',
+      secure: true,
+      httpOnly: false,
+      sameSite: 'lax',
+    })
+    await live.write([cookie('odd'), cookie('sid')])
+    expect(taken).toEqual(['sid'])
+    refusal = 'the browser is gone'
+    await expect(live.write([cookie('odd')])).rejects.toThrow('the browser is gone')
+  })
+
+  test('a running browser takes the cookies itself, and its file is left alone', async () => {
+    const writes: ImportedCookie[][] = []
+    const { lanes, providers, setEngine, cleanup } = harness({ idle: false, writes })
+    const calls: [string, Record<string, unknown> | undefined][] = []
+    const live = createLiveLaneCookieStore(async <T>(method: string, params?: object) => {
+      calls.push([method, params as Record<string, unknown>])
+      return (
+        method === 'Storage.getCookies'
+          ? {
+              cookies: [
+                {
+                  name: 'old',
+                  value: 'before',
+                  domain: 'www.example.com',
+                  path: '/',
+                  expires: -1,
+                  secure: false,
+                  httpOnly: true,
+                },
+              ],
+            }
+          : { success: true }
+      ) as T
+    })
+    setEngine({ cookies: async () => live } as never)
+    try {
+      const lane = laneOf(lanes)
+      const plan = (await providers['dev.browser.cookieImportPlan']!(
+        command('dev.browser.cookieImportPlan', {
+          browserLaneId: lane.id,
+          expectedGeneration: lane.generation,
+          sourceProfileId: 'chrome:Test',
+          domains: ['example.com'],
+        })
+      )) as Record<string, unknown>
+      const result = await providers['dev.browser.cookieImportCommit']!(
+        command('dev.browser.cookieImportCommit', {
+          browserLaneId: lane.id,
+          expectedGeneration: lane.generation,
+          planId: plan.id,
+          planDigest: plan.digest,
+        })
+      )
+      expect(result).toMatchObject({ imported: 1, rolledBack: false })
+      expect(calls.slice(1)).toEqual([
+        ['Network.deleteCookies', { name: 'old', domain: 'www.example.com', path: '/' }],
+        [
+          'Network.setCookie',
+          {
+            name: 'session',
+            value: 'imported-value',
+            domain: '.example.com',
+            path: '/',
+            secure: true,
+            httpOnly: false,
+            sameSite: 'Lax',
+          },
+        ],
+      ])
+      expect(writes).toEqual([])
+      // A cookie of one host is set by address, or Chrome gives it to every subdomain. Chrome
+      // refuses None on one that is not Secure.
+      await live.write([
+        {
+          name: 'one',
+          value: '1',
+          domain: 'www.example.com',
+          path: '/app',
+          secure: false,
+          httpOnly: false,
+          sameSite: 'no_restriction',
+        },
+      ])
+      expect(calls.at(-1)?.[1]).toEqual({
+        name: 'one',
+        value: '1',
+        url: 'http://www.example.com/app',
+        path: '/app',
+        secure: false,
+        httpOnly: false,
+      })
     } finally {
       cleanup()
     }

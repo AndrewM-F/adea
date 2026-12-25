@@ -47,6 +47,110 @@ describe('durable host store permissions', () => {
   })
 })
 
+// A write to a disk that is almost full stores what fits and reports no error. The process file
+// size limit does the same. Windows has no such limit to test with.
+test.skipIf(process.platform === 'win32')(
+  'a file the disk has no room for keeps its old content and leaves nothing behind',
+  () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-full-'))
+    const shell = join(import.meta.dir, '../shell/src')
+    try {
+      const script = join(root, 'save.ts')
+      writeFileSync(
+        script,
+        `import { createDurableJsonStore, writeOwnerOnlyAtomic } from '${shell}/dev-runtime/host-store'
+import { writeFileAtomicSync } from '${shell}/atomic-file'
+const [root, size] = [process.argv[2]!, Number(process.argv[3])]
+const text = 'x'.repeat(size)
+const refused: boolean[] = []
+const attempt = (run: () => unknown) => {
+  try { run(); refused.push(false) } catch { refused.push(true) }
+}
+attempt(() =>
+  createDurableJsonStore({ file: root + '/state/store.json', schemaVersion: 1, label: 'test' }).save([text]))
+attempt(() => writeOwnerOnlyAtomic(root + '/state/owner', text))
+attempt(() => writeFileAtomicSync(root + '/state/atomic', text))
+console.log(JSON.stringify(refused))
+`
+      )
+      const save = (size: number) => {
+        const run = Bun.spawnSync(
+          [
+            '/bin/sh',
+            '-c',
+            'ulimit -f 200; exec "$@"',
+            'sh',
+            process.execPath,
+            script,
+            root,
+            `${size}`,
+          ],
+          { env: { ...process.env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' } }
+        )
+        return JSON.parse(run.stdout.toString()) as boolean[]
+      }
+      expect(save(10)).toEqual([false, false, false])
+      const files = readdirSync(join(root, 'state')).toSorted()
+      expect(save(400_000)).toEqual([true, true, true])
+      expect(readdirSync(join(root, 'state')).toSorted()).toEqual(files)
+      for (const name of ['store.json', 'owner', 'atomic'])
+        expect(readFileSync(join(root, 'state', name), 'utf8')).toContain('x'.repeat(10))
+      expect(
+        createDurableJsonStore<string>({
+          file: join(root, 'state', 'store.json'),
+          schemaVersion: 1,
+          label: 'test',
+        }).load().records
+      ).toEqual(['x'.repeat(10)])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+)
+
+test.skipIf(process.platform === 'win32')(
+  'a change the disk refuses leaves the database as it was, with no copies beside it',
+  () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-sqlite-store-full-'))
+    try {
+      const script = join(root, 'commit.ts')
+      writeFileSync(
+        script,
+        `import { createDurableSqliteStore } from '${join(import.meta.dir, '../shell/src')}/dev-runtime/host-store'
+const store = createDurableSqliteStore({ file: process.argv[2]!, schemaVersion: 1, label: 'test' })
+store.load()
+store.save([{ value: 'kept' }])
+const codes: string[] = []
+for (let index = 0; index < 3; index += 1) {
+  try { store.commit({ upserts: [{ id: 'large', value: 'x'.repeat(400_000) }] }); codes.push('ok') }
+  catch (error) { codes.push((error as { code: string }).code) }
+}
+console.log(JSON.stringify(codes))
+`
+      )
+      const file = join(root, 'state', 'records.sqlite3')
+      const run = Bun.spawnSync([
+        '/bin/sh',
+        '-c',
+        'ulimit -f 200; exec "$@"',
+        'sh',
+        process.execPath,
+        script,
+        file,
+      ])
+      expect(JSON.parse(run.stdout.toString())).toEqual(Array(3).fill('unavailable'))
+      expect(readdirSync(join(root, 'state')).filter((name) => name.includes('corrupt'))).toEqual(
+        []
+      )
+      expect(
+        createDurableSqliteStore({ file, schemaVersion: 1, label: 'test' }).load().records
+      ).toEqual([{ value: 'kept' }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+)
+
 const scope = {
   accountId: 'account-a',
   workspaceId: 'workspace-a',

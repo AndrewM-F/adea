@@ -222,13 +222,13 @@ function Segmented<T extends string>(props: {
   onChange: (value: T) => void
 }): JSX.Element {
   return (
-    <div role="group" aria-label={props.label} class="flex gap-1">
+    <div role="group" aria-label={props.label} class="flex flex-wrap gap-1">
       <For each={props.options}>
         {([value, text]) => (
           <Button
             type="button"
             size="sm"
-            variant={props.value === value ? 'secondary' : 'ghost'}
+            variant={props.value === value ? 'subtle' : 'ghost'}
             aria-pressed={props.value === value ? 'true' : 'false'}
             onClick={() => props.onChange(value)}
           >
@@ -256,7 +256,10 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
   // A reveal in this list answers a "Go to" without persisting a scope change.
   const [scopeOverride, setScopeOverride] = createSignal<HistoryScope>()
   const scope = () => scopeOverride() ?? props.scope ?? 'session'
-  const nowMs = () => props.nowMs?.() ?? Date.now()
+  const [clock, setClock] = createSignal(Date.now())
+  const ticker = setInterval(() => setClock(Date.now()), 60_000)
+  onCleanup(() => clearInterval(ticker))
+  const nowMs = () => props.nowMs?.() ?? clock()
   const idPrefix = `dev-history-${Math.random().toString(36).slice(2, 8)}`
   const allSessions = () => scope() === 'all' && props.all !== undefined && tab() === 'turns'
   let body: HTMLDivElement | undefined

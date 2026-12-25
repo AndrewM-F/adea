@@ -65,13 +65,16 @@ const penpot = {
 }
 const saved: State = { canvases: [], connections: [penpot] }
 
-function fakeRuntime(options: { refuseSave?: boolean } = {}) {
+function fakeRuntime(options: { refuseSave?: boolean; refuseReads?: number } = {}) {
   const saves: State[] = []
   let current = saved
+  let refusedReads = options.refuseReads ?? 0
   const runtime = {
     state: () => ({ status: 'ready' }),
     preferenceScope: () => scope,
     execute: async (command: { operation: string; body: State }) => {
+      if (command.operation === 'dev.design.state' && refusedReads-- > 0)
+        return { ok: false, error: { code: 'unavailable', message: 'The runtime is busy.' } }
       if (command.operation === 'dev.design.state') return { ok: true, value: current }
       if (command.operation === 'dev.design.save') {
         saves.push(command.body)
@@ -83,7 +86,11 @@ function fakeRuntime(options: { refuseSave?: boolean } = {}) {
       return { ok: false, error: { code: 'unavailable', message: 'not in this test' } }
     },
   } as unknown as DevRuntimeService
-  return { runtime, saves }
+  /** Another window's change: this one has not read it. */
+  const changeElsewhere = (next: State) => {
+    current = next
+  }
+  return { runtime, saves, changeElsewhere }
 }
 
 const disposers: Array<() => void> = []
@@ -156,6 +163,43 @@ describe('Design tools settings', () => {
     await waitFor(() => toasts.includes('The disk is full.'), 'the error toast')
     expect(view.text()).not.toContain('The disk is full.')
     expect(view.text()).toContain('penpot')
+  })
+
+  test('a list that could not be read says so, and a switch then keeps every saved server', async () => {
+    toasts.length = 0
+    const { runtime, saves } = fakeRuntime({ refuseReads: 1 })
+    const view = mount(runtime)
+    await waitFor(() => toasts.includes('Design tools could not load.'), 'the failed read')
+    view.byLabel('Figma for agents')!.click()
+    await waitFor(() => saves.length === 1, 'a save')
+    expect(saves[0]!.connections).toContainEqual(penpot)
+    await waitFor(() => view.text().includes('penpot'), 'the saved server')
+  })
+
+  test('a change keeps the server another window added meanwhile', async () => {
+    const { runtime, saves, changeElsewhere } = fakeRuntime()
+    const view = mount(runtime)
+    await waitFor(() => view.text().includes('penpot'), 'the saved server')
+    const sketch = { ...penpot, name: 'sketch', mcpUrl: 'http://127.0.0.1:4402/mcp' }
+    changeElsewhere({ canvases: [], connections: [penpot, sketch] })
+    view.byLabel('Figma for agents')!.click()
+    await waitFor(() => saves.length === 1, 'a save')
+    expect(saves[0]!.connections).toContainEqual(sketch)
+    await waitFor(() => view.text().includes('sketch'), 'the other server')
+  })
+
+  test('two switches turned on one after the other are both saved', async () => {
+    const { runtime, saves } = fakeRuntime()
+    const view = mount(runtime)
+    await waitFor(() => view.text().includes('penpot'), 'the saved server')
+    view.byLabel('Figma for agents')!.click()
+    view.byLabel('Canva for agents')!.click()
+    await waitFor(() => saves.length === 2, 'both saves')
+    expect(saves[1]!.connections.map((item) => (item as { name: string }).name)).toEqual([
+      'penpot',
+      'figma',
+      'canva',
+    ])
   })
 
   test('without the desktop runtime it says what is needed', () => {

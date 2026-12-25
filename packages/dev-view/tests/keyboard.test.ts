@@ -7,7 +7,7 @@ import {
   isEditableTarget,
   terminalYieldsChord,
 } from '../src/keyboard'
-import { setShortcutPlatform } from '../src/shortcuts'
+import { resetShortcuts, setShortcutChord, setShortcutPlatform } from '../src/shortcuts'
 import type { DevShortcutActions } from '../src/keyboard'
 import { setDevSessionLayout } from '../src/layout/session-layout'
 
@@ -107,6 +107,20 @@ describe('Dev keyboard controller', () => {
     expect(actions.calls).toEqual(['quick-open'])
     controller.dispose()
   })
+  test('a Ctrl chord a person chose on a Mac runs outside a terminal too', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: true })
+    const press = () => target.dispatchEvent(keyEvent({ key: 'g', ctrlKey: true }))
+    press()
+    expect(actions.calls).toEqual([])
+    expect(setShortcutChord('dev.focus-mode', { ctrl: true, key: 'g' })).toEqual({ ok: true })
+    press()
+    resetShortcuts()
+    expect(actions.calls).toEqual(['focus'])
+    controller.dispose()
+  })
+
   test('Ctrl+Shift+F in a terminal is its search off a Mac; focus mode has its own keys there', () => {
     // The terminal pane opens its search on Ctrl+Shift+F (pane-keys.ts), so off a Mac focus mode
     // is Ctrl+Shift+Z, which works from a terminal too. On a Mac, Cmd+Shift+F stays focus mode.

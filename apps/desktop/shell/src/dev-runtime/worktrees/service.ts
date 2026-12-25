@@ -21,7 +21,8 @@
 // create→store→refresh semantics informed the lifecycle states.
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { basename, join, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 
 import { isPathInside, samePath } from '../../path-contains'
 import { nowIso, newRecordId, sameScope, type DevScope } from '../authority'
@@ -41,12 +42,15 @@ import {
 import { WorktreeError, type WorktreeErrorCode } from './errors'
 import { homeWorktreesRoot } from './location'
 import { mapWithConcurrency } from './concurrency'
-import { runGit, runGitChecked, gitRevParse } from './git-run'
+import { GitChildKilledError, runGit, runGitChecked, gitRevParse } from './git-run'
 import {
   directoryIdentity,
+  identityOfPath,
+  isCheckedOut,
   isDangerousCleanupPath,
   isSafeWorktreeBaseDir,
   proveWorktreeRegistration,
+  checkoutMoved,
   readRepoWorktreeAdminFingerprint,
   sameIdentity,
   type FileIdentityValue,
@@ -258,7 +262,7 @@ export type WorktreeServiceOptions = {
    *  selected step has no adapter the step fails closed. */
   stopResource?: (resource: { id: string; kind: string }) => Promise<void>
   protectedBranches?: (repo: RepoRecord) => ReadonlyArray<string>
-  /** Registration cleanup (`git worktree prune`). Defaults to Git itself; the
+  /** Registration cleanup. Defaults to Git removing the one worktree; the
    *  seam lets tests prove the rollback taken when Git refuses. */
   pruneRegistrations?: (repoPath: string) => Promise<{ exitCode: number; stderr: string }>
   /** Trash-sweep staleness policy (entries younger than this are kept). */
@@ -266,6 +270,9 @@ export type WorktreeServiceOptions = {
   /** Prepared worktree pool (latency hedge for New session): how many ready
    *  checkouts to keep per repository. Absent or 0 keeps the pool off. */
   preparedWorktrees?: Readonly<{ size: number; indexSettleMs?: number }>
+  /** How long after a create the new checkout's index is refreshed once (`INDEX_SETTLE_MS`).
+   *  Absent or 0 leaves it as git made it. */
+  settleIndexMs?: number
   /** The repository's own approved worktree setup (adea#396 `.adea/actions.json`), read from the
    *  new checkout after its identity proof. Used only when the create names no workflow; absent,
    *  unapproved or turned off resolves `undefined` and nothing runs. */
@@ -278,11 +285,27 @@ export type WorktreeServiceOptions = {
 }
 
 const FETCH_DEFAULT_TIMEOUT_MS = 60_000
+/** A large checkout, or one whose files come through LFS, takes minutes. */
+const CHECKOUT_TIMEOUT_MS = 10 * 60_000
+
+/** The `<name>` of every `adea/<name>` branch, here and on the remotes as last fetched: made on
+ *  another machine, by a teammate, or kept from a worktree removed long ago. */
+async function adeaBranchNames(repoRoot: string): Promise<string[]> {
+  const listed = await runGit(
+    ['for-each-ref', '--format=%(refname)', 'refs/heads/adea/', 'refs/remotes/*/adea/*'],
+    { cwd: repoRoot }
+  )
+  return listed.stdout
+    .split('\n')
+    .flatMap((ref) => ref.match(/^refs\/(?:heads|remotes\/[^/]+)\/adea\/([^/]+)/)?.[1] ?? [])
+}
 
 function allocateWorktreeName(input: {
   baseDir: string
   requested?: string
   retired: RetiredNameRegistry
+  /** Names a registered worktree, or a branch of the repository or of a remote, already has. */
+  taken: ReadonlyArray<string>
 }): string {
   const isRetired = createRetiredNameLookup(input.retired)
   if (input.requested !== undefined) {
@@ -306,7 +329,7 @@ function allocateWorktreeName(input: {
   }
   // Live sibling names plus every retired name feed the suggester; the pool
   // degrades to suffixed tiers rather than recycling retired names.
-  const usedNames = new Set<string>()
+  const usedNames = new Set<string>(input.taken)
   for (const name of input.retired.names) usedNames.add(normalizeWorktreeName(name))
   let siblings: string[] = []
   try {
@@ -386,34 +409,46 @@ async function observeGitFacts(input: {
   protectedBranches?: ReadonlyArray<string>
 }): Promise<Partial<CleanupFacts>> {
   const cwd = input.record.canonicalRoot
-  // The person's status settings and the repository's `.gitmodules` may hide files; a deletion
-  // counts them all the same.
-  const statusOut = await runGit(
-    ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'],
-    { cwd }
-  )
-  const { untracked, conflicted, ...status } = parsePorcelainStatus(statusOut.stdout)
-  // A status git could not read proves nothing, so it blocks like modified files do.
-  const dirty = status.dirty || statusOut.exitCode !== 0
+  const folderMissing = folderDeleted(cwd)
+  // Named flags: a person's `status.showUntrackedFiles=no` or the repository's
+  // `.gitmodules` must not hide files a removal deletes.
+  const statusOut = folderMissing
+    ? { exitCode: 0, stdout: '', stderr: '' }
+    : await runGit(
+        ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'],
+        { cwd }
+      )
+  // A status git could not read (a damaged index, a refused folder) says nothing about the files.
+  if (statusOut.exitCode !== 0)
+    throw new WorktreeError(
+      'recovery_required',
+      `the worktree's changes could not be read, so it is kept: ${statusOut.stderr.trim().slice(0, 256)}`
+    )
+  const { dirty, untracked, conflicted } = parsePorcelainStatus(statusOut.stdout)
   const branch = input.record.branchRef
-  // @{upstream} resolves against short branch names, not full refnames.
-  const branchName = branch?.replace('refs/heads/', '')
+  const cwdRepo = { cwd: input.repo.canonicalRoot }
+  let headSha = input.record.headSha
   let upstreamKnown = false
   let ahead: number | null = null
   let behind: number | null = null
   // Only measured without an upstream (`ahead` covers the upstream case);
   // null when it cannot be measured, so cleanup fails closed.
-  let unpushedCommits: number | null = branchName ? 0 : null
-  if (branchName) {
-    const upstream = await runGit(
-      ['rev-parse', '--verify', '--quiet', `${branchName}@{upstream}`],
-      { cwd: input.repo.canonicalRoot }
-    )
-    upstreamKnown = upstream.exitCode === 0
+  let unpushedCommits: number | null = branch ? 0 : null
+  if (branch) {
+    // Always the full refname: a short name also means a tag, a file or a folder called the same.
+    const tip = await runGit(['rev-parse', '--verify', '--quiet', branch], cwdRepo)
+    // The branch as it is now: the record keeps the commit the worktree was made from.
+    if (tip.exitCode === 0) headSha = tip.stdout.trim()
+    const upstream = (
+      await runGit(['for-each-ref', '--format=%(upstream)', branch], cwdRepo)
+    ).stdout.trim()
+    upstreamKnown =
+      upstream !== '' &&
+      (await runGit(['rev-parse', '--verify', '--quiet', upstream], cwdRepo)).exitCode === 0
     if (upstreamKnown) {
       const count = await runGit(
-        ['rev-list', '--left-right', '--count', `${branchName}...${branchName}@{upstream}`],
-        { cwd: input.repo.canonicalRoot }
+        ['rev-list', '--left-right', '--count', `${branch}...${upstream}`, '--'],
+        cwdRepo
       )
       if (count.exitCode === 0) {
         const [left, right] = count.stdout.trim().split('\t')
@@ -421,10 +456,24 @@ async function observeGitFacts(input: {
         behind = Number(right)
       }
     } else {
-      // The full ref: a short branch name may read as an option.
+      // A branch that only points to another one keeps nothing once that one is deleted.
+      const links = await runGit(
+        ['for-each-ref', '--format=%(if)%(symref)%(then)%(refname:lstrip=2)%(end)', 'refs/heads'],
+        cwdRepo
+      )
+      const skipped = [branch.replace(/^refs\/heads\//, ''), ...links.stdout.trim().split(/\n+/)]
       const unpushed = await runGit(
-        ['rev-list', '--count', `refs/heads/${branchName}`, '--not', '--remotes'],
-        { cwd: input.repo.canonicalRoot }
+        [
+          'rev-list',
+          '--count',
+          branch,
+          '--not',
+          '--remotes',
+          ...skipped.filter((name) => name !== '').map((name) => `--exclude=${name}`),
+          '--branches',
+          '--',
+        ],
+        cwdRepo
       )
       const count = unpushed.stdout.trim()
       unpushedCommits = unpushed.exitCode === 0 && /^\d+$/.test(count) ? Number(count) : null
@@ -432,12 +481,14 @@ async function observeGitFacts(input: {
   }
   const entries = await discoverWorktrees(input.repo.canonicalRoot)
   // ADEA's own prepared checkouts (`.adea-prepared`, locked) are never a person's worktree: a
-  // base directory inside the checkout must not read them as nested work (#348 Q05).
+  // base directory inside the checkout must not read them as nested work (#348 Q05). A row whose
+  // folder is gone holds no work either.
   const nested = entries
     .map((entry) => entry.path)
     .filter(
       (path) =>
         !isPreparedPath(path) &&
+        existsSync(path) &&
         !samePath(path, input.record.canonicalRoot) &&
         isPathInside(input.record.canonicalRoot, path)
     )
@@ -454,7 +505,15 @@ async function observeGitFacts(input: {
   } catch {
     gitdirProven = false
   }
+  const listed = entries.find((entry) => samePath(entry.path, input.record.canonicalRoot))
+  // Git still names the commit a deleted folder was at, until its registration goes.
+  const detachedCommits = folderMissing
+    ? listed?.head
+      ? await countDetachedCommits(input.repo.canonicalRoot, listed.head)
+      : 0
+    : await countDetachedCommits(cwd)
   return {
+    ...(headSha !== undefined ? { headSha } : {}),
     dirty,
     untracked,
     conflicted,
@@ -462,12 +521,141 @@ async function observeGitFacts(input: {
     ahead,
     behind,
     unpushedCommits,
-    detachedCommits: await detachedCommitCount(cwd),
+    detachedCommits,
     isDefaultBranch,
     isProtectedBranch,
     nestedWorktrees: nested,
     gitdirProven,
+    submoduleWork: folderMissing ? [] : await listSubmoduleWork(cwd, input.record.baseSha),
+    hiddenChanges: folderMissing ? [] : await listHiddenChanges(cwd),
+    locked: listed?.locked ?? false,
+    folderMissing,
   }
+}
+
+/**
+ * Files changed under a skip-worktree or assume-unchanged mark, which git status and git diff leave
+ * out: read through a copy of the index without the marks. Null when they cannot be read.
+ */
+async function listHiddenChanges(cwd: string): Promise<string[] | null> {
+  const script = [
+    "marked() { git ls-files -v | sed -n 's/^[a-zS] //p'; }",
+    'changed() { git diff --name-only --diff-filter=MT --ignore-submodules=all; }',
+    'test -n "$(marked | head -n 1)" || exit 0',
+    'copy=$(mktemp) && cp "$(git rev-parse --git-path index)" "$copy" || exit 1',
+    'changed > "$copy.shown"',
+    'marked | GIT_INDEX_FILE=$copy git update-index --no-assume-unchanged --stdin',
+    'marked | GIT_INDEX_FILE=$copy git update-index --no-skip-worktree --stdin',
+    'GIT_INDEX_FILE=$copy; export GIT_INDEX_FILE; changed > "$copy.all"; read=$?',
+    'grep -vxF -f "$copy.shown" "$copy.all"',
+    'rm -f "$copy" "$copy.shown" "$copy.all"; exit $read',
+  ]
+  const result = await runGit(['-c', `alias.adea-hidden=!${script.join('; ')};:`, 'adea-hidden'], {
+    cwd,
+  })
+  if (result.exitCode !== 0) return null
+  return result.stdout.split('\n').filter((path) => path !== '')
+}
+
+/**
+ * The repositories inside a worktree that hold work nothing else has: submodules, and a repository
+ * committed as a plain folder, which `.gitmodules` does not name. Removing the worktree removes them
+ * too, and git shows none of it when `submodule.<name>.ignore` is set.
+ */
+async function listSubmoduleWork(cwd: string, baseSha?: string): Promise<string[] | null> {
+  // Filtered by git's own shell: the whole index of a large repository is more than a child may print.
+  const links = await runGit(
+    [
+      '-c',
+      "alias.adea-links=!git -c core.quotePath=false ls-files -s | sed -n '/^160000 /p'",
+      'adea-links',
+    ],
+    { cwd }
+  )
+  if (links.exitCode !== 0) return null
+  const work: string[] = []
+  const read = new Set<string>()
+  for (const line of links.stdout.split('\n')) {
+    const path = line.slice(line.indexOf('\t') + 1)
+    const root = join(cwd, path)
+    // One never checked out here has nothing to lose.
+    if (path === '' || !existsSync(join(root, '.git'))) continue
+    // The commit the base pins came from a remote, even when a shallow clone has no ref to it.
+    const pin = baseSha
+      ? await runGit(['rev-parse', '--verify', '--quiet', `${baseSha}:${path}`], { cwd })
+      : undefined
+    const pinned = pin?.exitCode === 0 ? [pin.stdout.trim()] : []
+    const [changes, stashes, commits] = await Promise.all([
+      runGit(['status', '--porcelain', '--untracked-files=normal'], { cwd: root }),
+      runGit(['stash', 'list'], { cwd: root }),
+      runGit(
+        ['rev-list', '--count', 'HEAD', '--branches', '--not', '--remotes', '--tags', ...pinned],
+        { cwd: root }
+      ),
+    ])
+    // Exactly nothing, and read without an error: anything else may be work.
+    if (
+      [changes, stashes, commits].some((result) => result.exitCode !== 0) ||
+      changes.stdout.trim() !== '' ||
+      stashes.stdout.trim() !== '' ||
+      commits.stdout.trim() !== '0'
+    ) {
+      work.push(path)
+      continue
+    }
+    const nested = await listSubmoduleWork(root)
+    if (nested === null) return null
+    work.push(...nested.map((inner) => `${path}/${inner}`))
+    read.add((await runGit(['rev-parse', '--absolute-git-dir'], { cwd: root })).stdout.trim())
+  }
+  // A submodule the checked-out branch no longer has keeps its commits here all the same.
+  const gitDir = (await proveWorktreeRegistration(cwd))?.gitDir
+  for (const { name, dir } of gitDir ? submoduleGitDirs(join(gitDir, 'modules')) : []) {
+    if (work.includes(name) || [...read].some((known) => isPathInside(known, dir))) continue
+    const commits = await runGit(['rev-list', '--count', '--all', '--not', '--remotes', '--tags'], {
+      cwd: dir,
+      env: { GIT_DIR: dir, GIT_WORK_TREE: '.' },
+    })
+    if (commits.stdout.trim() !== '0') work.push(name)
+  }
+  return work
+}
+
+/** The git folders of a worktree's submodules; a name may hold slashes. */
+function submoduleGitDirs(root: string, prefix = ''): { name: string; dir: string }[] {
+  if (!existsSync(root)) return []
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) => {
+      const name = `${prefix}${entry.name}`
+      const dir = join(root, entry.name)
+      return existsSync(join(dir, 'HEAD'))
+        ? [{ name, dir }, ...submoduleGitDirs(join(dir, 'modules'), `${name}/`)]
+        : submoduleGitDirs(dir, `${name}/`)
+    })
+}
+
+/** Deleted by hand. Throws when the folder that held it is missing too, outside the home folder:
+ *  it may be on a drive that is not mounted, and comes back with its work. */
+function folderDeleted(path: string): boolean {
+  if (lstatSync(path, { throwIfNoEntry: false })) return false
+  if (existsSync(dirname(path)) || isPathInside(homedir(), path)) return true
+  throw new WorktreeError('not_found', `the folder that holds the worktree is missing: ${path}`)
+}
+
+/**
+ * Commits only this checkout's HEAD holds: made on a detached HEAD (or part way through a rebase),
+ * so no branch, tag or remote keeps them once the worktree goes. Null when it cannot be measured.
+ */
+async function countDetachedCommits(cwd: string, head = 'HEAD'): Promise<number | null> {
+  // A branch with no commit yet has nothing to strand.
+  if ((await runGit(['rev-parse', '--verify', '--quiet', head], { cwd })).exitCode !== 0) return 0
+  const stranded = await runGit(
+    ['rev-list', '--count', head, '--not', '--branches', '--tags', '--remotes'],
+    { cwd }
+  )
+  const count = stranded.stdout.trim()
+  return stranded.exitCode === 0 && /^\d+$/.test(count) ? Number(count) : null
 }
 
 async function currentBranchRef(worktreeRoot: string): Promise<string | undefined> {
@@ -475,17 +663,11 @@ async function currentBranchRef(worktreeRoot: string): Promise<string | undefine
   return result.exitCode === 0 ? result.stdout.trim() : undefined
 }
 
-/** Commits a detached HEAD holds that no branch, remote or tag does: deleting the worktree would
- *  leave nothing pointing at them. 0 on a branch; null when git cannot say. */
-async function detachedCommitCount(worktreeRoot: string): Promise<number | null> {
-  if (await currentBranchRef(worktreeRoot)) return 0
-  const result = await runGit(
-    ['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes', '--tags'],
-    { cwd: worktreeRoot }
-  )
-  const count = result.stdout.trim()
-  return result.exitCode === 0 && /^\d+$/.test(count) ? Number(count) : null
-}
+/**
+ * How long a create or a delete waits for its turn in a repository. The create before it may be
+ * running the project's setup (15 minutes a step); one whose process is gone gives way at once.
+ */
+const MUTATION_TURN_MS = 30 * 60_000
 
 export function createWorktreeService(options: WorktreeServiceOptions) {
   const clock = options.clock ?? (() => new Date())
@@ -625,8 +807,10 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     }
     if (repo.kind !== 'git') return
     const dotGit = lstatSync(join(repo.canonicalRoot, '.git'), { throwIfNoEntry: false })
-    if (!dotGit?.isDirectory())
-      throw new WorktreeError('not_git_repo', 'bare repositories are unsupported')
+    if (dotGit?.isDirectory()) return
+    if (!existsSync(repo.canonicalRoot))
+      throw new WorktreeError('not_found', `Project folder is missing: ${repo.canonicalRoot}`)
+    throw new WorktreeError('not_git_repo', 'the project folder is no longer a git repository')
   }
 
   function findWorktree(scope: DevScope, worktreeId: string): WorktreeRecord {
@@ -807,6 +991,9 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     if (existing) return refreshPrimaryHead(existing, repo)
     const { path, identity } = directoryIdentity(repo.canonicalRoot)
     const head = await inspectHead(path)
+    // Two starts on a new project ask at once: the second gets the record the first just made.
+    const made = primaryRecordFor(input.scope, repo.id)
+    if (made) return made
     const record: WorktreeRecord = {
       id: newRecordId(),
       scope: { ...input.scope },
@@ -837,13 +1024,26 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
   /** Re-inspect the primary checkout's branch/HEAD; persists (version + 1,
    *  generation unchanged) only when the observed facts moved. */
   async function refreshPrimaryHead(
-    record: WorktreeRecord,
+    known: WorktreeRecord,
     repo: RepoRecord
   ): Promise<WorktreeRecord> {
-    if (record.kind !== 'primary' || repo.kind !== 'git') return record
-    if (!existsSync(record.canonicalRoot)) return record
-    const head = await inspectHead(record.canonicalRoot)
-    if (head.headRef === record.headRef && head.headSha === record.headSha) return record
+    if (known.kind !== 'primary' || repo.kind !== 'git') return known
+    if (!existsSync(known.canonicalRoot)) return known
+    const head = await inspectHead(known.canonicalRoot)
+    // A rename or archive may have landed while git ran: only the HEAD facts are this call's own.
+    const record = loadWorktrees().find((entry) => entry.id === known.id) ?? known
+    // Every checkout has a branch or a commit; neither means git did not answer.
+    const observed = head.headRef !== undefined || head.headSha !== undefined
+    // A folder replaced at the same path (cloned again, restored) and authorized again: the record
+    // follows the repository's identity, or files and actions refuse the checkout for good.
+    const replaced =
+      !sameIdentity(record.rootIdentity, repo.rootIdentity) &&
+      sameIdentity(identityOfPath(record.canonicalRoot), repo.rootIdentity)
+    if (
+      !replaced &&
+      (!observed || (head.headRef === record.headRef && head.headSha === record.headSha))
+    )
+      return record
     // A detached or unborn HEAD clears the stale fact (undefined is not
     // persisted by the JSON store).
     const next: WorktreeRecord = {
@@ -851,11 +1051,34 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       branchRef: head.headRef,
       headRef: head.headRef,
       headSha: head.headSha,
+      ...(replaced ? { rootIdentity: repo.rootIdentity, generation: record.generation + 1 } : {}),
       version: record.version + 1,
       updatedAt: nowIso(clock),
     }
     putWorktree(next)
     return next
+  }
+
+  let following: Promise<void> | undefined
+  /** Brings every primary checkout's branch up to date before it is listed: nothing reports a
+   *  `git checkout` made in a terminal. Git only runs for a checkout whose HEAD file moved. */
+  function followCheckouts(): Promise<void> {
+    following ??= (async () => {
+      const repos = new Map(loadRepos().map((repo) => [repo.id, repo]))
+      await Promise.all(
+        loadWorktrees().map(async (record) => {
+          if (record.kind !== 'primary' || record.lifecycle !== 'ready') return
+          const repo = repos.get(record.repoId)
+          if (repo && (await checkoutMoved(record.canonicalRoot, record)))
+            await refreshPrimaryHead(record, repo)
+        })
+      )
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        following = undefined
+      })
+    return following
   }
 
   /** Fingerprint-gated refresh: rediscover only when the git admin state
@@ -930,8 +1153,18 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
         sameScope(entry.scope, input.scope) &&
         (input.projectId === undefined || entry.projectId === input.projectId) &&
         (input.repoId === undefined || entry.repoId === input.repoId) &&
-        (input.archived === undefined || entry.archived === input.archived)
+        (input.archived === undefined || entry.archived === input.archived) &&
+        // A deleted worktree keeps its record, but it is not one of the live ones.
+        (input.archived !== false ||
+          (entry.lifecycle !== 'cleaned' && entry.lifecycle !== 'quarantined'))
     )
+  }
+
+  /** Every registered checkout and project folder on this machine, whichever
+   * workspace or account registered it: nothing machine-wide may treat one as
+   * nobody's. */
+  function registeredRoots(): string[] {
+    return [...new Set([...loadRepos(), ...loadWorktrees()].map((entry) => entry.canonicalRoot))]
   }
 
   function assertBaseDirAuthorized(scope: DevScope, baseDir: string): void {
@@ -939,8 +1172,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     // folder the owner authorized): its canonical root must be an ancestor of (or equal to) the
     // base dir.
     const canonicalBase = realpathSync(baseDir)
-    const bookmarks = options.roots.list({ scope })
-    const covering = bookmarks.items.find((entry) => {
+    const covering = options.roots.listAll(scope).find((entry) => {
       if (entry.state !== 'active') return false
       return isPathInside(entry.canonicalRoot, canonicalBase)
     })
@@ -966,6 +1198,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
         repoCommonDir: repo.canonicalRoot,
         operation: 'worktree-create',
         idempotencyKey: input.idempotencyKey,
+        timeoutMs: MUTATION_TURN_MS,
         signal: input.signal,
       },
       () => createWorktreeLocked(input, repo)
@@ -1188,9 +1421,28 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
 
     const baseDir = authorizedBaseDir(input.scope, repo, input.worktreeBaseDir)
     const retired = retiredRegistryFor(repo.canonicalRoot)
-    const name = allocateWorktreeName({ baseDir, requested: input.destinationName, retired })
-    const branchName = input.branchName ?? `adea/${name}`
-    const branchRef = branchName.startsWith('refs/') ? branchName : `refs/heads/${branchName}`
+    // Git keeps a worktree registered while its folder is away. Made again at that path, it loses
+    // the commit it was at and the folder can never be put back.
+    const registered = (await discoverWorktrees(repo.canonicalRoot)).map((entry) => entry.path)
+    const name = allocateWorktreeName({
+      baseDir,
+      requested: input.destinationName,
+      retired,
+      taken: [
+        ...registered.map((path) => basename(path)),
+        ...(input.branchName ? [] : await adeaBranchNames(repo.canonicalRoot)),
+      ],
+    })
+    // `refs/heads/x` names the branch x: passed on, git would make refs/heads/refs/heads/x.
+    const branchName = (input.branchName ?? `adea/${name}`).replace(/^refs\/heads\//, '')
+    // Said here in one line: `git worktree add` reads a leading dash as options and answers with its
+    // whole usage text.
+    const checked = await runGit(['check-ref-format', '--branch', branchName], {
+      cwd: repo.canonicalRoot,
+    })
+    if (checked.exitCode !== 0 || checked.stdout.trim() !== branchName)
+      throw new WorktreeError('invalid_state', `git does not allow the branch name "${branchName}"`)
+    const branchRef = `refs/heads/${branchName}`
     const branchExists =
       (await runGit(['rev-parse', '--verify', '--quiet', branchRef], { cwd: repo.canonicalRoot }))
         .exitCode === 0
@@ -1201,6 +1453,12 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     const worktreePath = join(baseDir, name)
     if (lstatSync(worktreePath, { throwIfNoEntry: false })) {
       throw new WorktreeError('path_collision', `worktree path already exists: ${name}`)
+    }
+    if (registered.some((path) => samePath(path, worktreePath))) {
+      throw new WorktreeError(
+        'path_collision',
+        `"${name}" is still a worktree in git, but its folder is missing. Use another name, or run \`git worktree remove\` on it first.`
+      )
     }
 
     // 5. Create the worktree with argv only, then prove toplevel/gitdir/identity.
@@ -1217,10 +1475,24 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
         })
       : false
     if (!claimed) {
-      await runGitChecked(['worktree', 'add', '-b', branchName, worktreePath, baseSha], {
-        cwd: repo.canonicalRoot,
-        signal: input.signal,
-      })
+      try {
+        await runGitChecked(['worktree', 'add', '-b', branchName, worktreePath, baseSha], {
+          cwd: repo.canonicalRoot,
+          timeoutMs: CHECKOUT_TIMEOUT_MS,
+          signal: input.signal,
+        })
+      } catch (error) {
+        // A failing post-checkout hook (git-lfs or husky not installed) fails the command, but
+        // git runs it last and keeps the finished worktree.
+        const made =
+          !(error instanceof GitChildKilledError) &&
+          (await isCheckedOut(worktreePath, branchRef, baseSha))
+        if (!made) {
+          await discardFailedAdd(repo, { worktreePath, branchRef, baseSha }, error)
+          throw error
+        }
+        log('worktree.post_checkout_hook', repo.id, 'failed')
+      }
     }
     const canonicalWorktree = realpathSync(worktreePath)
     const toplevel = (
@@ -1390,11 +1662,14 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       worktreeGeneration: finalRecord.generation,
       ownerKind: 'terminal',
       ownerId: 'terminal:startup',
+      // Until its first terminal or agent has started; what runs then is asked for by itself.
+      ttlSeconds: 60,
     })
     log('worktree.created', finalRecord.id, 'granted', {
       kind: 'managed',
       prepared: claimed ? 'claimed' : 'missed',
     })
+    settleIndex(created.path)
     // Refill for the next New session, at the base this one used.
     if (input.prepareNext !== false)
       preparedPool?.schedule({ repo: poolRepo(repo), baseDir, baseSha })
@@ -1405,6 +1680,41 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       ...(bootstrapOutcomes ? { bootstrapOutcomes } : {}),
       ...(baseFetchFailed ? { baseNotUpdated: { remote: baseFetchFailed } } : {}),
     }
+  }
+
+  /**
+   * Files written in the same second as the index look possibly changed, and Adea's own reads take
+   * no lock to record that they are not: every status would read all of them again, for good. One
+   * status that may write the index settles it. It gives way when something else holds the index.
+   */
+  function settleIndex(cwd: string): void {
+    if (!options.settleIndexMs) return
+    setTimeout(() => {
+      if (!existsSync(cwd)) return
+      void runGit(['-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=no'], {
+        cwd,
+        env: { GIT_OPTIONAL_LOCKS: '1' },
+      }).catch(() => undefined)
+    }, options.settleIndexMs).unref?.()
+  }
+
+  /**
+   * Clears what a failed `git worktree add -b` left: git removes the folder but keeps the branch,
+   * so the same name was refused on the next try. Only the branch this create made, and only while
+   * it still points at the base. Nothing is touched while the git child may still be writing.
+   */
+  async function discardFailedAdd(
+    repo: RepoRecord,
+    made: { worktreePath: string; branchRef: string; baseSha: string },
+    error: unknown
+  ): Promise<void> {
+    if (error instanceof GitChildKilledError && !error.exited) return
+    const cwd = repo.canonicalRoot
+    for (const args of [
+      ['worktree', 'remove', '--force', '--force', made.worktreePath],
+      ['update-ref', '-d', made.branchRef, made.baseSha],
+    ])
+      await runGit(args, { cwd }).catch(() => undefined)
   }
 
   /** Adopt an external worktree after canonical path/gitdir validation. */
@@ -1423,18 +1733,22 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     })
     // Each checkout is represented exactly once: a path that already has a
     // live record (managed, external, or the primary) is not re-adopted.
-    const recorded = loadWorktrees().find(
-      (entry) =>
-        sameScope(entry.scope, input.scope) &&
-        entry.canonicalRoot === proof.canonicalRoot &&
-        entry.lifecycle !== 'cleaned' &&
-        entry.lifecycle !== 'quarantined'
-    )
-    if (recorded) {
-      throw new WorktreeError('invalid_state', 'this checkout already has a worktree record')
+    const refuseRecorded = () => {
+      const recorded = loadWorktrees().find(
+        (entry) =>
+          sameScope(entry.scope, input.scope) &&
+          entry.canonicalRoot === proof.canonicalRoot &&
+          entry.lifecycle !== 'cleaned' &&
+          entry.lifecycle !== 'quarantined'
+      )
+      if (recorded)
+        throw new WorktreeError('invalid_state', 'this checkout already has a worktree record')
     }
+    refuseRecorded()
     const branchRef = await currentBranchRef(proof.canonicalRoot)
     const headSha = await gitRevParse(proof.canonicalRoot, 'HEAD').catch(() => undefined)
+    // Asked twice at once, only the first makes the record.
+    refuseRecorded()
     const record: WorktreeRecord = {
       id: newRecordId(),
       scope: { ...input.scope },
@@ -2024,7 +2338,12 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     const jobId = input.plan.planId
 
     return mutationOwner.withMutation(
-      { repoCommonDir: repo.canonicalRoot, operation: 'worktree-cleanup', idempotencyKey: jobId },
+      {
+        repoCommonDir: repo.canonicalRoot,
+        operation: 'worktree-cleanup',
+        idempotencyKey: jobId,
+        timeoutMs: MUTATION_TURN_MS,
+      },
       async () => {
         const baseAtCommit = observeCleanupFacts({ record: recordAtPlan, repo })
         const observedAtCommit = await observeGitFacts({
@@ -2193,7 +2512,18 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
         let trash:
           | { trashRoot: string; entryName: string; identity: { device: string; inode: string } }
           | undefined
-        if (selected.has('quarantine_worktree')) {
+        // Read while the folder still names it: the registration must be gone at the end.
+        const adminEntry = await worktreeAdminEntryName(recordAtPlan.canonicalRoot).catch(
+          () => null
+        )
+        const folderMissing = input.plan.facts.folderMissing === true
+        if (selected.has('quarantine_worktree') && folderMissing) {
+          stepResults.push({
+            step: 'quarantine_worktree',
+            state: 'skipped',
+            detail: 'the folder was already deleted',
+          })
+        } else if (selected.has('quarantine_worktree')) {
           trash = await runJournaledStep(
             journal,
             { jobId, worktreeId: recordAtPlan.id, step: 'quarantine' },
@@ -2230,31 +2560,36 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
           stepResults.push({ step: 'quarantine_worktree', state: 'completed' })
         }
 
+        const stillRegistered = async () =>
+          (await discoverWorktrees(repo.canonicalRoot)).some((entry) =>
+            samePath(entry.path, recordAtPlan.canonicalRoot)
+          )
+
         // 4. unregister_worktree (git registration cleanup; restore on failure)
         if (selected.has('unregister_worktree')) {
           await runJournaledStep(
             journal,
             { jobId, worktreeId: recordAtPlan.id, step: 'unregister' },
             async () => {
-              const adminEntry = trash
-                ? null
-                : await worktreeAdminEntryName(recordAtPlan.canonicalRoot).catch(() => null)
-              const prune = options.pruneRegistrations
+              const removed = options.pruneRegistrations
                 ? await options.pruneRegistrations(repo.canonicalRoot)
-                : await runGit(['worktree', 'prune'], { cwd: repo.canonicalRoot })
-              if (prune.exitCode !== 0) {
+                : trash || (folderMissing && (await stillRegistered()))
+                  ? // Only this worktree's registration: a prune also forgets every other worktree
+                    // whose folder is away for now (moved by hand, on a drive not mounted).
+                    await runGit(['worktree', 'remove', '--force', recordAtPlan.canonicalRoot], {
+                      cwd: repo.canonicalRoot,
+                    })
+                  : { exitCode: 0, stderr: '' }
+              if (removed.exitCode !== 0) {
                 undoQuarantine('unregister')
                 throw new WorktreeError(
                   'rollback_failed',
-                  `git worktree prune failed: ${prune.stderr.trim().slice(0, 256)}`
+                  `git could not unregister the worktree: ${removed.stderr.trim().slice(0, 256)}`
                 )
               }
               if (adminEntry && adminEntryExists(repoCommonDirFor(repo), adminEntry)) {
                 undoQuarantine('unregister')
-                throw new WorktreeError(
-                  'rollback_failed',
-                  'git registration entry survived the prune'
-                )
+                throw new WorktreeError('rollback_failed', 'the git registration entry survived')
               }
               return { unregistered: true }
             }
@@ -2271,25 +2606,39 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
             )
           }
           const facts = input.plan.facts
-          if (!facts.upstreamKnown || (facts.ahead ?? 0) > 0 || facts.unpushedCommits !== 0) {
+          if ((facts.ahead ?? 0) > 0 || facts.unpushedCommits !== 0) {
             throw new WorktreeError(
               'unpushed',
               'branch deletion requires proven integration (pushed/merged)'
             )
           }
-          await runJournaledStep(
-            journal,
-            { jobId, worktreeId: recordAtPlan.id, step: 'delete_branch' },
-            async () => {
-              await mergeService.deleteBranchIfUnchanged({
-                repoPath: repo.canonicalRoot,
-                branchRef: facts.branchRef!,
-                expectedSha: facts.headSha!,
-              })
-              return { deleted: facts.branchRef }
-            }
+          // Git deletes a branch under the checkout that is on it, and leaves it with no commit.
+          const inUse = (await discoverWorktrees(repo.canonicalRoot)).some(
+            (entry) =>
+              entry.branchRef === facts.branchRef &&
+              !samePath(entry.path, recordAtPlan.canonicalRoot)
           )
-          stepResults.push({ step: 'delete_branch', state: 'completed' })
+          if (inUse) {
+            stepResults.push({
+              step: 'delete_branch',
+              state: 'skipped',
+              detail: 'the branch is checked out in another worktree, so it is kept',
+            })
+          } else {
+            await runJournaledStep(
+              journal,
+              { jobId, worktreeId: recordAtPlan.id, step: 'delete_branch' },
+              async () => {
+                await mergeService.deleteBranchIfUnchanged({
+                  repoPath: repo.canonicalRoot,
+                  branchRef: facts.branchRef!,
+                  expectedSha: facts.headSha!,
+                })
+                return { deleted: facts.branchRef }
+              }
+            )
+            stepResults.push({ step: 'delete_branch', state: 'completed' })
+          }
         }
 
         // 6. delete_quarantine (immediate, identity-proven) or leave for sweep
@@ -2325,11 +2674,10 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
         // Only a plan that actually removed the checkout changes its lifecycle.
         // A narrowed plan (retained data only, a resource stop) leaves the live
         // worktree exactly as it was; it must never be recorded as cleaned.
-        if (trash) {
+        if (trash || (folderMissing && selected.has('quarantine_worktree'))) {
           retireNames(repo.canonicalRoot, [recordAtPlan.name])
-          const finalLifecycle: WorktreeLifecycle = selected.has('delete_quarantine')
-            ? 'cleaned'
-            : 'quarantined'
+          const finalLifecycle: WorktreeLifecycle =
+            !trash || selected.has('delete_quarantine') ? 'cleaned' : 'quarantined'
           putWorktree({
             ...recordAtPlan,
             lifecycle: finalLifecycle,
@@ -2520,6 +2868,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     refreshRepo,
     listRepos: (scope: DevScope) => loadRepos().filter((entry) => sameScope(entry.scope, scope)),
     ensurePrimaryWorktree,
+    followCheckouts,
     createWorktree,
     prepareWorktrees,
     discardPreparedWorktrees,
@@ -2527,6 +2876,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     preparedIdle: () => preparedPool?.idle() ?? Promise.resolve(),
     adoptWorktree,
     listWorktrees,
+    registeredRoots,
     renameWorktree,
     diffSummary,
     getWorktree: (scope: DevScope, worktreeId: string) => findWorktree(scope, worktreeId),

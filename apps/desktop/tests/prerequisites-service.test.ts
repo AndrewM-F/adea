@@ -106,6 +106,7 @@ const memoryDeferrals = (): DeferralStore & { value: Set<PrerequisiteId> } => {
 
 describe('host facts', () => {
   test('reads macOS, Windows and Linux versions', () => {
+    expect(macosMajorFromKernel('25.0.0')).toBe(26)
     expect(macosMajorFromKernel('24.1.0')).toBe(15)
     expect(macosMajorFromKernel('23.0.0')).toBe(14)
     expect(macosMajorFromKernel('19.6.0')).toBeUndefined()
@@ -523,6 +524,19 @@ describe('Docker Sandboxes provider', () => {
     })
   })
 
+  test('Windows finds sbx in its own install folder before PATH knows it', async () => {
+    const sbx = 'C:\\Users\\me\\AppData\\Local\\DockerSandboxes\\bin/sbx.exe'
+    const provider = createDockerSandboxesProvider({
+      facts: windows(),
+      files: files([sbx]),
+      run: runner({
+        [`${sbx} version`]: { exitCode: 0, output: 'sbx version: v0.55.0' },
+        [`${sbx} ls --json --no-input`]: { exitCode: 0, output: '{"sandboxes":[]}' },
+      }),
+    })
+    expect(await provider.probe(false)).toMatchObject({ state: 'ready', version: '0.55.0' })
+  })
+
   test('Windows installs Docker.sbx with winget; timeouts and cancels map through', async () => {
     const winget = 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps/winget.exe'
     const make = (answer: Error | { exitCode: number }) =>
@@ -656,6 +670,30 @@ describe('GitButler provider', () => {
       host,
       facts: mac,
       sleep: async () => abort.abort(),
+    })
+    await expect(provider.install(context(abort.signal))).rejects.toMatchObject({
+      code: 'cancelled',
+    })
+    expect(cancelled()).toBe(1)
+  })
+
+  test('a cancel while the installer is still starting reaches it too', async () => {
+    const abort = new AbortController()
+    const { host, cancelled } = fakeHost([
+      { state: 'installing', phase: 'resolving', percent: 0 },
+      { state: 'installing', phase: 'downloading', percent: 10 },
+      { state: 'idle' },
+    ])
+    const provider = createGitButlerProvider({
+      host: {
+        ...host,
+        install: () => {
+          abort.abort()
+          return host.install()
+        },
+      },
+      facts: mac,
+      sleep: async () => {},
     })
     await expect(provider.install(context(abort.signal))).rejects.toMatchObject({
       code: 'cancelled',
@@ -877,6 +915,16 @@ describe('prerequisite service', () => {
     await svc.settled()
     await svc.install('git')
     expect(git.installs()).toBe(1)
+  })
+
+  test('two installs asked for at once start one job', async () => {
+    const git = scripted('git', missing)
+    const { svc } = service(git.provider)
+    await Promise.all([svc.install('git'), svc.install('git')])
+    expect(git.installs()).toBe(1)
+    await svc.cancel('git')
+    await svc.settled()
+    expect(item(await svc.status(), 'git').job.state).toBe('idle')
   })
 
   test('refuses an install ADEA cannot run, with the reason', async () => {

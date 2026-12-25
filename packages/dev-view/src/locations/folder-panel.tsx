@@ -33,8 +33,12 @@ function createController(props: { runtime: DevRuntimeService; scope: Scope; roo
   })
 }
 
-function FolderText(props: { folder: FolderController; noticeKey: string }) {
-  createNoticeToast(() => props.folder.error(), { key: props.noticeKey })
+function FolderText(props: {
+  folder: FolderController
+  error: string | undefined
+  noticeKey: string
+}) {
+  createNoticeToast(() => props.error, { key: props.noticeKey })
   return (
     <>
       <Show when={props.folder.preview()}>
@@ -116,7 +120,7 @@ export function LocationFilesPane(props: {
       <Show when={!folder.loading() && folder.entries().length === 0 && !folder.error()}>
         <p class="px-3 text-xs text-muted-foreground">This folder is empty.</p>
       </Show>
-      <FolderText folder={folder} noticeKey="location-files-error" />
+      <FolderText folder={folder} error={folder.error()} noticeKey="location-files-error" />
     </section>
   )
 }
@@ -164,9 +168,7 @@ export function LocationChangesPane(props: {
                   size="sm"
                   variant="ghost"
                   class="max-w-full"
-                  onClick={() =>
-                    void folder.showChange(entry.path, entry.index !== ' ' && entry.index !== '?')
-                  }
+                  onClick={() => void folder.showChange(entry)}
                 >
                   <span class="me-1 shrink-0 text-xs text-muted-foreground">
                     {changeLabel(entry.index, entry.worktree)}
@@ -183,7 +185,11 @@ export function LocationChangesPane(props: {
           <p class="px-3 text-xs text-muted-foreground">No changes.</p>
         </Show>
       </Show>
-      <FolderText folder={folder} noticeKey="location-changes-error" />
+      <FolderText
+        folder={folder}
+        error={folder.error() ?? folder.gitError()}
+        noticeKey="location-changes-error"
+      />
     </section>
   )
 }

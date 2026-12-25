@@ -56,7 +56,11 @@ function summary(
 ): string {
   if (!hasService) return 'Needs ADEA Desktop on this computer.'
   if (!status) return 'Checking…'
-  const [first, ...rest] = status.connections
+  const [first, ...rest] = status.connections.toSorted(
+    (left, right) => Number(right.binding.paired) - Number(left.binding.paired)
+  )
+  if (first && !first.binding.paired)
+    return `@${first.binding.username} is not paired with ${first.agent} yet.`
   if (first) {
     const others = rest.length > 0 ? ` and ${rest.length} more` : ''
     return `@${first.binding.username} talks to ${first.agent}${others}.`
@@ -164,6 +168,7 @@ export function MessagingSettingsSection(props: {
                 provider={provider}
                 agents={agents()}
                 service={current()}
+                onChanged={() => void read()}
                 onClose={() => {
                   setOpen(undefined)
                   void read()

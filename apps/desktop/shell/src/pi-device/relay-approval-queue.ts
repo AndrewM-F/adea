@@ -24,8 +24,12 @@ export function createRelayApprovalQueue<
     return true
   }
   return {
-    /** Asks the person and resolves with their answer; no answer in time is a decline. */
-    confirm(prompt: Prompt): Promise<RelayApprovalDecision> {
+    /**
+     * Asks the person and resolves with their answer; no answer in time is a decline. `withdrawn`
+     * takes the question back: it was answered elsewhere, or whoever asked it stopped.
+     */
+    confirm(prompt: Prompt, withdrawn?: AbortSignal): Promise<RelayApprovalDecision> {
+      if (withdrawn?.aborted) return Promise.resolve(false)
       // A request asked again replaces its earlier question, which is declined.
       settle(prompt.requestId, false)
       return new Promise<RelayApprovalDecision>((resolve) => {
@@ -33,10 +37,14 @@ export function createRelayApprovalQueue<
           () => settle(prompt.requestId, false),
           options.timeoutMs ?? RELAY_APPROVAL_TIMEOUT_MS
         )
+        // Settling removes the listener, so this never ends a later question by the same id.
+        const withdraw = () => settle(prompt.requestId, false)
+        withdrawn?.addEventListener('abort', withdraw, { once: true })
         waiting.set(prompt.requestId, {
           prompt: Object.freeze({ ...prompt }),
           settle: (approved) => {
             clearTimeout(timer)
+            withdrawn?.removeEventListener('abort', withdraw)
             resolve(approved)
           },
         })

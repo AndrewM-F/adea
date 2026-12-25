@@ -96,9 +96,11 @@ export function GuestLinkSettings(props: { client: Relay; workspaceId: string })
   )
 
   const save = async (enabled: boolean) => {
+    const workspaceId = props.workspaceId
     setSaving(true)
     try {
-      setPolicy(await saveGuestLinkPolicy(props.client, props.workspaceId, enabled))
+      const saved = await saveGuestLinkPolicy(props.client, workspaceId, enabled)
+      if (workspaceId === props.workspaceId) setPolicy(saved)
       toast.success(enabled ? 'Guest links are on' : 'Guest links are off', {
         description: enabled
           ? 'Members can share conversations with guests again.'

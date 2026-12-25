@@ -35,10 +35,49 @@ type HomeLeadQuestion = Omit<HomeLeadApproval, 'effectDigest' | 'proposal'> &
 /** What a lead turn waits on the person for. */
 export type HomeLeadWait = HomeLeadApproval | HomeLeadQuestion
 
+/** One read of a workspace's waits, with the workspace it was made in. */
+export type HomeLeadRead = Readonly<{ workspaceId: string; waits: readonly HomeLeadWait[] }>
+
+/**
+ * The waits of the workspace on screen. A browser changes workspace without remounting the shell,
+ * and one whose approvals this person does not decide is never read: what the last workspace
+ * waited on is not listed (or answered) in this one.
+ */
+export const leadWaitsIn = (
+  read: HomeLeadRead | undefined,
+  workspaceId: string | undefined
+): readonly HomeLeadWait[] =>
+  read !== undefined && read.workspaceId === workspaceId ? read.waits : []
+
 const isQuestion = (wait: HomeLeadWait): wait is HomeLeadQuestion => 'question' in wait
 
 const LEAD = 'lead:'
-const MAX_EVENT_PAGES = 10
+/**
+ * A stop for a machine that never ends its pages. Text streams as deltas, so a turn of a few
+ * minutes holds thousands of events, and what it waits on is always in its last page.
+ */
+const MAX_EVENT_PAGES = 200
+
+/**
+ * Where the reading of a waiting turn's events ended, by dispatch id, with the requests still open
+ * there. A turn waits for as long as the person takes, and its log can hold thousands of events:
+ * each poll reads only what is new. A turn that no longer waits, or is not live in the workspace
+ * read, is dropped.
+ */
+export type HomeLeadHeld = Map<string, Readonly<{ after: number; open: readonly RuntimeEvent[] }>>
+
+/** The requests among these events that nothing has settled yet. */
+function openRequests(events: readonly RuntimeEvent[]): readonly RuntimeEvent[] {
+  const open = new Set([
+    ...pendingLeadApprovals(events).map((approval) => approval.approvalId),
+    ...pendingLeadQuestions(events).map((question) => question.requestId),
+  ])
+  return events.filter(
+    ({ kind, payload }) =>
+      (kind === 'approval.requested' || kind === 'question.requested') &&
+      open.has((payload as { requestId: string }).requestId)
+  )
+}
 
 type LeadClient = Pick<
   AgentHqApiClient,
@@ -55,7 +94,8 @@ type LeadClient = Pick<
 export async function readHomeLeadApprovals(
   client: LeadClient,
   workspaceId: string,
-  channels: readonly Pick<ChannelSummary, 'id' | 'title' | 'lifecycleState'>[]
+  channels: readonly Pick<ChannelSummary, 'id' | 'title' | 'lifecycleState'>[],
+  held: HomeLeadHeld = new Map()
 ): Promise<HomeLeadWait[]> {
   const titles = new Map(
     channels
@@ -63,25 +103,33 @@ export async function readHomeLeadApprovals(
       .map((channel) => [channel.id, channel.title] as const)
   )
   const { leadTurns } = await client.getActiveLeadTurns(workspaceId)
+  const live = new Set(leadTurns.map((turn) => turn.dispatchId))
+  for (const id of held.keys()) if (!live.has(id)) held.delete(id)
   const found = await Promise.all(
     leadTurns.map(async (turn): Promise<HomeLeadWait[]> => {
       const channelTitle = titles.get(turn.channelId)
       if (channelTitle === undefined) return []
       try {
         const { leadTurn } = await client.getLeadTurnStatus(workspaceId, turn.intentId)
-        if (leadTurn?.state !== 'awaiting_input') return []
+        if (leadTurn?.state !== 'awaiting_input') {
+          held.delete(turn.dispatchId)
+          return []
+        }
         const source = client.leadTurnEvents(workspaceId, {
           dispatchId: turn.dispatchId,
           messageId: turn.messageId,
         })
         if (!source) return []
-        const events: RuntimeEvent[] = []
-        let after = 0
+        let { after, open } = held.get(turn.dispatchId) ?? { after: 0, open: [] }
         for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
           const read = await source.events(after, 0)
-          events.push(...read.events)
-          if (read.complete || read.events.length === 0) break
-          after = read.nextSeq
+          open = openRequests([...open, ...read.events])
+          const ended = read.complete || read.events.length === 0 || read.nextSeq <= after
+          after = Math.max(after, read.nextSeq)
+          // Reads can overlap: the one that got further is kept.
+          if (after >= (held.get(turn.dispatchId)?.after ?? 0))
+            held.set(turn.dispatchId, { after, open })
+          if (ended) break
         }
         const at = {
           channelId: turn.channelId,
@@ -90,8 +138,8 @@ export async function readHomeLeadApprovals(
           messageId: turn.messageId,
         }
         return [
-          ...pendingLeadApprovals(events).map((approval) => ({ ...at, ...approval })),
-          ...pendingLeadQuestions(events).map(({ requestId, prompt }) => ({
+          ...pendingLeadApprovals(open).map((approval) => ({ ...at, ...approval })),
+          ...pendingLeadQuestions(open).map(({ requestId, prompt }) => ({
             ...at,
             approvalId: requestId,
             prompt,

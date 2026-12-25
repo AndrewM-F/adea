@@ -92,7 +92,7 @@ export function createHarnessUsageAdapter(input: {
           return [
             {
               ownerId: run.id,
-              provider: '',
+              provider,
               quantity: seconds,
               unit: 'seconds',
               confidence: 'measured',
@@ -108,20 +108,20 @@ export function createHarnessUsageAdapter(input: {
       const aggregates: readonly UsageObservation[] = [
         {
           ownerId: `usage:${provider}`,
-          provider: '',
+          provider,
           quantity: String(runs.length),
           unit: 'sessions',
           confidence: 'measured',
-          accountLabel: 'durable run history',
+          accountLabel: 'all runs ADEA keeps',
           expiresInSeconds: ON_DEVICE_FRESHNESS_SECONDS,
         },
         {
           ownerId: `usage:${provider}`,
-          provider: '',
+          provider,
           quantity: String(runs.filter((run) => !RUN_TERMINAL_STATES.includes(run.state)).length),
           unit: 'active_sessions',
           confidence: 'measured',
-          accountLabel: 'not in a terminal state',
+          accountLabel: 'running now',
           expiresInSeconds: ON_DEVICE_FRESHNESS_SECONDS,
         },
       ]

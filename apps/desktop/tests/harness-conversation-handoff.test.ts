@@ -28,6 +28,7 @@ import {
   resumesHarnessConversation,
 } from '../shell/src/dev-runtime/harness/launch-options'
 import { registerHarnessRuntime } from '../shell/src/dev-runtime/harness/register'
+import type { MemoryPreamble } from '../shell/src/memory/preamble'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -36,7 +37,10 @@ afterEach(() => {
 
 type Family = 'claude-code' | 'pi' | 'opencode' | 'codex' | 'antigravity'
 
-function fixture(family: Family, options: { acp?: boolean } = {}) {
+function fixture(
+  family: Family,
+  options: { acp?: boolean; memoryPreamble?: () => MemoryPreamble } = {}
+) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-handoff-'))
   dirs.push(dataDir)
   const scope: Scope = {
@@ -156,6 +160,7 @@ function fixture(family: Family, options: { acp?: boolean } = {}) {
       return () => exitObservers.delete(observer)
     },
     terminalAlive: (terminalId) => running.has(terminalId),
+    ...(options.memoryPreamble ? { memoryPreamble: options.memoryPreamble } : {}),
   })
   const execute = (operation: DevOperation, body: Record<string, unknown> = {}) =>
     Promise.resolve().then(() =>
@@ -413,6 +418,30 @@ describe('a launch reopens an earlier run of the session', () => {
     const back = await rig.launch({ attachTerminal: true, resumeFromHarnessRunId: inChat.id })
     expect(rig.terminals[1]!.args).toEqual(['--resume', conversation])
     expect(back).toMatchObject({ nativeConversationId: conversation, resumedFrom: inChat.id })
+  })
+
+  // Waking a sleeping session, Start again and Continue in CLI only open the conversation: the
+  // notes sent as a prompt made the agent run a turn nobody asked for, on every reopen.
+  test('workspace memory opens a new conversation and is not sent again to a reopened one', async () => {
+    const text = 'Workspace memory:\n- use bun'
+    const rig = fixture('claude-code', {
+      memoryPreamble: () => ({ text, bytes: text.length, includedEntries: 1 }),
+    })
+    const first = await rig.launch({ attachTerminal: true })
+    const conversation = first.nativeConversationId!
+    expect(rig.terminals[0]!.args).toContain(text)
+    rig.quit(first)
+    const second = await rig.launch({ attachTerminal: true, resumeFromHarnessRunId: first.id })
+    expect(rig.terminals[1]!.args).toEqual(['--resume', conversation])
+    rig.quit(second)
+    // What the person types on reopening is still delivered, alone.
+    await rig.launch({
+      attachTerminal: true,
+      resumeFromHarnessRunId: second.id,
+      initialPrompt: 'carry on',
+    })
+    expect(rig.terminals[2]!.args).toContain('carry on')
+    expect(rig.terminals[2]!.args.join(' ')).not.toContain(text)
   })
 
   test('Pi in a terminal reopens its conversation with the same --session-id', async () => {

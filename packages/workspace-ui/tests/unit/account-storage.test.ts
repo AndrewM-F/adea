@@ -407,6 +407,8 @@ describe('the storage key inventory', () => {
     // An app frame's protocol tag, and the key a frame's storage has in the app's own store.
     'adea.app-frame',
     'adea.local-storage',
+    // The start of the saved plugin catalogs' keys, which are listed as a cache.
+    'adea:plugin-catalog-',
   ])
   const SERVER_ONLY = /\/(server|db)\//
 

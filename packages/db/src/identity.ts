@@ -10,7 +10,16 @@ import {
 import { grantAuditCte, grantAudited, type WorkspaceGrantAudit } from './workspace-grant-audit'
 import {
   authIdentities,
+  channelParticipants,
+  channelReadStates,
+  groupAdmissions,
+  groupAudienceGrants,
+  groupSharingGrants,
+  legacyAudienceQuarantine,
+  messageMentions,
+  projectMembers,
   temporaryUserSessions,
+  threadReadStates,
   users,
   workspaceDeletions,
   workspaceMemberships,
@@ -237,6 +246,63 @@ async function lockClaimableTemporaryUser(
   return temporary.userId
 }
 
+/**
+ * Give the account the guest's place in the claimed workspaces: the conversations and projects that
+ * list the guest, its group standing, mentions and read marks. Without this a private conversation
+ * keeps only the retired guest as its participant, and nobody can open it again. Where the account
+ * already has its own row, that row stands. A conversation whose guest was quarantined stays denied.
+ */
+async function moveConversationStanding(
+  transaction: AgentHqTransaction,
+  temporaryUserId: string,
+  targetUserId: string,
+  workspaceIds: readonly string[]
+): Promise<void> {
+  if (!workspaceIds.length) return
+  // Each table with the columns that, with the user, name one row; null where users may repeat.
+  const standing = [
+    { table: channelParticipants, key: 'channel_id', channel: true },
+    { table: projectMembers, key: 'project_id', channel: false },
+    { table: channelReadStates, key: 'channel_id', channel: true },
+    { table: threadReadStates, key: 'thread_root_message_id', channel: true },
+    { table: messageMentions, key: 'message_id', channel: false },
+    { table: groupAdmissions, key: 'channel_id', channel: true },
+    { table: groupAudienceGrants, key: null, channel: true },
+    { table: groupSharingGrants, key: null, channel: true },
+  ] as const
+  for (const { table, key, channel } of standing) {
+    const keyColumn = key ? sql.identifier(key) : null
+    await transaction.execute(sql`
+      update ${table} as moved
+      set user_id = ${targetUserId}, updated_at = now()
+      where moved.user_id = ${temporaryUserId}
+        and moved.workspace_id in (${sql.join(
+          workspaceIds.map((id) => sql`${id}::uuid`),
+          sql`, `
+        )})
+        ${
+          keyColumn
+            ? sql`and not exists (
+                select 1 from ${table} as kept
+                where kept.${keyColumn} = moved.${keyColumn} and kept.user_id = ${targetUserId}
+              )`
+            : sql``
+        }
+        ${
+          channel
+            ? sql`and not exists (
+                select 1 from ${legacyAudienceQuarantine} as denied
+                where denied.workspace_id = moved.workspace_id
+                  and denied.channel_id = moved.channel_id
+                  and denied.principal_kind = 'user'
+                  and denied.principal_id = moved.user_id
+              )`
+            : sql``
+        }
+    `)
+  }
+}
+
 /** Move everything a temporary user owns or belongs to into an existing account, then retire it. */
 async function mergeTemporaryUser(
   transaction: AgentHqTransaction,
@@ -320,6 +386,12 @@ async function mergeTemporaryUser(
         )
       )
   }
+  await moveConversationStanding(
+    transaction,
+    temporaryUserId,
+    targetUserId,
+    memberships.map(({ workspaceId }) => workspaceId)
+  )
 
   await transaction
     .update(temporaryUserSessions)

@@ -44,6 +44,7 @@ type HarnessOptions = {
   connectFailures?: unknown[]
   heartbeatMode?: 'bidirectional' | 'server_only'
   deferOutputCompletion?: boolean
+  grid?: () => Readonly<{ cols: number; rows: number }>
   sendFailures?: Array<{
     attempt: number
     type: DevStreamFrame['type']
@@ -137,6 +138,7 @@ function makeHarness(
   const transport = createTerminalTransport({
     connect,
     heartbeatMode: harnessOptions.heartbeatMode,
+    grid: harnessOptions.grid,
     onOutput: (sequence, bytes, parsed) => {
       const text = new TextDecoder().decode(bytes)
       output.push({ sequence, text })
@@ -349,6 +351,25 @@ describe('terminal transport', () => {
       generation: 4,
       bytes: new Uint8Array([1]),
     })
+    harness.transport.dispose()
+  })
+
+  // Bug hunt 2026-12-25: the restarted terminal's shell was drawn over the old one's screen and
+  // kept its modes (an alternate screen, mouse reports).
+  test('a new generation starts on a cleared screen', async () => {
+    const harness = makeHarness({}, { generations: [3, 4], sequences: ['0', '0'] })
+    harness.transport.start('0')
+    await waitFor(() => harness.transport.snapshot().state === 'open', 'initial stream open')
+    harness.sockets[0]!.deliver(data('0', 'old shell'))
+    await waitFor(() => harness.output.length === 1, 'first generation output')
+    harness.sockets[0]!.close(1006, 'network flap')
+    await waitFor(
+      () => harness.contexts.length === 2 && harness.transport.snapshot().state === 'open',
+      'reconnected stream open'
+    )
+    harness.sockets[1]!.deliver(data('0', 'new shell'))
+    await waitFor(() => harness.output.length === 2, 'new generation output')
+    expect(harness.timeline).toEqual(['output old shell', 'reset', 'output new shell'])
     harness.transport.dispose()
   })
 
@@ -890,6 +911,44 @@ describe('terminal transport', () => {
     harness.transport.dispose()
   })
 
+  // The repaint places its cursor by row. In a grid that got narrower its long lines wrap, the
+  // cursor lands on output, and the shell's redraw after the resize erased that row.
+  test('a repaint for a width the grid no longer has is not drawn, and is asked for again', async () => {
+    let grid = { cols: 78, rows: 30 }
+    const harness = makeHarness({}, { grid: () => grid })
+    harness.transport.resize(78, 30)
+    harness.transport.start('0')
+    await pause(5)
+    harness.server!.deliver(data('0', 'shell at a prompt'))
+    await pause(5)
+    // The layout settles; the pane tells the terminal once the size has held for a moment.
+    harness.server!.deliver(data('1', 'window title'))
+    await pause(5)
+    grid = { cols: 42, rows: 30 }
+    harness.server!.deliver(data('2', 'laid out for 78'))
+    await waitFor(() => harness.contexts.length === 2, 'the second attach')
+    expect(harness.contexts[1]).toEqual({ fromSequence: '0', generation: 1, size: grid })
+    await pause(5)
+    harness.server!.deliver(data('0', 'shell again'))
+    harness.server!.deliver(data('1', 'laid out for 42'))
+    harness.server!.deliver(data('2', ', all of it'))
+    await waitFor(() => harness.output.length >= 4, 'the repaint')
+    await pause(20)
+    expect(harness.timeline).toEqual([
+      'output shell at a prompt',
+      'output window title',
+      'reset',
+      'output shell again',
+      'output laid out for 42, all of it',
+    ])
+    // Once drawn, the grid rewraps it by itself: a later resize never attaches again.
+    grid = { cols: 60, rows: 30 }
+    harness.server!.deliver(data('3', 'more'))
+    await pause(10)
+    expect(harness.contexts).toHaveLength(2)
+    harness.transport.dispose()
+  })
+
   test('a server resync frame carries the checkpoint anchor', async () => {
     const harness = makeHarness()
     harness.transport.start('0')
@@ -1111,6 +1170,27 @@ describe('terminal transport', () => {
     await pause(30)
     expect(harness.transport.snapshot().state).toBe('closed')
     expect(harness.sockets).toHaveLength(1)
+  })
+
+  // Bug hunt 2026-12-25: an agent started in the session moves its generation on, and the host
+  // closes the pane's writer on the next key. The pane read "closed" while its shell still ran.
+  test('a writer whose session moved on attaches again', async () => {
+    const harness = makeHarness()
+    harness.transport.start('0')
+    await waitFor(() => harness.transport.snapshot().state === 'open', 'initial stream open')
+    harness.server!.deliver({
+      type: 'close',
+      code: 'stale_generation',
+      reason: 'terminal writer must renew its session authority',
+    })
+    await waitFor(
+      () => harness.sockets.length === 2 && harness.transport.snapshot().state === 'open',
+      'reattached stream open'
+    )
+    expect(harness.errors).toEqual([])
+    expect(harness.transport.write(new Uint8Array([97]))).toBe(true)
+    expect(harness.sockets[1]!.frames.filter((frame) => frame.type === 'input')).toHaveLength(1)
+    harness.transport.dispose()
   })
 
   test('suspend stops timers and resume reconnects without re-anchoring', async () => {

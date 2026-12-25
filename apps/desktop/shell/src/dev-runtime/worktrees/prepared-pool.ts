@@ -37,7 +37,8 @@ import {
 import { randomBytes } from 'node:crypto'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
-import { runGit, type GitRunOptions, type GitRunResult } from './git-run'
+import { isCheckedOut } from './identity'
+import { GitChildKilledError, runGit, type GitRunOptions, type GitRunResult } from './git-run'
 import { parseWorktreeList } from './discovery'
 
 /** The Adea-owned folder inside a worktree base directory that holds prepared checkouts. */
@@ -55,7 +56,7 @@ const SHA_PATTERN = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/
  *  re-reads every one of them on the next index refresh, which made the
  *  claim's `git checkout -b` ten times slower. The index is refreshed once
  *  this long after the fill, so the claim finds it clean by stat alone. */
-const INDEX_SETTLE_MS = 1_100
+export const INDEX_SETTLE_MS = 1_100
 
 export type PoolRepo = Readonly<{
   id: string
@@ -217,11 +218,9 @@ export function createPreparedWorktreePool(options: {
     if (await remove()) return
     // Git refused (a half-made entry): the folder is Adea's own, so it goes.
     if (isPreparedPath(path)) rmSync(path, { recursive: true, force: true })
-    // With the folder gone, the same command drops the registration, lock and all.
-    if (await remove()) return
-    // Still registered: unlocked, so git's own prune can drop it once the folder is gone.
-    await gitOk(['worktree', 'unlock', path], { cwd }).catch(() => false)
-    await gitOk(['worktree', 'prune'], { cwd }).catch(() => false)
+    // With the folder gone, the same command drops the registration, lock and all. Never a prune:
+    // that also forgets every other worktree whose folder is away for now.
+    await remove()
   }
 
   /**
@@ -383,12 +382,17 @@ export function createPreparedWorktreePool(options: {
       return true
     } catch (error) {
       report('claim', input.repo.id, error)
+      const branchRef = `refs/heads/${input.branchName}`
+      const killed = error instanceof GitChildKilledError
+      // Only the person's post-checkout hook failed: git runs it last, the checkout is in place.
+      if (moved && !killed && (await isCheckedOut(worktreePath, branchRef, input.baseSha)))
+        return true
       // Nothing of the claim may stay behind at the target: the normal create runs next.
       await discard(repo, moved ? worktreePath : entry.path).catch(() => undefined)
       if (moved) {
         rmSync(worktreePath, { recursive: true, force: true })
-        // Unlocked by `discard` when git refused it: its registration goes with its folder.
-        await gitOk(['worktree', 'prune'], { cwd: repo.canonicalRoot }).catch(() => false)
+        // Its registration goes with its folder; never a prune, which forgets other worktrees too.
+        await discard(repo, worktreePath).catch(() => undefined)
       }
       return false
     } finally {

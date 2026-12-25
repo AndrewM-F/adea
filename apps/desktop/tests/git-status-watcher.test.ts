@@ -426,6 +426,11 @@ describe('production fingerprint facts', () => {
       try {
         // No .git at all: facts are 'absent', never fabricated.
         expect(worktreeStatusFingerprint(empty).endsWith('|absent|absent')).toBe(true)
+        // A linked worktree's facts are in the folder its `.git` file names.
+        writeFileSync(join(empty, '.git'), `gitdir: ${join(root, '.git')}\n`)
+        const linked = worktreeStatusFingerprint(empty)
+        utimesSync(join(root, '.git', 'index'), new Date(9_000), new Date(9_000))
+        expect(worktreeStatusFingerprint(empty)).not.toBe(linked)
       } finally {
         rmSync(empty, { recursive: true, force: true })
       }

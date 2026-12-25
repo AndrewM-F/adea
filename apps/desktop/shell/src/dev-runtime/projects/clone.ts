@@ -11,7 +11,7 @@
 // its worktrees has been cleaned.
 //
 // Git runs through the bounded argv-only runner with a transport allowlist
-// (`protocol.allow=never` plus the one proven scheme), a wall-clock budget, a
+// (`protocol.allow=never` plus HTTPS and SSH), a wall-clock budget, a
 // size watchdog, and typed auth/network failures. Credential references are
 // resolved and host-matched exactly like `dev.repo.authorize`; secret
 // material never enters git arguments, the environment, the registry, a
@@ -429,6 +429,37 @@ export function createManagedCloneAuthority(input: {
     }
   }
 
+  /**
+   * Commits only this clone has (a deleted session keeps its branch and every commit on it, a stash)
+   * go into a bundle in the handoff folder before the clone is deleted. The bundle holds whole
+   * branches, so it opens without the remote. A clone that cannot be read or saved is kept.
+   */
+  async function saveUnpushedWork(clone: string, repoId: string): Promise<void> {
+    const unpushed = await localGitChecked(clone, [
+      'rev-list',
+      '--max-count=1',
+      '--all',
+      '--not',
+      '--remotes',
+      '--tags',
+    ])
+    if (unpushed.stdout.trim() === '') return
+    const handoff = join(input.dataDir, 'dev-runtime', 'worktrees', 'handoff')
+    mkdirSync(handoff, { recursive: true, mode: 0o700 })
+    const bundle = join(handoff, `${repoId}.bundle`)
+    const saved = await git(['bundle', 'create', '--quiet', bundle, '--all'], {
+      cwd: clone,
+      timeoutMs: limits.timeoutMs,
+    })
+    if (saved.exitCode !== 0)
+      throw new WorktreeError(
+        'cleanup_blocked',
+        'the managed clone has commits that were never pushed, and they could not be saved'
+      )
+    chmodSync(bundle, 0o600)
+    log('repo.managed_clone_unpushed_saved', repoId, 'granted')
+  }
+
   async function prepareUnbind(
     project: Project
   ): Promise<Readonly<{ commit(): void; rollback(): void }>> {
@@ -478,6 +509,7 @@ export function createManagedCloneAuthority(input: {
             'cleanup_blocked',
             'the managed clone still has registered git worktrees'
           )
+        await saveUnpushedWork(record.canonicalRoot, record.id)
         const trash = quarantineWorktree({
           worktreeId: record.id,
           worktreePath: record.canonicalRoot,

@@ -61,6 +61,9 @@ function mount(view: () => unknown) {
 const buttonNamed = (name: string) =>
   [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === name)
 
+const pathField = () =>
+  document.querySelector<HTMLInputElement>('input[placeholder="/home/me/code/app"]')!
+
 const machines = [
   {
     machine: 'omarchy',
@@ -177,6 +180,44 @@ describe('AddFolderDialog', () => {
     buttonNamed('app  /home/me/app')!.click()
     await settle()
     expect(roots).toEqual(['root-1'])
+    dispose()
+  })
+
+  test('choosing another machine lists the folders of that machine', async () => {
+    const asked: string[] = []
+    const dispose = mount(() => (
+      <AddFolderDialog
+        machines={[...machines, { ...machines[0]!, machine: 'studio', title: 'Studio', roots: [] }]}
+        initialMachine="omarchy"
+        browseMachine={(machine) => async (directoryPath) => {
+          asked.push(machine)
+          const name = `on-${machine}`
+          return { parentPath: directoryPath, entries: [{ name, fullPath: directoryPath + name }] }
+        }}
+        addRoot={async () => undefined}
+        addRemotePath={async () => undefined}
+        onClose={() => {}}
+      />
+    ))
+    await settle()
+    pathField().focus()
+    pathField().value = '/home/me/'
+    pathField().dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    expect(document.body.textContent).toContain('on-omarchy')
+
+    const select = document.querySelector('select')!
+    select.focus()
+    select.value = 'studio'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await settle()
+    pathField().focus()
+    await settle()
+    // The typed path stays; the folders under it are the chosen machine's.
+    expect(pathField().value).toBe('/home/me/')
+    expect(asked).toEqual(['omarchy', 'studio'])
+    expect(document.body.textContent).toContain('on-studio')
+    expect(document.body.textContent).not.toContain('on-omarchy')
     dispose()
   })
 })

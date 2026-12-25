@@ -473,6 +473,70 @@ test('the list reads a live link as opened once the guest opens it, without clos
   expect(document.body.textContent).not.toContain('Not opened yet')
 })
 
+test('suggestions stay open when the guest opens the link again', async () => {
+  const shareId = '00000000-0000-4000-8000-000000000005'
+  const key = 'K'.repeat(43)
+  guestShareKeys(localStorage).set(shareId, key, {
+    channelId: '00000000-0000-4000-8000-00000000000b',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+  })
+  const sealed = await sealGuestText(key, 'feedback', 'Ship the smaller fix.')
+  let openCount = 1
+  let revokedAt: string | null = null
+  const client = {
+    async relayJson<T>(path: string, init?: RequestInit): Promise<T> {
+      if (init?.method === 'DELETE') revokedAt = '2026-12-15T09:40:00.000Z'
+      if (path.endsWith('/feedback'))
+        return { feedback: [{ id: 'f1', sealed, createdAt: '2026-12-15T09:30:00.000Z' }] } as T
+      return {
+        shares: [
+          {
+            ...listed(shareId, true),
+            allowFeedback: true,
+            firstOpenedAt: '2026-12-15T09:10:00.000Z',
+            lastOpenedAt: '2026-12-15T09:10:00.000Z',
+            openCount,
+            revokedAt,
+            bound: true,
+          },
+        ],
+      } as T
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <GuestShareDialog
+        client={client}
+        workspaceId="00000000-0000-4000-8000-00000000000a"
+        channelId="00000000-0000-4000-8000-00000000000b"
+        title="Login bug"
+        messages={messages}
+        agents={agents}
+        linkOrigin="https://adea.example"
+        onUseSuggestion={() => undefined}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  buttonNamed('Suggestions')!.click()
+  await settle()
+  expect(document.body.textContent).toContain('Ship the smaller fix.')
+  openCount = 2
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.body.textContent).toContain('Last opened')
+  expect(document.body.textContent).toContain('Ship the smaller fix.')
+  // Revoking the link puts its suggestions away.
+  buttonNamed('Revoke')!.click()
+  await settle()
+  expect(revokedAt).not.toBeNull()
+  expect(document.body.textContent).not.toContain('Ship the smaller fix.')
+})
+
 test('a background read that fails keeps the list shown', async () => {
   let fail = false
   const client = {

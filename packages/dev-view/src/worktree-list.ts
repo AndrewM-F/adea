@@ -4,8 +4,9 @@
  * the worktrees three times at once (the sidebar, then Files and Source
  * Control each resolving their worktree); concurrent readers of one runtime
  * and scope now share a single paged read. Nothing is cached past the read:
- * the next caller after it settles reads again, so a new or archived worktree
- * is never hidden behind a stale list.
+ * the next caller after it settles reads again, and one that follows a change
+ * never joins a read begun before it, so a new or archived worktree is never
+ * hidden behind a stale list.
  */
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { devOperationMetadataFor_dev_worktree_list } from '@adea-ai/types/dev-runtime-operation-metadata'
@@ -47,13 +48,20 @@ async function readPages(runtime: Execute, scope: Scope): Promise<unknown[] | un
   return items
 }
 
+const scopeKey = (scope: Scope) => `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}`
+
+/** After a change: the next caller reads anew instead of joining a read from before it. */
+export function retireLiveWorktreesRead(runtime: Execute, scope: Scope): void {
+  inFlight.get(runtime)?.delete(scopeKey(scope))
+}
+
 /**
  * Every live worktree item in the scope, unvalidated (each caller checks the
  * fields it reads). `undefined` when the runtime refused or answered with
  * something that is not a list; a transport failure rejects.
  */
 export function readLiveWorktrees(runtime: Execute, scope: Scope): Promise<unknown[] | undefined> {
-  const key = `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}`
+  const key = scopeKey(scope)
   let byScope = inFlight.get(runtime)
   if (!byScope) {
     byScope = new Map()

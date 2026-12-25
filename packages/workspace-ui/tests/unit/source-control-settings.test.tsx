@@ -23,7 +23,7 @@ const { recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
-const { SourceControlSettings, WorktreeFolderSetting, effectiveWorktreesOn } =
+const { SourceControlPanel, SourceControlSettings, WorktreeFolderSetting, effectiveWorktreesOn } =
   await import('../../src/source-control-settings')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 
@@ -244,6 +244,33 @@ describe('source control settings', () => {
       await waitFor(() => status(container) === 'Ready', 'the Ready chip')
       expect(container.querySelector('[data-slot="gitbutler-metrics"]')).toBeNull()
     }
+  })
+
+  test('GitButler is read once the runtime connects, when Source control opened before it', async () => {
+    const scope = {
+      accountId: '00000000-0000-4000-8000-000000000001',
+      workspaceId: '00000000-0000-4000-8000-000000000002',
+      runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+    }
+    const [connected, setConnected] = createSignal(false)
+    const runtime = {
+      preferenceScope: () => (connected() ? scope : undefined),
+      execute: async () => ({ ok: true, value: installedState }),
+    } as unknown as NonNullable<Parameters<typeof SourceControlPanel>[0]['runtime']>
+    const container = mount(() => (
+      <SourceControlPanel
+        runtime={runtime}
+        worktrees="auto"
+        worktreeCopyEnv
+        onWorktreeCopyEnvChange={() => undefined}
+      />
+    ))
+    await waitFor(
+      () => text(container).includes("GitButler status isn't available right now."),
+      'the status while nothing is connected'
+    )
+    setConnected(true)
+    await waitFor(() => status(container) === 'Ready', 'the Ready chip')
   })
 
   test('a failed Open GitButler says so in a toast', async () => {

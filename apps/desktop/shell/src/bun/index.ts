@@ -115,6 +115,7 @@ import {
 import {
   createIdentityCommandSurface,
   localDataProblem,
+  invokeIdentityCommand,
   type DevRuntimeStatus,
   type LocalDataProblem,
 } from '../dev-runtime/channel/identity-commands'
@@ -148,6 +149,8 @@ import { createRemoteChildReader } from '../dev-runtime/project-session/remote-c
 import { harnessFamilySpecs } from '../dev-runtime/discovery/families'
 import { createLocalExecutableDiscoverySource } from '../dev-runtime/discovery/source'
 import { importLoginShellPath } from '../dev-runtime/discovery/login-path'
+import { createCappedCommandRunner } from '../dev-runtime/resources/capped-command'
+import { withLinuxProcAnswers } from '../dev-runtime/resources/linux-proc-ports'
 import {
   createHarnessRunNotificationPublisher,
   type RunNotificationPublisher,
@@ -1228,7 +1231,7 @@ const nativeActivity = createNativeActivityDestination({
   api: () => Utils,
   settings: () => readNotificationPreferences(DATA_DIR),
   playCompletion: (sound) => completionSoundPlayer.play(sound),
-  permission: async () => (await createNotificationPermission({ macPermissions }).status()).state,
+  permission: async () => (await notificationPermission.status()).state,
 })
 /** Adea as the signed-in person, or nothing while signed out. */
 function signedInCloud() {
@@ -1274,6 +1277,7 @@ const activityDelivery = createActivityDelivery({
   // A conversation run was already checked against what is on screen; an agent's task or turn is
   // in front whenever ADEA is, where its message in the conversation already tells the person.
   foreground: (event) => event.source !== 'run' && desktopWindowFocused,
+  attended: () => desktopWindowFocused,
 })
 // Quiet hours end and the coalescing window passes on the clock: look once a minute, and read the
 // OS permission every few minutes. Settled records older than 30 days are forgotten daily.
@@ -1570,6 +1574,7 @@ const appWindows = createAppWindows({
       `desktop shell: pop-out window ${id} closed; ended ${streams} stream(s), revoked ${channels} channel(s)`
     )
     if (lastFocusedAppWindow === id) lastFocusedAppWindow = 'main'
+    presentedRuntimeSession.set(undefined, id)
   },
   construct: ({ id, url, title, frame }) => {
     const window = constructPartitionedWindow({
@@ -1634,6 +1639,15 @@ const appWindows = createAppWindows({
 })
 // Settings › Permissions and window capture share one probe of this app's macOS grants.
 const macPermissions = createMacPermissionService({})
+// Settings › Notifications: the OS permission and Send test, which posts the way every other
+// notification does. An answer the row reads applies to the next update.
+const notificationPermission = createNotificationPermission({
+  macPermissions,
+  api: Utils,
+  sound: () => readNotificationPreferences(DATA_DIR).sound,
+  presentInForeground: () => installForegroundNotificationPresenter(),
+  onState: (state) => nativeActivity.permissionRead(state),
+})
 const windowCapture = createWindowCaptureHost({
   platform: process.platform,
   env: process.env,
@@ -1759,7 +1773,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   appPackages: agentOwner === 'roam' ? undefined : appPackages,
   updates,
   cloudOrigin: agentOwner === 'roam' ? undefined : CLOUD_ORIGIN,
-  onChatPresentation: (candidate) => presentedRuntimeSession.set(candidate),
+  onChatPresentation: (candidate, windowId) => presentedRuntimeSession.set(candidate, windowId),
   memory: memoryStore,
   authorizedWorkspaceId: () => identity.currentScope().workspaceId,
   authorizedAccountId: () => identity.currentScope().accountId,
@@ -1799,8 +1813,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   }),
   // Adea (Dev) control plane: routes renderer replies back to pending UDS requests.
   onDevControlReply: (reply) => devControlUiBridge?.handleReply(reply) ?? false,
-  // Settings › Notifications › Send test posts the way every other notification does.
-  notificationApi: Utils,
+  notificationPermission,
   pickFolder,
   pickFiles,
   completionSound: completionSoundPlayer,
@@ -1863,22 +1876,23 @@ async function invoke(
   if (agentOwner === 'roam' && !roamQualificationAllowsInvoke(cmd))
     return { ok: false, error: 'roam_qualification_local_only' }
   if (identityCommands.handles(cmd)) {
-    const result = await identityCommands.invoke(cmd, args)
-    // A scope change made in a pop-out revoked the main window's channel too, and only the caller
-    // received the next bootstrap: the main window loads again under the new scope. (Pop-outs
-    // reload on every scope change, below.)
-    if (
-      'rehandshake' in result &&
-      caller &&
-      authority.channelWindowId(caller.channelId) !== undefined
-    ) {
-      try {
-        nativeWindow.webview.loadURL(`${SHELL_ORIGIN}/`)
-      } catch {
-        shellLog('desktop shell: could not reload the main window after a scope change')
-      }
-    }
-    return result
+    return invokeIdentityCommand(
+      {
+        commands: identityCommands,
+        windowOf: authority.channelWindowId,
+        popOutBootstrap: gateway.windowBootstrapToken,
+        reloadMainWindow: () => {
+          try {
+            nativeWindow.webview.loadURL(`${SHELL_ORIGIN}/`)
+          } catch {
+            shellLog('desktop shell: could not reload the main window after a scope change')
+          }
+        },
+      },
+      cmd,
+      args,
+      caller
+    )
   }
   const relayHandler = streamRelayCommands[cmd]
   if (relayHandler) {
@@ -1896,7 +1910,7 @@ async function invoke(
     workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId })
   )
     return { ok: false, error: 'workspace_cleanup_pending' }
-  return baseInvoke(cmd, args)
+  return baseInvoke(cmd, args, caller && authority.channelWindowId(caller.channelId))
 }
 
 const gateway = createChannelGateway({
@@ -2052,7 +2066,7 @@ function composeHost(scope = identity.currentScope()): {
   let composedHost: Partial<DevRuntimeHost> | undefined
   const notifications = createHarnessRunNotificationPublisher({
     readRuns: () => composedHost?.harness?.history.list() ?? [],
-    focusedSessionId: () => presentedRuntimeSession.current(),
+    focusedSessionId: () => presentedRuntimeSession.current(lastFocusedAppWindow),
     windowFocused: () => desktopWindowFocused,
     enabledKinds: () => observedKinds(readNotificationPreferences(DATA_DIR)),
     request: (intent) => {
@@ -2062,7 +2076,8 @@ function composeHost(scope = identity.currentScope()): {
       )
       // With Turn finished off, or ADEA muted by the system, the completion chime still plays;
       // quiet hours and replays keep it silent too.
-      if (chimesWithoutNotification(intent.kind, outcomes))
+      const { quietHours } = readNotificationPreferenceValues(DATA_DIR)
+      if (chimesWithoutNotification(intent.kind, outcomes, quietHours))
         deliverRunNotification(
           intent,
           { ...settings, enabledKinds: new Set() },
@@ -2173,13 +2188,10 @@ function composeHost(scope = identity.currentScope()): {
           gateway.publish(FILE_PICKER_BUSY_EVENT, null)
         ),
         runLsof: async () => {
-          const proc = Bun.spawn(['lsof', '-iTCP', '-sTCP:LISTEN', '-P', '-n', '-F', 'pcn'], {
-            stdout: 'pipe',
-            stderr: 'ignore',
-          })
-          const text = await new Response(proc.stdout).text()
-          await proc.exited
-          return text
+          const lsof = withLinuxProcAnswers(createCappedCommandRunner())
+          const result = await lsof(['lsof', '-iTCP', '-sTCP:LISTEN', '-P', '-n', '-F', 'pcn'])
+          if (result.spawnFailed) throw new Error('lsof unavailable')
+          return result.stdout
         },
         resolveDns: async (hostname) => {
           try {
@@ -2502,8 +2514,10 @@ function createLegacyPiDevice() {
     // both fingerprints in the app; every manager shows the request and the first answer counts.
     // This app window's own session (self-relay-sessions.ts) is approved without asking. A device or
     // session the keyring lists that first sends this machine a command asks here too (`control`).
-    confirmRelaySession: (prompt) =>
-      selfRelaySessions.accepts(prompt) ? Promise.resolve(true) : relayApprovals.confirm(prompt),
+    confirmRelaySession: (prompt, withdrawn) =>
+      selfRelaySessions.accepts(prompt)
+        ? Promise.resolve(true)
+        : relayApprovals.confirm(prompt, withdrawn),
     // This window already runs this machine, so it is not asked about before it controls it.
     isOwnWindow: (sessionFingerprint) => selfRelaySessions.isOwnWindow(sessionFingerprint),
     // The person answers those prompts in the app window, so idle rounds wait longer while it is in
@@ -2711,7 +2725,7 @@ const exitShell = installShellExit({
         } else await Promise.all([piDevice?.stop(), roamOwner?.close(), roamMemory.stop()])
         await sidecarsStopped
       },
-      async () => shellVoice.dispose()
+      async () => Promise.all([host?.stopActions?.(), shellVoice.dispose()])
     )
   },
   execPath: process.execPath,

@@ -118,7 +118,7 @@ export type DevicePreference<T> = Readonly<{
   subscribe(listener: () => void): () => void
 }>
 
-type State<T> = { value: T | undefined; listeners: Set<() => void> }
+type State<T> = { value: T | undefined; listeners: Set<() => void>; following?: boolean }
 
 /**
  * One preference kept on this device in `localStorage`, read once and followed live.
@@ -140,6 +140,16 @@ export function createDevicePreference<T>(
     value: undefined,
     listeners: new Set<() => void>(),
   }) as State<T>
+  // Another window saved it (no key: storage was cleared): read it again, or the next change here
+  // would write this window's old copy back.
+  if (!state.following && typeof window !== 'undefined') {
+    state.following = true
+    window.addEventListener?.('storage', (event) => {
+      if (event.key !== null && event.key !== options.key) return
+      state.value = undefined
+      for (const listener of state.listeners) listener()
+    })
+  }
   return {
     get() {
       if (state.value === undefined) {

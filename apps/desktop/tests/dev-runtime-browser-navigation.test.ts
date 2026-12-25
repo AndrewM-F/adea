@@ -180,6 +180,89 @@ describe('per-hop SSRF enforcement (redirect remediation)', () => {
     expect(h.diagnosticsMap.get(lane.id)?.size()).toBeGreaterThan(0)
   })
 
+  test('an address slow to look up never replaces one asked for after it', async () => {
+    const slow = Promise.withResolvers<LaneHostAddress[]>()
+    const fake = gateFollowingEngine({ redirects: {} })
+    const started: string[] = []
+    const lanes = createBrowserLaneRegistry()
+    const { providers } = createBrowserProviders({
+      lanes,
+      resolveDns: async (hostname) => (hostname === 'slow.test' ? slow.promise : PUBLIC),
+      ownedServices: () => [],
+      screenshotRecorder: {
+        record: () => {
+          throw new Error('screenshots are not part of the navigation suite')
+        },
+      },
+      engine: {
+        ...fake.engine,
+        navigate: (lane, url, hooks) => {
+          started.push(url)
+          return fake.engine.navigate(lane, url, hooks)
+        },
+      },
+    })
+    const lane = await makeLane(providers)
+    const open = async (url: string) =>
+      providers['dev.browser.navigate']!(
+        command('dev.browser.navigate', {
+          browserLaneId: lane.id,
+          expectedGeneration: lane.generation,
+          url,
+        })
+      )
+    const older = expect(open('http://slow.test/')).rejects.toMatchObject({
+      code: 'navigation_blocked',
+    })
+    await open('http://public.test/')
+    slow.resolve(PUBLIC)
+    await older
+    expect(started).toEqual(['http://public.test/'])
+    expect(lanes.get(lane.id).state).toBe('ready')
+  })
+
+  test('a new address takes over from one still loading, and a restore never does', async () => {
+    const dns: DnsAnswers = new Map([['public.test', PUBLIC]])
+    const fake = gateFollowingEngine({ redirects: {} })
+    const started: string[] = []
+    const h = harness(dns, {
+      ...fake.engine,
+      navigate: async (lane, url, hooks) => {
+        started.push(url)
+        if (!url.includes('hang')) return fake.engine.navigate(lane, url, hooks)
+        // A page that never answers: only the newer navigation ends it.
+        await new Promise((resolve) => hooks.signal?.addEventListener('abort', resolve))
+        throw new DevCommandProviderError('navigation_blocked', 'another address was opened')
+      },
+    })
+    const lane = await makeLane(h.providers)
+    const open = (url: string) =>
+      Promise.resolve(
+        h.providers['dev.browser.navigate']!(
+          command('dev.browser.navigate', {
+            browserLaneId: lane.id,
+            expectedGeneration: lane.generation,
+            url,
+          })
+        )
+      ).then(
+        () => 'opened',
+        (error: DevCommandProviderError) => error.code
+      )
+    const hanging = open('http://public.test/hang')
+    await Bun.sleep(1)
+    await expect(h.runtime.restoreNavigation(lane.id, 'http://public.test/')).rejects.toThrow(
+      'already navigating'
+    )
+    const skipped = open('http://public.test/one')
+    const newest = open('http://public.test/two')
+    expect(await hanging).toBe('navigation_blocked')
+    expect(await newest).toBe('opened')
+    await skipped
+    expect(started.at(-1)).toBe('http://public.test/two')
+    expect(h.lanes.get(lane.id).state).toBe('ready')
+  })
+
   test('a redirect to hexadecimal IPv4-mapped IPv6 loopback is refused', async () => {
     const dns: DnsAnswers = new Map([['public.test', PUBLIC]])
     const fake = gateFollowingEngine({

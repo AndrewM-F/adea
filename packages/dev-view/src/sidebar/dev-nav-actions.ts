@@ -47,10 +47,12 @@ import {
 export { archiveSession, discardFailedSession } from './runtime-actions'
 export type { DevNavActionResult } from './runtime-actions'
 
-/** Every cleanup step a sidebar delete may plan; the host drops what does not apply. */
+/**
+ * Every cleanup step a sidebar delete may plan. No `run_teardown`: a project has no teardown to
+ * approve, so the host refuses it, or after a create in this run it repeats the project's setup.
+ */
 const CLEANUP_STEPS = [
   'stop_owned_resource',
-  'run_teardown',
   'quarantine_worktree',
   'unregister_worktree',
   'delete_quarantine',
@@ -163,20 +165,32 @@ export async function keepWorktreeListed(
   scope: Scope,
   record: Pick<DevNavWorktreeRecord, 'id' | 'projectId'>
 ): Promise<DevNavActionResult<undefined>> {
-  const listed = await run<{ items?: unknown }>(
-    runtime,
-    devOperationMetadataFor_dev_worktree_list,
-    {
-      scope,
-      body: { projectId: record.projectId, archived: true, limit: 500 },
-    }
-  )
-  if (!listed.ok) return listed
-  const items = Array.isArray(listed.value?.items) ? (listed.value.items as unknown[]) : []
-  const archived = items.find(
-    (item): item is { id: string; generation?: unknown } =>
-      typeof item === 'object' && item !== null && (item as { id?: unknown }).id === record.id
-  )
+  let archived: { id: string; generation?: unknown } | undefined
+  let cursor: string | undefined
+  // The host lists the worktree archived last at the end, so every page is read until it is found.
+  do {
+    const listed = await run<{ items?: unknown; nextCursor?: string }>(
+      runtime,
+      devOperationMetadataFor_dev_worktree_list,
+      {
+        scope,
+        body: {
+          projectId: record.projectId,
+          archived: true,
+          limit: 500,
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+      }
+    )
+    if (!listed.ok) return listed
+    const items = Array.isArray(listed.value?.items) ? (listed.value.items as unknown[]) : []
+    archived = items.find(
+      (item): item is { id: string; generation?: unknown } =>
+        typeof item === 'object' && item !== null && (item as { id?: unknown }).id === record.id
+    )
+    const next = listed.value?.nextCursor
+    cursor = next === cursor ? undefined : next
+  } while (!archived && cursor !== undefined)
   if (!archived) return { ok: true, value: undefined }
   const generation = typeof archived.generation === 'number' ? archived.generation : 1
   const restored = await run(runtime, devOperationMetadataFor_dev_worktree_unarchive, {
@@ -350,6 +364,42 @@ export function openWorktreeExternally(
     },
     resource: worktreeResource(record, 'workspace_root'),
   })
+}
+
+/**
+ * Looks again at a project's folders that were plain folders when they were added: one a person
+ * has since run `git init` in is a Git repository now, and gets its main checkout. Answers whether
+ * one did, or `folder` when they are all still plain; undefined when the project has none.
+ */
+export async function recheckPlainFolders(
+  runtime: Execute,
+  scope: Scope,
+  projectId: string,
+  /** Only this folder of the project. */
+  repoId?: string
+): Promise<'git' | 'folder' | undefined> {
+  const listed = await run<{ items: readonly Repo[] }>(
+    runtime,
+    devOperationMetadataFor_dev_repo_list,
+    { scope, body: { projectId, limit: 500 } }
+  )
+  const plain = listed.ok
+    ? listed.value.items.filter(
+        (repo) => repo.kind === 'folder' && (repoId === undefined || repo.id === repoId)
+      )
+    : []
+  if (plain.length === 0) return undefined
+  const kinds = await Promise.all(
+    plain.map(async (repo) => {
+      const seen = await run<{ repo: Repo }>(runtime, devOperationMetadataFor_dev_repo_inspect, {
+        scope,
+        body: { repoId: repo.id, refresh: true },
+        resource: { kind: 'repository', id: repo.id, generation: repo.version },
+      })
+      return seen.ok ? seen.value.repo.kind : 'folder'
+    })
+  )
+  return kinds.includes('git') ? 'git' : 'folder'
 }
 
 /** Start a session on a worktree that has none (`dev.session.create`). */
@@ -752,7 +802,12 @@ export async function addProjectFolder(
     | { projectId: string; kind: 'local'; absolutePath: string }
     | { projectId: string; kind: 'root'; rootId: string }
     | { projectId: string; kind: 'machine-path'; machine: string; path: string }
-  >
+  >,
+  /**
+   * The folder record that ties a machine's approved folder to a project the workspace no longer
+   * lists, if one does. It is dropped first: nothing else frees the folder once its project is gone.
+   */
+  orphanOf?: (rootId: string) => Readonly<{ projectId: string; id: string }> | undefined
 ): Promise<DevNavActionResult<unknown>> {
   if (input.kind === 'local') {
     const authorized = await authorizeRoot(runtime, scope, input.absolutePath)
@@ -780,6 +835,14 @@ export async function addProjectFolder(
     if (typeof added.value?.id !== 'string')
       return { ok: false, message: 'The machine did not approve that folder.' }
     rootId = added.value.id
+  }
+  const orphan = rootId === undefined ? undefined : orphanOf?.(rootId)
+  if (orphan) {
+    const freed = await removeProjectFolder(runtime, scope, {
+      projectId: orphan.projectId,
+      folderId: orphan.id,
+    })
+    if (!freed.ok) return freed
   }
   return run(runtime, devOperationMetadataFor_dev_project_folderAdd, {
     scope,

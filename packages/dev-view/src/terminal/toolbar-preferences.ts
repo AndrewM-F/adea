@@ -308,10 +308,12 @@ export function resetAgentToolbar(
 
 /** Whether the agent toolbar is laid out as it ships. */
 export function isDefaultAgentToolbar(preferences: TerminalToolbarPreferences): boolean {
-  return (
-    preferences.agentToolbar.join() === DEFAULT_AGENT_TOOLBAR.join() &&
-    [...preferences.agentToolbarTop].toSorted().join() ===
-      [...DEFAULT_AGENT_TOOLBAR_TOP].toSorted().join()
+  // Compared as drawn, row by row: a chip moved away and back leaves the same rows even though
+  // the saved list interleaves them differently.
+  return AGENT_TOOLBAR_SIDES.every(
+    (side) =>
+      agentToolbarSide(preferences, side).join() ===
+      agentToolbarSide(DEFAULT_TOOLBAR_PREFERENCES, side).join()
   )
 }
 
@@ -407,11 +409,23 @@ export function writeToolbarPreferences(
 const [preferences, setPreferences] = createCurrentSignal<TerminalToolbarPreferences | undefined>()
 let savedPreferences: TerminalToolbarPreferences | undefined
 
+// Another window (a pop-out has its own copy) saved them: follow it, or the next change here would
+// write this window's old copy back.
+let listening = false
+function listen(): void {
+  if (listening || typeof window === 'undefined') return
+  listening = true
+  window.addEventListener?.('storage', (event) => {
+    if (event.key === null || event.key === STORAGE_KEY) setPreferences(readToolbarPreferences())
+  })
+}
+
 /**
  * The shared device preferences. Every terminal pane reads the same signal, so
  * changing the toolbar in one pane updates the others without a reload.
  */
 export function toolbarPreferences(): TerminalToolbarPreferences {
+  listen()
   // Before the first change the saved record is read once and kept here, not written into the
   // signal: a read can happen during render, where Solid 2 forbids writes.
   return preferences() ?? (savedPreferences ??= readToolbarPreferences())

@@ -211,6 +211,8 @@ export function createWorktreeStorage(input: WorktreeStorageInput): WorktreeStor
     running = (async () => {
       while (queue.length > 0) {
         const worktree = queue.shift() as StorageWorktree
+        // Asked for again while its walk was still running: that walk has answered since.
+        if (!needsWork(entryFor(worktree.id))) continue
         try {
           await step(worktree)
         } catch {

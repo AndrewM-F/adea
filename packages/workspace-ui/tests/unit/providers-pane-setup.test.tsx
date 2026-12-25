@@ -19,6 +19,7 @@ const { ModelSetupError, refusalReason, setUpProviderModels } =
   await import('../../src/provider-model-setup')
 const { piHostUnansweredText } = await import('../../src/pi-host-status')
 const { promisesSettled, until } = await import('./until')
+const { onSystem } = await import('./on-system')
 type Client = import('@adea-ai/api-client').AgentHqApiClient
 type Key = import('@adea-ai/api-client').ApiProviderKey
 
@@ -215,16 +216,18 @@ test('a Pi host that did not answer is READINESS_UNAVAILABLE, named in words', a
   expect(refusalReason(hostDown())).toBe('READINESS_UNAVAILABLE')
   // The desktop bridge passes the refusal as the message.
   expect(piHostUnansweredText(new Error('local_agent_unavailable'))).toBe("Pi host isn't running.")
-  expect(
-    piHostUnansweredText(
-      new ApiClientError(
-        'unavailable',
-        503,
-        'pi_device_unavailable',
-        'credential_store_unavailable'
+  onSystem('MacIntel', () =>
+    expect(
+      piHostUnansweredText(
+        new ApiClientError(
+          'unavailable',
+          503,
+          'pi_device_unavailable',
+          'credential_store_unavailable'
+        )
       )
-    )
-  ).toBe("Pi host can't open the Keychain. Unlock it, then start the host.")
+    ).toBe("Pi host can't open the Keychain. Unlock it, then start the host.")
+  )
   expect(piHostUnansweredText(new Error('model inventory unavailable'))).toBeUndefined()
 
   const failed = await setUpProviderModels(

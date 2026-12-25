@@ -17,6 +17,7 @@ import { Folder, LockKeyhole } from '@lucide/solid'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { shortcutPlatform } from '@adea-ai/dev-view/shortcuts'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 
 import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
@@ -97,6 +98,13 @@ function PrivacyNote() {
   )
 }
 
+/** The folder button, as Dev's own folder menus name the system's file manager. */
+const revealLabels = {
+  mac: 'Show in Finder',
+  windows: 'Show in Explorer',
+  linux: 'Open in file manager',
+}
+const revealLabel = () => revealLabels[shortcutPlatform()]
 /** Sync needs an account: signed out, the panel offers the sign-in it waits for. */
 type DeviceSyncAccount = Pick<
   NonNullable<WorkspacePlatformServices['account']>,
@@ -142,11 +150,14 @@ function DeviceSyncControls(props: {
   createNoticeToast(actionError, { key: 'device-sync-action-error' })
   const [now, setNow] = createSignal(Date.now())
   let disposed = false
+  // Moves on when a change starts and ends: a status read from before then is out of date.
+  let changes = 0
 
   const refresh = async () => {
+    const at = changes
     try {
       const next = await props.service.status()
-      if (disposed) return
+      if (disposed || at !== changes) return
       setStatus(next)
       setLoadFailed(false)
       setNow(Date.now())
@@ -171,11 +182,16 @@ function DeviceSyncControls(props: {
     if (busy()) return
     setBusy(true)
     setActionError(null)
+    changes += 1
     try {
       const next = await run()
+      changes += 1
       if (!disposed && next) setStatus(next)
     } catch {
+      changes += 1
       if (!disposed) setActionError(failure)
+      // The choice may have been saved before it failed: show what is true now.
+      void refresh()
     } finally {
       if (!disposed) setBusy(false)
     }
@@ -191,7 +207,7 @@ function DeviceSyncControls(props: {
 
   const revealButton = (): JSX.Element => (
     <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={reveal}>
-      Show in Finder
+      {revealLabel()}
     </Button>
   )
   const retryButton = (): JSX.Element => (
@@ -214,7 +230,7 @@ function DeviceSyncControls(props: {
   const needsSignIn = (current: DeviceSyncStatus) =>
     current.state === 'unavailable' && props.account?.authenticated === false
   // The one state that needs the person's attention is a toast for as long as it lasts, so the
-  // sections keep their place. Its buttons are shortcuts: Show in Finder sits on the folder row,
+  // sections keep their place. Its buttons are shortcuts: the folder button sits on its row,
   // Try again and Sign in on the switch's row.
   createStandingToast(() => {
     const current = status()
@@ -316,7 +332,7 @@ function DeviceSyncControls(props: {
                       disabled={busy()}
                       onClick={() => void reveal()}
                     >
-                      Show in Finder
+                      {revealLabel()}
                     </Button>
                   </Show>
                 </div>

@@ -231,6 +231,7 @@ export function AgentChannelsSection(props: {
             provider={provider}
             agents={[props.agent]}
             service={props.service}
+            onChanged={() => void load()}
             onClose={() => {
               setOpen(undefined)
               void load()

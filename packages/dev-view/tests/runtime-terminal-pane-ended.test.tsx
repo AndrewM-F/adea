@@ -254,3 +254,121 @@ test('a terminal the host no longer lists is replaced, and Retry recovers it', a
   dispose()
   container.remove()
 })
+
+// Bug hunt 2026-12-25: the pane below is mounted once per terminal, so attaching again gave it a
+// connection it never read. A pane whose terminal restarted (or whose stream closed for good)
+// stayed closed until a reload, and typing in it went nowhere.
+test('a terminal that restarted is attached again with its new generation', async () => {
+  let generation = 1
+  const attached: number[] = []
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    streams: () => ({
+      connect: () => {
+        throw new Error('no stream in this test')
+      },
+    }),
+    execute: async (command: DevCommand) => {
+      if (command.operation === 'dev.terminal.list')
+        return reply(command, {
+          items: [{ ...record('running'), generation }],
+          observedAt: '2026-12-25T00:00:00.000Z',
+        })
+      if (command.operation === 'dev.terminal.shellProfiles') return reply(command, { items: [] })
+      if (command.operation === 'dev.terminal.attach') {
+        attached.push((command.body as { expectedGeneration: number }).expectedGeneration)
+        // The terminal restarts under the pane's first stream.
+        generation = 2
+        return {
+          ok: false,
+          error: { code: 'stale_generation', retryable: false, message: command.operation },
+        } as unknown as DevReply
+      }
+      return {
+        ok: false,
+        error: { code: 'runtime_node_unavailable', retryable: false, message: command.operation },
+      } as unknown as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <RuntimeTerminalPane
+        runtime={runtime}
+        scope={scope}
+        runtimeSessionId={session}
+        worktreeId={worktree}
+        terminalId={terminalId}
+        capabilityStatus="ready"
+        canAttach
+        canInput
+      />
+    ),
+    container
+  )
+  const deadline = Date.now() + 10_000
+  while (!attached.includes(2) && Date.now() < deadline) await settle()
+  expect(attached.slice(0, 2)).toEqual([1, 2])
+  // The pane had the keyboard, so the one that takes its place has it too.
+  expect(document.activeElement === container.querySelector('.xterm-helper-textarea')).toBe(true)
+  dispose()
+  container.remove()
+})
+
+// Review 2026-12-25: the pane attaching again by itself is a new pane, and a new pane takes the
+// keyboard: someone writing in the chat or a file lost it in the middle of a word.
+test('a pane that attaches again by itself leaves the keyboard where it is', async () => {
+  let generation = 1
+  const attached: number[] = []
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    streams: () => ({ connect: () => undefined }),
+    execute: async (command: DevCommand) => {
+      if (command.operation === 'dev.terminal.list')
+        return reply(command, {
+          items: [{ ...record('running'), generation }],
+          observedAt: '2026-12-25T00:00:00.000Z',
+        })
+      if (command.operation === 'dev.terminal.shellProfiles') return reply(command, { items: [] })
+      if (command.operation === 'dev.terminal.attach') {
+        attached.push((command.body as { expectedGeneration: number }).expectedGeneration)
+        if (generation === 1) composer.focus()
+        generation = 2
+        return {
+          ok: false,
+          error: { code: 'stale_generation', retryable: false, message: command.operation },
+        } as unknown as DevReply
+      }
+      return {
+        ok: false,
+        error: { code: 'runtime_node_unavailable', retryable: false, message: command.operation },
+      } as unknown as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const composer = document.createElement('textarea')
+  const container = document.createElement('div')
+  document.body.append(composer, container)
+  const dispose = render(
+    () => (
+      <RuntimeTerminalPane
+        runtime={runtime}
+        scope={scope}
+        runtimeSessionId={session}
+        worktreeId={worktree}
+        terminalId={terminalId}
+        capabilityStatus="ready"
+        canAttach
+        canInput
+      />
+    ),
+    container
+  )
+  const deadline = Date.now() + 10_000
+  while (!attached.includes(2) && Date.now() < deadline) await settle()
+  expect(attached).toContain(2)
+  expect(document.activeElement === composer).toBe(true)
+  dispose()
+  container.remove()
+  composer.remove()
+})

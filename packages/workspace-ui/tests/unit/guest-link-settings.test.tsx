@@ -6,6 +6,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { GuestLinkSettings, guestLinkEventText, readGuestLinkPolicy } =
   await import('../../src/guest-link-settings')
 const { ApiClientError } = await import('@adea-ai/api-client')
@@ -73,6 +74,35 @@ test('an admin turns links off, and the trail shows what happened', async () => 
   ])
   expect(JSON.parse(calls[1]!.body!)).toEqual({ enabled: false })
   expect(host.textContent).toContain('Bo turned guest links off')
+})
+
+test('a switch still saving when another workspace is shown leaves that one as it is', async () => {
+  const OTHER = '00000000-0000-4000-8000-00000000000b'
+  let finish: (() => void) | undefined
+  const client = {
+    async relayJson<T>(path: string, init: RequestInit): Promise<T> {
+      if (init.method === 'POST') {
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        return { policy: { enabled: false, events: [] } } as T
+      }
+      return { policy: { enabled: true, events: [event('created', path, null)] } } as T
+    },
+  }
+  const [workspaceId, setWorkspaceId] = createSignal(WORKSPACE)
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <GuestLinkSettings client={client} workspaceId={workspaceId()} />, host)
+  await settle()
+  host.querySelector<HTMLElement>('[role="switch"], input[type="checkbox"]')!.click()
+  await settle()
+  setWorkspaceId(OTHER)
+  flush()
+  await settle()
+  finish?.()
+  await settle()
+  expect(host.textContent).toContain('made a guest link')
 })
 
 test('every kind of event reads in words, with a stand-in for a deleted account', () => {

@@ -3,7 +3,7 @@
 // sync on or off, the folder buttons reach the shell, and the web app (no service) shows only a
 // read-only note. The DOM is registered before the components load because Solid's browser build
 // decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import { PreferenceSaveOutcomeUnknown } from '../../src/preferences'
@@ -27,9 +27,14 @@ const { DeviceSyncSettings, formatSyncBytes, lastSyncedPhrase } =
   await import('../../src/device-sync-settings')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 
+const { setShortcutPlatform } = await import('@adea-ai/dev-view/shortcuts')
+
 const disposers: Array<() => void> = []
 
+beforeEach(() => setShortcutPlatform('mac'))
+
 afterEach(() => {
+  setShortcutPlatform(undefined)
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
   clearRecordedToasts()
@@ -253,6 +258,85 @@ describe('device sync settings', () => {
     expect(badge(container)).toBe('Up to date')
   })
 
+  test('a failed toggle leaves the switch where sync still is', async () => {
+    const { service } = fakeService()
+    const container = mount(() => (
+      <DeviceSyncSettings
+        service={{ ...service, setEnabled: () => Promise.reject(new Error('disk full')) }}
+      />
+    ))
+    await waitFor(() => syncSwitch(container)?.checked === true, 'sync on')
+    syncSwitch(container)!.click()
+    await waitFor(() => recordedToasts.length > 0, 'the error toast')
+    expect(syncSwitch(container)?.checked).toBe(true)
+  })
+
+  test('a status read that started before a change never puts the old state back', async () => {
+    const { service } = fakeService()
+    const reads: Array<(status: DeviceSyncStatus) => void> = []
+    const polls: Array<() => void> = []
+    const realSetInterval = globalThis.setInterval
+    globalThis.setInterval = ((callback: () => void) => {
+      polls.push(callback)
+      return 0
+    }) as unknown as typeof setInterval
+    let container: HTMLElement
+    try {
+      container = mount(() => (
+        <DeviceSyncSettings
+          service={{ ...service, status: () => new Promise((resolve) => reads.push(resolve)) }}
+        />
+      ))
+    } finally {
+      globalThis.setInterval = realSetInterval
+    }
+    await waitFor(() => reads.length === 1, 'the first read')
+    reads[0]!(base)
+    await waitFor(() => syncSwitch(container)?.checked === true, 'sync on')
+    await promisesSettled()
+    for (const poll of polls) poll()
+    expect(reads).toHaveLength(2)
+    // The storage reading makes this one slow; the person turns sync off meanwhile.
+    syncSwitch(container)!.click()
+    await waitFor(() => badge(container) === 'Off', 'the off badge')
+    reads[1]!(base)
+    await promisesSettled()
+    expect(badge(container)).toBe('Off')
+    expect(syncSwitch(container)?.checked).toBe(false)
+  })
+
+  test('a change that failed after it was saved shows what is true now', async () => {
+    const { service } = fakeService({ enabled: false, state: 'off' })
+    const container = mount(() => (
+      <DeviceSyncSettings
+        service={{
+          ...service,
+          setEnabled: async (enabled) => {
+            await service.setEnabled(enabled)
+            throw new Error('reconcile failed')
+          },
+        }}
+      />
+    ))
+    await waitFor(() => badge(container) === 'Off', 'the off badge')
+    syncSwitch(container)!.click()
+    await waitFor(() => recordedToasts.length > 0, 'the error toast')
+    await waitFor(() => badge(container) === 'Syncing', 'the saved state')
+    expect(syncSwitch(container)?.checked).toBe(true)
+  })
+
+  test.each([
+    ['mac', 'Show in Finder'],
+    ['windows', 'Show in Explorer'],
+    ['linux', 'Open in file manager'],
+  ] as const)('on %s the folder button reads %s', async (platform, label) => {
+    setShortcutPlatform(platform)
+    const { service } = fakeService()
+    const container = mount(() => <DeviceSyncSettings service={service} />)
+    await waitFor(() => badge(container) === 'Up to date', 'the panel')
+    expect(button(container, label)).toBeDefined()
+  })
+
   test('on the web it shows a read-only note and no controls', () => {
     const container = mount(() => <DeviceSyncSettings />)
     expect(text(container)).toContain('Runs in ADEA Desktop')
@@ -320,6 +404,24 @@ describe('device sync settings', () => {
     expect(updates).toEqual([{ notificationSound: false }, { notifyApprovals: false }])
   })
 
+  test('a saved choice shows only once it is read, never the default in its place', async () => {
+    let answer!: (saved: WorkspacePreferences) => void
+    const settings: WorkspaceSettingsProvider = {
+      load: () => new Promise((resolve) => (answer = resolve)),
+      save: async (next) => next,
+      update: async (patch) => ({ ...defaultWorkspacePreferences, ...patch }),
+    }
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await promisesSettled()
+    expect(text(container)).toContain('Play a sound')
+    expect(soundSwitch(container)).toBeNull()
+
+    answer({ ...defaultWorkspacePreferences, notificationSound: false })
+    await waitFor(() => soundSwitch(container) !== null, 'the saved choice')
+    expect(soundSwitch(container)?.checked).toBe(false)
+    expect(approvalSwitch(container)?.checked).toBe(true)
+  })
+
   test('a newer update retries an earlier unknown patch together with its own fields', async () => {
     const updates: Partial<WorkspacePreferences>[] = []
     const settings: WorkspaceSettingsProvider = {
@@ -354,6 +456,33 @@ describe('device sync settings', () => {
       { notificationSound: false },
       { notificationSound: false, notifyApprovals: false },
     ])
+  })
+
+  test('settings that cannot be loaded or saved say so', async () => {
+    let offline = true
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        if (offline) throw new Error('offline')
+        return defaultWorkspacePreferences
+      },
+      async save(next) {
+        return next
+      },
+      async update() {
+        throw new Error('disk full')
+      },
+    }
+    mount(panel({ settings }, 'input-notifications'))
+    await waitFor(() => recordedTitles().length > 0, 'the load failure')
+    expect(recordedTitles()).toEqual(['Couldn’t load settings. Try again.'])
+    clearRecordedToasts()
+
+    offline = false
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await waitFor(() => soundSwitch(container)?.checked === true, 'loaded settings')
+    soundSwitch(container)!.click()
+    await waitFor(() => recordedTitles().length > 0, 'the save failure')
+    expect(recordedTitles()).toEqual(['Couldn’t save settings. Try again.'])
   })
 
   test('a failed non-revertable setting remains in the next update while still displayed', async () => {
@@ -557,6 +686,9 @@ describe('device sync copy helpers', () => {
     expect(formatSyncBytes(10 * GB)).toBe('10 GB')
     expect(formatSyncBytes(512)).toBe('512 bytes')
     expect(formatSyncBytes(1_500_000)).toBe('1.5 MB')
+    // Rounding up to a full unit reads as the next one.
+    expect(formatSyncBytes(999_600)).toBe('1 MB')
+    expect(formatSyncBytes(999_999_999)).toBe('1 GB')
   })
 
   test('says when the device last synced', () => {

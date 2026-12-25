@@ -11,6 +11,18 @@ const TONES: Record<string, StatusTone> = {
   unknown: 'unknown',
 }
 
+const LIFECYCLE_LABELS: Readonly<Record<AgentSummary['lifecycleState'], string>> = {
+  active: 'Active',
+  archived: 'Archived',
+  configuration_error: 'Needs setup',
+  draft: 'Draft',
+}
+
+/** An Agent's lifecycle as a person reads it, for a list row. */
+export function agentLifecycleLabel(state: AgentSummary['lifecycleState']): string {
+  return LIFECYCLE_LABELS[state]
+}
+
 /**
  * The Agent's configuration status, from its lifecycle and profile records only.
  * Runtime availability and execution activity are not reported, so they are not

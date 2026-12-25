@@ -14,7 +14,15 @@ import {
   homePullRequestRows,
   homeRecentRows,
   homeRunningRows,
+  readHomeDevSources,
 } from '../src/home-sources'
+import {
+  markNeedsYouSeen,
+  needsYouSeen,
+  openNeedsYouReporter,
+  reportNeedsYou,
+  resetNeedsYou,
+} from '../src/layout/needs-you'
 import { reportTerminalAgent } from '../src/terminal/running-agents'
 
 const NOW = Date.parse('2026-11-13T12:00:00Z')
@@ -45,6 +53,16 @@ const catalog = {
   ] as unknown as Worktree[],
   projectName: (id: string) => (id === 'p1' ? 'adea' : undefined),
 }
+
+/** Session s1's own agent, and a newer one launched alongside it in another terminal. */
+const own = (state: HarnessRun['state']) => run('s1', state, '2026-11-13T11:00:00Z')
+const beside = (state: HarnessRun['state'], finishedAt?: string) =>
+  ({
+    ...run('s1', state, '2026-11-13T11:30:00Z', finishedAt),
+    id: 'run-beside',
+    terminalId: 't2',
+    alongside: true,
+  }) as unknown as HarnessRun
 
 describe('running and recent sessions', () => {
   test('running rows show title, project · branch, elapsed and a live accent dot', () => {
@@ -96,6 +114,25 @@ describe('running and recent sessions', () => {
     expect(homeRunningRows([claudeRun], catalog, NOW)).toEqual([])
   })
 
+  test('an agent started from a pane counts as running after the session’s own run ended', () => {
+    const terminals = [
+      {
+        id: 't2',
+        runtimeSessionId: 's1',
+        state: 'running',
+        agentStatus: { state: 'working', app: 'claude' },
+      },
+    ]
+    for (const state of ['completed', 'awaiting_input'] as const)
+      expect(
+        homeRunningRows([run('s1', state)], catalog, NOW, terminals).map((row) => row.id)
+      ).toEqual(['s1'])
+    // It is one or the other, never also among the finished ones.
+    const ended = [run('s1', 'completed', undefined, '2026-11-13T11:50:00Z')]
+    expect(homeRecentRows(ended, catalog, NOW)).toHaveLength(1)
+    expect(homeRecentRows(ended, catalog, NOW, terminals)).toEqual([])
+  })
+
   test('an untitled session is named after its harness, never the agent profile id', () => {
     const untitled = {
       ...catalog,
@@ -145,6 +182,32 @@ describe('running and recent sessions', () => {
         tone: 'success',
       }),
     ])
+  })
+
+  test('a second agent alongside never hides what the session’s own agent does', () => {
+    // Its own agent waits for an approval while the newer one beside it works: both show.
+    expect(
+      homeAttentionItems([beside('working'), own('awaiting_approval')], catalog).map(
+        (item) => item.need
+      )
+    ).toEqual(['Approval'])
+    expect(
+      homeRunningRows([beside('working'), own('awaiting_approval')], catalog, NOW).map(
+        (row) => row.id
+      )
+    ).toEqual(['s1'])
+    // Both wait: one item for the session, and the approval is the one it names.
+    expect(
+      homeAttentionItems([beside('awaiting_input'), own('awaiting_approval')], catalog).map(
+        (item) => [item.id, item.need]
+      )
+    ).toEqual([['session:s1', 'Approval']])
+    // The one beside it is done: the session still works, so it is not a finished one.
+    const done = [beside('completed', '2026-11-13T11:40:00Z'), own('working')]
+    expect(homeRunningRows(done, catalog, NOW).map((row) => [row.id, row.meta])).toEqual([
+      ['s1', '1h'],
+    ])
+    expect(homeRecentRows(done, catalog)).toEqual([])
   })
 
   test('an untouched session waiting for its first message is not Needs you', () => {
@@ -415,6 +478,12 @@ const pr = (overrides: Partial<GitHubPullRequestSummary>) =>
 
 describe('pull requests', () => {
   const viewers = new Map([['gitlab', 'andrewmf'] as const])
+  /** Reviewed where no review is required: the provider gives no decision, only the reviews. */
+  const reviewed = (state: string) =>
+    homePullRequestRows(
+      [pr({ reviews: [{ actor: { login: 'dana' }, state }] as never })],
+      viewers
+    )[0]
 
   test('authored and review-requested open pull requests, requests first, with checks', () => {
     const rows = homePullRequestRows(
@@ -465,6 +534,20 @@ describe('pull requests', () => {
     ).toBe('Checks failing')
     expect(homePullRequestRows([pr({})], new Map())).toEqual([])
   })
+
+  test('a review that decides nothing for the repository still reads as in Source control', () => {
+    expect(reviewed('changes_requested')).toMatchObject({
+      status: 'Changes requested',
+      tone: 'warning',
+    })
+    expect(reviewed('approved')).toMatchObject({ status: 'Approved', tone: 'success' })
+    expect(reviewed('commented')).toMatchObject({ status: 'Checks passed', tone: 'success' })
+  })
+
+  test('a repository checked out twice lists each of its pull requests once', () => {
+    const rows = homePullRequestRows([pr({ repoId: 'r1' }), pr({ repoId: 'r2' })], viewers)
+    expect(rows.map((row) => row.id)).toEqual(['gl:adea/adea!228'])
+  })
 })
 
 describe('project names', () => {
@@ -484,5 +567,134 @@ describe('project names', () => {
       ['p1', 'adea'],
       ['p2', 'ui'],
     ])
+  })
+})
+
+const SCOPE = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+
+type Reply = { ok: true; value: unknown } | { ok: false; error: { code: string; message: string } }
+const failed = (code: string): Reply => ({ ok: false, error: { code, message: code } })
+const items = (list: readonly unknown[]): Reply => ({ ok: true, value: { items: list } })
+
+/** A runtime that answers each operation from `replies`, and an empty list to any other. */
+const fakeRuntime = (
+  replies: Record<string, (body: Record<string, unknown>) => Reply>
+): Parameters<typeof readHomeDevSources>[0] =>
+  ({
+    preferenceScope: () => SCOPE,
+    state: () => ({ status: 'ready' }),
+    execute: async (command: { operation: string; body: Record<string, unknown> }) =>
+      replies[command.operation]?.(command.body) ?? items([]),
+  }) as unknown as Parameters<typeof readHomeDevSources>[0]
+
+const forgeRepos = [
+  { id: 'r-gl', canonicalRoot: '/a', remote: { provider: 'gitlab' } },
+  { id: 'r-gh', canonicalRoot: '/b', remote: { provider: 'github' } },
+]
+const mine = (id: string) =>
+  pr({ id, number: Number(/\d+$/.exec(id)![0]), author: { login: 'andrewmf' } as never })
+const rowIds = (snapshot: Awaited<ReturnType<typeof readHomeDevSources>>) =>
+  snapshot.pullRequests?.state === 'connected'
+    ? snapshot.pullRequests.rows.map((row) => row.id)
+    : snapshot.pullRequests?.state
+
+describe('reading the sources', () => {
+  test('the runs of an archived session are left out, unless the sessions could not be read', async () => {
+    const runs = [
+      run('s1', 'completed', undefined, '2026-11-13T11:50:00Z'),
+      run('archived', 'cancelled', undefined, '2026-11-13T11:55:00Z'),
+    ]
+    const read = (sessions: Reply) =>
+      readHomeDevSources(
+        fakeRuntime({
+          'dev.harness.runs': () => items(runs),
+          'dev.session.list': () => sessions,
+        }),
+        { now: NOW }
+      )
+    expect((await read(items(catalog.sessions))).recent?.map((row) => row.id)).toEqual(['s1'])
+    expect((await read(failed('not_ready'))).recent?.map((row) => row.id)).toEqual([
+      'archived',
+      's1',
+    ])
+  })
+
+  // Dev view's sidebar reports the waits, and it is unmounted while another view is open.
+  test('a session that waits again after Dev view closed counts as unseen', async () => {
+    resetNeedsYou()
+    let state: HarnessRun['state'] = 'awaiting_input'
+    const runtime = fakeRuntime({
+      'dev.harness.runs': () => items([run('s1', state)]),
+      'dev.session.list': () => items(catalog.sessions),
+    })
+    const read = async () => {
+      const { attention } = await readHomeDevSources(runtime, { now: NOW, attentionOnly: true })
+      return attention?.map((item) => item.runtimeSessionId)
+    }
+    const close = openNeedsYouReporter()
+    reportNeedsYou(['s1', 'on-a-machine'])
+    markNeedsYouSeen('s1')
+    markNeedsYouSeen('on-a-machine')
+    close()
+    expect(await read()).toEqual(['s1'])
+    expect(needsYouSeen('s1')).toBe(true)
+    state = 'working'
+    expect(await read()).toEqual([])
+    state = 'awaiting_input'
+    expect(await read()).toEqual(['s1'])
+    expect(needsYouSeen('s1')).toBe(false)
+    // A session this device does not list says nothing about its wait.
+    expect(needsYouSeen('on-a-machine')).toBe(true)
+
+    // With Dev view open its sidebar is the newer word, whatever Home reads.
+    const closeAgain = openNeedsYouReporter()
+    reportNeedsYou(['s1'])
+    markNeedsYouSeen('s1')
+    state = 'working'
+    await read()
+    expect(needsYouSeen('s1')).toBe(true)
+    closeAgain()
+    resetNeedsYou()
+  })
+
+  test('pull requests past the first page are found', async () => {
+    const runtime = fakeRuntime({
+      'dev.repo.list': () => items(forgeRepos.slice(0, 1)),
+      'dev.gitlab.account': () => ({ ok: true, value: { login: 'andrewmf' } }),
+      'dev.gitlab.pullRequestSummaries': (body) =>
+        body.cursor === 'next'
+          ? items([mine('gl:a/a!1')])
+          : { ok: true, value: { items: [], nextCursor: 'next' } },
+    })
+    expect(rowIds(await readHomeDevSources(runtime, { now: NOW }))).toEqual(['gl:a/a!1'])
+  })
+
+  test('a forge that stops answering keeps its last pull requests; a sign-out drops them', async () => {
+    let account: Reply | undefined
+    let summaries: Reply | undefined
+    const runtime = fakeRuntime({
+      'dev.repo.list': () => items(forgeRepos),
+      'dev.gitlab.account': () => account ?? { ok: true, value: { login: 'andrewmf' } },
+      'dev.github.account': () => ({ ok: true, value: { login: 'andrewmf' } }),
+      'dev.gitlab.pullRequestSummaries': () => summaries ?? items([mine('gl:a/a!1')]),
+      'dev.github.pullRequestSummaries': () => items([mine('gh:b/b#2')]),
+    })
+    const read = async () => rowIds(await readHomeDevSources(runtime, { now: NOW }))
+    const both = ['gl:a/a!1', 'gh:b/b#2']
+    expect(await read()).toEqual(both)
+    summaries = failed('rate_limited')
+    expect(await read()).toEqual(both)
+    account = failed('remote_unavailable')
+    expect(await read()).toEqual(both)
+    summaries = failed('not_found')
+    expect(await read()).toEqual(['gh:b/b#2'])
+    summaries = undefined
+    expect(await read()).toEqual(both)
+    account = failed('unauthenticated')
+    expect(await read()).toEqual(['gh:b/b#2'])
   })
 })

@@ -80,6 +80,27 @@ test("other approvals stay as they are, and the person's own anthropic entry is 
   expect(readFileSync(flow, 'utf8')).toBe('bindings: {}\n')
 })
 
+test('the file stays one sbx can read: an empty `{}`, a flow document, a quoted entry', () => {
+  const empty = join(dir, 'empty.yaml')
+  writeFileSync(empty, '{}\n')
+  expect(ensureAnthropicBinding(empty)).toBe('added')
+  expect(Bun.YAML.parse(readFileSync(empty, 'utf8'))).toMatchObject({
+    bindings: { anthropic: { oauth: { domains: expect.arrayContaining(['claude.ai']) } } },
+  })
+  for (const [name, text] of [
+    ['document', '{"version": 2}\n'],
+    ['quoted-top', '"bindings":\n  github: {}\n'],
+  ] as const) {
+    const path = join(dir, `${name}.yaml`)
+    writeFileSync(path, text)
+    expect(ensureAnthropicBinding(path)).toBe('skipped')
+    expect(readFileSync(path, 'utf8')).toBe(text)
+  }
+  const quoted = join(dir, 'quoted.yaml')
+  writeFileSync(quoted, 'bindings:\n  "anthropic":\n    apiKey: {}\n')
+  expect(ensureAnthropicBinding(quoted)).toBe('present')
+})
+
 // Codex too (Andrew, Dec 11): its ChatGPT sign-in goes through the same proxy, as `openai`.
 test("Codex gets the openai approval beside Claude Code's; only agent kits ask for one", () => {
   expect(

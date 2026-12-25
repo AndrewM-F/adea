@@ -10,6 +10,7 @@ import type {
   ApiModelThinkingLevel,
 } from '@adea-ai/api-client/model-connections'
 import type { AgentSummary, ArtifactSummary, ProjectSummary } from '@adea-ai/types'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import {
   DropdownMenuCheckboxItem,
@@ -49,7 +50,6 @@ import {
 import { MessageRow } from './message-row'
 import { ModelSetupLine, useModelSetup } from './model-setup'
 import { copyPromptLink } from './prompt-link-copy'
-import { promptTemplates } from './prompt-templates'
 import { PromptSuggestions } from './prompt-templates-ui'
 import { ProviderMark } from './provider-mark'
 import {
@@ -143,6 +143,7 @@ export function NewConversationSurface(props: {
 }) {
   const artifactPager = useArtifactOlderPages(props.client, () => props.workspaceId)
   const choices = createMemo(() => newConversationAgents(props.agents))
+  const isDefault = (choice: AgentSummary) => choice.id === choices()[0]?.id
   const [chosenAgentId, setChosenAgentId] = createSignal<string>()
   // Starting again (the sidebar's New conversation menu) replaces a pick made here.
   createEffect(
@@ -282,6 +283,20 @@ export function NewConversationSurface(props: {
     }
   }
   let textarea: HTMLTextAreaElement | undefined
+  let focusedAtOpen: Element | null = null
+  // The composer is disabled, and so takes no focus, until there is an Agent to write to. It gets
+  // the keyboard then, unless the person moved on meanwhile.
+  createEffect(
+    () => Boolean(agent()),
+    (ready) => {
+      if (!ready) return
+      queueMicrotask(() => {
+        const focused = document.activeElement
+        if (!focused || focused === document.body || focused === focusedAtOpen) textarea?.focus()
+      })
+    },
+    { defer: true }
+  )
   let left = false
   onCleanup(() => {
     left = true
@@ -352,6 +367,7 @@ export function NewConversationSurface(props: {
         ref={(element) => {
           queueMicrotask(() => {
             textarea = element.querySelector('textarea') ?? undefined
+            focusedAtOpen = document.activeElement
             textarea?.focus()
           })
         }}
@@ -398,51 +414,63 @@ export function NewConversationSurface(props: {
                 icon={<Bot aria-hidden="true" />}
                 value={agent() ? name() : 'No Agent'}
               >
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>Who you’re talking to</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={agent()?.id ?? ''}
-                    onChange={(id: string) => setChosenAgentId(id)}
-                  >
-                    <For each={choices()} keyed={(choice) => choice.id}>
-                      {(choice, index) => (
-                        <DropdownMenuRadioItem value={choice().id}>
-                          <span class="flex min-w-0 flex-col">
-                            <span class="truncate">{choice().name}</span>
-                            <Show when={index() === 0 || choice().roleSummary}>
-                              <span class="text-muted-foreground truncate text-xs">
-                                {index() === 0 ? 'Default' : choice().roleSummary}
-                              </span>
-                            </Show>
-                          </span>
-                        </DropdownMenuRadioItem>
-                      )}
-                    </For>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-                <Show when={groupChoices().length}>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>Also in this conversation</DropdownMenuLabel>
-                    <For each={groupChoices()} keyed={(choice) => choice.id}>
-                      {(choice) => (
-                        <DropdownMenuCheckboxItem
-                          checked={alsoIds().includes(choice().id)}
-                          closeOnSelect={false}
-                          onChange={(checked) =>
-                            setAlsoIds((current) =>
-                              checked
-                                ? [...current.filter((id) => id !== choice().id), choice().id]
-                                : current.filter((id) => id !== choice().id)
-                            )
-                          }
+                <MenuSearch
+                  items={choices()}
+                  text={(choice) => `${choice.name} ${choice.roleSummary ?? ''}`}
+                >
+                  {(shown) => (
+                    <>
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>Who you’re talking to</DropdownMenuLabel>
+                        <DropdownMenuRadioGroup
+                          value={agent()?.id ?? ''}
+                          onChange={(id: string) => setChosenAgentId(id)}
                         >
-                          <span class="truncate">{choice().name}</span>
-                        </DropdownMenuCheckboxItem>
-                      )}
-                    </For>
-                  </DropdownMenuGroup>
-                </Show>
+                          <For each={shown()} keyed={(choice) => choice.id}>
+                            {(choice) => (
+                              <DropdownMenuRadioItem value={choice().id}>
+                                <span class="flex min-w-0 flex-col">
+                                  <span class="truncate">{choice().name}</span>
+                                  <Show when={isDefault(choice()) || choice().roleSummary}>
+                                    <span class="text-muted-foreground truncate text-xs">
+                                      {isDefault(choice()) ? 'Default' : choice().roleSummary}
+                                    </span>
+                                  </Show>
+                                </span>
+                              </DropdownMenuRadioItem>
+                            )}
+                          </For>
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuGroup>
+                      <Show when={groupChoices().some((choice) => shown().includes(choice))}>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                          <DropdownMenuLabel>Also in this conversation</DropdownMenuLabel>
+                          <For
+                            each={groupChoices().filter((choice) => shown().includes(choice))}
+                            keyed={(choice) => choice.id}
+                          >
+                            {(choice) => (
+                              <DropdownMenuCheckboxItem
+                                checked={alsoIds().includes(choice().id)}
+                                closeOnSelect={false}
+                                onChange={(checked) =>
+                                  setAlsoIds((current) =>
+                                    checked
+                                      ? [...current.filter((id) => id !== choice().id), choice().id]
+                                      : current.filter((id) => id !== choice().id)
+                                  )
+                                }
+                              >
+                                <span class="truncate">{choice().name}</span>
+                              </DropdownMenuCheckboxItem>
+                            )}
+                          </For>
+                        </DropdownMenuGroup>
+                      </Show>
+                    </>
+                  )}
+                </MenuSearch>
               </ComposerPill>
               <Show when={isLead()}>
                 <WorkspaceMachinePicker workspaceId={props.workspaceId} />
@@ -471,19 +499,28 @@ export function NewConversationSurface(props: {
                   icon={<Folder aria-hidden="true" />}
                   value={project()?.name ?? 'No project'}
                 >
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>Start in a project</DropdownMenuLabel>
-                    <DropdownMenuRadioGroup value={chosenProjectId()} onChange={setChosenProjectId}>
-                      <DropdownMenuRadioItem value={NO_PROJECT}>No project</DropdownMenuRadioItem>
-                      <For each={projectChoices()} keyed={(choice) => choice.id}>
-                        {(choice) => (
-                          <DropdownMenuRadioItem value={choice().id}>
-                            <span class="truncate">{choice().name}</span>
-                          </DropdownMenuRadioItem>
-                        )}
-                      </For>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuGroup>
+                  <MenuSearch
+                    items={[{ id: NO_PROJECT, name: 'No project' }, ...projectChoices()]}
+                    text={(choice) => choice.name}
+                  >
+                    {(shown) => (
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>Start in a project</DropdownMenuLabel>
+                        <DropdownMenuRadioGroup
+                          value={chosenProjectId()}
+                          onChange={setChosenProjectId}
+                        >
+                          <For each={shown()} keyed={(choice) => choice.id}>
+                            {(choice) => (
+                              <DropdownMenuRadioItem value={choice().id}>
+                                <span class="truncate">{choice().name}</span>
+                              </DropdownMenuRadioItem>
+                            )}
+                          </For>
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuGroup>
+                    )}
+                  </MenuSearch>
                 </ComposerPill>
               </Show>
             </>
@@ -517,16 +554,9 @@ export function NewConversationSurface(props: {
         </Show>
         <PromptSuggestions
           suggestions={NEW_CONVERSATION_SUGGESTIONS}
+          draft={props.draft}
           onSelect={(text) => {
-            // What the person wrote is kept, as a prompt link keeps it; another chip's text is not.
-            const written = props.draft.trim()
-            const prompts: readonly string[] = [
-              ...NEW_CONVERSATION_SUGGESTIONS,
-              ...promptTemplates().map(({ prompt }) => prompt),
-            ]
-            props.onDraftChange(
-              written && !prompts.includes(written) ? `${props.draft.trimEnd()}\n\n${text}` : text
-            )
+            props.onDraftChange(text)
             queueMicrotask(() => textarea?.focus())
           }}
         />

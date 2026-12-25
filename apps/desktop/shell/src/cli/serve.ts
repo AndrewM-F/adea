@@ -89,7 +89,7 @@ export function createOperatorApproval(
     /** The line that announces a request; a relay session's request by default. */
     announce?: (prompt: RelaySessionApprovalPrompt) => string
   }>
-): (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision> {
+): (prompt: RelaySessionApprovalPrompt, withdrawn?: AbortSignal) => Promise<RelayApprovalDecision> {
   const waitMs = input.waitMs ?? RELAY_APPROVAL_WAIT_MS
   const pollMs = input.pollMs ?? 1_000
   const sleep = input.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -103,7 +103,7 @@ export function createOperatorApproval(
     })
     return decision === 'approve' ? true : decision === 'deny' ? 'denied' : false
   }
-  return async (prompt) => {
+  return async (prompt, withdrawn) => {
     const code = prompt.sessionFingerprint
     const file = readRelayApprovals(input.dataDir)
     writeRelayApprovals(input.dataDir, {
@@ -127,12 +127,13 @@ export function createOperatorApproval(
     )
     const deadline = now() + waitMs
     while (now() < deadline) {
+      if (withdrawn?.aborted) break
       if (readRelayApprovals(input.dataDir).decisions[code] !== undefined) return settle(code)
       await sleep(pollMs)
     }
     // An answer given after the last look and before the deadline was told "Approved." or "Denied.".
     const answered = settle(code)
-    if (answered !== false) return answered
+    if (answered !== false || withdrawn?.aborted) return answered
     input.log(`the session request ${code} was not answered in time and was declined`)
     return false
   }

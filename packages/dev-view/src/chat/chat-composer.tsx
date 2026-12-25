@@ -104,8 +104,6 @@ export type ChatComposerProps = Readonly<{
    * corrections are drawn with the host's state for each.
    */
   steer?: SteerBinding
-  /** The person's own Send, offered for a correction whose turn ended first. */
-  onSendNextTurn?: (text: string) => void | Promise<void>
   onStop?: () => void | Promise<void>
   /**
    * The host's queued-message controller for this session generation. Absent, or until its
@@ -684,14 +682,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       }}
       followUps={
         <>
-          <Show when={props.steer}>
-            {(binding) => (
-              <ChatSteers
-                binding={binding()}
-                {...(props.onSendNextTurn ? { sendNextTurn: props.onSendNextTurn } : {})}
-              />
-            )}
-          </Show>
+          <Show when={props.steer}>{(binding) => <ChatSteers binding={binding()} />}</Show>
           <Show when={props.followUps}>{(binding) => <ChatFollowUps binding={binding()} />}</Show>
         </>
       }

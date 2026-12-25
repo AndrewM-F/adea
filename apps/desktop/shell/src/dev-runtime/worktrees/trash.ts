@@ -136,16 +136,22 @@ export function quarantineWorktree(input: {
     )
   }
 
-  writeFileSync(
-    trashRecordPath(trashRoot, entryName),
-    JSON.stringify({
-      worktreeId: input.worktreeId,
-      entryName,
-      identity: { device: identity.device, inode: identity.inode },
-      quarantinedAt: nowIso(input.clock),
-    } satisfies TrashRecord),
-    { mode: 0o600 }
-  )
+  try {
+    writeFileSync(
+      trashRecordPath(trashRoot, entryName),
+      JSON.stringify({
+        worktreeId: input.worktreeId,
+        entryName,
+        identity: { device: identity.device, inode: identity.inode },
+        quarantinedAt: nowIso(input.clock),
+      } satisfies TrashRecord),
+      { mode: 0o600 }
+    )
+  } catch (error) {
+    // Without its record (a full disk) nothing could find the worktree in the trash again.
+    restoreWorktreeFromTrash(trashPath, canonical)
+    throw error
+  }
   return { trashRoot, trashPath, entryName }
 }
 

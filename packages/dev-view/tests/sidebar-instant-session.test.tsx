@@ -13,7 +13,7 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { createRoot, flush } = await import('solid-js')
+const { createRoot, createSignal, flush } = await import('solid-js')
 const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
 const { createDevPendingStarts } = await import('../src/sidebar/pending-starts')
 const { pause, sidebarChunksLoaded } = await import('./until')
@@ -269,4 +269,185 @@ describe('Dev sidebar New session', () => {
       if (refusal.code === 'invalid_state') expect(reason).toContain(refusal.message)
       dispose()
     })
+
+  // A folder that was no Git repository when it was added: New session said "main checkout is not
+  // listed by the runtime yet. Try again in a moment", for good, also after `git init`.
+  for (const { mode, becomesGit } of [
+    { mode: 'worktree', becomesGit: false },
+    { mode: 'worktree', becomesGit: true },
+    { mode: 'local', becomesGit: false },
+    { mode: 'local', becomesGit: true },
+  ] as const)
+    test(`New session (${mode}) in a plain folder ${becomesGit ? 'works once it is a Git repository' : 'says it is not a Git repository'}`, async () => {
+      const operations: string[] = []
+      let created = 0
+      let git = false
+      const repo = () => ({
+        id: 'repo-1',
+        kind: git ? 'git' : 'folder',
+        lifecycle: 'ready',
+        projectIds: [PROJECT],
+        version: 1,
+      })
+      const execute = async (command: DevCommand): Promise<DevReply> => {
+        operations.push(command.operation)
+        const base = { schemaVersion: 1 as const, operation: command.operation, requestId: '' }
+        const ok = (value: unknown) => ({ ...base, ok: true, value }) as DevReply
+        switch (command.operation) {
+          case 'dev.worktree.list':
+            return ok({
+              items: git
+                ? [
+                    {
+                      id: 'wt-main',
+                      projectId: PROJECT,
+                      kind: 'primary',
+                      repoId: 'repo-1',
+                      generation: 1,
+                      version: 1,
+                    },
+                  ]
+                : [],
+            })
+          case 'dev.repo.list':
+            return ok({ items: [repo()] })
+          case 'dev.repo.inspect':
+            git = becomesGit
+            return ok({ repo: repo() })
+          case 'dev.worktree.create':
+            created += 1
+            return git
+              ? ok({ worktree: { id: 'wt-new' } })
+              : ({
+                  ...base,
+                  ok: false,
+                  error: {
+                    code: 'invalid_state',
+                    message: 'folder repositories do not create git worktrees',
+                    retryable: false,
+                  },
+                } as DevReply)
+          case 'dev.session.create':
+            return ok({ id: 'ses-new', generation: 1 })
+          default:
+            return ok({ items: [] })
+        }
+      }
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const pendingStarts = createRoot(() => createDevPendingStarts())
+      const dispose = render(
+        () => (
+          <DevWorkspaceSidebar
+            runtime={{ execute } as never}
+            scope={SCOPE}
+            bindings={[
+              {
+                id: PROJECT,
+                name: 'App',
+                repository: 'repo-1',
+                repoIds: ['repo-1'],
+                branch: 'main',
+                source: 'local_repo',
+                executionMode: mode,
+                version: 1,
+                sessions: [],
+              },
+            ]}
+            bindingsLoaded
+            host={{
+              activeWorkspaceId: SCOPE.workspaceId,
+              projects: [{ id: PROJECT, name: 'App', sortOrder: 0 }],
+            }}
+            selectedProjectId={PROJECT}
+            selectedSessionId=""
+            compactOpen={false}
+            onOpenChange={() => undefined}
+            wideViewportAtLoad
+            pendingStarts={pendingStarts}
+            onSelectSession={() => undefined}
+            onBindingsChanged={() => Promise.resolve()}
+            announce={() => undefined}
+          />
+        ),
+        container
+      )
+      for (let tick = 0; tick < 10; tick += 1) await settle()
+      document.querySelector<HTMLElement>('[aria-label="New session in App"]')!.click()
+      flush()
+      for (let tick = 0; tick < 20; tick += 1) await pause(100)
+      expect(created).toBe(mode === 'local' ? 0 : becomesGit ? 2 : 1)
+      expect(operations.includes('dev.session.create')).toBe(becomesGit)
+      expect(pendingStarts.failures().get(PROJECT)).toBe(
+        becomesGit
+          ? undefined
+          : 'App is not a Git repository. Run git init in its folder, then try again.'
+      )
+      dispose()
+    })
+})
+
+describe('Dev sidebar Add project', () => {
+  // Adding a folder that already is a project jumped to the first project in the list and said
+  // "That project link is no longer available" beside the real reason.
+  test('a refused add gives back the session that was on show', async () => {
+    const { runtime } = fakeRuntime()
+    const execute = async (command: DevCommand): Promise<DevReply> =>
+      command.operation === 'dev.project.authorizeRoot'
+        ? ({
+            schemaVersion: 1,
+            operation: command.operation,
+            requestId: '',
+            ok: false,
+            error: { code: 'not_found', message: 'gone', retryable: false },
+          } as DevReply)
+        : await runtime.execute(command)
+    const [selected, setSelected] = createSignal({ projectId: PROJECT, sessionId: 'ses-1' })
+    const seen: string[] = []
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const pendingStarts = createRoot(() => createDevPendingStarts())
+    const dispose = render(
+      () => (
+        <DevWorkspaceSidebar
+          runtime={{ execute } as never}
+          scope={SCOPE}
+          bindings={[]}
+          bindingsLoaded
+          host={{
+            activeWorkspaceId: SCOPE.workspaceId,
+            projects: [{ id: PROJECT, name: 'App', sortOrder: 0 }],
+          }}
+          selectedProjectId={selected().projectId}
+          selectedSessionId={selected().sessionId}
+          compactOpen={false}
+          onOpenChange={() => undefined}
+          wideViewportAtLoad
+          pickFolder={async () => '/code/site'}
+          pendingStarts={pendingStarts}
+          onSelectSession={(projectId, sessionId) => {
+            seen.push(projectId)
+            setSelected({ projectId, sessionId: sessionId ?? '' })
+          }}
+          onBindingsChanged={() => Promise.resolve()}
+          announce={() => undefined}
+        />
+      ),
+      container
+    )
+    for (let tick = 0; tick < 10; tick += 1) await settle()
+    document.querySelector<HTMLElement>('[aria-label="Add project"]')!.click()
+    for (let tick = 0; tick < 10; tick += 1) await settle()
+    const open = [...document.querySelectorAll('button')].find((button) =>
+      /Open in Finder|Open folder…/.test(button.textContent ?? '')
+    )!
+    open.click()
+    for (let tick = 0; tick < 20; tick += 1) await settle()
+    // The new project was on show at once, then the refusal gave the old session back.
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).not.toBe(PROJECT)
+    expect(selected()).toEqual({ projectId: PROJECT, sessionId: 'ses-1' })
+    expect(pendingStarts.projects()).toEqual([])
+    dispose()
+  })
 })

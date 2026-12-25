@@ -175,6 +175,29 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       byId.get(ids[64])!,
     ])
     expect(visible.map(({ id }) => id)).toEqual([ids[63]])
+
+    // A new message is refused where it would be stored but hidden from everyone, its writer too.
+    const idempotencyKey = crypto.randomUUID()
+    await expect(
+      post(f, { bodyText: 'One reply too deep', idempotencyKey, replyToMessageId: ids[63] })
+    ).rejects.toThrow('Message unavailable')
+    expect(
+      await connection.db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(eq(messages.workspaceId, f.workspace.id), eq(messages.idempotencyKey, idempotencyKey))
+        )
+    ).toEqual([])
+    await expect(
+      post(f, { bodyText: 'One thread too deep', threadRootMessageId: ids[63] })
+    ).rejects.toThrow('Message unavailable')
+
+    // One link higher, the reply is the last that can be shown, and it is.
+    const last = await post(f, { bodyText: 'The deepest reply', replyToMessageId: ids[62] })
+    expect(
+      (await getMessageForUser(connection.db, f.workspace.id, last.id, f.owner.principal)).id
+    ).toBe(last.id)
   }, 30_000)
 
   test('reply references cannot cross project and channel ownership', async () => {

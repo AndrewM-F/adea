@@ -96,6 +96,11 @@ export function createDeviceLocalIdentity(
       saved = next
       setIdentities(next)
     },
+    /** Shows what another window saved. */
+    refresh(): void {
+      saved = readAll(storage) ?? saved
+      setIdentities(saved)
+    },
   }
 }
 
@@ -109,3 +114,8 @@ function safeStorage(): Storage | undefined {
 
 /** The one store the app shares. */
 export const deviceLocalIdentity = createDeviceLocalIdentity()
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    if (event.key === deviceLocalWorkspaceStorageKey || event.key === null)
+      deviceLocalIdentity.refresh()
+  })

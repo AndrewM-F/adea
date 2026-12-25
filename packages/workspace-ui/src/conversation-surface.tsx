@@ -302,6 +302,13 @@ export function ConversationSurface(props: {
    */
   onInitialSubmissionFailed?: (channelId: string, error?: unknown) => boolean | void
   /**
+   * Asked before a typed message is sent. Resolve true to send it later instead, behind others that
+   * still wait: the composer then clears as if it had been sent.
+   */
+  onHoldSubmission?: (
+    message: Readonly<{ submission: ComposerSubmission; requestedChoices: LeadRequestedChoices }>
+  ) => Promise<boolean>
+  /**
    * A typed message that could not be sent. Resolve true to keep it and send it later under the same
    * key: the composer then clears as if it had been sent.
    */
@@ -1038,7 +1045,11 @@ export function ConversationSurface(props: {
           requestedChoices().payer ?? octyDefaultPayer(props.workspaceId)
         )
       : isWorkspaceLeadConversation(props.channel, directAgent())
-        ? leadRequestedChoicesKey(requestedChoices())
+        ? leadRequestedChoicesKey({
+            ...requestedChoices(),
+            // As it is sent: a payer changed in Settings makes a retry another request.
+            payer: requestedChoices().payer ?? octyDefaultPayer(props.workspaceId),
+          })
         : undefined
   const conversationPeople = createMemo(() =>
     props.channel ? peopleForConversation(props.channel, props.agents, directAgent()) : []
@@ -1338,15 +1349,15 @@ export function ConversationSurface(props: {
   }
 
   const submitTyped = async (submission: ComposerSubmission) => {
-    const choices = requestedChoices()
     const { onSubmissionUnsent } = props
     const channelId = props.channel?.id
     const toastNotSent = notSentToast()
+    const typed = { submission, requestedChoices: requestedChoices() }
+    if (await props.onHoldSubmission?.(typed)) return { clearDraft: true }
     try {
       return await submit(submission)
     } catch (error) {
-      if (await onSubmissionUnsent?.({ submission, requestedChoices: choices }, error))
-        return { clearDraft: true }
+      if (await onSubmissionUnsent?.(typed, error)) return { clearDraft: true }
       if (onSubmissionUnsent && (surfaceDisposed || props.channel?.id !== channelId))
         toastNotSent(error)
       throw error

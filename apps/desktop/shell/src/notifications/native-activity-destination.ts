@@ -29,6 +29,8 @@ export type NativeActivityDestination = ActivityDestination &
   Readonly<{
     /** Read the OS permission again; a failed read keeps the last answer. */
     refresh(): Promise<void>
+    /** The OS permission as just read elsewhere (Settings › Notifications). */
+    permissionRead(state: NotificationPermissionState): void
   }>
 
 export function createNativeActivityDestination(input: {
@@ -38,6 +40,10 @@ export function createNativeActivityDestination(input: {
   permission?: () => Promise<NotificationPermissionState>
 }): NativeActivityDestination {
   let state: ActivityDestinationState = 'ready'
+
+  function permissionRead(permission: NotificationPermissionState): void {
+    state = permission === 'denied' ? 'muted' : 'ready'
+  }
 
   function sendRun(notification: ActivityNotification, kind: ChatNotificationKind): boolean {
     const settings = input.settings()
@@ -67,6 +73,7 @@ export function createNativeActivityDestination(input: {
   return {
     id: 'native',
     state: () => state,
+    permissionRead,
     send(notification) {
       const event = notification.event
       if (event?.source === 'run' && RUN_KINDS.has(event.kind))
@@ -83,7 +90,7 @@ export function createNativeActivityDestination(input: {
     async refresh() {
       if (!input.permission) return
       try {
-        state = (await input.permission()) === 'denied' ? 'muted' : 'ready'
+        permissionRead(await input.permission())
       } catch {
         // Keep the last answer; an unreadable permission is not a denial.
       }

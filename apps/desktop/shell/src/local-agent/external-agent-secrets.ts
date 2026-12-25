@@ -27,6 +27,7 @@ export function externalAgentKeysInOneItem(
           throw new Error('the credential store has no room for another linked agent')
         port.set(account, value)
       },
+      flushed: async () => port.flushed?.(),
     },
     EXTERNAL_AGENT_KEYS_ACCOUNT
   )

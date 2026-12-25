@@ -15,6 +15,8 @@ import { Square } from '@lucide/solid'
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { cn } from '@adea-ai/ui/lib/utils'
 
+import { HARNESS_RUNS_POLL_MS } from '../agents/harness-status-model'
+import { createPoll } from '../polling'
 import { createShownResource } from '../shown-resource'
 import {
   createDevUtilityFenceSource,
@@ -45,7 +47,10 @@ export function ActivityPane(props: ActivityPaneProps) {
       : undefined
   }
 
-  const [runs, { refetch: refetchRuns }] = createShownResource(contextKey, async (key) => {
+  const [runs, { refetch: refetchRuns }] = createShownResource<
+    Readonly<{ contextKey?: string; items: readonly HarnessRun[] }>,
+    string
+  >(contextKey, async (key, info) => {
     const fence = fences.capture('session')
     if (!key || !fence || devUtilityContextKey(fence.context) !== key)
       return { items: [] as readonly HarnessRun[] }
@@ -53,7 +58,11 @@ export function ActivityPane(props: ActivityPaneProps) {
       fence,
       'dev.harness.runs',
       { runtimeSessionId: fence.context.runtimeSessionId! }
-    )
+    ).catch((error: unknown) => {
+      // A quiet re-read that fails keeps the rows it could not replace.
+      if (info.refetching === 'poll' && info.value?.contextKey === key) return info.value
+      throw error
+    })
     return {
       contextKey: key,
       items: (page?.items ?? []).filter(
@@ -63,6 +72,8 @@ export function ActivityPane(props: ActivityPaneProps) {
       ),
     }
   })
+
+  createPoll(() => refetchRuns('poll'), HARNESS_RUNS_POLL_MS, { immediate: false })
 
   const generationFor = (runtimeSessionId: string): number | undefined =>
     runtimeSessionId === context().runtimeSessionId ? context().sessionGeneration : undefined

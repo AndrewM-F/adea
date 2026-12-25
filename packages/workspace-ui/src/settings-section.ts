@@ -1,5 +1,7 @@
 import { settingsPageContributions } from '@adea-ai/app-sdk/registry'
 
+import { createSignal } from 'solid-js'
+
 import { takeRoamPlaceHash } from './roam/place-link'
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
 
@@ -103,6 +105,17 @@ export function orderSettingsPages<Page extends Readonly<{ key: string }>>(
 /** The label of a page by its key, from the apps' Settings pages. */
 export function settingsPageLabel(key: string): string | undefined {
   return settingsPageContributions().find((page) => page.key === key)?.label
+}
+
+const [deviceWorkspace, setDeviceWorkspace] = createSignal<boolean | undefined>()
+
+/**
+ * Whether the workspace Settings shows lives only on this device: its General page then has other
+ * rows (Home backup instead of guest links). The host that opens Settings says; unknown until then.
+ */
+export const settingsDeviceWorkspace = deviceWorkspace
+export function provideSettingsDeviceWorkspace(onDevice: boolean): void {
+  setDeviceWorkspace(() => onDevice)
 }
 
 /** The Settings section for a workspace-scoped workspace section. */

@@ -9,6 +9,7 @@ import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import { Sparkles } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
+import { firstPress } from './first-press'
 import {
   UNREADABLE_COPY,
   type AgentMemoryService,
@@ -89,7 +90,7 @@ export function AgentMemoryReviewCard(props: {
           <span class="truncate">{`${props.agentName} wants to remember`}</span>
         </header>
         <ItemGroup listLabel={`${props.agentName} wants to remember`}>
-          <For each={proposals()}>
+          <For each={proposals()} keyed={(entry) => entry.id}>
             {(entry) => (
               <ItemGroupEntry
                 stackTrailing
@@ -100,17 +101,17 @@ export function AgentMemoryReviewCard(props: {
                       size="xs"
                       variant="ghost"
                       disabled={busy()}
-                      onClick={() => void decide(entry, 'reject')}
+                      onClick={firstPress(() => void decide(entry(), 'reject'))}
                     >
                       Reject
                     </Button>
-                    <Show when={!entry.unreadable}>
+                    <Show when={!entry().unreadable}>
                       <Button
                         type="button"
                         size="xs"
                         variant="outline"
                         disabled={busy()}
-                        onClick={() => void decide(entry, 'accept')}
+                        onClick={firstPress(() => void decide(entry(), 'accept'))}
                       >
                         Save
                       </Button>
@@ -119,10 +120,10 @@ export function AgentMemoryReviewCard(props: {
                 }
               >
                 <Show
-                  when={!entry.unreadable}
+                  when={!entry().unreadable}
                   fallback={<p class="text-muted-foreground min-w-0 text-sm">{UNREADABLE_COPY}</p>}
                 >
-                  <p class="min-w-0 text-sm break-words whitespace-pre-wrap">{entry.text}</p>
+                  <p class="min-w-0 text-sm break-words whitespace-pre-wrap">{entry().text}</p>
                 </Show>
               </ItemGroupEntry>
             )}

@@ -18,6 +18,8 @@
 
 export const LANE_AGENT_WORLD = 'adea-lane-agent'
 export const LANE_AGENT_BINDING = '__adeaLaneReport'
+/** Options one drop-down reports: every time zone fits (more than 400), a runaway list does not. */
+const POPUP_OPTIONS_MAX = 1000
 
 /** Plain JavaScript, run in every new document of every frame of the lane. */
 export const LANE_AGENT_SCRIPT = `(() => {
@@ -43,7 +45,7 @@ export const LANE_AGENT_SCRIPT = `(() => {
     const id = 'p' + popupId;
     popup = { id, ref: new WeakRef(element) };
     if (element instanceof HTMLSelectElement) {
-      const options = Array.from(element.options).slice(0, 300).map((option, index) => ({
+      const options = Array.from(element.options).slice(0, ${POPUP_OPTIONS_MAX}).map((option, index) => ({
         index,
         label: String(option.label || option.text || '').slice(0, 120),
         disabled: option.disabled || Boolean(option.parentElement && option.parentElement.disabled),
@@ -60,10 +62,12 @@ export const LANE_AGENT_SCRIPT = `(() => {
       step: String(element.step || '').slice(0, 32),
     });
   };
+  // Outside a web component an event names the component: the path starts at the element in it.
+  const targetOf = (event) => event.composedPath()[0];
   const controlAt = (target) =>
     target instanceof Element ? target.closest('select, input') : null;
   document.addEventListener('mousedown', (event) => {
-    const element = controlAt(event.target);
+    const element = controlAt(targetOf(event));
     if (!element || event.button !== 0 || element.disabled || !isPopupControl(element)) return;
     // The native popup would open where the screencast cannot show it, and keep the keyboard.
     event.preventDefault();
@@ -71,7 +75,13 @@ export const LANE_AGENT_SCRIPT = `(() => {
     openPopup(element);
   }, true);
   document.addEventListener('keydown', (event) => {
-    const element = document.activeElement;
+    // Chrome's window does this, and a headless page has none.
+    if (event.key === 'Escape' && document.fullscreenElement) {
+      event.preventDefault();
+      document.exitFullscreen().catch(() => {});
+      return;
+    }
+    const element = targetOf(event);
     if (!element || !isPopupControl(element)) return;
     const select = element instanceof HTMLSelectElement;
     const opens =
@@ -109,7 +119,7 @@ export const LANE_AGENT_SCRIPT = `(() => {
     return selection ? String(selection) : '';
   };
   const scrollsDocument = (element) => {
-    for (let node = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+    for (let node = element; node && node !== document.body && node !== document.documentElement; node = node.assignedSlot || node.parentElement || node.getRootNode().host) {
       const style = getComputedStyle(node);
       if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 1) return false;
     }
@@ -151,6 +161,7 @@ export const LANE_AGENT_SCRIPT = `(() => {
   };
   let last = '';
   let lastAt = 0;
+  let reportedAt = 0;
   let pending;
   let latest;
   const pointerAt = () => {
@@ -164,12 +175,15 @@ export const LANE_AGENT_SCRIPT = `(() => {
       scrollsDocument: scrollsDocument(element),
     };
     const key = value.cursor + '|' + value.scrollsDocument;
-    if (key === last) return;
+    // Said again now and then while the pointer moves: another frame's agent may have set the
+    // cursor since, and a page is not told that the pointer came back from a cross-site frame.
+    if (key === last && lastAt - reportedAt < 100) return;
     last = key;
+    reportedAt = lastAt;
     report(value);
   };
   document.addEventListener('mousemove', (event) => {
-    latest = event;
+    latest = { target: targetOf(event), clientX: event.clientX, clientY: event.clientY };
     if (pending !== undefined) return;
     // At most one read every 40 ms, and always one after the pointer comes to rest.
     const wait = Math.max(0, 40 - (performance.now() - lastAt));
@@ -278,7 +292,7 @@ export type LaneAgentReport =
   | Readonly<{ kind: 'page'; background?: string }>
   | LanePopup
 
-const MAX_REPORT_CHARS = 64 * 1024
+const MAX_REPORT_CHARS = 512 * 1024
 
 const text = (value: unknown, max: number): string =>
   typeof value === 'string' ? value.slice(0, max) : ''
@@ -325,7 +339,7 @@ export function parseLaneAgentReport(payload: unknown): LaneAgentReport | undefi
   }
   if (control === 'select') {
     const options = (Array.isArray(value.options) ? value.options : [])
-      .slice(0, 300)
+      .slice(0, POPUP_OPTIONS_MAX)
       .flatMap((entry, index) => {
         if (!entry || typeof entry !== 'object') return []
         const option = entry as Record<string, unknown>
@@ -362,7 +376,7 @@ export function popupChoice(value: unknown): { index: number } | { value: string
     typeof record.index === 'number' &&
     Number.isInteger(record.index) &&
     record.index >= 0 &&
-    record.index < 300
+    record.index < POPUP_OPTIONS_MAX
   )
     return { index: record.index }
   // Date, time, week, month and colour values: digits, letters, `-`, `:`, `.`, `T`, `W`, `#`.

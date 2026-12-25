@@ -2,9 +2,10 @@
 // lists them in the order they were made. Core's mirror is rebuilt from its snapshot on every
 // (re)connection, and listing in mirror order renamed the terminals after a relaunch and moved
 // another terminal's button under a click. A fake Core host: no binary, no machine.
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import type { Scope } from '../../../packages/types/src/dev-runtime'
 import { createTerminalBackend } from '../shell/src/dev-runtime/terminal/core-terminals'
+import { terminalLocaleEnv } from '../shell/src/dev-runtime/terminal/locale-env'
 import type { CoreHost, CoreTerminal } from '../shell/src/herdr-core'
 
 const scope: Scope = {
@@ -85,5 +86,59 @@ describe('the terminals the host lists', () => {
       scope,
     })
     expect(backend.list().map((entry) => entry.terminalId)).toEqual([id('c'), id('a')])
+  })
+})
+
+describe('the locale of a new terminal', () => {
+  const saved = {
+    LANG: process.env.LANG,
+    LC_ALL: process.env.LC_ALL,
+    LC_CTYPE: process.env.LC_CTYPE,
+  }
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+  })
+
+  async function envOfNewTerminal(machine?: string) {
+    let env: Record<string, string> | undefined
+    const core = {
+      ...fakeCore([]),
+      connection: () => ({
+        request: async (method: string, body: { env: Record<string, string> }) => {
+          if (method === 'terminal.run') env = body.env
+          return terminal('t1', name('a'), 1_000)
+        },
+      }),
+    } as unknown as CoreHost
+    await createTerminalBackend({ core, scope }).create({
+      terminalId: id('a'),
+      argv: ['/bin/zsh'],
+      cwd: '/srv/project',
+      cols: 80,
+      rows: 24,
+      keep: true,
+      env: {},
+      binding: { runtimeSessionId: 's', worktreeId: 'w', processRecordId: 'p' },
+      ...(machine ? { machine } : {}),
+    } as Parameters<ReturnType<typeof createTerminalBackend>['create']>[0])
+    return env!
+  }
+
+  test('is UTF-8 when the app was started without one, as from the Finder', async () => {
+    for (const key of Object.keys(saved)) delete process.env[key]
+    expect((await envOfNewTerminal()).LANG).toMatch(/\.UTF-8$/)
+    // A machine's shell has its own.
+    expect(await envOfNewTerminal('vm103')).not.toHaveProperty('LANG')
+  })
+
+  test('is left alone when the app has one', async () => {
+    for (const key of Object.keys(saved)) delete process.env[key]
+    process.env.LC_CTYPE = 'fr_FR.UTF-8'
+    expect(await envOfNewTerminal()).not.toHaveProperty('LANG')
+    expect(terminalLocaleEnv({}, 'darwin')).toEqual({ LANG: 'en_US.UTF-8' })
+    expect(terminalLocaleEnv({ LANG: 'de_DE.UTF-8' }, 'darwin')).toEqual({})
+    expect(terminalLocaleEnv({}, 'win32')).toEqual({})
   })
 })

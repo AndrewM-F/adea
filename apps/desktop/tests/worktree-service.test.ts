@@ -11,7 +11,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -20,15 +22,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createNewProjectFolder } from '../shell/src/dev-runtime/projects/create-new'
+import { createRepoRegistryStore } from '../shell/src/dev-runtime/repos/registry-store'
 import { ensureManagedWorktreeBase } from '../shell/src/dev-runtime/repos/managed'
 import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
 import { registerWorktreeRuntime } from '../shell/src/dev-runtime/worktrees/register'
 import { isSafeWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/identity'
 import { WorktreeError } from '../shell/src/dev-runtime/worktrees/errors'
+import { WORKTREE_NAME_POOL } from '../shell/src/dev-runtime/worktrees/name-pool'
+import { normalizeWorktreeName } from '../shell/src/dev-runtime/worktrees/retired-names'
+import { INDEX_SETTLE_MS } from '../shell/src/dev-runtime/worktrees/prepared-pool'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { workflowDigest } from '../shell/src/dev-runtime/worktrees/bootstrap'
 import { createCleanupJournal } from '../shell/src/dev-runtime/worktrees/journal'
 import { createWorktreeService as createRestartedWorktreeService } from '../shell/src/dev-runtime/worktrees/service'
+import { registerTaskFolderRuntime } from '../shell/src/dev-runtime/task-folders/register'
+import { until } from '../../../packages/dev-view/tests/until'
 import { git, initRepo, projectIdA, scope, fixture, approved } from './worktree-fixtures'
 
 const scratchRoots: string[] = []
@@ -82,6 +90,34 @@ describe('repository registration', () => {
         bookmarkId: bookmark.id,
       })
       expect(folderRepo.kind).toBe('folder')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('registered roots cover every workspace, folder projects included', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const elsewhere = { ...scope, workspaceId: '00000000-0000-4000-8000-0000000000ee' }
+      const folder = join(f.workspace, 'notes')
+      mkdirSync(folder)
+      const bookmark = f.roots.mint({
+        scope: elsewhere,
+        label: 'Notes',
+        kind: 'directory',
+        absolutePath: folder,
+        approval: approved(undefined, elsewhere),
+      })
+      await f.service.registerRepo({
+        scope: elsewhere,
+        projectId: projectIdA,
+        absolutePath: folder,
+        bookmarkId: bookmark.id,
+      })
+      expect(f.service.registeredRoots().toSorted()).toEqual(
+        [repo.canonicalRoot, folder].toSorted()
+      )
     } finally {
       f.cleanup()
     }
@@ -383,6 +419,14 @@ describe('the derived worktree base directory', () => {
     const f = fixture()
     try {
       const repo = await f.registerRepo()
+      // The folder was removed and authorized again after more than a listing page of others.
+      f.roots.revoke({ scope, bookmarkId: f.bookmarkId, expectedVersion: 1 })
+      for (let index = 0; index < 100; index++) {
+        const folder = join(f.dataDir, `older-${index}`)
+        mkdirSync(folder)
+        f.roots.authorize({ scope, absolutePath: folder })
+      }
+      f.roots.authorize({ scope, absolutePath: f.repoPath })
       const baseDir = ensureWorktreeBaseDir({
         roots: f.roots,
         scope,
@@ -401,6 +445,40 @@ describe('the derived worktree base directory', () => {
       // The primary checkout's status stays clean.
       const status = Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: f.repoPath })
       expect(status.stdout.toString()).toBe('')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  // The grant check read only the first page of approved folders, so a folder approved after the
+  // first hundred gave its project no worktrees, and a custom worktree folder was ignored.
+  test('a folder approved after a hundred others still holds worktrees', async () => {
+    const f = fixture()
+    try {
+      const folders = scratch('adea-base-many-')
+      for (let index = 0; index < 100; index += 1) {
+        const absolutePath = join(folders, `folder-${index}`)
+        mkdirSync(absolutePath)
+        f.roots.authorize({ scope, absolutePath })
+      }
+      const repo = await f.registerRepo()
+      const trees = realpathSync(scratch('adea-base-trees-'))
+      f.roots.authorize({ scope, absolutePath: trees })
+      const worktreeBaseDir = ensureWorktreeBaseDir({
+        roots: f.roots,
+        scope,
+        repoCanonicalRoot: f.repoPath,
+        location: { location: 'custom', folder: trees },
+      })
+      expect(worktreeBaseDir.startsWith(trees)).toBe(true)
+      const { worktree } = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir,
+      })
+      expect(worktree.canonicalRoot.startsWith(trees)).toBe(true)
     } finally {
       f.cleanup()
     }
@@ -568,6 +646,115 @@ describe('the primary checkout record (ADR 0011)', () => {
       expect(refreshed.headRef).toBe('refs/heads/feature/next')
       expect(refreshed.version).toBe(primary.version + 1)
       expect(refreshed.generation).toBe(primary.generation)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a branch switched in a terminal is what the project checkout lists', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const listed = async () => {
+        await f.service.followCheckouts()
+        return f.service.listWorktrees({ scope, repoId: repo.id })[0]!
+      }
+      const before = await listed()
+      git(f.repoPath, ['checkout', '-q', '-b', 'feature/next'])
+      expect((await listed()).headRef).toBe('refs/heads/feature/next')
+      git(f.repoPath, ['commit', '-q', '--allow-empty', '-m', 'more'])
+      const sha = git(f.repoPath, ['rev-parse', 'HEAD']).stdout.trim()
+      const moved = await listed()
+      expect(moved).toMatchObject({ headSha: sha, generation: before.generation })
+      // Nothing moved: nothing is written, also once the tip is packed away.
+      git(f.repoPath, ['pack-refs', '--all'])
+      expect((await listed()).version).toBe(moved.version)
+      git(f.repoPath, ['checkout', '-q', '--detach'])
+      const detached = await listed()
+      expect(detached.headRef).toBeUndefined()
+      expect(detached.headSha).toBe(sha)
+      expect((await listed()).version).toBe(detached.version)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a worktree of a repository without commits says that it has none', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      git(f.repoPath, ['checkout', '-q', '--orphan', 'empty'])
+      const refused = (baseRef: string, branchName: string) =>
+        f.service
+          .createWorktree({
+            scope,
+            repoId: repo.id,
+            projectId: projectIdA,
+            baseRef,
+            branchName,
+            worktreeBaseDir: join(f.dataDir, 'workspace'),
+          })
+          .then(
+            () => '',
+            (error) => (error as WorktreeError).message
+          )
+      expect(await refused('HEAD', 'adea/one')).toContain('has no commits yet')
+      git(f.repoPath, ['checkout', '-q', '-f', 'main'])
+      expect(await refused('no-such-branch', 'adea/two')).toBe('base ref not found: no-such-branch')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('two starts at once on a new project make one primary record', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const store = join(f.dataDir, 'dev-runtime', 'worktrees', 'worktrees.json')
+      rmSync(store)
+      const ensure = () => f.service.ensurePrimaryWorktree({ scope, repoId: repo.id })
+      const [first, second] = await Promise.all([ensure(), ensure()])
+      expect(second!.id).toBe(first!.id)
+      expect(f.service.listWorktrees({ scope, repoId: repo.id })).toHaveLength(1)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a project folder replaced and added again gives its primary record the new folder', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const [before] = f.service.listWorktrees({ scope, repoId: repo.id })
+      renameSync(f.repoPath, join(f.root, 'old'))
+      initRepo(f.repoPath)
+      const { identity } = directoryIdentity(f.repoPath)
+      // What adding the folder again records on the repository.
+      createRepoRegistryStore(f.dataDir).upsert({ ...repo, rootIdentity: identity })
+      const after = await f.service.ensurePrimaryWorktree({ scope, repoId: repo.id })
+      expect(after).toMatchObject({ id: before!.id, rootIdentity: { inode: identity.inode } })
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a missing project folder is named as missing', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      rmSync(f.repoPath, { recursive: true })
+      await expect(
+        f.service.createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          worktreeBaseDir: f.workspace,
+        })
+      ).rejects.toMatchObject({
+        code: 'not_found',
+        message: `Project folder is missing: ${f.repoPath}`,
+      })
     } finally {
       f.cleanup()
     }
@@ -1046,6 +1233,88 @@ describe('create worktree from an updated base', () => {
     }
   })
 
+  test('a new checkout has its index refreshed once the files have aged', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const service = createRestartedWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        settleIndexMs: INDEX_SETTLE_MS,
+      })
+      const { worktree } = await service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: f.workspace,
+      })
+      const written = () => {
+        const index = join(f.repoPath, '.git', 'worktrees', worktree.name, 'index')
+        return Math.floor(statSync(index).mtimeMs / 1_000)
+      }
+      const file = statSync(join(worktree.canonicalRoot, 'README.md')).mtimeMs
+      // Written in a later second than every file, so git trusts their times.
+      await until(() => written() > Math.floor(file / 1_000), 'the index to be refreshed', 5_000)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a generated name skips branches that are already here or on a remote', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const head = git(f.repoPath, ['rev-parse', 'HEAD']).stdout.trim()
+      // Every plain name is taken: half by local branches, half by a teammate's.
+      const refs = WORKTREE_NAME_POOL.map((name, index) => {
+        const at = index % 2 ? 'refs/heads' : 'refs/remotes/origin'
+        return `${head} ${at}/adea/${normalizeWorktreeName(name)}\n`
+      })
+      writeFileSync(join(f.repoPath, '.git', 'packed-refs'), refs.toSorted().join(''))
+      const { worktree } = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: f.workspace,
+      })
+      expect(worktree.name).toEndWith('-2')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a checkout that fails gives its branch name back', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      writeFileSync(join(f.repoPath, '.gitattributes'), 'big filter=big\n')
+      writeFileSync(join(f.repoPath, 'big'), 'data\n')
+      git(f.repoPath, ['add', '.'])
+      git(f.repoPath, ['commit', '-q', '-m', 'a filtered file'])
+      // A required filter that cannot run, as LFS without its server.
+      git(f.repoPath, ['config', 'filter.big.required', 'true'])
+      git(f.repoPath, ['config', 'filter.big.smudge', 'false'])
+      const create = () =>
+        f.service.createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          branchName: 'mine',
+          worktreeBaseDir: f.workspace,
+        })
+      await expect(create()).rejects.toThrow('smudge filter')
+      expect(git(f.repoPath, ['branch', '--list', 'mine']).stdout).toBe('')
+      git(f.repoPath, ['config', 'filter.big.smudge', 'cat'])
+      expect((await create()).worktree.branchRef).toBe('refs/heads/mine')
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('an unauthorized base directory is refused before any mutation', async () => {
     const f = fixture()
     try {
@@ -1069,6 +1338,23 @@ describe('create worktree from an updated base', () => {
 })
 
 describe('adoption and archive', () => {
+  test('adopting one checkout twice at once makes one record', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const worktreePath = join(f.workspace, 'mine')
+      git(f.repoPath, ['worktree', 'add', '-q', '--detach', worktreePath])
+      const adopt = () =>
+        f.service.adoptWorktree({ scope, repoId: repo.id, projectId: projectIdA, worktreePath })
+      const settled = await Promise.allSettled([adopt(), adopt()])
+      expect(settled.map((entry) => entry.status).toSorted()).toEqual(['fulfilled', 'rejected'])
+      const listed = f.service.listWorktrees({ scope, repoId: repo.id })
+      expect(listed.filter((entry) => entry.kind === 'external')).toHaveLength(1)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('adopts a proven external worktree; cleanup blocks on external ownership', async () => {
     const f = fixture()
     try {
@@ -1335,6 +1621,45 @@ describe('complete-and-clean', () => {
     }
   })
 
+  test('a branch name git does not allow is refused in one line, and makes nothing', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const before = readdirSync(f.workspace)
+      for (const branchName of ['-dash', 'fix with spaces', 'bad..name', '@{-1}']) {
+        const refusal = await f.service
+          .createWorktree({
+            scope,
+            repoId: repo.id,
+            projectId: projectIdA,
+            baseRef: 'main',
+            worktreeBaseDir: f.workspace,
+            branchName,
+          })
+          .catch((error: unknown) => error)
+        expect(refusal).toMatchObject({
+          code: 'invalid_state',
+          message: `git does not allow the branch name "${branchName}"`,
+        })
+      }
+      expect(readdirSync(f.workspace)).toEqual(before)
+      const { worktree } = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: f.workspace,
+        branchName: 'refs/heads/ünï/日本',
+      })
+      expect(git(worktree.canonicalRoot, ['branch', '--show-current']).stdout.trim()).toBe(
+        'ünï/日本'
+      )
+      expect(worktree.branchRef).toBe('refs/heads/ünï/日本')
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('plan drift between plan and commit refuses with plan_stale, keeping data', async () => {
     const f = fixture()
     try {
@@ -1588,6 +1913,453 @@ describe('complete-and-clean', () => {
       f.cleanup()
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('a worktree folder deleted by hand', () => {
+  test('never blocks a new worktree or the cleanup of another one', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const create = () =>
+        f.service.createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          worktreeBaseDir: f.workspace,
+        })
+      const deleted = await create()
+      const kept = await create()
+      // Git still lists it (`prunable`) until somebody prunes.
+      rmSync(deleted.worktree.canonicalRoot, { recursive: true })
+      // The person's own worktree inside this one, deleted by hand too, holds nothing either.
+      const inside = join(kept.worktree.canonicalRoot, 'inside')
+      git(f.repoPath, ['worktree', 'add', '--detach', inside])
+      rmSync(inside, { recursive: true })
+
+      const made = await create()
+      expect(existsSync(made.worktree.canonicalRoot)).toBe(true)
+      const plan = await f.service.planCleanup({
+        scope,
+        worktreeId: kept.worktree.id,
+        expectedGeneration: kept.worktree.generation,
+        selectedSteps: ['quarantine_worktree'],
+      })
+      expect(plan.facts.nestedWorktrees).toEqual([])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('keeps its registration when a new worktree asks for its name', async () => {
+    const f = fixture()
+    try {
+      const service = createRestartedWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        preparedWorktrees: { size: 1, indexSettleMs: 0 },
+      })
+      const repo = await f.registerRepo()
+      const away = join(f.workspace, 'away')
+      git(f.repoPath, ['worktree', 'add', '-q', '--detach', away])
+      git(away, ['commit', '-q', '--allow-empty', '-m', 'on no branch'])
+      git(f.repoPath, ['worktree', 'lock', away])
+      renameSync(away, join(f.root, 'elsewhere'))
+      const input = { scope, repoId: repo.id, worktreeBaseDir: f.workspace }
+      const create = () =>
+        service.createWorktree({
+          ...input,
+          projectId: projectIdA,
+          baseRef: 'main',
+          destinationName: 'away',
+          prepareNext: false,
+        })
+      // By a plain `git worktree add`, then with a prepared checkout to move into place.
+      expect(await codeOf(create)).toBe('path_collision')
+      await service.prepareWorktrees(input)
+      await service.preparedIdle()
+      expect(await codeOf(create)).toBe('path_collision')
+      renameSync(join(f.root, 'elsewhere'), away)
+      expect(git(away, ['log', '-1', '--format=%s']).stdout.trim()).toBe('on no branch')
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('removing a task folder', () => {
+  test('forgets what was in the folder and no other worktree', async () => {
+    const f = fixture()
+    try {
+      const home = realpathSync(scratch())
+      const service = createRestartedWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        home,
+      })
+      const repo = await f.registerRepo()
+      const handlers = new Map<string, (command: { body: unknown }) => Promise<unknown>>()
+      registerTaskFolderRuntime({
+        authority: {
+          registerCommandProvider: (operation: string, handler: never) =>
+            handlers.set(operation, handler),
+        } as never,
+        scope,
+        dataDir: f.dataDir,
+        worktrees: service,
+        home,
+      })
+      const run = async <T>(operation: string, body: unknown) =>
+        (await handlers.get(`dev.taskFolder.${operation}`)!({ body })) as T
+      const input = {
+        projectId: projectIdA,
+        taskName: 'Task',
+        members: [{ repoId: repo.id, baseRef: 'main' }],
+      }
+      const { digest } = await run<{ digest: string }>('plan', input)
+      const made = await run<{ id: string; version: number; root: string }>('create', {
+        ...input,
+        planDigest: digest,
+      })
+      // One of the person's own inside it, deleted by hand, and one elsewhere that is away.
+      const stale = join(made.root, 'stale')
+      git(f.repoPath, ['worktree', 'add', '-q', '--detach', stale])
+      rmSync(stale, { recursive: true })
+      const away = join(f.root, 'away')
+      git(f.repoPath, ['worktree', 'add', '-q', '--detach', away])
+      renameSync(away, join(f.root, 'elsewhere'))
+
+      const preview = await run<{ digest: string }>('removePreview', {
+        taskFolderId: made.id,
+        expectedVersion: made.version,
+      })
+      await run('remove', { taskFolderId: made.id, planDigest: preview.digest })
+      const listed = git(f.repoPath, ['worktree', 'list', '--porcelain']).stdout
+      expect(listed.match(/^worktree .*$/gm)).toEqual([
+        `worktree ${f.repoPath}`,
+        `worktree ${away}`,
+      ])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('waits for the terminals and agents that run in a member', async () => {
+    const f = fixture()
+    let terminals = 1
+    try {
+      const home = realpathSync(scratch())
+      const service = createRestartedWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        home,
+      })
+      const repo = await f.registerRepo()
+      const handlers = new Map<string, (command: { body: unknown }) => Promise<unknown>>()
+      registerTaskFolderRuntime({
+        authority: {
+          registerCommandProvider: (operation: string, handler: never) =>
+            handlers.set(operation, handler),
+        } as never,
+        scope,
+        dataDir: f.dataDir,
+        worktrees: service,
+        home,
+        running: () => ({ terminals, agents: 0, actions: 0 }),
+      })
+      const run = async <T>(operation: string, body: unknown) =>
+        (await handlers.get(`dev.taskFolder.${operation}`)!({ body })) as T
+      const input = {
+        projectId: projectIdA,
+        taskName: 'Task',
+        members: [{ repoId: repo.id, baseRef: 'main' }],
+      }
+      const { digest } = await run<{ digest: string }>('plan', input)
+      const made = await run<{ id: string; version: number; root: string }>('create', {
+        ...input,
+        planDigest: digest,
+      })
+      const preview = () =>
+        run<{ digest: string; blocked: boolean; members: { blockers: unknown[] }[] }>(
+          'removePreview',
+          { taskFolderId: made.id, expectedVersion: made.version }
+        )
+      const held = await preview()
+      expect(held.blocked).toBe(true)
+      expect(held.members[0]!.blockers).toEqual([
+        {
+          code: 'cleanup_blocked',
+          detail: '1 terminal is still running in it; close the session first',
+        },
+      ])
+      terminals = 0
+      const { digest: planDigest } = await preview()
+      // An agent starts while the preview is open.
+      terminals = 1
+      expect(await codeOf(() => run('remove', { taskFolderId: made.id, planDigest }))).toBe(
+        'cleanup_blocked'
+      )
+      expect(existsSync(made.root)).toBe(true)
+      terminals = 0
+      await run('remove', { taskFolderId: made.id, planDigest })
+      expect(existsSync(made.root)).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('making a task folder', () => {
+  test('a member whose setup fails is undone with the rest', async () => {
+    const f = fixture()
+    try {
+      const home = realpathSync(scratch())
+      const workflow = { id: 'setup', version: 1, steps: [{ id: 'setup', argv: ['false'] }] }
+      const service = createRestartedWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        home,
+        resolveBootstrap: () => ({
+          workflow,
+          approval: {
+            method: 'owner_setting',
+            reference: 'setup',
+            approvedAt: new Date().toISOString(),
+            canonicalRepoRoot: f.repoPath,
+            workflowDigest: workflowDigest(workflow),
+            workflowVersion: 1,
+            scope,
+          },
+        }),
+      })
+      const repo = await f.registerRepo()
+      const handlers = new Map<string, (command: { body: unknown }) => Promise<unknown>>()
+      registerTaskFolderRuntime({
+        authority: {
+          registerCommandProvider: (operation: string, handler: never) =>
+            handlers.set(operation, handler),
+        } as never,
+        scope,
+        dataDir: f.dataDir,
+        worktrees: service,
+        home,
+      })
+      const input = {
+        projectId: projectIdA,
+        taskName: 'Task',
+        members: [{ repoId: repo.id, baseRef: 'main' }],
+      }
+      const { digest, root } = (await handlers.get('dev.taskFolder.plan')!({ body: input })) as {
+        digest: string
+        root: string
+      }
+      await expect(
+        handlers.get('dev.taskFolder.create')!({ body: { ...input, planDigest: digest } })
+      ).rejects.toMatchObject({ message: expect.stringContaining('Nothing was left behind.') })
+      expect(existsSync(root)).toBe(false)
+      expect(git(f.repoPath, ['branch', '--format=%(refname:short)']).stdout.trim()).toBe('main')
+      expect(git(f.repoPath, ['worktree', 'list']).stdout.trim().split('\n')).toHaveLength(1)
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('a task folder Adea closed on while it was made', () => {
+  test('is listed as failed after the restart and can be removed', async () => {
+    const f = fixture()
+    try {
+      const home = realpathSync(scratch())
+      const repo = await f.registerRepo()
+      const start = () => {
+        const handlers = new Map<string, (command: { body: unknown }) => Promise<unknown>>()
+        registerTaskFolderRuntime({
+          authority: {
+            registerCommandProvider: (operation: string, handler: never) =>
+              handlers.set(operation, handler),
+          } as never,
+          scope,
+          dataDir: f.dataDir,
+          worktrees: createRestartedWorktreeService({
+            dataDir: f.dataDir,
+            runtimeNodeId: scope.runtimeNodeId,
+            roots: f.roots,
+            home,
+          }),
+          home,
+        })
+        return async <T>(operation: string, body: unknown) =>
+          (await handlers.get(`dev.taskFolder.${operation}`)!({ body })) as T
+      }
+      const before = start()
+      const input = {
+        projectId: projectIdA,
+        taskName: 'Task',
+        members: [{ repoId: repo.id, baseRef: 'main' }],
+      }
+      const { digest } = await before<{ digest: string }>('plan', input)
+      const made = await before<{ root: string }>('create', { ...input, planDigest: digest })
+      // The record as it is on disk while the member is made: its worktree is not named yet.
+      const file = join(f.dataDir, 'dev-runtime', 'task-folders', 'task-folders.json')
+      const stored = JSON.parse(readFileSync(file, 'utf8'))
+      stored.records[0].state = 'creating'
+      delete stored.records[0].members[0].worktreeId
+      delete stored.records[0].members[0].generation
+      writeFileSync(file, JSON.stringify(stored))
+
+      const after = start()
+      const { items } = await after<{ items: { id: string; version: number }[] }>('list', {})
+      expect(items).toMatchObject([
+        { state: 'failed', failure: 'Adea closed while this task folder was being made.' },
+      ])
+      const { id: taskFolderId, version: expectedVersion } = items[0]!
+      const preview = await after<{ digest: string }>('removePreview', {
+        taskFolderId,
+        expectedVersion,
+      })
+      await after('remove', { taskFolderId, planDigest: preview.digest })
+      expect(existsSync(made.root)).toBe(false)
+      expect((await after<{ items: unknown[] }>('list', {})).items).toEqual([])
+      expect(git(f.repoPath, ['worktree', 'list']).stdout.trim().split('\n')).toHaveLength(1)
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('a second session while the first is being set up', () => {
+  test('waits for the setup to finish, however long it takes', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      let later = 0
+      const service = createRestartedWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        clock: () => new Date(Date.now() + later),
+      })
+      const started = join(f.root, 'started')
+      const finish = join(f.root, 'finish')
+      writeFileSync(
+        join(f.repoPath, 'setup.sh'),
+        `touch '${started}'; while [ ! -e '${finish}' ]; do sleep 0.05; done\n`
+      )
+      git(f.repoPath, ['add', '.'])
+      git(f.repoPath, ['commit', '-qm', 'setup'])
+      const bootstrapWorkflow = {
+        id: 'setup',
+        version: 1,
+        steps: [{ id: 'setup', argv: ['sh', 'setup.sh'] }],
+      }
+      const create = (setup: object) =>
+        service.createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          worktreeBaseDir: f.workspace,
+          ...setup,
+        })
+      const first = create({
+        bootstrapWorkflow,
+        bootstrapApproval: {
+          method: 'owner_dialog',
+          reference: 'setup',
+          approvedAt: new Date().toISOString(),
+          canonicalRepoRoot: f.repoPath,
+          workflowDigest: workflowDigest(bootstrapWorkflow),
+          workflowVersion: 1,
+          scope,
+        },
+      })
+      await until(() => existsSync(started))
+      const second = create({}).then(
+        (made) => made.worktree.lifecycle,
+        (error: { code?: string }) => error.code
+      )
+      await Bun.sleep(300)
+      later = 5 * 60_000
+      await Bun.sleep(300)
+      writeFileSync(finish, '')
+      expect((await first).worktree.lifecycle).toBe('ready')
+      expect(await second).toBe('ready')
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('deleting a worktree from the sidebar', () => {
+  test('waits for the terminals and agents that run in it', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      git(f.repoPath, ['update-ref', 'refs/remotes/origin/main', 'main'])
+      const { worktree } = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: f.workspace,
+      })
+      git(f.repoPath, ['branch', '--set-upstream-to=main', `adea/${worktree.name}`])
+      for (const { lease } of f.service.leases.list(worktree.id))
+        f.service.leases.release({ scope, worktreeId: worktree.id, leaseId: lease.id })
+      const handlers = new Map<string, (command: unknown) => Promise<unknown>>()
+      let running = 1
+      registerWorktreeRuntime({
+        authority: {
+          registerCommandProvider: (operation: string, handler: never) =>
+            handlers.set(operation, handler),
+        } as never,
+        dataDir: f.dataDir,
+        scope,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        vault: {} as never,
+        service: f.service,
+        running: (id) => ({ terminals: id === worktree.id ? running : 0, agents: 0, actions: 0 }),
+      })
+      const resource = { kind: 'worktree', id: worktree.id, generation: worktree.generation }
+      const plan = async () =>
+        (await handlers.get('dev.worktree.cleanupPlan')!({
+          scope,
+          resource,
+          body: {
+            worktreeId: worktree.id,
+            expectedGeneration: worktree.generation,
+            selectedOwnedResourceIds: [],
+            allowedSteps: ['quarantine_worktree', 'unregister_worktree', 'delete_quarantine'],
+          },
+        })) as { id: string; digest: string; blockers: { message: string }[] }
+      const commit = ({ id, digest }: { id: string; digest: string }) =>
+        handlers.get('dev.worktree.cleanupCommit')!({
+          scope,
+          resource,
+          body: { planId: id, planDigest: digest },
+        })
+      expect((await plan()).blockers.map((blocker) => blocker.message)).toEqual([
+        '1 terminal is still running in it; close the session first',
+      ])
+      running = 0
+      const ready = await plan()
+      expect(ready.blockers).toEqual([])
+      // An agent starts while the confirmation is open.
+      running = 2
+      await expect(commit(ready)).rejects.toMatchObject({ code: 'cleanup_blocked' })
+      expect(existsSync(worktree.canonicalRoot)).toBe(true)
+      running = 0
+      expect(await commit(ready)).toMatchObject({ state: 'completed' })
+      expect(existsSync(worktree.canonicalRoot)).toBe(false)
+    } finally {
+      f.cleanup()
     }
   })
 })

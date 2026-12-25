@@ -6,6 +6,7 @@
  * through their dry-run plan summaries (#399 residue). Selecting a file
  * hands a WorkspacePath + identity to the central editor surface.
  */
+import { isImeComposing } from '../terminal/pane-keys'
 import { matchShortcut } from '../shortcuts'
 import type { FileEntry, Scope } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -55,7 +56,7 @@ import {
   refenceStatusCache,
   type StatusCacheSnapshot,
 } from './status-cache'
-import { executeOperation, type WorktreeContext } from './worktree-context'
+import { executeOperation, fileErrorText, type WorktreeContext } from './worktree-context'
 import { createWorktreePaneContext } from './worktree-pane-context'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import './files-pane.css'
@@ -109,7 +110,7 @@ export type FilesPaneProps = Readonly<{
    * whenever a node had more than one.
    */
   worktreeId?: string
-  /** A session is selected: its worktree is the only one to show, none known shows none. */
+  /** A session or project is selected: its worktree is the only one to show, none known shows none. */
   sessionScoped?: boolean
   /**
    * The open file's worktree-relative path, when it belongs to this pane's
@@ -160,6 +161,13 @@ export type FilesOpenRequest = Readonly<{
   side?: boolean
 }>
 
+/** The refusals that mean this host cannot search the whole worktree at all. */
+const FIND_UNSUPPORTED = new Set([
+  'capability_unavailable',
+  'capability_denied',
+  'unsupported_capability',
+  'unsupported_version',
+])
 /** The page the quick-open box asks the host for (`dev.files.find`). */
 const FIND_LIMIT = 50
 const FIND_DEBOUNCE_MS = 120
@@ -238,11 +246,20 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   const [contentTruncated, setContentTruncated] = createSignal(false)
   const [contentFailed, setContentFailed] = createSignal<string | undefined>(undefined)
   const [contentQuery, setContentQuery] = createSignal('')
+  const [contentSearching, setContentSearching] = createSignal(false)
+  // Only the newest search publishes, and none after the worktree changed.
+  const contentSearch = createLatest()
   // Windowed rendering (#677): the tree renders a slice of its flattened rows,
   // so what is on screen decides what exists in the DOM.
   const [scrollTop, setScrollTop] = createSignal(0)
   const [viewportHeight, setViewportHeight] = createSignal(0)
-  const [activeRowId, setActiveRowId] = createSignal<string | null>(null)
+  const [wantedRowId, setActiveRowId] = createSignal<string | null>(null)
+  // The tree makes its first row active by itself; this is the row the person or the pane picked.
+  let pickedRowId: string | null = null
+  const pickRow = (id: string | null) => {
+    pickedRowId = id
+    setActiveRowId(id)
+  }
   let treeElement: HTMLDivElement | undefined
   // The same element as a signal, for the overlay scrollbar.
   const [treeScroller, setTreeScroller] = createSignal<HTMLDivElement>()
@@ -340,7 +357,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       endSwitch(false)
       setShownContext(undefined)
       setNodes([])
-      if (worktreeId !== undefined) setNotice(describeError(reply))
+      if (worktreeId !== undefined) setNotice(fileErrorText(reply))
     },
     load: async (context, isLatest, previous) => {
       // A re-resolved context whose generation moved is a re-fence: old
@@ -399,11 +416,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setRenaming(undefined)
     setOverwriteTarget(undefined)
     setPendingTree(undefined)
+    setFound(undefined)
+    contentSearch.invalidate()
+    setContentSearching(false)
     setContentRows([])
     setContentTruncated(false)
     setContentFailed(undefined)
     setContentQuery('')
-    setActiveRowId(null)
+    pickRow(null)
   }
 
   const exec = <T = unknown,>(
@@ -492,7 +512,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             try {
               await loadDirectory(context, folder)
             } catch {
-              listed.delete(folder)
+              // Still held, and read again with the next push: one slow or refused listing must
+              // not stop the folder from following the disk.
+              if (worktree() === context && relistChanged !== 'all') relistChanged.add(folder)
             }
           })
         }
@@ -610,7 +632,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       try {
         await loadDirectory(context, node.relativePath)
       } catch (reply) {
-        setNotice(describeError(reply))
+        setNotice(fileErrorText(reply))
       }
     }
     if (worktree() !== context) return
@@ -630,6 +652,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
 
   /** The Refresh button: re-list what is on screen, keeping folders open. */
   async function refreshInPlace(): Promise<void> {
+    // Nothing is on screen when the project could not be loaded: load it again.
+    if (!worktree()) return refresh()
     setNotice(undefined)
     await Promise.all([relistLoaded(true), refreshMarkers()])
   }
@@ -638,7 +662,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     const wanted = searchQuery(value)
     const context = worktree()
     const activeScope = scope()
+    const isLatest = contentSearch.begin()
     if (wanted === undefined || !context || !activeScope) {
+      setContentSearching(false)
       setContentRows([])
       setContentTruncated(false)
       setContentFailed(undefined)
@@ -647,6 +673,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     }
     setContentQuery(wanted)
     setContentFailed(undefined)
+    setContentSearching(true)
     try {
       const page = await executeOperation<{
         items: readonly Parameters<typeof contentSearchRows>[0][number][]
@@ -658,14 +685,18 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         contentSearchBody(context.worktreeId, wanted),
         rootTarget(context)
       )
+      if (!isLatest()) return
+      setContentSearching(false)
       setContentRows(contentSearchRows(page.items))
       setContentTruncated(page.nextCursor !== undefined)
     } catch (error) {
+      if (!isLatest()) return
+      setContentSearching(false)
       // A refused search (no ripgrep on the node, a worktree that moved) says
       // what happened instead of looking like an empty result.
       setContentRows([])
       setContentTruncated(false)
-      setContentFailed(describeError(error))
+      setContentFailed(fileErrorText(error))
     }
   }
 
@@ -700,14 +731,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       })
       setNotice(undefined)
     } catch (reply) {
-      setNotice(describeError(reply))
+      setNotice(fileErrorText(reply))
     }
   }
 
   let createOpener: HTMLElement | null = null
 
-  /** Opens the inline name row inside the folder a new entry goes to: the focused folder, or the
-   *  folder of the focused file, or the root. */
+  /** Opens the inline name row inside the folder a new entry goes to: the picked folder, or the
+   *  folder of the picked file, or the root. */
   async function beginCreate(
     kind: 'file' | 'directory',
     at: FileTreeNode | 'root' | undefined = undefined
@@ -717,9 +748,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setNotice(undefined)
     const opener = document.activeElement
     createOpener = opener?.closest('.dev-files__toolbar') ? (opener as HTMLElement) : null
-    const active = activeRowId()
     const folder = createTargetFolder(
-      at === 'root' ? undefined : (at ?? (active === null ? undefined : nodeIndex().get(active)))
+      at === 'root'
+        ? undefined
+        : (at ?? (pickedRowId === null ? undefined : nodeIndex().get(pickedRowId)))
     )
     if (folder !== '' && !expanded().has(folder)) {
       const node = nodeIndex().get(folder)
@@ -740,12 +772,6 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     else focusRow(activeRowId() ?? undefined)
   }
 
-  function endRename(id: string): void {
-    setRenaming(undefined)
-    setOverwriteTarget(undefined)
-    focusRow(id)
-  }
-
   async function commitCreate(): Promise<void> {
     const context = worktree()
     const activeScope = scope()
@@ -759,7 +785,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     }
     const relativePath = target.folder === '' ? name : `${target.folder}/${name}`
     try {
-      await exec(context, activeScope, 'dev.files.create', {
+      const entry = await exec<FileEntry>(context, activeScope, 'dev.files.create', {
         worktreeId: context.worktreeId,
         path: pathIn(context, relativePath),
         kind: target.kind,
@@ -769,13 +795,17 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       cancelCreate()
       setNotice(undefined)
       await relistFolderOf(relativePath)
+      pickRow(relativePath)
       if (treeOwnsFocus()) focusRow(relativePath)
-      else setActiveRowId(relativePath)
-      // A new file opens to be written, in a tab that stays (Zed's auto_open.on_create).
-      const node = nodeIndex().get(relativePath)
-      if (target.kind === 'file' && node) openFile(node, { pin: true })
+      // A new file opens to be written, in a tab that stays (Zed's auto_open.on_create), also one
+      // the tree leaves out: a dotfile while hidden files are off.
+      if (target.kind === 'file' && worktree()?.worktreeId === context.worktreeId)
+        openFile(
+          { name, relativePath, kind: 'file', identity: entry.identity, children: [] },
+          { pin: true }
+        )
     } catch (reply) {
-      setNotice(describeError(reply))
+      setNotice(fileErrorText(reply))
     }
   }
 
@@ -795,6 +825,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setConfirmDelete(undefined)
     // The confirming button goes with the first press's state: its row keeps the focus meanwhile.
     focusRow(node.relativePath)
+    // Asked now: the watcher may drop the row before the delete answers.
     const beside = rowBeside(node.relativePath)
     try {
       await exec(context, activeScope, 'dev.files.delete', {
@@ -803,10 +834,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         expectedIdentity: node.identity,
         confirmationId: `files-delete-${node.relativePath}`,
       })
-      if (treeOwnsFocus()) focusRow(beside)
       await relistFolderOf(node.relativePath)
+      if (beside !== undefined) returnToRow(beside)
     } catch (reply) {
-      setNotice(describeError(reply))
+      setNotice(fileErrorText(reply))
     }
   }
 
@@ -857,6 +888,20 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setRenameValue(node.name)
   }
 
+  /** Hands the keys back to a row whose name field just closed. */
+  function returnToRow(id: string): void {
+    pickRow(id)
+    queueMicrotask(() =>
+      treeElement?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`)?.focus()
+    )
+  }
+
+  function cancelRename(id: string): void {
+    setRenaming(undefined)
+    setOverwriteTarget(undefined)
+    returnToRow(id)
+  }
+
   /** Plain rename first: fail-if-exists, so a collision is refused with the
    *  destination named — that refusal arms the explicit overwrite confirm. */
   async function submitRename(): Promise<void> {
@@ -872,6 +917,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     }
     const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/') + 1) : ''
     const to = `${parent}${name}`
+    if (to === from) {
+      setRenaming(undefined)
+      return
+    }
     try {
       await exec(context, activeScope, 'dev.files.rename', {
         worktreeId: context.worktreeId,
@@ -881,7 +930,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         failIfExists: true,
       })
       await relistFolderOf(to)
-      endRename(to)
+      returnToRow(to)
     } catch (reply) {
       const code = (reply as { error?: { code?: string } })?.error?.code
       if (code === 'path_collision') {
@@ -889,7 +938,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         setNotice(`${to} already exists — overwrite it? This replaces the destination file.`)
         return
       }
-      setNotice(describeError(reply))
+      setNotice(fileErrorText(reply))
     }
   }
 
@@ -937,9 +986,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         planDigest: plan.digest,
       })
       await relistFolderOf(to)
-      endRename(to)
+      returnToRow(to)
     } catch (reply) {
-      setNotice(describeError(reply))
+      setNotice(fileErrorText(reply))
     }
   }
 
@@ -979,7 +1028,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         focusConfirm()
         setNotice(`Delete ${node.relativePath}: ${plan.steps.length} items. Confirm to delete.`)
       } catch (reply) {
-        setNotice(describeError(reply))
+        setNotice(fileErrorText(reply))
       }
       return
     }
@@ -1018,7 +1067,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           `Copy ${node.relativePath} to ${destination}: ${plan.steps.length} items. Confirm to copy.`
         )
       } catch (reply) {
-        setNotice(describeError(reply))
+        setNotice(fileErrorText(reply))
       }
       return
     }
@@ -1032,9 +1081,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     if (!context || !activeScope || !pending) return
     setPendingTree(undefined)
     // The summary is the deleted folder, or "from → to" for a copy beside it.
-    const source = pending.summary.split(' → ')[0] ?? pending.summary
-    focusRow(source)
-    const beside = rowBeside(source)
+    const folder = pending.summary.split(' → ')[0] ?? pending.summary
+    focusRow(folder)
+    const deleted = pending.commitOperation === 'dev.files.deleteTreeCommit'
+    const beside = deleted ? rowBeside(folder) : undefined
     try {
       await executeOperation(
         props.runtime,
@@ -1044,11 +1094,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         rootTarget(context)
       )
       setNotice(undefined)
-      if (pending.commitOperation === 'dev.files.deleteTreeCommit' && treeOwnsFocus())
-        focusRow(beside)
-      await relistFolderOf(source)
+      await relistFolderOf(folder)
+      if (beside !== undefined) returnToRow(beside)
     } catch (reply) {
-      setNotice(describeError(reply))
+      setNotice(fileErrorText(reply))
     }
   }
 
@@ -1166,16 +1215,18 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // One index per loaded path set: lowercased once, and narrowed key by key.
   const quickOpenIndex = createMemo(() => createQuickOpenIndex(loadedPaths()))
   const quickOpenParsed = createMemo(() => parseQuickOpenQuery(quickOpenQuery()))
-  // Quick open searches the whole worktree through the host (`dev.files.find`, the same file set
-  // ripgrep walks); a host without it falls back to the folders already loaded here.
+  // Quick open and the filter search the whole worktree through the host (`dev.files.find`, the
+  // same file set ripgrep walks); a host without it falls back to the folders already loaded here.
   const [found, setFound] = createSignal<
     Readonly<{ text: string; paths: readonly string[] }> | undefined
   >()
+  const findText = () => (quickOpenOpen() ? quickOpenParsed().text : filter().trim())
   const [findUnavailable, setFindUnavailable] = createSignal(false)
   createEffect(
-    () => (quickOpenOpen() ? quickOpenParsed().text : undefined),
-    (text) => {
-      if (text === undefined || text.length === 0 || untrack(findUnavailable)) return
+    // The worktree is part of the question: the filter's text stays when it changes.
+    () => [findText(), worktree()] as const,
+    ([text, context]) => {
+      if (text.length === 0 || !context || untrack(findUnavailable)) return
       const timer = setTimeout(() => void findPaths(text), FIND_DEBOUNCE_MS)
       return () => clearTimeout(timer)
     }
@@ -1191,26 +1242,29 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         'dev.files.find',
         { worktreeId: context.worktreeId, query: text, limit: FIND_LIMIT }
       )
-      if (quickOpenParsed().text !== text) return
+      if (findText() !== text || worktree() !== context) return
       setFound({ text, paths: page.items.map((item) => item.relativePath) })
     } catch (reply) {
       const code = (reply as { error?: { code?: string } })?.error?.code
       // An older host has no `dev.files.find` (or no ripgrep): keep to the loaded folders for
-      // this pane's life. A slow or cancelled search just tries again on the next keystroke.
-      if (code !== 'timeout' && code !== 'cancelled' && code !== 'backpressure')
-        setFindUnavailable(true)
+      // this pane's life. A search that failed otherwise tries again on the next keystroke.
+      if (code !== undefined && FIND_UNSUPPORTED.has(code)) setFindUnavailable(true)
     }
+  }
+  const pathsMatching = (text: string): readonly string[] => {
+    const server = found()
+    return !findUnavailable() && server?.text === text
+      ? server.paths
+      : quickOpenIndex().search(text)
   }
   const quickOpenResults = createMemo((): readonly string[] => {
     const text = quickOpenParsed().text
-    const server = found()
-    const ranked =
-      !findUnavailable() && server !== undefined && server.text === text
-        ? server.paths
-        : quickOpenIndex().search(text)
-    return withRecentFirst(ranked, props.recentPaths ?? [], text)
+    return withRecentFirst(pathsMatching(text), props.recentPaths ?? [], text)
   })
-  const filterResults = createMemo((): readonly string[] => quickOpenIndex().search(filter()))
+  const filterResults = createMemo((): readonly string[] => pathsMatching(filter().trim()))
+  const noMatch = () => (findUnavailable() ? 'No match in loaded files' : 'No match')
+  // An empty box asked for nothing: it lists recent files, and says nothing when there are none.
+  const quickOpenMissed = () => quickOpenParsed().text !== '' && quickOpenResults().length === 0
 
   // A plain search box over a list of buttons: cmdk and the Kobalte dialog it
   // sits in cost more bytes than the whole picker, for a non-modal list under
@@ -1255,7 +1309,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     if (!insideQuickOpen(event.target)) closeQuickOpen(false)
   }
   const dismissQuickOpenOnEscape = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return
+    if (event.key !== 'Escape' || event.defaultPrevented || isImeComposing(event)) return
     const active = document.activeElement
     // Escape from inside the panel (or with nothing focused) returns focus to
     // the opener; from anywhere else it only dismisses.
@@ -1287,8 +1341,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   }
 
   /** Quick open keeps the file open (Zed opens finder picks outside the preview slot), at the
-   *  `:line` the query named. A file in a folder not loaded here is looked up first. */
-  async function openQuickOpenResult(relativePath: string): Promise<void> {
+   *  `:line` the query named. */
+  function openQuickOpenResult(relativePath: string): Promise<void> {
     const { line, column } = quickOpenParsed()
     const at = {
       pin: true,
@@ -1296,6 +1350,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       ...(column !== undefined ? { column } : {}),
     }
     closeQuickOpen()
+    return openFoundPath(relativePath, at)
+  }
+
+  /** Opens a found file; one in a folder not loaded here is looked up first. */
+  async function openFoundPath(
+    relativePath: string,
+    at: Readonly<{ pin?: boolean; line?: number; column?: number }> = {}
+  ): Promise<void> {
     const node = nodeIndex().get(relativePath)
     if (node) {
       openFile(node, at)
@@ -1319,7 +1381,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       })
       void revealPath(relativePath)
     } catch (reply) {
-      setNotice(describeError(reply))
+      setNotice(fileErrorText(reply))
     }
   }
 
@@ -1370,6 +1432,24 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       })
   )
   const treeItemById = createMemo(() => new Map(treeItems().map((item) => [item.id, item])))
+  // The active row, or once something outside the pane removed it, the row that took its place. The
+  // tree would fall back to its first row, and scroll there.
+  let listedBefore: readonly TreeItemDescriptor[] = []
+  const activeRowId = createMemo((previous: string | null | undefined): string | null => {
+    const wanted = wantedRowId()
+    const items = treeItems()
+    const present = treeItemById()
+    const before = listedBefore
+    listedBefore = items
+    if (wanted === null || present.has(wanted)) return wanted
+    if (previous != null && previous !== wanted && present.has(previous)) return previous
+    const at = before.findIndex((item) => item.id === (previous ?? wanted))
+    if (at === -1) return wanted
+    const near =
+      before.slice(at + 1).find((item) => present.has(item.id)) ??
+      before.slice(0, at).findLast((item) => present.has(item.id))
+    return near?.id ?? wanted
+  })
   // The composite syncs the host's active row to its effective default (the
   // first row) on mount, so "active" alone must not pin the window — that
   // would stick the pane at the top forever. Only a row the USER focused pins
@@ -1581,7 +1661,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       }
       if (!expanded().has(folder)) setExpanded((current) => new Set(current).add(folder))
     }
-    if (!userFocusedRow()) setActiveRowId(relativePath)
+    if (!userFocusedRow()) pickRow(relativePath)
     queueMicrotask(() => keepRowInScrollport(relativePath))
   }
 
@@ -1613,13 +1693,15 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   )
 
   /** F2 renames; Delete (Cmd+Backspace on a Mac) deletes the focused row: the first press arms
-   *  it, the second confirms, as the row's own Delete button does. Both follow the person's keys. */
+   *  it, the second confirms, as the row's own Delete button does. Both follow the person's keys.
+   *  Escape takes an armed press back. */
   function treeKeyDown(event: KeyboardEvent): void {
     if (props.manageEntries === false) return
     const deleteChord = matchShortcut(event, 'focus.files-delete')
     const renameChord = matchShortcut(event, 'focus.files-rename')
     const cancel = event.key === 'Escape'
-    if (event.defaultPrevented || (!deleteChord && !renameChord && !cancel)) return
+    // Holding the key down repeats it, which must not answer the question it just asked.
+    if (event.defaultPrevented || event.repeat || (!deleteChord && !renameChord && !cancel)) return
     const target = event.target as HTMLElement | null
     if (target?.closest('input, textarea, [contenteditable="true"]')) return
     const id = activeRowId()
@@ -1680,7 +1762,11 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     <section
       class="dev-files"
       aria-label="Files"
-      onFocusIn={() => setUserFocusedRow(true)}
+      onFocusIn={(event) => {
+        setUserFocusedRow(true)
+        const row = event.target instanceof Element && event.target.closest('[data-tree-id]')
+        if (row) pickedRowId = row.getAttribute('data-tree-id')
+      }}
       onKeyDown={(event) => {
         if (event.target instanceof Element && event.target.closest('[data-files-tree]'))
           treeKeyDown(event)
@@ -1700,7 +1786,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         <section class="dev-files__search" aria-label="Content search results">
           <div class="dev-files__search-head">
             <span role="status">
-              {contentFailed() ?? matchSummary(contentRows(), contentTruncated())}
+              {contentSearching()
+                ? 'Searching…'
+                : (contentFailed() ?? matchSummary(contentRows(), contentTruncated()))}
             </span>
             <Button
               type="button"
@@ -1773,9 +1861,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           aria-label="Filter files"
           ref={(element) => (filterField = element)}
           value={filter()}
-          onInput={(event) => setFilter(event.currentTarget.value)}
+          onInput={(event) => {
+            const text = event.currentTarget.value
+            setFilter(text)
+            // An emptied box also ends the search inside files that Enter started from it.
+            if (text === '' && contentQuery() !== '') void searchContents('')
+          }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter') return
+            if (event.key !== 'Enter' || isImeComposing(event)) return
             event.preventDefault()
             void searchContents(event.currentTarget.value)
           }}
@@ -1841,6 +1934,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             ref={(element) => queueMicrotask(() => element.focus())}
             onInput={(event) => setQuickOpenQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
+              if (isImeComposing(event)) return
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
                 moveQuickOpenFocus(-1, 1)
@@ -1889,17 +1983,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           </ul>
           <p
             role="status"
-            class={
-              quickOpenResults().length === 0
-                ? 'dev-terminal-muted dev-files__quickopen-empty'
-                : 'sr-only'
-            }
+            class={quickOpenMissed() ? 'dev-terminal-muted dev-files__quickopen-empty' : 'sr-only'}
           >
-            {quickOpenResults().length === 0
-              ? findUnavailable()
-                ? 'No match in loaded files'
-                : 'No match'
-              : matchCount(quickOpenResults().length)}
+            <Show when={quickOpenMissed()}>{noMatch()}</Show>
+            <Show when={quickOpenResults().length > 0}>
+              {matchCount(quickOpenResults().length)}
+            </Show>
           </p>
         </section>
       </Show>
@@ -1942,16 +2031,16 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                       variant="ghost"
                       size="sm"
                       class="w-full justify-start"
-                      onClick={() => {
-                        const node = nodeIndex().get(path)
-                        if (node) openFile(node)
-                      }}
+                      onClick={() => void openFoundPath(path)}
                     >
                       <FileTypeIcon path={path} class="dev-files__icon" />
                       <PathLabel path={path} />
                     </Button>
                   )}
                 </For>
+                <Show when={filterResults().length === 0 && contentQuery().length === 0}>
+                  <p class="dev-terminal-muted dev-files__quickopen-empty">{noMatch()}</p>
+                </Show>
               </div>
             }
           >
@@ -2017,6 +2106,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                 ref={(element) => queueMicrotask(() => element.focus())}
                                 onInput={(event) => setNewName(event.currentTarget.value)}
                                 onKeyDown={(event) => {
+                                  if (isImeComposing(event)) return
                                   if (event.key === 'Enter') {
                                     event.preventDefault()
                                     void commitCreate()
@@ -2133,14 +2223,30 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                       class="min-w-0 flex-1"
                                       aria-label={`Rename ${row.node.relativePath}`}
                                       value={renameValue()}
-                                      ref={(element) => queueMicrotask(() => element.focus())}
-                                      onInput={(event) => setRenameValue(event.currentTarget.value)}
+                                      ref={(element) =>
+                                        queueMicrotask(() => {
+                                          element.focus()
+                                          if (element.value === row.node.name) element.select()
+                                        })
+                                      }
+                                      onInput={(event) => {
+                                        setRenameValue(event.currentTarget.value)
+                                        // The question was about the name typed before.
+                                        if (overwriteTarget() === undefined) return
+                                        setOverwriteTarget(undefined)
+                                        setNotice(undefined)
+                                      }}
                                       onKeyDown={(event) => {
-                                        if (event.key === 'Enter') {
+                                        if (
+                                          event.key === 'Enter' &&
+                                          !event.repeat &&
+                                          !isImeComposing(event)
+                                        ) {
                                           if (overwriteTarget()) void commitOverwriteRename()
                                           else void submitRename()
                                         }
-                                        if (event.key === 'Escape') endRename(row.node.relativePath)
+                                        if (event.key === 'Escape' && !isImeComposing(event))
+                                          cancelRename(row.node.relativePath)
                                       }}
                                     />
                                     <Show when={overwriteTarget() !== undefined}>
@@ -2239,8 +2345,3 @@ const stopRowClick = (event: MouseEvent) => event.stopPropagation()
 
 /** Matches the provider's page cap for `dev.git.status`. */
 export const GIT_STATUS_LIMIT = 500
-
-function describeError(reply: unknown): string {
-  const error = reply as { error?: { code?: string; message?: string } }
-  return `${error?.error?.code ?? 'error'}: ${error?.error?.message ?? 'operation failed'}`
-}

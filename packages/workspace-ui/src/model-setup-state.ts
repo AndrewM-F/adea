@@ -3,10 +3,13 @@
 // Pi host or provider key is named the same way everywhere instead of an empty "Workspace default".
 import type { ApiProviderKey } from '@adea-ai/api-client'
 
-import { piHostDownText, piHostStartable, piHostStarting } from './pi-host-status'
+import { errorFields, piHostDownText, piHostStartable, piHostStarting } from './pi-host-status'
 
-/** What fixes the block: start this machine's Pi host, open Settings › Providers, or read again. */
-export type ModelSetupAction = 'start_host' | 'open_providers' | 'retry'
+/**
+ * What fixes the block: start this machine's Pi host, open Settings › Octy (where its switch is) or
+ * Settings › Providers, or read again.
+ */
+export type ModelSetupAction = 'start_host' | 'open_octy' | 'open_providers' | 'retry'
 
 export type ModelSetupBlock = Readonly<{
   kind: 'host_down' | 'host_starting' | 'no_provider' | 'no_ready_model' | 'desktop_only' | 'failed'
@@ -47,7 +50,9 @@ export function modelSetupBlock(input: {
       text: down,
       action: piHostStartable(input.keysError)
         ? { kind: 'start_host', label: 'Start Pi host' }
-        : { kind: 'open_providers', label: 'Open Providers' },
+        : errorFields(input.keysError).reason === 'disabled'
+          ? { kind: 'open_octy', label: 'Open Octy' }
+          : { kind: 'open_providers', label: 'Open Providers' },
     }
   // Only ADEA Desktop on the workspace's machine holds keys; a browser names where to go.
   if (status(input.keysError) === 404 && !input.inventoryLoaded)

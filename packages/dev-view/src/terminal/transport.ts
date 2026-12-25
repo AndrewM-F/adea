@@ -67,6 +67,8 @@ export type TerminalTransportOptions = {
    * instead of drawing the repaint over the old screen.
    */
   onRepaint?: () => void
+  /** The grid as it is now, reported to the terminal or not yet; undefined when it is not the pane's to size. */
+  grid?: () => Readonly<{ cols: number; rows: number }> | undefined
   onInputOverflow?: (maxBytes: number) => void
   now?: () => number
   /** Test overrides; production uses the normative spec values. */
@@ -96,6 +98,8 @@ type ActiveConnection = {
   /** Parsed output awaiting a batched acknowledgement. */
   ackDue: { throughSequence: string; creditBytes: number } | null
   resizePending: boolean
+  /** Its first output, the repaint of the screen, was taken. */
+  painted: boolean
   inputFlushInProgress: boolean
 }
 
@@ -580,6 +584,8 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       // TerminalRecord. Output sequences restart with a fresh terminal
       // generation, so the host's authenticated cursor replaces the old one.
       nextOutputSeq = openedSequence
+      // Another shell draws here now: nothing of the old one's screen or modes is its own.
+      repaintPending = true
     }
     connection.parsedThrough = openedSequence > 0n ? (openedSequence - 1n).toString() : '0'
     connection.opened = true
@@ -604,6 +610,24 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
     }
   }
 
+  function resyncFrom(checkpointSequence: string): void {
+    nextOutputSeq = BigInt(checkpointSequence)
+    repaintPending = true
+    reconnectAttempt = 0
+    clearTimers()
+    const active = activeConnection
+    if (active !== null && isCurrent(active)) {
+      active.closed = true
+      activeConnection = null
+      try {
+        active.socket?.close(1000, 'resync')
+      } catch {
+        // The new attach still starts from the checkpoint anchor.
+      }
+    }
+    if (!suspended && started) open()
+  }
+
   function handleFrame(connection: ActiveConnection, frame: DevStreamFrame): void {
     if (!isCurrent(connection)) return
     if (frame.type === 'opened') {
@@ -615,7 +639,13 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       return
     }
     if (frame.type === 'close') {
-      const retry = frame.code === 'backpressure' || frame.code === 'expired'
+      // A terminal that restarted or is gone says so in an error frame first. A bare
+      // `stale_generation` close is a writer whose session moved on (an agent started in it) while
+      // the terminal still runs: attaching again mints the grants it needs.
+      const retry =
+        frame.code === 'backpressure' ||
+        frame.code === 'expired' ||
+        frame.code === 'stale_generation'
       if (!retry) terminalEnded = true
       retireConnection(connection, {
         retry,
@@ -635,6 +665,20 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         if (seq > nextOutputSeq) {
           options.onSequenceGap?.(nextOutputSeq.toString(), frame.sequence)
           return
+        }
+        if (!connection.painted) {
+          // The host's account of the shell and the window title can each take a frame before it.
+          connection.painted = seq >= 2n
+          // The repaint is laid out for the width the stream attached at, its cursor placed by row:
+          // in a grid that changed meanwhile its rows wrap and the cursor lands on output, which the
+          // shell then erases. Nothing of it is drawn; the stream attaches again at the new width.
+          const { size } = connection.context
+          const grid = options.grid?.()
+          if (size && grid && grid.cols !== size.cols) {
+            lastSentResize = { cols: grid.cols, rows: grid.rows }
+            resyncFrom('0')
+            return
+          }
         }
         nextOutputSeq = seq + 1n
         connection.unackedBytes += frame.bytes.byteLength
@@ -698,6 +742,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       unackedBytes: 0,
       ackDue: null,
       resizePending: false,
+      painted: false,
       inputFlushInProgress: false,
     }
     activeConnection = connection
@@ -834,23 +879,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       open()
     },
 
-    resyncFrom(checkpointSequence: string): void {
-      nextOutputSeq = BigInt(checkpointSequence)
-      repaintPending = true
-      reconnectAttempt = 0
-      clearTimers()
-      const active = activeConnection
-      if (active !== null && isCurrent(active)) {
-        active.closed = true
-        activeConnection = null
-        try {
-          active.socket?.close(1000, 'resync')
-        } catch {
-          // The new attach still starts from the checkpoint anchor.
-        }
-      }
-      if (!suspended && started) open()
-    },
+    resyncFrom,
 
     snapshot(): {
       state: TerminalConnectionState

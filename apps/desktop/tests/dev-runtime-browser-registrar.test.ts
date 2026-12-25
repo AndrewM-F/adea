@@ -6,11 +6,11 @@
 // exercised end-to-end through a real handshake and a proven command frame.
 import { createCipheriv, createHash, createHmac } from 'node:crypto'
 import { Database } from 'bun:sqlite'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { describe, expect, spyOn, test } from 'bun:test'
+import { describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 
 import {
   devCommandProofMessage,
@@ -264,6 +264,58 @@ describe('production registrar composition', () => {
     // the default budget measures the host's tooling rather than this contract.
     // CI hosts have no simctl and fail the probe immediately.
   }, 60_000)
+
+  test.skipIf(process.platform === 'win32')(
+    'devices are read again when asked for, not only once at start',
+    async () => {
+      const bin = mkdtempSync(join(tmpdir(), 'adea-device-tools-'))
+      const tool = (name: string, output: string) => {
+        writeFileSync(join(bin, name), `#!/bin/sh\ncat <<'END'\n${output}\nEND\n`)
+        chmodSync(join(bin, name), 0o755)
+      }
+      const path = process.env.PATH
+      const providers = new Map<string, (command: unknown) => Promise<unknown>>()
+      try {
+        tool('xcrun', '{"devices":{}}')
+        process.env.PATH = `${bin}:/usr/bin:/bin`
+        const runtime = registerBrowserDeviceRuntime({
+          authority: {
+            registerCommandProvider: (operation: string, handler: never) =>
+              providers.set(operation, handler),
+            registerStreamProvider: () => undefined,
+          } as never,
+        })
+        const ask = async () => {
+          const [list, report] = (await Promise.all([
+            providers.get('dev.device.list')!({ body: {} }),
+            providers.get('dev.device.capabilities')!({ body: {} }),
+          ])) as [{ items: { name: string }[] }, { items: { platform: string; state: string }[] }]
+          return {
+            names: list.items.map((item) => item.name),
+            android: report.items.find((item) => item.platform === 'android')?.state,
+          }
+        }
+        expect(await ask()).toEqual({ names: ['Responsive viewport'], android: 'unavailable' })
+        // The console names the running emulator's AVD: one row stands for both.
+        writeFileSync(
+          join(bin, 'adb'),
+          "#!/bin/sh\nif [ \"$1\" = devices ]; then printf 'List of devices attached\\nemulator-5554 device model:sdk\\n'; else printf 'Pixel_8\\r\\nOK\\r\\n'; fi\n"
+        )
+        chmodSync(join(bin, 'adb'), 0o755)
+        tool('emulator', 'Pixel_8')
+        setSystemTime(Date.now() + 10_000)
+        expect(await ask()).toEqual({
+          names: ['Responsive viewport', 'Pixel_8'],
+          android: 'available',
+        })
+        runtime.dispose()
+      } finally {
+        setSystemTime()
+        process.env.PATH = path
+        removeScratch(bin)
+      }
+    }
+  )
 
   test('the screenshot store is swept on a minute interval until the runtime is disposed', () => {
     const intervals: { delay: number; timer: Timer; run: () => void }[] = []

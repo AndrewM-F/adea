@@ -1,5 +1,7 @@
 import { createSignal } from 'solid-js'
 
+import { onOtherWindowSave } from './other-window-storage'
+
 /**
  * Which saved key of a provider a workspace uses, when the machine holds more than one. The model
  * connection on this machine says which key it was made from only through its own opaque refs, so
@@ -23,6 +25,11 @@ function stored(key: string): string | null {
     return null
   }
 }
+
+// A pick made in another window: this one reads it again, so both name the key in use.
+onOtherWindowSave(STORAGE_PREFIX, (key) =>
+  setPicks((current) => (key === null ? {} : { ...current, [key]: stored(key) }))
+)
 
 /** The credential id picked for the provider in the workspace, or null when none was. */
 export function pickedProviderKey(workspaceId: string, provider: string): string | null {

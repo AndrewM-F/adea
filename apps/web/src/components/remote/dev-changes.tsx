@@ -101,7 +101,10 @@ export function DevChanges(props: {
                 <GitBranch class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
                 <span class="min-w-0 truncate font-medium">{read().branch ?? 'No branch'}</span>
                 <span class="text-muted-foreground shrink-0 tabular-nums">
-                  {fileCount(read().files.length)} +{read().additions} −{read().deletions}
+                  {fileCount(read().files.length)}
+                  <Show when={read().files.some((entry) => entry.additions !== undefined)}>
+                    {` +${read().additions} −${read().deletions}`}
+                  </Show>
                 </span>
                 <ActionButton
                   type="button"

@@ -41,6 +41,7 @@ const foreign: ForeignProcessRecord = {
   commandPreview: 'node ~/code/side-project/node_modules/.bin/next dev -p 4000',
   cwdLabel: '~/code/side-project',
   attribution: { kind: 'harness', harness: 'Claude Code' },
+  adeaTerminal: true,
   listeningPorts: [4000],
   childCount: 2,
   residentBytes: '859832320',
@@ -139,6 +140,16 @@ describe('machine-wide resource DTOs', () => {
     ).toThrow('unknown key')
     expect(() =>
       decode(snapshotWith({ machine: { ...machine, adeaMemoryMeasure: 'rss' } }))
+    ).toThrow()
+  })
+
+  test('the machine summary carries the terminals another workspace keeps', () => {
+    const decode = replyDecoder('dev.resources.snapshot')
+    const machine = { otherWorkspaceTerminals: 2, observedAt: '2026-10-06T09:20:00.000Z' }
+    const full = snapshotWith({ machine })
+    expect(decode(full)).toEqual(full)
+    expect(() =>
+      decode(snapshotWith({ machine: { ...machine, otherWorkspaceTerminals: -1 } }))
     ).toThrow()
   })
 

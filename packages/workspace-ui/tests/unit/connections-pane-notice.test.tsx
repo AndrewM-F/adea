@@ -91,3 +91,23 @@ test('a failed install from a row is one toast', async () => {
     recordedToasts.filter((entry) => entry.tone === 'error').map((entry) => entry.title)
   ).toEqual(['Codex could not be installed. Try again.'])
 })
+
+const answer = (harnessId: string, state: string) => ({ harnessId, state, observedAt: 'now' })
+
+test('an install still running when the page opens again reads as installing', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const service = {
+    load: async () => snapshot,
+    installHarness: {
+      install: async (id: string) => answer(id, 'installing'),
+      status: async (id: string) => answer(id, id === 'codex' ? 'installing' : 'absent'),
+    },
+  } as unknown as Parameters<typeof ConnectionsPane>[0]['service']
+  dispose = render(() => <ConnectionsPane part="harnesses" service={service} />, container)
+  await settle()
+  const install = (name: string) =>
+    container.querySelector<HTMLButtonElement>(`[aria-label="Install ${name}"]`)!
+  expect(install('Codex').disabled).toBe(true)
+  expect(install('Pi').disabled).toBe(false)
+})

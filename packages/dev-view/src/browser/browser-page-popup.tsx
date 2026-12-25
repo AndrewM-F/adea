@@ -4,7 +4,7 @@
  * control and its options (lane-agent.ts); the choice goes back as an input event and the agent
  * sets it in the page, firing `input` and `change` as a person's choice would.
  */
-import { Show, createEffect, createMemo, createSignal } from 'solid-js'
+import { Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -104,6 +104,11 @@ export function BrowserPagePopup(props: {
   onClose: () => void
 }) {
   const [draft, setDraft] = createSignal(props.popup.value ?? '')
+  // Opened once it is there: a popup that is born open leaves the keyboard with the page.
+  const [open, setOpen] = createSignal(false)
+  onSettled(() => {
+    setOpen(true)
+  })
   const anchor = {
     getBoundingClientRect: () => {
       const box = props.anchor() ?? { x: 0, y: 0, width: 0, height: 0 }
@@ -118,8 +123,8 @@ export function BrowserPagePopup(props: {
     props.onChoose(choice)
     props.onClose()
   }
-  const close = (open: boolean) => {
-    if (!open) props.onClose()
+  const close = (next: boolean) => {
+    if (!next) props.onClose()
   }
   // The trigger sits over the control: its box goes in as custom properties, as the picker's
   // outline does, since the box changes with every frame's scroll and zoom.
@@ -138,7 +143,13 @@ export function BrowserPagePopup(props: {
     <Show
       when={props.popup.control === 'select'}
       fallback={
-        <Popover open onOpenChange={close} anchor={anchor} placement="bottom-start" gutter={4}>
+        <Popover
+          open={open()}
+          onOpenChange={close}
+          anchor={anchor}
+          placement="bottom-start"
+          gutter={4}
+        >
           <PopoverContent hideArrow class="w-auto" aria-label="Page control">
             <div class="grid grid-cols-1 gap-2">
               {/* The native date field already provides its own picker and constraint validation. */}
@@ -170,7 +181,8 @@ export function BrowserPagePopup(props: {
       {/* The page's own select, drawn by ADEA: a trigger laid over the control opens the list. */}
       <div class="dev-browser__popup-anchor" ref={(element) => (triggerBox = element)}>
         <Select<PagePopupOption, { label: string; options: PagePopupOption[] }>
-          open
+          class="h-full"
+          open={open()}
           onOpenChange={close}
           options={groups()}
           optionGroupChildren="options"

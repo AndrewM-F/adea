@@ -18,6 +18,8 @@ import {
   ghostSuggestion,
   inlineSuggestion,
   pathSuggestion,
+  pathWord,
+  typedPath,
   rememberCommand,
 } from '../src/terminal/completions'
 import {
@@ -42,6 +44,9 @@ import {
   formatDuration,
   parseShellEvent,
 } from '../src/terminal/command-blocks'
+
+const wordAt = (draft: string, powershell = false) =>
+  completionsAt(draft, draft.length, { history: [], powershell })
 
 describe('CLI agent detection', () => {
   test('names agents however they are started', () => {
@@ -90,6 +95,31 @@ describe('input suggestions', () => {
     expect(pathSuggestion('src/te', paths)).toBe('rminal/')
     expect(pathSuggestion('src/term.', paths)).toBe('ts')
     expect(pathSuggestion('', paths)).toBe('')
+    // A folder on Windows already ends in its separator.
+    expect(pathSuggestion('sr', [{ value: 'src\\', directory: true }])).toBe('c\\')
+  })
+
+  // `rm my` completed to `rm my notes.txt`, which removes `my` and `notes.txt`.
+  test('a completed path is one word for the shell', () => {
+    expect(pathWord('src/my notes (1).txt', false)).toBe('src/my\\ notes\\ \\(1\\).txt')
+    expect(pathWord("~/it's", false)).toBe("~/it\\'s")
+    expect(pathWord('src/été-1.ts', false)).toBe('src/été-1.ts')
+    expect(pathWord("C:\\my dir\\it's", true)).toBe("'C:\\my dir\\it''s'")
+    expect(pathWord('C:\\src\\a.ts', true)).toBe('C:\\src\\a.ts')
+  })
+
+  test('a word goes on past an escaped or quoted space', () => {
+    expect(wordAt('cat my\\ no')).toMatchObject({ start: 4, word: 'my\\ no' })
+    expect(typedPath('my\\ no', false)).toBe('my no')
+    expect(wordAt('cat "my no')).toMatchObject({ start: 4, word: '"my no' })
+    expect(typedPath('"my no', false)).toBe('my no')
+    expect(wordAt("cat 'a b' c")).toMatchObject({ start: 10, word: 'c' })
+    expect(wordAt("cd 'C:\\my dir\\'su", true)).toMatchObject({ start: 3 })
+    expect(typedPath("'C:\\my dir\\'su", true)).toBe('C:\\my dir\\su')
+    expect(wordAt('cd C:\\ x', true).word).toBe('x')
+    // Names that part at an escaped character share no lone backslash.
+    const items = ['my\\ a', 'my\\(b'].map((value) => ({ value, detail: 'file' as const }))
+    expect(commonPrefix(items)).toBe('my')
   })
 
   test('first words complete to commands, later words to subcommands and history', () => {
@@ -152,9 +182,9 @@ function fakeTerminal(lines: string[]) {
       }
       return { normal: buffer, active: buffer }
     },
-    registerMarker: (): FakeMarker => {
+    registerMarker: (offset = 0): FakeMarker => {
       const marker: FakeMarker = {
-        line: cursorLine,
+        line: cursorLine + offset,
         isDisposed: false,
         dispose() {
           marker.isDisposed = true
@@ -240,6 +270,44 @@ describe('block tracker', () => {
     tracker.apply({ kind: 'X', field: 'venv', value: 'app' })
     tracker.apply({ kind: 'X', field: 'venv', value: '' })
     expect(tracker.context()).toEqual({ conda: 'base' })
+  })
+
+  test('the first command after attaching gets its frame, from the row its text starts on', () => {
+    // The host replays the prompt before Core's first paint, which clears the screen under it.
+    const fake = fakeTerminal(['old', 'echo a', '~long tail', 'echo b', 'a', 'b', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'S', shell: 'bash', promptMode: 'adea' })
+    tracker.apply({ kind: 'A' })
+    fake.clearScrollback()
+    fake.moveTo(4)
+    tracker.apply({ kind: 'C', command: 'echo a long tail\necho b' })
+    fake.moveTo(6)
+    tracker.apply({ kind: 'D', exitCode: 0 })
+    expect(tracker.blocks()).toMatchObject([{ state: 'done', top: 1, bottom: 6 }])
+    expect(fake.live()).toMatchObject([{ line: 1, height: 6 }])
+  })
+
+  test('a first command of several lines is framed from its first line', () => {
+    // The shell reports the line breaks as spaces.
+    const fake = fakeTerminal(['old', '', 'echo one', 'echo two', 'one', 'two', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'S', shell: 'bash', promptMode: 'adea' })
+    fake.moveTo(4)
+    tracker.apply({ kind: 'C', command: 'echo one echo two' })
+    expect(tracker.blocks()).toMatchObject([{ state: 'running', top: 2 }])
+  })
+
+  test('the first command of a new shell makes a block though its prompt came before the pane', () => {
+    const fake = fakeTerminal(['ls', 'a.txt', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'S', shell: 'zsh', promptMode: 'adea' })
+    fake.moveTo(1)
+    expect(tracker.apply({ kind: 'C', command: 'ls' })).toBe(true)
+    fake.moveTo(2)
+    tracker.apply({ kind: 'D', exitCode: 0 })
+    const [block] = tracker.blocks()
+    expect(block).toMatchObject({ state: 'done', command: 'ls', top: 0, bottom: 2 })
+    expect(tracker.outputText(block!.id)).toBe('a.txt')
   })
 
   test('a prompt, a command and its exit make one block with its output', () => {
@@ -437,6 +505,10 @@ describe('shell events and formatting', () => {
     expect(blockMarkdown({ command: 'cat r.md' }, 'x\n```\ny')).toStartWith('````console')
     expect(formatDuration(450)).toBe('450ms')
     expect(formatDuration(75_000)).toBe('1m 15s')
+    // Seconds round up into the next minute, never to 60.
+    expect(formatDuration(59_600)).toBe('1m 0s')
+    expect(formatDuration(119_700)).toBe('2m 0s')
+    expect(formatDuration(3_599_800)).toBe('1h 0m')
     expect(displayPath('/Users/me/src/app')).toBe('~/src/app')
     expect(displayPath('/opt/x')).toBe('/opt/x')
   })
@@ -609,6 +681,9 @@ describe('agent toolbar attach', () => {
     expect(shellQuote('/Users/me/a.png')).toBe('/Users/me/a.png')
     expect(shellQuote('/Users/me/my file.txt')).toBe(`'/Users/me/my file.txt'`)
     expect(shellQuote(`/tmp/it's.txt`)).toBe(`'/tmp/it'\\''s.txt'`)
+    // PowerShell knows no backslash escape: a quote in a quoted word is doubled.
+    expect(shellQuote(`C:\\it's.txt`, 'powershell')).toBe(`'C:\\it''s.txt'`)
+    expect(shellQuote('C:\\Users\\me\\a.png', 'pwsh')).toBe('C:\\Users\\me\\a.png')
   })
 
   // #336 omarchy: Attach files opened in the home folder; it opens where the terminal is.
@@ -718,6 +793,26 @@ describe('launch defaults on a typed agent command', () => {
     )
   })
 
+  test('PowerShell and cmd get a line they can run: neither has env', () => {
+    expect(withLaunchDefaults('claude', BYPASS, 'pwsh')).toBe(
+      `$env:CLAUDE_CODE_NO_FLICKER='1'; claude --dangerously-skip-permissions`
+    )
+    expect(withLaunchDefaults('agy', BYPASS, 'powershell')).toBe(
+      `agy --settings '{"altScreenMode":"always"}' --dangerously-skip-permissions`
+    )
+    const quoted = new Map([['codex', { args: ['--name', "it's"], env: [] }]])
+    expect(withLaunchDefaults('codex', quoted, 'pwsh')).toBe(`codex --name 'it''s'`)
+    expect(withLaunchDefaults('claude', BYPASS, 'cmd')).toBe(
+      'claude --dangerously-skip-permissions'
+    )
+    expect(withLaunchDefaults('agy', BYPASS, 'cmd')).toBe('agy --dangerously-skip-permissions')
+    expect(launchableHarnesses([{ family: 'claude-code' }], BYPASS, 'pwsh')[0]?.command).toBe(
+      `$env:CLAUDE_CODE_NO_FLICKER='1'; claude --dangerously-skip-permissions`
+    )
+    // The line still names its agent, for the tab and the toolbar.
+    expect(detectCliAgent(`$env:CLAUDE_CODE_NO_FLICKER='1'; claude`)?.id).toBe('claude-code')
+  })
+
   test('flags and a quoted prompt after the name keep their place after the defaults', () => {
     expect(withLaunchDefaults(`claude --model opus "fix the tests"`, BYPASS)).toBe(
       'env CLAUDE_CODE_NO_FLICKER=1 claude --dangerously-skip-permissions --model opus "fix the tests"'
@@ -773,6 +868,11 @@ describe('launch defaults on a typed agent command', () => {
 test('a command goes to PowerShell in one piece and to other shells as typed', () => {
   expect(commandPayload('git status', false)).toBe('git status\r')
   expect(commandPayload('one\ntwo', false)).toBe('\x1b[200~one\ntwo\x1b[201~\r')
+  // Typed raw, a pasted tab is the completion key.
+  expect(commandPayload("echo 'a\tb'", false)).toBe("\x1b[200~echo 'a\tb'\x1b[201~\r")
+  // macOS's own bash (3.2) knows no paste marks: it ran `0~one`.
+  expect(commandPayload('one\ntwo', false, false)).toBe('one\ntwo\r')
+  expect(commandPayload("echo 'a\tb'", false, false)).toBe("echo 'a\x16\tb'\r")
   expect(commandPayload('git status', true)).toBe('\x1b[24;8~git status\x1b[24;8~\r')
   expect(commandPayload('one\ntwo', true)).toBe('\x1b[24;8~one\ntwo\x1b[24;8~\r')
 })

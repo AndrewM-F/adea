@@ -353,9 +353,14 @@ export function createFollowUpQueueController(input: {
           ...(code ? { code } : {}),
         },
       })
-      // The change may have been applied before the answer was lost; look.
-      if (!code) void read()
-      return false
+      // The change may have been applied before the answer was lost; look. A message the queue
+      // holds was queued, so the caller must not keep it as unsent and queue it again.
+      if (code || !(await read()) || action !== 'enqueue') return false
+      if (!current.snapshot?.items.some((item) => item.id === attempt.messageId)) return false
+      if (lastAttempt === attempt) lastAttempt = undefined
+      const { notice: _lost, ...settled } = current
+      set(settled)
+      return true
     }
   }
 

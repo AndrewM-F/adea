@@ -28,10 +28,13 @@ export type DiscoveredLoopbackService = Readonly<{
   pid: number | null
 }>
 
-/** lsof -F output: `p<pid>`, `c<command>`, `n<name>` lines (t3code). */
+/**
+ * lsof -F output: `p<pid>`, `c<command>`, `n<name>` lines (t3code). `ipv4Reachable` leaves out
+ * listeners on `[::1]`, which nothing connecting to 127.0.0.1 can reach.
+ */
 export function parseLsofOutput(
   raw: string,
-  { distinguishProcesses = false } = {}
+  { distinguishProcesses = false, ipv4Reachable = false } = {}
 ): readonly DiscoveredLoopbackService[] {
   const seen = new Map<string, DiscoveredLoopbackService>()
   let pid: number | null = null
@@ -52,7 +55,7 @@ export function parseLsofOutput(
     }
     if (tag === 'n') {
       const port = parsePortFromLsofName(value)
-      if (port === null) continue
+      if (port === null || (ipv4Reachable && /^(\[::1\]|::1):/.test(value))) continue
       const key = distinguishProcesses ? `${port}:${pid}` : String(port)
       if (seen.has(key)) continue
       seen.set(key, { host: 'localhost', port, processName, pid })

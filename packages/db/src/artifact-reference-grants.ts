@@ -174,8 +174,9 @@ export class ArtifactReferenceGrantError extends Error {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const DIGEST = /^[0-9a-f]{64}$/
 
+/** Text that says something and that PostgreSQL can hold, which excludes a NUL character. */
 function hasText(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0
+  return typeof value === 'string' && value.trim().length > 0 && !value.includes('\0')
 }
 
 function isPositiveInteger(value: unknown): value is number {

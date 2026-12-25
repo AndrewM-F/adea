@@ -99,6 +99,7 @@ async function defaultRunGit(args: readonly string[], cwd: string): Promise<GitF
 }
 
 async function cleanFact(run: GitFactRunner, cwd: string): Promise<string | undefined> {
+  // Asked for in full: a repository may be set to leave untracked files or submodules out.
   const status = await run(
     ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'],
     cwd
@@ -114,21 +115,19 @@ async function pushedFact(
   cwd: string,
   branch: string
 ): Promise<string | undefined> {
+  // Counted from the full ref: git reads a bare name as the tag when both exist.
+  const ref = `refs/heads/${branch}`
   const upstream = await run(['rev-parse', '--verify', '--quiet', `${branch}@{upstream}`], cwd)
   if (upstream && upstream.exitCode === 0) {
     const count = await run(
-      ['rev-list', '--left-right', '--count', `${branch}...${branch}@{upstream}`],
+      ['rev-list', '--left-right', '--count', `${ref}...${branch}@{upstream}`],
       cwd
     )
     if (!count || count.exitCode !== 0) return undefined
     const ahead = count.stdout.trim().split('\t')[0] ?? ''
     return /^\d+$/.test(ahead) ? (ahead === '0' ? 'true' : 'false') : undefined
   }
-  // The full ref: a short branch name may read as an option.
-  const unpushed = await run(
-    ['rev-list', '--count', `refs/heads/${branch}`, '--not', '--remotes'],
-    cwd
-  )
+  const unpushed = await run(['rev-list', '--count', ref, '--not', '--remotes'], cwd)
   if (!unpushed || unpushed.exitCode !== 0) return undefined
   const count = unpushed.stdout.trim()
   return /^\d+$/.test(count) ? (count === '0' ? 'true' : 'false') : undefined

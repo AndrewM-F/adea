@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import { layoutOwnerAfterEdit, orderSessionPanes } from '../src/layout/session-panes'
+import {
+  layoutOwnerAfterEdit,
+  orderSessionPanes,
+  paneFolder,
+  withPaneFolder,
+} from '../src/layout/session-panes'
 
 const pane = (leafId: string) => ({ leafId })
 const ids = (panes: readonly { leafId: string }[]) => panes.map((entry) => entry.leafId)
@@ -54,4 +59,13 @@ describe('layoutOwnerAfterEdit', () => {
       layoutOwnerAfterEdit({ owner: 'rs_new', selected: 'rs_new', selectedLayoutLoading: true })
     ).toBe('rs_new')
   })
+})
+
+test('two sessions with the same pane id keep their own folders', () => {
+  const first = withPaneFolder(new Map(), 'rs_a', 'dev-terminal-1', 'src')
+  const both = withPaneFolder(first, 'rs_b', 'dev-terminal-1', '')
+  expect(paneFolder(both, 'rs_a', 'dev-terminal-1')).toBe('src')
+  expect(paneFolder(both, 'rs_b', 'dev-terminal-1')).toBe('')
+  // The same report again changes nothing, so nothing is drawn again for it.
+  expect(withPaneFolder(both, 'rs_b', 'dev-terminal-1', '')).toBe(both)
 })

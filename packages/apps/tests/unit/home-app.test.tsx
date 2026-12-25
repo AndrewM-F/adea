@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -445,6 +445,19 @@ test('reminders are kept per workspace and Today’s focus per day', async () =>
   expect(day && localStorage.getItem(day)).toBe('Wire live widgets')
 })
 
+test('a long reminder may shrink, so it ends before its due time and the Remove button', async () => {
+  localStorage.setItem(
+    'adea:home-reminders:v1',
+    JSON.stringify([{ id: 'a', text: 'word '.repeat(60).trim(), done: false }])
+  )
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  const box = document.querySelector('[data-home-widget="reminders"] [data-slot="checkbox"]')!
+  // The label sits in the checkbox's own grid, whose items never shrink below their text unasked.
+  expect(box.querySelector('label .truncate')).not.toBeNull()
+  expect(box.querySelector('label')!.classList.contains('min-w-0')).toBe(true)
+})
+
 test('a reminder past its due time reads in the warning color', async () => {
   const past = new Date(Date.now() - 3_600_000).toISOString()
   localStorage.setItem(
@@ -641,4 +654,324 @@ test('with reduced motion a scene shows its still, not its endless loop', async 
   } finally {
     window.matchMedia = matchMedia
   }
+})
+
+const reminderInput = () =>
+  document.querySelector<HTMLInputElement>('input[aria-label="Add a reminder"]')!
+const type = (input: HTMLInputElement, value: string) => {
+  input.value = value
+  input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+}
+
+test('a reminder added in another window stays when this window adds one', async () => {
+  const key = 'adea:home-reminders:v1:w1'
+  dispose = render(() => <Home storageScope="w1" />, document.body)
+  await settle()
+  const other = JSON.stringify([{ id: 'a', text: 'From the other window', done: false }])
+  localStorage.setItem(key, other)
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: other }))
+  await settle()
+  expect(rowOf('From the other window')).toBeDefined()
+  type(reminderInput(), 'From here')
+  await settle()
+  reminderInput().form!.requestSubmit()
+  await settle()
+  expect(
+    JSON.parse(localStorage.getItem(key)!).map((reminder: { text: string }) => reminder.text)
+  ).toEqual(['From the other window', 'From here'])
+})
+
+test('ticking a reminder from the keyboard keeps focus on it', async () => {
+  localStorage.setItem(
+    'adea:home-reminders:v1',
+    JSON.stringify([
+      { id: 'a', text: 'Send notes', done: false },
+      { id: 'b', text: 'Ship Home', done: false },
+    ])
+  )
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  const box = rowOf('Ship Home')!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  box.focus()
+  box.click()
+  await settle()
+  expect(JSON.parse(localStorage.getItem('adea:home-reminders:v1')!)[1].done).toBe(true)
+  expect(box.checked).toBe(true)
+  expect(box.isConnected).toBe(true)
+  expect(document.activeElement === box).toBe(true)
+})
+
+test('a reminder being typed stays when an installed app joins Home', async () => {
+  const { registerApps, unregisterApp } = await import('@adea-ai/app-sdk/registry')
+  dispose = render(() => <Home storageScope="typing" />, document.body)
+  await settle()
+  type(reminderInput(), 'Half a remi')
+  await settle()
+  const { origin: _, ...app } = widgetContributions()[2]!.app
+  registerApps([{ ...app, id: 'com.example.notes' }], 'installed')
+  try {
+    await settle()
+    expect(card('com-example-notes-running')).not.toBeNull()
+    expect(reminderInput().value).toBe('Half a remi')
+  } finally {
+    unregisterApp('com.example.notes')
+  }
+})
+
+test('a reminder being typed is still there after Focus, and stays in its workspace', async () => {
+  const { createSignal } = await import('solid-js')
+  const [scope, setScope] = createSignal('draft-one')
+  dispose = render(() => <Home storageScope={scope()} />, document.body)
+  await settle()
+  type(reminderInput(), 'Half a remi')
+  await settle()
+  button('Focus')!.click()
+  await settle()
+  expect(reminderInput()).toBeNull()
+  button('Focus')!.click()
+  await settle()
+  expect(reminderInput().value).toBe('Half a remi')
+  setScope('draft-two')
+  await settle()
+  expect(reminderInput().value).toBe('')
+  setScope('draft-one')
+  await settle()
+  expect(reminderInput().value).toBe('Half a remi')
+  reminderInput().form!.requestSubmit()
+  await settle()
+  expect(reminderInput().value).toBe('')
+  expect(rowOf('Half a remi')).toBeDefined()
+})
+
+test('Today past five shows its time in the time list', async () => {
+  setSystemTime(new Date(2026, 5, 10, 18, 23))
+  try {
+    dispose = render(() => <Home storageScope="due" />, document.body)
+    await settle()
+    button('Due')!.click()
+    await settle()
+    button('Today')!.click()
+    await settle()
+    const time = document.querySelector<HTMLSelectElement>('select[aria-label="Time"]')!
+    expect(time.value).toBe('19:23')
+    button('Clear')!.click()
+    await settle()
+    expect(time.value).toBe('')
+  } finally {
+    setSystemTime()
+  }
+})
+
+test('a refresh keeps keyboard focus on the row it was on, wherever that row moves', async () => {
+  const { createSignal } = await import('solid-js')
+  const [running, setRunning] = createSignal([
+    { ...homeRow('s1', 'Usage store'), meta: '1m' },
+    { ...homeRow('s2', 'Relay pin'), meta: '4m' },
+  ])
+  dispose = render(() => <Home data={{ running: running() }} />, document.body)
+  await settle()
+  const focused = rowOf('Relay pin')!.querySelector('button')!
+  focused.focus()
+  setRunning([
+    { ...homeRow('s0', 'Just started'), meta: '2s' },
+    { ...homeRow('s1', 'Usage store'), meta: '2m' },
+    { ...homeRow('s2', 'Relay pin'), meta: '5m' },
+  ])
+  await settle()
+  expect(document.activeElement === focused).toBe(true)
+  expect(rowOf('Relay pin')!.textContent).toContain('5m')
+  expect(
+    [...card('running')!.querySelectorAll('[data-home-row]')].map((row) => row.textContent)
+  ).toEqual(['Just startedadea2s', 'Usage storeadea2m', 'Relay pinadea5m'])
+})
+
+const approveOrDeny = (id: string) => ({
+  id,
+  who: 'Octy',
+  title: `Merge ${id}?`,
+  choices: [
+    { id: 'yes', label: 'Approve', primary: true },
+    { id: 'no', label: 'Deny' },
+  ],
+})
+
+// Each answer names its ask: the first one drawn is the one under the pointer.
+const approve = () => document.querySelector<HTMLElement>('button[aria-label^="Approve: "]')
+
+test('a double click on Approve answers one item, and so does a held Enter', async () => {
+  const { createSignal } = await import('solid-js')
+  const [approvals, setApprovals] = createSignal([
+    approveOrDeny('a1'),
+    approveOrDeny('a2'),
+    approveOrDeny('a3'),
+  ])
+  const answers: string[] = []
+  dispose = render(
+    () => (
+      <Home
+        data={{ approvals: approvals() }}
+        onAnswer={(id) => {
+          answers.push(id)
+          setApprovals((all) => all.filter((item) => item.id !== id))
+        }}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const press = async (detail: number) => {
+    // What lies under the pointer now, as the browser finds it for each click of a double click.
+    approve()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+    await settle()
+  }
+  await press(1)
+  await press(2)
+  expect(answers).toEqual(['a1'])
+  // The keyboard (detail 0) still answers. Focus moves to the next item itself, not its Approve,
+  // and a key still held down presses nothing there.
+  approve()!.focus()
+  await press(0)
+  expect(answers).toEqual(['a1', 'a2'])
+  expect(document.activeElement?.textContent).toContain('Merge a3?')
+  const held = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  document.activeElement!.dispatchEvent(held)
+  expect(held.defaultPrevented).toBe(true)
+  // The last answer leaves no item: focus goes to the card's own button.
+  approve()!.focus()
+  await press(0)
+  expect(answers).toEqual(['a1', 'a2', 'a3'])
+  expect(document.activeElement?.closest('header')?.textContent).toContain('Needs you')
+})
+
+const usageAccount = (id: string) => ({
+  id,
+  kind: 'subscription' as const,
+  label: id,
+  percentLeft: 50,
+})
+
+test('switching Usage left between rings and bars keeps focus on the switch', async () => {
+  const { createSignal } = await import('solid-js')
+  const [usage, setUsage] = createSignal(['a', 'b', 'c', 'd', 'e'].map(usageAccount))
+  dispose = render(() => <Home data={{ usage: usage() }} />, document.body)
+  await settle()
+  const toggle = button('Show as bars')!
+  toggle.focus()
+  toggle.click()
+  await settle()
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Show as rings')
+  setUsage((all) => all.slice(0, 4))
+  await settle()
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Show as rings')
+})
+
+test('a long list of tasks keeps every state in the card’s bar', async () => {
+  const tasks = [
+    ...Array.from({ length: 150 }, (_, index) => homeRow(`t${index}`, `Task ${index}`)),
+    { ...homeRow('blocked', 'Blocked task'), tone: 'danger' as const },
+  ]
+  localStorage.setItem(
+    HOME_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ ...defaultHomeSettings, widgets: { tasks: true } })
+  )
+  dispose = render(() => <Home data={{ tasks }} />, document.body)
+  await settle()
+  const segments = [...card('tasks')!.querySelector('[role="img"]')!.children]
+  // Each segment is at least 4 px with a 2 px gap: more than about 45 run past a card's edge.
+  expect(segments.length).toBeLessThanOrEqual(45)
+  expect(segments.at(-1)!.className).toContain('bg-destructive')
+})
+
+const storeReminders = (scope: string, count: number) =>
+  localStorage.setItem(
+    `adea:home-reminders:v1:${scope}`,
+    JSON.stringify(
+      Array.from({ length: count }, (_, index) => ({
+        id: `r${index}`,
+        text: `Reminder ${index}`,
+        done: false,
+      }))
+    )
+  )
+
+test('reminders the card has no room for open from its +N, past the 24 it draws', async () => {
+  storeReminders('many', 30)
+  dispose = render(() => <Home storageScope="many" />, document.body)
+  await settle()
+  const all = button('All reminders')!
+  expect(all.textContent).toBe('+27')
+  all.click()
+  await settle()
+  const list = document.querySelector<HTMLElement>('[data-reminder-list]')!
+  expect(list.querySelectorAll('input[type="checkbox"]')).toHaveLength(30)
+  // The list scrolls; its rows keep their height instead of squeezing to fit.
+  expect(list.firstElementChild!.classList.contains('shrink-0')).toBe(true)
+  // The oldest one, which the card never draws. The list stays open while it changes.
+  const oldest = [...list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].at(-1)!
+  oldest.click()
+  await settle()
+  expect(JSON.parse(localStorage.getItem('adea:home-reminders:v1:many')!)[0].done).toBe(true)
+  expect(oldest.isConnected).toBe(true)
+  list.querySelector<HTMLButtonElement>('button[aria-label="Remove Reminder 0"]')!.click()
+  await settle()
+  expect(list.isConnected).toBe(true)
+  expect(button('All reminders')!.textContent).toBe('+26')
+})
+
+test('a due time already past, picked alone, is tomorrow; correcting it goes back to today', async () => {
+  setSystemTime(new Date(2026, 5, 10, 15, 0))
+  try {
+    dispose = render(() => <Home storageScope="past" />, document.body)
+    await settle()
+    button('Due')!.click()
+    await settle()
+    const pick = async (time: string) => {
+      const select = document.querySelector<HTMLSelectElement>('select[aria-label="Time"]')!
+      select.value = time
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      await settle()
+    }
+    const add = async (name: string) => {
+      type(reminderInput(), name)
+      await settle()
+      reminderInput().form!.requestSubmit()
+      await settle()
+      const stored = JSON.parse(localStorage.getItem('adea:home-reminders:v1:past')!)
+      return new Date(stored.at(-1).due)
+    }
+    await pick('08:00')
+    expect(await add('Early')).toEqual(new Date(2026, 5, 11, 8, 0))
+    await pick('08:00')
+    await pick('18:00')
+    expect(await add('Tonight')).toEqual(new Date(2026, 5, 10, 18, 0))
+    // A day the person picked is kept, whatever the time.
+    button('Tomorrow')!.click()
+    await settle()
+    await pick('18:00')
+    expect(await add('Then')).toEqual(new Date(2026, 5, 11, 18, 0))
+  } finally {
+    setSystemTime()
+  }
+})
+
+test('removing a reminder from the keyboard moves focus to the next one, then to the field', async () => {
+  storeReminders('removing', 2)
+  dispose = render(() => <Home storageScope="removing" />, document.body)
+  await settle()
+  const press = async (detail: number) => {
+    const current = document.activeElement as HTMLElement
+    current.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+    await settle()
+  }
+  button('Remove Reminder 1')!.focus()
+  await press(0)
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove Reminder 0')
+  await press(0)
+  expect(rowOf('Reminder 0')).toBeUndefined()
+  expect(document.activeElement === reminderInput()).toBe(true)
 })

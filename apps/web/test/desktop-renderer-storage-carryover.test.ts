@@ -69,6 +69,18 @@ describe('renderer storage carry-over', () => {
     expect(fake.listeners.size).toBe(1)
   })
 
+  test('a saved plugin catalog, too large for the shell to accept, is left out', async () => {
+    const fake = fakeWindow(() => ({ wanted: true }))
+    fake.values.set('adea:plugin-catalog-global:v2', 'x'.repeat(300_000))
+    fake.values.set('adea:plugin-catalog-cache:v2', 'x'.repeat(300_000))
+    globalThis.window = fake.target as unknown as Window & typeof globalThis
+    startRendererStorageCarryOver(fake.target as unknown as Window)
+    await settle()
+    expect(fake.calls).toEqual([
+      { origin: 'http://127.0.0.1:4789', entries: { rail: 'wide', sound: '1' } },
+    ])
+  })
+
   test('a shell that takes deltas gets only the changed keys on its last revision', async () => {
     let revision = 0
     const fake = fakeWindow(() => ({ wanted: true, revision: `r${++revision}`, delta: 1 }))

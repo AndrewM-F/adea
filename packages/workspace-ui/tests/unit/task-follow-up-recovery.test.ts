@@ -176,6 +176,8 @@ function host(
     now?: () => number
     userId?: string
     onNotes?: (notes: ReadonlyMap<string, TaskRunNote>) => void
+    /** The board as the app has it: a write lands at once, and reading it again changes nothing. */
+    cached?: boolean
     confirmPayer?: (request: TaskPayerRequest) => Promise<boolean>
   } = {}
 ) {
@@ -200,7 +202,9 @@ function host(
       workspaceId: () => 'w',
       tasks,
       lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
-      refresh: () => queueMicrotask(read),
+      ...(options.cached
+        ? { refresh: () => {}, settle: () => read() }
+        : { refresh: () => queueMicrotask(read) }),
       userId: () => options.userId,
       sleep: async () => {},
       now: options.now ?? service.now,
@@ -388,6 +392,36 @@ describe('a follow-up whose machine stops between firing it and starting its tur
     expect(service.task().lifecycleState).toBe('in_review')
   })
 
+  test('a due check looked at before the machine connected starts the moment it does', async () => {
+    const service = adea([check('f1')])
+    await fireThenStop(service, browser())
+    service.pass(2 * MINUTE)
+    let online = false
+    const connected: ((workspaceId: string) => void)[] = []
+    const second = host(service, browser(), {
+      client: {
+        onMachineLeadTurns: (listener: (workspaceId: string) => void) => {
+          connected.push(listener)
+          return () => undefined
+        },
+        dispatchLeadTurn: async (...args: never[]) => {
+          if (!online) throw new MachineNotConnectedError()
+          return (service.client.dispatchLeadTurn as (...a: never[]) => Promise<unknown>)(...args)
+        },
+      },
+    })
+    await second.settle()
+    expect(second.note()).toBe('Waiting for your machine to connect.')
+    online = true
+    for (const tell of connected) tell('another-workspace')
+    await second.settle()
+    expect(service.starts).toEqual([])
+    // No time passes: the connection itself starts it, not the next look at the board.
+    for (const tell of connected) tell('w')
+    await second.settle()
+    expect(service.starts).toEqual(['intent-1'])
+  })
+
   test('nothing starts for a person whose access was revoked', async () => {
     const service = adea([check('f1')])
     await fireThenStop(service, browser())
@@ -492,6 +526,24 @@ describe('follow-ups while background work is paused (adea#442)', () => {
     expect(service.task().lifecycleState).toBe('in_review')
   })
 
+  test('all it held starts after the resume, not only what was next to be looked at', async () => {
+    const later = new Date(DUE + 20_000).toISOString()
+    const service = adea([
+      check('f1', { author: 'agent' }),
+      check('f2', { author: 'agent', dueAt: later }),
+    ])
+    let hold = paused
+    const only = host(service, browser(), { hold: () => hold })
+    await only.settle()
+    // The second is held later, so its own next look is later too.
+    service.pass(20_000)
+    await only.settle()
+    hold = { ...on, revision: 2 }
+    service.pass(6_000)
+    await only.settle()
+    expect(service.starts).toEqual(['intent-1', 'intent-2'])
+  })
+
   test('a pause that lands before the fire holds it: fired or held, never both', async () => {
     const service = adea([check('f1', { author: 'agent' })])
     const holds = [on, paused]
@@ -559,6 +611,43 @@ describe('when a due check starts', () => {
     // Due time to admission on an online idle machine: 95% within 5 s (adea#438); here, without
     // Adea's own answers in the way, well inside one.
     expect(late.toSorted((a, b) => a - b)[18]!).toBeLessThan(1_000)
+  })
+
+  test('a check that came due during another’s run starts as that run ends', async () => {
+    jest.useFakeTimers()
+    const dueAt = new Date(Date.now() - 1_000).toISOString()
+    const service = adea([check('f1', { dueAt }), check('f2', { dueAt })])
+    host(service, browser(), { now: Date.now, cached: true })
+    for (let ms = 0; ms < 1_000; ms += 1) await jest.advanceTimersByTimeAsync(1)
+    expect(service.starts).toEqual(['intent-1', 'intent-2'])
+  })
+
+  test('the person’s own check starts on time behind one that paused work holds', async () => {
+    jest.useFakeTimers()
+    // Held just before it, and held at the very same time.
+    for (const apart of [30, 0]) {
+      const due = Date.now() + 60
+      const service = adea([
+        check('f-agent', { author: 'agent', dueAt: new Date(due).toISOString() }),
+        check('f-person', { dueAt: new Date(due + apart).toISOString() }),
+      ])
+      const fired: number[] = []
+      const machine = host(service, browser(), {
+        now: Date.now,
+        hold: () => paused,
+        client: {
+          setTaskFollowUp: async (...args: never[]) => {
+            fired.push(Date.now())
+            return (service.client.setTaskFollowUp as (...a: never[]) => Promise<unknown>)(...args)
+          },
+        },
+      })
+      for (let ms = 0; ms < 2_000 && fired.length === 0; ms += 1)
+        await jest.advanceTimersByTimeAsync(1)
+      expect([...service.messages.keys()]).toEqual(['task-follow-up:f-person'])
+      expect(fired[0]! - due - apart).toBeLessThan(1_000)
+      machine.quit()
+    }
   })
 
   test('why it cannot start reaches the rest of the window, and goes with the runner', async () => {

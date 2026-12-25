@@ -5,6 +5,8 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
+import { until } from './until'
+
 GlobalRegistrator.register()
 
 const { delegateEvents, render } = await import('@solidjs/web')
@@ -320,6 +322,91 @@ describe('fleet', () => {
     expect(mac.calls[0]).toBe('install docker-sandboxes')
     expect(win.calls[0]).toBe('install docker-sandboxes')
     expect(fleet.state('mac').report?.prerequisites[1]?.state).toBe('ready')
+  })
+
+  test('an install is still followed after a status read that failed', async () => {
+    const mac = machine(report([running('docker-sandboxes')]))
+    let reads = 0
+    const port: Port = {
+      ...mac.port,
+      status: async (options) => {
+        reads += 1
+        if (reads === 1) throw new Error('no answer')
+        mac.set(report([ready('docker-sandboxes')]))
+        return mac.port.status(options)
+      },
+    }
+    const fleet = createRoot(() =>
+      createPrerequisiteFleet({ port: () => port, sleep: async () => undefined })
+    )
+    await fleet.install('mac', 'docker-sandboxes')
+    expect(fleet.state('mac').report?.prerequisites[0]?.state).toBe('ready')
+    expect(fleet.state('mac').error).toBeUndefined()
+  })
+
+  test('an install found running on a first read is followed to its end', async () => {
+    const mac = machine(report([running('docker-sandboxes')]))
+    const step = Promise.withResolvers<void>()
+    const fleet = createRoot(() =>
+      createPrerequisiteFleet({ port: () => mac.port, sleep: () => step.promise })
+    )
+    await fleet.refresh(['mac'])
+    await fleet.refresh(['mac'])
+    expect(fleet.state('mac').report?.prerequisites[0]?.job.state).toBe('running')
+    mac.set(report([ready('docker-sandboxes')]))
+    step.resolve()
+    await until(
+      () => fleet.state('mac').report?.prerequisites[0]?.state === 'ready',
+      'the finished install'
+    )
+    // Two reads found it running; one follower asked for its end.
+    expect(mac.calls).toEqual(['status', 'status', 'status'])
+  })
+
+  test('a refused install says why, also while another install is being followed', async () => {
+    const mac = machine(report([status('gitbutler'), running('docker-sandboxes')]))
+    const refuse = Promise.withResolvers<Report>()
+    let step = Promise.withResolvers<void>()
+    const port: Port = { ...mac.port, install: () => refuse.promise }
+    const fleet = createRoot(() =>
+      createPrerequisiteFleet({ port: () => port, sleep: () => step.promise })
+    )
+    await fleet.refresh(['mac'])
+    const asked = fleet.install('mac', 'gitbutler')
+    const poll = async () => {
+      const reads = mac.calls.length
+      const due = step
+      step = Promise.withResolvers<void>()
+      due.resolve()
+      await until(() => mac.calls.length > reads, 'a status read')
+    }
+    // The other install's status read overtakes the refusal, and one more follows it.
+    await poll()
+    refuse.reject(new Error('ADEA cannot install this here.'))
+    await asked
+    expect(fleet.state('mac').error).toBe('ADEA cannot install this here.')
+    await poll()
+    await until(() => !fleet.state('mac').loading, 'the status answer')
+    expect(fleet.state('mac').error).toBe('ADEA cannot install this here.')
+    await fleet.act('mac', 'gitbutler', 'defer')
+    expect(fleet.state('mac').error).toBeUndefined()
+  })
+
+  test('Check again follows an install another device started', async () => {
+    const mac = machine(report([status('docker-sandboxes')]))
+    const step = Promise.withResolvers<void>()
+    const fleet = createRoot(() =>
+      createPrerequisiteFleet({ port: () => mac.port, sleep: () => step.promise })
+    )
+    await fleet.refresh(['mac'])
+    mac.set(report([running('docker-sandboxes')]))
+    await fleet.act('mac', 'docker-sandboxes', 'recheck')
+    mac.set(report([ready('docker-sandboxes')]))
+    step.resolve()
+    await until(
+      () => fleet.state('mac').report?.prerequisites[0]?.state === 'ready',
+      'the finished install'
+    )
   })
 
   test('an unreachable machine reports an error and keeps its last known report', async () => {

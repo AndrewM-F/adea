@@ -8,7 +8,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
-const { promisesSettled } = await import('./until')
+const { promisesSettled, until } = await import('./until')
 const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { MessageComposer } = await import('../../src/message-composer')
 type ComposerSubmission = import('../../src/message-composer').ComposerSubmission
@@ -200,6 +200,7 @@ const suggestions = () =>
 test('a second mention on a line is offered, and picking one keeps the text before it', async () => {
   const view = mount({ agents: [agent('Research Agent'), agent('Ops')] })
   view.write('Ask @Research Agent and @Op')
+  await until(() => suggestions().length > 0, 'the list')
   expect(suggestions()).toEqual(['Ops'])
   view.write('Mail me@example.com the notes @Op')
   document.querySelector<HTMLElement>('[data-slot="composer-mentions"] [role="option"]')!.click()

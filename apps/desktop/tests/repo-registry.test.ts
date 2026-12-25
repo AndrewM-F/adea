@@ -3,7 +3,15 @@
 // authorized root bookmark, and a real local git repository — no network (the
 // remote probe runs against a local bare "origin").
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,6 +29,7 @@ import {
   redactRemoteUrl,
   registerRepoRuntime,
 } from '../shell/src/dev-runtime/repos/register'
+import { createRepoRegistryStore } from '../shell/src/dev-runtime/repos/registry-store'
 import { createRootBookmarkAuthority } from '../shell/src/dev-runtime/roots'
 import { createCredentialVault, createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createWorktreeService } from '../shell/src/dev-runtime/worktrees/service'
@@ -615,6 +624,31 @@ describe('repository registry (dev.repo.*)', () => {
     }
   }, 60_000)
 
+  test('refresh follows a remote renamed after the adopt', async () => {
+    // Regression: the record went on naming `origin`, so every refresh said the remote could not be
+    // reached and new worktrees started from an old base for good.
+    const fix = fixture()
+    try {
+      const adopted = await adopt(fix)
+      git(fix.checkout, ['remote', 'rename', 'origin', 'upstream'])
+      const refreshed = (await provider(
+        fix,
+        'dev.repo.refresh'
+      )(
+        repoCommand(
+          'dev.repo.refresh',
+          { repoId, expectedVersion: adopted.version },
+          adopted.version
+        )
+      )) as Repo
+      expect(refreshed.lifecycle).toBe('ready')
+      const registry = createRepoRegistryStore(fix.dataDir)
+      expect(registry.find(repoId)!.fetchRemote).toBe('upstream')
+    } finally {
+      fix.cleanup()
+    }
+  }, 60_000)
+
   test('refresh marks the record unavailable when the checkout vanishes', async () => {
     const fix = fixture()
     try {
@@ -751,40 +785,44 @@ describe('repository registry (dev.repo.*)', () => {
   })
 })
 
+/** A registrar over the fixture's registry, wired to a worktree service as the shell wires it. */
+function withWorktrees(fix: Fixture) {
+  const service = createWorktreeService({
+    dataDir: fix.dataDir,
+    runtimeNodeId: scope.runtimeNodeId,
+    roots: fix.roots,
+  })
+  const runtime = registerRepoRuntime({
+    authority: { registerCommandProvider() {} },
+    dataDir: fix.dataDir,
+    scope,
+    validateRootBookmark: (bookmarkId) => ({
+      canonicalRoot: fix.roots.validate({ scope, bookmarkId }).canonicalRoot,
+    }),
+    resolveCredentialRef: () => {
+      throw new Error('unused')
+    },
+    findRepoBindings: (candidate) =>
+      candidate === repoId
+        ? [{ repoId, rootBookmarkId: fix.bookmarkId, canonicalRoot: fix.checkout, projectId }]
+        : [],
+    onRepoProven: async (provenRepoId) => {
+      await service.ensurePrimaryWorktree({ scope, repoId: provenRepoId })
+    },
+  })
+  const call = (operation: DevOperation, body: Record<string, unknown>, version: number) =>
+    (runtime.providers[operation] as (command: DevCommand) => Promise<unknown>)(
+      repoCommand(operation, body, version)
+    )
+  return { service, call }
+}
+
 describe('one registry, one primary checkout record (ADR 0011)', () => {
   test('adopt creates exactly one primary worktree with the inspected branch', async () => {
     const fix = fixture()
     try {
       git(fix.checkout, ['checkout', '-q', '-b', 'feature/sidebar'])
-      const service = createWorktreeService({
-        dataDir: fix.dataDir,
-        runtimeNodeId: scope.runtimeNodeId,
-        roots: fix.roots,
-      })
-      // A second registrar over the same registry, wired to the service
-      // exactly as the composition root wires it.
-      const runtime = registerRepoRuntime({
-        authority: { registerCommandProvider() {} },
-        dataDir: fix.dataDir,
-        scope,
-        validateRootBookmark: (bookmarkId) => ({
-          canonicalRoot: fix.roots.validate({ scope, bookmarkId }).canonicalRoot,
-        }),
-        resolveCredentialRef: () => {
-          throw new Error('unused')
-        },
-        findRepoBindings: (candidate) =>
-          candidate === repoId
-            ? [{ repoId, rootBookmarkId: fix.bookmarkId, canonicalRoot: fix.checkout, projectId }]
-            : [],
-        onRepoProven: async (provenRepoId) => {
-          await service.ensurePrimaryWorktree({ scope, repoId: provenRepoId })
-        },
-      })
-      const call = (operation: DevOperation, body: Record<string, unknown>, version: number) =>
-        (runtime.providers[operation] as (command: DevCommand) => Promise<unknown>)(
-          repoCommand(operation, body, version)
-        )
+      const { service, call } = withWorktrees(fix)
       const adopted = (await call(
         'dev.repo.adopt',
         { repoId, rootBookmarkId: fix.bookmarkId, expectedVersion: 1 },
@@ -813,6 +851,33 @@ describe('one registry, one primary checkout record (ADR 0011)', () => {
       // dev.repo.list is served from the same registry.
       const listed = (await call('dev.repo.list', {}, 0)) as { items: Repo[] }
       expect(listed.items.map((repo) => repo.id)).toEqual([repoId])
+    } finally {
+      fix.cleanup()
+    }
+  })
+
+  test('a plain folder gets its checkout once it is a Git repository and is looked at again', async () => {
+    const fix = fixture()
+    try {
+      const parked = join(fix.workspace, 'parked.git')
+      renameSync(join(fix.checkout, '.git'), parked)
+      const { service, call } = withWorktrees(fix)
+      const folder = (await call(
+        'dev.repo.adopt',
+        { repoId, rootBookmarkId: fix.bookmarkId, expectedVersion: 1 },
+        1
+      )) as Repo
+      expect(folder.kind).toBe('folder')
+      expect(service.listWorktrees({ scope, repoId })).toEqual([])
+
+      renameSync(parked, join(fix.checkout, '.git'))
+      const seen = (await call('dev.repo.inspect', { repoId, refresh: true }, folder.version)) as {
+        repo: Repo
+      }
+      expect(seen.repo).toMatchObject({ kind: 'git', lifecycle: 'ready' })
+      expect(service.listWorktrees({ scope, repoId })).toMatchObject([
+        { kind: 'primary', canonicalRoot: fix.checkout, headRef: 'refs/heads/main' },
+      ])
     } finally {
       fix.cleanup()
     }

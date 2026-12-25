@@ -162,8 +162,12 @@ function matchTokens(tokens: readonly Token[], path: string): boolean {
           if (char !== '/') add(next, position, step)
           break
         case 'dirs':
-          add(next, position, step)
-          if (char === '/') add(next, position + 1, step)
+          // Inside a folder's name it only reads on; what follows it starts after a `/`.
+          if (char === '/') add(next, position, step)
+          else if (seen[position] !== step) {
+            seen[position] = step
+            next.push(position)
+          }
           break
         case 'all':
           add(next, position, step)
@@ -196,7 +200,8 @@ function trimTrailing(line: string): string {
 /** The rules of one `.gitignore`, read from its text. */
 export function parseGitignore(text: string, base: string): IgnoreRule[] {
   const rules: IgnoreRule[] = []
-  for (const raw of text.split('\n')) {
+  // Git skips a byte order mark at the start of the file.
+  for (const raw of text.replace(/^\uFEFF/, '').split('\n')) {
     let line = trimTrailing(raw)
     if (line === '' || line.startsWith('#')) continue
     let negate = false

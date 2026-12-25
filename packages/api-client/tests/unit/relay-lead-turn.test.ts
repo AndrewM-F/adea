@@ -7,7 +7,7 @@ import {
 } from '@adea-ai/types'
 import type { ApiLeadTurnStatus } from '../../src/lead-turns'
 import { RelayLeadError } from '../../src/relay-lead'
-import { createRelayLeadTurn } from '../../src/relay-lead-turn'
+import { createRelayLeadTurn, RELAY_START_OFFLINE_WAITS_MS } from '../../src/relay-lead-turn'
 
 const workspaceId = '6f1c2b8e-1d2a-4c3b-9a8d-7e6f5a4b3c2d'
 const intentId = '0f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f'
@@ -870,6 +870,61 @@ test('a start whose funding read or dispatch never answers is refused with its o
   expect(dispatched).toBe(false)
   // The dispatch itself.
   expect(await start({ funding: bareAnswer, dispatch: never })).toBe('RELAY_DISPATCH_TIMEOUT')
+})
+
+test('a start waits for a machine whose connection was cut, and gives up on one that stays away', async () => {
+  const handover = {
+    intent: { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+    admittedAt,
+  }
+  const offline = new RelayLeadError('RELAY_DEVICE_OFFLINE', 409)
+  const waits: number[] = []
+  const start = (lead: unknown) =>
+    createRelayLeadTurn({
+      request: async <T>(path: string) =>
+        (path.endsWith('/relay-intent') ? handover : { leadTurn: base }) as T,
+      workspaceId,
+      lead: lead as never,
+      sleep: async (ms) => {
+        waits.push(ms)
+      },
+    }).start(intentId, prepared)
+  let dispatches = 0
+  await start({
+    funding: bareAnswer,
+    dispatch: async () => {
+      dispatches += 1
+      if (dispatches < 3) throw offline
+      return bareAnswer()
+    },
+  })
+  expect(dispatches).toBe(3)
+  expect(waits).toEqual(RELAY_START_OFFLINE_WAITS_MS.slice(0, 2))
+  // Away for good: the person is told, and nothing was sent.
+  dispatches = 0
+  await expect(
+    start({
+      funding: async () => {
+        throw offline
+      },
+      dispatch: async () => {
+        dispatches += 1
+        return bareAnswer()
+      },
+    })
+  ).rejects.toMatchObject({ code: 'RELAY_DEVICE_OFFLINE' })
+  expect(dispatches).toBe(0)
+  // A dispatch whose answer was lost may have run: it is not asked again here.
+  await expect(
+    start({
+      funding: bareAnswer,
+      dispatch: async () => {
+        dispatches += 1
+        throw new RelayLeadError('RELAY_UNAVAILABLE', 502)
+      },
+    })
+  ).rejects.toMatchObject({ code: 'RELAY_UNAVAILABLE' })
+  expect(dispatches).toBe(1)
 })
 
 const preparation = (funding: Record<string, unknown>) => ({

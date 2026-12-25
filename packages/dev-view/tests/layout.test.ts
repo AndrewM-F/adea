@@ -16,9 +16,13 @@ import {
   resizeSplit,
   splitPane,
   splitPaneBalanced,
+  splitPaneFrom,
   swapPanes,
   undoClosePane,
   paneTitle,
+  paneViewAfterEdit,
+  reopenPane,
+  replacePane,
   withPaneTitle,
 } from '../src/layout/operations'
 
@@ -475,5 +479,145 @@ describe('pane names', () => {
     expect(paneTitle(named)).toBe('Build watcher')
     expect(withPaneTitle(named, '   ')).toEqual(terminal)
     expect(withPaneTitle(terminal, 'x'.repeat(200)).title).toHaveLength(80)
+  })
+})
+
+const bound = (id: string, resourceId: string, title?: string) => ({
+  ...leaf(id),
+  resourceId,
+  ...(title ? { title } : {}),
+})
+
+describe('a pane that takes a new terminal', () => {
+  const split = splitPane(createLayoutState(bound('a', 'terminal-a', 'server')), 'a', {
+    direction: 'row',
+    placement: 'after',
+    leaf: bound('b', 'terminal-b'),
+    splitId: 'split-1',
+  })
+
+  test('keeps the focus and the name the person gave it', () => {
+    const next = replacePane(focusPane(split, 'a'), 'a', bound('c', 'terminal-c'))
+    expect(next.focusedLeafId).toBe('c')
+    expect(listLeaves(next.center)[0]).toEqual(bound('c', 'terminal-c', 'server'))
+  })
+
+  test('is still there, with its new name, after another pane is reopened', () => {
+    let state = closePane(split, 'b', () => 'placeholder')
+    state = replacePane(state, 'a', bound('c', 'terminal-c'))
+    state = replacePane(state, 'c', bound('c', 'terminal-c', 'logs'))
+    const reopened = undoClosePane(state)
+    expect(listLeaves(reopened.center)).toEqual([
+      bound('c', 'terminal-c', 'logs'),
+      bound('b', 'terminal-b'),
+    ])
+  })
+
+  test('a cleared name stays cleared', () => {
+    const next = replacePane(split, 'a', withPaneTitle(bound('a', 'terminal-a', 'server'), ''))
+    expect(listLeaves(next.center)[0]).toEqual(bound('a', 'terminal-a'))
+  })
+})
+
+describe('reopening a closed terminal pane', () => {
+  const two = splitPane(createLayoutState({ ...leaf('a'), resourceId: 'primary' }), 'a', {
+    direction: 'row',
+    placement: 'after',
+    leaf: { ...leaf('b'), resourceId: 'terminal-b', title: 'logs' },
+    splitId: 'split-1',
+  })
+  const input = {
+    terminalGone: (item: { resourceId?: string }) => item.resourceId !== 'primary',
+    createPlaceholderId: () => 'dev-placeholder-9',
+  }
+
+  test('brings it back empty, for a new shell, not on the terminal its close ended', () => {
+    const state = reopenPane(
+      closePane(two, 'b', () => 'x'),
+      input
+    )
+    expect(listLeaves(state.center)[1]).toEqual({ ...leaf('dev-placeholder-9'), title: 'logs' })
+    expect(state.focusedLeafId).toBe('dev-placeholder-9')
+    expect(state.closed).toEqual([])
+  })
+
+  test('a terminal still running, or an editor, comes back as it was', () => {
+    const state = reopenPane(
+      closePane(two, 'a', () => 'x'),
+      input
+    )
+    expect(state).toEqual({ ...two, focusedLeafId: 'a' })
+    const editor = splitPane(two, 'b', {
+      direction: 'row',
+      placement: 'after',
+      leaf: leaf('e', 'editor'),
+      splitId: 'split-2',
+    })
+    expect(
+      reopenPane(
+        closePane(editor, 'e', () => 'x'),
+        input
+      )
+    ).toEqual(editor)
+  })
+})
+
+describe('a zoomed or floating pane', () => {
+  const one = createLayoutState(leaf('a'))
+  const two = splitPane(one, 'a', {
+    direction: 'row',
+    placement: 'after',
+    leaf: leaf('b'),
+    splitId: 'split-1',
+  })
+
+  test('the zoom ends when another pane takes the keyboard', () => {
+    expect(paneViewAfterEdit({ zoomedLeafId: 'a' }, focusPane(two, 'a')).zoomedLeafId).toBe('a')
+    expect(paneViewAfterEdit({ zoomedLeafId: 'a' }, two).zoomedLeafId).toBeUndefined()
+  })
+
+  test('nothing stays zoomed or floating once it is the only pane, or is gone', () => {
+    const view = { zoomedLeafId: 'a', floatingLeafId: 'a' }
+    expect(paneViewAfterEdit(view, one)).toEqual({})
+    expect(
+      paneViewAfterEdit(
+        { floatingLeafId: 'b' },
+        closePane(two, 'b', () => 'x')
+      )
+    ).toEqual({})
+    expect(paneViewAfterEdit({ floatingLeafId: 'a' }, two).floatingLeafId).toBe('a')
+  })
+})
+
+const order = (state: { center: PaneNode }) => listLeaves(state.center).map((item) => item.id)
+
+describe('a split whose terminal takes a moment to open', () => {
+  const two = splitPane(createLayoutState(leaf('a')), 'a', {
+    direction: 'row',
+    placement: 'after',
+    leaf: leaf('b'),
+    splitId: 'split-1',
+  })
+  const input = {
+    askedFrom: 'a',
+    leaf: leaf('new'),
+    splitId: 'split-2',
+    direction: 'column' as const,
+    centerWidth: 1200,
+  }
+  test('splits the pane it was asked from, and the pane the person moved to keeps the focus', () => {
+    const next = splitPaneFrom(two, input)
+    expect(order(next)).toEqual(['a', 'new', 'b'])
+    expect(next.focusedLeafId).toBe('b')
+  })
+
+  test('takes the focus when the person stayed', () => {
+    expect(splitPaneFrom(focusPane(two, 'a'), input).focusedLeafId).toBe('new')
+  })
+
+  test('splits the focused pane when the asking one has closed', () => {
+    const next = splitPaneFrom(two, { ...input, askedFrom: 'gone' })
+    expect(order(next)).toEqual(['a', 'b', 'new'])
+    expect(next.focusedLeafId).toBe('new')
   })
 })

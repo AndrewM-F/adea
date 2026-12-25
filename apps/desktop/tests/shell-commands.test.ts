@@ -3,7 +3,15 @@
 // contract tests live in `scripts/desktop-*.test.ts`; this keeps the registry
 // exercised from the desktop lane it belongs to.
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,6 +29,14 @@ function preferenceTemporaryFiles(dataDir: string): string[] {
   return readdirSync(join(dataDir, 'desktop-state')).filter(
     (name) => name.startsWith('.preferences.json.') && name.endsWith('.tmp')
   )
+}
+
+/** What was in each damaged copy of `name` the shell kept beside the one it made again. */
+function setAside(dataDir: string, name: string): string[] {
+  const stateDir = join(dataDir, 'desktop-state')
+  return readdirSync(stateDir)
+    .filter((file) => file.startsWith(`${name}.corrupt-`))
+    .map((file) => readFileSync(join(stateDir, file), 'utf8'))
 }
 
 /** The preferences file as the shell's store reads it: null when absent or unreadable. */
@@ -421,25 +437,36 @@ describe('desktop shell command surface', () => {
     }
   })
 
-  test('fails closed on corrupt revision state without overwriting preferences', () => {
+  test('replaces corrupt revision state, keeping it aside and refusing the revisions before it', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
       const invoke = createCommandSurface(dataDir)
       const original = { windowOpacity: 'glassy' }
       seedPreferences(dataDir, original)
+      let before = (invoke('desktop_preferences_snapshot') as { value: { revision: string } }).value
       const revisionPath = join(dataDir, 'desktop-state', 'preferences-revision.json')
       for (const corrupt of ['null', '{"revision":', '{"revision":"bad","versioned":true}']) {
         writeFileSync(revisionPath, corrupt)
-        expect(invoke('desktop_preferences_snapshot').ok).toBe(false)
-        expect(readFileSync(revisionPath, 'utf8')).toBe(corrupt)
+        const stale = invoke('desktop_preferences_compare_save', {
+          revision: before.revision,
+          preferences: { stale: true },
+        }) as { ok: true; value: { updated: boolean; revision: string } }
+        expect(stale).toMatchObject({ ok: true, value: { updated: false } })
+        expect(stale.value.revision).not.toBe(before.revision)
+        expect(invoke('desktop_preferences_snapshot')).toEqual({
+          ok: true,
+          value: { revision: stale.value.revision, preferences: original },
+        })
+        expect(setAside(dataDir, 'preferences-revision.json')).toContain(corrupt)
         expect(storedPreferences(dataDir)).toEqual(original)
+        before = stale.value
       }
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }
   })
 
-  test('fails closed when the preference coordination database is unreadable', () => {
+  test('replaces an unreadable preference coordination database and keeps the preferences', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
       const invoke = createCommandSurface(dataDir)
@@ -448,14 +475,20 @@ describe('desktop shell command surface', () => {
       const original = '{"windowOpacity":"glassy"}'
       writeFileSync(preferencesPath, original)
       writeFileSync(lockPath, 'not a sqlite database')
-      expect(invoke('desktop_preferences_snapshot').ok).toBe(false)
+      expect(invoke('desktop_preferences_snapshot')).toMatchObject({
+        ok: true,
+        value: { preferences: JSON.parse(original) },
+      })
+      expect(setAside(dataDir, 'preferences-coordination.sqlite')).toEqual([
+        'not a sqlite database',
+      ])
       expect(readFileSync(preferencesPath, 'utf8')).toBe(original)
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }
   })
 
-  test('fails closed when established revision metadata disappears', () => {
+  test('refuses the revisions before it when established revision metadata disappears', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
       const first = createCommandSurface(dataDir)
@@ -464,20 +497,16 @@ describe('desktop shell command surface', () => {
         ok: true
         value: { revision: string }
       }
-      expect(
-        first('desktop_preferences_compare_save', {
-          revision: initial.value.revision,
-          preferences: { retained: true },
-        }).ok
-      ).toBe(true)
+      const saved = first('desktop_preferences_compare_save', {
+        revision: initial.value.revision,
+        preferences: { retained: true },
+      }) as { ok: true; value: { updated: boolean; revision: string } }
+      expect(saved).toMatchObject({ ok: true, value: { updated: true } })
       rmSync(join(dataDir, 'desktop-state', 'preferences-revision.json'))
-      expect(
-        second('desktop_preferences_compare_save', {
-          revision: initial.value.revision,
-          preferences: { stale: true },
-        })
-      ).toEqual({ ok: false, error: 'desktop_preferences_revision_state_missing' })
-      expect(second('desktop_preferences_snapshot').ok).toBe(false)
+      for (const revision of [initial.value.revision, saved.value.revision])
+        expect(
+          second('desktop_preferences_compare_save', { revision, preferences: { stale: true } })
+        ).toMatchObject({ ok: true, value: { updated: false } })
       expect(storedPreferences(dataDir)).toEqual({ retained: true })
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
@@ -524,7 +553,7 @@ describe('desktop shell command surface', () => {
     }
   })
 
-  test('propagates corrupt preference reads and fences stale saves without changing file bytes', () => {
+  test('keeps corrupt preferences aside, reads none and fences stale saves', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
       const invoke = createCommandSurface(dataDir)
@@ -536,12 +565,20 @@ describe('desktop shell command surface', () => {
       const corruptBytes = Buffer.from('{"dictationLocale":')
       writeFileSync(preferencesPath, corruptBytes, { mode: 0o600 })
 
-      expect(invoke('desktop_preferences_snapshot').ok).toBe(false)
-      expect(readFileSync(preferencesPath)).toEqual(corruptBytes)
-      expect(storedPreferences(dataDir)).toEqual(null)
+      expect(invoke('desktop_preferences_snapshot')).toMatchObject({
+        ok: true,
+        value: { preferences: null },
+      })
+      expect(setAside(dataDir, 'preferences.json')).toEqual([corruptBytes.toString()])
 
-      expect(invoke('desktop_preferences_fence').ok).toBe(false)
-      expect(readFileSync(preferencesPath)).toEqual(corruptBytes)
+      writeFileSync(preferencesPath, corruptBytes, { mode: 0o600 })
+      expect(invoke('desktop_preferences_fence')).toMatchObject({
+        ok: true,
+        value: { preferences: null },
+      })
+      expect(new Set(setAside(dataDir, 'preferences.json'))).toEqual(
+        new Set([corruptBytes.toString()])
+      )
 
       const staleSave = invoke('desktop_preferences_compare_save', {
         revision: initial.value.revision,
@@ -549,7 +586,7 @@ describe('desktop shell command surface', () => {
       }) as { ok: true; value: { updated: boolean; revision: string } }
       expect(staleSave).toMatchObject({ ok: true, value: { updated: false } })
       expect(staleSave.value.revision).not.toBe(initial.value.revision)
-      expect(readFileSync(preferencesPath)).toEqual(corruptBytes)
+      expect(existsSync(preferencesPath)).toBe(false)
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

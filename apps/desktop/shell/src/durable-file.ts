@@ -13,8 +13,11 @@ import { dirname } from 'node:path'
  */
 export function writeFullySync(fd: number, bytes: Uint8Array): void {
   let written = 0
-  while (written < bytes.byteLength)
-    written += writeSync(fd, bytes, written, bytes.byteLength - written)
+  while (written < bytes.byteLength) {
+    const count = writeSync(fd, bytes, written, bytes.byteLength - written)
+    if (count === 0) throw new Error('the disk accepted no more bytes')
+    written += count
+  }
 }
 
 /** Writes `data` to `path` through a flushed temporary file and a rename. */

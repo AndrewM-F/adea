@@ -27,6 +27,7 @@ import { hostBrowserResolveDeps, resolveLaneBrowser } from './browser-resolve'
 import { desktopDataDir } from '../../desktop-profile'
 import { createPipeWebView, PipeUnsupportedError } from './chrome-pipe'
 import { laneCookieKeyArgv } from './lane-cookie-cipher'
+import { createLiveLaneCookieStore } from './lane-cookie-store'
 import { ensureHeadlessShell, type HeadlessShellProgress } from './headless-shell'
 import { hostLogWriter } from './host-log'
 import { createPageDiagnostics } from './page-diagnostics'
@@ -69,6 +70,8 @@ export type BrowserWebView = Readonly<{
   url: string
   title: string
   navigate(url: string): Promise<void>
+  /** Loads the document again; a `navigate` to the address already shown with a `#` does not. */
+  reload?(): Promise<void>
   evaluate<T = unknown>(script: string): Promise<T>
   screenshot(options: {
     encoding: 'buffer'
@@ -83,6 +86,8 @@ export type BrowserWebView = Readonly<{
   press(key: string): Promise<void>
   scroll(dx: number, dy: number): Promise<void>
   close(): void
+  /** Calls `listener` when the browser or its page dies on its own (never after `close`). */
+  onGone?(listener: (reason: string) => void): void
   /**
    * Out-of-process frames (cross-site iframes) as CDP sessions of their own, on hosts that have
    * them (the pipe client). Without it only the page's in-process frames get the page agent.
@@ -139,6 +144,7 @@ type BrowserHostFailureCode =
   | 'file-set-failed'
   | 'screencast-start-failed'
   | 'navigation-refused'
+  | 'browser-gone'
   | 'no-browser'
   | 'resize-failed'
   | 'stream-setup-failed'
@@ -165,6 +171,8 @@ export type BunWebViewLaneEngineOptions = Readonly<{
    * when no `webViewFactory` is injected. It is given only content-free host failure codes.
    */
   hostLog?: (line: string) => void
+  /** How long a page may answer nothing before its script is stopped; tests shorten it. */
+  pageStuckMs?: number
   onEscape?: (laneId: string) => void
   now?: () => number
   /**
@@ -223,6 +231,8 @@ type NavigationState = {
    * redirect of one of them. Anything else the main frame loads meanwhile is the page's.
    */
   requestIds?: Set<string>
+  /** Chrome moved within the document it shows (only the `#` differs), so nothing was requested. */
+  withinDocument?: boolean
 }
 
 type Subscriber = {
@@ -263,6 +273,10 @@ type LaneState = {
   handledInputs: { seq: number; at: number }[]
   /** When a person last pressed a button or key in the pane (a file chooser needs one). */
   lastHumanInputAt: number
+  /** Where the pointer last was, and whether it holds the left button. */
+  mouse: Readonly<{ x: number; y: number; modifiers: number; held: boolean }>
+  /** What the page is dragging, while it drags. */
+  drag?: unknown
   /** Inputs that must run before later ones (a resize, a legacy awaited input). */
   inputBarrier?: Promise<void>
   /** The document's scrollable size, refreshed from `Page.getLayoutMetrics` as frames arrive. */
@@ -384,6 +398,8 @@ export const LANE_RENDER_SCALE = 2
 const LANE_CHROME_ARGV = [
   '--disable-background-networking',
   '--disable-smooth-scrolling',
+  // The headless shell opens no second window at all; the pipe client closes one Chrome opens.
+  '--block-new-web-contents',
   `--force-device-scale-factor=${LANE_RENDER_SCALE}`,
   // The lane profile's values must be sealed the way cookie import seals them (Linux: basic).
   ...laneCookieKeyArgv(process.platform),
@@ -410,8 +426,11 @@ const LAYOUT_METRICS_INTERVAL_MS = 250
 const HANDLED_INPUTS_KEPT = 32
 /** A file chooser opens the native dialog only this soon after a person's click or key. */
 const FILE_CHOOSER_GESTURE_MS = 10_000
-/** Copied text a control frame carries (the relay bounds one at 128 KiB). */
-const CLIPBOARD_TEXT_MAX = 64 * 1024
+/** A page that answers nothing for this long when another address opens is stopped. */
+const PAGE_STUCK_MS = 1000
+/** Most text one copy carries, sent in parts that each fit a control frame at 3 bytes a character. */
+const CLIPBOARD_TEXT_MAX = 1024 * 1024
+const CLIPBOARD_PART_CHARS = 16_000
 /** A control frame larger than this drops its popup options from the end. */
 const CONTROL_FRAME_BYTES_MAX = 60_000
 
@@ -497,6 +516,8 @@ async function prepareBrowserView(view: BrowserWebView, metrics: () => LaneMetri
   // Browser-side messages (an intervention, a deprecation, a CSP refusal) for the console list.
   await optional('Log.enable')
   await optional('Page.setInterceptFileChooserDialog', { enabled: true })
+  // A drag inside the page is the system's to run, and a headless browser has no such system.
+  await optional('Input.setInterceptDrags', { enabled: true })
   // A headless page is never the focused window: without this it shows no caret or :focus.
   await optional('Emulation.setFocusEmulationEnabled', { enabled: true })
   // Cross-site frames run out of process: each attaches paused, gets the agent, then runs. Only a
@@ -518,6 +539,8 @@ const FRAME_AUTO_ATTACH = {
 async function prepareFrameSession(frames: LaneFrameSessions, session: string): Promise<void> {
   const optional = (method: string, params?: Record<string, unknown>) =>
     frames.cdp(session, method, params).catch(() => undefined)
+  // Chrome runs a new-document script in a session only with its Page domain on.
+  await optional('Page.enable')
   await optional('Runtime.addBinding', {
     name: LANE_AGENT_BINDING,
     executionContextName: LANE_AGENT_WORLD,
@@ -741,6 +764,28 @@ function finite(value: unknown, min: number, max: number): value is number {
 function keyName(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length === 0 || value.length > 64) return undefined
   return value
+}
+
+/** Runs a navigation until it ends or a newer one takes over; then stops it and rejects. */
+async function untilAborted(
+  signal: AbortSignal | undefined,
+  run: () => Promise<void>,
+  stop: () => unknown
+): Promise<void> {
+  if (!signal) return run()
+  const { promise: aborted, reject } = Promise.withResolvers<never>()
+  const abort = () => {
+    stop()
+    reject(Object.assign(new Error('another address was opened'), { code: 'navigation_blocked' }))
+  }
+  if (signal.aborted) abort()
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    await Promise.race([aborted, signal.aborted ? aborted : run()])
+  } finally {
+    signal.removeEventListener('abort', abort)
+    aborted.catch(() => undefined)
+  }
 }
 
 function requireCdpLane(lane: BrowserLaneRecord): void {
@@ -1251,6 +1296,25 @@ export function createBunWebViewLaneEngine(
     })
   }
 
+  /**
+   * A page caught in an endless loop never makes way for the next one, not even one on another
+   * site, and Chrome takes no word about it once that one is on its way: its script is stopped
+   * before.
+   */
+  async function stopStuckPage(state: LaneState): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const answered = state.view.cdp('Runtime.evaluate', { expression: '0' }).then(
+      () => true,
+      () => true
+    )
+    const waited = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), options.pageStuckMs ?? PAGE_STUCK_MS)
+    })
+    if (!(await Promise.race([answered, waited])))
+      state.view.cdp('Runtime.terminateExecution').catch(() => undefined)
+    clearTimeout(timer)
+  }
+
   function recordHandled(state: LaneState, seq: number): void {
     state.handledInputs.push({ seq, at: Date.now() })
     if (state.handledInputs.length > HANDLED_INPUTS_KEPT)
@@ -1279,11 +1343,26 @@ export function createBunWebViewLaneEngine(
     )
     const framed = answers.find((answer, index) => answer && !contexts[index]!.main)
     const text = framed ?? answers.find((answer, index) => answer && contexts[index]!.main) ?? ''
-    sendControl(state, {
-      kind: 'clipboard',
-      id: event.id,
-      text: text.slice(0, CLIPBOARD_TEXT_MAX),
-    })
+    const copied = text.slice(0, CLIPBOARD_TEXT_MAX)
+    // Whole when it fits: a pane of an older Adea takes the first part for all of it.
+    const whole = { kind: 'clipboard', id: event.id, text: copied }
+    if (encodeCbor(whole).byteLength <= CONTROL_FRAME_BYTES_MAX) {
+      sendControl(state, whole)
+      return
+    }
+    let at = 0
+    do {
+      let end = at + CLIPBOARD_PART_CHARS
+      // A character of two code units stays in one part.
+      if (/[\ud800-\udbff]/.test(copied[end - 1] ?? '')) end += 1
+      sendControl(state, {
+        kind: 'clipboard',
+        id: event.id,
+        text: copied.slice(at, end),
+        ...(end < copied.length ? { more: true } : {}),
+      })
+      at = end
+    } while (at < copied.length)
   }
 
   /** The pane's popover choice, applied in the page by the agent that opened the popup. */
@@ -1304,6 +1383,48 @@ export function createBunWebViewLaneEngine(
     }).catch((error: unknown) => inputFailed(state, error))
   }
 
+  function dragTo(state: LaneState, type: string, data: unknown): Promise<unknown> {
+    const { x, y, modifiers } = state.mouse
+    return state.view
+      .cdp('Input.dispatchDragEvent', { type, x, y, modifiers, data })
+      .catch((error: unknown) => inputFailed(state, error))
+  }
+
+  /** The page began dragging something: it follows the pointer until the button is let go. */
+  function dragStarted(state: LaneState, data: unknown): void {
+    const dragged = (data as { data?: unknown } | undefined)?.data
+    if (!dragged) return
+    void dragTo(state, 'dragEnter', dragged)
+    void dragTo(state, 'dragOver', dragged)
+    // Let go before the page said it was dragging.
+    if (state.mouse.held) state.drag = dragged
+    else void dragTo(state, 'drop', dragged)
+  }
+
+  /** Moves or ends the drag under way with this event; undefined when it is not the drag's. */
+  function dragEvent(state: LaneState, event: LaneInputEvent): Promise<unknown> | undefined {
+    if (event.t === 'move' || event.t === 'down' || event.t === 'up')
+      state.mouse = {
+        x: event.x,
+        y: event.y,
+        modifiers: event.modifiers,
+        held: (event.buttons & 1) === 1,
+      }
+    const dragged = state.drag
+    if (!dragged) return undefined
+    if (event.t === 'move' && state.mouse.held) return dragTo(state, 'dragOver', dragged)
+    if (event.t === 'up' && !state.mouse.held) {
+      state.drag = undefined
+      return dragTo(state, 'drop', dragged)
+    }
+    const escaped = event.t === 'key' && event.type === 'down' && event.key === 'Escape'
+    if (!escaped && event.t !== 'move' && event.t !== 'down') return undefined
+    // Given up, or let go where the pane did not see it: nothing is dropped.
+    state.drag = undefined
+    const cancelled = dragTo(state, 'dragCancel', dragged)
+    return escaped ? cancelled : undefined
+  }
+
   /**
    * Sends one batch's events to Chrome in order without waiting on each reply: the pipe keeps
    * their order. A copy reads the selection first, so the batch then waits for it before a cut
@@ -1320,6 +1441,11 @@ export function createBunWebViewLaneEngine(
       if (event.t === 'wheel') state.metricsAt = 0
       if (event.t === 'popup') {
         last = commitPopup(state, event)
+        return
+      }
+      const dragged = dragEvent(state, event)
+      if (dragged) {
+        last = dragged
         return
       }
       const call = cdpInputFor(event, platform)
@@ -1483,6 +1609,44 @@ export function createBunWebViewLaneEngine(
           hostCode: 'file-set-failed',
         })
       )
+  }
+
+  /**
+   * A page opening a new window (a `target=_blank` link, `window.open`). The lane shows one page,
+   * so a window a person's click or key asked for opens in it, through the page's own navigation
+   * gate; one the page opened by itself is refused.
+   */
+  function followNewWindow(state: LaneState, data: unknown): void {
+    const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+    const url = typeof record.url === 'string' ? record.url : ''
+    if (record.userGesture === true && /^https?:/i.test(url)) {
+      state.view.cdp('Page.navigate', { url }).catch(() => undefined)
+      return
+    }
+    diagnostic(state.lane.id, {
+      level: 'warning',
+      category: 'policy',
+      message: `the page tried to open a new window: ${url || 'about:blank'}`.slice(0, 4096),
+    })
+  }
+
+  /**
+   * Answers a dialog of the page at once. A headless browser shows none, and one left open stops
+   * the page: no frames, no input, and a navigation held at "leave this page?" never returns. An
+   * alert and leaving are accepted; a question is answered Cancel, as nobody was asked.
+   */
+  function answerDialog(state: LaneState, data: unknown): void {
+    const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+    const type = record.type
+    const accept = type !== 'confirm' && type !== 'prompt'
+    state.view.cdp('Page.handleJavaScriptDialog', { accept }).catch(() => undefined)
+    if (type === 'beforeunload') return
+    const text = typeof record.message === 'string' ? record.message : ''
+    diagnostic(state.lane.id, {
+      level: accept ? 'info' : 'warning',
+      category: 'console',
+      message: `${String(type)}: ${text}${accept ? '' : ' (answered Cancel)'}`.slice(0, 4096),
+    })
   }
 
   /** A CDP call in the page's own session, an out-of-process frame's, or the windows' gate. */
@@ -1706,6 +1870,18 @@ export function createBunWebViewLaneEngine(
     state.view.addEventListener('Page.fileChooserOpened', (event) => {
       void handleFileChooser(state, event.data)
     })
+    state.view.addEventListener('Input.dragIntercepted', (event) => {
+      dragStarted(state, event.data)
+    })
+    state.view.addEventListener('Page.windowOpen', (event) => {
+      followNewWindow(state, event.data)
+    })
+    state.view.frames?.addEventListener('Page.windowOpen', (event) => {
+      followNewWindow(state, event.data)
+    })
+    state.view.addEventListener('Page.javascriptDialogOpening', (event) => {
+      answerDialog(state, event.data)
+    })
     state.view.addEventListener('Page.frameNavigated', (event) => {
       const data = event.data
       const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
@@ -1719,7 +1895,8 @@ export function createBunWebViewLaneEngine(
       const parentId = typeof frame.parentId === 'string' ? frame.parentId : undefined
       if (!parentId) {
         state.rootFrameId = id
-        pageMoved(state, url)
+        // Chrome reports the fragment apart from the address.
+        pageMoved(state, `${url}${typeof frame.urlFragment === 'string' ? frame.urlFragment : ''}`)
       } else
         state.frames.set(id, {
           id,
@@ -1735,6 +1912,7 @@ export function createBunWebViewLaneEngine(
       const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
       if (typeof record.url !== 'string') return
       if (state.rootFrameId !== undefined && record.frameId !== state.rootFrameId) return
+      if (state.navigation) state.navigation.withinDocument = true
       pageMoved(state, record.url)
     })
     state.view.addEventListener('Page.frameDetached', (event) => {
@@ -2053,6 +2231,8 @@ export function createBunWebViewLaneEngine(
               message: `the page open before the lane rested did not open again: ${messageFrom(error)}`,
             })
         )
+      // A page that takes the browser down as it opens again: nobody is handed the dead view.
+      if (idle.has(lane.id) && !lanes.has(lane.id)) throw new Error('the browser stopped')
       return state
     })
     provisioning.set(lane.id, entry)
@@ -2118,9 +2298,31 @@ export function createBunWebViewLaneEngine(
 
   /** Closes an idle lane's Chrome and keeps the lane, to come back on the page it showed. */
   function rest(state: LaneState): void {
+    drop(state, 'normal', 'browser lane resting')
+  }
+
+  /**
+   * The lane's browser or its page died (killed for memory, a crashed renderer). The lane rests on
+   * the page it showed and its panes are told their stream ended, so Reconnect, or whatever uses
+   * the lane next, starts Chrome again. Kept, the dead view failed every later call for good.
+   */
+  function viewGone(state: LaneState, reason: string): void {
+    // A view still being prepared fails its preparation, which cleans up after itself.
+    if (lanes.get(state.lane.id) !== state || state.ready) return
+    diagnostic(state.lane.id, {
+      level: 'error',
+      category: 'crash',
+      message: `the browser stopped: ${reason}`,
+      hostCode: 'browser-gone',
+    })
+    drop(state, 'incompatible', 'browser stopped')
+    watchIdle()
+  }
+
+  function drop(state: LaneState, code: 'normal' | 'incompatible', reason: string): void {
     const laneId = state.lane.id
     idle.set(laneId, { url: restorableUrl(state) })
-    closeSubscribers(state, 'normal', 'browser lane resting')
+    closeSubscribers(state, code, reason)
     lanes.delete(laneId)
     profileOwners.delete(directoryFor(state.lane))
     try {
@@ -2162,6 +2364,7 @@ export function createBunWebViewLaneEngine(
         throw Object.assign(new Error(`no browser for the lane: ${messageFrom(error)}`), {
           code: 'capability_unavailable',
           cause: error,
+          noBrowser: true,
         })
       }
       // The lane may have been provisioned by another path while the browser was resolved.
@@ -2210,6 +2413,7 @@ export function createBunWebViewLaneEngine(
       frameSessions: new Map(),
       handledInputs: [],
       lastHumanInputAt: 0,
+      mouse: { x: 0, y: 0, modifiers: 0, held: false },
       metricsAt: 0,
       metricsPending: false,
       inputWarnedAt: 0,
@@ -2221,6 +2425,7 @@ export function createBunWebViewLaneEngine(
     lanes.set(lane.id, created)
     watchIdle()
     wireEvents(created)
+    view.onGone?.((reason) => viewGone(created, reason))
     // Preparation reads the lane's metrics as they are when it applies them, so a viewport fit that
     // lands meanwhile is not undone by the preparation's own first resize.
     created.ready = prepareBrowserView(created.view, () => created.metrics).then(() =>
@@ -2269,6 +2474,12 @@ export function createBunWebViewLaneEngine(
           }))
         : []
       return [page, ...frames]
+    },
+
+    async cookies(lane) {
+      if (!lanes.has(lane.id) && !provisioning.has(lane.id)) return undefined
+      const { view } = await stateFor(lane)
+      return createLiveLaneCookieStore((method, params) => view.cdp(method, params))
     },
 
     async screenshot(lane, input) {
@@ -2390,26 +2601,49 @@ export function createBunWebViewLaneEngine(
         // gate before any request leaves the browser process. Calling the hook
         // here as well would turn the provider's intentional initial re-check
         // into a false redirect-loop refusal.
-        await state.view.navigate(url)
-        await refreshFrameTree(state)
+        // Opening the address on screen again loads it again. With a fragment Chrome only moves
+        // within the document, so a reload of a hash-routed page needs a reload.
+        const load = async () => {
+          if (state.location) await stopStuckPage(state)
+          // A newer address took over meanwhile.
+          hooks.signal?.throwIfAborted()
+          if (url.includes('#') && state.location === url && state.view.reload)
+            await state.view.reload()
+          else await state.view.navigate(url)
+          await refreshFrameTree(state)
+        }
+        await untilAborted(hooks.signal, load, () =>
+          state.view.cdp('Page.stopLoading').catch(() => undefined)
+        )
       } catch (error) {
         if (navigation.refused)
           throw Object.assign(new Error(navigation.refused.reason), navigation.refused)
-        throw Object.assign(new Error('browser navigation failed'), {
-          code: 'crash_loop',
-          cause: error,
-        })
+        if (hooks.signal?.aborted) throw error
+        const reason = messageFrom(error)
+        // A download or an empty answer: Chrome stays on the page it shows, and so does the lane.
+        if (reason.includes('ERR_ABORTED'))
+          throw Object.assign(
+            new Error('this address opened no page; it may be a file to download'),
+            { code: 'navigation_blocked' }
+          )
+        const failure = /ERR_[A-Z_0-9]+/.exec(reason)?.[0]
+        throw Object.assign(
+          new Error(
+            failure ? `the page could not be opened (${failure})` : 'browser navigation failed'
+          ),
+          { code: 'crash_loop', cause: error }
+        )
       } finally {
-        state.navigation = undefined
+        if (state.navigation === navigation) state.navigation = undefined
       }
       if (navigation.refused)
         throw Object.assign(new Error(navigation.refused.reason), navigation.refused)
-      if (navigation.hops.length === 0)
+      if (navigation.hops.length === 0 && !navigation.withinDocument)
         throw Object.assign(
           new Error('browser engine did not expose the CDP request interception boundary'),
           { code: 'capability_unavailable' }
         )
-      const finalUrl = navigation.hops.at(-1)?.url ?? state.view.url ?? url
+      const finalUrl = navigation.hops.at(-1)?.url ?? url
       return {
         targetId: state.targetId,
         finalUrl,
@@ -2590,7 +2824,8 @@ export function createBunWebViewLaneEngine(
             message: `browser stream setup failed: ${messageFrom(error)}`,
             hostCode: 'stream-setup-failed',
           })
-          if (installSequence > 0n) installing({ phase: 'failed' })
+          // Any other failure is no failed download, and the pane tries again by itself.
+          if ((error as { noBrowser?: boolean }).noBrowser) installing({ phase: 'failed' })
           session.close('incompatible', 'browser stream setup unavailable')
         })
     },

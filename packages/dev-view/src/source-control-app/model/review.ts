@@ -14,7 +14,7 @@ import {
   viewerIsAuthor,
   viewerIsRequested,
 } from './status'
-import type { PullRequestView } from './types'
+import { termsOf, type PullRequestView } from './types'
 
 export type ReviewCopy = Readonly<{
   status: string
@@ -24,6 +24,7 @@ export type ReviewCopy = Readonly<{
 }>
 
 export function reviewCopy(pr: PullRequestView, viewer: string | undefined): ReviewCopy {
+  const { noun } = termsOf(pr.id)
   const own = viewerIsAuthor(pr, viewer)
   const mine = viewer
     ? pr.reviews.find((review) => sameLogin(review.actor.login, viewer))
@@ -36,7 +37,7 @@ export function reviewCopy(pr: PullRequestView, viewer: string | undefined): Rev
       : 'the author'
 
   let status: string
-  if (own) status = 'This is your pull request; you can comment on it.'
+  if (own) status = `This is your ${noun}; you can comment on it.`
   else if (mine?.state === 'approved')
     status = onHead
       ? 'You approved these changes.'
@@ -53,7 +54,7 @@ export function reviewCopy(pr: PullRequestView, viewer: string | undefined): Rev
   const required = pr.requiredApprovals
   const viewerCounted = mine?.state === 'approved'
   let approve: string
-  if (own) approve = 'You cannot approve your own pull request.'
+  if (own) approve = `You cannot approve your own ${noun}.`
   else if (viewerCounted && onHead) approve = 'Approve again; your approval already counts.'
   else if (pr.reviewDecision === 'approved' || (required === undefined && approvalsMet(pr)))
     approve = 'Adds your approval; the required approvals are already in.'
@@ -75,7 +76,7 @@ export function reviewCopy(pr: PullRequestView, viewer: string | undefined): Rev
         : 'Send feedback without approving.',
     approve,
     requestChanges: own
-      ? 'You cannot request changes on your own pull request.'
+      ? `You cannot request changes on your own ${noun}.`
       : `Blocks merging until ${author} pushes a fix.`,
   }
 }

@@ -23,15 +23,18 @@ let verifier: OwnerApprovalVerifier
 let consentSequence = 0
 
 /** Issues one durable, scope-bound, single-use owner approval (M10 #34). */
-export function approved(action = 'authorize a root bookmark'): OwnerApproval {
+export function approved(
+  action = 'authorize a root bookmark',
+  approvalScope = scope
+): OwnerApproval {
   const approval: OwnerApproval = {
     method: 'owner_dialog',
     reference: `consent-fixture-${++consentSequence}`,
-    scope,
+    scope: approvalScope,
     issuedAt: new Date(Date.now() - 1_000).toISOString(),
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
   }
-  verifier.recordIssuance(approval, scope, action)
+  verifier.recordIssuance(approval, approvalScope, action)
   return approval
 }
 

@@ -2,7 +2,7 @@
 // name, how it was provisioned, the guest's own working directory (asked from the guest, never
 // derived from a host path), the panes it started and whether ADEA stopped it. Written before each
 // side effect so a crash leaves a record to recover or clean up, never an unknown sandbox.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 import {
@@ -13,6 +13,7 @@ import {
   isSandboxSource,
   type SandboxSource,
 } from '../../../../../../../packages/types/src/sandbox-session'
+import { writeFileAtomicSync } from '../../../atomic-file'
 
 /**
  * - `creating`: `sbx create` may have run; nothing is known about the guest yet. A failed create
@@ -105,42 +106,65 @@ function decode(value: unknown): SandboxRecord | undefined {
   return value as SandboxRecord
 }
 
-/** Records in one owner-only JSON file, replaced atomically on every change. */
+/** The session a stored entry is for, whatever else it holds. */
+const sessionOf = (entry: unknown): unknown =>
+  (entry as { sessionId?: unknown } | null | undefined)?.sessionId
+
+/**
+ * Records in one owner-only JSON file, replaced atomically on every change. What this version
+ * cannot read is never written over: each record is the only way back to a sandbox and the work in
+ * it. An entry it does not know (a newer version's) stays in the file as it is, and a file that is
+ * no JSON is kept beside the new one, as `<file>.unreadable`.
+ */
 export function fileSandboxStore(path: string): SandboxStore {
   let records: Map<string, SandboxRecord> | undefined
-  function load(): Map<string, SandboxRecord> {
-    if (records) return records
-    records = new Map()
-    if (existsSync(path)) {
+  let unknown: unknown[] = []
+  function read(): Map<string, SandboxRecord> {
+    const text = existsSync(path) ? readFileSync(path, 'utf8') : undefined
+    const loaded = new Map<string, SandboxRecord>()
+    let entries: unknown[] = []
+    if (text !== undefined) {
       try {
-        const parsed = JSON.parse(readFileSync(path, 'utf8')) as { records?: unknown[] }
-        for (const entry of parsed.records ?? []) {
-          const record = decode(entry)
-          if (record) records.set(record.sessionId, record)
-        }
+        const parsed = JSON.parse(text) as { records?: unknown }
+        if (!Array.isArray(parsed.records)) throw new Error('no records')
+        entries = parsed.records
       } catch {
-        // An unreadable file starts empty; sandboxes it named are still listed by `sbx ls`.
+        renameSync(path, `${path}.unreadable`)
       }
     }
-    return records
+    for (const entry of entries) {
+      const record = decode(entry)
+      if (record) loaded.set(record.sessionId, record)
+      else unknown.push(entry)
+    }
+    return loaded
+  }
+  const load = (): Map<string, SandboxRecord> => (records ??= read())
+  /** The records now; none while the file cannot be opened, and a change then fails instead. */
+  function peek(): ReadonlyMap<string, SandboxRecord> {
+    try {
+      return load()
+    } catch {
+      return new Map()
+    }
   }
   function save(): void {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    const next = `${path}.tmp`
-    writeFileSync(next, JSON.stringify({ version: 1, records: [...load().values()] }), {
-      mode: 0o600,
-    })
-    renameSync(next, path)
+    writeFileAtomicSync(
+      path,
+      JSON.stringify({ version: 1, records: [...load().values(), ...unknown] })
+    )
   }
   return {
-    get: (sessionId) => load().get(sessionId),
+    get: (sessionId) => peek().get(sessionId),
     put(record) {
       load().set(record.sessionId, record)
+      unknown = unknown.filter((entry) => sessionOf(entry) !== record.sessionId)
       save()
     },
     delete(sessionId) {
       if (load().delete(sessionId)) save()
     },
-    list: () => [...load().values()],
+    list: () => [...peek().values()],
   }
 }

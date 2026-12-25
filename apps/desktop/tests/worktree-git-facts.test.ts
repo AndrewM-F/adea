@@ -3,17 +3,21 @@
 // split, unknown on failure), and the checkout repository's common dir for
 // the post-prune registration check.
 import { describe, expect, test } from 'bun:test'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { parsePorcelainStatus, repoCommonDirFor } from '../shell/src/dev-runtime/worktrees/service'
+import {
+  createWorktreeService,
+  parsePorcelainStatus,
+  repoCommonDirFor,
+} from '../shell/src/dev-runtime/worktrees/service'
 import {
   createCleanupWorktreeFacts,
   type CleanupWorktreeFactsInput,
 } from '../shell/src/dev-runtime/resources/cleanup-facts'
 import { gitRevParse } from '../shell/src/dev-runtime/worktrees/git-run'
 import { computeCleanupBlockers } from '../shell/src/dev-runtime/worktrees/cleanup-plan'
-import { git, projectIdA, scope, fixture } from './worktree-fixtures'
+import { git, initRepo, projectIdA, scope, fixture } from './worktree-fixtures'
 
 describe('porcelain status classification', () => {
   test('every unmerged pair is a conflict', () => {
@@ -59,7 +63,7 @@ describe('repository common dir', () => {
   })
 })
 
-async function createdWorktree(f: ReturnType<typeof fixture>) {
+async function createdWorktree(f: ReturnType<typeof fixture>, branchName?: string) {
   const repo = await f.registerRepo()
   const created = await f.service.createWorktree({
     scope,
@@ -67,11 +71,27 @@ async function createdWorktree(f: ReturnType<typeof fixture>) {
     projectId: projectIdA,
     baseRef: 'main',
     worktreeBaseDir: f.workspace,
+    ...(branchName ? { branchName } : {}),
   })
   const worktree = created.worktree
   const lease = f.service.leases.list(worktree.id)[0]!
   f.service.leases.release({ scope, worktreeId: worktree.id, leaseId: lease.lease.id })
   return worktree
+}
+
+/** The removal a deleted session runs: its files were saved, the branch stays. */
+function planRemoval(
+  f: ReturnType<typeof fixture>,
+  worktree: Awaited<ReturnType<typeof createdWorktree>>,
+  workSaved = false
+) {
+  return f.service.planCleanup({
+    scope,
+    worktreeId: worktree.id,
+    expectedGeneration: worktree.generation,
+    selectedSteps: ['quarantine_worktree', 'unregister_worktree', 'delete_quarantine'],
+    ...(workSaved ? { workSaved: true } : {}),
+  })
 }
 
 describe('cleanup working tree status', () => {
@@ -100,18 +120,6 @@ describe('cleanup working tree status', () => {
       f.cleanup()
     }
   })
-
-  test('a status git cannot read blocks instead of reading as clean', async () => {
-    const f = fixture()
-    try {
-      const worktree = await createdWorktree(f)
-      const index = git(worktree.canonicalRoot, ['rev-parse', '--git-path', 'index']).stdout.trim()
-      writeFileSync(index, 'not an index')
-      expect(await blockersOf(f, worktree)).toContain('working tree has uncommitted modifications')
-    } finally {
-      f.cleanup()
-    }
-  })
 })
 
 describe('no-upstream unpushed commits', () => {
@@ -132,6 +140,63 @@ describe('no-upstream unpushed commits', () => {
       })
       expect(plan.facts.upstreamKnown).toBe(false)
       expect(plan.facts.unpushedCommits).toBe(1)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a worktree nobody committed in goes with its branch, a minute after it was made', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const { worktree } = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: f.workspace,
+      })
+      const service = createWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        clock: () => new Date(Date.now() + 61_000),
+      })
+      const plan = await service.planCleanup({
+        scope,
+        worktreeId: worktree.id,
+        expectedGeneration: worktree.generation,
+        selectedSteps: [
+          'quarantine_worktree',
+          'unregister_worktree',
+          'delete_quarantine',
+          'delete_branch',
+        ],
+      })
+      expect(plan.blockers).toEqual([])
+      expect((await service.commitCleanup({ scope, plan, digest: plan.digest })).state).toBe(
+        'completed'
+      )
+      expect(git(f.repoPath, ['branch', '--format=%(refname:short)']).stdout.trim()).toBe('main')
+      // The sidebar lists what is live, and the deleted worktree is not.
+      expect(
+        service.listWorktrees({ scope, archived: false }).map((record) => record.id)
+      ).not.toContain(worktree.id)
+      expect(service.listWorktrees({ scope }).map((record) => record.id)).toContain(worktree.id)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a branch that only points to this one does not keep its commits', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      git(worktree.canonicalRoot, ['commit', '-q', '--allow-empty', '-m', 'local'])
+      git(f.repoPath, ['symbolic-ref', 'refs/heads/alias', worktree.branchRef!])
+      expect((await planRemoval(f, worktree)).facts.unpushedCommits).toBe(1)
+      git(f.repoPath, ['branch', 'copy', worktree.branchRef!])
+      expect((await planRemoval(f, worktree)).facts.unpushedCommits).toBe(0)
     } finally {
       f.cleanup()
     }
@@ -213,6 +278,348 @@ describe('no-upstream unpushed commits', () => {
       trashRootUsable: true,
     })
     expect(blockers.map((blocker) => blocker.code)).toEqual(['unpushed'])
+  })
+})
+
+describe('the branch a removal looks at', () => {
+  /** One commit of its own on top of a main every remote has. */
+  async function withOwnCommit(f: ReturnType<typeof fixture>, branchName: string) {
+    git(f.repoPath, ['update-ref', 'refs/remotes/origin/main', 'main'])
+    const worktree = await createdWorktree(f, branchName)
+    writeFileSync(join(worktree.canonicalRoot, 'work.txt'), 'work\n')
+    git(worktree.canonicalRoot, ['add', '.'])
+    git(worktree.canonicalRoot, ['commit', '-q', '-m', 'local'])
+    return worktree
+  }
+
+  test('a tag of the same name never hides unpushed commits', async () => {
+    const f = fixture()
+    try {
+      const worktree = await withOwnCommit(f, 'v2')
+      git(f.repoPath, ['tag', 'v2', 'main'])
+      expect((await planRemoval(f, worktree)).facts.unpushedCommits).toBe(1)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a file of the same name still lets the commits be counted', async () => {
+    const f = fixture()
+    try {
+      writeFileSync(join(f.repoPath, 'docs'), 'a file\n')
+      const worktree = await withOwnCommit(f, 'docs')
+      expect((await planRemoval(f, worktree)).facts.unpushedCommits).toBe(1)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a finished, pushed worktree is deleted with its branch', async () => {
+    const f = fixture()
+    try {
+      const remote = initRepo(join(f.root, 'remote'), { bare: true })
+      git(f.repoPath, ['remote', 'add', 'origin', remote])
+      const worktree = await withOwnCommit(f, 'done')
+      git(worktree.canonicalRoot, ['push', '-q', '-u', 'origin', 'HEAD'])
+      const plan = await f.service.planCleanup({
+        scope,
+        worktreeId: worktree.id,
+        expectedGeneration: worktree.generation,
+        selectedSteps: [
+          'quarantine_worktree',
+          'unregister_worktree',
+          'delete_quarantine',
+          'delete_branch',
+        ],
+      })
+      expect(plan.blockers).toEqual([])
+      const result = await f.service.commitCleanup({ scope, plan, digest: plan.digest })
+      expect(result.state).toBe('completed')
+      expect(f.service.getWorktree(scope, worktree.id).lifecycle).toBe('cleaned')
+      expect(git(f.repoPath, ['branch', '--list', 'done']).stdout).toBe('')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a branch another checkout is on is kept', async () => {
+    const f = fixture()
+    try {
+      const remote = initRepo(join(f.root, 'remote'), { bare: true })
+      git(f.repoPath, ['remote', 'add', 'origin', remote])
+      const worktree = await withOwnCommit(f, 'done')
+      git(worktree.canonicalRoot, ['push', '-q', '-u', 'origin', 'HEAD'])
+      git(worktree.canonicalRoot, ['checkout', '-q', '--detach'])
+      expect(git(f.repoPath, ['checkout', '-q', 'done']).code).toBe(0)
+      const plan = await f.service.planCleanup({
+        scope,
+        worktreeId: worktree.id,
+        expectedGeneration: worktree.generation,
+        selectedSteps: ['quarantine_worktree', 'unregister_worktree', 'delete_branch'],
+      })
+      expect(plan.blockers).toEqual([])
+      const result = await f.service.commitCleanup({ scope, plan, digest: plan.digest })
+      expect(result.stepResults).toContainEqual(
+        expect.objectContaining({ step: 'delete_branch', state: 'skipped' })
+      )
+      // Without its branch the checkout would have no commit and show every file as new.
+      expect(git(f.repoPath, ['rev-parse', '--verify', '--quiet', 'HEAD']).code).toBe(0)
+      expect(git(f.repoPath, ['status', '--porcelain']).stdout).toBe('')
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('work a removal would delete', () => {
+  test('untracked files count whatever the person set status to show', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      git(f.repoPath, ['config', 'status.showUntrackedFiles', 'no'])
+      writeFileSync(join(worktree.canonicalRoot, 'notes.txt'), 'work\n')
+      const plan = await planRemoval(f, worktree)
+      expect(plan.facts.untracked).toBe(true)
+      expect(plan.blockers.map((blocker) => blocker.detail)).toContain(
+        'working tree has untracked files'
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a status git cannot read refuses the plan instead of reading as clean', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      writeFileSync(join(worktree.canonicalRoot, 'README.md'), 'edited\n')
+      writeFileSync(join(f.repoPath, '.git', 'worktrees', worktree.name, 'index'), 'damaged')
+      await expect(planRemoval(f, worktree)).rejects.toMatchObject({ code: 'recovery_required' })
+      expect(existsSync(join(worktree.canonicalRoot, 'README.md'))).toBe(true)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('commits on no branch keep the worktree, even when its files were saved', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      const root = worktree.canonicalRoot
+      git(root, ['checkout', '-q', '--detach'])
+      writeFileSync(join(root, 'work.txt'), 'work\n')
+      git(root, ['add', '.'])
+      git(root, ['commit', '-q', '-m', 'on no branch'])
+      const blocked = await planRemoval(f, worktree, true)
+      expect(blocked.blockers.map((blocker) => blocker.detail)).toEqual([
+        '1 commit(s) are on no branch; make a branch for them first',
+      ])
+      // On a branch they outlive the worktree.
+      git(root, ['branch', 'keep'])
+      expect((await planRemoval(f, worktree, true)).blockers).toEqual([])
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+/** Commits a delete of the folder, as a deleted Worktree session asks for it. */
+async function removeWorktree(
+  f: ReturnType<typeof fixture>,
+  worktree: { id: string; generation: number }
+) {
+  const plan = await f.service.planCleanup({
+    scope,
+    worktreeId: worktree.id,
+    expectedGeneration: worktree.generation,
+    selectedSteps: ['quarantine_worktree', 'unregister_worktree', 'delete_quarantine'],
+    workSaved: true,
+  })
+  expect(plan.blockers).toEqual([])
+  return await f.service.commitCleanup({ scope, plan, digest: plan.digest })
+}
+
+describe('changes the person hid from git status', () => {
+  test.each(['skip-worktree', 'assume-unchanged'])(
+    'a file marked %s and changed keeps the worktree',
+    async (mark) => {
+      const f = fixture()
+      try {
+        const worktree = await createdWorktree(f)
+        const cwd = worktree.canonicalRoot
+        const hidden = async () => (await planRemoval(f, worktree, true)).facts.hiddenChanges
+        writeFileSync(join(cwd, 'ä b.json'), '{}\n')
+        git(cwd, ['add', '.'])
+        git(cwd, ['commit', '-qm', 'config'])
+        git(cwd, ['update-index', `--${mark}`, 'ä b.json', 'README.md'])
+        expect(await hidden()).toEqual([])
+        // One git shows, which is saved first, and one it does not.
+        writeFileSync(join(cwd, 'ä b.json'), '{"key":"mine"}\n')
+        git(cwd, ['update-index', `--no-${mark}`, 'README.md'])
+        writeFileSync(join(cwd, 'README.md'), 'shown\n')
+        const plan = await planRemoval(f, worktree, true)
+        expect(plan.facts.hiddenChanges).toHaveLength(1)
+        expect(plan.blockers.map((blocker) => blocker.code)).toEqual(['cleanup_blocked'])
+        // The mark itself is the person's own and stays.
+        expect(git(cwd, ['ls-files', '-v']).stdout).toMatch(/^[a-zS] /m)
+      } finally {
+        f.cleanup()
+      }
+    }
+  )
+})
+
+describe('what a removal leaves alone', () => {
+  test('another worktree whose folder is away for now stays registered', async () => {
+    const f = fixture()
+    try {
+      const away = join(f.workspace, 'away')
+      git(f.repoPath, ['worktree', 'add', '-q', '--detach', away])
+      const worktree = await createdWorktree(f)
+      // Its drive is not mounted, or it was moved by hand.
+      renameSync(away, join(f.root, 'elsewhere'))
+      expect((await removeWorktree(f, worktree)).state).toBe('completed')
+      expect(git(f.repoPath, ['worktree', 'list']).stdout).not.toContain(worktree.canonicalRoot)
+      renameSync(join(f.root, 'elsewhere'), away)
+      expect(git(away, ['status', '--porcelain']).code).toBe(0)
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('a worktree locked in git', () => {
+  test('is kept until it is unlocked, even when its files were saved', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      git(f.repoPath, ['worktree', 'lock', worktree.canonicalRoot])
+      const plan = await planRemoval(f, worktree, true)
+      expect(plan.blockers.map((blocker) => blocker.code)).toEqual(['cleanup_blocked'])
+      git(f.repoPath, ['worktree', 'unlock', worktree.canonicalRoot])
+      expect((await removeWorktree(f, worktree)).state).toBe('completed')
+      // Nothing keeps the branch checked out in a folder that is gone.
+      expect(git(f.repoPath, ['branch', '-D', `adea/${worktree.name}`]).code).toBe(0)
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('a worktree whose folder is missing', () => {
+  test('is kept while the folder that held it is missing too', async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const base = join(f.workspace, 'drive')
+      mkdirSync(base)
+      const { worktree } = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: base,
+      })
+      renameSync(base, join(f.root, 'unmounted'))
+      await expect(planRemoval(f, worktree, true)).rejects.toThrow(
+        'the folder that holds the worktree is missing'
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('submodules of a worktree', () => {
+  test('changes and unpushed commits in one keep the worktree', async () => {
+    const f = fixture()
+    try {
+      const library = initRepo(join(f.root, 'library'))
+      const local = ['-c', 'protocol.file.allow=always']
+      git(f.repoPath, [...local, 'submodule', '--quiet', 'add', library, 'lib'])
+      // The person hides submodules from status.
+      git(f.repoPath, ['config', '-f', '.gitmodules', 'submodule.lib.ignore', 'all'])
+      git(f.repoPath, ['add', '.'])
+      git(f.repoPath, ['commit', '-q', '-m', 'add a submodule'])
+      const worktree = await createdWorktree(f)
+      const root = worktree.canonicalRoot
+      const submoduleWork = async () => (await planRemoval(f, worktree, true)).facts.submoduleWork
+      // Never checked out here: nothing to lose.
+      expect(await submoduleWork()).toEqual([])
+      git(root, [...local, 'submodule', '--quiet', 'update', '--init'])
+      const lib = join(root, 'lib')
+      expect(existsSync(join(lib, 'README.md'))).toBe(true)
+      expect(await submoduleWork()).toEqual([])
+
+      writeFileSync(join(lib, 'README.md'), 'edited\n')
+      expect(await submoduleWork()).toEqual(['lib'])
+      git(lib, ['commit', '-qam', 'work'])
+      expect(await submoduleWork()).toEqual(['lib'])
+      // The project pointing at the commit does not save it either.
+      git(root, ['commit', '-q', '-m', 'bump', '--', 'lib'])
+      const plan = await planRemoval(f, worktree, true)
+      expect(plan.blockers.map((blocker) => blocker.detail)).toEqual([
+        'submodule work is saved nowhere else, push it first: lib',
+      ])
+
+      git(lib, ['push', '-q', 'origin', 'HEAD:refs/heads/work'])
+      expect((await removeWorktree(f, worktree)).state).toBe('completed')
+    } finally {
+      f.cleanup()
+    }
+    // Several plans and a removal, each made of many git commands.
+  }, 20_000)
+
+  test('commits in one the branch no longer has keep the worktree', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      const root = worktree.canonicalRoot
+      const library = initRepo(join(f.root, 'library'))
+      const add = ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', library]
+      git(root, ['checkout', '-q', '-b', 'with-lib'])
+      git(root, [...add, 'lib'])
+      git(root, ['commit', '-q', '-m', 'add a submodule'])
+      const lib = join(root, 'lib')
+      const submoduleWork = async () => (await planRemoval(f, worktree, true)).facts.submoduleWork
+      const back = `adea/${worktree.name}`
+      git(root, ['checkout', '-q', back])
+      // Its folder stays, untracked, with nothing in it that the library lacks.
+      expect(await submoduleWork()).toEqual([])
+      git(lib, ['commit', '-q', '--allow-empty', '-m', 'work'])
+      expect(await submoduleWork()).toEqual(['lib'])
+      // A clone that never got as far as a commit holds nothing.
+      rmSync(join(f.repoPath, '.git', 'worktrees', worktree.name, 'modules', 'lib'), {
+        recursive: true,
+      })
+      git(root, [
+        'init',
+        '-q',
+        '--bare',
+        join(f.repoPath, '.git', 'worktrees', worktree.name, 'modules', 'half'),
+      ])
+      expect(await submoduleWork()).toEqual([])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a repository committed as a plain folder keeps the worktree', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      // `git add .` over a cloned repository records only its commit: no `.gitmodules`, no files.
+      initRepo(join(worktree.canonicalRoot, 'tools', 'inner copy'))
+      git(worktree.canonicalRoot, ['add', '.'])
+      git(worktree.canonicalRoot, ['commit', '-q', '-m', 'add a repository'])
+      const plan = await planRemoval(f, worktree, true)
+      expect(plan.facts.dirty).toBe(false)
+      expect(plan.blockers.map((blocker) => blocker.detail)).toEqual([
+        'submodule work is saved nowhere else, push it first: tools/inner copy',
+      ])
+    } finally {
+      f.cleanup()
+    }
   })
 })
 

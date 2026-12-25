@@ -57,4 +57,26 @@ describe('an operator answering at the last moment', () => {
       expect(lines.join('\n')).not.toContain('was not answered in time')
       expect(readRelayApprovals(dataDir)).toEqual({ pending: [], decisions: {} })
     })
+
+  test('a request answered on another machine stops waiting here', async () => {
+    const dataDir = scratch()
+    const lines: string[] = []
+    const elsewhere = new AbortController()
+    let clock = 0
+    const confirm = createOperatorApproval({
+      dataDir,
+      log: (line) => lines.push(line),
+      waitMs: 60_000,
+      pollMs: 1_000,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+        if (clock === 2_000) elsewhere.abort()
+      },
+    })
+    expect(await confirm(prompt, elsewhere.signal)).toBe(false)
+    expect(clock).toBe(2_000)
+    expect(lines.join('\n')).not.toContain('was not answered in time')
+    expect(readRelayApprovals(dataDir)).toEqual({ pending: [], decisions: {} })
+  })
 })

@@ -59,6 +59,7 @@ test('a re-read timeline keeps a reply being typed', async () => {
         items={items() as never}
         loading={false}
         client={{} as never}
+        storage={{ loadComment: () => '', saveComment: () => {} }}
         now={Date.parse(NOW)}
         actions={{} as never}
         onItem={() => {}}
@@ -113,6 +114,7 @@ test('the keyboard keeps its place through a comment, a reply and a resolve', as
         items={items() as never}
         loading={false}
         client={client as never}
+        storage={{ loadComment: () => '', saveComment: () => {} }}
         now={Date.parse(NOW)}
         actions={{} as never}
         onItem={onItem as never}
@@ -150,6 +152,59 @@ test('the keyboard keeps its place through a comment, a reply and a resolve', as
   button('Comment')!.click()
   await until(() => button('Comment')!.disabled, 'the comment to post')
   await until(() => focused() === 'Comment', 'focus on the comment field')
+  dispose()
+  host.remove()
+})
+
+test('Enter that ends an input method composition does not send a thread reply', async () => {
+  // Regression: picking a Japanese or Chinese candidate with Enter posted the unfinished reply.
+  const sent: string[] = []
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <Conversation
+        pr={
+          { id: 'gh:acme/widgets#8', state: 'open', createdAt: NOW, authorIsAgent: false } as never
+        }
+        items={timeline() as never}
+        loading={false}
+        client={
+          {
+            threadReply: async (_pr: string, _thread: string, body: string) => {
+              sent.push(body)
+              return timeline()[1]
+            },
+          } as never
+        }
+        storage={{ loadComment: () => '', saveComment: () => {} }}
+        now={Date.parse(NOW)}
+        actions={{ notify: () => {} } as never}
+        onItem={() => {}}
+      />
+    ),
+    host
+  )
+  const field = () =>
+    host.querySelector<HTMLInputElement>(
+      'input[aria-label="Reply to the thread on src/a.ts line 3"]'
+    )
+  await until(() => field() !== null, 'the thread reply field')
+  field()!.value = 'なぜ'
+  field()!.dispatchEvent(new Event('input', { bubbles: true }))
+  await until(() => host.textContent!.includes('Reply'), 'the Reply button')
+  const enter = (isComposing: boolean) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'isComposing', { value: isComposing })
+    field()!.dispatchEvent(event)
+  }
+  enter(true)
+  await promisesSettled()
+  expect(sent).toEqual([])
+  enter(false)
+  await until(() => sent.length === 1, 'the reply')
+  expect(sent).toEqual(['なぜ'])
+
   dispose()
   host.remove()
 })

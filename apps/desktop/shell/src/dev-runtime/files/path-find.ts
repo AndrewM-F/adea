@@ -90,10 +90,27 @@ const BOUNDARY = new Set(['/', '-', '_', '.', ' '])
  */
 export function fuzzyPathScore(candidate: string, needle: string): number | undefined {
   const filenameStart = candidate.lastIndexOf('/') + 1
+  const leftmost = scoreFrom(candidate, needle, 0, filenameStart)
+  if (leftmost === undefined) return undefined
+  // The leftmost match spends the first letters on the folders: the text as typed, or a match
+  // inside the file name, counts when it is better.
+  const inName = candidate.indexOf(needle, filenameStart)
+  const typed = inName === -1 ? candidate.lastIndexOf(needle) : inName
+  const later = scoreFrom(candidate, needle, typed === -1 ? filenameStart : typed, filenameStart)
+  const whole = typed === filenameStart && typed + needle.length === candidate.length
+  return Math.max(leftmost, later ?? 0) + (whole ? 10 : 0)
+}
+
+function scoreFrom(
+  candidate: string,
+  needle: string,
+  start: number,
+  filenameStart: number
+): number | undefined {
   let score = 0
   let at = 0
   let previous = -2
-  for (let index = 0; index < candidate.length && at < needle.length; index += 1) {
+  for (let index = start; index < candidate.length && at < needle.length; index += 1) {
     if (candidate[index] !== needle[at]) continue
     if (index === previous + 1) score += 8
     if (index === 0 || BOUNDARY.has(candidate[index - 1] as string)) score += 10

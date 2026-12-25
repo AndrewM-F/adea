@@ -43,6 +43,7 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Table as TableIcon,
 } from '@lucide/solid'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -63,7 +64,7 @@ import type { DevRuntimeService } from '../platform'
 import { createRuntimeAnswered, runtimeStoppedText } from '../runtime-answered'
 import { createShownResource } from '../shown-resource'
 import { CcusageMark } from './ccusage-mark'
-import { StackedBars } from './stacked-bars'
+import { StackedBars, type StackedSeries } from './stacked-bars'
 import { createUsageClient, UsageClientError, type UsageClient } from './client'
 import {
   USAGE_PERIODS,
@@ -91,6 +92,7 @@ import {
 import './usage-app.css'
 
 const CCUSAGE_URL = 'https://github.com/ccusage/ccusage'
+const RESCAN_NOTICE = 'usage-rescan'
 const PREFERENCES_KEY = 'adea.usage.preferences.v1'
 
 type Preferences = {
@@ -178,7 +180,15 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   const storage =
     props.storage ??
     (typeof localStorage === 'undefined' ? undefined : (localStorage as UsageStorage))
-  const now = () => props.now?.() ?? new Date()
+  // A view left open moves on with the clock: "Updated" ages, and midnight starts a new day.
+  const [tick, setTick] = createSignal(0)
+  const now = () => {
+    tick()
+    return props.now?.() ?? new Date()
+  }
+  const ticker = setInterval(() => setTick((count) => count + 1), 30_000)
+  onCleanup(() => clearInterval(ticker))
+  const today = createMemo(() => localDay(now()))
   const [preferences, setPreferencesSignal] = createSignal(readPreferences(storage))
   const setPreferences = (next: Partial<Preferences>) => {
     const merged = { ...preferences(), ...next }
@@ -217,7 +227,8 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
 
   const query = createMemo(() => {
     if (!status()?.enabled) return undefined
-    const range = rangeFor(preferences().rangeDays, now())
+    today()
+    const range = rangeFor(preferences().rangeDays, untrack(now))
     return {
       granularity: PERIOD_GRANULARITY[period()],
       ...range,
@@ -233,6 +244,18 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   const reports = new Map<string, Promise<UsageReport>>()
   let rescannedRound = 0
   const requestKey = ({ token, ...request }: ReportRequest) => JSON.stringify([token, request])
+  /** The last round whose failed rescan was told; a report on screen stays, so a toast says it. */
+  let toldRound = 0
+  const rescanFailed = (round: number, error: unknown) => {
+    // Later requests take the host's saved scan again; Refresh asks for another rescan.
+    rescannedRound = Math.max(rescannedRound, round)
+    if (toldRound >= round || !shownReport() || !shownDaily()) return
+    toldRound = round
+    notifyError("Usage couldn't be updated", {
+      key: RESCAN_NOTICE,
+      ...(error instanceof Error ? { description: error.message } : {}),
+    })
+  }
   const loadReport = (request: ReportRequest): Promise<UsageReport> => {
     const key = requestKey(request)
     const known = reports.get(key)
@@ -245,10 +268,13 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     reports.set(key, load)
     load.then(
       () => {
-        if (refresh) rescannedRound = Math.max(rescannedRound, token)
+        if (!refresh) return
+        rescannedRound = Math.max(rescannedRound, token)
+        dismissNotice(RESCAN_NOTICE)
       },
-      () => {
+      (error: unknown) => {
         if (reports.get(key) === load) reports.delete(key)
+        if (refresh) rescanFailed(token, error)
       }
     )
     return load
@@ -266,13 +292,12 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     { equals: (a, b) => (a && b ? requestKey(a) === requestKey(b) : a === b) }
   )
   const [daily] = createShownResource(dailyQuery, loadReport, { identity: 'any' })
-  // A resource read throws once it has failed, so the view reads these instead: the value only
-  // when it loaded and still answers the current query (a new period or range shows the scanning
-  // state rather than the previous report under the new labels).
+  // The value only when it still answers the current query (a new period or range shows the
+  // scanning state rather than the previous report under the new labels). A scan that failed keeps
+  // the report from before it, which says how old it is.
   const shown = (resource: typeof report, granularity?: 'daily') => {
-    if (resource.state !== 'ready' && resource.state !== 'refreshing') return undefined
     const current = query()
-    const value = resource()
+    const value = resource.latest
     if (!current || !value) return undefined
     return reportMatches(value, { ...current, granularity: granularity ?? current.granularity })
       ? value
@@ -296,19 +321,26 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
           )
     }
   )
-  const reportError = () => report.error ?? daily.error
+  const rangeLabel = () =>
+    USAGE_RANGES.find((range) => range.days === preferences().rangeDays)?.label ?? ''
+  // An error takes the page only when there is no report to keep.
+  const reportError = () =>
+    shownReport() && shownDaily() ? undefined : (report.error ?? daily.error)
   // The host answers from its saved scan at once, even an old one; an old one is shown while one
   // fresh scan runs behind it (once per saved scan, so a failing scan is not retried in a loop).
-  let refreshedFor: string | undefined
+  // The daily report and the 5-hour blocks come from two scans, so the shown one is checked too.
+  const refreshedFor = new Set<string>()
   createEffect(
     () => {
-      const current = shownDaily()
-      if (!current || report.loading || daily.loading) return undefined
-      return reportStale(current, now()) ? current : undefined
+      const reads = [shownDaily(), shownReport()]
+      if (!reads[0] || report.loading || daily.loading) return undefined
+      return reads.find(
+        (read) => read && reportStale(read, untrack(now)) && !refreshedFor.has(read.generatedAt)
+      )
     },
     (current) => {
-      if (!current || refreshedFor === current.generatedAt) return
-      refreshedFor = current.generatedAt
+      if (!current) return
+      refreshedFor.add(current.generatedAt)
       setRefreshToken((token) => token + 1)
     }
   )
@@ -333,9 +365,15 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     setSettingsOpen(false)
     try {
       setStatus(await props.client.setEnabled(false))
-    } finally {
-      props.onTurnedOff?.()
+    } catch (error) {
+      notifyError("Usage couldn't be turned off", {
+        key: 'usage-turn-off',
+        ...(error instanceof Error ? { description: error.message } : {}),
+      })
+      return
     }
+    dismissNotice('usage-turn-off')
+    props.onTurnedOff?.()
   }
 
   const open = (url: string) =>
@@ -460,7 +498,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               : ''}
           </span>
           <Branch>
-            <Match when={reportError()}>
+            <Match when={reportError() && !(shownReport() && shownDaily())}>
               <ReportError
                 error={reportError()}
                 onRetry={() => setRefreshToken((token) => token + 1)}
@@ -473,7 +511,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               <div class="dev-usage--center">
                 <EmptyState
                   icon={<ChartColumn aria-hidden="true" />}
-                  title="No agent transcripts on this computer yet"
+                  title={`No usage in the ${rangeLabel().toLowerCase()}`}
                   detail="Run an agent session, then refresh."
                   action={() => setRefreshToken((token) => token + 1)}
                   actionLabel="Refresh"
@@ -488,10 +526,9 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
                 measure={props_measure(preferences().showCost, measure())}
                 setMeasure={setMeasure}
                 showCost={preferences().showCost}
-                today={localDay(now())}
-                rangeLabel={
-                  USAGE_RANGES.find((range) => range.days === preferences().rangeDays)?.label ?? ''
-                }
+                today={today()}
+                now={now()}
+                rangeLabel={rangeLabel()}
                 onlinePrices={preferences().onlinePrices}
                 onOnlinePrices={() => setPreferences({ onlinePrices: true })}
                 unpricedNoteDismissed={preferences().unpricedNoteDismissed}
@@ -614,6 +651,15 @@ function Bar(props: { percent: number; color: string; class: string }) {
   )
 }
 
+/** An estimated cost; tokens that no price list covers cost an unknown amount, not $0.00. */
+function Cost(props: { micros: string }) {
+  return (
+    <Show when={props.micros !== '0'} fallback={<span class="dev-usage__muted">No price</span>}>
+      {formatCost(props.micros)}
+    </Show>
+  )
+}
+
 const CONSENT_NOTICE = 'usage-turn-on'
 
 function ConsentCard(props: {
@@ -693,20 +739,20 @@ function ConsentCard(props: {
   )
 }
 
+const reportErrorText = (error: unknown) =>
+  String((error as Error)?.message).includes('digest')
+    ? 'ccusage failed verification. Toggle Usage to reinstall.'
+    : error instanceof UsageClientError && error.code === 'timeout'
+      ? 'Timed out. Try a shorter range.'
+      : ((error as Error)?.message ?? 'Usage could not run.')
+
 function ReportError(props: { error: unknown; onRetry(): void }) {
-  const code = () => (props.error instanceof UsageClientError ? props.error.code : 'unavailable')
-  const message = () =>
-    String((props.error as Error)?.message).includes('digest')
-      ? 'ccusage failed verification. Toggle Usage to reinstall.'
-      : code() === 'timeout'
-        ? 'Timed out. Try a shorter range.'
-        : ((props.error as Error)?.message ?? 'Usage could not run.')
   return (
     <div class="dev-usage--center">
       <EmptyState
         announceAs="alert"
         title="Usage couldn't run"
-        detail={message()}
+        detail={reportErrorText(props.error)}
         action={props.onRetry}
         actionLabel="Try again"
       />
@@ -722,6 +768,7 @@ function UsageBody(props: {
   setMeasure(measure: 'cost' | 'tokens'): void
   showCost: boolean
   today: string
+  now: Date
   rangeLabel: string
   onlinePrices: boolean
   onOnlinePrices(): void
@@ -734,6 +781,12 @@ function UsageBody(props: {
   const today = createMemo(() => todayTotals(props.daily, props.today))
   const hidden = createMemo(() => new Set(props.hiddenAgents))
   const series = createMemo(() => chartSeries(props.report, props.measure, hidden()))
+  // The bars' values as a table: what a keyboard or a screen reader reads the chart by.
+  const [asTable, setAsTable] = createSignal(false)
+  const formatValue = (value: number) => {
+    const scaled = String(Math.round(value * 1_000_000))
+    return props.measure === 'cost' ? formatCost(scaled) : formatTokens(scaled)
+  }
   const colorOrder = createMemo(() => agentOrder(props.report, props.measure))
   // Models without a price are a toast, so the report never moves under it. Its buttons are
   // conveniences: online prices are also in Usage settings, and the Cost tile keeps the count.
@@ -756,7 +809,9 @@ function UsageBody(props: {
       title: unpricedTitle(models.length, online ? 'public' : 'bundled'),
       description: online
         ? `${models.slice(0, 6).join(', ')}${models.length > 6 ? '…' : ''}`
-        : "Their tokens count; their cost doesn't.",
+        : models.length === 1
+          ? "Its tokens count; its cost doesn't."
+          : "Their tokens count; their cost doesn't.",
       tone: 'info',
       persistent: true,
       action: () => (
@@ -822,42 +877,61 @@ function UsageBody(props: {
           <SessionTable report={props.report} showCost={props.showCost} />
         </Match>
         <Match when={props.period === 'blocks'}>
-          <BlocksList report={props.report} showCost={props.showCost} />
+          <BlocksList report={props.report} showCost={props.showCost} now={props.now} />
         </Match>
         <Match when={true}>
           <div class="dev-usage__grid">
             <section class="dev-usage__card dev-usage__chart" aria-labelledby="usage-chart-title">
               <div class="dev-usage__card-head">
                 <h2 id="usage-chart-title" class="dev-usage__card-title">
-                  {props.measure === 'cost' ? 'Estimated cost' : 'Tokens (millions)'} by agent
+                  {props.measure === 'cost' ? 'Estimated cost' : 'Tokens'} by agent
                 </h2>
-                <Show when={props.showCost}>
-                  <ToggleGroup
-                    aria-label="Measure"
-                    value={props.measure}
-                    onChange={(value: string | null) =>
-                      value && props.setMeasure(value as 'cost' | 'tokens')
-                    }
+                <div class="dev-usage__controls">
+                  <Show when={props.showCost}>
+                    <ToggleGroup
+                      aria-label="Measure"
+                      value={props.measure}
+                      onChange={(value: string | null) =>
+                        value && props.setMeasure(value as 'cost' | 'tokens')
+                      }
+                    >
+                      <ToggleGroupItem value="cost">Cost</ToggleGroupItem>
+                      <ToggleGroupItem value="tokens">Tokens</ToggleGroupItem>
+                    </ToggleGroup>
+                  </Show>
+                  <ActionButton
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Show values"
+                    aria-pressed={asTable() ? 'true' : 'false'}
+                    tooltip={asTable() ? 'Show the chart' : 'Show the values as a table'}
+                    onClick={() => setAsTable(!asTable())}
                   >
-                    <ToggleGroupItem value="cost">Cost</ToggleGroupItem>
-                    <ToggleGroupItem value="tokens">Tokens</ToggleGroupItem>
-                  </ToggleGroup>
-                </Show>
+                    <TableIcon aria-hidden="true" />
+                  </ActionButton>
+                </div>
               </div>
-              <StackedBars
-                labels={series().labels}
-                series={series().series}
-                format={(value) =>
-                  props.measure === 'cost'
-                    ? formatCost(String(Math.round(value * 1_000_000)))
-                    : `${Math.round(value)}M`
+              <Show
+                when={!asTable()}
+                fallback={
+                  <ChartValues
+                    labels={series().labels}
+                    series={series().series}
+                    format={formatValue}
+                  />
                 }
-                summary={
-                  props.measure === 'cost'
-                    ? 'Estimated cost per period, stacked by agent'
-                    : 'Tokens per period in millions, stacked by agent'
-                }
-              />
+              >
+                <StackedBars
+                  labels={series().labels}
+                  series={series().series}
+                  format={formatValue}
+                  summary={
+                    props.measure === 'cost'
+                      ? 'Estimated cost per period, stacked by agent'
+                      : 'Tokens per period, stacked by agent'
+                  }
+                />
+              </Show>
             </section>
             <SourcesCard
               daily={props.daily}
@@ -866,10 +940,61 @@ function UsageBody(props: {
               onToggle={props.onToggleAgent}
             />
           </div>
-          <AgentTable daily={props.daily} showCost={props.showCost} rangeLabel={props.rangeLabel} />
+          <AgentTable
+            daily={props.daily}
+            colors={colorOrder()}
+            showCost={props.showCost}
+            rangeLabel={props.rangeLabel}
+          />
         </Match>
       </Branch>
     </>
+  )
+}
+
+/** The chart's numbers, one row per period, newest first. */
+function ChartValues(props: {
+  labels: readonly string[]
+  series: readonly StackedSeries[]
+  format: (value: number) => string
+}) {
+  const rows = createMemo(() =>
+    props.labels
+      .map((label, index) => {
+        const values = props.series.map((entry) => entry.data[index] ?? 0)
+        return { label, values, total: values.reduce((sum, value) => sum + value, 0) }
+      })
+      .toReversed()
+  )
+  return (
+    <div class="dev-usage__table-scroll">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Period</TableHead>
+            <For each={props.series}>
+              {(entry) => <TableHead class="text-end">{entry.label}</TableHead>}
+            </For>
+            <TableHead class="text-end">Total</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <For each={rows()}>
+            {(row) => (
+              <TableRow>
+                <TableCell>
+                  <span class="dev-usage__period">{row.label}</span>
+                </TableCell>
+                <For each={row.values}>
+                  {(value) => <TableNumericCell>{props.format(value)}</TableNumericCell>}
+                </For>
+                <TableNumericCell>{props.format(row.total)}</TableNumericCell>
+              </TableRow>
+            )}
+          </For>
+        </TableBody>
+      </Table>
+    </div>
   )
 }
 
@@ -908,13 +1033,19 @@ function SourcesCard(props: {
         </For>
       </ul>
       <p class="dev-usage__muted dev-usage__small">
-        Agents with no transcripts on this computer aren't listed.
+        Agents with no use in this range aren't listed.
       </p>
     </section>
   )
 }
 
-function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: string }) {
+function AgentTable(props: {
+  daily: UsageReport
+  /** The chart's agent order, so a row's dot has its bar's colour. */
+  colors: readonly string[]
+  showCost: boolean
+  rangeLabel: string
+}) {
   const [open, setOpen] = createSignal<string>()
   // Totals and order are worked out once per report, not again for every row.
   const order = createMemo(() => agentOrder(props.daily, props.showCost ? 'cost' : 'tokens'))
@@ -972,7 +1103,7 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
                     </TableCell>
                     <TableCell>
                       <span class="dev-usage__agent">
-                        <AgentDot color={agentColor(row.agent, order())} />
+                        <AgentDot color={agentColor(row.agent, props.colors)} />
                         <span class="max-w-80 truncate" title={agentName(row.agent)}>
                           {agentName(row.agent)}
                         </span>
@@ -992,7 +1123,7 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
                         <Bar
                           class="dev-usage__share"
                           percent={row.share}
-                          color={agentColor(row.agent, order())}
+                          color={agentColor(row.agent, props.colors)}
                         />
                         <span class="dev-usage__muted dev-usage__small">{row.share}%</span>
                       </TableCell>
@@ -1105,20 +1236,13 @@ function SessionTable(props: { report: UsageReport; showCost: boolean }) {
   )
 }
 
-/** A table row's cost; usage with no known price says so instead of reading as free. */
-function Cost(props: { micros: string }) {
-  return (
-    <Show when={props.micros !== '0'} fallback={<span class="dev-usage__muted">No price</span>}>
-      {formatCost(props.micros)}
-    </Show>
-  )
-}
-
-function BlocksList(props: { report: UsageReport; showCost: boolean }) {
+function BlocksList(props: { report: UsageReport; showCost: boolean; now: Date }) {
   const blocks = createMemo(() =>
     (props.report.blocks ?? []).filter((block) => !block.gap).toReversed()
   )
-  const active = () => blocks().find((block) => block.active)
+  // A saved scan can be hours old: a window that has ended since is not the active one.
+  const active = () =>
+    blocks().find((block) => block.active && Date.parse(block.endTime) > props.now.getTime())
   return (
     <>
       <Show when={active()}>
@@ -1127,7 +1251,7 @@ function BlocksList(props: { report: UsageReport; showCost: boolean }) {
             Math.min(
               100,
               Math.round(
-                ((Date.now() - Date.parse(block().startTime)) /
+                ((props.now.getTime() - Date.parse(block().startTime)) /
                   (Date.parse(block().endTime) - Date.parse(block().startTime))) *
                   100
               )
@@ -1154,7 +1278,7 @@ function BlocksList(props: { report: UsageReport; showCost: boolean }) {
               <Meter value={elapsed()} aria-label="Time used in this window" hideValue />
               <Show when={block().projection}>
                 <p class="dev-usage__muted dev-usage__small">
-                  {block().projection!.remainingMinutes} min left
+                  {Math.ceil((Date.parse(block().endTime) - props.now.getTime()) / 60_000)} min left
                   <Show when={block().burnRateCostMicrosPerHour && props.showCost}>
                     {' '}
                     · {formatCost(block().burnRateCostMicrosPerHour!)} an hour

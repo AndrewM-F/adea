@@ -7,6 +7,7 @@ import {
 } from '@adea-ai/state/async-resource'
 import { refreshGap } from '../../../lib/data-use'
 import { offlineStatus } from '../../../lib/offline/status'
+import { onNoticeArrived } from '../../../lib/push/arrived'
 import { loadRemoteApprovals } from '../../../lib/remote-approvals'
 import { loadRemoteAgents } from '../../../lib/remote-chat'
 import { loadRemoteBriefing, loadRemoteUsage } from '../../../lib/remote-home'
@@ -97,6 +98,7 @@ export function createHomeReadings() {
     setNow(Date.now())
     for (const reading of all) if (!reading.busy()) reading.refresh()
   }
+  onNoticeArrived(refresh)
   const busy = createMemo(() => all.some((reading) => reading.busy()))
   /** The oldest reading on the page: nothing shown is older than this. */
   const readAt = createMemo(() => {

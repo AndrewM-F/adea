@@ -14,6 +14,7 @@ import {
   createMachineFence,
   executionAccess,
   findMachineTarget,
+  hasPrerequisites,
   listMachineHarnesses,
   listMachineRoots,
   listMachines,
@@ -60,6 +61,7 @@ import { harnessInstallCommand } from '@adea-ai/types/harness-catalog'
 import { LOCAL_FOLDER_HOST_ID, sshFolderHostId } from '@adea-ai/types/machine-host'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -202,15 +204,17 @@ function SectionLoading(props: { label: string }) {
 
 export function MachineSettings(props: MachineSettingsProps) {
   const [listed, setListed] = createSignal<readonly MachineTarget[]>()
+  const [incomplete, setIncomplete] = createSignal(false)
   let disposed = false
   onCleanup(() => {
     disposed = true
   })
   const reload = async () => {
     const found = runtimeReady(props.runtime)
-      ? await listMachines(props.runtime).catch(() => ({ ssh: [], direct: [], peers: [] }))
-      : { ssh: [], direct: [], peers: [] }
+      ? await listMachines(props.runtime)
+      : { ssh: [], direct: [], peers: [], incomplete: false }
     if (disposed) return
+    setIncomplete(found.incomplete)
     setListed(
       machineTargets({
         ...found,
@@ -265,7 +269,15 @@ export function MachineSettings(props: MachineSettingsProps) {
     </Show>
   )
   const access = () => machineAccess(selected(), runtimeReady(props.runtime))
+  /** Why no machine is selected: undefined while the list is still being read. */
+  const missing = () =>
+    listed() === undefined || selected()
+      ? undefined
+      : incomplete()
+        ? "Couldn't read your machines"
+        : 'That machine is no longer listed'
   const readOnlyReason = () => {
+    if (!selected()) return missing() && `${missing()}.`
     const current = access()
     return current.writable ? undefined : current.why
   }
@@ -282,7 +294,7 @@ export function MachineSettings(props: MachineSettingsProps) {
         <MachineTarget
           targets={targets()}
           selected={selected()}
-          missing={listed() !== undefined && !selected()}
+          missing={missing()}
           onSelect={(target) => selectMachineSettingsTarget(target.id)}
         />
       </Show>
@@ -447,7 +459,8 @@ function OnThisComputer(props: {
 function MachineTarget(props: {
   targets: readonly MachineTarget[]
   selected: MachineTarget | undefined
-  missing: boolean
+  /** Why no machine is selected, once the machines were read. */
+  missing: string | undefined
   onSelect: (target: MachineTarget) => void
 }) {
   return (
@@ -470,9 +483,7 @@ function MachineTarget(props: {
               <Text as="span" variant="label">
                 {props.selected
                   ? `Settings for ${props.selected.title}`
-                  : props.missing
-                    ? 'That machine is no longer listed'
-                    : 'Settings for This computer'}
+                  : (props.missing ?? 'Settings')}
               </Text>
             </span>
             <Show when={props.selected?.descriptor}>
@@ -496,30 +507,36 @@ function MachineTarget(props: {
             <ChevronDown aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent hideArrow>
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Machines</DropdownMenuLabel>
-              <For each={props.targets} keyed={(target) => target.id}>
-                {(target) => (
-                  <DropdownMenuItem
-                    data-machine-target={target().id}
-                    onSelect={() => props.onSelect(target())}
-                  >
-                    <span
-                      class={target().off ? 'flex text-destructive' : 'flex text-muted-foreground'}
-                    >
-                      <HostKindIcon kind={target().kind} off={target().off} />
-                    </span>
-                    <span class="min-w-0 truncate" title={target().title}>
-                      {target().title}
-                    </span>
-                    <Show when={target().id === props.selected?.id}>
-                      <Check class="ms-auto size-4" aria-hidden="true" />
-                      <span class="sr-only">(selected)</span>
-                    </Show>
-                  </DropdownMenuItem>
-                )}
-              </For>
-            </DropdownMenuGroup>
+            <MenuSearch items={props.targets} text={(target) => target.title}>
+              {(shown) => (
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Machines</DropdownMenuLabel>
+                  <For each={shown()} keyed={(target) => target.id}>
+                    {(target) => (
+                      <DropdownMenuItem
+                        data-machine-target={target().id}
+                        onSelect={() => props.onSelect(target())}
+                      >
+                        <span
+                          class={
+                            target().off ? 'flex text-destructive' : 'flex text-muted-foreground'
+                          }
+                        >
+                          <HostKindIcon kind={target().kind} off={target().off} />
+                        </span>
+                        <span class="min-w-0 truncate" title={target().title}>
+                          {target().title}
+                        </span>
+                        <Show when={target().id === props.selected?.id}>
+                          <Check class="ms-auto size-4" aria-hidden="true" />
+                          <span class="sr-only">(selected)</span>
+                        </Show>
+                      </DropdownMenuItem>
+                    )}
+                  </For>
+                </DropdownMenuGroup>
+              )}
+            </MenuSearch>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -571,7 +588,6 @@ function MachineExecution(props: {
     const current = snapshot()
     return current ? withReport(current.projectCapabilities) : undefined
   }
-  const sshOnly = () => props.target.id.startsWith('ssh:')
   const [readinessMode, setReadinessMode] = createSignal<ExecutionMode>()
   /** The mode whose readiness shows: the one picked here, a shortcut's, else the default. */
   const shownMode = (): ExecutionMode =>
@@ -600,10 +616,12 @@ function MachineExecution(props: {
     void read()
     // A read only: installs are the person's click in the readiness list. A machine reached only
     // over SSH has nothing that could answer, so it is never asked.
-    if (!sshOnly()) void prerequisites.read(props.target.id).catch(() => undefined)
+    if (hasPrerequisites(props.target))
+      void prerequisites.read(props.target.id).catch(() => undefined)
   })
+  // Saved elsewhere, or read again after a save here: another machine's default comes with its target.
   createEffect(
-    () => props.localExecutionMode,
+    () => `${props.localExecutionMode} ${props.target.storedMode}`,
     () => void read(),
     { defer: true }
   )
@@ -634,6 +652,8 @@ function MachineExecution(props: {
       restoreFocus()
     }
   }
+  /** GitButler runs on this computer: never on Windows, and it does nothing for another machine. */
+  const gitButlerRuns = () => local() && snapshot()?.gitbutler?.gitbutler.state !== 'unavailable'
   // The row's subtitle: what the chosen mode does, or why there is no choice to show.
   const defaultModeText = () => {
     const current = snapshot()
@@ -643,7 +663,9 @@ function MachineExecution(props: {
           ? "This computer's execution settings aren't available right now."
           : "This machine's execution settings aren't available right now."
         : undefined
-    const text = EXECUTION_MODE_DESCRIPTIONS[current.defaultMode]
+    const text = `${EXECUTION_MODE_DESCRIPTIONS[current.defaultMode]}${
+      current.defaultMode === 'local' && gitButlerRuns() ? ' Best with GitButler.' : ''
+    }`
     return current.origin === 'legacy' && local()
       ? `${text} From your earlier Worktrees setting.`
       : text
@@ -683,7 +705,7 @@ function MachineExecution(props: {
         </SettingsRow>
       </SettingsSection>
       <Show
-        when={!sshOnly()}
+        when={hasPrerequisites(props.target)}
         fallback={
           <SettingsSection title="Readiness" bodyLayout="content">
             <EmptyDescription role="status">
@@ -721,16 +743,18 @@ function MachineExecution(props: {
         />
         <SettingsSection title="This computer">
           {props.localRows?.()}
-          <SettingsRow label="GitButler" description="Branch manager for Local sessions.">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => props.onOpenSourceControl()}
-            >
-              Open Source control
-            </Button>
-          </SettingsRow>
+          <Show when={gitButlerRuns()}>
+            <SettingsRow label="GitButler" description="Branch manager for Local sessions.">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => props.onOpenSourceControl()}
+              >
+                Open Source control
+              </Button>
+            </SettingsRow>
+          </Show>
         </SettingsSection>
       </Show>
     </>
@@ -812,16 +836,13 @@ function ProjectOverrides(props: {
   onCleanup(() => {
     disposed = true
   })
+  const [failed, setFailed] = createSignal<string>()
   const read = async () => {
-    if (!runtimeReady(props.runtime)) {
-      setProjects([])
-      return
-    }
     try {
       const listed = await listProjectOverrides(props.runtime)
       if (!disposed) setProjects(listed)
-    } catch {
-      if (!disposed) setProjects([])
+    } catch (failure) {
+      if (!disposed) setFailed(errorText(failure, "Couldn't read the projects."))
     }
   }
   onSettled(() => void read())
@@ -874,7 +895,14 @@ function ProjectOverrides(props: {
       <Show
         when={(rows()?.length ?? 0) > 0}
         fallback={
-          <Show when={rows()} fallback={<SectionLoading label="Reading projects" />}>
+          <Show
+            when={rows()}
+            fallback={
+              <Show when={failed()} fallback={<SectionLoading label="Reading projects" />}>
+                {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
+              </Show>
+            }
+          >
             <EmptyDescription>No projects on this computer yet.</EmptyDescription>
           </Show>
         }
@@ -1133,6 +1161,7 @@ function ApprovedFolders(props: {
   runtime?: DevRuntimeService
 }) {
   const [roots, setRoots] = createSignal<readonly MachineRoot[]>()
+  const [failed, setFailed] = createSignal<string>()
   const fence = createMachineFence()
   onSettled(() => {
     const request = fence.begin(props.target.id)
@@ -1140,14 +1169,21 @@ function ApprovedFolders(props: {
       (found) => {
         if (request.current()) setRoots(found)
       },
-      () => {
-        if (request.current()) setRoots([])
+      (error: unknown) => {
+        if (request.current()) setFailed(errorText(error, "Couldn't read the folders."))
       }
     )
   })
   return (
     <SettingsSection title="Approved folders" help="ADEA works only inside folders you approve.">
-      <Show when={roots()} fallback={<SectionLoading label="Reading folders" />}>
+      <Show
+        when={roots()}
+        fallback={
+          <Show when={failed()} fallback={<SectionLoading label="Reading folders" />}>
+            {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
+          </Show>
+        }
+      >
         {(found) => (
           <Show
             when={found().length > 0}

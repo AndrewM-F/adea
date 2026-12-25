@@ -502,6 +502,63 @@ test('history shows a step’s output, and a reject that needs a reason waits fo
   expect(calls).toEqual(['decide:ship:reject:Tests are red'])
 })
 
+test('a reason being typed stays while the run is read again', async () => {
+  const twoApprovals = automation({
+    spec: {
+      ...automation().spec,
+      steps: [
+        { id: 'ship', title: 'Ship it', kind: 'approval', maxAttempts: 1 },
+        { id: 'tell', title: 'Tell everyone', kind: 'approval', maxAttempts: 1 },
+      ],
+    },
+  })
+  let shipped = false
+  const reading = () =>
+    run({
+      steps: [
+        {
+          stepId: 'ship',
+          kind: 'approval',
+          state: shipped ? 'succeeded' : 'waiting',
+          attempts: 0,
+        },
+        { stepId: 'tell', kind: 'approval', state: shipped ? 'waiting' : 'pending', attempts: 0 },
+      ],
+    })
+  const ticks: (() => void)[] = []
+  const setIntervalBefore = globalThis.setInterval
+  globalThis.setInterval = ((tick: () => void) => {
+    ticks.push(tick)
+    return ticks.length
+  }) as unknown as typeof setInterval
+  try {
+    const { container, button, type } = mount(
+      service({ list: async () => [twoApprovals], runs: async () => [reading()] })
+    )
+    await settle()
+    button('History').click()
+    await settle()
+    const field = (title: string) =>
+      container.querySelector<HTMLInputElement>(`input[aria-label="Reason for ${title}"]`)
+    const typing = field('Ship it')!
+    typing.focus()
+    type('input[aria-label="Reason for Ship it"]', 'Tests are')
+    await settle()
+    for (const tick of ticks) tick()
+    await settle()
+    expect(field('Ship it')!.value).toBe('Tests are')
+    expect(document.activeElement === typing).toBe(true)
+    // The next approval of the same run asks for a reason of its own.
+    shipped = true
+    for (const tick of ticks) tick()
+    await settle()
+    expect(field('Ship it')).toBeNull()
+    expect(field('Tell everyone')!.value).toBe('')
+  } finally {
+    globalThis.setInterval = setIntervalBefore
+  }
+})
+
 test('an approval that no one decided in time says so', async () => {
   const approval = automation({
     spec: {

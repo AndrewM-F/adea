@@ -392,7 +392,7 @@ export function createCommandSurface(
      * reports that it could not be sent.
      */
     notificationApi?: NativeNotificationApi
-    onChatPresentation?: (focusedSessionId: string | undefined) => void
+    onChatPresentation?: (focusedSessionId: string | undefined, windowId: string) => void
     /** The workspace memory store; production shares one instance with the
      *  Dev Runtime launch path. Defaults to a store over this data dir. */
     memory?: MemoryStore
@@ -1002,7 +1002,11 @@ export function createCommandSurface(
     authStore.flushed ? authStore.flushed().then(() => value) : value
   const readAuth = (read: () => unknown) =>
     authStore.flushed ? readSettledCredential(authStore.flushed, read).then(finishAuth) : read()
-  const handlers: Record<string, (args?: Record<string, unknown>) => unknown> = {
+  /** `windowId` is the window that asked, from its channel: `main`, or a pop-out's id. */
+  const handlers: Record<
+    string,
+    (args: Record<string, unknown> | undefined, windowId: string) => unknown
+  > = {
     // The renderer's own startup milestones; written only when the opt-in startup trace is on.
     desktop_startup_marks: (args) => {
       if (process.env.ADEA_STARTUP_TRACE === '1')
@@ -1213,10 +1217,11 @@ export function createCommandSurface(
       return defaultEditorReply()
     },
     system_theme_snapshot: () => options?.systemTheme?.snapshot() ?? NO_SYSTEM_THEME,
-    // The window's terminals are dark or light: new terminals get it as COLORFGBG.
+    // The window's terminals are dark or light, and their colours: new terminals get COLORFGBG, and
+    // Core answers programs that ask with the colours.
     terminal_appearance_set: (args) => {
       if (!isTerminalAppearance(args?.appearance)) throw new Error('invalid terminal appearance')
-      setTerminalAppearance(args.appearance)
+      setTerminalAppearance(args.appearance, args.colors)
       return null
     },
     window_opacity_snapshot: () =>
@@ -1269,7 +1274,9 @@ export function createCommandSurface(
       return options.loginItem.set(args.enabled)
     },
     voice: (args) => runVoiceCommand(options?.voice, args, { microphone: macPermissions }),
-    desktop_prompt_link_take: () => options?.promptLinks?.take() ?? null,
+    // Every window hears of a link; only the main one, which comes forward, takes it.
+    desktop_prompt_link_take: (_args, windowId) =>
+      windowId === 'main' ? (options?.promptLinks?.take() ?? null) : null,
     // Why a sign-in did not finish after its callback arrived: a reason code and HTTP status only.
     desktop_auth_note_failure: (args) => {
       ;(options?.log ?? ((line: string) => console.error(line)))(desktopSignInFailureLine(args))
@@ -1531,12 +1538,13 @@ export function createCommandSurface(
     // Ephemeral presentation only. The signed legacy invoke gate protects
     // this hint; the host validates the session against its current scoped
     // projection and never treats it as command or input authority.
-    desktop_chat_presentation: (args) => {
+    desktop_chat_presentation: (args, windowId) => {
       const candidate = args?.focusedSessionId
       options?.onChatPresentation?.(
         typeof candidate === 'string' && candidate.length > 0 && candidate.length <= 128
           ? candidate
-          : undefined
+          : undefined,
+        windowId
       )
       return null
     },
@@ -1811,12 +1819,13 @@ export function createCommandSurface(
 
   return function invoke(
     cmd: string,
-    args?: Record<string, unknown>
+    args?: Record<string, unknown>,
+    windowId = 'main'
   ): BridgeResult | Promise<BridgeResult> {
     const handler = handlers[cmd]
     if (!handler) return { ok: false, error: `unknown command: ${cmd}` }
     try {
-      const result = handler(args)
+      const result = handler(args, windowId)
       return result instanceof Promise
         ? result.then(
             (value) => ({ ok: true, value: value ?? null }) as BridgeResult,

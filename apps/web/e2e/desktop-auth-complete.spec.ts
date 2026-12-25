@@ -29,8 +29,9 @@ test('the early-access handoff link keeps its external-link icon inline at text 
     }
   })
 
-  // The published inline link lays the label and the mark out on one line.
-  expect(layout.display).toBe('inline-flex')
+  // The link lays the label and the mark out on one line. It is an item of the page's row of
+  // actions, where the browser reports `inline-flex` as `flex`.
+  expect(layout.display).toBe('flex')
   expect(layout.iconHeight).toBe(16)
   expect(layout.iconLeft).toBeGreaterThanOrEqual(layout.labelRight - 1)
   expect(Math.abs(layout.iconCenterY - layout.labelCenterY)).toBeLessThanOrEqual(2)

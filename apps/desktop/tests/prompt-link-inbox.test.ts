@@ -71,4 +71,24 @@ describe('prompt link inbox', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test('a pop-out window leaves it for the main window, which comes forward', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-prompt-link-'))
+    try {
+      const { box } = inbox()
+      const invoke = createCommandSurface(dir, { promptLinks: { take: () => box.take() } })
+      box.receive(`adea://prompt/v1/${payload}`)
+      // Every window hears the announcement and asks.
+      expect(await invoke('desktop_prompt_link_take', {}, 'pop-out-1')).toEqual({
+        ok: true,
+        value: null,
+      })
+      expect(await invoke('desktop_prompt_link_take', {}, 'main')).toEqual({
+        ok: true,
+        value: `#prompt/v1/${payload}`,
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

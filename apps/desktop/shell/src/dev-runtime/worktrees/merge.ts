@@ -242,8 +242,9 @@ export function createMergeService(options: {
     await runGitChecked(['update-ref', tempBranchRef, plan.sourceHeadSha], { cwd: plan.repoPath })
     updateRecord(token, { tempBranchRef })
 
-    // Squash the source into the detached checkout.
-    const merge = await runGit(['merge', '--squash', plan.sourceBranch], { cwd: tempWorktreePath })
+    // Squash the source into the detached checkout: the commit the plan showed, not whatever the
+    // branch holds by now.
+    const merge = await runGit(['merge', '--squash', plan.sourceHeadSha], { cwd: tempWorktreePath })
     if (merge.exitCode !== 0) {
       const combined = merge.stdout + merge.stderr
       if (/CONFLICT|Automatic merge failed/.test(combined)) {
@@ -333,11 +334,13 @@ export function createMergeService(options: {
     tempPath: string,
     repoPath: string
   ): Promise<void> {
-    const remove = await runGit(['worktree', 'remove', tempPath, '--force'], { cwd: repoPath })
-    if (remove.exitCode !== 0) {
+    // Never a prune: it also forgets every other worktree whose folder is away for now.
+    const remove = () =>
+      runGit(['worktree', 'remove', '--force', '--force', tempPath], { cwd: repoPath })
+    if ((await remove()).exitCode !== 0) {
       rmSync(tempPath, { recursive: true, force: true })
+      await remove()
     }
-    await runGit(['worktree', 'prune'], { cwd: repoPath })
     updateRecord(token, { tempWorktreePath: undefined, tempBranchRef: undefined })
   }
 

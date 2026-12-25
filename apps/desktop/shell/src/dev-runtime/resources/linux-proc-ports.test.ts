@@ -30,5 +30,7 @@ describe('parseProcNetTcp', () => {
     expect(parsed.get('55555')).toEqual([5173])
     expect(parsed.get('66666')).toEqual([8080])
     expect(parsed.get('77777')).toEqual([5174])
+    // 127.0.0.1 reaches the wildcard and the mapped bind, not `::1`.
+    expect([...parseProcNetTcp(sample, 'dual_stack').values()]).toEqual([[8080], [5174]])
   })
 })

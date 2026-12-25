@@ -11,15 +11,17 @@ const WAIT_MS = 3000
 
 const normalize = (text: string | null) => (text ?? '').replaceAll(/\s+/g, ' ').trim().toLowerCase()
 
-/** The row or section card whose label or heading reads `label`, on the page (those slots exist only in Settings). */
+/**
+ * The row or section card whose label or heading reads `label`, on the page (a row label exists only
+ * in Settings). Found by their parts: a section or row may carry a `data-slot` of its own.
+ */
 export function findSettingTarget(label: string, root: ParentNode = document): HTMLElement | null {
   const wanted = normalize(label)
-  const names = root.querySelectorAll<HTMLElement>(
-    '[data-slot="settings-row-label"], [data-slot="settings-section"] h2'
-  )
+  const names = root.querySelectorAll<HTMLElement>('[data-slot="settings-row-label"], section h2')
   for (const name of names) {
     if (normalize(name.textContent) !== wanted) continue
-    return name.closest<HTMLElement>('[data-slot="settings-row"], [data-slot="settings-section"]')
+    const content = name.closest('[data-slot="settings-row-content"]')
+    return content ? content.parentElement : name.closest('section')
   }
   return null
 }
@@ -52,22 +54,28 @@ function mark(target: HTMLElement, focus: boolean): void {
 }
 
 /**
- * Marks the setting named `label` once it is on the page. Returns a function that stops waiting.
- * With `focus`, keyboard focus moves to the setting's control too.
- * When the label never appears (a renamed row), nothing happens: the section is still open.
+ * Marks the setting named `label` once `section`'s own page shows it: the page being left can hold
+ * a row of the same name. Returns a function that stops waiting. With `focus`, keyboard focus moves
+ * to the setting's control too. When the label never appears (a renamed row), nothing happens: the
+ * section is still open.
  */
 export function highlightSetting(
   label: string,
+  section: string,
   options: Readonly<{ focus?: boolean }> = {}
 ): () => void {
   const focus = options.focus === true
-  const found = findSettingTarget(label)
+  const find = () => {
+    const page = document.querySelector(`[role="tabpanel"][id$="-content-${section}"]`)
+    return page && findSettingTarget(label, page)
+  }
+  const found = find()
   if (found) {
     mark(found, focus)
     return () => undefined
   }
   const observer = new MutationObserver(() => {
-    const target = findSettingTarget(label)
+    const target = find()
     if (!target) return
     stop()
     mark(target, focus)

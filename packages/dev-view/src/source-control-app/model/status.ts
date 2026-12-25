@@ -3,21 +3,21 @@
  * plus a word — never a colour alone — and the inbox grouping and the merge
  * dock both read from these, so a row and its detail can never disagree.
  */
-import type { GitHubCheckRollup } from '@adea-ai/types/dev-runtime'
+import type { GitHubCheckRollup, GitHubPullRequestSummary } from '@adea-ai/types/dev-runtime'
 
 import { plural } from './format'
-import type { PullRequestView, Tone } from './types'
+import { providerOf, type PullRequestView, type Tone } from './types'
 
 export type Facet = Readonly<{ tone: Tone; label: string; detail?: string }>
 
 /** GitHub and GitLab logins compare without case. */
 export const sameLogin = (left: string, right: string) => left.toLowerCase() === right.toLowerCase()
 
-export function approvalCount(pr: PullRequestView): number {
+export function approvalCount(pr: GitHubPullRequestSummary): number {
   return pr.reviews.filter((review) => review.state === 'approved').length
 }
 
-export function changesRequested(pr: PullRequestView): boolean {
+export function changesRequested(pr: GitHubPullRequestSummary): boolean {
   return (
     pr.reviewDecision === 'changes_requested' ||
     pr.reviews.some((review) => review.state === 'changes_requested')
@@ -47,6 +47,11 @@ export function isBehind(pr: PullRequestView): boolean {
   return (pr.behindBy ?? 0) > 0 || pr.mergeState === 'behind'
 }
 
+/** GitLab refuses the merge for a requirement no row shows (open threads, a dependency). */
+export function heldByHost(pr: PullRequestView): boolean {
+  return providerOf(pr.id) === 'gitlab' && pr.mergeState === 'blocked'
+}
+
 export function viewerIsRequested(pr: PullRequestView, viewer: string | undefined): boolean {
   if (!viewer) return false
   return pr.requestedReviewers.some(
@@ -74,7 +79,11 @@ export function checksFacet(checks: GitHubCheckRollup): Facet {
   if (checksFailing(checks))
     return {
       tone: 'danger',
-      label: `${checks.failing.toLocaleString('en-US')} of ${checks.total.toLocaleString('en-US')} failing`,
+      // A pipeline can fail with no failed job to count, such as on an invalid configuration.
+      label:
+        checks.failing > 0
+          ? `${checks.failing.toLocaleString('en-US')} of ${checks.total.toLocaleString('en-US')} failing`
+          : 'Checks failing',
     }
   if (checks.running > 0 || checks.state === 'pending')
     return {

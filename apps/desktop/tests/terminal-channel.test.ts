@@ -44,6 +44,10 @@ import {
 } from '../shell/src/dev-runtime/stream-relay'
 import type { CoreHost } from '../shell/src/herdr-core'
 import { createTerminalBackend } from '../shell/src/dev-runtime/terminal/core-terminals'
+import {
+  resetTerminalAppearance,
+  setTerminalAppearance,
+} from '../shell/src/dev-runtime/terminal/terminal-appearance'
 import { TERMINAL_LIMITS } from '../shell/src/dev-runtime/terminal/limits'
 import { startTestCore, type TestCore } from './fixtures/real-core'
 
@@ -867,6 +871,30 @@ describe('terminal runtime over the m10 gate', () => {
     expect(replayed).toContain(`\x1b]6974;P;${WORKTREE_ROOT}\x07\x1b]6974;W;.\x07`)
   })
 
+  // Live Dev View 2026-12-25: a second window on a running Vim lost the first lines of its screen. The
+  // state arrived a round trip ahead of Core's repaint, so the pane drew the command input until the
+  // repaint turned on the alternate screen, and a repaint written into that smaller grid was cut.
+  test('the seeded state waits for the repaint, so a pane never knows the shell without its screen', async () => {
+    const harness = await makeHarness({
+      shellIntegration: {
+        launch: ({ shellPath }) => ({ argv: [shellPath], env: {} }),
+        keyFor: () => 'k'.repeat(32),
+        forget: () => undefined,
+      } as never,
+    })
+    const terminalId = await harness.createTerminal()
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    const data = () => stream.frames.flatMap((frame) => (frame.type === 'data' ? [frame] : []))
+    // Core has not answered the attach yet: nothing is sent ahead of its repaint.
+    expect(data()).toEqual([])
+    const [state, repaint] = await until(
+      () => (data().length > 0 ? data() : undefined),
+      'the state and the repaint'
+    )
+    expect(text.decode(state!.bytes)).toContain('\x1b]6974;S;other;adea\x07')
+    expect(text.decode(repaint!.bytes)).toContain('\x1b[2J')
+  })
+
   test('a harness shell still in its start-up shows a new viewer neither a prompt nor a command', async () => {
     const launched = new Set<string>()
     const harness = await makeHarness({
@@ -978,6 +1006,50 @@ describe('terminal runtime over the m10 gate', () => {
     const plainStream = harness.openStream(await readGrant(harness, plain))
     await until(() => plainStream.frames.find((frame) => frame.type === 'data'), 'first paint')
     expect(text.decode(dataBytes(plainStream.frames))).not.toContain('\x1b]6974;S;')
+  })
+
+  test('a command that ended while no pane read the terminal is not replayed as running', async () => {
+    const key = 'k'.repeat(32)
+    let clock = Date.now()
+    const harness = await makeHarness({
+      now: () => clock,
+      shell: () => 'echo started\nexec cat',
+      shellIntegration: {
+        launch: ({ shellPath }) => ({ argv: [shellPath], env: {} }),
+        keyFor: () => key,
+        forget: () => undefined,
+      } as never,
+    })
+    const terminalId = await harness.createTerminal()
+    const replay = async () => {
+      const stream = harness.openStream(await readGrant(harness, terminalId))
+      await until(() => text.decode(dataBytes(stream.frames)).includes('started'), 'the screen')
+      stream.end()
+      const first = stream.frames.find((frame) => frame.type === 'data')
+      return first?.type === 'data' ? text.decode(first.bytes) : ''
+    }
+    // `cat` echoes the wrapper's event for a command's start; nothing ever tells its end.
+    const writer = harness.openStream(await writeGrant(harness, terminalId))
+    const live = harness.openStream(await readGrant(harness, terminalId))
+    await until(() => dataBytes(live.frames).byteLength > 0, 'the stream')
+    writer.send({
+      type: 'input',
+      generation: 1,
+      sequence: '0',
+      bytes: encoder.encode(`\x1b]6973;${key};1;C;make\x07\r`),
+    } as never)
+    await until(() => text.decode(dataBytes(live.frames)).includes('6974;C;make'), 'the command')
+    live.end()
+    await until(
+      () => [...harness.core.host.terminals().values()].some((entry) => entry.foreground),
+      'Core to report the process in front'
+    )
+    // It only just started, and Core may not have seen its program yet: still running.
+    expect(await replay()).toContain('\x1b]6974;C;make\x07')
+    clock += 5_000
+    const later = await replay()
+    expect(later).not.toContain('6974;C;')
+    expect(later).toContain('\x1b]6974;A;\x07')
   })
 
   test('a reader resuming from a cursor is told to restart from the first paint', async () => {
@@ -1202,15 +1274,30 @@ describe('terminal runtime over the m10 gate', () => {
   })
 
   test('a terminal Core gave a fresh process bumps its generation and retires old streams', async () => {
+    const key = 'k'.repeat(32)
     let tick: (() => void) | undefined
     const harness = await makeHarness({
       scheduleHeartbeat: (callback) => {
         tick = callback
         return () => undefined
       },
+      shellIntegration: {
+        launch: ({ shellPath }) => ({ argv: [shellPath], env: {} }),
+        keyFor: () => key,
+        forget: () => undefined,
+      } as never,
     })
     const terminalId = await harness.createTerminal()
     const stream = harness.openStream(await readGrant(harness, terminalId))
+    // The old shell had a command running and another folder.
+    const writer = harness.openStream(await writeGrant(harness, terminalId))
+    writer.send({
+      type: 'input',
+      generation: 1,
+      sequence: '0',
+      bytes: encoder.encode(`\x1b]6973;${key};1;P;/usr\x07\x1b]6973;${key};2;C;make\x07\r`),
+    } as never)
+    await until(() => text.decode(dataBytes(stream.frames)).includes('6974;C;make'), 'the command')
     // A write grant minted for generation 1, not yet opened.
     const staleWriteGrant = await writeGrant(harness, terminalId)
     await until(() => tick, 'the heartbeat to be scheduled')
@@ -1239,6 +1326,41 @@ describe('terminal runtime over the m10 gate', () => {
     void tick
     const staleWrite = harness.openStream(staleWriteGrant)
     expect(staleWrite.closes.join(' ')).toContain('stale_generation')
+    // The new shell is at its start: the old one's command and folder are not told as its own.
+    const reply = await harness.execute(
+      'dev.terminal.attach',
+      { terminalId, expectedGeneration: 2, direction: 'read', fromSequence: '0' },
+      { resource: { kind: 'terminal', id: terminalId, generation: 2 } }
+    )
+    if (!reply.ok) throw new Error(JSON.stringify(reply.error))
+    const fresh = harness.openStream(reply.value)
+    const first = await until(
+      () => fresh.frames.find((frame) => frame.type === 'data'),
+      'the new state'
+    )
+    const replayed = first.type === 'data' ? text.decode(first.bytes) : ''
+    expect(replayed).toContain(`\x1b]6974;S;other;adea\x07\x1b]6974;P;${WORKTREE_ROOT}\x07`)
+    expect(replayed).not.toContain('6974;C;')
+  })
+
+  // A shell's start-up files and agent TUIs ask at once; the pane attaches a little later.
+  test('a program that asks for the background before a pane attaches is told the theme’s', async () => {
+    setTerminalAppearance('light', { background: '#fafafa' })
+    try {
+      const harness = await makeHarness({
+        shell: ({ log }) =>
+          `stty raw -echo\nsleep 0.2\nprintf '\\033]11;?\\033\\\\'\n` +
+          `dd bs=64 count=1 2>/dev/null | tr -d '\\033' > ${log}.part\nmv ${log}.part ${log}\nexec cat`,
+      })
+      const terminalId = await harness.createTerminal()
+      await until(() => existsSync(harness.log), 'the answer')
+      expect(readFileSync(harness.log, 'utf8')).toContain('rgb:fafa/fafa/fafa')
+      // The pane that attaches takes the terminal over at its own size.
+      const stream = harness.openStream(await readGrant(harness, terminalId))
+      await until(() => dataBytes(stream.frames).byteLength > 0, 'the stream')
+    } finally {
+      resetTerminalAppearance()
+    }
   })
 
   test('a terminal found in Core after an app restart is adopted by its own scope only', async () => {
@@ -1601,5 +1723,29 @@ describe('terminal runtime over the m10 gate', () => {
       prefix: '',
     })
     expect(unknown.ok).toBe(false)
+  })
+
+  // After an app restart nothing has reported the folder the shell went to before it.
+  test('path completion lists the folder the shell is in when this host never saw it move', async () => {
+    const folder = join(WORKTREE_ROOT, 'moved-to')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'inside.txt'), '')
+    const harness = await makeHarness({ shell: () => 'cd moved-to\nexec cat' })
+    const terminalId = await harness.createTerminal()
+    await until(
+      () =>
+        [...harness.core.host.terminals().values()].some((entry) =>
+          entry.foreground?.cwd?.endsWith('moved-to')
+        ),
+      'Core to report the folder'
+    )
+    const reply = await harness.execute('dev.terminal.pathComplete', {
+      terminalId,
+      expectedGeneration: 1,
+      prefix: 'ins',
+    })
+    expect(reply.ok && (reply.value as { items: unknown[] }).items).toEqual([
+      { value: 'inside.txt', directory: false },
+    ])
   })
 })

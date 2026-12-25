@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { createCommandSurface } from '../shell/src/commands'
 import type { HostCommandOutcome } from '../shell/src/desktop-permissions'
 import type { NativeNotificationRequest } from '../shell/src/notifications/harness-run-notifications'
+import { createNativeActivityDestination } from '../shell/src/notifications/native-activity-destination'
 import {
   NOTIFICATION_SETTINGS_PANES,
   TEST_NOTIFICATION_BODY,
@@ -400,6 +401,30 @@ describe('notification permission commands', () => {
     expect(shown.map((request) => request.body)).toEqual(
       process.platform === 'linux' ? [] : [TEST_NOTIFICATION_BODY]
     )
+  })
+
+  test('notifications allowed again in Settings reach the next update at once', async () => {
+    let answer: MacPermissionState = 'denied'
+    const native = createNativeActivityDestination({
+      api: () => ({ showNotification: () => undefined }),
+      settings: () => ({ enabledKinds: new Set(), sound: true, completionSound: 'off' }),
+      playCompletion: async () => true,
+      permission: async () => (await permission.status()).state,
+    })
+    const permission = createNotificationPermission({
+      platform: 'darwin',
+      macPermissions: {
+        ...macPermissions('denied'),
+        probe: async () => ({ ...(await macPermissions(answer).probe('notifications')) }),
+      },
+      onState: (state) => native.permissionRead(state),
+    })
+    await native.refresh()
+    expect(native.state()).toBe('muted')
+    // The person allows them in System Settings and comes back: the Permission row reads again.
+    answer = 'granted'
+    expect((await permission.status()).state).toBe('granted')
+    expect(native.state()).toBe('ready')
   })
 
   test('a failure in the service degrades to an error result', async () => {

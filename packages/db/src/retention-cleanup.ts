@@ -631,8 +631,14 @@ async function recordRetentionCleanupReceiptInternal(
         subjectId: receipt.subjectId,
         workspaceId: input.workspaceId,
       })
+      .onConflictDoNothing({
+        target: [retentionCleanupReceipts.workspaceId, retentionCleanupReceipts.idempotencyKey],
+      })
       .returning()
-    return { outcome: 'recorded', receipt: receiptRecord(row!) }
+    // The subject lock orders receipts of one subject, so a key taken since the read above was
+    // taken by a receipt for another subject.
+    if (!row) reject('receipt_conflict')
+    return { outcome: 'recorded', receipt: receiptRecord(row) }
   })
 }
 

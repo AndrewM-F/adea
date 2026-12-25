@@ -32,6 +32,7 @@ const FIELDS: readonly AppSettingField[] = [
     placeholder: 'Your name',
     maxLength: 10,
   },
+  { key: 'on', type: 'switch', label: 'Turned on', default: false },
 ]
 
 const input = (label: string) =>
@@ -121,4 +122,9 @@ test("a secret this computer can't keep says so in words", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(shown.mock.calls[0]?.[0]).toBe("Not saved: this computer's password store isn't available")
   shown.mockRestore()
+})
+
+test('a switch is named by its field', () => {
+  mount({})
+  expect(document.querySelector('[role="switch"]')?.getAttribute('aria-label')).toBe('Turned on')
 })

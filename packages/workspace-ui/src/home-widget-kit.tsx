@@ -18,6 +18,7 @@ import {
   onSettled,
   Show,
   useContext,
+  type Accessor,
   type Component,
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
@@ -102,11 +103,19 @@ export type HomeDestination =
   /** Settings › Providers, where the subscriptions behind Usage left are connected. */
   | 'providers'
 
+/** The time, read every 15 seconds and as the window is seen again: timers stop while it sleeps. */
 export function useNow() {
   const [now, setNow] = createSignal(new Date())
+  const read = () => setNow(new Date())
   onSettled(() => {
-    const timer = setInterval(() => setNow(new Date()), 15_000)
-    return () => clearInterval(timer)
+    const timer = setInterval(read, 15_000)
+    document.addEventListener('visibilitychange', read)
+    window.addEventListener('focus', read)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', read)
+      window.removeEventListener('focus', read)
+    }
   })
   return now
 }
@@ -150,12 +159,21 @@ export function Dot(props: { tone?: HomeTone; live?: boolean }) {
   )
 }
 
-/** A widget's rows at a glance: one segment per row, colored by its state, good to bad. */
+/** Segments a card has room for at their narrowest; more would run past its edge. */
+const MAX_SEGMENTS = 40
+
+/**
+ * A widget's rows at a glance: one segment per row, colored by its state, good to bad. A long list
+ * is drawn in proportion, with at least one segment for each state it has.
+ */
 export function ToneBar(props: { rows: readonly HomeRow[]; label: string }) {
-  const tones = () =>
-    props.rows
-      .map((row) => row.tone ?? 'neutral')
-      .toSorted((a, b) => TONE_ORDER.indexOf(a) - TONE_ORDER.indexOf(b))
+  const tones = () => {
+    const share = Math.min(1, MAX_SEGMENTS / props.rows.length)
+    return TONE_ORDER.flatMap((tone) => {
+      const count = props.rows.filter((row) => (row.tone ?? 'neutral') === tone).length
+      return Array.from({ length: Math.ceil(count * share) }, () => tone)
+    })
+  }
   return (
     <div
       role="img"
@@ -341,15 +359,26 @@ export function RowList<T>(props: {
   items: readonly T[]
   visible: number
   gap?: 'tight' | 'loose'
-  children: (item: T) => JSX.Element
+  /** What stays the same about an item across refreshes. */
+  rowKey: (item: T, slot: number) => string
+  children: (item: Accessor<T>) => JSX.Element
 }) {
-  // A row keeps its slot, and a slot is drawn again only when its item's content changes: a refresh
-  // that changes one row leaves the others, and any focus in them, where they are. Items are plain
-  // data, so equal JSON means nothing to redraw.
+  // A row belongs to its item: a refresh that moves it or changes what it says (an elapsed time
+  // does every minute) updates it in place, with any focus in it. Items are plain data, so equal
+  // JSON means nothing to update.
   const slots = keyedRows(
-    () => props.items.slice(0, MAX_ROWS).map((item, slot) => ({ slot, item })),
-    (entry) => entry.slot,
-    (previous, next) => JSON.stringify(previous.item) === JSON.stringify(next.item)
+    () => {
+      const used = new Map<string, number>()
+      return props.items.slice(0, MAX_ROWS).map((item, slot) => {
+        const base = props.rowKey(item, slot)
+        const repeat = used.get(base) ?? 0
+        used.set(base, repeat + 1)
+        return { key: repeat ? `${base}#${repeat}` : base, slot, item }
+      })
+    },
+    (entry) => entry.key,
+    (previous, next) =>
+      previous.slot === next.slot && JSON.stringify(previous.item) === JSON.stringify(next.item)
   )
   return (
     <div
@@ -368,7 +397,7 @@ export function RowList<T>(props: {
             })}
             aria-hidden={row.item().slot >= props.visible ? 'true' : undefined}
           >
-            {props.children(row.item().item)}
+            {props.children(() => row.item().item)}
           </div>
         )}
       </For>
@@ -385,44 +414,44 @@ export function Rows(props: {
 }) {
   return (
     <Show when={props.rows?.length} fallback={<Empty>{props.empty}</Empty>}>
-      <RowList items={props.rows!} visible={props.visible}>
+      <RowList items={props.rows!} visible={props.visible} rowKey={(row) => row.id}>
         {(row) => (
           <ListRow
             as="button"
             type="button"
             class="text-start"
             dense
-            tooltip={row.status}
-            leading={<Dot tone={row.tone} live={row.live} />}
+            tooltip={row().status}
+            leading={<Dot tone={row().tone} live={row().live} />}
             trailing={
-              row.review || row.meta ? (
+              row().review || row().meta ? (
                 <>
-                  <Show when={row.review}>
+                  <Show when={row().review}>
                     <Eye class="size-3.5 text-primary" aria-label="Review requested" />
                   </Show>
-                  <Show when={row.meta}>
-                    <span class="font-mono text-xs tabular-nums">{row.meta}</span>
+                  <Show when={row().meta}>
+                    <span class="font-mono text-xs tabular-nums">{row().meta}</span>
                   </Show>
                 </>
               ) : undefined
             }
-            onClick={() => props.onOpen?.(row.id)}
+            onClick={() => props.onOpen?.(row().id)}
           >
             <span class="flex min-w-0 items-baseline gap-2">
-              <Show when={row.reference}>
+              <Show when={row().reference}>
                 <span class="max-w-1/2 shrink-0 truncate font-mono text-xs text-muted-foreground">
-                  {row.reference}
+                  {row().reference}
                 </span>
               </Show>
-              <span class="min-w-0 truncate font-medium">{row.title}</span>
-              <Show when={row.detail}>
+              <span class="min-w-0 truncate font-medium">{row().title}</span>
+              <Show when={row().detail}>
                 <span class="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">
-                  {row.detail}
+                  {row().detail}
                 </span>
               </Show>
               {/* The dot says it in color and the tooltip only on hover: the row's name says it too. */}
-              <Show when={row.status}>
-                <span class="sr-only">{row.status}</span>
+              <Show when={row().status}>
+                <span class="sr-only">{row().status}</span>
               </Show>
             </span>
           </ListRow>

@@ -1,3 +1,5 @@
+import type { PushPreferences } from '@adea-ai/types/push'
+
 import { openDatabase } from '../offline/database'
 
 /**
@@ -18,6 +20,10 @@ export type PushDeviceRecord = Readonly<{
   /** The address registered last, so a renewal that changes nothing asks the server nothing. */
   address: string
   registeredAt: number
+  /** The time zone its quiet hours were registered in. */
+  timeZone?: string
+  /** What it asked to hear about: the server forgets that with the sign-in it belonged to. */
+  preferences?: PushPreferences
 }>
 
 const database = () => openDatabase('octy-push', [STORE])

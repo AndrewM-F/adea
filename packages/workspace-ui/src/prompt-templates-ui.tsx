@@ -107,16 +107,30 @@ export function PromptTemplateDialog(props: {
 /**
  * The prompts under an empty New conversation: the built-in suggestions, then the person's own
  * templates, then Add template. A built-in chip fills in its own text; a template's chip shows its
- * title and fills in its prompt.
+ * title and fills in its prompt. Text the person wrote stays, with the prompt below it; a prompt an
+ * earlier chip filled in is replaced.
  */
 export function PromptSuggestions(props: {
   suggestions: readonly string[]
+  /** What the composer holds now. */
+  draft: string
+  /** Called with the composer's new text. */
   onSelect: (text: string) => void
 }) {
   const templates = usePromptTemplates()
   const [adding, setAdding] = createSignal(false)
   // A template chip's click runs before the row reports its text: it names the prompt to use.
   let chosenPrompt: string | undefined
+  // The last text a chip made, and what the person had written before it.
+  let filled: { draft: string; written: string } | undefined
+  const fill = (prompt: string) => {
+    const draft = props.draft
+    const isPrompt =
+      props.suggestions.includes(draft) || templates().some((template) => template.prompt === draft)
+    const written = draft === filled?.draft ? filled.written : isPrompt ? '' : draft.trimEnd()
+    filled = { draft: written ? `${written}\n\n${prompt}` : prompt, written }
+    props.onSelect(filled.draft)
+  }
   return (
     <>
       <Suggestions
@@ -125,7 +139,7 @@ export function PromptSuggestions(props: {
         onSelect={(text) => {
           const prompt = chosenPrompt ?? text
           chosenPrompt = undefined
-          props.onSelect(prompt)
+          fill(prompt)
         }}
       >
         <For each={props.suggestions}>{(text) => <Suggestion text={text} />}</For>

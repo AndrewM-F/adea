@@ -976,6 +976,7 @@ export function TaskOverviewDetail(props: {
         </Show>
         <Show when={!job()}>
           <form
+            data-message-reply=""
             onSubmit={(event) => {
               event.preventDefault()
               void send()
@@ -996,7 +997,9 @@ export function TaskOverviewDetail(props: {
                 readonly={props.sending}
                 onInput={(event) => props.onDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+                  // Safari marks the Enter that commits a candidate only by its key code.
+                  const composing = event.isComposing || event.keyCode === 229
+                  if (event.key === 'Enter' && !event.shiftKey && !composing) {
                     event.preventDefault()
                     void send()
                   }

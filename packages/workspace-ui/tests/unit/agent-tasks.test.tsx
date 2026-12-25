@@ -8,6 +8,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { AgentTasks } = await import('../../src/agent-tasks')
+const { installComposerSendKey, setComposerSendKey } = await import('../../src/composer-send-key')
 const { promisesSettled, until } = await import('./until')
 const { encodeOctySuggestion } = await import('@adea-ai/types')
 const { ApiClientError } = await import('@adea-ai/api-client')
@@ -328,6 +329,39 @@ test('a finished task is marked done, and a reply goes to its conversation', asy
   reply.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   await until(() => calls.replies.length === 1, 'the reply')
   expect(calls.replies).toEqual([['a', 'Looks good, ship it']])
+})
+
+test('a reply follows the chosen send key and leaves an input method its Enter', async () => {
+  const { tasks, calls } = source([task({ id: 'a', lifecycleState: 'in_review' })])
+  mount({ tasks })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await until(() => document.querySelector('[aria-label="Reply to task"]') !== null, 'the reply')
+  const reply = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply to task"]')!
+  reply.value = 'Looks good'
+  reply.dispatchEvent(new Event('input', { bubbles: true }))
+  await promisesSettled()
+  const press = (init: KeyboardEventInit) =>
+    reply.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })
+    )
+  // Safari's Enter that commits a candidate says only this, after the composition ended.
+  press({ keyCode: 229 } as KeyboardEventInit)
+  await promisesSettled()
+  expect(calls.replies).toEqual([])
+  const stop = installComposerSendKey()
+  setComposerSendKey('mod-enter')
+  try {
+    // Left to the browser, which breaks the line.
+    expect(press({})).toBe(true)
+    await promisesSettled()
+    expect(calls.replies).toEqual([])
+    press({ ctrlKey: true })
+    await until(() => calls.replies.length === 1, 'the reply')
+  } finally {
+    setComposerSendKey('enter')
+    stop()
+  }
 })
 
 test('Next from a task the filters leave out opens the first one shown', async () => {

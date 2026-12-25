@@ -48,14 +48,31 @@ test('the terminal background decides, then the colour scheme the theme declared
   expect(rootTerminalScheme(fakeRoot({ background: '' }).root)).toBeUndefined()
 })
 
-test('the shell hears the scheme at start and after each switch, once per change', async () => {
+test('the shell hears the scheme at start and after each switch', async () => {
   const fake = fakeRoot({ background: '#1e1e2e' })
   const reported: string[] = []
   const stop = watchTerminalAppearance(fake.root, (scheme) => reported.push(scheme))
-  fake.set({ background: '#181825' })
   fake.set({ background: '#eff1f5' })
   stop()
   fake.set({ background: '#000000' })
   await Promise.resolve()
   expect(reported).toEqual(['dark', 'light'])
+})
+
+test('the shell hears the colours programs in a terminal are told, and a change between two dark themes', async () => {
+  const fake = fakeRoot({ background: 'oklch(100% 0 0)' })
+  const reported: unknown[] = []
+  const stop = watchTerminalAppearance(fake.root, (scheme, colors) =>
+    reported.push([scheme, colors])
+  )
+  fake.set({ background: '#1e1e2e' })
+  fake.set({ background: '#181825' })
+  fake.set({ background: '#181825' })
+  stop()
+  await Promise.resolve()
+  expect(reported).toEqual([
+    ['light', { background: '#ffffff' }],
+    ['dark', { background: '#1e1e2e' }],
+    ['dark', { background: '#181825' }],
+  ])
 })

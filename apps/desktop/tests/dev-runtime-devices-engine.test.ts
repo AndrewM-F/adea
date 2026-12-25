@@ -127,6 +127,49 @@ describe('host device engine (scripted runner)', () => {
     expect(identity?.executable).toBe('emulator')
   })
 
+  test('a simulator that is still booted proves its launch identity', async () => {
+    const engine = createHostDeviceEngine(
+      scriptedRunner(async () => ({
+        exitCode: 0,
+        stdout: `== Devices ==\n-- iOS 18.2 --\n    iPhone 16 (${UDID}) (Booted) \n    iPhone 16 Pro (0B5C3D50-1D3E-4F0A-9AF4-86B7F0F0E1A3) (Shutdown) \n`,
+      }))
+    )
+    const probe = (udid: string) =>
+      engine.probe({ pid: 0, startIdentity: `simctl:${udid}`, argv: [], executable: 'xcrun' })
+    expect(await probe(UDID)).toBe(true)
+    expect(await probe('0B5C3D50-1D3E-4F0A-9AF4-86B7F0F0E1A3')).toBe(false)
+  })
+
+  test('an emulator that already runs is used without ownership', async () => {
+    let spawns = 0
+    const engine = createHostDeviceEngine(
+      scriptedRunner(
+        async (argv) =>
+          argv.includes('devices')
+            ? {
+                exitCode: 0,
+                stdout: 'List of devices attached\nemulator-5554 device model:sdk_gphone64\n',
+              }
+            : { exitCode: 0, stdout: 'Pixel_8\r\nOK\r\n' },
+        async () => {
+          spawns += 1
+          return { pid: 4242 }
+        }
+      )
+    )
+    const launch = (inventoryId: string) =>
+      engine.executeLaunch({
+        argv: emulatorBootArgv(inventoryId),
+        executable: 'emulator',
+        inventoryId,
+        platform: 'android',
+      })
+    expect(await launch('Pixel_8')).toBeUndefined()
+    expect(await launch('emulator-5554')).toBeUndefined()
+    expect(spawns).toBe(0)
+    expect((await launch('Pixel_9'))?.pid).toBe(4242)
+  })
+
   test('Android shutdown resolves the live emulator serial before emu kill', async () => {
     const calls: string[][] = []
     const engine = createHostDeviceEngine(
@@ -851,6 +894,39 @@ describe('device providers with a live engine', () => {
     // The launch identity is bound, so a later stop proves ownership.
     const stop = sessions.planStop(session.id, session.generation, 'confirm')
     expect(stop.shutdown).toBe('device')
+  })
+
+  test('a device closed since its start is let go, not shut down', async () => {
+    let shutdowns = 0
+    let running = true
+    const { providers } = providersHarness({
+      ...fakeDeviceEngine,
+      probe: async () => running,
+      shutdown: async () => {
+        shutdowns += 1
+      },
+    })
+    const startAndStop = async (runsAtStop: boolean) => {
+      const session = (await providers['dev.device.start']!(
+        deviceCommand('dev.device.start', {
+          inventoryId: 'Pixel_Tablet',
+          expectedGeneration: 3,
+          runtimeSessionId: sessionId,
+        })
+      )) as { id: string; generation: number }
+      running = runsAtStop
+      return providers['dev.device.stop']!(
+        deviceCommand('dev.device.stop', {
+          deviceSessionId: session.id,
+          expectedGeneration: session.generation,
+          confirmationId: 'confirm',
+        })
+      )
+    }
+    expect(await startAndStop(false)).toMatchObject({ state: 'stopped' })
+    expect(shutdowns).toBe(0)
+    expect(await startAndStop(true)).toMatchObject({ state: 'stopped' })
+    expect(shutdowns).toBe(1)
   })
 
   test('a failed launch releases the session instead of stranding `starting`', async () => {

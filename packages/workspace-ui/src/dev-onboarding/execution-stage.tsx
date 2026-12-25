@@ -9,6 +9,7 @@
 import { ExecutionModeIcon } from '@adea-ai/dev-view/execution-mode'
 import {
   executionAccess,
+  hasPrerequisites,
   localPlatform,
   machineAccess,
   readMachineExecution,
@@ -184,7 +185,7 @@ export function ExecutionStage(props: {
       }
       // A recheck, never an install: a resumed setup finds what is already there.
       void props.fleet.refresh(
-        arrived.map((target) => target.id),
+        arrived.filter(hasPrerequisites).map((target) => target.id),
         { recheck: true }
       )
     }

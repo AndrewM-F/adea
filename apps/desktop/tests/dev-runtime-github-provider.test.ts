@@ -753,6 +753,20 @@ describe('github remote provider', () => {
     expect(refused).toMatchObject({ ok: false, error: { code: 'unauthenticated' } })
   })
 
+  test('an expired or revoked token reads as signed out', async () => {
+    const fixture = makeFixture()
+    fixtures.push(fixture)
+    // What gh 2.x prints, with exit code 1, when GitHub refuses the saved token.
+    const { runner } = ghFixture(() => ({
+      exitCode: 1,
+      stderr: 'gh: Bad credentials (HTTP 401)',
+    }))
+    const { authority } = runtimeFor(fixture, runner)
+    const channel = handshakeChannel(authority)
+    const refused = await execute(channel, authority, makeCommand('dev.github.account', {}))
+    expect(refused).toMatchObject({ ok: false, error: { code: 'unauthenticated' } })
+  })
+
   test('error surfaces never leak embedded credentials', async () => {
     const fixture = makeFixture()
     fixtures.push(fixture)
@@ -1130,6 +1144,54 @@ describe('github remote provider', () => {
     expect(replay).toMatchObject({ ok: false, error: { code: 'plan_stale' } })
     void respondNotFound
     void calls
+  })
+
+  test('push takes any branch name git allows, and never a tag of the same name', async () => {
+    const fixture = makeFixture()
+    fixtures.push(fixture)
+    const { authority } = runtimeFor(fixture, ghFixture(() => ({})).runner)
+    const channel = handshakeChannel(authority)
+    const ref = 'fix/#123-añadir@2'
+    git(fixture.repoPath, ['tag', ref])
+    git(fixture.repoPath, ['checkout', '-q', '-b', ref])
+    git(fixture.repoPath, ['commit', '-q', '--allow-empty', '-m', 'fix: after the tag'])
+    const headSha = fixture.headSha()
+    // Regression: the name was refused as "not a simple branch name"; past that, a tag of the
+    // same name was read, and pushed, in the branch's place.
+    const plan = await execute(
+      channel,
+      authority,
+      makeCommand(
+        'dev.github.pushPlan',
+        { repoId: REPO_ID, worktreeId: WORKTREE_ID, ref, expectedLocalSha: headSha },
+        repoResource()
+      )
+    )
+    expect(plan).toMatchObject({ ok: true })
+    if (!plan.ok) return
+    const push = await execute(
+      channel,
+      authority,
+      makeCommand(
+        'dev.github.pushCommit',
+        { planId: plan.value.id, planDigest: plan.value.digest },
+        repoResource()
+      )
+    )
+    expect(push).toMatchObject({ ok: true, value: { ref, headSha, remoteSha: headSha } })
+    expect(fixture.bareSha(`refs/heads/${ref}`)).toBe(headSha)
+    for (const refused of ['main:other', '-x', 'refs/heads/main', 'a..b', 'HEAD~1', 'x.lock'])
+      expect(
+        await execute(
+          channel,
+          authority,
+          makeCommand(
+            'dev.github.pushPlan',
+            { repoId: REPO_ID, worktreeId: WORKTREE_ID, ref: refused, expectedLocalSha: headSha },
+            repoResource()
+          )
+        )
+      ).toMatchObject({ ok: false, error: { code: 'identity_mismatch' } })
   })
 
   test('push predicts non-fast-forward, and force requires lease, confirmation-free sha match, and refuses protected branches', async () => {

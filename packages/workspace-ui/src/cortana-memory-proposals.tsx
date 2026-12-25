@@ -7,6 +7,7 @@ import {
   proposalsNeedingOwner,
   type CortanaProposalView,
 } from './cortana-add-on'
+import { firstPress } from './first-press'
 import { keyedRows } from './keyed-rows'
 
 export type CortanaMemoryProposalsProps = Readonly<{
@@ -92,7 +93,9 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
                                 size="sm"
                                 disabled={busy() !== undefined}
                                 aria-label={`Save memory: ${proposal().title}`}
-                                onClick={() => void run(id, () => decide()(view(), 'approved'))}
+                                onClick={firstPress(
+                                  () => void run(id, () => decide()(view(), 'approved'))
+                                )}
                               >
                                 Save
                               </Button>
@@ -101,7 +104,9 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
                                 variant="ghost"
                                 disabled={busy() !== undefined}
                                 aria-label={`Reject memory: ${proposal().title}`}
-                                onClick={() => void run(id, () => decide()(view(), 'rejected'))}
+                                onClick={firstPress(
+                                  () => void run(id, () => decide()(view(), 'rejected'))
+                                )}
                               >
                                 Reject
                               </Button>

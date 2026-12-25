@@ -156,6 +156,10 @@ export function executionAccess(target: MachineTarget, access: MachineAccess): M
   }
 }
 
+/** Whether the machine answers for its prerequisites: ADEA does not run on one added over SSH. */
+export const hasPrerequisites = (target: Pick<MachineTarget, 'id'>): boolean =>
+  !target.id.startsWith('ssh:')
+
 /** Whether the target's settings can change now, and why not when they cannot. */
 export type MachineAccess =
   | Readonly<{ writable: true }>
@@ -415,15 +419,26 @@ export async function listMachines(runtime: DevRuntimeService | undefined): Prom
   ssh: readonly Machine[]
   direct: readonly DirectMachine[]
   peers: readonly PeerMachine[]
+  /** A list could not be read, so a machine missing here may still be there. */
+  incomplete: boolean
 }> {
+  let incomplete = false
+  const list = async <T>(operation: DevOperation): Promise<readonly T[]> => {
+    try {
+      return (await execute<{ items: readonly T[] }>(runtime, operation, {}))?.items ?? []
+    } catch (error) {
+      // A runtime without that kind of machine (client-only, no Core) has none to list.
+      if (!(error instanceof MachineSettingsError && error.code === 'capability_unavailable'))
+        incomplete = true
+      return []
+    }
+  }
   const [ssh, direct, peers] = await Promise.all([
-    execute<{ items: readonly Machine[] }>(runtime, 'dev.machine.list', {}).catch(() => undefined),
-    execute<{ items: readonly DirectMachine[] }>(runtime, 'dev.machine.directList', {}).catch(
-      () => undefined
-    ),
-    execute<{ items: readonly PeerMachine[] }>(runtime, 'dev.peer.list', {}).catch(() => undefined),
+    list<Machine>('dev.machine.list'),
+    list<DirectMachine>('dev.machine.directList'),
+    list<PeerMachine>('dev.peer.list'),
   ])
-  return { ssh: ssh?.items ?? [], direct: direct?.items ?? [], peers: peers?.items ?? [] }
+  return { ssh, direct, peers, incomplete }
 }
 
 /** An SSH machine's harnesses, as `dev.machine.harnesses` finds them there. */

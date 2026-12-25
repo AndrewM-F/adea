@@ -184,6 +184,24 @@ function constantTimeEqualString(left: string, right: string): boolean {
   return constantTimeEqual(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'))
 }
 
+/**
+ * The page's bridge sends a body field that holds bytes (`dev.files.write` content) as
+ * `{ type: 'Uint8Array', base64url }`, since JSON has no bytes. They are bytes again before the
+ * frame is decoded and its proof checked; any other value is left for the decoder to judge.
+ */
+function reviveCommandBytes(raw: unknown): void {
+  const body = (raw as { command?: { body?: unknown } } | null)?.command?.body
+  if (typeof body !== 'object' || body === null) return
+  const fields = body as Record<string, unknown>
+  for (const [key, value] of Object.entries(fields)) {
+    if (typeof value !== 'object' || value === null) continue
+    const { type, base64url } = value as { type?: unknown; base64url?: unknown }
+    if (type !== 'Uint8Array' || typeof base64url !== 'string') continue
+    if (Object.keys(value).length !== 2 || !/^[A-Za-z0-9_-]*$/.test(base64url)) continue
+    fields[key] = new Uint8Array(Buffer.from(base64url, 'base64url'))
+  }
+}
+
 function decodeRequestId(raw: unknown): string {
   try {
     const command = (raw as { command?: { requestId?: string } }).command
@@ -783,6 +801,7 @@ export function createChannelAuthority(options?: {
       }
       // Steps 1-2: frame structure, channel credential, proof, freshness,
       // replay. Capability derivation and scope admission follow the proof.
+      reviveCommandBytes(raw)
       const frame = decodeAuthorizedDevFrame(raw)
       const { credential } = channelFor(frame)
       const issuedAt = Date.parse(frame.command.issuedAt)

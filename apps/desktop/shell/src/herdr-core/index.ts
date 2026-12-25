@@ -5,7 +5,7 @@ import { spawnCoreTransport } from './transport'
 
 export type { CoreHost } from './host'
 export { CoreError } from './connection'
-export type { CoreAttachStream, CoreStreamClose } from './connection'
+export type { CoreAttachStream, CoreDisplay, CoreStreamClose } from './connection'
 export type { CoreTerminal } from './types'
 
 /** The app's one Core host: the pinned binary, the Adea session, reconnecting. */

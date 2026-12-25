@@ -56,7 +56,11 @@ export const PEER_TERMINAL_MAX_READ_BYTES = 96 * 1024
 export const PEER_TERMINAL_MAX_WAIT_MS = 1_500
 /** The longest a sealed Dev request is valid: a recorded one cannot run later than this. */
 export const PEER_DEV_COMMAND_LIFETIME_MS = 2 * 60_000
-/** Time for a Direct request that probes an executable or starts a harness handshake. */
+/**
+ * Time for a Direct request that probes an executable, starts a harness handshake, checks out a
+ * worktree, commits (a repository's hooks may run for a while), or lists, bundles or fast-forwards
+ * a synced folder.
+ */
 export const DIRECT_PEER_HARNESS_TIMEOUT_MS = 60_000
 /** Dev requests one paired machine may have open at once, from all its addresses together. */
 export const PEER_DEV_IN_FLIGHT_PER_PEER = 6
@@ -268,6 +272,13 @@ export function directPeerUsesHarnessTimeout(request: PeerDevRequest): boolean {
     request.operation === 'dev.session.launchHarness' ||
     request.operation === 'dev.session.launchDefault' ||
     request.operation === 'dev.session.resumeHarness' ||
+    request.operation === 'dev.session.wake' ||
+    request.operation === 'dev.worktree.create' ||
+    request.operation === 'dev.git.commit' ||
+    request.operation === 'peer.placement.start' ||
+    request.operation === 'peer.sync.manifest' ||
+    request.operation === 'peer.sync.bundle' ||
+    request.operation === 'peer.sync.apply' ||
     (request.operation === 'dev.harness.inventoryRefresh' && request.body.probe !== 'none')
   )
 }

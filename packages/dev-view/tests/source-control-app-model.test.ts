@@ -14,8 +14,9 @@ import {
   filterOptions,
   filterPullRequests,
   groupInbox,
+  searchable,
 } from '../src/source-control-app/model/inbox'
-import { hasCheckLog, runTiming } from '../src/source-control-app/model/checks'
+import { hasCheckLog, rerunTargets, runTiming } from '../src/source-control-app/model/checks'
 import { failureLines, logLines } from '../src/source-control-app/model/log'
 import {
   parseInline,
@@ -198,6 +199,16 @@ describe('inbox grouping', () => {
     ).toBe('open')
   })
 
+  // Regression: approved and green but for an open thread, a merge request sat under Ready to merge
+  // with a Merge button that GitLab always refused.
+  test('a merge request GitLab still blocks is not ready to merge', () => {
+    const blocked = view({ id: 'gl:acme/widgets!7', mergeState: 'blocked' })
+    expect(classifyPullRequest(blocked, VIEWER)).toEqual({ group: 'blocked', action: 'open' })
+    expect(dock(blocked).merge.kind).not.toBe('merge_now')
+    // GitHub lets an administrator past its rules, so there the merge is tried.
+    expect(classifyPullRequest(view({ mergeState: 'blocked' }), VIEWER).group).toBe('ready')
+  })
+
   test('anything else waits on others', () => {
     expect(
       classifyPullRequest(
@@ -240,6 +251,23 @@ describe('inbox grouping', () => {
     expect(
       filterPullRequests(prs, { text: '#8', agentsOnly: false }).map((pr) => pr.number)
     ).toEqual([8])
+    // Regression: a merge request shows as `!8`, and searching for that found nothing.
+    expect(
+      filterPullRequests(prs, { text: '!8', agentsOnly: false }).map((pr) => pr.number)
+    ).toEqual([8])
+    // Regression: `#8` was too short for the search in the top bar.
+    expect(['#8', '!8', '#', '8', 'x', 'xy'].map(searchable)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ])
+    // A merge request's own reference is `!8`.
+    expect(
+      filterPullRequests(prs, { text: '!8', agentsOnly: false }).map((pr) => pr.number)
+    ).toEqual([8])
     expect(filterPullRequests(prs, { text: 'juno/login', agentsOnly: false })).toHaveLength(1)
     expect(filterPullRequests(prs, { text: '', agentsOnly: true }).map((pr) => pr.number)).toEqual([
       8,
@@ -275,6 +303,49 @@ describe('merge dock', () => {
       dock(view({ ...summary({ reviewDecision: 'review_required' }), autoMergeAllowed: false }))
         .merge.kind
     ).toBe('disabled')
+  })
+
+  // GitLab holds an approved, green merge request back for its open threads, for one.
+  test('a merge request GitLab still blocks is not offered as ready', () => {
+    const held = view({
+      id: 'gl:acme/widgets!7',
+      reviewDecision: 'approved',
+      mergeState: 'blocked',
+    })
+    expect(classifyPullRequest(held, VIEWER)).toEqual({ group: 'blocked', action: 'open' })
+    const control = (pr: PullRequestView) =>
+      mergeDock(pr, VIEWER, 'squash', capabilitiesOf('gitlab')).merge
+    expect(control(held).kind).toBe('merge_when_ready')
+    expect(control({ ...held, autoMergeAllowed: false })).toMatchObject({
+      kind: 'disabled',
+      helper: 'GitLab is waiting on another requirement.',
+    })
+    // Still waiting on people or CI, it is not the author's to change.
+    const waiting = { ...held, reviewDecision: 'review_required' as const }
+    expect(classifyPullRequest(waiting, VIEWER).group).toBe('waiting')
+    expect(control({ ...held, mergeState: 'clean' }).kind).toBe('merge_now')
+  })
+
+  test('a merge request is called one', () => {
+    const own = { id: 'gl:acme/widgets!7', author: { login: VIEWER, kind: 'user' as const } }
+    const helper = (overrides: Partial<GitHubPullRequestSummary>) =>
+      dock(view({ ...own, ...overrides })).merge.helper
+    const copy = reviewCopy(view(own), VIEWER)
+    expect([
+      helper({ state: 'merged' }),
+      helper({ state: 'closed' }),
+      helper({ draft: true }),
+      copy.status,
+      copy.approve,
+      copy.requestChanges,
+    ]).toEqual([
+      'This merge request is merged.',
+      'Reopen the merge request to merge it.',
+      'Mark the merge request ready for review first.',
+      'This is your merge request; you can comment on it.',
+      'You cannot approve your own merge request.',
+      'You cannot request changes on your own merge request.',
+    ])
   })
 
   test('auto-merge already on shows as enabled', () => {
@@ -337,6 +408,15 @@ describe('merge dock', () => {
       reviews: [{ actor: { login: VIEWER, kind: 'user' }, state: 'commented', commitSha: HEAD }],
     })
     expect(dock(reviewed).reviews.summary).toBe(`Waiting on ${VIEWER}.`)
+  })
+
+  // Regression: a pipeline that GitLab refuses to start, such as for an invalid configuration, has
+  // failed without a job, and read "0 of 0 failing".
+  test('a failed pipeline without a failed job reads as failing', () => {
+    const none = { passing: 0, failing: 0, running: 0, skipped: 0, total: 0 }
+    expect(dock(view({ checks: { state: 'failure', ...none } })).checks.label).toBe(
+      'Checks failing'
+    )
   })
 
   test('the checks row names the head and the buckets the chip leaves out', () => {
@@ -432,6 +512,13 @@ describe('sidebar tree', () => {
     ).toEqual([
       ['adea-ai/3d', ['engine']],
       ['Adea-ai/ade', ['adea', 'control-plane']],
+    ])
+    // Regression: each row's owner was the whole path, so a page's heading read
+    // "adea-ai/3d/engine / engine".
+    expect(tree.owners.flatMap((owner) => owner.projects.map((row) => row.owner))).toEqual([
+      'adea-ai/3d',
+      'Adea-ai/ade',
+      'adea-ai/ade',
     ])
   })
 
@@ -933,6 +1020,25 @@ describe('check runs', () => {
     expect(hasCheckLog(run(), 'gitlab')).toBe(true)
   })
 
+  test('re-running picks one job per failed workflow run and skips checks it cannot re-run', () => {
+    // Regression: the first failing check was sent whatever it was, so a failing deploy preview
+    // answered "not found", and with two failing workflows only one ran again.
+    const failing = (id: string, detailsUrl?: string) =>
+      run({ id, conclusion: 'failure', ...(detailsUrl ? { detailsUrl } : {}) })
+    const runs = 'https://github.com/acme/widgets/actions/runs'
+    const checks = [
+      failing('preview', 'https://vercel.com/acme/widgets/1'),
+      failing('11', `${runs}/1/job/11`),
+      failing('12', `${runs}/1/job/12`),
+      failing('21', `${runs}/2/job/21`),
+      run({ id: '31', conclusion: 'success', detailsUrl: `${runs}/3/job/31` }),
+    ]
+    expect(rerunTargets(checks, 'github').map((check) => check.id)).toEqual(['11', '21'])
+    expect(rerunTargets(checks.slice(0, 1), 'github')).toEqual([])
+    // Every GitLab job belongs to the one head pipeline, which retries as a whole.
+    expect(rerunTargets(checks, 'gitlab').map((check) => check.id)).toEqual(['preview'])
+  })
+
   test('the run subtitle spans the earliest start to the latest finish', () => {
     const now = Date.parse('2026-10-03T12:00:00.000Z')
     expect(
@@ -959,6 +1065,20 @@ describe('check logs', () => {
     )
     expect(lines[0]).toEqual({ number: 1, text: 'setup', failure: false })
     expect(failureLines(lines, 2).map((line) => line.number)).toEqual([2, 3, 4, 9])
+  })
+
+  test('GitLab Runner timestamps go with their stream mark, and split lines join', () => {
+    // Regression: every line of a GitLab log began with `00O` once runners stamped logs.
+    const stamp = '2026-10-03T12:00:00.123456Z'
+    const lines = logLines(
+      `${stamp} 00O Running with gitlab-runner\n${stamp} 00O \n${stamp} 01E npm error\n${stamp} 01E+ code 1\n${stamp} 00O 00O stays\n`
+    )
+    expect(lines.map((line) => line.text)).toEqual([
+      'Running with gitlab-runner',
+      '',
+      'npm error code 1',
+      '00O stays',
+    ])
   })
 })
 
@@ -1037,6 +1157,12 @@ describe('persistence', () => {
     expect(app.loadDraft('gh:acme/widgets#7')).toEqual(draft)
     app.saveDraft('gh:acme/widgets#7', { ...draft, body: '', comments: [] })
     expect(app.loadDraft('gh:acme/widgets#7')).toBeUndefined()
+    app.saveComment('gh:acme/widgets#7', 'Half a comment')
+    app.saveComment('gh:acme/widgets#7', 'Half a reply', 'thread-1')
+    expect(app.loadComment('gh:acme/widgets#7')).toBe('Half a comment')
+    expect(app.loadComment('gh:acme/widgets#7', 'thread-1')).toBe('Half a reply')
+    app.saveComment('gh:acme/widgets#7', '')
+    expect(app.loadComment('gh:acme/widgets#7')).toBe('')
     app.saveViewed('gh:acme/widgets#7', HEAD, new Set(['src/a.ts']))
     expect([...app.loadViewed('gh:acme/widgets#7', HEAD)]).toEqual(['src/a.ts'])
     expect(app.loadViewed('gh:acme/widgets#7', 'b'.repeat(40)).size).toBe(0)
@@ -1163,6 +1289,40 @@ describe('markdown reader', () => {
       kind: 'paragraph',
       inlines: [{ kind: 'text', text: '<script>alert(1)</script>' }],
     })
+  })
+
+  test('a quote nested past the depth limit is still read', () => {
+    // Regression: the reader never moved past such a line, so opening the conversation of a pull
+    // request with a deep email-style quote froze the whole window.
+    expect(JSON.stringify(parseMarkdown('> > > > > why\n> > > > because\n\nafter'))).toContain(
+      'why'
+    )
+    expect(parseMarkdown('# one\u2028two')).toHaveLength(1)
+  })
+
+  test('a line no block takes still reads as a paragraph, so reading always ends', () => {
+    let blocks = parseMarkdown('>>>>>> deep\nafter')
+    for (let depth = 0; depth < 4; depth += 1) {
+      expect(blocks[0]!.kind).toBe('quote')
+      blocks = (blocks[0] as Extract<Block, { kind: 'quote' }>).blocks
+    }
+    expect(blocks).toEqual([{ kind: 'paragraph', inlines: [{ kind: 'text', text: '>> deep' }] }])
+    expect(parseMarkdown('# one\u2028two')).toMatchObject([
+      { kind: 'heading', inlines: [{ kind: 'text', text: 'one\u2028two' }] },
+    ])
+  })
+
+  test('long runs of spaces and backticks read in no noticeable time', () => {
+    const started = performance.now()
+    expect(parseMarkdown(`# a${' '.repeat(20_000)}b ##`)).toHaveLength(1)
+    const ticks = Array.from({ length: 300 }, (_, size) => `${'`'.repeat(size + 1)}a`).join(' ')
+    expect(parseInline(ticks)).toEqual([{ kind: 'text', text: ticks }])
+    expect(performance.now() - started).toBeLessThan(1_000)
+    expect(parseInline('``a ` b`` and `c`')).toEqual([
+      { kind: 'code', text: 'a ` b' },
+      { kind: 'text', text: ' and ' },
+      { kind: 'code', text: 'c' },
+    ])
   })
 
   test('snake_case words are not emphasis', () => {

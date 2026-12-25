@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto'
 import type { PortRecord } from '../../../../../../packages/types/src/dev-runtime'
 import { parseLsofOutput } from '../browser/port-inventory'
 import { completed, type CappedCommandRunner } from './capped-command'
-import { readLinuxProcListeningServices } from './linux-proc-ports'
 import { normalizeStartIdentity, parseProcessListing } from './machine-inventory'
 import type { TerminalProcessObservation } from './terminal-processes'
 
 const MAX_ANCESTORS = 16
 const PROCESS_LIST = ['ps', '-axww', '-o', 'pid=,ppid=,uid=,rss=,time=,lstart=,comm=']
-const LISTENERS = ['lsof', '-nP', '-i4TCP', '-sTCP:LISTEN', '-F', 'pcn']
+// Both families: a server that names no host (Node's default) has one IPv6 socket on `*` that
+// answers on 127.0.0.1 too, and lsof's `-i4TCP` leaves it out.
+const LISTENERS = ['lsof', '-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn']
 
 export async function observeSessionPorts(
   run: CappedCommandRunner,
@@ -17,12 +18,10 @@ export async function observeSessionPorts(
   const before = await run(PROCESS_LIST)
   if (!completed(before)) return []
   const listening = await run(LISTENERS)
-  const candidates = completed(listening)
-    ? parseLsofOutput(listening.stdout, { distinguishProcesses: true })
-    : process.platform === 'linux' && listening.spawnFailed
-      ? (readLinuxProcListeningServices({ ipv4Only: true, distinguishProcesses: true }) ?? [])
-      : []
-  if (candidates.length === 0) return []
+  const listeners = completed(listening)
+    ? parseLsofOutput(listening.stdout, { distinguishProcesses: true, ipv4Reachable: true })
+    : []
+  if (listeners.length === 0) return []
   const terminals = await observeTerminals()
   if (terminals.length === 0) return []
   const after = await run(PROCESS_LIST)
@@ -30,6 +29,17 @@ export async function observeSessionPorts(
   const beforeByPid = new Map(parseProcessListing(before.stdout).map((row) => [row.pid, row]))
   const afterByPid = new Map(parseProcessListing(after.stdout).map((row) => [row.pid, row]))
   const terminalByPid = new Map(terminals.map(({ record }) => [record.pid, record]))
+  // A worker that shares the socket of a process above it (`uvicorn --reload`, a worker pool) is
+  // part of that server, not a second one on its port.
+  const held = new Set(listeners.map(({ port, pid }) => `${port}:${pid}`))
+  const candidates = listeners.filter(({ port, pid }) => {
+    let parent = pid === null ? undefined : beforeByPid.get(pid)?.ppid
+    for (let depth = 0; depth < MAX_ANCESTORS && parent !== undefined; depth += 1) {
+      if (held.has(`${port}:${parent}`)) return false
+      parent = beforeByPid.get(parent)?.ppid
+    }
+    return true
+  })
   const counts = new Map<number, number>()
   for (const { port } of candidates) counts.set(port, (counts.get(port) ?? 0) + 1)
   const observedAt = new Date().toISOString()

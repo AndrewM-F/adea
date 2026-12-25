@@ -4,13 +4,16 @@
 // refusal, CAS writes, and budget search behavior fail closed here.
 import { createHmac, randomBytes } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -699,6 +702,48 @@ describe('files/search provider', () => {
     expect(readFileSync(file, 'utf8')).toBe('v2\n')
   })
 
+  test('a file whose folder is gone reports the change, and an overwrite makes the folder again', async () => {
+    mkdirSync(join(fixtureRoot(), 'gone/deep'), { recursive: true })
+    writeFileSync(join(fixtureRoot(), 'gone/deep/open.txt'), 'opened')
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const opened = await identityOf(channel, authority, 'gone/deep/open.txt')
+    rmSync(join(fixtureRoot(), 'gone'), { recursive: true })
+    const save = (path: string, expectedIdentity: FileIdentity) =>
+      execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.files.write',
+          {
+            worktreeId: WORKTREE_ID,
+            path: wsPath(path),
+            expectedIdentity,
+            content: new TextEncoder().encode('edited\n'),
+            eolPolicy: 'preserve',
+          },
+          filesResource()
+        )
+      )
+    const absent = { mtimeNs: '0', size: '0' }
+
+    const refused = await save('gone/deep/open.txt', opened)
+    expect(!refused.ok && refused.error.code).toBe('file_changed')
+    const denied = await save('gone/.ssh/config', absent)
+    expect(!denied.ok && denied.error.code).toBe('path_denied')
+    expect(existsSync(join(fixtureRoot(), 'gone'))).toBe(false)
+
+    expect((await save('gone/deep/open.txt', absent)).ok).toBe(true)
+    expect(readFileSync(join(fixtureRoot(), 'gone/deep/open.txt'), 'utf8')).toBe('edited\n')
+
+    // A file now has the folder's name: it stays, and the save says so.
+    rmSync(join(fixtureRoot(), 'gone'), { recursive: true })
+    writeFileSync(join(fixtureRoot(), 'gone'), 'a file')
+    expect((await save('gone/deep/open.txt', absent)).ok).toBe(false)
+    expect(readFileSync(join(fixtureRoot(), 'gone'), 'utf8')).toBe('a file')
+    rmSync(join(fixtureRoot(), 'gone'))
+  })
+
   test('two concurrent writers on one worktree file: exactly one lands, the other is refused until it re-reads', async () => {
     const file = join(fixtureRoot(), 'two-writers.txt')
     writeFileSync(file, 'base\n')
@@ -1291,9 +1336,6 @@ describe('default-deny policy (#622)', () => {
 
     // Create-as-write of a private key name: denied by NAME (the file may not
     // exist yet), so the policy checks the target as well as its resolution.
-    // The parent must exist for resolution to reach the policy at all: a missing
-    // parent fails earlier as not_found, which is also fail-closed but exercises
-    // a different rule.
     mkdirSync(join(fixtureRoot(), 'certs'), { recursive: true })
     const create = await execute(
       channel,
@@ -1647,6 +1689,249 @@ exit 2
     if (!plain.ok) return
     expect(plain.value.position).toBeUndefined()
     expect(plain.value.applicationLabel).toBe('Visual Studio Code')
+  })
+})
+
+/** Runs one operation on a fresh channel and returns its reply. */
+async function ask(operation: DevOperation, body: Record<string, unknown>) {
+  const { authority } = runtime()
+  const channel = handshakeChannel(authority)
+  return execute(
+    channel,
+    authority,
+    makeCommand(operation, { worktreeId: WORKTREE_ID, ...body }, filesResource())
+  )
+}
+
+async function pinOf(relativePath: string): Promise<FileIdentity> {
+  const { authority } = runtime()
+  return identityOf(handshakeChannel(authority), authority, relativePath)
+}
+
+describe('saving keeps what the file was', () => {
+  test.skipIf(process.platform === 'win32')(
+    'a save keeps permission bits the umask would drop',
+    async () => {
+      const path = join(fixtureRoot(), 'shared.txt')
+      writeFileSync(path, 'old')
+      chmodSync(path, 0o666)
+      const written = await ask('dev.files.write', {
+        path: wsPath('shared.txt'),
+        expectedIdentity: await pinOf('shared.txt'),
+        content: new TextEncoder().encode('new'),
+        eolPolicy: 'preserve',
+      })
+      expect(written.ok).toBe(true)
+      expect(readFileSync(path, 'utf8')).toBe('new')
+      expect(statSync(path).mode & 0o777).toBe(0o666)
+    }
+  )
+
+  // A file size limit stops a write short exactly as a disk that fills up does.
+  test.skipIf(process.platform === 'win32')(
+    'a write that stops short fails and leaves the file whole, never truncated',
+    () => {
+      const path = join(fixtureRoot(), 'full-disk.txt')
+      writeFileSync(path, 'the whole old file')
+      const module = join(import.meta.dir, '../shell/src/dev-runtime/files/register.ts')
+      const script =
+        `const { atomicWrite } = await import(${JSON.stringify(module)});` +
+        `try { atomicWrite(${JSON.stringify(path)}, new Uint8Array(1_000_000).fill(97), 0o644); console.log('saved') }` +
+        `catch { console.log('refused') }`
+      const child = Bun.spawnSync(
+        ['bash', '-c', 'trap "" XFSZ; ulimit -f 100; exec "$0" -e "$1"', process.execPath, script],
+        { stdout: 'pipe', stderr: 'pipe' }
+      )
+      expect(child.stdout.toString().trim()).toBe('refused')
+      expect(readFileSync(path, 'utf8')).toBe('the whole old file')
+    }
+  )
+})
+
+describe('renaming and creating', () => {
+  test('a folder is renamed with everything in it, and never onto one that exists', async () => {
+    mkdirSync(join(fixtureRoot(), 'folder-old'))
+    writeFileSync(join(fixtureRoot(), 'folder-old', 'inside.txt'), 'kept')
+    mkdirSync(join(fixtureRoot(), 'folder-taken'))
+    const rename = async (from: string, to: string) =>
+      ask('dev.files.rename', {
+        from: wsPath(from),
+        to: wsPath(to),
+        expectedIdentity: await pinOf(from),
+        failIfExists: true,
+      })
+    const renamed = await rename('folder-old', 'folder-new')
+    expect(renamed.ok).toBe(true)
+    expect(existsSync(join(fixtureRoot(), 'folder-old'))).toBe(false)
+    expect(readFileSync(join(fixtureRoot(), 'folder-new', 'inside.txt'), 'utf8')).toBe('kept')
+
+    const taken = await rename('folder-new', 'folder-taken')
+    expect(taken.ok).toBe(false)
+    if (!taken.ok) expect(taken.error.code).toBe('path_collision')
+    expect(existsSync(join(fixtureRoot(), 'folder-new', 'inside.txt'))).toBe(true)
+  })
+
+  test('a folder that changed inside since it was listed still renames and duplicates', async () => {
+    const root = fixtureRoot()
+    mkdirSync(join(root, 'busy'))
+    const listed = await pinOf('busy')
+    writeFileSync(join(root, 'busy', 'made-later.txt'), 'x')
+    const plan = await ask('dev.files.copyTreePlan', {
+      from: wsPath('busy'),
+      to: wsPath('busy-copy'),
+      expectedIdentity: listed,
+      failIfExists: true,
+    })
+    expect(plan.ok).toBe(true)
+    const renamed = await ask('dev.files.rename', {
+      from: wsPath('busy'),
+      to: wsPath('busy-renamed'),
+      expectedIdentity: listed,
+      failIfExists: true,
+    })
+    expect(renamed.ok).toBe(true)
+    expect(existsSync(join(root, 'busy-renamed', 'made-later.txt'))).toBe(true)
+
+    // Another folder that took the name since is not the one the person picked.
+    mkdirSync(join(root, 'busy'))
+    const other = await ask('dev.files.rename', {
+      from: wsPath('busy'),
+      to: wsPath('busy-again'),
+      expectedIdentity: listed,
+      failIfExists: true,
+    })
+    expect(other.ok).toBe(false)
+  })
+
+  test('a rename that only changes capitals is not refused because the file itself has the name', async () => {
+    const root = fixtureRoot()
+    writeFileSync(join(root, 'Notes.md'), 'kept')
+    // macOS and Windows find the file under both names. Elsewhere a second link to it stands in.
+    if (!existsSync(join(root, 'notes.md')))
+      linkSync(join(root, 'Notes.md'), join(root, 'notes.md'))
+    const renamed = await ask('dev.files.rename', {
+      from: wsPath('Notes.md'),
+      to: wsPath('notes.md'),
+      expectedIdentity: await pinOf('Notes.md'),
+      failIfExists: true,
+    })
+    expect(renamed.ok).toBe(true)
+    expect(readFileSync(join(root, 'notes.md'), 'utf8')).toBe('kept')
+  })
+
+  test('a name the disk refuses is not reported as one that is taken', async () => {
+    const tooLong = 'n'.repeat(300)
+    writeFileSync(join(fixtureRoot(), 'short.txt'), 'x')
+    const replies = [
+      await ask('dev.files.rename', {
+        from: wsPath('short.txt'),
+        to: wsPath(tooLong),
+        expectedIdentity: await pinOf('short.txt'),
+        failIfExists: true,
+      }),
+      await ask('dev.files.create', { path: wsPath(tooLong), kind: 'file', failIfExists: true }),
+      await ask('dev.files.create', {
+        path: wsPath(tooLong),
+        kind: 'directory',
+        failIfExists: true,
+      }),
+    ]
+    for (const reply of replies) {
+      expect(reply.ok).toBe(false)
+      if (!reply.ok) expect(reply.error.code).toBe('invalid_state')
+    }
+    expect(readFileSync(join(fixtureRoot(), 'short.txt'), 'utf8')).toBe('x')
+  })
+})
+
+describe('listing without hidden files', () => {
+  test('ignored names Git prints in quotes, and names that look like pathspec magic, are judged by name', async () => {
+    const dir = join(fixtureRoot(), 'odd-names')
+    mkdirSync(dir)
+    Bun.spawnSync(['git', 'init', '-q', '.'], { cwd: dir, stdout: 'ignore', stderr: 'ignore' })
+    writeFileSync(join(dir, '.gitignore'), 'ignored*\n')
+    for (const name of ['ignored "quoted"', 'ignored\ttab', 'ignored é', ':(kept', 'kept "too"'])
+      writeFileSync(join(dir, name), '')
+    const list = await ask('dev.files.list', {
+      path: wsPath('odd-names'),
+      limit: 50,
+      includeHidden: false,
+    })
+    expect(list.ok).toBe(true)
+    if (!list.ok) return
+    const names = list.value.items.map((item) => item.path.relativePath.slice('odd-names/'.length))
+    expect(names.toSorted()).toEqual([':(kept', 'kept "too"'])
+  })
+})
+
+describe.skipIf(Bun.which('rg') === null)('content search results', () => {
+  const search = async (query: string, globs?: readonly string[]) =>
+    ask('dev.files.search', { query, limit: 50, ...(globs ? { globs } : {}) })
+
+  test('a pattern ripgrep cannot read is an error, not an empty result', async () => {
+    const reply = await search('useState(')
+    expect(reply.ok).toBe(false)
+    if (!reply.ok) expect(reply.error.message).toContain('not a valid search pattern')
+  })
+
+  test('columns and ranges count characters, not bytes', async () => {
+    writeFileSync(join(fixtureRoot(), 'accents.txt'), 'é日本😀 zebra42 end\r\n')
+    const reply = await search('zebra42')
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    const match = reply.value.items[0]!
+    const range = match.ranges[0]!
+    expect(match.preview).toBe('é日本😀 zebra42 end')
+    expect(match.preview.slice(range.start, range.end)).toBe('zebra42')
+    expect(match.column).toBe('é日本😀 '.length + 1)
+  })
+
+  test('one match on a huge line does not end the search', async () => {
+    const dir = join(fixtureRoot(), 'huge-line')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'bundle.min.js'), `quagga7${'x'.repeat(2_000_000)}`)
+    const reply = await search('quagga7')
+    expect(reply.ok).toBe(true)
+    if (reply.ok) expect(reply.value.items).toHaveLength(1)
+  })
+
+  test('a line with very many matches answers with the ranges its preview shows', async () => {
+    const dir = join(fixtureRoot(), 'many-ranges')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'bundle.min.js'), 'é'.repeat(5) + 'numbat3 '.repeat(200_000))
+    const reply = await search('numbat3')
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    const { preview, ranges } = reply.value.items[0]!
+    expect(preview).toHaveLength(2000)
+    expect(ranges).toHaveLength(250)
+    for (const range of ranges.slice(0, -1))
+      expect(preview.slice(range.start, range.end)).toBe('numbat3')
+  })
+
+  test('a file filter does not bring Git’s own folder back', async () => {
+    const dir = join(fixtureRoot(), 'dotted-filter')
+    mkdirSync(join(dir, '.git'), { recursive: true })
+    writeFileSync(join(dir, 'notes'), 'dugong5')
+    writeFileSync(join(dir, '.git', 'notes'), 'dugong5')
+    const reply = await search('dugong5', ['**'])
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    expect(reply.value.items.map((item) => item.path.relativePath)).toEqual(['dotted-filter/notes'])
+  })
+
+  test('dotfiles are searched, Git’s own folder is not', async () => {
+    const dir = join(fixtureRoot(), 'dotted')
+    mkdirSync(join(dir, '.github'), { recursive: true })
+    mkdirSync(join(dir, '.git'))
+    writeFileSync(join(dir, '.github', 'ci.yml'), 'okapi9')
+    writeFileSync(join(dir, '.git', 'notes'), 'okapi9')
+    const reply = await search('okapi9')
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    expect(reply.value.items.map((item) => item.path.relativePath)).toEqual([
+      'dotted/.github/ci.yml',
+    ])
   })
 })
 

@@ -90,6 +90,24 @@ test('with only one Agent there is nothing to pick, so no chevron', async () => 
   expect(control('Start with another Agent')).toBeNull()
 })
 
+test('a long list of Agents has a search field, and the lead stays the default', async () => {
+  const started: (string | undefined)[] = []
+  const bots = Array.from({ length: 12 }, (_, index) => agent(`bot-${index}`, `Bot ${index}`))
+  mount([...bots, RESEARCH, OCTY], started)
+  await until(() => control('Start with another Agent') !== null, 'the agent menu')
+  control('Start with another Agent')!.click()
+  await until(() => menuItems().length === 14, 'one item per Agent')
+  const field = document.querySelector<HTMLInputElement>('[data-slot="menu-search"] input')!
+  field.value = 'RESEARCH'
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await until(() => menuItems().length === 1, 'the match')
+  // The first match is not the default Agent, so it is not marked as one.
+  expect(menuItems()[0]!.textContent).toBe('Research Bot')
+  choose(menuItems()[0]!)
+  await until(() => started.length === 1, 'the start')
+  expect(started).toEqual(['research'])
+})
+
 test('pressing the open New conversation row keeps the Agent it was started with', async () => {
   const started: (string | undefined)[] = []
   mount([RESEARCH, OCTY], started)

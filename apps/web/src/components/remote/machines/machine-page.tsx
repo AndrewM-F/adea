@@ -173,12 +173,12 @@ function MachineDetail(props: {
                   }
                 >
                   <LinkList label={`Sessions on ${props.machine.name}`}>
-                    <For each={dev().sessions}>
+                    <For each={dev().sessions} keyed={(session) => session.id}>
                       {(session) => (
                         <SessionRow
                           workspaceId={props.machine.workspaceId}
                           machineId={dev().machineId}
-                          session={session}
+                          session={session()}
                         />
                       )}
                     </For>

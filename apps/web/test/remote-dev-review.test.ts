@@ -37,11 +37,13 @@ void mock.module('@adea-ai/types/peer-dev-answer', () => ({
 afterAll(() => mock.restore())
 
 const {
+  catchUpRemoteEvents,
   commitRemoteChanges,
   diffHunkText,
   mergeRemoteEvents,
   pushRemoteBranch,
   readRemoteChanges,
+  readRemoteFileDiff,
   readRemoteReview,
   remoteChanges,
   remoteIsElsewhere,
@@ -74,6 +76,7 @@ const tree = { id: 'wt', generation: 4, repoId: 'repo', baseRef: 'refs/heads/mai
 
 const readChanges = () => readRemoteChanges('ws', machine, { worktreeId: 'wt' })
 
+const summary = (id: string, headRef: string) => ({ id, headRef, crossRepository: false })
 const refused = (code: string, message: string) => new RemoteDevError(message, { code })
 const event = (seq: number) => ({ seq: String(seq) }) as unknown as RuntimeEvent
 
@@ -110,6 +113,33 @@ describe('what changed', () => {
     const changes = await readRemoteChanges('ws', machine, { worktreeId: 'wt' })
     expect(changes.files.map((file) => file.path)).toEqual(['a.ts', 'b.ts'])
     expect(changes).toMatchObject({ branch: 'feat/x', baseBranch: 'main', additions: 0 })
+  })
+
+  test('a file changed too much for one answer shows its first hunks, or says where to look', async () => {
+    let fits = 3
+    answers['dev.git.diff'] = ({ body }) =>
+      body.mode === 'staged'
+        ? { items: [] }
+        : (body.limit as number) > fits
+          ? new Refused('limit_exceeded', 'The remote result is too large.')
+          : { items: [hunk('a.ts', ['add', 'x'])] }
+    const changes = await readChanges()
+    const read = () => readRemoteFileDiff('ws', machine, changes, changes.files[0]!)
+    expect(await read()).toHaveLength(1)
+    fits = 0
+    await expect(read()).rejects.toThrow(
+      'This change is too large to show here. Look at it on Studio.'
+    )
+  })
+
+  test('the checkout is found on a machine with more of them than one page holds', async () => {
+    answers['dev.worktree.list'] = ({ body }) =>
+      (body.limit as number) > 100
+        ? new Refused('limit_exceeded', 'The remote result is too large.')
+        : body.cursor
+          ? { items: [tree] }
+          : { items: [{ ...tree, id: 'other' }], nextCursor: '1' }
+    expect((await readChanges()).checkout).toEqual({ id: 'wt', generation: 4 })
   })
 
   test('source is text only, and says when it was cut', () => {
@@ -215,6 +245,19 @@ describe('push and review', () => {
     await expect(signedOut).rejects.toThrow('Sign in on the machine')
   })
 
+  test('the request of a branch is found among more open ones than a page holds', async () => {
+    answers['dev.github.repository'] = () => ({ defaultBranch: 'main' })
+    answers['dev.github.checks'] = () => ({ items: [] })
+    answers['dev.github.pullRequestSummaries'] = ({ body }) =>
+      body.state !== 'open'
+        ? { items: [] }
+        : body.cursor
+          ? { items: [summary('mine', 'feat/x')] }
+          : { items: [summary('other', 'feat/y')], nextCursor: '50' }
+    const review = await readRemoteReview('ws', machine, { repoId: 'repo', branch: 'feat/x' })
+    expect(review?.request?.id).toBe('mine')
+  })
+
   test('only a refusal about the remote sends the question on', () => {
     expect(remoteIsElsewhere(refused('invalid_state', 'No GitHub remote'))).toBe(true)
     expect(remoteIsElsewhere(refused('invalid_state', 'Busy'))).toBe(false)
@@ -242,4 +285,31 @@ test('two reads of a conversation keep each event once, in order', () => {
   ])
   // Nothing new keeps the same list, so the page does not redraw.
   expect(mergeRemoteEvents(first, [event(10)])).toBe(first)
+})
+
+const seqs = (events: readonly RuntimeEvent[]) => events.map(({ seq }) => Number(seq))
+const run = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, index) => from + index)
+
+test('a conversation left for a while comes back without a hole in it', async () => {
+  // The machine's pages of ten, newest first, each with the cursor of the one before it.
+  let last = 12
+  const read = async (cursor?: string) => {
+    const end = cursor ? Number(cursor) - 1 : last
+    const start = Math.max(1, end - 9)
+    const items = Array.from({ length: end - start + 1 }, (_, index) => event(start + index))
+    return { items, ...(start > 1 ? { nextCursor: String(start) } : {}) } as never
+  }
+  const first = await catchUpRemoteEvents([], read)
+  expect(seqs(first.events)).toEqual(run(3, 12))
+  expect(first.restarted).toEqual({ older: '3' })
+  last = 40
+  const later = await catchUpRemoteEvents(first.events, read)
+  expect(seqs(later.events)).toEqual(run(3, 40))
+  expect(later.restarted).toBeUndefined()
+  // Too far behind to read it all: the newest part, and the rest behind Load older.
+  last = 400
+  const far = await catchUpRemoteEvents(later.events, read)
+  expect(seqs(far.events)).toEqual(run(351, 400))
+  expect(far.restarted).toEqual({ older: '351' })
 })

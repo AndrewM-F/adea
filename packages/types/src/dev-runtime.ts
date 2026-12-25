@@ -2761,6 +2761,9 @@ export type ForeignProcessRecord = Readonly<{
   /** The registered worktree whose root contains the working directory. */
   worktreeId?: string
   attribution: ForeignProcessAttribution
+  /** Below a shell inside an Adea terminal, whatever `attribution` names: Adea's own memory
+   * already counts it. */
+  adeaTerminal?: true
   /** Loopback or wildcard TCP listeners owned by this process. */
   listeningPorts: readonly number[]
   childCount: number
@@ -4145,7 +4148,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'stoppable',
         'observedAt',
       ],
-      ['commandPreview', 'cwdLabel', 'worktreeId', 'residentBytes', 'cpuPercent'],
+      ['commandPreview', 'cwdLabel', 'worktreeId', 'adeaTerminal', 'residentBytes', 'cpuPercent'],
       path
     )
     stringValue(item.id, `${path}.id`, 1, 256)
@@ -4158,6 +4161,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
       stringValue(item.commandPreview, `${path}.commandPreview`, 1, 512)
     if (item.cwdLabel !== undefined) stringValue(item.cwdLabel, `${path}.cwdLabel`, 1, 512)
     if (item.worktreeId !== undefined) stringValue(item.worktreeId, `${path}.worktreeId`, 1, 256)
+    if (item.adeaTerminal !== undefined) literal(item.adeaTerminal, [true], `${path}.adeaTerminal`)
     const attribution = record(item.attribution, `${path}.attribution`)
     literal(
       attribution.kind,
@@ -4208,6 +4212,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'adeaAppBytes',
         'adeaComponents',
         'adeaMemoryMeasure',
+        'otherWorkspaceTerminals',
         'cpuPercent',
         'diskFreeBytes',
         'diskTotalBytes',
@@ -4245,6 +4250,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
         decimalBytes(component.bytes, `${at}.bytes`)
       }
     }
+    if (item.otherWorkspaceTerminals !== undefined)
+      integerValue(item.otherWorkspaceTerminals, `${path}.otherWorkspaceTerminals`, 0)
     if (item.cpuPercent !== undefined) finiteNumber(item.cpuPercent, `${path}.cpuPercent`, 0, 100)
     timestamp(item.observedAt, `${path}.observedAt`)
     return value
@@ -7246,12 +7253,19 @@ function decodeRequestBody(
 
 export function decodeDevCommand(value: unknown): DevCommand {
   let encoded: string
+  // Bytes cross the wire as base64. Plain JSON would write them as an object with a key per byte,
+  // about ten times the size, and refuse a 25 KiB file save as too large.
+  let base64Bytes = 0
   try {
-    encoded = JSON.stringify(value)
+    encoded = JSON.stringify(value, (_key, field: unknown) => {
+      if (!(field instanceof Uint8Array)) return field
+      base64Bytes += Math.ceil((field.byteLength * 4) / 3)
+      return ''
+    })
   } catch {
     fail('command', 'expected JSON-encodable control payload')
   }
-  if (new TextEncoder().encode(encoded).byteLength > 256 * 1024)
+  if (new TextEncoder().encode(encoded).byteLength + base64Bytes > 256 * 1024)
     fail('command', 'control payload exceeds 256 KiB')
   const item = record(value, 'command')
   exactKeys(

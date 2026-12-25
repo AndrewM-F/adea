@@ -224,8 +224,11 @@ export function startRendererStorageCarryOver(target: Window = window): void {
     const entries: Record<string, string> = {}
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index)
-      const value = key === null ? null : storage.getItem(key)
-      if (key !== null && value !== null) entries[key] = value
+      // Saved plugin catalogs are read again, and at over 1 MB they pass the shell's request limit,
+      // which would lose the preferences beside them.
+      if (key === null || key.startsWith('adea:plugin-catalog-')) continue
+      const value = storage.getItem(key)
+      if (value !== null) entries[key] = value
     }
     return entries
   }

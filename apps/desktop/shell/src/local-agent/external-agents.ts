@@ -43,6 +43,8 @@ type ExternalAgentSecrets = Readonly<{
   get(account: string): string | undefined
   set(account: string, value: string): void
   delete(account: string): void
+  /** Where the store answers later (Linux, Windows): resolves once it holds every change. */
+  flushed?(): Promise<void>
 }>
 
 /** One earlier message; in a group, `author` names who said it (the owner reads "Person"). */
@@ -572,6 +574,19 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     }
   }
 
+  /** Keeps a link's key, or refuses in words the person can act on. */
+  async function keepSecret(account: string, value: string) {
+    try {
+      secrets.set(account, value)
+      await secrets.flushed?.()
+    } catch (error) {
+      options.log?.(
+        `external agents: the credential store refused a link's key (${error instanceof Error ? error.message : 'unknown'})`
+      )
+      throw new ExternalAgentRefusal(503, 'credential_store_unavailable')
+    }
+  }
+
   function revokeLocally(link: StoredExternalLink) {
     store.updateExternalLink(link.agentId, { state: 'revoked' }, iso())
     for (const delivery of store.openExternalDeliveries())
@@ -720,14 +735,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       const connectionId = answer.connection.id
       let agentId: string
       try {
-        try {
-          secrets.set(replyKeyAccount(connectionId), keys.privateKey)
-        } catch (error) {
-          options.log?.(
-            `external agents: the credential store refused a link's key (${error instanceof Error ? error.message : 'unknown'})`
-          )
-          throw new ExternalAgentRefusal(503, 'credential_store_unavailable')
-        }
+        await keepSecret(replyKeyAccount(connectionId), keys.privateKey)
         agentId = await options.createAgent({
           provider: input.provider,
           label: input.label,
@@ -770,10 +778,12 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       const link = linkOrRefuse(agentId)
       if (link.provider !== 'grok_bot') throw new ExternalAgentRefusal(400, 'invalid_request')
       if (!isExternalAgentWebhook(webhook)) throw new ExternalAgentRefusal(400, 'invalid_webhook')
-      secrets.set(
+      await keepSecret(
         webhookAccount(link.connectionId),
         JSON.stringify({ url: webhook.url, key: webhook.key })
       )
+      // Unlinked while the credential store answered.
+      linkOrRefuse(agentId)
       const updated = store.updateExternalLink(agentId, { webhookSet: true }, iso())!
       await options.onSetUp?.(updated)
       queue(updated, {

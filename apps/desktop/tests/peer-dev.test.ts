@@ -1,8 +1,10 @@
 // Dev work on a directly paired machine (adea#315), on loopback: `adea serve --listen` on the
 // machine opens each sealed request, checks this app's grant there and only then hands it to the
 // machine's Dev Runtime (a stub here). The app side seals with the protocol's own helpers.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test'
+import { Agent, createServer, get } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -67,8 +69,13 @@ import {
   startPeerDevBridge,
 } from '../shell/src/pi-device/peer-dev-bridge'
 import { registerPeerRuntime } from '../shell/src/dev-runtime/machines/peer-register'
+import { identityOfPath } from '../shell/src/dev-runtime/worktrees/identity'
+import { planDirectPlacement } from '../shell/src/dev-runtime/machines/placement-plan'
 import { isPeerDevEnvelope } from '../shell/src/pi-device/relay-client'
 import { createPeerDevRuntimeHost, peerCommand } from '../shell/src/dev-runtime/peer/peer-host'
+import { startDirectPreview } from '../shell/src/dev-runtime/peer/preview-controller'
+import { createPlacementObserver } from '../shell/src/dev-runtime/peer/placement-observation'
+import { createPeerPreviewStream } from '../shell/src/dev-runtime/peer/preview-stream'
 import { createPeerTerminalPump } from '../shell/src/dev-runtime/peer/terminal-pump'
 
 const cleanups: Array<() => void> = []
@@ -204,6 +211,87 @@ async function refusal(promise: Promise<unknown>) {
   }
   throw new Error('expected a refusal')
 }
+
+describe('a dev server on another machine, opened in the browser here', () => {
+  async function preview(asked?: () => void) {
+    const server = createServer((request, response) => {
+      let bytes = 0
+      request.on('data', (chunk: Buffer) => (bytes += chunk.length))
+      request.on('end', () => response.end(String(bytes)))
+    })
+    const { promise, resolve } = Promise.withResolvers<void>()
+    server.listen(0, '127.0.0.1', resolve)
+    await promise
+    cleanups.push(() => void server.close())
+    const { port } = server.address() as AddressInfo
+    const host = createPeerPreviewStream({
+      granted: () => true,
+      resolve: async () => ({ port, current: () => true }),
+    })
+    cleanups.push(() => host.detach())
+    const opened = await startDirectPreview({
+      guestPort: port,
+      selection: { runtimeSessionId: 's', worktreeId: 'w', listenerId: 'a'.repeat(64) },
+      call: async (request) => {
+        asked?.()
+        const answer = await host.handle(request, { peerId: 'p', peerLabel: 'p', access: 'full' })
+        if (answer.status !== 200) throw new Error(JSON.stringify(answer.body))
+        return answer.body
+      },
+    })
+    cleanups.push(() => opened.close())
+    return new URL(opened.url)
+  }
+
+  test('an upload is not held for an answer after each of its chunks', async () => {
+    const url = await preview()
+    const body = new Uint8Array(500_000)
+    const response = await fetch(`http://127.0.0.1:${url.port}/`, {
+      method: 'POST',
+      headers: { host: url.host },
+      body,
+    })
+    expect(await response.text()).toBe(String(body.length))
+  })
+
+  test('a page of many files loads within the requests a machine takes in a minute', async () => {
+    let asked = 0
+    const url = await preview(() => {
+      asked += 1
+      if (asked > 900) throw new Error('RATE_LIMITED')
+    })
+    const statuses: (number | undefined)[] = []
+    // As a browser asks: six at a time, each connection for one file after another.
+    await Promise.all(
+      Array.from({ length: 6 }, async () => {
+        const agent = new Agent({ keepAlive: true })
+        for (let file = 0; file < 50; file += 1) {
+          const { promise, resolve, reject } = Promise.withResolvers<number | undefined>()
+          get({ host: '127.0.0.1', port: url.port, agent, headers: { host: url.host } }, (r) =>
+            r.resume().on('end', () => resolve(r.statusCode))
+          ).on('error', reject)
+          statuses.push(await promise)
+        }
+        agent.destroy()
+      })
+    )
+    expect(statuses).toEqual(Array(300).fill(200))
+  })
+
+  test('more requests at once than the machine holds open all get their answer', async () => {
+    const url = await preview()
+    const statuses = await Promise.all(
+      Array.from({ length: 14 }, () => {
+        const { promise, resolve, reject } = Promise.withResolvers<number | undefined>()
+        get({ host: '127.0.0.1', port: url.port, agent: false, headers: { host: url.host } }, (r) =>
+          r.resume().on('end', () => resolve(r.statusCode))
+        ).on('error', reject)
+        return promise
+      })
+    )
+    expect(statuses).toEqual(Array(14).fill(200))
+  })
+})
 
 describe('Dev work on a directly paired machine', () => {
   test('a signed-in headless server can pair directly for Dev without exposing its Pi host', async () => {
@@ -734,9 +822,12 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
     for (let index = 0; index < PEER_DEV_IN_FLIGHT_PER_PEER; index += 1)
       open.push(handle(await sealed(setup, 0, at)))
     while (running.length < PEER_DEV_IN_FLIGHT_PER_PEER) await Bun.sleep(1)
-    expect(await handle(await sealed(setup, 0, at))).toEqual({
-      status: 429,
-      body: { code: 'RATE_LIMITED' },
+    const seventh = await sealed(setup, 0, at)
+    expect(await handle(seventh)).toEqual({ status: 429, body: { code: 'RATE_LIMITED' } })
+    // The refusal used the envelope up: the sender seals a new one, never this one again.
+    expect(await handle(seventh)).toEqual({
+      status: 409,
+      body: { code: 'RELAY_ENVELOPE_REPLAYED' },
     })
     // Another machine has its own share.
     const other = handle(await sealed(setup, 1, at))
@@ -896,6 +987,49 @@ describe('the loopback bridge from serve to the app', () => {
       status: 503,
       body: { code: 'PEER_DEV_HOST_OFFLINE' },
     })
+  })
+
+  test('work that takes long on the machine is waited for, and other requests are not', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-peer-bridge-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const release = Promise.withResolvers<void>()
+    const bridge = startPeerDevBridge({
+      serveDataDir: dir,
+      host: async () => {
+        await release.promise
+        return { status: 200, body: { ok: true } }
+      },
+    })
+    cleanups.push(() => bridge.stop())
+    // Ten seconds go by at once: only what waits longer is still waiting afterwards.
+    const deadlines: { ms: number; controller: AbortController }[] = []
+    const timeout = spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController()
+      deadlines.push({ ms, controller })
+      return controller.signal
+    })
+    try {
+      const client = createPeerDevBridgeClient({ serveDataDir: dir })
+      const operations = [
+        'dev.session.launchHarness',
+        'dev.session.wake',
+        'dev.worktree.create',
+        'dev.git.commit',
+        'peer.placement.start',
+        'peer.sync.manifest',
+        'peer.sync.bundle',
+        'peer.sync.apply',
+        'dev.session.list',
+      ] as const
+      const answers = operations.map((operation) => client({ v: 1, operation, body: {} }, full))
+      for (const { ms, controller } of deadlines) if (ms <= 10_000) controller.abort()
+      expect((await answers.at(-1)!).status).toBe(503)
+      release.resolve()
+      const statuses = await Promise.all(answers.map(async (answer) => (await answer).status))
+      expect(statuses).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 503])
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   test('a process holding the port without the key is told nothing (round-2 N1)', async () => {
@@ -1634,6 +1768,42 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     expect(Buffer.from(result.data, 'base64').toString()).toBe('repaint')
   })
 
+  test('two windows of one machine showing one terminal each keep their own output', async () => {
+    const encode = (text: string) => new TextEncoder().encode(text)
+    const viewers: ((bytes: Uint8Array) => void)[] = []
+    const pump = createPeerTerminalPump({
+      open: async ({ onData }) => {
+        viewers.push(onData)
+        onData(encode('screen'))
+        return { write: async () => undefined, detach: () => {} }
+      },
+    })
+    // The program's output reaches every viewer Core has.
+    const print = (bytes: Uint8Array) => viewers.forEach((onData) => onData(bytes))
+    const window = () => {
+      let from = 0n
+      return async () => {
+        const chunk = await pump.read({ peerId: 'a', terminalId: 't', generation: 1, from })
+        from = BigInt(chunk.nextSequence)
+        return chunk.closed ?? Buffer.from(chunk.data, 'base64').toString()
+      }
+    }
+    const first = window()
+    expect(await first()).toBe('screen')
+    // More than the machine keeps, so a second window cannot start from the first one's output.
+    for (let block = 0; block < 20; block += 1) {
+      print(new Uint8Array(64 * 1024).fill(120))
+      await first()
+    }
+    const second = window()
+    expect(await second()).toBe('screen')
+    for (const text of ['one', 'two', 'three']) {
+      print(encode(text))
+      expect([await first(), await second()]).toEqual([text, text])
+    }
+    expect(viewers).toHaveLength(2)
+  })
+
   test('input waiting on a viewer cannot write after its peer is detached', async () => {
     const ready = Promise.withResolvers<void>()
     let written = 0
@@ -1660,6 +1830,27 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     expect(detached).toBe(1)
   })
 
+  test('a viewer nobody read for a minute is detached with no other terminal opened', async () => {
+    const detached = Promise.withResolvers<void>()
+    jest.useFakeTimers()
+    try {
+      const pump = createPeerTerminalPump({
+        open: async () => ({ write: async () => undefined, detach: () => detached.resolve() }),
+      })
+      const read = () => pump.read({ peerId: 'a', terminalId: 't', generation: 1, from: 0n })
+      await read()
+      jest.advanceTimersByTime(40_000)
+      await read()
+      jest.advanceTimersByTime(40_000)
+      expect(pump.size()).toBe(1)
+      jest.advanceTimersByTime(21_000)
+      expect(pump.size()).toBe(0)
+    } finally {
+      jest.useRealTimers()
+    }
+    await detached.promise
+  })
+
   test('caps the viewers one machine may hold', async () => {
     const pump = createPeerTerminalPump({
       open: async () => ({ write: async () => undefined, detach: () => {} }),
@@ -1672,9 +1863,150 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     // Another machine has its own share.
     await pump.read({ peerId: 'b', terminalId: 't0', generation: 1, from: 0n })
   })
+
+  test('going through more terminals than it may hold lets go of the oldest one', async () => {
+    let clock = 0
+    const detached: string[] = []
+    const pump = createPeerTerminalPump({
+      now: () => clock,
+      open: async ({ terminalId }) => ({
+        write: async () => undefined,
+        detach: () => void detached.push(terminalId),
+      }),
+    })
+    const read = (terminalId: string) =>
+      pump.read({ peerId: 'a', terminalId, generation: 1, from: 0n })
+    for (let index = 0; index < 8; index += 1) {
+      await read(`t${index}`)
+      clock += 2_000
+    }
+    // The first one is still on screen: its pane keeps reading.
+    await read('t0')
+    await read('t8')
+    expect(pump.size()).toBe(8)
+    await Bun.sleep(0)
+    expect(detached).toEqual(['t1'])
+  })
 })
 
 describe('this app’s view of the machines it controls', () => {
+  test('machines whose clocks differ from this one can be chosen for a session', async () => {
+    const clocks: Record<string, number> = { ahead: 60_000, behind: -60_000 }
+    const { visible, proof } = await planDirectPlacement(
+      {
+        referenceMachineId: 'ahead',
+        mode: 'local',
+        targets: ['ahead', 'behind'].map((machineId) => ({
+          machineId,
+          worktreeId: 'checkout',
+          preference: 'normal' as const,
+        })),
+      },
+      async ({ machineId }) => ({
+        observedAt: new Date(Date.now() + clocks[machineId]!).toISOString(),
+        checkout: { id: 'checkout', generation: 1, fingerprint: 'a'.repeat(64) },
+        platform: 'linux',
+        arch: 'x64',
+        modes: ['local'],
+        readyHarnesses: [],
+        activity: { active: 0, preparing: 0 },
+        pressure: { cpu: 1, memory: 1, disk: 1 },
+      })
+    )
+    expect(visible.excluded).toEqual([])
+    expect(visible.ranked).toHaveLength(2)
+    expect(proof).toBeDefined()
+  })
+
+  test('a checkout says it is not clean however many files changed, and a stash is no change', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'adea-placement-')))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const git = (...args: string[]) => {
+      const run = Bun.spawnSync(
+        ['git', '-c', 'user.name=Adea Tests', '-c', 'user.email=adea@example.com', ...args],
+        { cwd: root }
+      )
+      expect(run.stderr.toString() + run.exitCode).toEndWith('0')
+    }
+    git('init', '--quiet', '--initial-branch=main')
+    git('remote', 'add', 'origin', 'https://github.com/adea-ai/adea.git')
+    git('config', 'status.showStash', 'true')
+    writeFileSync(join(root, 'file'), 'one')
+    git('add', '.')
+    git('commit', '--quiet', '--message', 'one')
+    writeFileSync(join(root, 'file'), 'two')
+    git('stash', '--quiet')
+    const observe = createPlacementObserver({
+      checkout: () => ({
+        canonicalRoot: root,
+        rootIdentity: identityOfPath(root),
+        gitCommonDirIdentity: identityOfPath(join(root, '.git')),
+        version: 1,
+        generation: 1,
+      }),
+      modes: async () => ['local'],
+      readyHarnesses: () => [],
+      activity: () => ({ active: 0, preparing: 0 }),
+    })
+    expect(await observe('checkout', () => true)).toMatchObject({ status: 200 })
+    for (let index = 0; index < 400; index++)
+      writeFileSync(join(root, `a-new-file-with-quite-a-long-name-${index}`), '')
+    expect(await observe('checkout', () => true)).toEqual({
+      status: 409,
+      body: { code: 'checkout_not_equivalent' },
+    })
+  })
+
+  test('previews whose window is gone make room for a new one', async () => {
+    const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
+    const ids = {
+      machineId: '00000000-0000-4000-8000-0000000000d1',
+      runtimeSessionId: '00000000-0000-4000-8000-0000000000d2',
+      worktreeId: '00000000-0000-4000-8000-0000000000d3',
+      listenerId: 'd4'.repeat(32),
+    }
+    const port = {
+      id: ids.listenerId,
+      runtimeSessionId: ids.runtimeSessionId,
+      scope: SCOPE_B,
+      owner: 'adea',
+      state: 'observed',
+      protocol: 'tcp',
+      port: 5173,
+    }
+    const runtime = registerPeerRuntime({
+      authority: {
+        registerCommandProvider: (operation, handler) =>
+          void providers.set(operation, handler as (command: DevCommand) => Promise<unknown>),
+      },
+      scope: SCOPE_A,
+      direct: {
+        list: () => [{ id: ids.machineId, name: 'server' }] as never,
+        peerDev: async (_id, request) => ({
+          kind: 'answered',
+          status: 200,
+          body:
+            request.operation === 'peer.hello'
+              ? { scope: SCOPE_B, label: 'server', access: 'full' }
+              : { ok: true, value: { items: [port] } },
+        }),
+      },
+    })
+    cleanups.push(() => runtime.dispose())
+    const open = () =>
+      providers.get('dev.peer.previewOpen')!({ scope: SCOPE_A, body: ids } as unknown as DevCommand)
+    for (let index = 0; index < 4; index += 1) await open()
+    // Just opened, their pages may still be on the way.
+    await expect(open()).rejects.toMatchObject({ code: 'limit_exceeded' })
+    const later = Date.now() + 61_000
+    const clock = spyOn(Date, 'now').mockImplementation(() => later)
+    try {
+      await expect(open()).resolves.toMatchObject({ url: expect.any(String) })
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   test('terminal output polls leave a slot for keystrokes on the same machine', async () => {
     const held = Promise.withResolvers<void>()
     const saturated = Promise.withResolvers<void>()

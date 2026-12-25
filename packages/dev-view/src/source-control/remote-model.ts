@@ -157,13 +157,20 @@ export function isRemoteElsewhere(reply: unknown): boolean {
   )
 }
 
-export function describeError(reply: unknown, forge: RemoteProvider | 'git' = 'github'): string {
+export function describeError(reply: unknown, forge: RemoteProvider | 'git' = 'git'): string {
   const error = reply as { error?: { code?: string; message?: string } }
   const code = error?.error?.code ?? 'error'
   // The forge CLI is optional: a device without `gh`/`glab`, or without a signed-in one, says so
   // plainly, not with the CLI's own text. A plain git push needs neither.
   if (forge !== 'git' && (code === 'unauthenticated' || code === 'capability_unavailable'))
     return forge === 'gitlab' ? gitlabNotConnectedNotice : githubNotConnectedNotice
+  const message = error?.error?.message ?? 'Something went wrong'
+  // git's own words for the two refusals a person meets most run past the notice's end, before
+  // the part that says what to do.
+  if (/index\.lock': File exists/.test(message))
+    return 'Another git command is running here. Try again when it is done.'
+  if (code === 'remote_changed' && /\((?:fetch first|non-fast-forward)\)/.test(message))
+    return 'The remote branch has commits this one does not. Pull them first, then push again.'
   // The message only: a raw error code means nothing to a person reading the pane.
-  return truncateUntrusted(error?.error?.message ?? 'Something went wrong')
+  return truncateUntrusted(message)
 }

@@ -231,7 +231,17 @@ export function HomeCustomizeSheet(props: {
                 value={tab()}
                 onChange={(value: string | null) => {
                   if (!value || value === tab()) return
-                  set({ background: value === 'color' ? 'color' : 'catalog' })
+                  const { background, imageMode } = props.settings
+                  if (value === 'color')
+                    set({
+                      background: 'color',
+                      ...(background === 'color' ? {} : { imageMode: background }),
+                    })
+                  else
+                    set({
+                      background:
+                        imageMode === 'upload' && !props.hasUpload ? 'catalog' : imageMode,
+                    })
                 }}
               >
                 <ToggleGroupItem value="image">Image</ToggleGroupItem>

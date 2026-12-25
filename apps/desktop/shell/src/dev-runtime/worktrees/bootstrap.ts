@@ -174,6 +174,13 @@ function requireValidArgv(argv: ReadonlyArray<string>): void {
   }
 }
 
+/** POSIX runs each step as its own process group; Windows has none to signal. */
+const PROCESS_GROUPS = process.platform !== 'win32'
+/** After a SIGTERM, how long a step has before SIGKILL. */
+const STEP_KILL_GRACE_MS = 5_000
+/** After a step exits, how long its last output may take. */
+const STEP_DRAIN_GRACE_MS = 2_000
+
 const BASE_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'SHELL', 'USER'] as const
 
 /** The environment a step (or an approved project action) runs with: the base keys plus the
@@ -219,8 +226,8 @@ async function proveRegistration(worktreeRoot: string): Promise<void> {
 export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
   const clock = options.clock ?? (() => new Date())
 
-  /** Spawn one step and await its exit. Cancellation and timeout kill only
-   *  this step's own process; output is capped and never interpreted. */
+  /** Spawn one step and await its exit. Cancellation and timeout end the step's own process group,
+   *  so nothing it started goes on; output is capped and never interpreted. */
   async function runStep(input: {
     worktreeRoot: string
     step: BootstrapStep
@@ -239,8 +246,28 @@ export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
+      detached: PROCESS_GROUPS,
     })
+    const signalGroup = (signal: 'SIGTERM' | 'SIGKILL') => {
+      try {
+        if (PROCESS_GROUPS) process.kill(-proc.pid, signal)
+        else proc.kill()
+      } catch {
+        // Already gone.
+      }
+    }
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    const stop = () => {
+      if (killTimer) return
+      signalGroup('SIGTERM')
+      killTimer = setTimeout(() => signalGroup('SIGKILL'), STEP_KILL_GRACE_MS)
+      killTimer.unref?.()
+    }
+    // A step in its own group does not go down with the app by itself.
+    const onHostExit = () => signalGroup('SIGTERM')
+    process.once('exit', onHostExit)
 
+    let ended = false
     let truncated = false
     let outputBytes = 0
     const decoder = new TextDecoder('utf-8', { fatal: false })
@@ -255,13 +282,9 @@ export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
         if (outputBytes > BOOTSTRAP_OUTPUT_CAP_BYTES) {
           // Drop further output and terminate the step's process; never queue
           // unbounded log bytes.
-          if (!truncated) {
+          if (!truncated && !ended) {
             truncated = true
-            try {
-              proc.kill()
-            } catch {
-              // Already exited.
-            }
+            stop()
           }
           continue
         }
@@ -269,7 +292,7 @@ export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
       }
     }
 
-    const drainPromise = Promise.all([drain(proc.stdout), drain(proc.stderr)])
+    const drained = Promise.all([drain(proc.stdout), drain(proc.stderr)]).catch(() => undefined)
     const buildOutcome = (
       state: 'completed' | 'failed' | 'cancelled',
       exitCode?: number
@@ -286,11 +309,7 @@ export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
     let cancelled = false
     const kill = () => {
       cancelled = true
-      try {
-        proc.kill()
-      } catch {
-        // Already exited.
-      }
+      stop()
     }
     const onAbort = () => kill()
     if (input.signal?.aborted) kill()
@@ -301,7 +320,11 @@ export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
 
     try {
       const exitCode = await proc.exited
-      await drainPromise
+      // Stopped: nothing it started may go on. Ended by itself: a service it left running stays,
+      // and only its hold on the output is not waited for.
+      if (cancelled || truncated) signalGroup('SIGKILL')
+      await Promise.race([drained, Bun.sleep(STEP_DRAIN_GRACE_MS)])
+      ended = true
       if (cancelled || exitCode === null) {
         throw new WorktreeError(
           'cancelled',
@@ -323,6 +346,8 @@ export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
       return buildOutcome('completed', exitCode)
     } finally {
       clearTimeout(timer)
+      if (killTimer) clearTimeout(killTimer)
+      process.off('exit', onHostExit)
       input.signal?.removeEventListener('abort', onAbort)
     }
   }

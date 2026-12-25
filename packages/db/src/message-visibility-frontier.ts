@@ -24,6 +24,7 @@ import type { SQL } from 'drizzle-orm'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { filterVisibleMessageRows } from './message-visibility'
 import {
+  channelIsAmongGroups,
   groupHistoryMessageAndThreadVisibleCondition,
   groupSummaryMessageAndThreadVisibleCondition,
   groupSummaryMessageVisibleCondition,
@@ -292,8 +293,7 @@ type UnreadReplyScope = Readonly<{
 
 /** Limits a group channel's messages to the history this reader was granted. */
 function groupReplyVisibleCondition(
-  access: ReadonlyMap<string, GroupHistoryAccess> | undefined,
-  checkReplyParent: boolean
+  access: ReadonlyMap<string, GroupHistoryAccess> | undefined
 ): SQL | undefined {
   if (!access?.size) return undefined
   const channelId = sql`${messages.channelId}`
@@ -303,7 +303,6 @@ function groupReplyVisibleCondition(
           channelId,
           sequence,
           threadRootMessageId: sql`${messages.threadRootMessageId}`,
-          ...(checkReplyParent ? { replyToMessageId: sql`${messages.replyToMessageId}` } : {}),
           access,
         })}
         and ${groupSummaryMessageVisibleCondition({ channelId, sequence, access })}
@@ -319,13 +318,10 @@ async function* unreadReplyPages(
   database: Database,
   principal: UserPrincipalRef,
   scope: UnreadReplyScope,
-  options: Readonly<{ checkReplyParent?: boolean; mentionsOnly?: boolean }> = {}
+  options: Readonly<{ mentionsOnly?: boolean }> = {}
 ): AsyncGenerator<Readonly<{ rows: readonly MessageFact[]; visibleIds: ReadonlySet<string> }>> {
   if (!scope.workspaceIds.length || scope.channelIds?.length === 0) return
-  const groupVisible = groupReplyVisibleCondition(
-    scope.groupHistory,
-    options.checkReplyParent === true
-  )
+  const groupVisible = groupReplyVisibleCondition(scope.groupHistory)
   let after = 0
   for (;;) {
     const unread = database
@@ -417,7 +413,10 @@ export async function readHiddenUnreadMentionCounts(
   return countHiddenReplies(unreadReplyPages(database, principal, scope, { mentionsOnly: true }))
 }
 
-/** Channels with an unread top-level reply whose full reference chain is visible. */
+/**
+ * Channels with an unread top-level reply the reader can see. A group reply to a message from
+ * before the reader's join counts, as history shows it with the reference redacted.
+ */
 export async function readChannelsWithVisibleUnreadMessage(
   database: Database,
   principal: UserPrincipalRef,
@@ -425,12 +424,10 @@ export async function readChannelsWithVisibleUnreadMessage(
 ): Promise<Set<string>> {
   const channelIds = [...new Set(scope.channelIds)]
   const found = new Set<string>()
-  for await (const { rows, visibleIds } of unreadReplyPages(
-    database,
-    principal,
-    { ...scope, channelIds },
-    { checkReplyParent: true }
-  )) {
+  for await (const { rows, visibleIds } of unreadReplyPages(database, principal, {
+    ...scope,
+    channelIds,
+  })) {
     for (const row of rows) if (visibleIds.has(row.id)) found.add(row.channelId)
     if (found.size === channelIds.length) break
   }
@@ -440,8 +437,9 @@ export async function readChannelsWithVisibleUnreadMessage(
 /**
  * Unread thread replies the reader may no longer see, per channel. A thread counts as read state
  * counts it: the replies past its watermark, plus one for a manual mark. Only the threads with
- * unread are read, one row each, and their roots are decided in one batch. A visible thread is
- * left to the caller's own count, so this returns only what must be subtracted.
+ * unread are read, one row each, and their roots are decided in one batch. A deleted root hides
+ * its thread, as read state leaves it out. A visible thread is left to the caller's own count, so
+ * this returns only what must be subtracted.
  */
 export async function readHiddenThreadUnreadCounts(
   database: Database,
@@ -454,6 +452,23 @@ export async function readHiddenThreadUnreadCounts(
 ): Promise<Map<string, number>> {
   const counts = new Map<string, number>()
   if (!scope.channelIds.length || !scope.workspaceIds.length) return counts
+  // The caller never counted replies outside the reader's group history, so they are not
+  // subtracted either.
+  const groupThread = {
+    access: scope.groupHistory ?? new Map<string, GroupHistoryAccess>(),
+    channelId: sql`${messages.channelId}`,
+    sequence: sql`${messages.sequence}`,
+    threadRootMessageId: sql`${messages.threadRootMessageId}`,
+  }
+  const groupVisible = groupThread.access.size
+    ? sql`(
+        not ${channelIsAmongGroups(groupThread.channelId, groupThread.access.keys())}
+        or (
+          ${groupHistoryMessageAndThreadVisibleCondition(groupThread)}
+          and ${groupSummaryMessageAndThreadVisibleCondition(groupThread)}
+        )
+      )`
+    : undefined
   const threads = await database
     .select({
       channelId: messages.channelId,
@@ -478,7 +493,8 @@ export async function readHiddenThreadUnreadCounts(
         inArray(messages.workspaceId, [...scope.workspaceIds]),
         inArray(messages.channelId, [...scope.channelIds]),
         isNotNull(messages.threadRootMessageId),
-        isNull(messages.deletedAt)
+        isNull(messages.deletedAt),
+        ...(groupVisible ? [groupVisible] : [])
       )
     )
     .groupBy(
@@ -495,7 +511,13 @@ export async function readHiddenThreadUnreadCounts(
     ? await database
         .select()
         .from(messages)
-        .where(and(inArray(messages.id, rootIds), isNull(messages.threadRootMessageId)))
+        .where(
+          and(
+            inArray(messages.id, rootIds),
+            isNull(messages.threadRootMessageId),
+            isNull(messages.deletedAt)
+          )
+        )
     : []
   const visibleRoots = new Set(
     (await filterVisibleMessageRows(database, rootRows)).map((row) => row.id)

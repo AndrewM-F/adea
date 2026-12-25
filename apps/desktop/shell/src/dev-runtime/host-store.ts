@@ -327,6 +327,24 @@ function sqliteFailure(
   throw new DevAuthorityError(code, `${label} SQLite store was retained unread (${code})`)
 }
 
+/** What SQLite answers when the disk, not the stored data, is why nothing could be written. */
+const STORAGE_REFUSALS = /^SQLITE_(FULL|IOERR|BUSY|LOCKED|READONLY|CANTOPEN)/
+
+/**
+ * Refuses a write the disk did not take. The store is as it was, so no copy of it is retained: one
+ * per failed write would take what little room the disk has left.
+ */
+function refuseStorageFailure(failure: unknown, label: string): void {
+  const code = String((failure as { code?: unknown } | null)?.code)
+  if (!STORAGE_REFUSALS.test(code)) return
+  throw new DevAuthorityError(
+    'unavailable',
+    code === 'SQLITE_FULL'
+      ? 'The disk is full, so this was not saved. Free some space, then try again.'
+      : `${label} could not be saved (${code})`
+  )
+}
+
 function ensureSqliteOwnerOnly(file: string): void {
   const directory = dirname(file)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -881,6 +899,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
         options.label,
         failure.code === 'unsupported_version' ? 'unsupported_version' : 'corrupt_state'
       )
+    refuseStorageFailure(failure, options.label)
     if (failure) sqliteFailure(options.file, options.label, 'corrupt_state')
   }
 
@@ -1044,6 +1063,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
     else db?.close()
     if (failure instanceof RetainedStoreError)
       throw new DevAuthorityError(failure.code, failure.message)
+    refuseStorageFailure(failure, options.label)
     sqliteFailure(
       options.file,
       options.label,

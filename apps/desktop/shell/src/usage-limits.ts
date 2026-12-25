@@ -62,6 +62,7 @@ import {
   codexAccountIdentity,
   type ProviderAccountIdentity,
 } from './provider-profiles'
+import { accountCredentialEnv, withoutEnv } from './provider-credential-env'
 import { resolveExecutable } from './dev-runtime/discovery/probe'
 import { defaultPathProbe } from './dev-runtime/discovery/source'
 import { withTelemetryOptOut } from './telemetry-opt-out'
@@ -842,6 +843,8 @@ type Cached = {
   good?: Good
   /** The verified account the figures belong to, where the provider's ids say. */
   accountKey?: string
+  /** When this account was first seen in place of another: older session logs are not its own. */
+  accountSince?: number
 }
 
 /** Whether a kept reading may stand for the account signed in now; an unknown id proves nothing. */
@@ -998,14 +1001,19 @@ function defaultFindCli(provider: RenewableProvider): string | undefined {
   return found.found ? found.identity : undefined
 }
 
+const SIGN_IN_CREDENTIAL_ENV = [
+  ...accountCredentialEnv('claude-code'),
+  ...accountCredentialEnv('codex'),
+]
+
 async function defaultRunCli(argv: readonly string[], timeoutMs: number): Promise<number> {
   return runProviderCli(argv, {}, timeoutMs)
 }
 
 /**
  * Runs a provider's own CLI with a fixed argv (its sign-in or sign-out), with `extra` (a profile's
- * config home) on top of this process's environment, minus any API key, so the tool uses its own
- * subscription sign-in.
+ * config home) on top of this process's environment, minus every other credential, so the tool uses
+ * its own subscription sign-in.
  */
 export async function runProviderCli(
   argv: readonly string[],
@@ -1014,13 +1022,7 @@ export async function runProviderCli(
 ): Promise<number> {
   const [program] = argv
   if (!program) return -1
-  const {
-    ANTHROPIC_API_KEY: _key,
-    ANTHROPIC_AUTH_TOKEN: _token,
-    OPENAI_API_KEY: _openai,
-    ...inherited
-  } = process.env
-  const env = { ...inherited, ...extra }
+  const env = { ...withoutEnv(process.env, SIGN_IN_CREDENTIAL_ENV), ...extra }
   try {
     const proc = Bun.spawn([...argv], {
       cwd: homedir(),
@@ -1082,6 +1084,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const cachePath = join(input.stateDir, 'limits-cache.json')
   const cache = new Map<UsageLimitProvider, Cached>()
   const inFlight = new Map<UsageLimitProvider, Promise<Cached>>()
+  /** `accountSince` by provider or isolated account, for a sign-in that replaced another. */
+  const accountSince = new Map<string, number>()
 
   // Last results from disk, so Home draws before the first network round trip.
   {
@@ -1103,6 +1107,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         ...(good?.fetchedAt !== undefined ? { good: { ...good, fetchedAt: good.fetchedAt } } : {}),
         ...(typeof entry.accountKey === 'string' ? { accountKey: entry.accountKey } : {}),
       })
+      const since = numberOf(entry.accountSince)
+      if (since !== undefined) accountSince.set(provider, since)
     }
   }
 
@@ -1484,11 +1490,11 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   async function readCodex(): Promise<Reading> {
     if (!hostSignIns) return { state: 'missing', message: missingText('codex'), windows: [] }
-    return readCodexAt(codexAuth(), codexSessions())
+    return readCodexAt(codexAuth(), codexSessions(), accountSince.get('codex'))
   }
 
   /** Codex's ChatGPT sign-in in one `CODEX_HOME`, falling back to that home's session logs. */
-  async function readCodexAt(authPath: string, sessionsDir: string): Promise<Reading> {
+  async function readCodexAt(authPath: string, sessionsDir: string, since = 0): Promise<Reading> {
     const auth = readJsonFile(authPath)
     const tokens = isObject(auth?.tokens) ? auth.tokens : undefined
     const token = typeof tokens?.access_token === 'string' ? tokens.access_token : undefined
@@ -1497,7 +1503,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     // reads as expired: a server or network failure is retried and keeps the last good figures.
     const fromLogs = (otherwise: Reading): Reading => {
       const logged = codexFromLogs(sessionsDir)
-      return logged
+      // The home keeps the logs of the account that was signed in before.
+      return logged && logged.at >= since
         ? {
             state: 'ok',
             message: 'From your last Codex session',
@@ -1742,6 +1749,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         const entry = {
           ...nextCached(kept && sameAccount(kept, accountKey) ? kept : undefined, reading, now()),
           ...(accountKey ? { accountKey } : {}),
+          ...(accountSince.has(provider) ? { accountSince: accountSince.get(provider) } : {}),
         }
         // A read a new key or sign-in replaced is not kept.
         if (inFlight.get(provider) !== job) return entry
@@ -1791,6 +1799,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         // Signed in to another account since: the old one's figures are not this one's.
         if (entry && !sameAccount(entry, identity.accountKey)) {
           entry = undefined
+          accountSince.set(provider, now())
           cache.delete(provider)
           inFlight.delete(provider)
         }
@@ -1870,7 +1879,11 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     if (running) return running
     const reading =
       profile.family === 'codex'
-        ? readCodexAt(profileFile(profile), join(profile.home, 'sessions'))
+        ? readCodexAt(
+            profileFile(profile),
+            join(profile.home, 'sessions'),
+            accountSince.get(profile.id)
+          )
         : readClaudeAt({
             file: profileFile(profile),
             keychain: claudeKeychainService(profile.home),
@@ -1936,6 +1949,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     let entry = profileCache.get(profile.id)
     if (entry && !sameAccount(entry, accountKey)) {
       entry = undefined
+      accountSince.set(profile.id, now())
       profileCache.delete(profile.id)
       profileInFlight.delete(profile.id)
     }

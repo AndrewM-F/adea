@@ -22,6 +22,8 @@ import { redactRemoteUrl } from '../repos/registry-store'
 const BROWSE_ENTRY_LIMIT = 1000
 /** The most remotes one checkout reports (the reply decoder's bound). */
 const REMOTES_PER_ENTRY_LIMIT = 32
+/** How long a link is followed for before the listing goes on without it. */
+const LINK_STAT_TIMEOUT_MS = 1_000
 /** A git config larger than this is not read: a checkout's own config is a few hundred bytes. */
 const GIT_CONFIG_MAX_BYTES = 256 * 1024
 
@@ -100,6 +102,19 @@ async function checkoutRemotes(folder: string): Promise<RedactedRemote[]> {
   return remotes
 }
 
+/** Whether a link leads to a folder; one into a share that does not answer is left out. */
+async function linksToFolder(link: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waited = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), LINK_STAT_TIMEOUT_MS)
+  })
+  const read = stat(link).then(
+    (info) => info.isDirectory(),
+    () => false
+  )
+  return Promise.race([read, waited]).finally(() => clearTimeout(timer))
+}
+
 function expandHomePath(value: string, homeDirectory: string): string {
   if (value === '~') return homeDirectory
   if (value.startsWith('~/') || value.startsWith('~\\'))
@@ -141,21 +156,22 @@ export async function browseFolders(
 
   const showHidden = endsWithSeparator || prefix.startsWith('.')
   const lowerPrefix = prefix.toLowerCase()
-  const entries: Array<{ name: string; fullPath: string }> = []
-  for (const dirent of dirents) {
-    if (
-      dirent.isDirectory() &&
+  const named = dirents.filter(
+    (dirent) =>
       dirent.name.toLowerCase().startsWith(lowerPrefix) &&
       (showHidden || !dirent.name.startsWith('.'))
-    ) {
-      entries.push({
-        name: dirent.name,
-        fullPath: path.join(parentPath, dirent.name),
-      })
-    }
-  }
-
-  const listed = entries
+  )
+  // A link to a folder is a folder to the person who made it (`~/code` on another disk).
+  const folders = await Promise.all(
+    named.map(
+      (dirent) =>
+        dirent.isDirectory() ||
+        (dirent.isSymbolicLink() && linksToFolder(path.join(parentPath, dirent.name)))
+    )
+  )
+  const listed = named
+    .filter((_, index) => folders[index])
+    .map(({ name }) => ({ name, fullPath: path.join(parentPath, name) }))
     .toSorted((left, right) => left.name.localeCompare(right.name))
     .slice(0, BROWSE_ENTRY_LIMIT)
   if (!options.remotes) return { parentPath, entries: listed }

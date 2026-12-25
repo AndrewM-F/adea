@@ -351,6 +351,43 @@ describe('machines from the SSH config', () => {
     ])
   })
 
+  test('an alias with an underscore is listed, and its key can be read', async () => {
+    resolves.gpu_box = sshG({ hostname: '10.0.0.9' })
+    const list = createMachines({
+      core,
+      knownHostsPath,
+      ssh: { ...tools, aliases: () => ['gpu_box'] },
+      keyscan: async (target) => `${target.host} ssh-ed25519 ${ED25519}\n`,
+    })
+    expect((await list.configHosts()).map((host) => host.alias)).toEqual(['gpu_box'])
+    expect(await list.scanHostKeys({ host: 'gpu_box' })).toMatchObject([{ host: '10.0.0.9' }])
+  })
+
+  // A host whose config opens tmux on login: ssh refuses Core's command beside a RemoteCommand, and
+  // a forced terminal garbles Core's stream.
+  test('Core runs its own command, without a terminal, on a host set up to open a program', async () => {
+    let via = ''
+    const list = createMachines({
+      core: {
+        ready: Promise.resolve(),
+        connection: () => ({
+          request: async (method: string, params: { via: string }) => {
+            if (method === 'machine.add') via = params.via
+            return { machines: [{ name: 'gpu', host: 'gpu', state: 'connected', version: '1' }] }
+          },
+        }),
+      } as unknown as CoreHost,
+      knownHostsPath,
+      ssh: tools,
+      keyscan: async (target) => `${target.host} ssh-ed25519 ${ED25519}\n`,
+    })
+    resolves.gpu = sshG({ hostname: '10.0.0.9' })
+    list.trustHostKey((await list.scanHostKeys({ host: 'gpu' }))[0]!)
+    await list.add({ name: 'gpu', host: 'gpu' })
+    expect(via).toContain(' -o RemoteCommand=none ')
+    expect(via).toContain(' -o RequestTTY=no ')
+  })
+
   test('tailnet machines follow the config hosts, once, under their short name', async () => {
     const tailnet = JSON.stringify({
       BackendState: 'Running',

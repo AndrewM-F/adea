@@ -11,12 +11,14 @@ const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { ApiClientError } = await import('@adea-ai/api-client')
 const { TaskBoard } = await import('../../src/task-board')
+const { signOutAccountStorage } = await import('../../src/account-storage')
 
 const shown = spyOn(toast, 'error')
 const mounted: (() => void)[] = []
 afterEach(() => {
   for (const dispose of mounted.splice(0)) dispose()
   document.body.innerHTML = ''
+  signOutAccountStorage()
   shown.mockClear()
 })
 afterAll(async () => {
@@ -91,24 +93,33 @@ async function openBoard(overrides: Partial<ComponentProps<typeof TaskBoard>> = 
   )
   await settle()
   return {
+    leave: async () => {
+      for (const dispose of mounted.splice(0)) dispose()
+      document.body.innerHTML = ''
+      await settle()
+    },
     list: async (next: readonly TaskSummary[]) => {
       setTasks(next)
       await settle()
     },
     openTask: async () => {
       root.querySelector<HTMLElement>('[data-slot="board-card-trigger"]')!.click()
-      await settle()
+      await opened()
     },
     openNew: async () => {
       ;[...root.querySelectorAll('button')]
         .find((entry) => entry.textContent?.trim() === 'New task')!
         .click()
-      await settle()
+      await opened()
     },
   }
 }
 
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+// The panel's code loads on its first opening, which a busy machine does not finish in one settle.
+const opened = async () => {
+  for (let turn = 0; turn < 100 && !dialog(); turn += 1) await settle()
+}
 const press = async (name: string) => {
   ;[...dialog()!.querySelectorAll('button')]
     .find((entry) => entry.textContent?.trim() === name)!
@@ -279,4 +290,66 @@ test('a save refused because its task was archived keeps the text', async () => 
   await closed()
   expect(lastToast()).toBe('This task was archived.')
   expect(description().value).toBe('A long description')
+})
+
+const refusable = () => {
+  let refuse: (() => void) | undefined
+  const write = () =>
+    new Promise<void>((_resolve, reject) => {
+      refuse = () => reject(new TypeError('Failed to fetch'))
+    })
+  return { write, refuse: () => refuse!() }
+}
+
+test('a save refused after the person left the board says so and waits for its task', async () => {
+  const { write, refuse } = refusable()
+  const board = await openBoard({ onUpdate: write })
+  await board.openTask()
+  type(description(), 'A long description')
+  await press('Save')
+  await closed()
+  await board.leave()
+  refuse()
+  await settle()
+  expect(lastToast()).toBe(
+    'ADEA is unreachable. Try again shortly. Reopen “Draft the launch note” to get your edits back.'
+  )
+  const again = await openBoard()
+  await again.openTask()
+  expect(description().value).toBe('A long description')
+})
+
+test('a create refused after the person left the board waits in its own workspace', async () => {
+  const { write, refuse } = refusable()
+  const board = await openBoard({ onCreate: write, workspaceId: 'workspace-1' })
+  await board.openNew()
+  type(titleField(), 'Plan the offsite')
+  await press('Create task')
+  await board.leave()
+  refuse()
+  await settle()
+  expect(lastToast()).toBe('ADEA is unreachable. Try again shortly. Open New task to get it back.')
+  const other = await openBoard({ workspaceId: 'workspace-2' })
+  await other.openNew()
+  expect(titleField().value).toBe('')
+  await other.leave()
+  const again = await openBoard({ workspaceId: 'workspace-1' })
+  await again.openNew()
+  expect(titleField().value).toBe('Plan the offsite')
+})
+
+test('edits refused as their account signs out are not shown to the next one', async () => {
+  const { write, refuse } = refusable()
+  const board = await openBoard({ onUpdate: write })
+  await board.openTask()
+  type(description(), 'A long description')
+  await press('Save')
+  await closed()
+  signOutAccountStorage()
+  await board.leave()
+  refuse()
+  await settle()
+  const next = await openBoard()
+  await next.openTask()
+  expect(description().value).toBe('Say what ships')
 })

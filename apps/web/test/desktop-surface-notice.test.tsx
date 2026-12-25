@@ -9,8 +9,12 @@ const { flush } = await import('solid-js')
 const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 const { showDesktopSurfaceMirrorFailure } = await import('../src/components/desktop-surface-notice')
 const { registerDesktopWindowOpacity } = await import('../src/lib/desktop-platform-services')
-const { chooseWindowOpacity, registerWindowOpacityService, reportWindowOpacity } =
-  await import('@adea-ai/workspace-ui/window-opacity')
+const {
+  chooseWindowOpacity,
+  chooseWindowTransparency,
+  registerWindowOpacityService,
+  reportWindowOpacity,
+} = await import('@adea-ai/workspace-ui/window-opacity')
 
 let dispose: (() => void) | undefined
 let restoreError: (() => void) | undefined
@@ -140,4 +144,32 @@ test('an exhausted mirror exposes a working retry through the desktop adapter', 
     'Retry did not save the window opacity'
   )
   expect(saved).toMatchObject({ windowOpacity: 'glassy' })
+})
+
+test('an opacity slider that could not be saved says so', async () => {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  dispose = render(() => <Toaster />, container)
+  window.__adeaDesktop = {
+    async invoke() {
+      throw new Error('offline')
+    },
+    async listen() {
+      return () => {}
+    },
+  }
+  registerDesktopWindowOpacity()
+  reportWindowOpacity({
+    choice: 'transparent',
+    system: null,
+    systemSource: null,
+    effective: 'transparent',
+    available: true,
+  })
+  flush()
+  chooseWindowTransparency(0.8)
+  await waitFor(
+    () => document.body.textContent?.includes("Couldn't save window opacity") === true,
+    'The failed slider save did not show a notice'
+  )
 })

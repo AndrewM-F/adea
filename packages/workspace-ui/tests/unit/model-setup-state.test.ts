@@ -32,6 +32,11 @@ describe('model setup block', () => {
       action: { kind: 'start_host', label: 'Start Pi host' },
     })
     // A build without the host cannot be started: it points at Providers instead.
+    // Turned off on purpose: its switch is under Octy, and Providers has nothing for it.
+    expect(modelSetupBlock({ ...base, keysError: down('disabled') })?.action).toEqual({
+      kind: 'open_octy',
+      label: 'Open Octy',
+    })
     expect(modelSetupBlock({ ...base, keysError: down('no_bundle') })?.action?.kind).toBe(
       'open_providers'
     )

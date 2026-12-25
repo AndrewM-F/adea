@@ -31,6 +31,11 @@ export type GitRunOptions = Readonly<{
    *  workspace-connection additions for ONE credentialed network child
    *  (connections/transport-env.ts). Never set for local reads. */
   env?: Readonly<Record<string, string>>
+  /** `bytes` keeps stdout as one character per byte (latin1), for output that goes back to git:
+   *  UTF-8 decoding would replace the bytes of a file in another encoding. */
+  stdout?: 'text' | 'bytes'
+  /** What the child reads on stdin (a patch for `git apply`); nothing by default. */
+  stdin?: Uint8Array
 }>
 
 export type GitRunResult = Readonly<{
@@ -67,19 +72,47 @@ export class GitChildKilledError extends WorktreeError {
   }
 }
 
+/**
+ * Where the person's own sign-ins live when not in the default place: the SSH agent's socket and the
+ * config folders of git, gh and glab. Paths only; without them a push or `gh` that works in a
+ * terminal is signed out here.
+ */
+const SIGN_IN_LOCATION_KEYS = [
+  'SSH_AUTH_SOCK',
+  'XDG_CONFIG_HOME',
+  'GH_CONFIG_DIR',
+  'GLAB_CONFIG_DIR',
+]
+
 export function gitChildEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = process.platform
 ): Record<string, string> {
+  const agent = envValue(env, 'SSH_AUTH_SOCK', platform)
+  // Folders the person moved: git reads its identity from the first (and `gh` its sign-in), and
+  // signing a commit reads its keys from the second.
+  const configHome = envValue(env, 'XDG_CONFIG_HOME', platform)
+  const gnupgHome = envValue(env, 'GNUPGHOME', platform)
   return {
     // Windows needs its system variables (SystemRoot for sockets and TLS, USERPROFILE for git's
     // own config); POSIX gets none of them.
     ...windowsSystemEnv(env, platform),
+    ...Object.fromEntries(
+      SIGN_IN_LOCATION_KEYS.flatMap((name) => {
+        const value = envValue(env, name, platform)
+        return value ? [[name, value]] : []
+      })
+    ),
     PATH: childEnvPath(env, platform),
     HOME: envHome(env, platform) ?? '/',
     LC_ALL: 'C',
     GIT_TERMINAL_PROMPT: '0',
     GIT_OPTIONAL_LOCKS: '0',
+    // Where the person's SSH agent listens (a path, not key material): a push, a fetch or an
+    // SSH-signed commit whose key only the agent holds fails without it.
+    ...(agent ? { SSH_AUTH_SOCK: agent } : {}),
+    ...(configHome ? { XDG_CONFIG_HOME: configHome } : {}),
+    ...(gnupgHome ? { GNUPGHOME: gnupgHome } : {}),
   }
 }
 
@@ -242,7 +275,7 @@ export async function runGit(
   const proc = Bun.spawn([executable, ...args], {
     cwd: options.cwd,
     env: options.env ? { ...gitChildEnv(), ...options.env } : gitChildEnv(),
-    stdin: 'ignore',
+    stdin: options.stdin ?? 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
     // Its own process group, so a kill reaches the helpers git spawns
@@ -333,7 +366,11 @@ export async function runGit(
     timeoutTimer = timer
   })
 
-  async function readCapped(stream: ReadableStream<Uint8Array>, what: string): Promise<string> {
+  async function readCapped(
+    stream: ReadableStream<Uint8Array>,
+    what: string,
+    bytes = false
+  ): Promise<string> {
     const decoder = new TextDecoder('utf-8', { fatal: false })
     let total = 0
     let text = ''
@@ -341,7 +378,9 @@ export async function runGit(
       total += chunk.byteLength
       if (total > maxOutputBytes)
         return killAndReap('limit_exceeded', `git ${args[0]} ${what} exceeded output budget`)
-      text += decoder.decode(chunk, { stream: true })
+      text += bytes
+        ? Buffer.from(chunk).toString('latin1')
+        : decoder.decode(chunk, { stream: true })
     }
     text += decoder.decode()
     return text
@@ -349,7 +388,7 @@ export async function runGit(
 
   const work = (async (): Promise<GitRunResult> => {
     const [stdout, stderr, exitCode] = await Promise.all([
-      readCapped(proc.stdout, 'stdout'),
+      readCapped(proc.stdout, 'stdout', options.stdout === 'bytes'),
       readCapped(proc.stderr, 'stderr'),
       proc.exited,
     ])

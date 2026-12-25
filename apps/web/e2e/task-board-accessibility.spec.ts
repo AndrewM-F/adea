@@ -323,7 +323,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await assertAccessibleBoard()
 
     const openFromCard = async (name: string) => {
-      await page.getByRole('button', { name }).click()
+      await page.getByRole('button', { name, exact: true }).click()
       await expect(taskSheet).toBeVisible()
     }
 
@@ -335,14 +335,14 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await page.keyboard.press('Escape')
     await expect(taskSheet).toHaveCount(0)
     await assertAccessibleBoard()
-    await expect(page.getByRole('button', { name: TASK_TITLE })).toBeFocused()
+    await expect(page.getByRole('button', { name: TASK_TITLE, exact: true })).toBeFocused()
 
     // Cancel
     await openFromCard(TASK_TITLE)
     await taskSheet.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(taskSheet).toHaveCount(0)
     await assertAccessibleBoard()
-    await expect(page.getByRole('button', { name: TASK_TITLE })).toBeFocused()
+    await expect(page.getByRole('button', { name: TASK_TITLE, exact: true })).toBeFocused()
 
     // Save closes through the dialog lifecycle and keeps the optimistic write:
     // the board card already shows the new title when the panel goes.
@@ -351,8 +351,8 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await taskSheet.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(taskSheet).toHaveCount(0)
     await assertAccessibleBoard()
-    await expect(page.getByRole('button', { name: SAVED_TITLE })).toBeVisible()
-    await expect(page.getByRole('button', { name: SAVED_TITLE })).toBeFocused()
+    await expect(page.getByRole('button', { name: SAVED_TITLE, exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: SAVED_TITLE, exact: true })).toBeFocused()
 
     // Create completion closes through the same lifecycle.
     await page.getByRole('button', { name: 'New task' }).click()
@@ -365,7 +365,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await createSheet.getByRole('button', { name: 'Create task' }).click()
     await expect(createSheet).toHaveCount(0)
     await assertAccessibleBoard()
-    await expect(page.getByRole('button', { name: CREATED_TITLE })).toBeVisible()
+    await expect(page.getByRole('button', { name: CREATED_TITLE, exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'New task' })).toBeFocused()
 
     // Archive confirmation: a second simultaneous overlay (the nested alert)
@@ -392,7 +392,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await expect(archiveConfirm).toHaveCount(0)
     await expect(taskSheet).toHaveCount(0)
     await assertAccessibleBoard()
-    await expect(page.getByRole('button', { name: SAVED_TITLE })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: SAVED_TITLE, exact: true })).toHaveCount(0)
   })
 
   test('a task opened during another close keeps the background isolated and holds focus', async ({
@@ -455,7 +455,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     expect(state.hiddenAncestor).toBeNull()
     expect(state.bodyPointerEvents).not.toBe('none')
     expect(state.dialogs).toBe(0)
-    await expect(page.getByRole('button', { name: RACE_SECOND_TITLE })).toBeVisible()
+    await expect(page.getByRole('button', { name: RACE_SECOND_TITLE, exact: true })).toBeVisible()
     const snapshot = await page.locator('.workspace-frame').ariaSnapshot()
     expect(snapshot).toContain('region "Task board"')
   })

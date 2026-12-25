@@ -151,6 +151,7 @@ import { forgetAcpModelListings } from '../discovery/models'
 import { createHostFirstReplyRecorder } from './first-reply'
 import type { FirstReplyRecorder } from '../../../../../../packages/types/src/first-reply-latency'
 import { devError } from '../dev-error'
+import { accountCredentialEnv, withoutEnv } from '../../provider-credential-env'
 import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** How long a first message waits for its terminal harness to report itself ready. */
@@ -420,6 +421,8 @@ type HarnessPtySpawnSeam = (request: {
   args?: readonly string[]
   /** Non-secret environment the host built for the harness (its config isolation, A37). */
   env?: Readonly<Record<string, string>>
+  /** Variables the harness must not see: credentials other than the picked account's. */
+  unsetEnv?: readonly string[]
   /**
    * A workspace-bound harness account (ADR 0012): the sanitized-env key and
    * the just-unsealed vault secret, delivered only into this PTY child's
@@ -1603,6 +1606,18 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           connection: params.connection,
           update,
           ...(worktreeRoot ? { worktreeRoot } : {}),
+        })
+        return
+      }
+      if (
+        typeof update === 'object' &&
+        update !== null &&
+        (update as { sessionUpdate?: unknown }).sessionUpdate === 'permission_withdrawn'
+      ) {
+        approvals.withdraw({
+          harnessRunId: params.run.id,
+          connection: params.connection,
+          requestId: (update as { requestId?: unknown }).requestId,
         })
         return
       }
@@ -2992,6 +3007,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     // the machine's own sign-in, so it never stands in for a chosen account. One payer per launch:
     // a workspace-bound API key and a profile together are refused, never merged.
     let profileEnv: Readonly<Record<string, string>> = {}
+    // Nor may another account's key or token in the person's environment stand in for it.
+    let unsetEnv: readonly string[] = []
     if (params.providerProfileId !== undefined) {
       if (attachTerminal !== true)
         throw devError(
@@ -3007,6 +3024,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         throw devError('capability_unavailable', 'provider accounts are unavailable on this host')
       try {
         profileEnv = await input.providerProfileEnv(params.providerProfileId, installation.family)
+        unsetEnv = accountCredentialEnv(installation.family)
       } catch (error) {
         const code =
           typeof error === 'object' && error !== null && 'code' in error
@@ -3090,7 +3108,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     if (attachTerminal !== true) firstReply.mark(params.session.id, 'harness_ready')
     // ADR 0012: the session's OWN workspace memory, compiled before the run
     // record exists so a bounded overflow is recorded with the run from birth.
-    const memory = compileLaunchMemory(params.session)
+    // A reopened conversation was given the notes when it began: sending them again would start a
+    // turn nobody asked for each time a session wakes or its agent starts again.
+    const memory: ReturnType<typeof compileLaunchMemory> = resume
+      ? { failed: false }
+      : compileLaunchMemory(params.session)
     // What the run is first told: the memory preamble, the project's folders and the person's
     // prompt, in ONE delivery. Nothing at all when there is neither memory nor a prompt.
     const memoryText =
@@ -3156,7 +3178,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         family: installation.family,
         executable: installation.executableIdentity,
         cwd: isolationCwd ?? process.cwd(),
-        env: { ...process.env, ...profileEnv },
+        env: { ...withoutEnv(process.env, unsetEnv), ...profileEnv },
         ...nativeSettingsFor(installation.id),
       })
       if (!isolation.ok)
@@ -3233,6 +3255,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...(promptArgs ?? []),
         ],
         ...(Object.keys(terminalEnv).length > 0 ? { env: terminalEnv } : {}),
+        ...(unsetEnv.length > 0 ? { unsetEnv } : {}),
         ...(account?.connection === 'workspace'
           ? { launchCredential: { envKey: account.envKey, secret: account.readSecret() } }
           : {}),

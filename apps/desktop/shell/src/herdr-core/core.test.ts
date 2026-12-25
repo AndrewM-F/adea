@@ -596,6 +596,44 @@ describe('real Herdr Core', () => {
     connection.close()
   })
 
+  // Core answers a program's colour questions itself, so it must know the viewer's colours: without
+  // them it answers as a dark terminal and Vim draws a dark theme's text on a light pane.
+  test("a program's colour questions get the viewer's colours, and the new ones after a switch", async () => {
+    const connection = await openSession(scratch)
+    const created = await connection.request<CoreTerminal>('terminal.run', {
+      argv: [
+        'bash',
+        '-c',
+        'stty raw -echo; while read -rsn1 _; do printf "\\e]11;?\\a"; IFS= read -rs -d $\'\\a\' bg; printf "\\e[?996n"; IFS= read -rs -d n mode; printf "[%q %q]" "$bg" "$mode"; done',
+      ],
+      cwd: tmpdir(),
+    })
+    const output: string[] = []
+    const { stream } = await connection.attach(
+      {
+        terminal: created.address,
+        cols: 80,
+        rows: 24,
+        display: { bg: '#ffffff', fg: '#101010', cursor: '#202020' },
+      },
+      { onData: (bytes) => output.push(decode.decode(bytes)), onClose: () => undefined }
+    )
+    const seen = () => output.join('')
+    await Bun.sleep(300)
+    stream.write(text.encode('x'))
+    await until(() => (/\[.*\]/s.test(seen()) ? true : undefined), 'the first answers')
+    expect(seen()).toContain("[$'\\E]11;rgb:ffff/ffff/ffff' $'\\E[?997;2']")
+    output.length = 0
+    stream.display({ bg: '#123456', fg: '#eeeeee', cursor: '#eeeeee' })
+    await Bun.sleep(300)
+    stream.write(text.encode('x'))
+    await until(() => (/\[.*\]/s.test(seen()) ? true : undefined), 'the second answers')
+    expect(seen()).toContain("[$'\\E]11;rgb:1212/3434/5656' $'\\E[?997;1']")
+    stream.detach()
+    await connection.request('terminal.kill', { terminal: created.address })
+    connection.close()
+  })
+
   test('the host keeps a live mirror and reports a kill as a finished terminal', async () => {
     const host = createCoreHost({ open: () => openSession(scratch) })
     hosts.push(host)

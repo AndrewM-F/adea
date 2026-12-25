@@ -12,7 +12,8 @@ import { ariaKeyshortcuts, chordCaps, subscribeShortcuts } from './shortcuts'
 const [revision, setRevision] = createSignal(0)
 let subscribed = false
 
-function track(): void {
+/** Makes the reader follow every change to the shortcuts, for keys drawn from the registry itself. */
+export function followShortcuts(): void {
   if (!subscribed) {
     subscribed = true
     subscribeShortcuts(() => setRevision((count) => count + 1))
@@ -22,13 +23,13 @@ function track(): void {
 
 /** The chord as tooltip keys, or undefined while the shortcut is off. Reactive. */
 export function shortcutTooltip(id: string): string[] | undefined {
-  track()
+  followShortcuts()
   const caps = chordCaps(id, platformModifierKey())
   return caps.length > 0 ? caps : undefined
 }
 
 /** The chord for `aria-keyshortcuts`, or undefined while the shortcut is off. Reactive. */
 export function shortcutAria(id: string): string | undefined {
-  track()
+  followShortcuts()
   return ariaKeyshortcuts(id)
 }

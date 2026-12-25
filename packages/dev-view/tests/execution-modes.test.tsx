@@ -393,7 +393,8 @@ describe('prerequisites as the execution modes read them (#330)', () => {
               defer: async () => (calls.push('defer'), prerequisiteReport()),
             }
           : undefined,
-      sleep: async () => undefined,
+      // The report has an install running for good: the wait between two reads of it never ends.
+      sleep: () => new Promise(() => undefined),
     })
     const prerequisites = fleetMachinePrerequisites(fleet)
     const snapshot = await prerequisites.read('local')

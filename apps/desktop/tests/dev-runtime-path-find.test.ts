@@ -16,6 +16,17 @@ describe('quick open file index', () => {
     ])
   })
 
+  test('a file name typed in full comes first, however its folders are spelled', () => {
+    const paths = [
+      'apps/web/src/server/sim-r2-store.ts',
+      'apps/web/src/server/restore.ts',
+      'packages/dev-view/src/state/store.ts',
+      'src/stores/other.ts',
+    ]
+    expect(rankPaths(paths, 'store.ts', 5)[0]).toBe('packages/dev-view/src/state/store.ts')
+    expect(rankPaths(paths, 'state/store', 5)[0]).toBe('packages/dev-view/src/state/store.ts')
+  })
+
   test('is a case-insensitive subsequence match and ignores spaces in the query', () => {
     expect(fuzzyPathScore('src/app.tsx', 'sapx')).toBeDefined()
     expect(fuzzyPathScore('src/app.tsx', 'xz')).toBeUndefined()

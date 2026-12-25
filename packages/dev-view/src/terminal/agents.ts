@@ -122,13 +122,16 @@ const RUNNER_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
   bun: ['x'],
 }
 
+/** The variables a PowerShell line sets before its command (`$env:NAME='value'; claude`). */
+const POWERSHELL_ENV = /^\s*(?:\$env:\w+\s*=\s*(?:'[^']*'|[^\s;']+)\s*;\s*)+/i
+
 /** Splits a command line into words, honouring simple quotes; enough to find the program. */
 export function commandWords(line: string): string[] {
   const words: string[] = []
   let current = ''
   let quote: '"' | "'" | null = null
   let started = false
-  for (const char of line) {
+  for (const char of line.replace(POWERSHELL_ENV, '')) {
     if (quote) {
       if (char === quote) quote = null
       else current += char

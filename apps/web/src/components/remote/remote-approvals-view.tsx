@@ -16,6 +16,7 @@ import {
   type RemoteApproval,
   type RemoteApprovals,
 } from '../../lib/remote-approvals'
+import { onNoticeArrived } from '../../lib/push/arrived'
 import { pollWhileVisible } from '../../lib/remote-dev-watch'
 import { RemoteSignedOutError } from '../../lib/remote-machines'
 
@@ -25,6 +26,7 @@ const APPROVALS_REFRESH_MS = 60_000
 export function useRemoteApprovals() {
   const [approvals, { refetch }] = createAsyncResource(loadRemoteApprovals)
   pollWhileVisible(refetch, () => approvals.loading, APPROVALS_REFRESH_MS)
+  onNoticeArrived(refetch)
   return { approvals, refetch }
 }
 
@@ -46,10 +48,10 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
     setFailure(undefined)
     try {
       await decideRemoteApproval(props.approval, decision)
+      // Answered: the row takes nothing more and goes with the next read.
       props.onDecided()
     } catch (error) {
       setFailure(leadApprovalErrorMessage(error))
-    } finally {
       setBusy(undefined)
     }
   }

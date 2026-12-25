@@ -1,6 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary, WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import { MusicToggle } from '@adea-ai/audio'
+import { agentLifecycleLabel } from './agent-status'
 import { DefaultEditorSetting, DefaultTerminalSetting } from './default-app-setting'
 import { FileOpenersSetting } from './file-openers-setting'
 import { ComposerSendKeySetting } from './composer-send-key-setting'
@@ -10,7 +11,7 @@ import { WindowCaptureSetting } from './window-capture-setting'
 import { NotificationPermissionSetting } from './notification-permission-setting'
 import { CompletionSoundSetting } from './completion-sound-setting'
 import { AppIconSetting } from './app-icon-picker'
-import { createPreferenceSaver } from './preference-saver'
+import { createPreferenceSaver, type PreferenceSaveState } from './preference-saver'
 import { PreferenceSaveOutcomeUnknown } from './preferences'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -25,6 +26,7 @@ import { KeyboardShortcutsSettings } from './keyboard-shortcuts-settings'
 import { PromptTemplatesSettings } from './prompt-templates-ui'
 import { keyedRows } from './keyed-rows'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import {
   defaultWorkspacePreferences,
   type CapabilitySnapshot,
@@ -263,7 +265,8 @@ export type WorkspaceSettingsPanelProps = {
   /** The Adea API client for the Control Plane-backed workspace sections. */
   client?: AgentHqApiClient
   onUpdateWorkspace?: (
-    update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>
+    update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>,
+    workspaceId: string
   ) => Promise<void>
   /** Takes the user into a workspace they just restored; true once it is open. */
   onOpenWorkspace?: (workspaceId: string) => Promise<boolean>
@@ -313,9 +316,11 @@ function retainDisplayedPreferenceFields(
  * when it opens and forgets them when another section is chosen.
  */
 export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
-  const [preferences, setPreferences] = createSignal<WorkspacePreferences>(
-    defaultWorkspacePreferences
-  )
+  const [savedPreferences, setPreferences] = createSignal<WorkspacePreferences | undefined>()
+  const preferences = () => savedPreferences() ?? defaultWorkspacePreferences
+  // Until the saved choices are read, a control would show the default as if it were the choice,
+  // and a click would save the opposite of that default.
+  const settingsRead = () => savedPreferences() !== undefined || !props.services?.settings
   const [saveState, setSaveState] = createSignal<'idle' | 'saving' | 'saved' | 'error' | 'unknown'>(
     'idle'
   )
@@ -355,7 +360,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         if (!disposed) setPreferences(loaded)
       })
       .catch(() => {
-        if (!disposed) setSaveState('error')
+        if (disposed) return
+        setSaveState('error')
+        notifyError('Couldn’t load settings. Try again.', { key: 'settings-load' })
       })
     if (props.section === 'machine-permissions') void refreshCapabilities(false)
     const privateContent = props.services?.privateContent
@@ -374,6 +381,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
     }
   })
 
+  let saveOutcome: PreferenceSaveState | undefined
   let preferencePatchSequence = 0
   let preferencePatchOperations: PreferencePatchOperation[] = []
   const preferenceSaver = createPreferenceSaver<WorkspacePreferences>({
@@ -429,7 +437,10 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           return stored
         }, handleFailure)
     },
-    state: setSaveState,
+    state: (next) => {
+      saveOutcome = next
+      setSaveState(next)
+    },
   })
   const checkSavedSettings = async () => {
     const settings = props.services?.settings
@@ -451,7 +462,23 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       if (!disposed) setCheckingSavedSettings(false)
     }
   }
-  const save = preferenceSaver.save
+  const save = async (next: WorkspacePreferences) => {
+    const saved = await preferenceSaver.save(next)
+    // The choice stays on screen for the next save to retry, so the failure has to be said.
+    if (!saved && !disposed && saveOutcome === 'error')
+      notifyError('Couldn’t save settings. Try again.', { key: 'settings-save' })
+    return saved
+  }
+  /** True once the chosen workspace is the one the app shows; says so when it could not open. */
+  const openWorkspace = async (workspace: WorkspaceSummary) => {
+    if (workspace.id === props.workspace.id) return true
+    const opened = await Promise.resolve(props.onSwitchWorkspace?.(workspace)).then(
+      (result) => result !== false,
+      () => false
+    )
+    if (!opened) notifyError(`${workspace.name} could not be opened.`, { key: 'workspace-open' })
+    return opened
+  }
   /** This computer's execution preferences, through the same saver as every other row. */
   const localExecution: LocalExecutionPreferences = {
     read: async () => {
@@ -526,7 +553,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           <Show when={props.services?.windowCapture}>
             {(windowCapture) => <WindowCaptureSetting service={windowCapture()} />}
           </Show>
-          <Show when={props.services?.settings && props.services.appIcon}>
+          <Show when={settingsRead() && props.services?.settings && props.services.appIcon}>
             {(appIcon) => (
               <AppIconSetting
                 value={preferences().appIcon}
@@ -584,7 +611,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               {(entry) => (
                 <SettingsRow
                   label={entry.item().name}
-                  description={entry.item().lifecycleState.replace('_', ' ')}
+                  description={agentLifecycleLabel(entry.item().lifecycleState)}
                   help={`${entry.item().profile.id} · v${entry.item().profile.version}`}
                 />
               )}
@@ -598,7 +625,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             runtime={props.services?.devRuntime}
             executionMode={preferences().executionMode}
             worktrees={preferences().worktrees}
-            worktreeCopyEnv={preferences().worktreeCopyEnv}
+            worktreeCopyEnv={settingsRead() ? preferences().worktreeCopyEnv : undefined}
             onWorktreeCopyEnvChange={(worktreeCopyEnv) =>
               save({ ...preferences(), worktreeCopyEnv })
             }
@@ -634,22 +661,26 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           >
             {(notification) => (
               <SettingsRow label={notification.label}>
-                <Switch
-                  checked={preferences()[notification.key]}
-                  onChange={() => toggle(notification.key)}
-                  aria-label={notification.label}
-                  children={false}
-                />
+                <Show when={settingsRead()}>
+                  <Switch
+                    checked={preferences()[notification.key]}
+                    onChange={() => toggle(notification.key)}
+                    aria-label={notification.label}
+                    children={false}
+                  />
+                </Show>
               </SettingsRow>
             )}
           </For>
-          <CompletionSoundSetting
-            value={preferences().completionSound}
-            onChange={(completionSound) => void save({ ...preferences(), completionSound })}
-            {...(props.services?.completionSound
-              ? { service: props.services.completionSound }
-              : {})}
-          />
+          <Show when={settingsRead()}>
+            <CompletionSoundSetting
+              value={preferences().completionSound}
+              onChange={(completionSound) => void save({ ...preferences(), completionSound })}
+              {...(props.services?.completionSound
+                ? { service: props.services.completionSound }
+                : {})}
+            />
+          </Show>
         </Section>
         <Show when={props.services?.app?.platform !== 'desktop'}>
           <p class="text-sm text-muted-foreground">Applies to ADEA Desktop.</p>
@@ -689,12 +720,14 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             label="Private notification previews"
             help="Notifications don't include message text yet."
           >
-            <Switch
-              checked={preferences().privateNotificationPreviews}
-              onChange={() => toggle('privateNotificationPreviews')}
-              aria-label="Private notification previews"
-              children={false}
-            />
+            <Show when={settingsRead()}>
+              <Switch
+                checked={preferences().privateNotificationPreviews}
+                onChange={() => toggle('privateNotificationPreviews')}
+                aria-label="Private notification previews"
+                children={false}
+              />
+            </Show>
           </SettingsRow>
         </Section>
       </Show>
@@ -728,12 +761,14 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             label="Client-only mode"
             description="After you restart ADEA, use directly paired machines with local Dev execution off. Turn this off and restart to restore local execution."
           >
-            <Switch
-              checked={preferences().desktopClientOnly === true}
-              onChange={(desktopClientOnly) => void save({ ...preferences(), desktopClientOnly })}
-              aria-label="Client-only mode"
-              children={false}
-            />
+            <Show when={settingsRead()}>
+              <Switch
+                checked={preferences().desktopClientOnly === true}
+                onChange={(desktopClientOnly) => void save({ ...preferences(), desktopClientOnly })}
+                aria-label="Client-only mode"
+                children={false}
+              />
+            </Show>
           </SettingsRow>
         </Section>
         <Show when={props.services?.roamHost}>
@@ -766,15 +801,17 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               localExecutionRows={() => (
                 <>
                   <HostShellSetting runtime={props.services?.devRuntime} />
-                  <SandboxSettings
-                    source={preferences().sandboxSource}
-                    harnesses={preferences().sandboxHarnesses}
-                    onSourceChange={(sandboxSource) => save({ ...preferences(), sandboxSource })}
-                    onHarnessesChange={(sandboxHarnesses) =>
-                      save({ ...preferences(), sandboxHarnesses })
-                    }
-                  />
-                  <Show when={props.services?.devRuntime}>
+                  <Show when={settingsRead()}>
+                    <SandboxSettings
+                      source={preferences().sandboxSource}
+                      harnesses={preferences().sandboxHarnesses}
+                      onSourceChange={(sandboxSource) => save({ ...preferences(), sandboxSource })}
+                      onHarnessesChange={(sandboxHarnesses) =>
+                        save({ ...preferences(), sandboxHarnesses })
+                      }
+                    />
+                  </Show>
+                  <Show when={settingsRead() && props.services?.devRuntime}>
                     <WorktreeFolderPanel
                       runtime={props.services?.devRuntime}
                       location={preferences().worktreeLocation}
@@ -804,8 +841,11 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   services={props.services}
                   workspace={props.workspace}
                   resumeAfterLimitReset={preferences().resumeAfterLimitReset}
-                  onResumeAfterLimitResetChange={(resumeAfterLimitReset) =>
-                    void save({ ...preferences(), resumeAfterLimitReset })
+                  onResumeAfterLimitResetChange={
+                    settingsRead()
+                      ? (resumeAfterLimitReset) =>
+                          void save({ ...preferences(), resumeAfterLimitReset })
+                      : undefined
                   }
                 />
               )}
@@ -882,11 +922,11 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           workspaces={props.workspaces ?? [props.workspace]}
           onCreate={props.onCreateWorkspace}
           onCustomize={(workspace) => {
-            void Promise.resolve(
-              workspace.id === props.workspace.id ? undefined : props.onSwitchWorkspace?.(workspace)
-            ).then(() => props.onSelectSection('workspace-general'))
+            void openWorkspace(workspace).then((opened) => {
+              if (opened) props.onSelectSection('workspace-general')
+            })
           }}
-          onSwitch={props.onSwitchWorkspace}
+          onSwitch={props.onSwitchWorkspace ? openWorkspace : undefined}
         />
       </Show>
       <Show when={isWorkspaceScopedSection(props.section) && props.section}>

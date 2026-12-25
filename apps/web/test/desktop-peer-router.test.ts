@@ -451,6 +451,50 @@ describe('commands for machines this app controls', () => {
         .map((call) => call.body.data)
     ).toEqual([btoa('ls\r'), btoa('pwd\r')])
   })
+  test('keys typed while one is on its way to the machine go out together', async () => {
+    const host = shell(() => [machine('live')])
+    const trips: (() => void)[] = []
+    const router = createPeerRouter({
+      execute: async (command) => {
+        if (command.operation === 'dev.peer.exec')
+          await new Promise<void>((arrive) => trips.push(arrive))
+        return host.execute(command)
+      },
+      self: () => SELF,
+    })
+    const grant = await router.execute(
+      buildDevCommand({
+        operation: 'dev.terminal.input',
+        scope: PEER,
+        resource: { kind: 'terminal', id: 't1', generation: 2 },
+        body: { terminalId: 't1', expectedGeneration: 2, direction: 'write', fromSequence: '0' },
+      })
+    )
+    if (!grant.ok) throw new Error('grant refused')
+    const socket = router.streams(undefined).connect(grant.value as DevStreamGrant, {
+      onFrame: () => undefined,
+      onClose: () => undefined,
+    })
+    let sequence = 0
+    for (const key of ['l', 's', ' ', '-', 'a', '\r', 'p', 'w', 'd', '\u001b[A']) {
+      const bytes = new TextEncoder().encode(key)
+      socket.send({ type: 'input', sequence: String(sequence), generation: 2, bytes })
+      sequence += bytes.byteLength
+    }
+    expect(socket.bufferedAmount).toBe(sequence)
+    while (socket.bufferedAmount > 0) {
+      trips.splice(0).forEach((arrive) => arrive())
+      await Bun.sleep(1)
+    }
+    // Enter and the arrow key keep a write of their own, as they do in a local terminal.
+    expect(host.peerCalls.map((call) => atob(call.body.data as string))).toEqual([
+      'l',
+      's -a',
+      '\r',
+      'pwd',
+      '\u001b[A',
+    ])
+  })
   test('retries a lost viewer at the same cursor and blanks its unfinished escapes', async () => {
     const cursors: string[] = []
     const delays: number[] = []

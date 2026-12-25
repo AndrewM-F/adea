@@ -129,7 +129,7 @@ function cleanupConsequences(facts: CleanupFacts): CleanupConsequence[] {
     list.push(consequence('protected_branch', 'the checked-out branch is protected', true))
   }
   if (facts.hasLiveLeases) {
-    list.push(consequence('live_leases', 'active or suspect leases still hold this worktree', true))
+    list.push(consequence('live_leases', 'it was just made or is still in use', true))
   }
   for (const resource of facts.attachedOwnedResources) {
     list.push(
@@ -153,7 +153,7 @@ function cleanupConsequences(facts: CleanupFacts): CleanupConsequence[] {
   if (facts.dangerous) {
     list.push(consequence('dangerous_path', 'path is a dangerous deletion target', true))
   }
-  if (!facts.identityProven || !facts.gitdirProven) {
+  if (!facts.folderMissing && (!facts.identityProven || !facts.gitdirProven)) {
     list.push(consequence('unproven_identity', 'worktree identity or gitdir is unproven', true))
   }
   if (!facts.trashRootUsable) {

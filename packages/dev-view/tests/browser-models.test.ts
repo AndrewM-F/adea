@@ -251,6 +251,12 @@ describe('browser address field', () => {
     expect(resolveBrowserAddress('adea.dev/docs?x=1')).toBe('https://adea.dev/docs?x=1')
     expect(resolveBrowserAddress('localhost:5173')).toBe('http://localhost:5173')
     expect(resolveBrowserAddress('127.0.0.1:3000/a')).toBe('http://127.0.0.1:3000/a')
+    expect(resolveBrowserAddress('app.localhost:5173/a')).toBe('http://app.localhost:5173/a')
+    expect(resolveBrowserAddress('[::1]:3000')).toBe('http://[::1]:3000')
+    expect(resolveBrowserAddress('devbox:3000/a?b=1')).toBe('http://devbox:3000/a?b=1')
+    expect(resolveBrowserAddress('münchen.de/straße')).toBe('https://münchen.de/straße')
+    expect(resolveBrowserAddress('例え.jp')).toBe('https://例え.jp')
+    expect(resolveBrowserAddress('note: 12')).toBe('https://duckduckgo.com/?q=note%3A%2012')
     expect(resolveBrowserAddress('solid js signals')).toBe(
       'https://duckduckgo.com/?q=solid%20js%20signals'
     )

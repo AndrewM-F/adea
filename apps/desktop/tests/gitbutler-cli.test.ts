@@ -158,6 +158,25 @@ describe('createButCli against a fake but', () => {
     ])
   })
 
+  test('a file name split between two chunks of the reply stays whole', async () => {
+    const binary = join(tempDir(), 'but')
+    writeFileSync(
+      binary,
+      `#!/usr/bin/env bun
+const { readFileSync } = require('node:fs')
+const status = JSON.parse(readFileSync(${JSON.stringify(join(fixtures, 'but-0.23.2-status-uncommitted.json'))}, 'utf8'))
+status.uncommittedChanges[0].filePath = 'é.txt'
+const bytes = Buffer.from(JSON.stringify(status))
+const inside = bytes.indexOf('é') + 1
+process.stdout.write(bytes.subarray(0, inside))
+setTimeout(() => process.stdout.write(bytes.subarray(inside)), 50)
+`
+    )
+    chmodSync(binary, 0o755)
+    const status = await createButCli({ binary }).status(tempDir())
+    expect(status.uncommittedChanges[0]!.filePath).toBe('é.txt')
+  })
+
   test('rejects option-like branches and escaping paths before spawning', async () => {
     const dir = tempDir()
     const { binary } = writeFakeBut(dir)

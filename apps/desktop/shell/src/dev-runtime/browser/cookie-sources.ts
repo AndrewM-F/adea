@@ -793,9 +793,22 @@ function chromiumExpiry(expiresUtc: unknown): string | undefined {
   return new Date(epochMs).toISOString()
 }
 
-function firefoxExpiry(expiry: unknown): string | undefined {
+/** Firefox counts seconds, and from store version 16 (Firefox 142) milliseconds. */
+function firefoxExpiry(expiry: unknown, unitMs: number): string | undefined {
   if (typeof expiry !== 'number' || expiry <= 0) return undefined
-  return new Date(expiry * 1000).toISOString()
+  // The last date there is: old stores hold cookies that expire long after it.
+  return new Date(Math.min(expiry * unitMs, 8.64e15)).toISOString()
+}
+
+/**
+ * The cookies a site set as itself. Firefox also keeps one jar per site that embeds it, named by
+ * a partition key: those cookies are the embedded page's, often of a signed-out visitor.
+ */
+function firefoxTable(database: Database): string {
+  const columns = database.query('PRAGMA table_info(moz_cookies)').all() as { name?: unknown }[]
+  return columns.some((column) => column.name === 'originAttributes')
+    ? "(SELECT * FROM moz_cookies WHERE originAttributes NOT LIKE '%partitionKey=%' ORDER BY originAttributes)"
+    : 'moz_cookies'
 }
 
 function oversize(
@@ -873,7 +886,7 @@ export function countCookieDomains(source: DetectedCookieSource): CookieDomainsR
   }
   try {
     const [table, column] =
-      source.kind === 'firefox' ? ['moz_cookies', 'host'] : ['cookies', 'host_key']
+      source.kind === 'firefox' ? [firefoxTable(database), 'host'] : ['cookies', 'host_key']
     const rows = database
       .query(`SELECT ${column} AS host, COUNT(*) AS count FROM ${table} GROUP BY ${column} LIMIT ?`)
       .all(MAX_DOMAIN_HOSTS) as Array<{ host?: unknown; count?: unknown }>
@@ -1068,10 +1081,20 @@ function readFirefoxSource(
     const filter = hostFilter('host', domains)
     const rows = database
       .query(
-        `SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies${filter.where} LIMIT ?`
+        `SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite FROM ${firefoxTable(database)}${filter.where} LIMIT ?`
       )
       .all(...filter.params, maxCookies + 1) as Array<Record<string, unknown>>
-    const cookies: ImportedCookie[] = rows.map((row) => ({
+    const { user_version: version } = database.query('PRAGMA user_version').get() as {
+      user_version: number
+    }
+    const unitMs = version >= 16 ? 1 : 1000
+    // One cookie per host, name and path: the one outside any container comes first and stays.
+    const seen = new Set<string>()
+    const own = rows.filter((row) => {
+      const key = JSON.stringify([row.host, row.name, row.path])
+      return !seen.has(key) && seen.add(key)
+    })
+    const cookies: ImportedCookie[] = own.map((row) => ({
       domain: String(row.host ?? ''),
       name: String(row.name ?? ''),
       value: String(row.value ?? ''),
@@ -1079,7 +1102,9 @@ function readFirefoxSource(
       secure: row.isSecure === 1,
       httpOnly: row.isHttpOnly === 1,
       sameSite: firefoxSameSite(row.sameSite),
-      ...(firefoxExpiry(row.expiry) ? { expiresAt: firefoxExpiry(row.expiry) } : {}),
+      ...(firefoxExpiry(row.expiry, unitMs)
+        ? { expiresAt: firefoxExpiry(row.expiry, unitMs) }
+        : {}),
     }))
     return oversize(cookies, maxCookies, maxBytes) ?? { ok: true, cookies }
   } catch {

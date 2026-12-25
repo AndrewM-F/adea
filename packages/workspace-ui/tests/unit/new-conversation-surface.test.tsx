@@ -111,3 +111,42 @@ test('a suggested prompt joins what is already written, and replaces only anothe
   await until(() => draft().includes('Plan the next'), 'the prompt')
   expect(draft()).toBe('Only the billing work, please\n\nPlan the next milestone')
 })
+
+for (const moved of [false, true])
+  test(`a composer that waited for its Agent ${moved ? 'leaves the focus the person moved' : 'takes the keyboard once it can'}`, async () => {
+    const client = new Proxy(
+      { hasLocalAgent: () => false },
+      { get: (target, key) => Reflect.get(target, key) ?? (() => new Promise(() => undefined)) }
+    ) as unknown as AgentHqApiClient
+    const opener = document.createElement('button')
+    const search = document.createElement('input')
+    const root = document.createElement('div')
+    document.body.append(opener, search, root)
+    opener.focus()
+    const [known, setKnown] = createSignal<readonly AgentSummary[]>([])
+    dispose = render(
+      () => (
+        <QueryClientProvider client={new QueryClient()}>
+          <NewConversationSurface
+            agents={known()}
+            artifacts={[]}
+            client={client}
+            draft=""
+            onDraftChange={() => undefined}
+            onStart={async () => undefined}
+            projects={[]}
+            workspaceId="workspace-1"
+          />
+        </QueryClientProvider>
+      ),
+      root
+    )
+    await until(() => document.querySelector('textarea')?.disabled === true, 'the waiting composer')
+    await Promise.resolve()
+    expect(document.activeElement).toBe(opener)
+    if (moved) search.focus()
+    setKnown(agents)
+    await until(() => document.querySelector('textarea')?.disabled === false, 'the composer')
+    await Promise.resolve()
+    expect(document.activeElement).toBe(moved ? search : document.querySelector('textarea'))
+  })

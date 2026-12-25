@@ -11,6 +11,7 @@ import {
   updateToolbarPreferences,
 } from '@adea-ai/dev-view/terminal-preferences'
 import type { ShellProfile } from '@adea-ai/types/dev-runtime'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -68,27 +69,31 @@ export function HostShellSetting(props: { runtime?: DevRuntimeService }) {
             <ChevronDown aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent hideArrow>
-            <For each={choices()} keyed={(choice) => choice.value}>
-              {(choice) => (
-                <DropdownMenuItem
-                  data-shell-profile={choice().value}
-                  onSelect={() =>
-                    updateToolbarPreferences((current) =>
-                      setDefaultShellProfile(
-                        current,
-                        choice().value === LOGIN_SHELL ? undefined : choice().value
-                      )
-                    )
-                  }
-                >
-                  <span class="truncate">{choice().label}</span>
-                  <Show when={choice().value === saved()}>
-                    <Check class="ms-auto size-4" aria-hidden="true" />
-                    <span class="sr-only">(selected)</span>
-                  </Show>
-                </DropdownMenuItem>
+            <MenuSearch items={choices()} text={(choice) => choice.label}>
+              {(shown) => (
+                <For each={shown()} keyed={(choice) => choice.value}>
+                  {(choice) => (
+                    <DropdownMenuItem
+                      data-shell-profile={choice().value}
+                      onSelect={() =>
+                        updateToolbarPreferences((current) =>
+                          setDefaultShellProfile(
+                            current,
+                            choice().value === LOGIN_SHELL ? undefined : choice().value
+                          )
+                        )
+                      }
+                    >
+                      <span class="truncate">{choice().label}</span>
+                      <Show when={choice().value === saved()}>
+                        <Check class="ms-auto size-4" aria-hidden="true" />
+                        <span class="sr-only">(selected)</span>
+                      </Show>
+                    </DropdownMenuItem>
+                  )}
+                </For>
               )}
-            </For>
+            </MenuSearch>
           </DropdownMenuContent>
         </DropdownMenu>
       </SettingsRow>

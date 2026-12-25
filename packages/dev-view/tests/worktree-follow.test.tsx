@@ -14,6 +14,7 @@ const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { FilesPane } = await import('../src/files/files-pane')
 const { SourceControlPane } = await import('../src/source-control/source-control-pane')
+const { FileSourceControlSlot } = await import('../src/sidebar/file-source-control-slot')
 const { resolveWorktreeContext } = await import('../src/files/worktree-context')
 const { createWorktreePaneContext } = await import('../src/files/worktree-pane-context')
 const { createRoot } = await import('solid-js')
@@ -46,6 +47,7 @@ type FakeOptions = {
   extraRoot?: () => readonly string[]
   /** Folders listed under the root; each one lists a single file of its own. */
   directories?: readonly string[]
+  onDelete?: (relativePath: string) => void
 }
 
 function worktreeItem(entry: Worktree) {
@@ -132,6 +134,10 @@ function fakeRuntime(
           authorName: 'Tester',
         }))
         return { ok: true, value: { items } }
+      }
+      if (command.operation === 'dev.files.delete' && options.onDelete) {
+        options.onDelete((body.path as { relativePath: string }).relativePath)
+        return { ok: true, value: null }
       }
       return { ok: false, error: { code: 'unsupported', message: command.operation } }
     },
@@ -279,6 +285,57 @@ describe('panes follow the selected worktree', () => {
     expect(calls.filter((call) => call.operation === 'dev.worktree.list')).toEqual([])
   })
 
+  test.each(['files', 'source_control'] as const)(
+    'a selected project with no checkout shows none in %s, not another project',
+    async (pane) => {
+      // A project folder that is no Git repository: Git showed, and could commit and publish, the
+      // branch of the first ready worktree on the node, which was another project's.
+      const { runtime, calls } = fakeRuntime(() => [{ id: 'wt-other-project', lifecycle: 'ready' }])
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const shown = { pane, side: 'left', visible: true, width: 300 } as const
+      disposers.push(
+        render(
+          () => (
+            <FileSourceControlSlot
+              panes={[
+                { ...shown, pane: 'files' },
+                { ...shown, pane: 'source_control' },
+              ]}
+              visiblePane={shown}
+              runtime={runtime}
+              runtimeSessionId={undefined}
+              projectSelected
+              sessionWorktreeId={undefined}
+              location={undefined}
+              scope={scope}
+              openPath={undefined}
+              followFolder={undefined}
+              externalOpen={undefined}
+              capabilityOf={() => ({ granted: true })}
+              onShow={() => undefined}
+              onCollapse={() => undefined}
+              parts={{
+                Bar: (props) => <p>{props.label}</p>,
+                FilesPane,
+                SourceControlPane,
+                LocationFilesPane: () => <></>,
+                LocationChangesPane: () => <></>,
+              }}
+            />
+          ),
+          container
+        )
+      )
+      await promisesSettled()
+      await pause(20)
+      await promisesSettled()
+      expect(container.textContent).not.toContain('wt-other-project')
+      expect(targets(calls, 'dev.files.list')).toEqual([])
+      expect(targets(calls, 'dev.git.status')).toEqual([])
+    }
+  )
+
   test('Source Control reads status for the newly selected worktree', async () => {
     const { runtime, calls } = fakeRuntime(() => [
       { id: 'wt-a', lifecycle: 'ready' },
@@ -322,6 +379,113 @@ describe('Files refresh', () => {
     )
     await until(() => text().includes('inner.txt'), 'the refreshed file list')
     expect(targets(calls, 'dev.git.status').length).toBe(statusBefore + 1)
+  })
+
+  test('emptying the filter box also ends the search inside files', async () => {
+    const { runtime } = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }])
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    await until(() => (container.textContent ?? '').includes('folder'), 'the root listing')
+    const box = container.querySelector<HTMLInputElement>('[aria-label="Filter files"]')!
+    const fill = (text: string) => {
+      box.value = text
+      box.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    }
+    const results = () => container.querySelector('[aria-label="Content search results"]')
+    fill('inner')
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await until(() => results() !== null, 'the search results')
+    fill('')
+    await until(() => results() === null, 'the results to close')
+  })
+
+  test('New file goes to the root until a row is picked, then to the picked folder', async () => {
+    const { runtime, calls } = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }])
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    const created = () =>
+      calls
+        .filter((call) => call.operation === 'dev.files.create')
+        .map((call) => (call.body.path as { relativePath: string }).relativePath)
+    const make = async (name: string) => {
+      const before = created().length
+      const button = container.querySelector<HTMLButtonElement>('[aria-label="New file"]')!
+      button.focus()
+      button.click()
+      await until(() => container.querySelector('[aria-label="New file name"]') !== null, 'the row')
+      const input = container.querySelector<HTMLInputElement>('[aria-label="New file name"]')!
+      input.value = name
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await promisesSettled()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await until(() => created().length > before, 'the create command')
+      // This runtime refuses the command, which leaves the name row open.
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await until(() => container.querySelector('[aria-label="New file name"]') === null, 'no row')
+    }
+    await until(() => (container.textContent ?? '').includes('folder'), 'the root listing')
+    await make('top.txt')
+    expect(created()).toEqual(['top.txt'])
+    const folder = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((row) =>
+      row.textContent?.includes('folder')
+    )!
+    folder.focus()
+    await make('inside.txt')
+    expect(created()).toEqual(['top.txt', 'folder/inside.txt'])
+  })
+
+  test('deleting a file moves on to the next row, not the top of the tree', async () => {
+    let extra = ['one.txt', 'three.txt', 'two.txt']
+    const { runtime } = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }], 50, undefined, {
+      extraRoot: () => extra,
+      onDelete: (path) => (extra = extra.filter((name) => name !== path)),
+    })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-tree-id="${id}"]`)
+    await until(() => row('one.txt') !== null, 'the root listing')
+    row('one.txt')!.focus()
+    const press = () =>
+      row('one.txt')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+    await promisesSettled()
+    press()
+    await until(() => row('one.txt')!.textContent!.includes('Confirm'), 'the delete question')
+    press()
+    await until(() => row('one.txt') === null, 'the file to go')
+    await promisesSettled()
+    expect((document.activeElement as HTMLElement).dataset.treeId).toBe('three.txt')
+  })
+
+  test('a picked file removed on disk hands its place to the next row', async () => {
+    let extra = ['one.txt', 'three.txt', 'two.txt']
+    const { runtime } = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }], 50, undefined, {
+      extraRoot: () => extra,
+    })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-tree-id="${id}"]`)
+    const tabStop = () =>
+      container.querySelector<HTMLElement>('[data-tree-id][tabindex="0"]')?.dataset.treeId
+    await until(() => row('three.txt') !== null, 'the root listing')
+    row('three.txt')!.focus()
+    await until(() => tabStop() === 'three.txt', 'the picked row')
+    const refresh = async () => {
+      container.querySelector<HTMLElement>('[aria-label="Refresh files"]')!.click()
+      await promisesSettled()
+    }
+    extra = ['one.txt', 'two.txt']
+    await refresh()
+    await until(() => row('three.txt') === null, 'the file to go')
+    expect(tabStop()).toBe('two.txt')
+    // And again, for the row that took over.
+    extra = ['one.txt']
+    await refresh()
+    await until(() => row('two.txt') === null, 'the second file to go')
+    expect(tabStop()).toBe('wt-a.txt')
   })
 
   test('an older status reply that resolves last does not overwrite the newer one', async () => {
@@ -630,4 +794,451 @@ describe('a worktree switch with reads in flight', () => {
     expect(text()).not.toContain('wt-a-change.txt')
     expect(text()).not.toContain('wt-a commit')
   })
+
+  test('the bar over Git names the branch a checkout in a terminal moved to', async () => {
+    let head = 'wt-a'
+    let push: ((event: unknown) => void) | undefined
+    const { runtime } = fakeRuntime(
+      () => [{ id: 'wt-a', lifecycle: 'ready' }],
+      50,
+      async () => head
+    )
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const shown = { pane: 'source_control', side: 'left', visible: true, width: 300 } as const
+    disposers.push(
+      render(
+        () => (
+          <FileSourceControlSlot
+            panes={[{ ...shown, pane: 'files' }, shown]}
+            visiblePane={shown}
+            runtime={Object.assign(runtime, {
+              events: () => ({
+                on: (_name: string, _scope: unknown, listener: typeof push) => {
+                  push = listener
+                  return () => undefined
+                },
+              }),
+            })}
+            runtimeSessionId="ses-1"
+            sessionWorktreeId="wt-a"
+            location={undefined}
+            scope={scope}
+            openPath={undefined}
+            followFolder={undefined}
+            externalOpen={undefined}
+            capabilityOf={() => ({ granted: true })}
+            onShow={() => undefined}
+            onCollapse={() => undefined}
+            parts={{
+              Bar: (props) => <p data-bar="">{props.label}</p>,
+              FilesPane,
+              SourceControlPane,
+              LocationFilesPane: () => <></>,
+              LocationChangesPane: () => <></>,
+            }}
+          />
+        ),
+        container
+      )
+    )
+    const bar = () => container.querySelector('[data-bar]')?.textContent
+    await until(() => bar() === 'wt-a' && push !== undefined, 'the branch at first')
+    // `git switch -c topic`: the worktree record still names the branch it was added with.
+    head = 'topic'
+    push?.({
+      worktreeId: 'wt-a',
+      generation: 1,
+      revision: 2,
+      reason: 'tree_changed',
+      directories: 'all',
+    })
+    await until(() => bar() === 'topic', 'the new branch')
+  })
+})
+
+function type(field: HTMLInputElement, value: string) {
+  field.value = value
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+}
+const press = (target: Element, key: string, init: KeyboardEventInit = {}) =>
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+  )
+const match = (worktreeId: string, relativePath: string) => ({
+  path: { worktreeId, rootIdentity, relativePath },
+  identity: rootIdentity,
+  line: 1,
+  column: 1,
+  preview: 'hit',
+  ranges: [],
+})
+
+describe('Files actions on the shown tree', () => {
+  type Reply = Readonly<{ ok: boolean; value?: unknown; error?: unknown }>
+  /** The pane on `wt-a`, with `answer` taking the operations a test decides itself. */
+  async function openPane(
+    answer: (command: Command) => Promise<Reply> | undefined,
+    options: FakeOptions = {}
+  ) {
+    const fake = fakeRuntime(
+      () => [
+        { id: 'wt-a', lifecycle: 'ready' },
+        { id: 'wt-b', lifecycle: 'ready' },
+      ],
+      50,
+      undefined,
+      options
+    )
+    const base = fake.runtime as unknown as { execute: (command: Command) => Promise<Reply> }
+    const sent: Command[] = []
+    const deliveries: Array<(event: unknown) => void> = []
+    const runtime = {
+      ...fake.runtime,
+      execute: (command: Command) => {
+        sent.push(command)
+        return answer(command) ?? base.execute(command)
+      },
+      events: () => ({
+        on: (_name: string, _scope: unknown, deliver: (event: unknown) => void) => {
+          deliveries.push(deliver)
+          return () => undefined
+        },
+      }),
+    } as unknown as DevRuntimeService
+    const [selected, setSelected] = createSignal('wt-a')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const opened: string[] = []
+    disposers.push(
+      render(
+        () => (
+          <FilesPane
+            runtime={runtime}
+            worktreeId={selected()}
+            onOpenFile={(request) => opened.push(request.relativePath)}
+          />
+        ),
+        container
+      )
+    )
+    const text = () => container.textContent ?? ''
+    await until(() => text().includes('wt-a.txt'), 'the first tree')
+    const input = (label: string) =>
+      container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
+    const count = (operation: string) =>
+      sent.filter((command) => command.operation === operation).length
+    const rename = async (name: string) => {
+      const row = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((item) =>
+        item.textContent?.includes(name)
+      )!
+      row.focus()
+      await promisesSettled()
+      press(row, 'F2')
+      await until(() => input(`Rename ${name}`) !== null, 'the rename box')
+      return input(`Rename ${name}`)!
+    }
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-tree-id="${id}"]`)
+    return { container, text, input, sent, count, rename, deliveries, setSelected, opened, row }
+  }
+
+  test('the filter finds files in folders that were never opened, in the worktree on screen', async () => {
+    const pane = await openPane((command) => {
+      if (command.operation === 'dev.files.stat')
+        return Promise.resolve({ ok: true, value: { identity: rootIdentity } })
+      return command.operation === 'dev.files.find'
+        ? Promise.resolve({
+            ok: true,
+            value: {
+              items:
+                command.body.query === 'deep'
+                  ? [{ relativePath: `a/b/deep-${String(command.body.worktreeId)}.txt` }]
+                  : [],
+            },
+          })
+        : undefined
+    })
+    type(pane.input('Filter files')!, 'deep')
+    await until(() => pane.text().includes('a/b/deep-wt-a.txt'), 'the file in a closed folder')
+    pane.setSelected('wt-b')
+    await until(() => pane.text().includes('a/b/deep-wt-b.txt'), "the other worktree's file")
+    expect(pane.text()).not.toContain('a/b/deep-wt-a.txt')
+    const row = [...pane.container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('deep-wt-b')
+    )!
+    row.click()
+    await until(() => pane.opened.length === 1, 'the opened file')
+    expect(pane.opened).toEqual(['a/b/deep-wt-b.txt'])
+    type(pane.input('Filter files')!, 'nowhere')
+    await until(() => pane.text().includes('No match'), 'the words for no result')
+  })
+
+  test('a slow search never replaces the results of a newer one or of another worktree', async () => {
+    const replies = new Map<string, (reply: Reply) => void>()
+    const pane = await openPane((command) =>
+      command.operation === 'dev.files.search'
+        ? new Promise((resolve) => replies.set(command.body.query as string, resolve))
+        : undefined
+    )
+    const search = async (query: string) => {
+      const box = pane.input('Filter files')!
+      type(box, query)
+      press(box, 'Enter')
+      await until(() => replies.has(query), `the search for ${query}`)
+    }
+    const answer = (query: string) =>
+      replies.get(query)!({ ok: true, value: { items: [match('wt-a', `${query}-result.txt`)] } })
+    await search('older')
+    // A search still running has not found nothing.
+    expect(pane.text()).not.toContain('No matches')
+    await search('newer')
+    answer('newer')
+    await until(() => pane.text().includes('newer-result.txt'), 'the newer results')
+    answer('older')
+    await promisesSettled()
+    expect(pane.text()).toContain('newer-result.txt')
+    expect(pane.text()).not.toContain('older-result.txt')
+
+    await search('left')
+    pane.setSelected('wt-b')
+    await promisesSettled()
+    answer('left')
+    await promisesSettled()
+    expect(pane.text()).not.toContain('left-result.txt')
+  })
+
+  test('Rename takes the keyboard, and an unchanged name just closes it', async () => {
+    const pane = await openPane((command) =>
+      command.operation === 'dev.files.rename'
+        ? Promise.resolve({ ok: false, error: { code: 'path_collision', message: 'taken' } })
+        : undefined
+    )
+    const box = await pane.rename('wt-a.txt')
+    await promisesSettled()
+    expect(document.activeElement).toBe(box)
+    press(box, 'Enter')
+    await promisesSettled()
+    expect(pane.count('dev.files.rename')).toBe(0)
+    expect(pane.input('Rename wt-a.txt')).toBeNull()
+  })
+
+  test('a name typed after "already exists" is renamed to, and the existing file is left alone', async () => {
+    const pane = await openPane(
+      (command) => {
+        if (command.operation !== 'dev.files.rename') return undefined
+        const to = (command.body.to as { relativePath: string }).relativePath
+        return Promise.resolve(
+          to === 'taken.txt'
+            ? { ok: false, error: { code: 'path_collision', message: 'taken' } }
+            : { ok: true, value: {} }
+        )
+      },
+      { extraRoot: () => ['taken.txt'] }
+    )
+    const box = await pane.rename('wt-a.txt')
+    type(box, 'taken.txt')
+    await promisesSettled()
+    press(box, 'Enter')
+    const confirm = () => pane.container.querySelector('[aria-label="Confirm overwrite taken.txt"]')
+    await until(() => confirm() !== null, 'the overwrite question')
+    type(box, 'free.txt')
+    await promisesSettled()
+    expect(confirm()).toBeNull()
+    press(box, 'Enter')
+    await until(() => pane.count('dev.files.rename') === 2, 'the second rename')
+    await promisesSettled()
+    const last = pane.sent.filter((command) => command.operation === 'dev.files.rename').at(-1)!
+    expect((last.body.to as { relativePath: string }).relativePath).toBe('free.txt')
+    expect(pane.count('dev.files.renameOverwritePlan')).toBe(0)
+    expect(pane.count('dev.files.stat')).toBe(0)
+  })
+
+  test('holding Delete or Enter down asks once and never answers its own question', async () => {
+    const pane = await openPane((command) =>
+      command.operation === 'dev.files.rename'
+        ? Promise.resolve({ ok: false, error: { code: 'path_collision', message: 'taken' } })
+        : undefined
+    )
+    const row = pane.row('wt-a.txt')!
+    row.focus()
+    await promisesSettled()
+    press(row, 'Delete')
+    await until(() => row.textContent!.includes('Confirm'), 'the delete question')
+    press(row, 'Delete', { repeat: true })
+    await promisesSettled()
+    expect(pane.count('dev.files.delete')).toBe(0)
+
+    const box = await pane.rename('wt-a.txt')
+    type(box, 'taken.txt')
+    await promisesSettled()
+    press(box, 'Enter')
+    await until(() => pane.text().includes('Overwrite'), 'the overwrite question')
+    press(box, 'Enter', { repeat: true })
+    await promisesSettled()
+    expect(pane.count('dev.files.stat')).toBe(0)
+  })
+
+  test('Escape takes back a delete that was asked for', async () => {
+    const pane = await openPane(() => undefined)
+    const row = pane.row('wt-a.txt')!
+    row.focus()
+    await promisesSettled()
+    press(row, 'Delete')
+    await until(() => row.textContent!.includes('Confirm'), 'the delete question')
+    press(row, 'Escape')
+    await until(() => !row.textContent!.includes('Confirm'), 'the question to close')
+    press(row, 'Delete')
+    await until(() => row.textContent!.includes('Confirm'), 'the question again')
+    expect(pane.count('dev.files.delete')).toBe(0)
+  })
+
+  test('Enter that accepts a Japanese or Chinese suggestion does not commit the name', async () => {
+    const pane = await openPane(() => undefined)
+    pane.container.querySelector<HTMLButtonElement>('[aria-label="New file"]')!.click()
+    await until(() => pane.input('New file name') !== null, 'the name row')
+    const box = pane.input('New file name')!
+    type(box, 'にほん')
+    await promisesSettled()
+    press(box, 'Enter', { isComposing: true })
+    await promisesSettled()
+    expect(pane.count('dev.files.create')).toBe(0)
+    press(box, 'Escape')
+    await until(() => pane.input('New file name') === null, 'no name row')
+    const rename = await pane.rename('wt-a.txt')
+    type(rename, 'にほん')
+    await promisesSettled()
+    press(rename, 'Enter', { isComposing: true })
+    await promisesSettled()
+    expect(pane.count('dev.files.rename')).toBe(0)
+  })
+
+  test('Quick open keeps searching the whole project after one refused search', async () => {
+    let failing = true
+    const pane = await openPane((command) => {
+      if (command.operation !== 'dev.files.find') return undefined
+      if (failing)
+        return Promise.resolve({ ok: false, error: { code: 'unavailable', message: 'restarting' } })
+      const path = `${command.body.worktreeId}/deep/${command.body.query}.ts`
+      return Promise.resolve({ ok: true, value: { items: [{ relativePath: path }] } })
+    })
+    const openBox = async () => {
+      pane.container.querySelector<HTMLButtonElement>('[data-quick-open-opener]')!.click()
+      await until(() => pane.input('Quick open') !== null, 'the search box')
+      return pane.input('Quick open')!
+    }
+    const box = await openBox()
+    await promisesSettled()
+    expect(pane.text()).not.toContain('No match')
+    type(box, 'one')
+    await until(() => pane.count('dev.files.find') === 1, 'the refused search', 3_000)
+    await promisesSettled()
+    failing = false
+    type(box, 'two')
+    await until(() => pane.text().includes('wt-a/deep/two.ts'), 'the match', 3_000)
+
+    // Enter that accepts a suggestion is not Enter on the top match.
+    press(box, 'Enter', { isComposing: true })
+    await promisesSettled()
+    expect(pane.input('Quick open')).not.toBeNull()
+    press(box, 'Escape')
+    await until(() => pane.input('Quick open') === null, 'no search box')
+
+    // The other project is never offered this one's files, not even until its own search answers.
+    pane.setSelected('wt-b')
+    await until(() => pane.text().includes('wt-b.txt'), 'the second tree')
+    type(await openBox(), 'two')
+    await promisesSettled()
+    expect(pane.text()).not.toContain('wt-a/deep/two.ts')
+    await until(() => pane.text().includes('wt-b/deep/two.ts'), 'its own match', 3_000)
+  }, 10_000)
+
+  test('Refresh loads the tree again after it could not be loaded', async () => {
+    let failing = false
+    const pane = await openPane((command) =>
+      failing && command.operation === 'dev.files.list'
+        ? Promise.resolve({ ok: false, error: { code: 'timeout', message: 'busy' } })
+        : undefined
+    )
+    failing = true
+    pane.setSelected('wt-b')
+    await until(() => pane.text().includes('Busy'), 'the reason')
+    failing = false
+    pane.container.querySelector<HTMLButtonElement>('[aria-label="Refresh files"]')!.click()
+    await until(() => pane.text().includes('wt-b.txt'), 'the tree', 3_000)
+  })
+
+  test('a file deleted while the tree re-lists still moves on to the next row', async () => {
+    let extra = ['one.txt', 'three.txt', 'two.txt']
+    let finish: ((reply: Reply) => void) | undefined
+    const pane = await openPane(
+      (command) =>
+        command.operation === 'dev.files.delete'
+          ? new Promise((resolve) => {
+              extra = extra.filter((name) => name !== 'one.txt')
+              finish = resolve
+            })
+          : undefined,
+      { extraRoot: () => extra }
+    )
+    pane.row('one.txt')!.focus()
+    await promisesSettled()
+    press(pane.row('one.txt')!, 'Delete')
+    await until(() => pane.text().includes('Confirm'), 'the delete question')
+    press(pane.row('one.txt')!, 'Delete')
+    await until(() => finish !== undefined, 'the delete')
+    pane.deliveries[0]!({
+      worktreeId: 'wt-a',
+      generation: 1,
+      reason: 'tree_changed',
+      directories: [''],
+    })
+    await until(() => pane.row('one.txt') === null, 'the watcher to drop the row', 3_000)
+    finish!({ ok: true, value: null })
+    await promisesSettled()
+    expect((document.activeElement as HTMLElement).dataset.treeId).toBe('three.txt')
+  })
+
+  test('a new file the tree leaves out (a dotfile, with hidden files off) still opens', async () => {
+    const pane = await openPane((command) =>
+      command.operation === 'dev.files.create'
+        ? Promise.resolve({ ok: true, value: { identity: { mtimeNs: '9', size: '0' } } })
+        : undefined
+    )
+    pane.container.querySelector<HTMLButtonElement>('[aria-label="New file"]')!.click()
+    await until(() => pane.input('New file name') !== null, 'the name row')
+    const box = pane.input('New file name')!
+    type(box, '.env')
+    await promisesSettled()
+    press(box, 'Enter')
+    await promisesSettled()
+    expect(pane.opened).toEqual(['.env'])
+  })
+
+  test('a listing that failed once is read again, so the tree keeps following the disk', async () => {
+    let failing = false
+    let extra: readonly string[] = []
+    const pane = await openPane(
+      (command) =>
+        failing && command.operation === 'dev.files.list'
+          ? Promise.resolve({ ok: false, error: { code: 'timeout', message: 'busy' } })
+          : undefined,
+      { extraRoot: () => extra }
+    )
+    const push = () =>
+      pane.deliveries[0]!({
+        worktreeId: 'wt-a',
+        generation: 1,
+        reason: 'tree_changed',
+        directories: [''],
+      })
+    failing = true
+    const before = pane.count('dev.files.list')
+    push()
+    await until(() => pane.count('dev.files.list') > before, 'the failed listing', 3_000)
+    await promisesSettled()
+    failing = false
+    extra = ['made-later.txt']
+    push()
+    await until(() => pane.text().includes('made-later.txt'), 'the new file', 3_000)
+  }, 10_000)
 })

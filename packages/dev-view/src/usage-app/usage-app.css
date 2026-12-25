@@ -139,6 +139,9 @@
 .dev-usage__table-scroll {
   overflow-x: auto;
 }
+.dev-usage__period {
+  white-space: nowrap;
+}
 .dev-usage__agent {
   display: inline-flex;
   align-items: center;

@@ -149,20 +149,33 @@ export function registerFolderSyncRuntime(input: {
         mode: pair.mode,
         local: root,
         remote: createPeerSyncEndpoint({ pairId, send: send(pair.machineId) }),
-        base: input.pairs.base(pairId),
+        // A base describes one folder: in another, a file it names is missing, not deleted.
+        base:
+          pair.path !== undefined && pair.path !== root.root
+            ? { files: {} }
+            : input.pairs.base(pairId),
         localName: input.thisName(),
         remoteName: machineLabel(pair.machineId),
         now,
       })
       // The pair may have been turned off while the round ran: nothing is written back then.
       const current = input.pairs.get(pairId)
-      if (!current) return
+      if (!current || current.remotePath !== pair.remotePath) return
       input.pairs.setBase(pairId, result.base)
       const earlier = keptConflicts(current, root).filter(
         (kept) => !result.issues.some((issue) => issue.copy === kept.copy)
       )
       const issues = [...earlier, ...result.issues].slice(0, 50)
-      input.pairs.put({ ...current, lastSyncedAt: now().toISOString(), issues })
+      if (result.error !== undefined) {
+        input.pairs.put({ ...current, path: root.root, issues })
+        throw result.error
+      }
+      input.pairs.put({
+        ...current,
+        path: root.root,
+        lastSyncedAt: now().toISOString(),
+        issues,
+      })
       state.state = issues.length > 0 ? 'needs_you' : 'synced'
       if (result.moved > 0) log(`pair ${pairId.slice(0, 8)} moved ${result.moved}`)
     } catch (error) {
@@ -299,9 +312,11 @@ export function registerFolderSyncRuntime(input: {
           }
           const changed: StoredPair = { ...ours, mode, issues: [] }
           const remotePath = await openThere(changed)
-          const stored = guarded(() =>
-            input.pairs.put({ ...changed, ...(remotePath ? { remotePath } : {}) })
-          )
+          const stored = guarded(() => {
+            // Another folder there: nothing the base says is true of it.
+            if (remotePath !== ours.remotePath) input.pairs.setBase(pairId, { files: {} })
+            return input.pairs.put({ ...changed, ...(remotePath ? { remotePath } : {}) })
+          })
           void runPair(pairId)
           return view(stored)
         }

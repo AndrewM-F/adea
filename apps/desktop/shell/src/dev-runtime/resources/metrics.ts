@@ -25,6 +25,9 @@ import type { ResourceMetric } from '../../../../../../packages/types/src/dev-ru
 
 export const MAX_POINTS_PER_OWNER = 720
 export const HISTORY_WINDOW_MS = 24 * 60 * 60_000
+/** Samples closer together than this (two open windows) share one CPU reading: Linux counts CPU
+ * time in whole seconds, so over a few milliseconds one tick would read as thousands of percent. */
+export const MIN_CPU_INTERVAL_MS = 1_000
 
 /** What the sampler observed for one process at one instant. `cpuSeconds` is
  * the OS cumulative process CPU time; the store derives percentages from
@@ -242,21 +245,22 @@ export function createMetricsHistory(input: MetricsHistoryInput = {}): MetricsHi
         nextOwnerSeq += 1
       }
       let cpuPercent: number | undefined
-      if (
-        sample.cpuSeconds !== undefined &&
+      const sameProcess =
         history.lastSample !== undefined &&
         history.lastSample.pid === sample.pid &&
         history.lastSample.generation === owner.generation &&
         history.lastSample.startIdentity === owner.startIdentity &&
         at > history.lastSample.at
-      ) {
+      const sharesReading = sameProcess && at - history.lastSample!.at < MIN_CPU_INTERVAL_MS
+      if (sample.cpuSeconds !== undefined && history.lastSample !== undefined && sameProcess) {
         const deltaSeconds = sample.cpuSeconds - history.lastSample.cpuSeconds
         const elapsedSeconds = (at - history.lastSample.at) / 1000
-        if (deltaSeconds >= 0 && elapsedSeconds > 0)
+        if (sharesReading) cpuPercent = history.points.at(-1)?.cpuPercent
+        else if (deltaSeconds >= 0 && elapsedSeconds > 0)
           cpuPercent = (deltaSeconds / elapsedSeconds) * 100
       }
       history.lastSample =
-        sample.cpuSeconds !== undefined
+        sample.cpuSeconds !== undefined && !sharesReading
           ? {
               at,
               cpuSeconds: sample.cpuSeconds,

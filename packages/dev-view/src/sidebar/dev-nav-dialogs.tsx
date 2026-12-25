@@ -56,6 +56,7 @@ import type { DevProjectNames } from '../platform'
 import { saveProjectExecutionMode } from '../machines/machine-execution'
 import { PathPicker } from '../path-picker/path-picker'
 import { pathBrowseFor } from '../path-picker/path-browser'
+import { createOutcome } from './dialog-outcome'
 import {
   readProjectDefaults,
   sameProjectDefault,
@@ -97,6 +98,11 @@ export function DevNameDialog(props: {
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'dev-name' })
   const [busy, setBusy] = createSignal(false)
+  const land = createOutcome((failure) => {
+    setBusy(false)
+    if (failure) setError(failure)
+    else props.onClose()
+  })
   const inputId = `dev-name-dialog-${createUniqueId()}`
   const ready = () => props.allowEmpty || value().trim() !== ''
   return (
@@ -108,11 +114,7 @@ export function DevNameDialog(props: {
           if (!ready() || busy()) return
           setBusy(true)
           setError(undefined)
-          void props.onSubmit(value().trim()).then((failure) => {
-            setBusy(false)
-            if (failure) setError(failure)
-            else props.onClose()
-          })
+          void props.onSubmit(value().trim()).then(land)
         }}
       >
         <div class="flex flex-col gap-2">
@@ -136,11 +138,7 @@ export function DevNameDialog(props: {
               onClick={() => {
                 setBusy(true)
                 setError(undefined)
-                void recovery.run(value().trim()).then((failure) => {
-                  setBusy(false)
-                  if (failure) setError(failure)
-                  else props.onClose()
-                })
+                void recovery.run(value().trim()).then(land)
               }}
             >
               {recovery.label}
@@ -180,6 +178,11 @@ export function DevConfirmDialog(props: {
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'dev-confirm' })
   const [busy, setBusy] = createSignal(false)
+  const land = createOutcome((failure) => {
+    setBusy(false)
+    if (failure) setError(failure)
+    else props.onClose()
+  })
   const blocked = () => (props.blockers?.length ?? 0) > 0
   return (
     <AlertDialog
@@ -234,9 +237,13 @@ export function DevConfirmDialog(props: {
             )}
           </Show>
           <Show when={blocked()}>
-            <Text as="p" data-dev-confirm-blockers>
-              {props.blockers!.join(' ')}
-            </Text>
+            <For each={props.blockers}>
+              {(blocker) => (
+                <Text as="p" data-dev-confirm-blockers>
+                  {blocker}
+                </Text>
+              )}
+            </For>
           </Show>
         </div>
         <AlertDialogFooter class="shrink-0">
@@ -250,11 +257,7 @@ export function DevConfirmDialog(props: {
             onClick={() => {
               setBusy(true)
               setError(undefined)
-              void props.onConfirm().then((failure) => {
-                setBusy(false)
-                if (failure) setError(failure)
-                else props.onClose()
-              })
+              void props.onConfirm().then(land)
             }}
           >
             <Show when={busy()}>
@@ -345,6 +348,11 @@ export function DevProjectSettingsDialog(
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'dev-project-settings' })
   const [busy, setBusy] = createSignal(false)
+  const land = createOutcome((failure) => {
+    setBusy(false)
+    if (failure) setError(failure)
+    else props.onClose()
+  })
   // Browse is the usual way to pick a directory; typing one is the fallback.
   // The field shows the bound directory until the member types a different one.
   const [typedDirectory, setTypedDirectory] = createSignal<string>()
@@ -431,9 +439,7 @@ export function DevProjectSettingsDialog(
         failure = problem instanceof Error ? problem.message : 'The execution mode was not saved.'
       }
     }
-    setBusy(false)
-    if (failure) setError(failure)
-    else props.onClose()
+    land(failure)
   }
 
   return (

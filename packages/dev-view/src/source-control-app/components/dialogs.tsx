@@ -30,7 +30,7 @@ import { type JSX } from '@solidjs/web'
 import { createReadResource } from '../resource'
 import { errorText, type ScmClient } from '../client'
 import { plural } from '../model/format'
-import { mergeWhenReadyCopy } from '../model/merge-dock'
+import { mergeWhenReadyCopy, preferredMethod } from '../model/merge-dock'
 import { providerLabel, termsFor, type ScmProvider } from '../model/types'
 import type { AccountState } from '../state'
 import { ChangeCounts } from './bits'
@@ -50,7 +50,10 @@ export function NewPullRequestDialog(props: {
   repoLabel: string
   defaultBranch?: string
   headRef?: string
+  /** The merge method the viewer last chose, in any repository. */
   mergeMethod?: GitHubMergeMethod
+  /** The methods this repository allows, once a pull request of it has told them. */
+  mergeMethods?: readonly GitHubMergeMethod[]
   viewer?: string
   /** Where the pull request is created: GitHub or GitLab. */
   providerName: string
@@ -172,7 +175,12 @@ export function NewPullRequestDialog(props: {
         await props.client
           .summary(pr.id, true)
           .then((summary) =>
-            props.client.autoMerge(pr.id, summary.headSha, true, props.mergeMethod)
+            props.client.autoMerge(
+              pr.id,
+              summary.headSha,
+              true,
+              preferredMethod(summary.mergeMethods, props.mergeMethod)
+            )
           )
           .catch((error) => followUps.push(`merge when ready (${errorText(error)})`))
       props.notify(
@@ -195,7 +203,8 @@ export function NewPullRequestDialog(props: {
   return (
     <ModalDialog
       open={props.open}
-      onClose={() => props.onClose()}
+      // Closing unmounts the dialog, and what the creation reports would be lost with it.
+      onClose={() => !creating() && props.onClose()}
       title={`New ${terms().noun}`}
       description={props.repoLabel}
       class="max-h-full overflow-y-auto"
@@ -343,14 +352,21 @@ export function NewPullRequestDialog(props: {
           description={
             draft()
               ? `Available once the ${terms().noun} is not a draft.`
-              : mergeWhenReadyCopy(props.mergeMethod)
+              : mergeWhenReadyCopy(
+                  props.mergeMethods && preferredMethod(props.mergeMethods, props.mergeMethod)
+                )
           }
         />
         <div class="dev-scm-form__footer">
           <span class="dev-scm-caption flex-1">
             Creates the {terms().noun} on {props.providerName}.
           </span>
-          <Button type="button" variant="ghost" onClick={() => props.onClose()}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={creating()}
+            onClick={() => props.onClose()}
+          >
             Cancel
           </Button>
           <ActionButton

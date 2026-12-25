@@ -14,7 +14,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import {
   Columns2,
   Ellipsis,
@@ -29,7 +28,8 @@ import {
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
-import { LAST_TERMINAL_CLOSE_HINT, ariaKeyshortcuts, chordCaps } from '../shortcuts'
+import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
+import { LAST_TERMINAL_CLOSE_HINT } from '../shortcuts'
 
 export type PaneActionsProps = Readonly<{
   /** "terminal" or "editor": names the pane in each button's accessible name. */
@@ -61,8 +61,7 @@ function PaneAction(props: {
   onClick(): void
   children: JSX.Element
 }) {
-  const caps = () =>
-    props.shortcut === undefined ? undefined : chordCaps(props.shortcut, platformModifierKey())
+  const caps = () => (props.shortcut === undefined ? undefined : shortcutTooltip(props.shortcut))
   return (
     <ActionButton
       type="button"
@@ -73,9 +72,7 @@ function PaneAction(props: {
       // A disabled action's chord does nothing either, so its tooltip draws no keys.
       tooltipShortcut={props.disabled ? undefined : caps()}
       aria-label={props.label}
-      aria-keyshortcuts={
-        props.shortcut === undefined ? undefined : ariaKeyshortcuts(props.shortcut)
-      }
+      aria-keyshortcuts={props.shortcut === undefined ? undefined : shortcutAria(props.shortcut)}
       aria-pressed={props.pressed === undefined ? undefined : props.pressed ? 'true' : 'false'}
       disabled={props.disabled}
       data-pane-action={props.shortcut}
@@ -95,9 +92,7 @@ function PaneMenuItem(props: {
   children: JSX.Element
 }) {
   const keys = () =>
-    props.shortcut === undefined || props.disabled
-      ? ''
-      : chordCaps(props.shortcut, platformModifierKey()).join(' ')
+    props.shortcut === undefined || props.disabled ? '' : shortcutTooltip(props.shortcut)?.join(' ')
   return (
     <DropdownMenuItem
       disabled={props.disabled}

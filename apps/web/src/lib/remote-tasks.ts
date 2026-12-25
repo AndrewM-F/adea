@@ -210,7 +210,11 @@ function createRemoteTasksStore(read: () => Promise<RemoteTasks>) {
   const watch = () => {
     if (users++ === 0) {
       void refresh()
-      const poll = visibleInterval(() => void refresh(), refreshGap(POLL_MS))
+      // A slow read is left to finish: one started over it would drop its answer, again and again.
+      const poll = visibleInterval(
+        () => (state().loading ? undefined : refresh()),
+        refreshGap(POLL_MS)
+      )
       const online = () => void refresh()
       window.addEventListener('online', online)
       stop = () => {

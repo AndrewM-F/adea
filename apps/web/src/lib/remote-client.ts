@@ -38,9 +38,11 @@ export function remoteUserId(): Promise<string | undefined> {
   userId ??= signedIn()
     .then((session) => (session ? remoteClient().bootstrapWorkspace() : null))
     .then((answer) => (answer && !answer.principal.temporary ? answer.principal.userId : undefined))
-    .catch(() => {
-      userId = undefined
-      return undefined
+    .catch(() => undefined)
+    .then((id) => {
+      // A lost network reads as nobody too, so only an account is kept.
+      if (!id) userId = undefined
+      return id
     })
   return userId
 }

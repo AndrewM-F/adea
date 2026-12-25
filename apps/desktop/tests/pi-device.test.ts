@@ -1416,6 +1416,35 @@ describe('Pi device manager', () => {
     expect(started).toHaveLength(4)
   })
 
+  test('signing out withdraws the approval question the relay was asking', async () => {
+    const asked: AbortSignal[] = []
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const { instance, state } = manager({
+      credentialStore: store,
+      confirmRelaySession: (_prompt, withdrawn) => {
+        asked.push(withdrawn)
+        return new Promise(() => undefined)
+      },
+      start: {
+        host: () => ({ stop: async () => true, ready: () => true, recheck: () => undefined }),
+        relay: () => ({ stop: () => undefined }),
+        keyring: async () => 'published',
+        approvals: async (input) => {
+          await input.confirm({} as never, input.signal!)
+          return { approved: 0, declined: 0 }
+        },
+      },
+    })
+    expect(await instance.reconcile()).toBe('running')
+    instance.wakeRelayApprovals()
+    await Bun.sleep(0)
+    expect(asked.map((signal) => signal.aborted)).toEqual([false])
+    state.session = undefined
+    await instance.reconcile()
+    expect(asked[0]!.aborted).toBe(true)
+  })
+
   test('turned off in Settings › Machines › Octy, the host stops and stays off until turned on', async () => {
     let enabled = true
     const { instance, started, stopped } = manager({

@@ -312,7 +312,11 @@ export function createDevKeyboardController(options: {
         if (!(options.mac ?? isMacPlatform()) || keyEvent.metaKey !== true) return
         fromField = true
       }
-    } else if (isBareControlOnMac(keyEvent, options.mac)) return
+    } else if (isBareControlOnMac(keyEvent, options.mac)) {
+      // Unless the person gave the shortcut those keys themselves.
+      const chosen = matchingShortcut(keyEvent, 'dev')
+      if (!chosen || !isShortcutChanged(chosen.id)) return
+    }
     const shortcut = shortcuts.find((candidate) => candidate.test(keyEvent))
     if (
       shortcut &&

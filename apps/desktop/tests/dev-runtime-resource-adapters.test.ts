@@ -22,6 +22,7 @@ import {
 import { createRetainedDataProjection } from '../shell/src/dev-runtime/resources/retained-data'
 import { createCleanupWorktreeFacts } from '../shell/src/dev-runtime/resources/cleanup-facts'
 import { evaluatePredicates } from '../shell/src/dev-runtime/resources/policy'
+import { createHarnessUsageAdapter } from '../shell/src/dev-runtime/usage/on-device'
 
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -69,6 +70,29 @@ describe('process sampler', () => {
       { pid: 4711, cpuSeconds: 2.5, residentBytes: 4 * 1024 * 1024 },
       { pid: 4712, cpuSeconds: 86_400 + 2 * 3600 + 3 * 60 + 4, residentBytes: 8 * 1024 },
     ])
+  })
+
+  test('reads CPU time the same way whatever language the computer uses', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'adea-sampler-'))
+    // What macOS `ps` prints: the decimal sign follows the locale.
+    writeFileSync(
+      join(bin, 'ps'),
+      '#!/bin/sh\nif [ "$LC_ALL" = C ]; then echo "4711 0:02.50 4096"; else echo "4711 0:02,50 4096"; fi\n',
+      { mode: 0o755 }
+    )
+    const { PATH, LC_ALL } = process.env
+    process.env.PATH = `${bin}:${PATH}`
+    process.env.LC_ALL = 'de_DE.UTF-8'
+    try {
+      expect(await createProcessSampler()([4711])).toEqual([
+        { pid: 4711, cpuSeconds: 2.5, residentBytes: 4 * 1024 * 1024 },
+      ])
+    } finally {
+      process.env.PATH = PATH
+      if (LC_ALL === undefined) delete process.env.LC_ALL
+      else process.env.LC_ALL = LC_ALL
+      rmSync(bin, { recursive: true, force: true })
+    }
   })
 
   test('absent pids, unparseable rows, and failed runs stay absent (never zero)', async () => {
@@ -303,7 +327,7 @@ describe('cleanup worktree facts', () => {
     const git = scriptedGit({
       [STATUS]: { exitCode: 0, stdout: '' },
       'rev-parse --verify --quiet feature@{upstream}': { exitCode: 0, stdout: 'sha' },
-      'rev-list --left-right --count feature...feature@{upstream}': {
+      'rev-list --left-right --count refs/heads/feature...feature@{upstream}': {
         exitCode: 0,
         stdout: '0\t3',
       },
@@ -519,4 +543,22 @@ describe.skipIf(process.platform === 'win32')('the production process sampler', 
     expect(order).toEqual(['timer', 'ps'])
     expect(samples).toEqual([{ pid: process.pid, cpuSeconds: 0.42, residentBytes: 2048 * 1024 }])
   })
+})
+
+test('every usage row of the run history names its provider', async () => {
+  const run = {
+    id: 'run-1',
+    state: 'completed',
+    startedAt: '2026-12-25T00:00:00.000Z',
+    finishedAt: '2026-12-25T00:01:00.000Z',
+    agentProfile: { id: 'claude-code', displayName: 'Claude Code' },
+  }
+  const adapter = createHarnessUsageAdapter({ runs: { list: () => [run as never] } })
+  const result = await adapter.fetchUsage({ now: Date.now })
+  if (!result.ok) throw new Error(result.message)
+  expect(result.observations.map((row) => [row.provider, row.quantity, row.unit])).toEqual([
+    ['device:harness', '60', 'seconds'],
+    ['device:harness', '1', 'sessions'],
+    ['device:harness', '0', 'active_sessions'],
+  ])
 })

@@ -197,6 +197,38 @@ describe('follow-up queue controller', () => {
     expect(controller.view().snapshot?.version).toBe(2)
   })
 
+  test('a message the host queued before its answer was lost counts as queued', async () => {
+    const { port, calls } = scriptedPort({
+      read: [
+        snapshot({ version: 1 }),
+        snapshot({ version: 2, items: [item('message-id2')] }),
+        snapshot({ version: 2, items: [item('message-id2')] }),
+      ],
+      enqueue: [new Error('connection lost')],
+    })
+    const { controller } = ready(port)
+    await controller.refresh()
+    expect(await controller.enqueue('then run the tests')).toBe(true)
+    expect(calls[1]!.input['messageId']).toBe('message-id2')
+    expect(controller.view()).toMatchObject({ status: 'ready', snapshot: { version: 2 } })
+    expect(controller.view().notice).toBeUndefined()
+  })
+
+  test('a retry repeats the very same request, so the host replays its answer', async () => {
+    const { port, calls } = scriptedPort({
+      // Another window's change moved the queue on; this message is not in it.
+      read: [snapshot({ version: 1 }), snapshot({ version: 2, items: [item('other')] })],
+      enqueue: [new Error('connection lost'), snapshot({ version: 3 })],
+    })
+    const { controller } = ready(port)
+    await controller.refresh()
+    expect(await controller.enqueue('same text')).toBe(false)
+    expect(controller.view().notice?.message).toBe('connection lost')
+    expect(await controller.enqueue('same text')).toBe(true)
+    const [first, retry] = calls.filter((call) => call.method === 'enqueue')
+    expect(retry!.input).toEqual(first!.input)
+  })
+
   test('remove is offered only for a message the host can still withdraw', async () => {
     const { port, calls } = scriptedPort({
       read: [

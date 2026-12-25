@@ -88,3 +88,20 @@ test('a list that cannot be read refuses a new account instead of dropping the o
   expect(readFileSync(store, 'utf8')).toBe(damaged)
   expect(profiles.sources()).toEqual([])
 })
+
+test('a sign-in the person gave up on is refused, and the account stays signed out', async () => {
+  const root = join(mkdtempSync(join(tmpdir(), 'adea-profile-refused-')), 'provider-profiles')
+  scratch.push(join(root, '..'))
+  const profiles = createProviderProfiles({
+    root,
+    platform: 'linux',
+    findCli: (family) => `/bin/${family}`,
+    runCli: async () => 1,
+    runAcpSignIn: async () => 1,
+  })
+  for (const family of ['codex', 'claude-code', 'gemini']) {
+    const { id } = await profiles.add({ family, label: family })
+    await expect(profiles.signIn(id)).rejects.toMatchObject({ code: 'auth_required' })
+    expect(await profiles.signedIn(id)).toBe(false)
+  }
+})

@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'bun:test'
+import { registerApps, unregisterApp } from '@adea-ai/app-sdk/registry'
+import { flush } from 'solid-js'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { settingsSections } from '../../src/settings-section'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { provideSettingsDeviceWorkspace, settingsSections } from '../../src/settings-section'
 import {
   scoreSetting,
   searchSettings,
+  searchSettingsStrict,
   settingForResultId,
   settingResultId,
   settingsSearchEntries,
@@ -12,9 +16,11 @@ import {
 
 const source = (directory: string): string =>
   readdirSync(directory, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name))
+    .filter((entry) => entry.isFile() && /\.[jt]sx?$/.test(entry.name))
     .map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
     .join('\n')
+
+const titles = (query: string) => searchSettingsStrict(query).map((entry) => entry.title)
 
 describe('the settings registry', () => {
   test('every id is unique and every section is one the app opens', () => {
@@ -25,7 +31,15 @@ describe('the settings registry', () => {
   })
 
   test('every label a flash looks for is written in a panel source', () => {
-    const panels = source(join(import.meta.dir, '../../src'))
+    const panels = [
+      join(import.meta.dir, '../../src'),
+      join(import.meta.dir, '../../../dev-view/src'),
+      join(import.meta.dir, '../../../../apps/web/src/components'),
+      // The Voice page is the framework's.
+      dirname(fileURLToPath(import.meta.resolve('@adea-ai/app-framework/voice'))),
+    ]
+      .map(source)
+      .join('\n')
     const missing = settingsSearchEntries
       .filter((entry) => entry.flash && entry.section !== 'keyboard')
       .filter(
@@ -66,5 +80,63 @@ describe('searching settings', () => {
     const entry = searchSettings('sound')[0]!
     expect(settingForResultId(settingResultId(entry))).toBe(entry)
     expect(settingForResultId('workspace-settings')).toBeUndefined()
+  })
+
+  test('rows of the Settings pages are found by the words they show', () => {
+    for (const [section, words] of [
+      ['machines', 'Client-only mode'],
+      ['machines', 'Relay approval'],
+      ['machine-execution', 'Sandbox agents'],
+      ['machine-agents', 'Claude Code flags'],
+      ['machine-providers', 'Usage limits'],
+      ['machine-octy', 'Spend cap'],
+      ['machine-connections', 'Figma'],
+      ['machine-permissions', 'Automation (Apple Events)'],
+      ['agents', 'Sleep idle agents'],
+      ['input-notifications', 'Completion sound'],
+      ['voice', 'Allow downloads'],
+      ['source-control', 'Branch manager'],
+      ['workspace-overrides', 'Overrides'],
+      ['device-sync', 'Session history'],
+    ] as const)
+      expect([words, searchSettingsStrict(words).map((entry) => entry.section)]).toEqual([
+        words,
+        expect.arrayContaining([section]),
+      ])
+  })
+
+  test('only the rows the shown workspace has are found', () => {
+    provideSettingsDeviceWorkspace(true)
+    flush()
+    expect(titles('guest links')).toEqual([])
+    expect(titles('Export Home')).toEqual(['Export Home'])
+    provideSettingsDeviceWorkspace(false)
+    flush()
+    expect(titles('guest links')).toContain('Allow guest links')
+    expect(titles('Export Home')).not.toContain('Export Home')
+  })
+
+  test("an app's own page and its settings are found until the app is removed", () => {
+    registerApps(
+      [
+        {
+          id: 'me.example.notes',
+          name: 'Notes',
+          description: 'Notes.',
+          icon: () => null,
+          surface: 'dev',
+          layout: { sidebar: false, utilities: false },
+          main: async () => () => null,
+          settings: [{ key: 'limit', label: 'Notes per page', type: 'number', default: 5 }],
+        },
+      ],
+      'installed'
+    )
+    const found = searchSettings('notes per page')[0]!
+    expect(found.section).toBe('me-example-notes-settings')
+    expect(settingForResultId(settingResultId(found))?.label).toBe('Notes per page')
+    expect(searchSettings('Notes')[0]?.section).toBe('me-example-notes-settings')
+    unregisterApp('me.example.notes')
+    expect(searchSettings('notes per page')).toEqual([])
   })
 })

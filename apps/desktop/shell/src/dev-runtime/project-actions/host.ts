@@ -250,6 +250,8 @@ type RunEntry = {
   log: string
   outputBytes: number
   kill?: () => void
+  /** Settles once the program and what it started are gone. */
+  ended?: Promise<void>
 }
 
 export type ProjectActionsHost = ReturnType<typeof createProjectActionsHost>
@@ -616,7 +618,7 @@ export function createProjectActionsHost(options: {
         append(decoder.decode(value, { stream: true }))
       }
     }
-    void (async () => {
+    entry.ended = (async () => {
       let exitCode: number | null = null
       const drained = Promise.all([drain(proc.stdout), drain(proc.stderr)]).catch(() => undefined)
       try {
@@ -721,9 +723,24 @@ export function createProjectActionsHost(options: {
     }
   }
 
-  /** Stops every run still going (host shutdown). */
-  function dispose(): void {
-    for (const entry of runs.values()) entry.kill?.()
+  /** The runs still going in a worktree, whoever started them. */
+  const runningIn = (worktreeId: string) =>
+    [...runs.values()].filter(
+      (entry) => entry.run.worktreeId === worktreeId && entry.run.state === 'running'
+    )
+
+  /** Stops every run in a worktree and waits for them to end. */
+  async function stopIn(worktreeId: string): Promise<void> {
+    const going = runningIn(worktreeId)
+    for (const entry of going) entry.kill?.()
+    await Promise.all(going.map((entry) => entry.ended))
+  }
+
+  /** Stops every run still going (host shutdown) and settles once they ended. */
+  async function dispose(): Promise<void> {
+    const going = [...runs.values()].filter((entry) => entry.run.state === 'running')
+    for (const entry of going) entry.kill?.()
+    await Promise.all(going.map((entry) => entry.ended))
   }
 
   return Object.freeze({
@@ -733,6 +750,8 @@ export function createProjectActionsHost(options: {
     run,
     cancel,
     runs: listRuns,
+    running: (worktreeId: string) => runningIn(worktreeId).length,
+    stopIn,
     resolveWorktreeSetup,
     dispose,
   })

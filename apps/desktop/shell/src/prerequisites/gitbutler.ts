@@ -78,6 +78,11 @@ export function createGitButlerProvider(
       const onAbort = () => void input.host.cancelInstall().catch(() => undefined)
       context.signal.addEventListener('abort', onAbort, { once: true })
       try {
+        // Cancelled while the installer was starting: nobody was listening yet.
+        if (context.signal.aborted) {
+          onAbort()
+          state = await input.host.status()
+        }
         while (state.install.state === 'installing') {
           context.progress({
             phase: PHASES[state.install.phase],

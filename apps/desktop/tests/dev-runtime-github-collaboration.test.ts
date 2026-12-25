@@ -159,6 +159,26 @@ function summaryResponse(overrides: Record<string, unknown> = {}): Response {
   })
 }
 
+/** A pull request as REST returns it. */
+function restPull(overrides: Record<string, unknown> & { state?: string } = {}) {
+  const { state = 'OPEN', ...rest } = overrides
+  return {
+    number: 7,
+    title: 'Add widget support',
+    state: state === 'OPEN' ? 'open' : 'closed',
+    merged: state === 'MERGED',
+    draft: false,
+    user: null,
+    head: { ref: 'agent/juno/widgets', sha: HEAD, repo: null },
+    base: { ref: 'main', sha: BASE, repo: { name: 'widgets', owner: { login: 'acme' } } },
+    html_url: 'https://github.com/acme/widgets/pull/7',
+    mergeable: true,
+    updated_at: NOW,
+    labels: [],
+    ...rest,
+  }
+}
+
 function threadNode(number = 7) {
   return {
     __typename: 'PullRequestReviewThread',
@@ -380,6 +400,43 @@ describe('pull request read models', () => {
     expect(summary.linkedIssues).toHaveLength(1)
   })
 
+  // Regression: a reviewer who commented after approving, or after requesting changes, read as
+  // "Commented", and the pull request as free of requested changes.
+  test('a later comment does not hide a reviewer verdict', async () => {
+    const review = (login: string, state: string, oid = HEAD) => ({
+      author: { __typename: 'User', login },
+      state,
+      commit: { oid },
+      submittedAt: NOW,
+    })
+    const { run, calls } = harness((path) =>
+      path === 'graphql'
+        ? summaryResponse({
+            latestReviews: {
+              nodes: ['mika', 'rhea', 'dana', 'kim'].map((login) => review(login, 'COMMENTED')),
+            },
+            latestOpinionatedReviews: {
+              nodes: [
+                review('mika', 'APPROVED', BASE),
+                review('rhea', 'CHANGES_REQUESTED'),
+                review('kim', 'DISMISSED'),
+              ],
+            },
+          })
+        : undefined
+    )
+    const summary = valueOf<{ reviews: { actor: { login: string }; state: string }[] }>(
+      await run('dev.github.pullRequestSummary', { pullRequestId: PR_ID, refresh: true })
+    )
+    expect(summary.reviews.map(({ actor, state }) => [actor.login, state])).toEqual([
+      ['mika', 'approved'],
+      ['rhea', 'changes_requested'],
+      ['dana', 'commented'],
+      ['kim', 'commented'],
+    ])
+    expect(graphqlQuery(calls[0]!)).toContain('latestOpinionatedReviews(')
+  })
+
   test('a single summary carries the base branch required approvals, best effort', async () => {
     const { run } = harness((path) => {
       if (path === 'graphql') return summaryResponse({ baseRefOid: BASE })
@@ -460,6 +517,36 @@ describe('pull request read models', () => {
     expect(page.items.map((item) => item.kind)).toEqual(['commit', 'thread', 'comment', 'event'])
     expect(page.items[2]!.body).toBe('Ship it')
     expect(page.items[3]!.detail).toBe(BASE)
+  })
+
+  test('review threads past the first hundred are read too', async () => {
+    // Regression: GitHub lists threads oldest first and one page was read, so the newest
+    // conversations of a long review were in no list, though they blocked the merge.
+    const threads = (id: string, next: boolean) => ({
+      pageInfo: { hasNextPage: next, endCursor: 'threads-2' },
+      nodes: [{ ...threadNode(), id }],
+    })
+    const { run, calls } = harness((path, call) => {
+      if (path !== 'graphql' || !call.stdin) return undefined
+      const { query, variables } = JSON.parse(call.stdin)
+      if (!query.includes('reviewThreads(')) return undefined
+      const second = variables.after === 'threads-2'
+      return json({
+        data: {
+          repository: {
+            pullRequest: {
+              timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              reviewThreads: threads(second ? 'PRRT_2' : 'PRRT_1', !second),
+            },
+          },
+        },
+      })
+    })
+    const page = valueOf<{ items: { id: string }[] }>(
+      await run('dev.github.timeline', { pullRequestId: PR_ID })
+    )
+    expect(page.items.map((item) => item.id)).toEqual(['PRRT_1', 'PRRT_2'])
+    expect(calls).toHaveLength(2)
   })
 
   test('check logs are sanitised and tailed; non-Actions checks are typed', async () => {
@@ -913,6 +1000,46 @@ describe('#423 extensions', () => {
     expect(kept.headBranchDeleted).toBe(false)
   })
 
+  test('filtering the label picker does not read the labels again', async () => {
+    // Regression: the picker asks again at every key, and each one was a request to GitHub.
+    const { run, calls } = harness((path) =>
+      path.startsWith('repos/acme/widgets/labels?') ? json([{ name: 'bug' }]) : undefined
+    )
+    for (let key = 0; key < 3; key += 1)
+      valueOf(await run('dev.github.labels', { repoId: REPO_ID, limit: 100 }))
+    expect(calls).toHaveLength(1)
+  })
+
+  test('a merge that landed is reported even when the read after it fails', async () => {
+    // Regression: the merge box said the merge failed, and trying again said "not open".
+    let landed = false
+    const { run } = harness((path) => {
+      if (path === 'repos/acme/widgets/pulls/7')
+        return landed ? { stderr: 'gh: Bad Gateway (HTTP 502)', exitCode: 1 } : json(restPr())
+      if (path.startsWith('repos/acme/widgets/compare/')) return json({ ahead_by: 1, behind_by: 0 })
+      if (path.startsWith('repos/acme/widgets/pulls/7/reviews')) return json([])
+      if (path.startsWith(`repos/acme/widgets/commits/${HEAD}/check-runs`))
+        return json({ total_count: 0, check_runs: [] })
+      if (path === 'repos/acme/widgets/pulls/7/merge') {
+        landed = true
+        return json({ merged: true, sha: BASE })
+      }
+      return undefined
+    })
+    const plan = valueOf<{ id: string; digest: string }>(
+      await run('dev.github.mergePlan', {
+        pullRequestId: PR_ID,
+        expectedHeadSha: HEAD,
+        method: 'squash',
+        deleteBranch: false,
+      })
+    )
+    const result = valueOf<{ state: string }>(
+      await run('dev.github.mergeCommit', { planId: plan.id, planDigest: plan.digest })
+    )
+    expect(result.state).toBe('merged')
+  })
+
   test('update plans convert to draft through GraphQL and close through REST', async () => {
     let draft = false
     let state = 'open'
@@ -1022,5 +1149,293 @@ describe('#423 extensions', () => {
     )
     expect(page.items[0]!.title).toBe('3 of 412 tests failed')
     expect(calls.some((call) => call.args[1] === 'repos/acme/widgets/pulls/7')).toBe(false)
+  })
+
+  test('one check in a state GitHub added later never empties the list', async () => {
+    // Regression: a run waiting on a deployment approval, a workflow that could not start and an
+    // app's long signed link each failed the whole Checks read, and merge planning then saw none.
+    const run = (id: number, name: string, extra: Record<string, unknown>) => ({
+      id,
+      name,
+      details_url: null,
+      started_at: NOW,
+      ...extra,
+    })
+    const { run: call } = harness((path) =>
+      path.includes('/check-runs?')
+        ? json({
+            check_runs: [
+              run(1, 'approval', { status: 'waiting', conclusion: null }),
+              run(2, 'broken', { status: 'completed', conclusion: 'startup_failure' }),
+              run(3, 'signed', {
+                status: 'completed',
+                conclusion: 'success',
+                details_url: `https://ci.example/${'x'.repeat(600)}`,
+              }),
+            ],
+          })
+        : undefined
+    )
+    const page = valueOf<{ items: Record<string, unknown>[] }>(
+      await call('dev.github.checks', { pullRequestId: PR_ID, sha: HEAD, limit: 100 })
+    )
+    expect(
+      page.items.map((check) => [check.name, check.status, check.conclusion, check.detailsUrl])
+    ).toEqual([
+      ['approval', 'queued', undefined, undefined],
+      ['broken', 'completed', 'failure', undefined],
+      ['signed', 'completed', 'success', undefined],
+    ])
+  })
+
+  test('a commit with more than a page of check runs lists each run once', async () => {
+    // Regression: GitHub's first hundred runs came back for every cursor, with another cursor.
+    const { run, calls } = harness((path) => {
+      const page = Number(path.match(/check-runs\?.*&page=(\d+)/)?.[1] ?? 1)
+      if (!path.includes('/check-runs?')) return undefined
+      return json({
+        check_runs: Array.from({ length: page === 1 ? 100 : page === 2 ? 30 : 0 }, (_, index) => {
+          const id = (page - 1) * 100 + index + 1
+          return {
+            id,
+            name: `job ${String(id).padStart(3, '0')}`,
+            status: 'completed',
+            conclusion: 'success',
+          }
+        }),
+      })
+    })
+    const names: string[] = []
+    let cursor: string | undefined
+    for (let reads = 0; reads < 5; reads += 1) {
+      const page = valueOf<{ items: { name: string }[]; nextCursor?: string }>(
+        await run('dev.github.checks', {
+          pullRequestId: PR_ID,
+          sha: HEAD,
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        })
+      )
+      names.push(...page.items.map((check) => check.name))
+      cursor = page.nextCursor
+      if (!cursor) break
+    }
+    expect(cursor).toBeUndefined()
+    expect(names).toEqual(
+      Array.from({ length: 130 }, (_, index) => `job ${String(index + 1).padStart(3, '0')}`)
+    )
+    // Two pages of check runs and the statuses, once: later pages slice what the first one read.
+    expect(calls).toHaveLength(3)
+  })
+
+  test('commit statuses are listed with the check runs the rollup counts them with', async () => {
+    // Regression: CircleCI and Jenkins report statuses, not check runs: the pull request said
+    // "1 failing" and its Checks tab said no checks ran on the commit.
+    const respond = (statuses: Response) => (path: string) =>
+      path.includes(`commits/${HEAD}/check-runs?`)
+        ? json({
+            check_runs: [{ id: 5, name: 'unit', status: 'completed', conclusion: 'success' }],
+          })
+        : path.includes(`commits/${HEAD}/status?`)
+          ? statuses
+          : undefined
+    const listing = json({
+      statuses: [
+        {
+          id: 5,
+          context: 'ci/circleci: build',
+          state: 'failure',
+          description: 'Your tests failed',
+          target_url: 'https://circleci.com/gh/acme/widgets/1',
+          created_at: NOW,
+          updated_at: NOW,
+        },
+        { id: 6, context: 'deploy', state: 'pending', description: null, target_url: '' },
+      ],
+    })
+    const read = async (statuses: Response) =>
+      valueOf<{ items: Record<string, unknown>[] }>(
+        await harness(respond(statuses)).run('dev.github.checks', {
+          pullRequestId: PR_ID,
+          sha: HEAD,
+        })
+      ).items
+    const checks = await read(listing)
+    expect(checks.map((check) => [check.name, check.status, check.conclusion])).toEqual([
+      ['ci/circleci: build', 'completed', 'failure'],
+      ['deploy', 'in_progress', undefined],
+      ['unit', 'completed', 'success'],
+    ])
+    expect(checks[0]).toMatchObject({
+      title: 'Your tests failed',
+      detailsUrl: 'https://circleci.com/gh/acme/widgets/1',
+    })
+    // The status and the run share a number; the rows must not share an id.
+    expect(new Set(checks.map((check) => check.id)).size).toBe(3)
+    // A refused statuses read leaves the check runs.
+    expect(await read({ exitCode: 1, stderr: 'gh: HTTP 403' })).toHaveLength(1)
+  })
+
+  test("gh's own failure words map to the state the person is in", async () => {
+    // Regression, words captured from gh 2: a revoked token read as a generic failure, and with
+    // the network down the app showed GitHub as not connected instead of its last known rows.
+    let answer: Response = json({ login: 'dana' })
+    const { run } = harness(() => answer)
+    const account = () => run('dev.github.account', {})
+    const offline = [
+      'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com',
+      'Get "https://api.github.com/repos/acme/form-validation": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused',
+      'gh: HTTP 502: Bad Gateway (https://api.github.com/user)',
+    ]
+    for (const stderr of offline) {
+      answer = { exitCode: 1, stderr }
+      expect(errorCode(await harness(() => answer).run('dev.github.account', {}))).toBe(
+        'remote_unavailable'
+      )
+    }
+    // The bounded runner kills a gh that never answers; it exits on SIGTERM and says nothing.
+    answer = { exitCode: 143, stderr: '' }
+    expect(errorCode(await account())).toBe('timeout')
+    answer = { exitCode: 1, stderr: 'gh: Bad credentials (HTTP 401)' }
+    expect(errorCode(await account())).toBe('unauthenticated')
+    answer = {
+      exitCode: 1,
+      stderr: "gh: Could not resolve to a Repository with the name 'acme/network'.",
+    }
+    expect(errorCode(await account())).toBe('not_found')
+    // Once it was read, an outage serves the last known account.
+    answer = json({ login: 'dana' })
+    expect(errorCode(await account())).toBeUndefined()
+    for (const failure of [
+      ...offline.map((stderr) => ({ exitCode: 1, stderr })),
+      { exitCode: 143 },
+    ]) {
+      answer = failure
+      expect(valueOf<{ login: string }>(await account()).login).toBe('dana')
+    }
+  })
+
+  test('an internal repository reads as private', async () => {
+    // Regression: "internal" was turned into "ternal", refused, and the project lost its default
+    // branch and CI state.
+    const { run } = harness((path) =>
+      path === 'repos/acme/widgets'
+        ? json({
+            name: 'widgets',
+            owner: { login: 'acme' },
+            default_branch: 'trunk',
+            html_url: 'https://github.com/acme/widgets',
+            private: true,
+            visibility: 'internal',
+            fork: false,
+          })
+        : undefined
+    )
+    expect(
+      valueOf<Record<string, unknown>>(await run('dev.github.repository', { repoId: REPO_ID }))
+    ).toMatchObject({ visibility: 'private', defaultBranch: 'trunk' })
+  })
+
+  test('merging, closing and a manual refresh each read the list again', async () => {
+    // Regression: only the collaboration writes dropped the cached list, so a pull request merged,
+    // closed or created through the update and merge plans stayed as it was for half a minute, and
+    // Sync now served the same cached list.
+    let state = 'OPEN'
+    const { run } = harness((path, call) => {
+      if (path === 'graphql' && graphqlQuery(call).includes('pullRequests('))
+        return json({
+          data: {
+            repository: {
+              ...repositorySettings,
+              pullRequests: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: state === 'OPEN' ? [summaryNode()] : [],
+              },
+            },
+          },
+        })
+      if (path === 'repos/acme/widgets/pulls/7/merge') {
+        state = 'MERGED'
+        return json({ merged: true })
+      }
+      if (path === 'repos/acme/widgets/pulls/7') {
+        if (call.args.includes('state=closed')) state = 'CLOSED'
+        return json(restPull({ state }))
+      }
+      if (path.includes('/check-runs?')) return json({ check_runs: [] })
+      if (path === 'repos/acme/widgets')
+        return json({
+          name: 'widgets',
+          owner: { login: 'acme' },
+          default_branch: 'main',
+          html_url: 'https://github.com/acme/widgets',
+          private: false,
+        })
+      return undefined
+    })
+    const open = async () =>
+      valueOf<{ items: unknown[] }>(
+        await run('dev.github.pullRequestSummaries', { repoId: REPO_ID, state: 'open', limit: 50 })
+      ).items.length
+
+    expect(await open()).toBe(1)
+    const merge = valueOf<{ id: string; digest: string }>(
+      await run('dev.github.mergePlan', {
+        pullRequestId: PR_ID,
+        expectedHeadSha: HEAD,
+        method: 'squash',
+      })
+    )
+    valueOf(await run('dev.github.mergeCommit', { planId: merge.id, planDigest: merge.digest }))
+    expect(await open()).toBe(0)
+
+    // Reopened somewhere else: the cache may answer until the person asks for a fresh read.
+    state = 'OPEN'
+    expect(await open()).toBe(0)
+    valueOf(await run('dev.github.repository', { repoId: REPO_ID, refresh: true }))
+    expect(await open()).toBe(1)
+
+    const current = valueOf<{ version: number }>(
+      await run('dev.github.pullRequest', { pullRequestId: PR_ID, refresh: true })
+    )
+    const close = valueOf<{ id: string; digest: string }>(
+      await run('dev.github.updatePlan', {
+        pullRequestId: PR_ID,
+        expectedVersion: current.version,
+        patch: { state: 'closed' },
+      })
+    )
+    valueOf(await run('dev.github.updateCommit', { planId: close.id, planDigest: close.digest }))
+    expect(await open()).toBe(0)
+  })
+
+  /** GitHub holding the pull requests opened through it, beside those already `open`. */
+  const creating = (owner: string, open: unknown[] = []): Responder => {
+    return (path, call) => {
+      if (path.startsWith('repos/acme/widgets/compare/'))
+        return json({ status: 'ahead', ahead_by: 1, behind_by: 0, total_commits: 1, files: [] })
+      if (path.startsWith('repos/acme/widgets/pulls?')) return json(open)
+      if (path !== 'repos/acme/widgets/pulls' || !call.args.includes('POST')) return undefined
+      const repo = { name: 'widgets', owner: { login: owner } }
+      const ref = call.args.find((arg) => arg.startsWith('head='))!.split(':')[1]
+      open.push(
+        restPull({ head: { ref, sha: HEAD, repo }, base: { ref: 'main', sha: BASE, repo } })
+      )
+      return json(open.at(-1))
+    }
+  }
+
+  test('compare and create take any branch name git allows', async () => {
+    const refs = { repoId: REPO_ID, baseRef: 'main', headRef: 'fix/#12-añadir@2' }
+    const { run, calls } = harness(creating('acme'))
+    // Regression: both were refused with "must be simple branch names", so no pull request could
+    // be opened from such a branch.
+    valueOf(await run('dev.github.compare', refs))
+    valueOf(
+      await run('dev.github.createPullRequest', { ...refs, title: 'T', body: '', draft: true })
+    )
+    expect(calls.map((call) => call.args.join(' ')).join('\n')).toContain(
+      'main...fix%2F%2312-a%C3%B1adir%402'
+    )
   })
 })

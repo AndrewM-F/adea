@@ -109,6 +109,11 @@ export type LaneNavigationHooks = Readonly<{
   pageNavigation?(): Readonly<{
     admitHop(targetUrl: string): Promise<LaneHopAdmission>
   }>
+  /**
+   * Aborted when a newer navigation of the lane takes over. The engine stops loading and rejects
+   * with `navigation_blocked`; the newer one starts only once this one has settled.
+   */
+  signal?: AbortSignal
 }>
 
 export type LaneNavigationOutcome = Readonly<{
@@ -190,6 +195,8 @@ export type LaneEngine = Readonly<{
     url: string,
     hooks: LaneNavigationHooks
   ): Promise<LaneNavigationOutcome>
+  /** The cookies of the lane's browser while it runs; undefined while it does not. */
+  cookies?(lane: BrowserLaneRecord): Promise<LaneCookieStore | undefined>
   /** Applies a viewport/emulation change to the lane's active target. */
   applyViewport?(
     lane: BrowserLaneRecord,
@@ -407,6 +414,21 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
   let engine = input.engine
 
   /**
+   * The page a lane shows, as its browser committed it: a link or a move within the document
+   * changes it after the last navigation asked for here, and passed the same gate.
+   */
+  function pageAddress(lane: BrowserLaneRecord, reported = ''): string {
+    let shown: string | undefined
+    try {
+      shown = engine?.targets(lane).find((target) => target.type === 'page')?.url
+    } catch {
+      // A lane whose engine lists no target keeps the address it was sent to.
+    }
+    if (shown !== undefined && /^https?:/i.test(shown)) return shown
+    return (lastAdmittedUrlByLane.get(lane.id) ?? reported) || 'about:blank'
+  }
+
+  /**
    * The provider-controlled admission gate every hop passes — including the
    * initial URL and every redirect target. DNS is resolved fresh per call
    * and the full navigation policy re-runs, so a redirect to loopback, a
@@ -500,16 +522,27 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     }
   }
 
+  /** The navigation each lane is running, for a newer one to stop. */
+  const running = new Map<string, { abort: AbortController; settled: Promise<void> }>()
+  /** Navigations in the order they were asked for, and the newest each lane has started. */
+  let asked = 0
+  const newestStarted = new Map<string, number>()
+
   /**
    * One navigation through the provider's gate: the person's or agent's (`dev.browser.navigate`),
    * or the page a lane resting after idleness showed, opened again when its browser restarts.
    */
-  async function navigateLane(lane: BrowserLaneRecord, url: string) {
+  async function navigateLane(
+    lane: BrowserLaneRecord,
+    url: string,
+    { takeOver = true }: { takeOver?: boolean } = {}
+  ) {
     // First pass: the requested URL is evaluated before any state mutates,
     // so a policy refusal never even enters `navigating`.
     // Each navigation the person or agent starts gets its own ledger, captured by every hop
     // callback below: a late hop from an earlier chain can never count against this one.
     const ledger: NavigationLedger = { urls: [], initialRegated: false }
+    const order = (asked += 1)
     const initial = await admitHopFor(lane.id, url, diagnosticsFor, ledger)
     if (!initial.allowed) {
       diagnosticsFor(lane.id).policy(`navigation refused: ${initial.reason}`)
@@ -518,12 +551,27 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         initial.reason
       )
     }
+    // A new address takes over from one still loading, as in any browser: a page that never
+    // answers would otherwise refuse every other address until it timed out.
+    for (let older = takeOver && running.get(lane.id); older; older = running.get(lane.id)) {
+      if (order < (newestStarted.get(lane.id) ?? 0)) break
+      older.abort.abort()
+      await older.settled
+    }
+    // An address whose name was slow to look up must not replace one asked for after it.
+    if (takeOver && order < (newestStarted.get(lane.id) ?? 0))
+      throw new DevCommandProviderError('navigation_blocked', 'another address was opened')
     input.lanes.navigate(lane.id)
+    if (takeOver) newestStarted.set(lane.id, order)
+    const abort = new AbortController()
+    const { promise: settled, resolve: settle } = Promise.withResolvers<void>()
+    running.set(lane.id, { abort, settled })
     let engineViolatedContract = false
     try {
       const result = engine
         ? await engine.navigate(lane, initial.normalizedUrl, {
             admitHop: (targetUrl) => admitHopFor(lane.id, targetUrl, diagnosticsFor, ledger),
+            signal: abort.signal,
             // A page-started navigation was never admitted up front, so its first hop gets the
             // full policy check rather than the initial-URL re-check.
             pageNavigation: () => {
@@ -601,7 +649,16 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       }
       input.lanes.markCrashed(lane.id)
       diagnosticsFor(lane.id).crash('lane crashed during navigation')
-      throw new DevCommandProviderError('crash_loop', 'lane engine crashed during navigation', true)
+      throw new DevCommandProviderError(
+        'crash_loop',
+        engineCode === 'crash_loop' && error instanceof Error
+          ? error.message
+          : 'lane engine crashed during navigation',
+        true
+      )
+    } finally {
+      running.delete(lane.id)
+      settle()
     }
   }
 
@@ -708,7 +765,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
           ownerId: lane.id,
           laneKind: lane.kind,
           profileId: lane.profileId,
-          origin: lastAdmittedUrlByLane.get(lane.id) ?? 'about:blank',
+          origin: pageAddress(lane),
           viewport: {
             width: lane.viewport.width,
             height: lane.viewport.height,
@@ -746,7 +803,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
           ownerId: lane.id,
           laneKind: lane.kind,
           profileId: lane.profileId,
-          origin: lastAdmittedUrlByLane.get(lane.id) ?? 'about:blank',
+          origin: pageAddress(lane),
           viewport: {
             width: lane.viewport.width,
             height: lane.viewport.height,
@@ -761,8 +818,8 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         mode,
         page: {
           ...capture.page,
-          // The page reports its own address; the reply carries the one the gate admitted.
-          url: (lastAdmittedUrlByLane.get(lane.id) ?? capture.page.url) || 'about:blank',
+          // The page's scripts can answer for its address; the reply carries the browser's own.
+          url: pageAddress(lane, capture.page.url),
           title: capture.page.title.slice(0, 1024),
         },
         clip: capture.clip,
@@ -810,7 +867,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
           ownerId: lane.id,
           laneKind: lane.kind,
           profileId: lane.profileId,
-          origin: lastAdmittedUrlByLane.get(lane.id) ?? 'about:blank',
+          origin: pageAddress(lane),
           viewport: {
             width: lane.viewport.width,
             height: lane.viewport.height,
@@ -992,7 +1049,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         domains,
         includeExcluded: req.includeExcluded === true,
         readSource: () => seam.readSource(sourceProfileId, domains),
-        targetStore: seam.targetStore(lane),
+        targetStore: (await engine?.cookies?.(lane)) ?? seam.targetStore(lane),
       })
       return cookieMutationPlan(command, plan)
     },
@@ -1000,7 +1057,8 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       const lane = laneFromResource(command)
       const seam = input.cookieImport
       if (!seam) return unavailableEngine()
-      seam.assertTargetIdle(lane)
+      const live = await engine?.cookies?.(lane)
+      if (!live) seam.assertTargetIdle(lane)
       const req = body(command)
       // The commit body is exactly the plan id plus its digest — the wire
       // contract carries no generation here — so freshness is settled against
@@ -1008,7 +1066,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       return seam.service.commit(
         String(req.planId ?? ''),
         String(req.planDigest ?? ''),
-        seam.targetStore(lane),
+        live ?? seam.targetStore(lane),
         undefined,
         { browserLaneId: lane.id, laneGeneration: lane.generation }
       )
@@ -1044,7 +1102,9 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
      * restarts.
      */
     restoreNavigation(laneId: string, url: string): Promise<unknown> {
-      return navigateLane(input.lanes.get(laneId), url)
+      // Never takes over: a navigation already running waits for the browser this restore is part
+      // of starting, and its page is the one wanted.
+      return navigateLane(input.lanes.get(laneId), url, { takeOver: false })
     },
   }
 }

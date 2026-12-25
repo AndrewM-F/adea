@@ -141,19 +141,22 @@ export function agentTerminalPlacement(input: {
 /**
  * A single-flight guard: `run` starts the task unless one is already in
  * flight, and resolves `undefined` for the ignored call. The flag is set
- * synchronously, so two picks in the same tick cannot both pass.
+ * synchronously, so two picks in the same tick cannot both pass. `onChange` hears it once the
+ * next task can start, so a caller that waits for its turn is not refused.
  */
-export function createExclusiveRunner() {
+export function createExclusiveRunner(onChange?: (running: boolean) => void) {
   let running = false
   return {
     running: () => running,
     async run<T>(task: () => Promise<T>): Promise<T | undefined> {
       if (running) return undefined
       running = true
+      onChange?.(true)
       try {
         return await task()
       } finally {
         running = false
+        onChange?.(false)
       }
     },
   }

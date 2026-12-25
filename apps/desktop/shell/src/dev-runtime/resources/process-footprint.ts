@@ -1,5 +1,6 @@
-// Per-process memory as macOS counts it: the physical footprint (`ri_phys_footprint`), the number
-// Activity Monitor's Memory column and `footprint(1)` show.
+// Per-process memory without the pages it only shares: on macOS the physical footprint
+// (`ri_phys_footprint`), the number Activity Monitor's Memory column and `footprint(1)` show; on
+// Linux the kernel's own split of the resident set.
 //
 // `ps` reports the resident set size, which counts every resident page a process maps, shared
 // ones included. Every Chromium process (the window's CEF helpers, a browser pane's Chrome and its
@@ -12,6 +13,8 @@
 // else (another platform, a process that is gone or belongs to another user, a libSystem that
 // does not bind) answers undefined, and the caller falls back to RSS for that process.
 import { dlopen, FFIType } from 'bun:ffi'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const LIBSYSTEM = '/usr/lib/libSystem.B.dylib'
 /** `RUSAGE_INFO_V0`: the oldest flavor that carries `ri_phys_footprint`. */
@@ -60,4 +63,26 @@ export function macFootprintReader(platform: NodeJS.Platform = process.platform)
     bound = null
   }
   return bound ?? undefined
+}
+
+/**
+ * The Linux reader: a process's anonymous and shared-memory pages (`RssAnon` + `RssShmem` in
+ * `/proc/<pid>/status`), without the program and library files every process of one app maps.
+ * `smaps_rollup` divides shared pages exactly but walks the whole address space on each read.
+ */
+export function linuxFootprintReader(procRoot = '/proc'): FootprintReader {
+  return (pid) => {
+    let status: string
+    try {
+      status = readFileSync(join(procRoot, String(pid), 'status'), 'utf8')
+    } catch {
+      return undefined
+    }
+    const anonymous = /^RssAnon:\s+(\d+) kB$/m.exec(status)?.[1]
+    const shared = /^RssShmem:\s+(\d+) kB$/m.exec(status)?.[1]
+    // A kernel before 4.5 has neither, nor has a process that ended and waits for its parent.
+    return anonymous === undefined || shared === undefined
+      ? undefined
+      : (Number(anonymous) + Number(shared)) * 1024
+  }
 }

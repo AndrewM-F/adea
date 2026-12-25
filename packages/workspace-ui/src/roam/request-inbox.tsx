@@ -25,6 +25,18 @@ const SECTIONS = [
 
 type Loaded = Readonly<{ rows: readonly RoamRequest[]; next?: string }>
 
+/** A settled request leaves the list, so a double click's second press lands on the next one. */
+function ignoreRepeatedPresses(list: HTMLElement) {
+  list.addEventListener(
+    'click',
+    (event) => {
+      if (event.detail > 1 && event.target instanceof Element && event.target.closest('button'))
+        event.stopPropagation()
+    },
+    { capture: true }
+  )
+}
+
 /** Every request in this workspace the person can see: what waits, and how the rest ended. */
 export function RoamRequestInbox(props: {
   roam: RoamConnection<RoamInboxOps>
@@ -83,6 +95,7 @@ export function RoamRequestInbox(props: {
     if (loadingMore()) return
     const mine = latest
     setLoadingMore(true)
+    setFailed(undefined)
     try {
       const page = await props.roam.call('inbox.list', { section: section(), limit: PAGE, after })
       if (mine !== latest) return
@@ -120,7 +133,11 @@ export function RoamRequestInbox(props: {
               size="sm"
               variant="outline"
               class="self-center"
-              onClick={() => void read(props.roam, section())}
+              onClick={() => {
+                // Cleared first, so failing again says so again.
+                setFailed(undefined)
+                void read(props.roam, section())
+              }}
             >
               Try again
             </Button>
@@ -135,7 +152,7 @@ export function RoamRequestInbox(props: {
             </ItemEmpty>
           }
         >
-          <ul class="flex flex-col gap-2">
+          <ul ref={ignoreRepeatedPresses} class="flex flex-col gap-2">
             <For each={rows()}>
               {(row) => (
                 <li>

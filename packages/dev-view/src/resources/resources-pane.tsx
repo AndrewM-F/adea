@@ -95,6 +95,7 @@ import {
   FALLBACK_PREFERENCES,
   formatPercent,
   formatSize,
+  isAdeaRow,
   isResourcePreferences,
   memoryBreakdown,
   preferencesInput,
@@ -150,7 +151,15 @@ type View =
   | { kind: 'cleanup' }
   | { kind: 'settings' }
 
-type Page<T> = { items?: readonly T[] }
+type Page<T> = { items?: readonly T[]; nextCursor?: string }
+
+/** The worktrees, and the ones a process names that the list proved are gone. */
+type WorktreeList = Readonly<{ items: readonly Worktree[]; missing: ReadonlySet<string> }>
+
+const processWorktreeIds = (snapshot: ResourceSnapshot | undefined): string[] =>
+  (snapshot?.processes ?? []).flatMap((record) =>
+    record.worktreeId === undefined ? [] : [record.worktreeId]
+  )
 
 const MAX_CPU_POINTS = 30
 
@@ -213,18 +222,23 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   // `.latest` before the first answer) throws to the nearest Loading, which
   // is the sheet's: the whole panel was swapped for its pending shape and back,
   // so the sheet looked like it closed while loading and reopened. The pane
-  // shows its own loading rows and `snapshot.error` instead, and a re-read
+  // shows its own loading rows and `sample.error` instead, and a re-read
   // keeps the shown value.
-  const [snapshot, { refetch: refetchSnapshot }] = createReadResource(
-    serviceReady,
-    async (ready) => {
-      if (!ready) return undefined
-      return execute<ResourceSnapshot>('dev.resources.snapshot', {})
-    }
+  const [sample, { refetch: refetchSnapshot }] = createReadResource(serviceReady, async (ready) => {
+    if (!ready) return undefined
+    return execute<ResourceSnapshot>('dev.resources.snapshot', {})
+  })
+  // A sample that fails keeps the one before it: emptying the sheet closed the clean-up review and
+  // ticked again what the person had left out.
+  const snapshot = createMemo<ResourceSnapshot | undefined>((shown) => sample() ?? shown)
+  createNoticeToast(
+    () =>
+      sample.error && snapshot() ? `Not updated: ${commandError(sample.error).message}` : undefined,
+    { key: 'resources-sample' }
   )
   const [usage, { refetch: refetchUsage }] = createReadResource(serviceReady, async (ready) => {
     if (!ready) return { items: [] as readonly UsageRecord[] }
-    return execute<Page<UsageRecord>>('dev.resources.usage', {})
+    return execute<Page<UsageRecord>>('dev.resources.usage', { limit: 500 })
   })
   const [storedPreferences, { mutate: setStoredPreferences }] = createReadResource(
     serviceReady,
@@ -238,31 +252,61 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       }
     }
   )
-  const [worktrees, { refetch: refetchWorktrees }] = createReadResource(
-    serviceReady,
-    async (ready) => {
-      if (!ready) return [] as readonly Worktree[]
-      try {
-        const page = await execute<Page<Worktree>>('dev.worktree.list', { limit: 500 })
-        const items = Array.isArray(page?.items) ? page.items : []
-        for (const item of items) rememberedWorktreeTitles.set(item.id, worktreeTitle(item))
-        return items
-      } catch {
-        return [] as readonly Worktree[]
-      }
+  // A process's worktree counts as deleted only when a list read after the process was seen, to its
+  // end, does not name it: a list that failed, was cut short or is older proves nothing.
+  const [worktreeList, { refetch: refetchWorktrees }] = createReadResource<
+    WorktreeList | undefined,
+    boolean
+  >(serviceReady, async (ready, { value }) => {
+    if (!ready) return undefined
+    const asked = processWorktreeIds(snapshot())
+    try {
+      const items: Worktree[] = []
+      const cursors = new Set<string>()
+      let cursor: string | undefined
+      do {
+        const page: Page<Worktree> = await execute('dev.worktree.list', {
+          limit: 500,
+          ...(cursor !== undefined ? { cursor } : {}),
+        })
+        items.push(...(page.items ?? []))
+        if (cursor !== undefined) cursors.add(cursor)
+        cursor = page.nextCursor
+      } while (cursor !== undefined && !cursors.has(cursor))
+      for (const item of items) rememberedWorktreeTitles.set(item.id, worktreeTitle(item))
+      const listed = new Set(items.map((item) => item.id))
+      return { items, missing: new Set(asked.filter((id) => !listed.has(id))) }
+    } catch {
+      return value
     }
-  )
+  })
+  const worktrees = () => worktreeList()?.items
+  // A memo, so a list that lands without an answer does not ask for the next one by itself.
+  const unprovenSample = createMemo(() => {
+    const list = worktreeList()
+    const listed = new Set(list?.items.map((item) => item.id))
+    return processWorktreeIds(snapshot()).some((id) => !listed.has(id) && !list?.missing.has(id))
+      ? snapshot()
+      : undefined
+  })
+  // One read per sample, until every worktree a process names is listed or known to be gone.
+  createEffect(unprovenSample, (unproven) => {
+    if (unproven && !untrack(() => worktreeList.loading)) void refetchWorktrees()
+  })
   const [storageWanted, setStorageWanted] = createSignal(false)
-  const [storage, { refetch: refetchStorage }] = createReadResource(
+  const [storage, { refetch: refetchStorage }] = createReadResource<
+    readonly WorktreeStorageRecord[] | undefined,
+    boolean
+  >(
     () => (serviceReady() && storageWanted() ? true : undefined),
-    async () => {
+    async (_wanted, { value }) => {
       try {
         const page = await execute<Page<WorktreeStorageRecord>>('dev.resources.worktreeStorage', {
           limit: 500,
         })
-        return Array.isArray(page?.items) ? page.items : undefined
+        return Array.isArray(page?.items) ? page.items : value
       } catch {
-        return undefined
+        return value
       }
     }
   )
@@ -370,11 +414,12 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   // next sample waits for this one to settle, so a slow read never stacks up.
   createPoll(
     async () => {
-      if (snapshot.loading || stopIntent()) return
+      if (sample.loading || stopIntent()) return
       const records = storage()
       await Promise.all([
         refetchSnapshot(),
-        storageWanted() && records?.some((record) => record.state !== 'measured')
+        // A read that failed, or a worktree made since, still needs its size.
+        storageWanted() && (records === undefined || totals().partial)
           ? refetchStorage()
           : undefined,
       ])
@@ -396,6 +441,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     serverGroups({
       snapshot: current(),
       worktrees: worktrees() ?? [],
+      missingWorktreeIds: worktreeList()?.missing ?? new Set(),
       alerts: preferences().alerts,
       ...(props.runtimeSessionId ? { currentSessionId: props.runtimeSessionId } : {}),
       rememberedWorktreeTitles,
@@ -434,7 +480,12 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   const issues = createMemo(() => attentionIssues(candidates(), groups()))
   const flags = createMemo(() => reviewFlags(groups()))
   const rows = createMemo(() => groups().flatMap((group) => group.rows))
-  const adeaPortCount = () => current()?.ports.filter((port) => port.owner === 'adea').length ?? 0
+  // A server started in an ADEA terminal is ADEA's here as it is for memory and CPU.
+  const adeaPortCount = () =>
+    (current()?.ports.filter((port) => port.owner === 'adea').length ?? 0) +
+    rows()
+      .filter((row) => row.kind === 'foreign' && isAdeaRow(row))
+      .reduce((sum, row) => sum + row.ports.length, 0)
   const listenerCount = () =>
     (current()?.ports.filter((port) => port.state === 'observed').length ?? 0) +
     (current()
@@ -450,7 +501,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   }
   const adeaCpu = createMemo(() => {
     const values = rows()
-      .filter((row) => row.kind === 'owned' || row.record.attribution.kind === 'adea_terminal')
+      .filter(isAdeaRow)
       .map((row) => row.cpuPercent)
       .filter((value): value is number => value !== undefined)
     return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) : undefined
@@ -541,14 +592,33 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   const [settingsError, setSettingsError] = createSignal<string>()
   const [draft, setDraft] = createSignal<ResourcePreferencesInput>()
   const settingsValue = () => draft() ?? preferences()
-  onCleanup(() => clearTimeout(saveTimer))
+  let unsaved: ResourcePreferencesInput | undefined
+  const saveUnsaved = () => {
+    clearTimeout(saveTimer)
+    const next = unsaved
+    unsaved = undefined
+    if (next) void saveSettings(next)
+  }
+  // Closing the sheet saves the change still waiting for its pause.
+  onCleanup(saveUnsaved)
   function changeSettings(next: ResourcePreferencesInput): void {
     setDraft(next)
     setSettingsError(undefined)
+    unsaved = next
     clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => void saveSettings(next), 400)
+    saveTimer = setTimeout(saveUnsaved, 400)
   }
-  async function saveSettings(next: ResourcePreferencesInput): Promise<boolean> {
+  // One save at a time: each one names the version that the save before it stored.
+  let lastSave: Promise<unknown> = Promise.resolve()
+  function saveSettings(next: ResourcePreferencesInput): Promise<boolean> {
+    const save = lastSave.then(() => writeSettings(next))
+    lastSave = save
+    return save
+  }
+  // A newer change made while this one was being saved stays on screen.
+  const settleDraft = (saved: ResourcePreferencesInput) =>
+    setDraft((shown) => (shown === saved ? undefined : shown))
+  async function writeSettings(next: ResourcePreferencesInput): Promise<boolean> {
     const stored = storedPreferences()
     if (!stored) return false
     setSavingSettings(true)
@@ -558,7 +628,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
         preferences: next,
       })
       if (isResourcePreferences(saved)) setStoredPreferences(saved)
-      setDraft(undefined)
+      settleDraft(next)
       void refetchSnapshot()
       return true
     } catch (error) {
@@ -568,7 +638,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
           ? 'Settings changed somewhere else; showing the latest.'
           : failure.message
       )
-      setDraft(undefined)
+      settleDraft(next)
       try {
         const latest = await execute<unknown>('dev.resources.preferences', {})
         if (isResourcePreferences(latest)) setStoredPreferences(latest)
@@ -679,15 +749,15 @@ export function ResourcesPane(props: ResourcesPaneProps) {
             when={serviceReady()}
             fallback={<p class="dev-resources__unavailable">Runtime unavailable</p>}
           >
-            <Show when={snapshot.error && !current()}>
+            <Show when={sample.error && !current()}>
               <Empty>
-                <EmptyDescription>{commandError(snapshot.error).message}</EmptyDescription>
+                <EmptyDescription>{commandError(sample.error).message}</EmptyDescription>
               </Empty>
             </Show>
             <Show
               when={current()}
               fallback={
-                <Show when={!snapshot.error}>
+                <Show when={!sample.error}>
                   {/* The same rows as the sheet's pending body, so nothing jumps between them. */}
                   <LoadingSkeleton label="Loading" count={6} />
                 </Show>

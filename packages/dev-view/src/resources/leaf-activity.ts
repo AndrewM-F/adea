@@ -25,9 +25,16 @@ const LIVE_STATES: ReadonlySet<HarnessRun['state']> = new Set([
 ])
 
 type LeafRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'> &
-  Partial<Pick<HarnessRun, 'startedAt'>>
+  Partial<Pick<HarnessRun, 'id' | 'startedAt' | 'terminalId' | 'alongside'>>
 
 type LeafSession = Pick<RuntimeSession, 'id'> & Readonly<{ state?: string; hasActivity?: boolean }>
+
+/**
+ * The agent a run belongs to: a newer run supersedes an older one of the same agent only. An agent
+ * launched alongside runs in its own terminal, beside the session's own agent.
+ */
+const agentOf = (run: LeafRun): string =>
+  run.alongside ? `${run.runtimeSessionId}\n${run.terminalId ?? run.id}` : run.runtimeSessionId
 
 /** What a leaf that needs the person is waiting for: a reply, or an approval. */
 export type LeafNeed = 'reply' | 'approval'
@@ -35,7 +42,7 @@ export type LeafNeed = 'reply' | 'approval'
 /**
  * The activity of a leaf whose sessions are `sessions`: `needs_you` when any
  * of their runs waits on the user, else `running` when any is
- * resolving/starting/working, else `idle`. A session whose newest run has
+ * resolving/starting/working, else `idle`. An agent whose newest run has
  * ended (the host lists runs newest first; `startedAt` decides when both carry
  * it) is done: an older run of it still listed as waiting does not make it
  * need you. Ended sessions, runs of other sessions, and terminal and unknown
@@ -67,14 +74,15 @@ export function leafActivityDetail(
   const newest = new Map<string, LeafRun>()
   for (const run of runs) {
     if (!open.has(run.runtimeSessionId)) continue
-    const seen = newest.get(run.runtimeSessionId)
+    const agent = agentOf(run)
+    const seen = newest.get(agent)
     if (!seen || (run.startedAt && seen.startedAt && run.startedAt > seen.startedAt))
-      newest.set(run.runtimeSessionId, run)
+      newest.set(agent, run)
   }
   let running = false
   let need: LeafNeed | undefined
   for (const run of runs) {
-    const latest = newest.get(run.runtimeSessionId)
+    const latest = newest.get(agentOf(run))
     if (!latest || !LIVE_STATES.has(latest.state)) continue
     if (run.state === 'awaiting_approval') return { activity: 'needs_you', need: 'approval' }
     if (ATTENTION_STATES.has(run.state)) {

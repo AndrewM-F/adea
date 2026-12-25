@@ -93,6 +93,7 @@ function fixture(family: Family, options: { acp?: boolean; profiles?: boolean } 
     args: readonly string[]
     terminalId: string
     env?: Readonly<Record<string, string>>
+    unsetEnv?: readonly string[]
   }> = []
   const probes: Array<Readonly<Record<string, string | undefined>>> = []
   const structured: Array<{ connectionId: string; resumeConversationId?: string }> = []
@@ -173,6 +174,7 @@ function fixture(family: Family, options: { acp?: boolean; profiles?: boolean } 
         args: request.args ?? [],
         terminalId,
         ...(request.env ? { env: request.env } : {}),
+        ...(request.unsetEnv ? { unsetEnv: request.unsetEnv } : {}),
       })
       running.add(terminalId)
       return { ok: true, terminalId, terminalGeneration: 1 }
@@ -256,6 +258,33 @@ describe('launch under a provider account', () => {
       await refusal(signedOut.launch({ attachTerminal: true, providerProfileId: PROFILE_B }))
     ).toMatchObject({ code: 'auth_required' })
     expect(signedOut.terminals).toHaveLength(0)
+  })
+
+  test("a key in the person's environment never stands in for the picked account", async () => {
+    const before = process.env.ANTHROPIC_API_KEY
+    const ambient = ['ambient', 'key'].join('-')
+    process.env.ANTHROPIC_API_KEY = ambient
+    try {
+      const picked = fixture('claude-code')
+      await picked.launch({ attachTerminal: true, providerProfileId: PROFILE_A })
+      expect(picked.terminals[0]!.unsetEnv).toEqual(
+        expect.arrayContaining([
+          'ANTHROPIC_API_KEY',
+          'ANTHROPIC_AUTH_TOKEN',
+          'CLAUDE_CODE_OAUTH_TOKEN',
+        ])
+      )
+      expect(picked.probes[0]!.ANTHROPIC_API_KEY).toBeUndefined()
+
+      // The machine's own sign-in keeps the person's environment as it is.
+      const own = fixture('claude-code')
+      await own.launch({ attachTerminal: true })
+      expect(own.terminals[0]!.unsetEnv).toBeUndefined()
+      expect(own.probes[0]!.ANTHROPIC_API_KEY).toBe(ambient)
+    } finally {
+      if (before === undefined) delete process.env.ANTHROPIC_API_KEY
+      else process.env.ANTHROPIC_API_KEY = before
+    }
   })
 
   test('no profile: the system sign-in, no config home in the environment', async () => {

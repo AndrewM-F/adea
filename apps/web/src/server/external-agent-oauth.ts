@@ -21,6 +21,7 @@ import type { ExternalAgentIssuedTokens, ExternalAgentOAuthClientRecord } from '
 import { isRecord } from './is-record'
 
 import { readBoundedText } from './bounded-request-body'
+import { readLimitedJson } from './strict-json-body'
 
 export type ExternalAgentOAuthStore = Readonly<{
   registerClient(input: ExternalAgentOAuthClientRecord): Promise<ExternalAgentOAuthClientRecord>
@@ -124,6 +125,8 @@ export function externalAgentWellKnownResponse(request: Request): Response | nul
 /** A redirect URI a public client may register: https, or http on a loopback address. */
 function isRedirectUri(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > REDIRECT_URI_MAX_CHARS) return false
+  // The store keeps it as JSON, which cannot hold half a surrogate pair.
+  if (/\p{Surrogate}/u.test(value)) return false
   try {
     const url = new URL(value)
     if (url.hash || url.username || url.password) return false
@@ -143,10 +146,6 @@ export function externalAgentRegisterTooManyResponse(retryAfterSeconds: number):
   return response
 }
 
-async function readJson(request: Request): Promise<unknown> {
-  return JSON.parse(await readBoundedText(request, BODY_MAX_BYTES))
-}
-
 /** POST /api/oauth/external-agents/register */
 export async function externalAgentRegisterResponse(
   request: Request,
@@ -154,7 +153,7 @@ export async function externalAgentRegisterResponse(
 ): Promise<Response> {
   let body: unknown
   try {
-    body = await readJson(request)
+    body = await readLimitedJson(request, BODY_MAX_BYTES)
   } catch {
     return oauthError('invalid_client_metadata', 'The body must be JSON client metadata')
   }

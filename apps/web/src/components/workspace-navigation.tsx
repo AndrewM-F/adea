@@ -51,7 +51,7 @@ import {
 } from '@adea-ai/data/provider'
 import { useAgentTasksSource } from '@adea-ai/workspace-ui/agent-tasks-source'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
-import { pageAttended, visibleInterval } from '@adea-ai/state/visible-interval'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge/character'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -78,7 +78,6 @@ import { sessionNameFor } from '../lib/session-name'
 import { clearSimCharacter, savedSimCharacter } from '../lib/sim-route'
 import type { DevSessionChatTarget } from './dev-session-chat'
 import type {
-  UsageLimitAccount,
   WorkspacePlatformServices,
   WorkspacePluginsProvider,
   OctyRuleDraft,
@@ -106,6 +105,7 @@ import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
 import {
   appearanceSettingsPlacement,
   currentSettingsHash,
+  provideSettingsDeviceWorkspace,
   settingsSectionHash,
   workspaceSettingsSections,
   type SettingsSection,
@@ -168,6 +168,8 @@ import {
   appLibraryNavigationForPreferenceChange,
   appLibraryNavigationForRecovery,
   appLibraryNavigationForRequestedView,
+  devSessionNavigation,
+  taskLinkApp,
 } from '../lib/app-library-navigation'
 import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
 import {
@@ -278,11 +280,14 @@ import {
 } from '@adea-ai/workspace-ui/roam/waiting'
 import { createFrameFocusRescue, workspaceDocumentTitle } from '../lib/workspace-frame-focus'
 import { workspaceSurface } from '../lib/workspace-surface'
+import { createHomeLimits } from '../lib/home-limits'
 import {
   homeAnswer,
   homeApprovalOpen,
   homeData,
   homeRowOpen,
+  mergeHomeDev,
+  readAgentProposals,
   readHomeDev,
   answerHomeDevApproval,
   type HomeAgentMemoryProposal,
@@ -290,11 +295,25 @@ import {
   type HomeOpen,
   stampNeedsYou,
 } from '../lib/home-data'
-import { readHomeLeadApprovals, type HomeLeadWait } from '../lib/home-lead'
+import {
+  leadWaitsIn,
+  readHomeLeadApprovals,
+  type HomeLeadHeld,
+  type HomeLeadRead,
+} from '../lib/home-lead'
+import { createHomeAnswers, createOpenedAt } from '../lib/home-answers'
 import { leadApprovalChannelSignature } from '../lib/home-lead-channels'
-import { leadApprovalErrorMessage } from '@adea-ai/workspace-ui/lead-approval-decision'
+import {
+  leadApprovalClosed,
+  leadApprovalErrorMessage,
+} from '@adea-ai/workspace-ui/lead-approval-decision'
 import { useViewerOwnsWorkspace } from '../lib/workspace-owner'
-import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
+import {
+  frameworkListsSearch,
+  movedSettingsKeys,
+  workspaceHelpLinks,
+  workspaceHelpShortcuts,
+} from './workspace-help'
 import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
@@ -308,7 +327,8 @@ import { WorkspaceEntryLoading } from './workspace-entry-loading'
 const HOME_LEAD_APPROVALS_POLL_MS = 60_000
 /**
  * How often the memories Agents proposed are read again: one request for each Agent that keeps
- * memory. They also read whenever a conversation or an Agent is added, and none holds up a turn.
+ * memory. They also read whenever a conversation or an Agent is added, and when Home or
+ * the notifications open, and none holds up a turn.
  */
 const HOME_MEMORY_POLL_MS = 5 * 60_000
 
@@ -562,13 +582,13 @@ function WorkspaceSettingsSection(
     <WorkspaceSettingsPanel
       {...props}
       agents={settledData(agentsQuery) ?? []}
-      onUpdateWorkspace={async (update) => {
+      onUpdateWorkspace={async (update, workspaceId) => {
         // A workspace that lives only on this device keeps its look on the device.
         if (props.hosted === false) {
-          await deviceLocalIdentity.update(props.workspace.id, update)
+          await deviceLocalIdentity.update(workspaceId, update)
           return
         }
-        await updateWorkspace.mutateAsync({ update, workspaceId: props.workspace.id })
+        await updateWorkspace.mutateAsync({ update, workspaceId })
       }}
     />
   )
@@ -2126,8 +2146,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     terminalId?: string
     agent?: true
   }) => {
-    const destination = resolveWorkspaceApp(railPreferences(), 'dev')
-    if (destination?.id !== 'dev') return
+    const navigation = devSessionNavigation({
+      preferences: railPreferences(),
+      requestedAppId: requestedAppId(),
+      covered: surface() !== 'workspace' || designerActive(),
+    })
+    if (navigation === 'open-library') {
+      openAppLibrary()
+      return
+    }
     workspaceStore.getState().setGlobalPanel(null)
     // The Dev view shows the session as a tab click does and focuses the pane that waits.
     void import('@adea-ai/dev-view/home-sources').then(({ requestDevSessionOpen }) =>
@@ -2139,13 +2166,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       })
     )
     // Already in the Dev view: no navigation, so nothing but the session on show changes.
-    if (activeAppId() === 'dev' && !designerActive()) return
+    if (navigation === 'stay') return
     setRoomDesignerEnabled(false)
     setCharacterDesignerEnabled(false)
     void navigate({
       search: {
         ...currentSearch(),
-        view: destination.view,
+        view: 'dev',
         roomDesigner: undefined,
         characterDesigner: undefined,
         app: undefined,
@@ -2617,7 +2644,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     return conversationDisplayLabel(channel, agents)
   }
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
-  const [homeLead, setHomeLead] = createSignal<readonly HomeLeadWait[]>([])
+  const [homeLeadRead, setHomeLeadRead] = createSignal<HomeLeadRead>()
+  const homeLeadHeld: HomeLeadHeld = new Map()
+  const homeLead = () => leadWaitsIn(homeLeadRead(), props.activeWorkspace?.id)
   const [notificationsOpen, setNotificationsOpen] = createSignal(false)
   const openRoamChat = async (target: { session: string; conversation?: string }) => {
     const workspaceId = props.activeWorkspace?.id
@@ -2640,6 +2669,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // requests: each widget draws its rows as its own source lands, not when the slowest does.
   const [homeDevFull, setHomeDevFull] = createSignal(false)
   const [homePullsRead, setHomePullsRead] = createSignal(false)
+  const needsYouOpenedAt = createOpenedAt(homeOpen, notificationsOpen)
   // A memo, so an equal signature stops here: an effect over the reads themselves runs again each
   // time either list is refetched.
   const homeLeadWatch = createMemo(() => {
@@ -2650,6 +2680,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     return [
       props.activeWorkspace.id,
       viewerOwnsWorkspace(),
+      needsYouOpenedAt(),
       channels ? channels.map(leadApprovalChannelSignature).join('\n') : 'unread',
     ].join('\u0001')
   })
@@ -2666,6 +2697,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     return agents.length
       ? [
           workspaceId,
+          needsYouOpenedAt(),
           agents.map((agent) => `${agent.id}:${agent.name}`).join(','),
           channels ? channels.length : 'unread',
         ].join('\u0001')
@@ -2683,21 +2715,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       const agents = (settledData(tasksAgents) ?? []).filter(
         (agent) => agent.keepsMemory && agent.workspaceId === workspaceId
       )
-      const found = await Promise.all(
-        agents.map((agent) =>
-          props.client
-            .listAgentMemory(workspaceId, agent.id)
-            .then((memory) =>
-              (memory.proposals ?? []).map((entry) => ({
-                agentId: agent.id,
-                agentName: agent.name,
-                entry,
-              }))
-            )
-            .catch(() => [])
-        )
-      )
-      if (!cancelled) setHomeMemory(found.flat())
+      const found = await readAgentProposals(props.client, workspaceId, agents, homeMemory)
+      if (!cancelled) setHomeMemory(found)
     }
     void read()
     const stop = visibleInterval(() => void read(), HOME_MEMORY_POLL_MS)
@@ -2716,13 +2735,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       const channels = settledData(homeChannels)
       // Only the owner decides lead approvals; others see them in the conversation.
       if (!workspaceId || !channels || !viewerOwnsWorkspace()) return
-      let found: HomeLeadWait[]
+      let found: HomeLeadRead['waits']
       try {
-        found = await readHomeLeadApprovals(props.client, workspaceId, channels)
+        found = await readHomeLeadApprovals(props.client, workspaceId, channels, homeLeadHeld)
       } catch {
         return
       }
-      if (!cancelled) setHomeLead(found)
+      if (!cancelled) setHomeLeadRead({ workspaceId, waits: found })
     }
     // A changed list reads again at once; the minute-long poll catches a turn that started
     // waiting with no message.
@@ -2749,15 +2768,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           const snapshot = await readHomeDev(utilityRuntime, {
             attentionOnly: !full,
             cancelled: () => cancelled,
+            projectName: (id) => devProjectNames().get(id),
             // Sessions land before the forges answer; the pull requests shown last stay meanwhile.
             onSessions: (sessions) => {
               if (cancelled) return
               setHomeDevFull(true)
-              setHomeDev((previous) => ({
-                ...sessions,
-                pullRequests: previous?.pullRequests,
-                targets: new Map([...(previous?.targets ?? []), ...sessions.targets]),
-              }))
+              setHomeDev((previous) => mergeHomeDev(previous, sessions, false))
             },
           })
           if (cancelled || !snapshot) return
@@ -2766,15 +2782,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             setHomePullsRead(true)
           }
           // Closed, only Needs you is refreshed; what Home showed last stays until it opens.
-          setHomeDev((previous) =>
-            full || !previous
-              ? snapshot
-              : {
-                  ...previous,
-                  attention: snapshot.attention,
-                  targets: new Map([...previous.targets, ...snapshot.targets]),
-                }
-          )
+          setHomeDev((previous) => mergeHomeDev(previous, snapshot, !full))
         } catch {
           if (cancelled) return
           if (full) {
@@ -2792,27 +2800,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       }
     }
   )
-  // Usage left: each connected subscription's plan usage, from the desktop shell. It caches for a
-  // couple of minutes and answers from its last reading at once, so this poll stays cheap.
-  const [homeLimits, setHomeLimits] = createSignal<readonly UsageLimitAccount[]>()
-  createEffect(
+  const homeLimits = createHomeLimits(
     () => (homeOpen() ? props.services.usageLimits : undefined),
-    (service) => {
-      if (!service) return
-      let cancelled = false
-      const read = () =>
-        service
-          .read()
-          .then((accounts) => !cancelled && setHomeLimits(accounts))
-          // A failed first read still ends Usage left's wait: it offers Connect.
-          .catch(() => !cancelled && setHomeLimits((previous) => previous ?? []))
-      if (pageAttended()) void read()
-      const stop = visibleInterval(read, 30_000)
-      return () => {
-        cancelled = true
-        stop()
-      }
-    }
+    settingsOpen
   )
   // Dev view's record of the waits the person already looked at (its agent pane focused), once the
   // Dev sources are loaded: such a wait leaves Needs you and the notifications as it leaves the
@@ -2831,10 +2821,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const needsYouFirstSeen = new Map<string, string>()
   // Session requests answered here: off the list while the answer is on its way, back if it fails.
   const [homeRelayAnswering, setHomeRelayAnswering] = createSignal<readonly string[]>([])
+  const homeAnswers = createHomeAnswers()
   const homeShellData = createMemo(() => {
     const seen = devWaitSeen()
     const data = homeData({
       ...(seen ? { seen } : {}),
+      answered: homeAnswers.answered(),
       limits: homeLimits(),
       dev: homeDev(),
       relay: relayApprovals
@@ -2843,10 +2835,19 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       memories: memoryProposals.proposals(),
       agentMemories: homeMemory(),
       tasks: settledData(homeTasks),
+      taskNote: tasksSource.note,
       lead: homeLead(),
       spend: spendAlert.notice(),
     })
-    return { ...data, approvals: stampNeedsYou(data.approvals ?? [], needsYouFirstSeen) }
+    return {
+      ...data,
+      approvals: stampNeedsYou(
+        data.approvals ?? [],
+        needsYouFirstSeen,
+        undefined,
+        homeAnswers.answered()
+      ),
+    }
   })
   // The notifications read Pi Roam's requests themselves, so only Home gets them here.
   const homeLiveData = createMemo(() => {
@@ -2888,17 +2889,20 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     } else if (target.kind === 'url') {
       if (openExternal) void openExternal(target.url)
       else window.open(target.url, '_blank', 'noopener')
-    } else if (target.kind === 'task')
-      void navigate({
-        search: {
-          ...stripWorkspaceDeepLinkSearch(currentSearch()),
-          view: 'agent',
-          app: 'kanban',
-          task: target.taskId,
-        } as never,
-        hash: '',
-      })
-    else if (target.kind === 'channel') openConversation(target.channelId)
+    } else if (target.kind === 'task') {
+      const app = taskLinkApp(railPreferences())
+      if (app)
+        void navigate({
+          search: {
+            ...stripWorkspaceDeepLinkSearch(currentSearch()),
+            view: 'agent',
+            app: app === 'kanban' ? app : undefined,
+            task: target.taskId,
+          } as never,
+          hash: '',
+        })
+      else openAppLibrary()
+    } else if (target.kind === 'channel') openConversation(target.channelId)
     else {
       changeApp('agent')
       setTasksOpen(true)
@@ -2910,31 +2914,32 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       // Gone from the list at once; a refusal (it expired, the run ended) leaves it gone, and a
       // request still waiting comes back on the next read.
       const { item, decision } = answer
-      setHomeDev((previous) =>
-        previous
-          ? {
+      homeAnswers.send(item.id, answerHomeDevApproval(utilityRuntime, item, decision), () =>
+        setHomeDev(
+          (previous) =>
+            previous && {
               ...previous,
               attention: previous.attention?.filter((entry) => entry.id !== item.id),
             }
-          : previous
+        )
       )
-      void answerHomeDevApproval(utilityRuntime, item, decision).catch(() => undefined)
     } else if (answer?.kind === 'lead') {
       const workspaceId = props.activeWorkspace?.id
       if (!workspaceId) return
       const { approval, decision } = answer
-      setHomeLead((list) => list.filter((item) => item !== approval))
-      void props.client
-        .answerLeadApproval(workspaceId, {
+      homeAnswers.send(
+        approvalId,
+        props.client.answerLeadApproval(workspaceId, {
           dispatchId: approval.dispatchId,
           approvalId: approval.approvalId,
           effectDigest: approval.effectDigest,
           decision,
-        })
-        .catch((error: unknown) => {
-          setHomeLead((list) => [...list, approval])
+        }),
+        (error) => {
           notify('error', leadApprovalErrorMessage(error), { key: 'lead-approval-home' })
-        })
+          return leadApprovalClosed(error) ? 'over' : undefined
+        }
+      )
     } else if (answer?.kind === 'relay') {
       const { requestId, approve } = answer
       setHomeRelayAnswering((ids) => [...ids, requestId])
@@ -2949,19 +2954,23 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       const workspaceId = props.activeWorkspace?.id
       if (!workspaceId) return
       const { agentId, entryId, expectedRevision, decision } = answer
-      const before = homeMemory()
-      setHomeMemory((list) => list.filter((proposal) => proposal.entry.id !== entryId))
-      void props.client
-        .reviewAgentMemory(workspaceId, agentId, entryId, { decision, expectedRevision })
-        .catch(() => {
-          setHomeMemory(before)
+      homeAnswers.send(
+        approvalId,
+        props.client.reviewAgentMemory(workspaceId, agentId, entryId, {
+          decision,
+          expectedRevision,
+        }),
+        () =>
           notify('error', 'Memory could not be updated. Try again.', { key: 'agent-memory-home' })
-        })
+      )
     } else if (answer?.kind === 'memory') {
       const proposal = memoryProposals
         .proposals()
         .find((candidate) => candidate.record.proposal.proposal_id === answer.proposalId)
-      if (proposal) void memoryProposals.decide(proposal, answer.decision)
+      if (proposal)
+        homeAnswers.send(approvalId, memoryProposals.decide(proposal, answer.decision), () =>
+          notify('error', 'Memory could not be updated. Try again.', { key: 'cortana-memory-home' })
+        )
     }
   }
 
@@ -3187,6 +3196,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // Settings never waits on a workspace: with none reachable it opens on a local placeholder, so
   // Appearance, Account and the rest of the device-local sections work with no account or cloud.
   const settingsOnDevice = () => props.deviceLocal === true || !props.activeWorkspace
+  createEffect(settingsOnDevice, provideSettingsDeviceWorkspace)
   // A hosted save refreshes the workspace list, but the host's activeWorkspace is the bootstrap
   // snapshot, so Settings kept the old icon (and version) while the top bar showed the new one.
   // The listed copy of the same workspace is the fresh one.
@@ -3423,8 +3433,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       setSettingsSection(id)
     },
   }
-  // Search, Settings and the sidebar chords are the framework's. A person's own keys for one (Settings
-  // › Keyboard shortcuts) are passed on to it, and the labels that name them follow.
+  // Search and the sidebar chords are the framework's. A person's own keys for one (Settings ›
+  // Keyboard shortcuts) are passed on to it, and the labels that name them follow.
   // The shortcut registry is Dev's module, loaded past the Dev boundary; until it arrives (and
   // while no chord moved) the labels are the framework's defaults.
   const [shortcuts, setShortcuts] = createSignal<typeof import('@adea-ai/dev-view/shortcuts')>()
@@ -3444,10 +3454,19 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       // Adea's own app-wide chords: the Help Center, and Go to rail view 1–9 (Home, then the
       // rail's views in their order), as a tiling desktop goes to workspace N.
       const onAppChord = (event: KeyboardEvent) => {
-        if (event.defaultPrevented || event.repeat) return
+        if (module.shortcutTaken(event) || event.repeat) return
         if (module.matchShortcut(event, 'app.help')) {
           event.preventDefault()
           appCommands?.openHelp()
+          return
+        }
+        // The framework binds these too, but reads a digit or bracket with Shift as its symbol.
+        if (
+          module.isShortcutChanged('app.settings') &&
+          module.matchShortcut(event, 'app.settings')
+        ) {
+          event.preventDefault()
+          appCommands?.openSettings()
           return
         }
         for (let position = 1; position <= 9; position++) {
@@ -3480,6 +3499,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const appChordCaps = (id: string, fallback: readonly string[]) => {
     appChordRevision()
     return shortcuts()?.chordCaps(id, platformModifierKey()) ?? fallback
+  }
+  const settingsKeys = () => {
+    appChordRevision()
+    // The framework's own default opens Settings until the person moves the shortcut.
+    const moved = shortcuts() ? movedSettingsKeys() : undefined
+    return moved === undefined ? {} : { settingsKeyshortcuts: moved }
   }
   // The sidebar toggle's tip draws the person's chord for it, and none while it is off.
   const sidebarChord = () => {
@@ -3528,6 +3553,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         settingsShortcut: shortcuts()
           ? appChordCaps('app.settings', []).join(detectShortcutPlatform() === 'mac' ? '' : '+')
           : settingsShortcutLabel(detectShortcutPlatform()),
+        ...settingsKeys(),
         appearance: false,
         // Updates are desktop-only; the web menu leaves the item out.
         updates: props.platform === 'desktop' ? 'always' : 'updater',
@@ -3547,7 +3573,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           // the person moved in Settings. Not tracked: a re-run here would rebuild the workspace.
           return workspaceHelpShortcuts(view())
         },
-        search: true,
+        get search() {
+          return frameworkListsSearch()
+        },
         // The Help Center's "Edit shortcuts" opens Settings at the keyboard section.
         shortcutsSection: 'keyboard',
       }}
@@ -3997,7 +4025,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               onPick={(entry) =>
                 entry.section === 'appearance'
                   ? openAppearancePanel('global')
-                  : openSettings(entry.section)
+                  : openSettings(entry.section as SettingsSection)
               }
             />
           </Show>

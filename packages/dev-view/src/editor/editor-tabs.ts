@@ -22,6 +22,11 @@ export type EditorTabFile = Readonly<{
     size: string
     contentSha256?: string
   }
+  /**
+   * The Sandbox session whose guest holds the file. Its worktree id names the checkout on this
+   * computer it was cloned from, so without this the tab would be that checkout's file.
+   */
+  guestSessionId?: string
 }>
 
 /** Where to put the cursor when a tab opens or is opened again (1-based, as search reports). */
@@ -47,9 +52,11 @@ export function requiresEditorDiscard(tab: EditorTab | undefined): boolean {
   return tab?.dirty === true
 }
 
-/** One tab per file per worktree. */
-export function editorTabKey(file: Pick<EditorTabFile, 'worktreeId' | 'relativePath'>): string {
-  return `${file.worktreeId}\u0000${file.relativePath}`
+/** One tab per file per worktree, or per guest. */
+export function editorTabKey(
+  file: Pick<EditorTabFile, 'worktreeId' | 'relativePath' | 'guestSessionId'>
+): string {
+  return `${file.guestSessionId ?? file.worktreeId}\u0000${file.relativePath}`
 }
 
 let revealSerial = 0

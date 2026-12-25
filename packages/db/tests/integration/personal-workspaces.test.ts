@@ -1,7 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { readFileSync } from 'node:fs'
+import { findAccountConversation } from '../../src/account-inbox'
+import { createAgent } from '../../src/agents'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
+import {
+  createDirectAgentChannel,
+  createGroupChannel,
+  createMessage,
+  listChannelsForUser,
+  listMessagesForUser,
+  setChannelParticipants,
+} from '../../src/conversations'
 import {
   claimTemporaryUserSession,
   claimTemporaryUserSessionForUser,
@@ -26,6 +37,13 @@ import {
 } from '../../src/workspaces'
 import {
   agents,
+  channelParticipants,
+  groupAdmissions,
+  groupAudienceGrants,
+  groupSharingGrants,
+  legacyAudienceQuarantine,
+  messageMentions,
+  projectMembers,
   projects,
   runtimeNodes,
   tasks,
@@ -36,10 +54,60 @@ import {
   workspaceMemberships,
   workspaces,
 } from '../../src/schema'
+import { setProjectVisibility } from '../../src/project-sharing'
+import { createProject } from '../../src/projects'
+import { markChannelReadState } from '../../src/read-state'
+import { retryId, sealedBody } from '../fixtures/sealed-body'
 import { lockWorkspaceEventSequence } from '../../src/transactions'
 import { mintControlPlaneIdentifier } from '../../src/control-plane-identifiers'
 
 const connectionUrl = process.env.DATABASE_URL
+const migrationUrl = process.env.DATABASE_MIGRATION_URL
+
+/**
+ * Only a migration writes quarantine rows, so the fixture switches the guard off as the table owner
+ * inside one transaction. Other sessions never see it off: the transaction turns it on again.
+ */
+async function quarantineUser(
+  workspaceId: string,
+  channelId: string,
+  userId: string
+): Promise<void> {
+  const owner = createDatabase(migrationUrl!)
+  try {
+    await owner.db.transaction(async (transaction) => {
+      const [participant] = await transaction
+        .select()
+        .from(channelParticipants)
+        .where(
+          and(eq(channelParticipants.channelId, channelId), eq(channelParticipants.userId, userId))
+        )
+      const at = new Date().toISOString()
+      await transaction.execute(
+        sql`alter table app.legacy_audience_quarantine disable trigger legacy_audience_quarantine_guard`
+      )
+      await transaction.insert(legacyAudienceQuarantine).values({
+        channelId,
+        observedAt: at,
+        principalId: userId,
+        principalKind: 'user',
+        profile: 'test',
+        reason: 'user_not_workspace_member',
+        sourceChannelCreatedAt: at,
+        sourceJoinedAt: at,
+        sourceParticipantId: participant!.id,
+        sourceRowDigest: 'a'.repeat(64),
+        sourceWorkspaceId: workspaceId,
+        workspaceId,
+      })
+      await transaction.execute(
+        sql`alter table app.legacy_audience_quarantine enable trigger legacy_audience_quarantine_guard`
+      )
+    })
+  } finally {
+    await owner.close()
+  }
+}
 
 // Count the statements a writer builds on its database, through its transactions.
 function countingStatements<T extends object>(target: T, tally: { statements: number }): T {
@@ -910,6 +978,251 @@ describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () =
       ).toHaveLength(1)
     })
   }
+
+  test('claiming a guest into an account keeps its private conversations and their read state', async () => {
+    const account = await registered()
+    const temporary = await guest()
+    await ensureBootstrapWorkspaces(connection.db, account.principal)
+    const [guestHome] = await ensureBootstrapWorkspaces(connection.db, temporary.principal)
+    const workspaceId = guestHome!.id
+    const agent = await createAgent(connection.db, workspaceId, temporary.principal, {
+      name: 'Guest agent',
+      profileId: 'profile',
+      profileVersion: 'v1',
+    })
+    const channel = await createDirectAgentChannel(
+      connection.db,
+      workspaceId,
+      agent.id,
+      temporary.principal
+    )
+    const idempotencyKey = crypto.randomUUID()
+    const message = await createMessage(
+      connection.db,
+      workspaceId,
+      channel.id,
+      temporary.principal,
+      {
+        ...sealedBody('guest note', 'body', retryId(channel.id, idempotencyKey)),
+        idempotencyKey,
+        sender: temporary.principal,
+      }
+    )
+    await markChannelReadState(connection.db, workspaceId, channel.id, temporary.principal, 'read')
+    const group = await createGroupChannel(connection.db, workspaceId, temporary.principal, {
+      idempotencyKey: crypto.randomUUID(),
+      title: 'Guest group',
+    })
+    await claimTemporaryUserSessionForUser(connection.db, {
+      credentialDigest: temporary.credentialDigest,
+      target: account.principal,
+    })
+    expect(
+      (await listChannelsForUser(connection.db, workspaceId, account.principal)).map(({ id }) => id)
+    ).toContain(group.id)
+
+    // Opening the agent finds the conversation the guest had, with its history and nothing unread.
+    const opened = await createDirectAgentChannel(
+      connection.db,
+      workspaceId,
+      agent.id,
+      account.principal
+    )
+    expect(opened.id).toBe(channel.id)
+    const history = await listMessagesForUser(
+      connection.db,
+      workspaceId,
+      channel.id,
+      account.principal
+    )
+    expect(history.messages.map(({ id }) => id)).toEqual([message.id])
+    expect(
+      await findAccountConversation(connection.db, account.principal, channel.id)
+    ).toMatchObject({ topLevelUnreadCount: 0, unread: false })
+  })
+
+  test('a guest claim moves project, mention and group standing and keeps the account rows', async () => {
+    const { db } = connection
+    const owner = (await registered()).principal
+    const account = (await registered()).principal
+    const temporary = await guest()
+    const visitor = temporary.principal
+    const { workspace } = await createWorkspaceWithOwner(db, {
+      idempotencyKey: crypto.randomUUID(),
+      name: 'Shared',
+      owner,
+    })
+    await addWorkspaceMembership(db, workspace.id, visitor, 'member')
+    await addWorkspaceMembership(db, workspace.id, account, 'member')
+
+    const privateProject = async (name: string, members: readonly UserPrincipalRef[]) => {
+      const project = await createProject(db, workspace.id, owner, { iconKey: 'folder', name })
+      await setProjectVisibility(db, workspace.id, project.id, owner, 'members')
+      for (const { userId } of members)
+        await db.insert(projectMembers).values({
+          projectId: project.id,
+          role: 'editor',
+          userId,
+          workspaceId: workspace.id,
+        })
+      return project.id
+    }
+    const guestProject = await privateProject('Guest only', [visitor])
+    const sharedProject = await privateProject('Both', [visitor, account])
+
+    const group = async (title: string, members: readonly UserPrincipalRef[]) => {
+      const channel = await createGroupChannel(db, workspace.id, owner, {
+        idempotencyKey: crypto.randomUUID(),
+        title,
+      })
+      await post(channel.id)
+      await setChannelParticipants(
+        db,
+        workspace.id,
+        channel.id,
+        owner,
+        [owner, ...members],
+        channel.version
+      )
+      for (const { userId } of members)
+        await db.insert(groupSharingGrants).values({
+          channelId: channel.id,
+          grantId: `gra_share_${userId}`,
+          issuedAt: new Date(Date.now() - 1_000).toISOString(),
+          principalKind: 'user',
+          revision: 1,
+          scope: 'earlier_history',
+          userId,
+          workspaceId: workspace.id,
+        })
+      return { channelId: channel.id }
+    }
+    const post = (channelId: string, mentions: readonly UserPrincipalRef[] = []) => {
+      const idempotencyKey = crypto.randomUUID()
+      return createMessage(db, workspace.id, channelId, owner, {
+        ...sealedBody('note', 'body', retryId(channelId, idempotencyKey)),
+        idempotencyKey,
+        mentions,
+        sender: owner,
+      })
+    }
+    const guestOnly = await group('Guest only', [visitor])
+    const sharedGroup = await group('Both', [visitor, account])
+    const guestGroup = { ...guestOnly, laterId: (await post(guestOnly.channelId, [visitor])).id }
+    const both = await post(sharedGroup.channelId, [visitor, account])
+    await markChannelReadState(db, workspace.id, sharedGroup.channelId, account, 'unread')
+    await markChannelReadState(db, workspace.id, sharedGroup.channelId, visitor, 'read')
+
+    const accountAdmission = () =>
+      db
+        .select()
+        .from(groupAdmissions)
+        .where(
+          and(
+            eq(groupAdmissions.channelId, sharedGroup.channelId),
+            eq(groupAdmissions.userId, account.userId)
+          )
+        )
+    const admittedBefore = await accountAdmission()
+    expect(admittedBefore).toHaveLength(1)
+
+    await claimTemporaryUserSessionForUser(db, {
+      credentialDigest: temporary.credentialDigest,
+      target: account,
+    })
+
+    const members = await db
+      .select({ projectId: projectMembers.projectId, userId: projectMembers.userId })
+      .from(projectMembers)
+      .where(
+        and(
+          inArray(projectMembers.projectId, [guestProject, sharedProject]),
+          eq(projectMembers.userId, account.userId)
+        )
+      )
+    expect(members.map(({ projectId }) => projectId).toSorted()).toEqual(
+      [guestProject, sharedProject].toSorted()
+    )
+
+    // The moved admission admits the account only with its audience grant, and from the same point.
+    const history = await listMessagesForUser(db, workspace.id, guestGroup.channelId, account)
+    expect(history.messages.map(({ id }) => id)).toEqual([guestGroup.laterId])
+    // A grant is unique by its own ID, so the account may end up holding two in one group.
+    for (const table of [groupAudienceGrants, groupSharingGrants]) {
+      const held = async (channelId: string) =>
+        (
+          await db
+            .select({ id: table.id })
+            .from(table)
+            .where(and(eq(table.channelId, channelId), eq(table.userId, account.userId)))
+        ).length
+      expect(await held(guestGroup.channelId)).toBe(1)
+      expect(await held(sharedGroup.channelId)).toBe(2)
+    }
+    expect(await findAccountConversation(db, account, guestGroup.channelId)).toMatchObject({
+      unreadMentions: 1,
+    })
+
+    // The account's own admission, mention and read mark stand.
+    expect(await accountAdmission()).toEqual(admittedBefore)
+    expect(
+      await db
+        .select()
+        .from(messageMentions)
+        .where(
+          and(eq(messageMentions.messageId, both.id), eq(messageMentions.userId, account.userId))
+        )
+    ).toHaveLength(1)
+    expect(await findAccountConversation(db, account, sharedGroup.channelId)).toMatchObject({
+      unread: true,
+    })
+  })
+
+  test.skipIf(!migrationUrl)(
+    'a guest claim gives the account no way into a group that quarantined the guest',
+    async () => {
+      const { db } = connection
+      const owner = (await registered()).principal
+      const account = (await registered()).principal
+      const temporary = await guest()
+      const visitor = temporary.principal
+      const { workspace } = await createWorkspaceWithOwner(db, {
+        idempotencyKey: crypto.randomUUID(),
+        name: 'Shared',
+        owner,
+      })
+      await addWorkspaceMembership(db, workspace.id, visitor, 'member')
+      const channel = await createGroupChannel(db, workspace.id, owner, {
+        idempotencyKey: crypto.randomUUID(),
+        title: 'Quarantined',
+      })
+      await setChannelParticipants(
+        db,
+        workspace.id,
+        channel.id,
+        owner,
+        [owner, visitor],
+        channel.version
+      )
+      await quarantineUser(workspace.id, channel.id, visitor.userId)
+
+      await claimTemporaryUserSessionForUser(db, {
+        credentialDigest: temporary.credentialDigest,
+        target: account,
+      })
+
+      expect(await getWorkspaceForUser(db, workspace.id, account)).not.toBeNull()
+      expect(await findAccountConversation(db, account, channel.id)).toBeNull()
+      for (const table of [channelParticipants, groupAdmissions, groupAudienceGrants]) {
+        const holders = await db
+          .select({ userId: table.userId })
+          .from(table)
+          .where(eq(table.channelId, channel.id))
+        expect(holders.map(({ userId }) => userId)).toContain(visitor.userId)
+        expect(holders.map(({ userId }) => userId)).not.toContain(account.userId)
+      }
+    }
+  )
 
   test('a first-time sign-in retains the guest personal workspace ID and custom settings', async () => {
     const temporary = await guest()

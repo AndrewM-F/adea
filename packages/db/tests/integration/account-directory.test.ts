@@ -13,6 +13,7 @@ import {
   createGroupChannel,
   createMessage,
   createProjectChannel,
+  deleteMessage,
   setChannelParticipants,
   updateChannel,
 } from '../../src/conversations'
@@ -167,6 +168,28 @@ describe.skipIf(!connectionUrl)('account-wide directory and inbox', () => {
       profileVersion: 'v1',
     })
   }
+
+  test('the directory pages past agents with very long names', async () => {
+    const alice = await user('dir-long')
+    const home = await workspace(alice, 'Directory Long')
+    // Same start, so only the ID can order the first two; control characters cost the most to carry.
+    const names = [
+      `${'\u4e00'.repeat(900)}a`,
+      `${'\u4e00'.repeat(900)}b`,
+      '\u0001'.repeat(900),
+      'Zed',
+    ]
+    const ids: string[] = []
+    for (const name of names) ids.push((await agent(home, alice, name)).id)
+    const seen: string[] = []
+    let after: string | undefined
+    do {
+      const page = await accountAgentDirectory(connection.db, alice, { after, limit: 1 })
+      seen.push(...page.agents.map(({ id }) => id))
+      after = page.nextCursor
+    } while (after && seen.length < 10)
+    expect(seen.toSorted()).toEqual(ids.toSorted())
+  })
 
   test('directory lists same-name agents as distinct stable identities', async () => {
     const alice = await user('dir-alice')
@@ -699,6 +722,23 @@ describe.skipIf(!connectionUrl)('account-wide directory and inbox', () => {
     await markChannelReadState(connection.db, workspaceId, lane, alice, 'read')
     expect((await inboxEntry()).unread).toBe(false)
     expect((await inboxEntry()).threadUnreadCount).toBe(0)
+  })
+
+  test('replies under a deleted thread root do not leave the conversation unread', async () => {
+    const alice = await user('deleted-root-owner')
+    const workspaceId = await workspace(alice, 'Deleted root HQ')
+    const lane = (await projectWithChannel(workspaceId, alice, 'Deleted root')).channelId
+    const root = await post(workspaceId, lane, alice)
+    await post(workspaceId, lane, alice, { threadRootMessageId: root.id })
+    await deleteMessage(connection.db, workspaceId, root.id, alice, root.version)
+
+    // The thread is gone from the read state, and nothing can mark it read any more.
+    const canonical = (await listReadStateForUser(connection.db, workspaceId, alice)).find(
+      ({ channelId }) => channelId === lane
+    )!
+    expect(canonical).toMatchObject({ threadUnreadCount: 0, unread: false })
+    const entry = await findAccountConversation(connection.db, alice, lane)
+    expect(entry).toMatchObject({ threadUnreadCount: 0, topLevelUnreadCount: 0, unread: false })
   })
 
   test('cross-workspace isolation: busy foreign workspaces never leak into the account view', async () => {

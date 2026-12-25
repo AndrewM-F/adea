@@ -4,7 +4,9 @@ import type { RoamInboxOps, RoamRequest } from '@adea-ai/types/roam/inbox'
 
 GlobalRegistrator.register()
 
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 const { RoamRequestInbox } = await import('../../src/roam/request-inbox')
@@ -16,6 +18,7 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -358,4 +361,111 @@ test('the keyboard stays with the requests when the answered one leaves', async 
   expect(
     document.querySelector('[aria-label="Requests from agents"]')!.contains(document.activeElement)
   ).toBe(true)
+})
+
+test('a request that ran out while the list stayed open says it expired', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => ({ rows: [request({ expiresAt: NOW + 5 * 60_000 })] }),
+  })
+  const [now, setNow] = createSignal(NOW)
+  show(() => <RoamRequestInbox roam={roam.connection} now={now()} />)
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  expect(text()).toContain('Expires in 5 minutes')
+  setNow(NOW + 7 * 60_000)
+  await settle()
+  expect(text()).toContain('Expired 2 minutes ago')
+  expect(text()).not.toContain('Expires')
+})
+
+test('trying again after a failed read says when it fails again', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => {
+      throw new RoamError('unavailable')
+    },
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  expect(recordedTitles()).toEqual(['Couldn’t load requests. Try again.'])
+  button('Try again')!.click()
+  await settle()
+  expect(roam.calls).toHaveLength(2)
+  expect(recordedTitles()).toHaveLength(2)
+})
+
+test('Show more that fails twice says so twice', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': ({ after }: { after?: string }) => {
+      if (after) throw new RoamError('unavailable')
+      return { rows: [request()], next: 'r1' }
+    },
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  for (const times of [1, 2]) {
+    button('Show more')!.click()
+    await settle()
+    expect(recordedTitles()).toHaveLength(times)
+  }
+})
+
+const pressDecline = (detail: number) =>
+  button('Decline')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+
+test('a double click on Decline declines one request, not the next that moves under it', async () => {
+  let rows = [request({ request: 'r1' }), request({ request: 'r2' })]
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => ({ rows }),
+    'inbox.decline': (input: { request: string }) => {
+      rows = rows.filter((row) => row.request !== input.request)
+      return {
+        accepted: true,
+        request: request({ request: input.request, outcome: { kind: 'declined', at: NOW } }),
+      }
+    },
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 2, more: false })
+  await settle()
+  const declined = () =>
+    roam.calls.filter((call) => call.op === 'inbox.decline').map((call) => call.input)
+  pressDecline(1)
+  await settle()
+  expect(document.querySelector('[data-roam-request="r1"]')).toBeNull()
+  pressDecline(2)
+  await settle()
+  expect(declined()).toEqual([{ request: 'r1' }])
+  pressDecline(0)
+  await settle()
+  expect(declined()).toEqual([{ request: 'r1' }, { request: 'r2' }])
+})
+
+test('the time left on a request in its conversation moves on', async () => {
+  const realNow = Date.now
+  const realInterval = globalThis.setInterval
+  const ticks: Array<() => void> = []
+  let now = NOW
+  Date.now = () => now
+  globalThis.setInterval = ((tick: () => void) => {
+    ticks.push(tick)
+    return 0
+  }) as never
+  try {
+    const roam = fakeRoam<RoamInboxOps>({
+      'inbox.read': () => request({ expiresAt: NOW + 30 * 60_000 }),
+    })
+    show(() => <RoamTranscriptRequest roam={roam.connection} request="r1" />)
+    roam.emit({ waiting: 1, more: false })
+    await settle()
+    expect(text()).toContain('Expires in 30 minutes')
+    now += 20 * 60_000
+    for (const tick of ticks) tick()
+    await settle()
+    expect(text()).toContain('Expires in 10 minutes')
+  } finally {
+    Date.now = realNow
+    globalThis.setInterval = realInterval
+  }
 })

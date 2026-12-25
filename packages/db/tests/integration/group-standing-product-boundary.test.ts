@@ -577,6 +577,74 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     expect(savedChannel).toEqual([{ lastReadSequence: 0 }])
   })
 
+  test('a post-join reply to a hidden message still marks its workspace unread', async () => {
+    const f = await fixture()
+    const group = await groupWithAudience(f, 'Reply across the join')
+    const reply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
+      ...sealedBody('answers a message from before the join'),
+      idempotencyKey: crypto.randomUUID(),
+      mentions: [f.member],
+      replyToMessageId: group.messageId,
+      sender: f.owner,
+    })
+    await db()
+      .update(groupAdmissions)
+      .set({ joinedSequence: reply.sequence })
+      .where(
+        and(
+          eq(groupAdmissions.channelId, group.channelId),
+          eq(groupAdmissions.userId, f.member.userId)
+        )
+      )
+
+    // History shows the reply with its reference redacted, so it is an unread message everywhere.
+    const history = await listMessagesForUser(db(), f.workspace.id, group.channelId, f.member)
+    expect(history.messages.map((message) => message.id)).toEqual([reply.id])
+    const state = (await listReadStateForUser(db(), f.workspace.id, f.member)).find(
+      (entry) => entry.channelId === group.channelId
+    )
+    expect(state).toMatchObject({ topLevelUnreadCount: 1, unread: true })
+    const summary = (await accountWorkspaceSummaries(db(), f.member)).find(
+      (entry) => entry.workspaceId === f.workspace.id
+    )
+    expect(summary).toMatchObject({ mentions: 1, unreadChannels: 1 })
+  })
+
+  test('a deleted thread root before the join leaves the visible thread counts alone', async () => {
+    const f = await fixture()
+    const group = await groupWithAudience(f, 'Deleted pre-join root')
+    const post = (threadRootMessageId?: string) =>
+      createMessage(db(), f.workspace.id, group.channelId, f.owner, {
+        ...sealedBody('thread count fixture'),
+        idempotencyKey: crypto.randomUUID(),
+        sender: f.owner,
+        ...(threadRootMessageId ? { threadRootMessageId } : {}),
+      })
+    const deletedRoot = await post()
+    await post(deletedRoot.id)
+    await deleteMessage(db(), f.workspace.id, deletedRoot.id, f.owner, deletedRoot.version)
+    const visibleRoot = await post()
+    await post(visibleRoot.id)
+    await db()
+      .update(groupAdmissions)
+      .set({ joinedSequence: visibleRoot.sequence })
+      .where(
+        and(
+          eq(groupAdmissions.channelId, group.channelId),
+          eq(groupAdmissions.userId, f.member.userId)
+        )
+      )
+
+    const state = (await listReadStateForUser(db(), f.workspace.id, f.member)).find(
+      (entry) => entry.channelId === group.channelId
+    )
+    const inbox = (await accountConversationInbox(db(), f.member)).conversations.find(
+      (entry) => entry.id === group.channelId
+    )
+    expect(state).toMatchObject({ threadUnreadCount: 1, topLevelUnreadCount: 1 })
+    expect(inbox).toMatchObject({ threadUnreadCount: 1, topLevelUnreadCount: 1 })
+  })
+
   test('cyclic message references fail closed without stalling group pagination', async () => {
     const f = await fixture()
     const group = await groupWithAudience(f, 'Cyclic reference visibility')

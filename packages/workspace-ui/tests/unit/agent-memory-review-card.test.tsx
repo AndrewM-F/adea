@@ -143,3 +143,134 @@ test('a poll that reports the same turn state reads no memory again', async () =
   await promisesSettled()
   expect(reads).toBe(2)
 })
+
+const fact = (id: string, text: string) => ({
+  id,
+  text,
+  status: 'pending',
+  revision: 1,
+  source: { channelId: 'chat' },
+})
+const mountCard = (service: object, refreshKey: () => string) => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <AgentMemoryReviewCard
+        service={service as AgentMemoryService}
+        agentId="octy"
+        agentName="Octy"
+        channelId="chat"
+        refreshKey={refreshKey()}
+      />
+    ),
+    container
+  )
+  const buttons = (label: string) =>
+    [...container.querySelectorAll('button')].filter((item) => item.textContent === label)
+  return { container, buttons, dispose }
+}
+
+test('a read sent before an answer does not bring the answered fact back', async () => {
+  const [key, setKey] = createSignal('running')
+  let late!: () => void
+  let reads = 0
+  const view = mountCard(
+    {
+      list: () => {
+        reads += 1
+        const both = { memory: [], proposals: [fact('a', 'Likes tea'), fact('b', 'Lives in Oslo')] }
+        return reads === 1
+          ? Promise.resolve(both)
+          : new Promise((resolve) => (late = () => resolve(both)))
+      },
+      review: async () => ({ memory: [], proposals: [fact('b', 'Lives in Oslo')] }),
+    },
+    key
+  )
+  try {
+    await promisesSettled()
+    setKey('completed')
+    await promisesSettled()
+    view.buttons('Save')[0]!.click()
+    await promisesSettled()
+    expect(view.container.textContent).not.toContain('Likes tea')
+    late()
+    await promisesSettled()
+    expect(view.container.textContent).not.toContain('Likes tea')
+    expect(view.container.textContent).toContain('Lives in Oslo')
+  } finally {
+    view.dispose()
+  }
+})
+
+test('a fact answered in another window leaves the card when answering it here fails', async () => {
+  let waiting = [fact('a', 'Likes tea')]
+  const view = mountCard(
+    {
+      list: async () => ({ memory: [], proposals: waiting }),
+      review: async () => {
+        throw new Error('revision conflict')
+      },
+    },
+    () => 'completed'
+  )
+  try {
+    await promisesSettled()
+    waiting = []
+    view.buttons('Save')[0]!.click()
+    await promisesSettled()
+    expect(view.container.textContent).not.toContain('Likes tea')
+  } finally {
+    view.dispose()
+  }
+})
+
+test('a new fact keeps the focus on the one being answered', async () => {
+  const [key, setKey] = createSignal('running')
+  let waiting = [fact('b', 'Lives in Oslo')]
+  const view = mountCard(
+    {
+      list: async () => ({ memory: [], proposals: waiting.map((entry) => ({ ...entry })) }),
+    },
+    key
+  )
+  try {
+    await promisesSettled()
+    const reject = view.buttons('Reject')[0]!
+    reject.focus()
+    waiting = [fact('a', 'Likes tea'), ...waiting]
+    setKey('completed')
+    await promisesSettled()
+    expect(view.buttons('Reject')).toHaveLength(2)
+    expect(document.activeElement === reject).toBe(true)
+  } finally {
+    view.dispose()
+  }
+})
+
+test('a double click on Save keeps one fact, not the next that moves under it', async () => {
+  let waiting = [fact('a', 'Likes tea'), fact('b', 'Lives in Oslo')]
+  const reviewed: string[] = []
+  const view = mountCard(
+    {
+      list: async () => ({ memory: [], proposals: waiting }),
+      review: async (_agent: string, id: string) => {
+        reviewed.push(id)
+        waiting = waiting.filter((entry) => entry.id !== id)
+        return { memory: [], proposals: waiting }
+      },
+    },
+    () => 'completed'
+  )
+  try {
+    await promisesSettled()
+    for (const detail of [1, 2]) {
+      view.buttons('Save')[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+      await promisesSettled()
+    }
+    expect(reviewed).toEqual(['a'])
+  } finally {
+    view.dispose()
+  }
+})

@@ -56,32 +56,34 @@ export function MachinesStage(props: {
       >
         {(targets) => (
           <ul class="flex flex-col gap-2" aria-label="Machines">
-            <For each={targets()}>
+            <For each={targets()} keyed={(target) => target.id}>
               {(target) => (
                 <li
                   class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border p-3"
-                  data-machine-id={target.id}
+                  data-machine-id={target().id}
                 >
                   <span class="flex shrink-0 text-muted-foreground">
-                    <HostKindIcon kind={target.kind} off={target.off} class="size-4" />
+                    <HostKindIcon kind={target().kind} off={target().off} class="size-4" />
                   </span>
                   <span class="min-w-0 flex-1 basis-48">
                     <Checkbox
-                      checked={props.selected.includes(target.id)}
-                      onChange={() => props.onChange(toggleSetupMachine(props.selected, target.id))}
+                      checked={props.selected.includes(target().id)}
+                      onChange={() =>
+                        props.onChange(toggleSetupMachine(props.selected, target().id))
+                      }
                       label={
-                        <span class="block truncate" title={target.title}>
-                          {target.title}
+                        <span class="block truncate" title={target().title}>
+                          {target().title}
                         </span>
                       }
-                      description={target.descriptor ?? undefined}
+                      description={target().descriptor ?? undefined}
                     />
                   </span>
                   <StatusChip
                     class="ms-auto"
-                    tone={REACH[target.reach].tone}
-                    label={REACH[target.reach].label}
-                    data-machine-reach={target.reach}
+                    tone={REACH[target().reach].tone}
+                    label={REACH[target().reach].label}
+                    data-machine-reach={target().reach}
                   />
                 </li>
               )}

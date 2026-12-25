@@ -8,8 +8,14 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { matchShortcut, resetShortcuts, setShortcutChord, setShortcutPlatform } =
-  await import('@adea-ai/dev-view/shortcuts')
+const {
+  forwardMovedAppChords,
+  matchShortcut,
+  resetShortcuts,
+  setShortcutChord,
+  setShortcutPlatform,
+  shortcutEntry,
+} = await import('@adea-ai/dev-view/shortcuts')
 // Written against Linux's defaults (Ctrl+Shift for the Dev chords, Alt with the tab numbers).
 setShortcutPlatform('linux')
 const { KeyboardShortcutsSettings } = await import('../../src/keyboard-shortcuts-settings')
@@ -115,6 +121,52 @@ describe('Keyboard shortcuts page', () => {
     expect(button(CHANGE_UNREAD)!.textContent).toBe('Change')
   })
 
+  test('keys pressed for a new shortcut run nothing, and are the keys that are read', async () => {
+    const { container, button } = mount()
+    // The Agent view listens on the window before this page opens, and so does the listener that
+    // passes a moved Search on at its old keys.
+    let marked = 0
+    const agentView = (event: KeyboardEvent) => {
+      if (matchShortcut(event, 'agent.mark-all-read')) marked += 1
+    }
+    window.addEventListener('keydown', agentView, true)
+    disposers.push(() => window.removeEventListener('keydown', agentView, true))
+    disposers.push(forwardMovedAppChords())
+    setShortcutChord('app.search', { ctrl: true, shift: true, key: 'y' })
+
+    button(CHANGE_UNREAD)!.click()
+    await waitFor(() => container.textContent!.includes('Press the new keys'), 'the prompt')
+    press({ key: 'a', ctrlKey: true, shiftKey: true })
+    await waitFor(() => container.textContent!.includes('Mark everything as read”'), 'the refusal')
+    press({ key: 'y', ctrlKey: true, shiftKey: true })
+    await waitFor(() => container.textContent!.includes('Search the workspace”'), 'the refusal')
+    expect(shortcutEntry('agent.mark-unread').chord).toEqual({ key: 'u', alt: true, shift: true })
+    expect(marked).toBe(0)
+    press({ key: 'Escape' })
+    await waitFor(() => button(CHANGE_UNREAD)!.textContent === 'Change', 'the cancel')
+    press({ key: 'a', ctrlKey: true, shiftKey: true })
+    expect(marked).toBe(1)
+  })
+
+  test('AltGr is a modifier: pressing it alone is not a shortcut', async () => {
+    const { container, button } = mount()
+    const change = 'Change the shortcut for Discard the focused change'
+    button(change)!.click()
+    await waitFor(() => container.textContent!.includes('Press the new keys'), 'the prompt')
+    // On Windows AltGr reports itself with Ctrl and Alt held.
+    press({ key: 'AltGraph', code: 'AltRight', ctrlKey: true, altKey: true })
+    press({ key: 'x', code: 'KeyX', ctrlKey: true, altKey: true })
+    await waitFor(() => button(change)!.textContent === 'Change', 'the new keys')
+    expect(shortcutEntry('focus.changes-discard').chord).toEqual({
+      key: 'x',
+      ctrl: true,
+      alt: true,
+    })
+    expect(setShortcutChord('focus.changes-discard', { key: 'altgraph' })).toMatchObject({
+      ok: false,
+    })
+  })
+
   test('Reset all appears once something changed and clears every change', async () => {
     const { container, button } = mount()
     const resetAll = () =>
@@ -143,6 +195,46 @@ describe('Keyboard shortcuts page', () => {
       () => button('Turn off the shortcut for Close the focused pane') !== null,
       'the reset'
     )
+  })
+
+  test('a group put back on keys another shortcut took says so, as that shortcut does', async () => {
+    const { container } = mount()
+    setShortcutChord('dev.tab-go', null)
+    expect(setShortcutChord('dev.new-terminal', { alt: true, key: '3' })).toEqual({ ok: true })
+    resetShortcuts('dev.tab-go')
+    const row = (label: string) =>
+      [...container.querySelectorAll('[data-slot="settings-row"]')].find((candidate) =>
+        candidate.textContent!.startsWith(label)
+      )!.textContent
+    await waitFor(() => row('New tab')!.includes('Also used by Go to tab 3.'), 'the clash')
+    expect(row('Go to tab')).toContain('Also used by New tab.')
+  })
+
+  test('going to the search while a row waits for keys types there', async () => {
+    const { container, button } = mount()
+    button(CHANGE_UNREAD)!.click()
+    await waitFor(() => container.textContent!.includes('Press the new keys'), 'the prompt')
+    container.querySelector('input')!.focus()
+    await waitFor(() => button(CHANGE_UNREAD)!.textContent === 'Change', 'the cancel')
+    // Not taken as a refused chord: the key reaches the field.
+    expect(press({ key: 't' })).toBe(true)
+    expect(container.textContent).not.toContain('Hold a modifier')
+  })
+
+  test('the search finds keys as people type them', async () => {
+    const { container } = mount()
+    const labels = () =>
+      [...container.querySelectorAll('[data-slot="settings-row-label"]')].map((l) => l.textContent)
+    const search = async (text: string) => {
+      const input = container.querySelector('input')!
+      input.value = text
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      const all = labels().length
+      await waitFor(() => labels().length !== all, `the rows for ${text}`)
+      return labels()
+    }
+    expect(await search('Ctrl+Shift+T')).toEqual(['New tab', 'Previous open file'])
+    expect(await search('ctrl+k')).toEqual(['Search the workspace'])
   })
 
   test('a chord the desktop takes first is named on its row', async () => {

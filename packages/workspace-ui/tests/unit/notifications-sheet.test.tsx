@@ -222,6 +222,105 @@ test('an answer that failed brings its item back', async () => {
   expect(button('Approve: Run the migration')).toBeDefined()
 })
 
+const approval = (id: string, title: string) => ({
+  id,
+  who: 'Lead',
+  title,
+  need: 'Approval',
+  since: '2026-12-02T11:55:00Z',
+  choices: [
+    { id: 'approve', label: 'Approve', primary: true },
+    { id: 'deny', label: 'Deny' },
+  ],
+})
+
+test('a refresh of the list keeps the keyboard where it was', async () => {
+  const { createSignal } = await import('solid-js')
+  const list = () => [approval('lead:d1:a1', 'Run the migration'), approval('lead:d2:a1', 'Tag it')]
+  const [items, setItems] = createSignal<ReturnType<typeof list>>(list())
+  dispose = render(
+    () => <NotificationsSheet open onOpenChange={() => undefined} now={NOW} items={items()} />,
+    document.body
+  )
+  await settle()
+  const focused = button('Deny: Tag it')!
+  focused.focus()
+  expect(document.activeElement).toBe(focused)
+  // The host reads its sources every 30 s and hands over new objects each time.
+  setItems([approval('lead:d3:a1', 'Publish'), ...list()])
+  await settle()
+  expect(button('Approve: Publish')).toBeDefined()
+  expect(focused.isConnected).toBe(true)
+  expect(document.activeElement).toBe(focused)
+  // What changed is still drawn.
+  setItems(list().map((item) => ({ ...item, title: `${item.title} now` })))
+  await settle()
+  expect(button('Deny: Tag it now')).toBe(focused)
+})
+
+test('ages move on while the sheet stays open', async () => {
+  const realNow = Date.now
+  const realInterval = globalThis.setInterval
+  const ticks: Array<() => void> = []
+  let now = NOW
+  Date.now = () => now
+  globalThis.setInterval = ((tick: () => void) => {
+    ticks.push(tick)
+    return 0
+  }) as never
+  try {
+    dispose = render(
+      () => (
+        <NotificationsSheet
+          open
+          onOpenChange={() => undefined}
+          items={[approval('lead:d1:a1', 'Run the migration')]}
+        />
+      ),
+      document.body
+    )
+    await settle()
+    expect(entry('lead:d1:a1')?.textContent).toContain('5m')
+    now += 60 * 60_000
+    for (const tick of ticks) tick()
+    await settle()
+    expect(entry('lead:d1:a1')?.textContent).toContain('1h')
+  } finally {
+    Date.now = realNow
+    globalThis.setInterval = realInterval
+  }
+})
+
+const press = (name: string, detail: number) =>
+  button(name)!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+
+test('a double click on Approve answers one item, not the next that moves under it', async () => {
+  const answers: string[] = []
+  dispose = render(
+    () => (
+      <NotificationsSheet
+        open
+        onOpenChange={() => undefined}
+        now={NOW}
+        items={[approval('lead:d1:a1', 'Run the migration'), approval('lead:d2:a1', 'Tag it')]}
+        onAnswer={(id, choice) => answers.push(`${id}=${choice}`)}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  press('Approve: Run the migration', 1)
+  await settle()
+  // The next row has moved up under the pointer by the second click.
+  press('Approve: Tag it', 2)
+  await settle()
+  expect(answers).toEqual(['lead:d1:a1=approve'])
+  // The keyboard's press carries no click count.
+  press('Approve: Tag it', 0)
+  await settle()
+  expect(answers).toEqual(['lead:d1:a1=approve', 'lead:d2:a1=approve'])
+})
+
 const titleOf = (id: string) =>
   document.querySelector<HTMLElement>(`[data-notification="${id}"] [data-slot="item-title"]`)!
 

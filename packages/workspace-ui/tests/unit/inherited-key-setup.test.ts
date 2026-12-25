@@ -9,6 +9,8 @@ import {
   inheritMachineKeys,
   resetInheritedKeySetup,
 } from '../../src/inherited-key-setup'
+import { pickedProviderKey } from '../../src/provider-key-choice'
+import { keyInUse } from '../../src/providers-model'
 
 const copy: ApiProviderKey = {
   credentialId: 'crd_01JABCDEF0123456789ABCDEFG',
@@ -77,5 +79,56 @@ describe('inherited machine keys', () => {
     const down = client({ fail: true })
     await inheritMachineKeys(down.api, queryClient, 'other')
     expect(down.calls).toEqual(['sync'])
+  })
+})
+
+const named = (letter: string, day: number): ApiProviderKey => ({
+  ...copy,
+  credentialId: `crd_01J${letter.repeat(23)}`,
+  connectorRef: `connector:openai:${letter.toLowerCase()}`,
+  createdAt: `2026-12-${day}T12:00:00.000Z`,
+})
+
+describe('several machine keys of one provider', () => {
+  const older = named('A', 10)
+  const newer = named('B', 11)
+  const connection = { connectionRef: 'made', provider: 'openai', status: 'active', models: [] }
+
+  /** The keys models were set up from, for a workspace that holds `held` and is given `added`. */
+  async function setUpFrom(workspaceId: string, held: ApiProviderKey[], added: ApiProviderKey[]) {
+    const registered: string[] = []
+    let connections: unknown[] = held.length > 0 ? [connection] : []
+    let defaults: unknown = { revision: 1, lead: { connectionRef: 'made', providerModel: 'gpt' } }
+    const api = {
+      syncMachineProviderKeys: async () => ({ inherited: [...held, ...added], changed: added }),
+      listModelConnections: async () => ({
+        availability: 'available',
+        canManage: true,
+        target: null,
+        connections,
+      }),
+      getWorkspaceModelDefaults: async () => ({ defaults }),
+      createModelConnection: async (_workspace: string, input: { credentialRef: string }) => {
+        registered.push(input.credentialRef)
+        connections = [connection]
+        return { connection }
+      },
+      setWorkspaceModelDefaults: async (_workspace: string, input: unknown) => (defaults = input),
+    } as unknown as AgentHqApiClient
+    await inheritMachineKeys(api, new QueryClient(), workspaceId)
+    return registered
+  }
+
+  test('a new workspace sets up the key Providers shows as in use', async () => {
+    const group = { provider: 'openai', keys: [older, newer] }
+    expect(await setUpFrom('several-new', [], [older, newer])).toEqual([
+      keyInUse(group, pickedProviderKey('several-new', 'openai')).credentialId,
+    ])
+  })
+
+  test('a key added for another workspace is not shown as the one in use', async () => {
+    const group = { provider: 'openai', keys: [older, newer] }
+    expect(await setUpFrom('several-held', [older], [newer])).toEqual([])
+    expect(keyInUse(group, pickedProviderKey('several-held', 'openai'))).toBe(older)
   })
 })

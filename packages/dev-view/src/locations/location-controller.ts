@@ -126,7 +126,9 @@ export function createLocationController(input: {
     picks += 1
     setSelectedId(terminalId)
   }
-  const [busy, setBusy] = createSignal(false)
+  /** The folders with a start on its way: one machine's slow answer holds up no other folder. */
+  const [starting, setStarting] = createSignal<ReadonlySet<string>>(new Set())
+  const busy = () => starting().has(input.location().rootId)
   // A failed start stays until the next start; a failed read of the list clears on the next good read.
   const [error, setError] = createSignal<string | undefined>()
   const [readError, setReadError] = createSignal<string | undefined>()
@@ -240,7 +242,7 @@ export function createLocationController(input: {
     const ref = input.location()
     const startedAt = Date.now()
     const picksBefore = picks
-    setBusy(true)
+    setStarting((roots) => new Set(roots).add(ref.rootId))
     setError(undefined)
     try {
       const created = (await send(metadata, {
@@ -259,7 +261,7 @@ export function createLocationController(input: {
         machineStatusFor(scope).observeOne(ref.machine, 'unreachable', startedAt)
       if (stillHere(ref)) setError(failureMessage(caught, fallback))
     } finally {
-      setBusy(false)
+      setStarting((roots) => new Set([...roots].filter((root) => root !== ref.rootId)))
     }
   }
 

@@ -382,6 +382,11 @@ describe('reminder due dates', () => {
     expect([tomorrow.getDate(), tomorrow.getHours()]).toEqual([14, 9])
   })
 
+  test('Today stays today in the last hour of the day', () => {
+    const due = new Date(homeReminderDue('today', new Date(2026, 5, 10, 23, 30)))
+    expect(due).toEqual(new Date(2026, 5, 10, 23, 59))
+  })
+
   test('labels read Today, Tomorrow, a weekday or a date; past due is overdue', () => {
     expect(homeReminderDueLabel(at(13, 15), now)).toMatchObject({ overdue: false })
     expect(homeReminderDueLabel(at(13, 15), now)!.label.startsWith('Today')).toBe(true)
@@ -550,9 +555,11 @@ describe('reminder picker', () => {
     expect([moved.getDate(), moved.getHours(), moved.getMinutes()]).toEqual([9, 17, 30])
   })
 
-  test('a picked time keeps the chosen day, else today', () => {
+  test('a picked time keeps the chosen day, else today, or tomorrow once it has passed', () => {
     const fresh = new Date(homeReminderAt(undefined, now, { time: '18:30' }))
     expect([fresh.getDate(), fresh.getHours(), fresh.getMinutes()]).toEqual([5, 18, 30])
+    const passed = new Date(homeReminderAt(undefined, now, { time: '00:00' }))
+    expect([passed.getDate(), passed.getHours()]).toEqual([6, 0])
     const current = new Date(2026, 11, 8, 9, 0).toISOString()
     expect(homeReminderTime(homeReminderAt(current, now, { time: '07:00' }))).toBe('07:00')
     expect(new Date(homeReminderAt(current, now, { time: '07:00' })).getDate()).toBe(8)

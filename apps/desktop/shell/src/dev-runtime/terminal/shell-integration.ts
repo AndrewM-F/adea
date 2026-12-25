@@ -44,6 +44,21 @@ function sh(strings: TemplateStringsArray, ...values: unknown[]): string {
   return String.raw(strings, ...values).replaceAll('\\${', '${')
 }
 
+/**
+ * Sent when a command ended: what a program that was killed, or quit without cleaning up, left on.
+ * Its alternate screen kept its last picture up with no prompt, for every viewer, and mouse and
+ * focus reports were typed at the prompt. The cursor is saved first, so leaving an alternate screen
+ * that is not on puts it back where it is.
+ */
+const LEFT_ON = [
+  '7',
+  '[?1049l',
+  ...[1000, 1002, 1003, 1004, 1006, 2026, 2031].map((mode) => `[?${mode}l`),
+  '[=0u',
+  '[?25h',
+]
+const RESET_LEFT_ON = LEFT_ON.map((sequence) => `\\e${sequence}`).join('')
+
 /** The prompt the wrapper leaves in place. */
 export type PromptMode = 'adea' | 'shell'
 
@@ -89,14 +104,20 @@ NR == 2 + 2 * schema && table && $0 ~ "^\"trunk[(][)]\" = \"[A-Za-z0-9._/-]+@[A-
 END { exit !(trunk && !other && size < 1024) }`
 
 const ZSH_HOOKS = sh`
+ # Read without the person's aliases: a global one (alias -g G='| grep') would change these lines.
+ [[ -o aliases ]] && _adea_aliases=1
+ builtin unsetopt aliases
+ _adea_init() {
+ emulate -L zsh
  _adea_key="$(<"$ADEA_SHELL_KEY_FILE")" 2>/dev/null
  typeset -g _adea_helpers="$ADEA_SHELL_HELPERS" _adea_cache="$ADEA_SHELL_CACHE"
  builtin unset ADEA_SHELL_KEY_FILE ADEA_SHELL_HELPERS ADEA_SHELL_CACHE
  if [[ -n "$_adea_key" ]]; then
   typeset -gi _adea_n=0 _adea_running=0
+  typeset -g _adea_node_path='' _adea_top_pwd='' _adea_top=''
   zmodload -F zsh/datetime p:EPOCHSECONDS 2>/dev/null
   typeset -g _adea_mode="$ADEA_PROMPT_MODE"
-  _adea_emit() { (( ++_adea_n )); builtin printf '\e]6973;%s;%d;%s;%s\a' "$_adea_key" $_adea_n "$1" "\${2//[[:cntrl:]]/ }"; }
+  _adea_emit() { (( ++_adea_n )); builtin printf '\e]6973;%s;%d;%s;%s\a' "$_adea_key" $_adea_n "$1" "\${\${2[1,2000]}//[[:cntrl:]]/ }"; }
   _adea_branch() { command git symbolic-ref --short -q HEAD 2>/dev/null || command git rev-parse --short -q HEAD 2>/dev/null; }
   _adea_node() {
    [[ "$PATH" == "$_adea_node_path" ]] && return
@@ -150,7 +171,10 @@ const ZSH_HOOKS = sh`
    [[ -n "$_adea_cache" ]] || return
    if [[ "$PWD" != "$_adea_top_pwd" ]]; then _adea_top_pwd="$PWD"; _adea_top="$(command git -c safe.bareRepository=explicit rev-parse --show-toplevel 2>/dev/null)"; fi
    if [[ -z "$_adea_top" ]]; then _adea_x pr ""; return; fi
-   f="$_adea_cache/\${_adea_top//\//%}@\${b//\//%}"
+   f="\${_adea_top//\//%}@\${b//\//%}"
+   # A long path and branch together would pass the 255 bytes a file name can have.
+   (( \${#f} > 200 )) && f="\${f[-200,-1]}"
+   f="$_adea_cache/$f"
    now="\${EPOCHSECONDS:-$(command date +%s)}"
    [[ -r "$f" ]] && { IFS= read -r t; IFS= read -r url; IFS= read -r num; } < "$f"
    _adea_x pr "\${num:+$url|$num}"
@@ -162,7 +186,10 @@ const ZSH_HOOKS = sh`
   }
   _adea_precmd() {
    local s=$? b
+   # The person's options (set -e, set -u, ksh_arrays, warn_create_global) are not the hooks'.
+   emulate -L zsh +x
    if (( _adea_running )); then
+    builtin printf '${RESET_LEFT_ON}'
     _adea_emit D $s; _adea_running=0
     # ADEA view: one blank row after the output, the space between two command blocks.
     [[ "$_adea_mode" == adea ]] && builtin printf '\n'
@@ -174,15 +201,28 @@ const ZSH_HOOKS = sh`
    _adea_context "$b"
    _adea_emit A ""
   }
-  _adea_preexec() { _adea_running=1; _adea_emit C "$1"; }
-  _adea_blank_prompt() { PS1=''; RPS1=''; RPROMPT=''; }
+  _adea_preexec() { emulate -L zsh +x; _adea_running=1; _adea_emit C "$1"; }
+  # powerlevel10k keeps its hook last and draws its prompt again; ADEA draws the prompt here.
+  _adea_has_p10k() { emulate -L zsh; (( \${precmd_functions[(I)_p9k_*]} && $+functions[powerlevel10k_plugin_unload] )); }
+  _adea_no_p10k() {
+   _adea_has_p10k || return 0
+   if (( \${+__p9k_instant_prompt_active} )); then p10k clear-instant-prompt; builtin setopt prompt_cr prompt_sp; fi
+   powerlevel10k_plugin_unload
+  }
+  _adea_blank_prompt() { _adea_no_p10k; PS1=''; RPS1=''; RPROMPT=''; }
   typeset -ga precmd_functions preexec_functions
   precmd_functions=(_adea_precmd \${precmd_functions:#_adea_precmd})
   preexec_functions+=(_adea_preexec)
   if [[ "$ADEA_PROMPT_MODE" == adea ]]; then precmd_functions+=(_adea_blank_prompt); fi
   _adea_emit S "zsh;$ADEA_PROMPT_MODE"
  fi
+ }
+ _adea_init
+ builtin unfunction _adea_init
+ [[ "\${ADEA_PROMPT_MODE-}" == adea && -n "\${_adea_key-}" ]] && _adea_no_p10k
  builtin unset ADEA_PROMPT_MODE
+ [[ -n "\${_adea_aliases-}" ]] && builtin setopt aliases
+ builtin unset _adea_aliases
 `
 
 /** zsh reads $ZDOTDIR/.zshenv, .zprofile, .zshrc, .zlogin; each one hands over to the person's own. */
@@ -190,11 +230,13 @@ function zshFile(name: '.zshenv' | '.zprofile' | '.zshrc' | '.zlogin'): string {
   const own = sh`
  _adea_dir="$ZDOTDIR"
  ZDOTDIR="\${ADEA_USER_ZDOTDIR:-$HOME}"
+ # macOS's /etc/zshrc has just put the history file in ZDOTDIR, which was the wrapper's folder.
+ [[ "\${HISTFILE-}" == "$_adea_dir"/* ]] && HISTFILE="$ZDOTDIR/\${HISTFILE##*/}"
  [[ -r "$ZDOTDIR/${name}" ]] && builtin source "$ZDOTDIR/${name}"
  ADEA_USER_ZDOTDIR="$ZDOTDIR"
 `
   const restore = sh`
- if [[ -n "$ADEA_ZDOTDIR_WAS_SET" || "$ADEA_USER_ZDOTDIR" != "$HOME" ]]; then
+ if [[ -n "\${ADEA_ZDOTDIR_WAS_SET-}" || "$ADEA_USER_ZDOTDIR" != "$HOME" ]]; then
   builtin export ZDOTDIR="$ADEA_USER_ZDOTDIR"
  else
   builtin unset ZDOTDIR
@@ -218,10 +260,12 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
   elif [[ -r "$HOME/.bash_login" ]]; then builtin source "$HOME/.bash_login"
   elif [[ -r "$HOME/.profile" ]]; then builtin source "$HOME/.profile"
   fi
-  [[ "$ADEA_SHELL_BANNER_NOWRAP" == 1 ]] && builtin printf '\e[?7h'
+  [[ "\${ADEA_SHELL_BANNER_NOWRAP-}" == 1 ]] && builtin printf '\e[?7h'
  else
   [[ -r "$HOME/.bashrc" ]] && builtin source "$HOME/.bashrc"
  fi
+ # Startup files may leave set -e, -u or -x on; the wrapper runs without them and puts them back.
+ _adea_flags=$-; builtin set +eux
  builtin unset ADEA_SHELL_LOGIN ADEA_SHELL_BANNER_NOWRAP
  # A sandbox's guest image sets up no colour for ls and grep: a desktop's own bashrc does.
  if [[ "$ADEA_SHELL_COLORS" == 1 ]]; then
@@ -239,22 +283,49 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
  builtin unset ADEA_SHELL_KEY_FILE ADEA_SHELL_HELPERS ADEA_SHELL_CACHE
  if [[ -n "$_adea_key" ]]; then
   _adea_n=0; _adea_running=0; _adea_ready=0; _adea_mode="$ADEA_PROMPT_MODE"
-  _adea_emit() { _adea_n=$((_adea_n + 1)); local p="$2"; p="\${p//[[:cntrl:]]/ }"; builtin printf '\e]6973;%s;%d;%s;%s\a' "$_adea_key" "$_adea_n" "$1" "$p"; }
+  # _adea_seen: the history number at the last prompt. _adea_entered: PS0 saw a command being run.
+  # _adea_void: always empty.
+  _adea_seen=''; _adea_num=''; _adea_text=''; _adea_entered=0; _adea_ps0_on=0; _adea_void=''
+  _adea_node_path=''; _adea_top_pwd=''; _adea_top=''
+  _adea_emit() { _adea_n=$((_adea_n + 1)); local p="\${2:0:2000}"; p="\${p//[[:cntrl:]]/ }"; builtin printf '\e]6973;%s;%d;%s;%s\a' "$_adea_key" "$_adea_n" "$1" "$p"; }
   _adea_branch() { command git symbolic-ref --short -q HEAD 2>/dev/null || command git rev-parse --short -q HEAD 2>/dev/null; }
+  # The person's set -e, -u and -x are off while a hook runs. Its error output goes nowhere.
+  _adea_restore() { case "$1" in *e*) builtin set -e ;; esac; case "$1" in *u*) builtin set -u ;; esac; case "$1" in *x*) builtin set -x ;; esac; }
+  # Output with no final newline leaves the cursor in its row. As many spaces as columns reach the
+  # next row only from there, so a block always ends below its output (zsh does this itself). A
+  # COLUMNS from before a resize would clear that output instead: a subshell under checkwinsize
+  # makes bash read the size again.
+  _adea_fresh_row() {
+   if ! builtin shopt -q checkwinsize; then builtin shopt -s checkwinsize; ( : ); builtin shopt -u checkwinsize; fi
+   [[ "\${COLUMNS:-0}" -gt 0 ]] && builtin printf '\e[0m%*s\r\e[K' "$COLUMNS" ''
+  }
   _adea_precmd() {
-   local s=$?
+   local s=$? flags=$- b
+   builtin set +eux
+   # bash before 4.4 has no PS0, and its DEBUG trap misses ( subshells ) and function definitions:
+   # their exit code is still told here.
+   if [[ $_adea_ready == 1 && $_adea_ps0_on == 0 ]]; then
+    _adea_last
+    if [[ "$_adea_num" != "$_adea_seen" ]]; then _adea_emit C "$_adea_text"; _adea_running=1; fi
+   fi
    _adea_ready=0
    if [[ $_adea_running == 1 ]]; then
+    builtin printf '${RESET_LEFT_ON}'
+    [[ "$_adea_mode" == adea ]] && _adea_fresh_row
     _adea_emit D "$s"; _adea_running=0
     [[ "$_adea_mode" == adea ]] && builtin printf '\n'
    fi
+   _adea_hook
    _adea_emit P "$PWD"
-   local b; b="$(_adea_branch)"
+   b="$(_adea_branch)"
    _adea_emit G "$b"
    _adea_node
    _adea_context "$b"
+   _adea_restore "$flags"
+   # A failing status would end a shell that has set -e.
+   case "$flags" in *e*) return 0 ;; esac
    return $s
-  }
+  } 2>/dev/null
   # jj reads settings stored inside a repository and has no option to ignore them, so it runs only
   # where there are none but the ones jj wrote itself; otherwise the chip says "jj". .jj/repo is a
   # folder or, in a second workspace, a file holding the path of one. jj starts in the folder that
@@ -301,7 +372,10 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
    [[ -n "$_adea_cache" ]] || return 0
    if [[ "$PWD" != "$_adea_top_pwd" ]]; then _adea_top_pwd="$PWD"; _adea_top="$(command git -c safe.bareRepository=explicit rev-parse --show-toplevel 2>/dev/null)"; fi
    if [[ -z "$_adea_top" ]]; then _adea_x pr ""; return 0; fi
-   f="$_adea_cache/\${_adea_top//\//%}@\${b//\//%}"
+   f="\${_adea_top//\//%}@\${b//\//%}"
+   # A long path and branch together would pass the 255 bytes a file name can have.
+   [[ \${#f} -gt 200 ]] && f="\${f:\${#f}-200}"
+   f="$_adea_cache/$f"
    now="\${EPOCHSECONDS:-$(command date +%s)}"
    [[ -r "$f" ]] && { IFS= read -r t; IFS= read -r url; IFS= read -r num; } < "$f"
    _adea_x pr "\${num:+$url|$num}"
@@ -319,28 +393,87 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
   }
   _adea_prompt_ready() {
    if [[ "$_adea_mode" == adea ]]; then PS1=''; fi
+   _adea_last
+   _adea_seen="$_adea_num"; _adea_entered=0
+   case "\${PS0-}" in *_adea_ps0*) _adea_ps0_on=1 ;; *) _adea_ps0_on=0 ;; esac
    _adea_emit A ""
    _adea_ready=1
+  } 2>/dev/null
+  # The newest history entry: its number and its text.
+  _adea_last() {
+   local h
+   h="$(HISTTIMEFORMAT= builtin history 1)"
+   h="\${h#"\${h%%[![:space:]]*}"}"
+   _adea_num="\${h%%[!0-9]*}"
+   h="\${h#*[[:space:]]}"
+   _adea_text="\${h#"\${h%%[![:space:]]*}"}"
   }
-  _adea_commandline() {
-   local line
-   line="$(HISTTIMEFORMAT= builtin history 1)"
-   line="\${line#"\${line%%[![:space:]]*}"}"
-   line="\${line#*[[:space:]]}"
-   line="\${line#"\${line%%[![:space:]]*}"}"
-   builtin printf '%s' "$line"
-  }
+  # Whether PS0 told the command: it is new in the history. One HISTCONTROL or HISTIGNORE kept out
+  # is told by the DEBUG trap, but for a repeated ( subshell ), which that trap never sees.
+  _adea_told() { [[ -n "$_adea_num" ]] && [[ "$_adea_num" != "$_adea_seen" || "$_adea_text" == '('* ]]; }
+  _adea_ps0() { builtin set +eux; _adea_last; if _adea_told; then _adea_emit C "$_adea_text"; fi; } 2>/dev/null
   _adea_preexec() {
-   [[ $_adea_ready == 1 ]] || return 0
-   [[ -n "\${COMP_LINE-}" ]] && return 0
-   _adea_ready=0
-   _adea_running=1
-   _adea_emit C "$(_adea_commandline)"
+   local flags=$- command="$BASH_COMMAND"
+   builtin set +eux
+   if [[ $_adea_ps0_on == 1 ]]; then
+    # Only a command line starts a command: a key binding, or a program another tool added after
+    # the prompt hook, reaches this trap without PS0.
+    if [[ $_adea_entered == 1 ]]; then
+     _adea_entered=0; _adea_ready=0
+     _adea_last
+     _adea_told || _adea_emit C "$(_adea_commandline "$command")"
+    fi
+   elif [[ $_adea_ready == 1 && -z "\${COMP_LINE-}" && -z "\${READLINE_LINE+x}" ]]; then
+    _adea_ready=0; _adea_running=1
+    _adea_last
+    _adea_emit C "$(_adea_commandline "$command")"
+   fi
+   _adea_restore "$flags"
+   return 0
+  } 2>/dev/null
+  # The line as typed; the command itself when the line was kept out of the history.
+  _adea_commandline() {
+   if [[ -n "$_adea_num" ]] && [[ "$_adea_num" != "$_adea_seen" || "$_adea_text" == *"$1"* ]]; then builtin printf '%s' "$_adea_text"
+   else builtin printf '%s' "$1"; fi
+  }
+  # The person's part of a PROMPT_COMMAND value. A tool may have added right behind a hook ("; x").
+  _adea_own() {
+   local nl=$'\n' c="$1"
+   c="\${c//_adea_precmd$nl/}"
+   c="\${c%"\${nl}_adea_prompt_ready"}"
+   _adea_text="\${c//_adea_prompt_ready/:}"
+  }
+  # Puts the two hooks first and last in PROMPT_COMMAND, again after a tool added to it or a
+  # reloaded startup file replaced it. Joined by line breaks: the person's own may end in ";".
+  _adea_hook() {
+   local nl=$'\n' c joined='' kind
+   local -a list
+   kind="$(builtin declare -p PROMPT_COMMAND 2>/dev/null)"
+   # A child bash has no hooks to call.
+   builtin export -n PROMPT_COMMAND
+   if [[ "$kind" == "declare -a"* && ( \${BASH_VERSINFO[0]} -gt 5 || ( \${BASH_VERSINFO[0]} == 5 && \${BASH_VERSINFO[1]} -ge 1 ) ) ]]; then
+    [[ "\${PROMPT_COMMAND[0]-}" == _adea_precmd && "\${PROMPT_COMMAND[\${#PROMPT_COMMAND[@]}-1]-}" == _adea_prompt_ready ]] && return 0
+    list=()
+    for c in "\${PROMPT_COMMAND[@]}"; do
+     _adea_own "$c"; c="$_adea_text"
+     [[ -z "$c" || "$c" == _adea_precmd || "$c" == : ]] || list[\${#list[@]}]="$c"
+    done
+    PROMPT_COMMAND=(_adea_precmd "\${list[@]}" _adea_prompt_ready)
+    return 0
+   fi
+   c="\${PROMPT_COMMAND-}"
+   [[ "$c" == _adea_precmd$nl* && "$c" == *\${nl}_adea_prompt_ready ]] && return 0
+   _adea_own "$c"; c="$_adea_text"
+   joined="_adea_precmd$nl"
+   [[ -n "$c" ]] && joined="$joined$c$nl"
+   PROMPT_COMMAND="\${joined}_adea_prompt_ready"
+   return 0
   }
   if [[ -n "$(builtin declare -F __bp_preexec_invoke_exec)" ]]; then
    # bash-preexec is already loaded: join its hook lists instead of taking the DEBUG trap.
+   _adea_hook() { :; }
    _adea_bp_precmd() { _adea_precmd; _adea_prompt_ready; }
-   _adea_bp_preexec() { _adea_ready=1; _adea_running=1; _adea_emit C "$1"; }
+   _adea_bp_preexec() { _adea_ready=0; _adea_last; if [[ $_adea_ps0_on == 1 ]] && _adea_told; then return 0; fi; _adea_running=1; _adea_emit C "$1"; }
    precmd_functions=(_adea_bp_precmd "\${precmd_functions[@]}")
    preexec_functions+=(_adea_bp_preexec)
   else
@@ -349,21 +482,42 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
     _adea_previous_debug="\${_adea_previous_debug#trap -- }"
     _adea_previous_debug="\${_adea_previous_debug% DEBUG}"
     builtin eval "_adea_previous_debug=$_adea_previous_debug"
+    # With set -o posix, a trap nobody set reads "-".
+    [[ "$_adea_previous_debug" == - ]] && _adea_previous_debug=''
    fi
+   # Runs before every command. $_ is passed last, so it is still $_ to the command itself.
    _adea_debug() {
-    case "$BASH_COMMAND" in _adea_*) ;; *) _adea_preexec ;; esac
-    if [[ -n "$_adea_previous_debug" ]]; then builtin eval "$_adea_previous_debug"; fi
+    case "$BASH_COMMAND" in
+     _adea_*) ;;
+     *)
+      # A reloaded startup file that replaced PROMPT_COMMAND: its first command runs at the prompt.
+      if [[ $_adea_running == 1 && $_adea_entered == 0 && "\${PROMPT_COMMAND-}" != _adea_* && "\${PROMPT_COMMAND-}" == "$BASH_COMMAND"* ]]; then
+       _adea_status "$1"; _adea_precmd; _adea_prompt_ready
+      # The other commands of a running line (a long loop) stop here.
+      elif [[ $_adea_entered == 1 || $_adea_ready == 1 ]]; then _adea_preexec
+      fi
+      if [[ -n "$_adea_previous_debug" ]]; then builtin eval ': "\${2-}"; '"$_adea_previous_debug"; fi ;;
+    esac
    }
-   builtin trap '_adea_debug' DEBUG
-   if [[ "$(builtin declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
-    PROMPT_COMMAND=(_adea_precmd "\${PROMPT_COMMAND[@]}" _adea_prompt_ready)
-   else
-    PROMPT_COMMAND="_adea_precmd\${PROMPT_COMMAND:+; $PROMPT_COMMAND}; _adea_prompt_ready"
-   fi
+   _adea_status() { return "\${1:-0}"; }
+   builtin trap '_adea_debug "$?" "$_"' DEBUG
+   _adea_hook
+  fi
+  # bash 4.4 and later expands PS0 once for each command line it runs, before it starts, ( subshells ) too.
+  if [[ \${BASH_VERSINFO[0]} -lt 4 || ( \${BASH_VERSINFO[0]} == 4 && \${BASH_VERSINFO[1]} -lt 4 ) ]]; then
+   # The bash that comes with macOS knows no bracketed paste, which ADEA sends several lines in:
+   # it would read the marks as text.
+   builtin bind '"\e[200~": ""' 2>/dev/null
+   builtin bind '"\e[201~": ""' 2>/dev/null
+  elif builtin shopt -q promptvars; then
+   PS0="\${PS0-}"'$(_adea_ps0)\${_adea_void:$((_adea_n+=1,_adea_entered=1,_adea_running=1)):0}'
   fi
   _adea_emit S "bash;$_adea_mode"
  fi
  builtin unset ADEA_PROMPT_MODE
+ case "$_adea_flags" in *u*) builtin set -u ;; esac
+ case "$_adea_flags" in *x*) builtin set -x ;; esac
+ case "$_adea_flags" in *e*) builtin set -e ;; esac
 `
 
 const FISH_INIT = sh`# Adea shell integration. Your own config has already loaded unchanged.
@@ -379,12 +533,21 @@ if test -n "$__adea_key"
     set -g __adea_mode "$ADEA_PROMPT_MODE"
     function __adea_emit
         set -g __adea_n (math $__adea_n + 1)
-        set -l payload (string replace -ra '[[:cntrl:]]' ' ' -- "$argv[2]")
+        set -l payload (string replace -ra '[[:cntrl:]]' ' ' -- (string sub -l 2000 -- "$argv[2]" | string collect) | string collect)
         printf '\e]6973;%s;%d;%s;%s\a' $__adea_key $__adea_n $argv[1] "$payload"
     end
     function __adea_postexec --on-event fish_postexec
         set -l s $status
         set -g __adea_running 0
+        printf '${RESET_LEFT_ON}'
+        # A block ends on a fresh row, as in the bash wrapper.
+        if test "$__adea_mode" = adea
+            # $COLUMNS is still the old one when the pane was resized while the command ran.
+            set -l size (command stty size < /dev/tty 2>/dev/null | string split ' ')
+            if test "$size[2]" -gt 0 2>/dev/null
+                printf '\e[0m%s\r\e[K' (string repeat -n $size[2] ' ')
+            end
+        end
         __adea_emit D $s
         if test "$__adea_mode" = adea
             printf '\n'
@@ -494,7 +657,8 @@ if test -n "$__adea_key"
             __adea_x pr ""
             return
         end
-        set -l f "$__adea_cache/"(string replace -a / % -- "$__adea_top" | string collect)"@"(string replace -a / % -- "$b" | string collect)
+        # A long path and branch together would pass the 255 bytes a file name can have.
+        set -l f "$__adea_cache/"(string replace -a / % -- "$__adea_top@$b" | string sub -s -200 | string collect)
         set -l now (command date +%s)
         set -l t 0
         set -l url ""
@@ -569,12 +733,15 @@ if ($global:__adea_key) {
  $global:__adea_n = 0
  $global:__adea_running = $false
  $global:__adea_node_path = $null
+ $global:__adea_native = $null
+ $global:__adea_error = $null
  $global:__adea_git_path = $null
  $global:__adea_has_git = $false
  $global:__adea_xs = @{}
  $global:__adea_prev_prompt = $function:prompt
  function global:__adea_emit([string]$Kind, [string]$Payload) {
   $global:__adea_n += 1
+  if ($Payload.Length -gt 2000) { $Payload = $Payload.Substring(0, 2000) }
   $clean = $Payload -replace '[\x00-\x1f\x7f]', ' '
   [Console]::Write([string][char]27 + ']6973;' + $global:__adea_key + ';' + $global:__adea_n + ';' + $Kind + ';' + $clean + [string][char]7)
  }
@@ -647,17 +814,32 @@ if ($global:__adea_key) {
  }
  function global:__adea_preexec([string]$Line) {
   $global:__adea_running = $true
+  $global:__adea_native = $null
+  if (Test-Path -LiteralPath Variable:global:LASTEXITCODE) { $global:__adea_native = $global:LASTEXITCODE }
+  $global:__adea_error = $global:Error | Select-Object -First 1
   __adea_emit C $Line
  }
  function global:prompt {
   $ok = $?
-  $native = $global:LASTEXITCODE
+  # Unset until a program has run, which Set-StrictMode makes an error to read.
+  $native = $null
+  if (Test-Path -LiteralPath Variable:global:LASTEXITCODE) { $native = $global:LASTEXITCODE }
   if ($global:__adea_running) {
    $global:__adea_running = $false
    $code = 0
    if (-not $ok) {
     $code = 1
-    if ($native -is [int] -and $native -gt 0 -and $native -le 255) { $code = $native }
+    # A failed cmdlet leaves the exit code of the last program that ran, so that one is not used.
+    $failure = $global:Error | Select-Object -First 1
+    $cmdlet = $native -eq $global:__adea_native -and $failure -and -not [object]::ReferenceEquals($failure, $global:__adea_error)
+    if (-not $cmdlet -and $native -is [int] -and $native -gt 0 -and $native -le 255) { $code = $native }
+   }
+   [Console]::Write((@(${LEFT_ON.map((sequence) => `'${sequence}'`).join(', ')}) | ForEach-Object { [string][char]27 + $_ }) -join '')
+   # A block ends on a fresh row, as in the bash wrapper.
+   if ($global:__adea_mode -eq 'adea') {
+    $esc = [string][char]27
+    # Without a console there is no width to read.
+    try { [Console]::Write($esc + '[0m' + (' ' * [Console]::WindowWidth) + [char]13 + $esc + '[K') } catch { }
    }
    __adea_emit D ([string]$code)
    # ADEA view: one blank row after the output, the space between two command blocks.
@@ -673,7 +855,11 @@ if ($global:__adea_key) {
   $global:LASTEXITCODE = $native
   # An empty prompt would show PS>; a colour reset draws nothing.
   if ($global:__adea_mode -eq 'adea') { return ([string][char]27 + '[0m') }
-  if ($global:__adea_prev_prompt) { return (& $global:__adea_prev_prompt) }
+  if ($global:__adea_prev_prompt) {
+   # Their prompt reads $? for the last command (starship, oh-my-posh); this sets it to false.
+   if (-not $ok) { Write-Error '' -ErrorAction Ignore }
+   return (& $global:__adea_prev_prompt)
+  }
   return ('PS ' + $location.Path + '> ')
  }
  try {
@@ -726,6 +912,11 @@ if ($global:__adea_key) {
 /** The -Command that loads the wrapper: a script block, so no execution policy is changed. */
 export function pwshLoader(scriptPath: string): string {
   return `. ([ScriptBlock]::Create([IO.File]::ReadAllText('${scriptPath.replaceAll("'", "''")}')))`
+}
+
+/** The --init-command that loads the wrapper; the data folder can hold a space ("Application Support"). */
+function fishLoader(scriptPath: string): string {
+  return `source '${scriptPath.replace(/[\\']/g, '\\$&')}'`
 }
 
 /**
@@ -937,7 +1128,7 @@ export function createShellIntegration(
         }
       }
       return {
-        argv: [shellPath, '-l', '--init-command', `source ${join(dir, 'fish', 'init.fish')}`],
+        argv: [shellPath, '-l', '--init-command', fishLoader(join(dir, 'fish', 'init.fish'))],
         env: common,
       }
     },
@@ -950,7 +1141,7 @@ const ESC = 0x1b
 const BEL = 0x07
 const OSC = 0x5d
 const PREFIX = [ESC, 0x5d, 0x36, 0x39, 0x37] // ESC ] 6 9 7
-const MAX_SEQUENCE = 4096
+const MAX_SEQUENCE = 8192
 const MAX_PAYLOAD = 2048
 
 /**
@@ -1107,6 +1298,7 @@ export function initialShellState(input: {
   shell: string
   promptMode: PromptMode
   cwd: string
+  /** Empty when the folder is known to be outside any repository. */
   branch?: string | undefined
   /** Live foreground command running in the shell (e.g. recovered from Core after a restart). */
   command?: string | undefined
@@ -1119,7 +1311,7 @@ export function initialShellState(input: {
     ['S', `${input.shell};${input.promptMode}`],
     ['P', input.cwd],
   ])
-  if (input.branch) state.set('G', input.branch)
+  if (input.branch !== undefined) state.set('G', input.branch)
   if (input.command) state.set(RUNNING_COMMAND_KEY, input.command)
   else if (input.promptReady) state.set(PROMPT_READY_KEY, '')
   if (input.foreground) state.set(FOREGROUND_STATE_KEY, input.foreground)
@@ -1133,7 +1325,7 @@ export function initialShellState(input: {
 export const FOREGROUND_STATE_KEY = 'F'
 
 /** Where the state map keeps the command running now, from its start (C) to its end (D or A). */
-const RUNNING_COMMAND_KEY = 'C'
+export const RUNNING_COMMAND_KEY = 'C'
 
 /** Whether a command runs in the shell now, as its verified events say. */
 export function shellRunsCommand(state: ReadonlyMap<string, string> | undefined): boolean {

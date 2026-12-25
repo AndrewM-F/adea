@@ -84,6 +84,11 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
       setError(
         failure instanceof Error && failure.message ? failure.message : 'That did not finish.'
       )
+      // Often the list is behind: an account changed in another window.
+      await props.service.list().then(
+        (reply) => setProfiles(reply.profiles),
+        () => undefined
+      )
       return false
     } finally {
       setBusy(undefined)

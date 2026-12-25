@@ -142,7 +142,7 @@ type InputFrame = Extract<DevStreamFrame, { type: 'input' }>
  * program that receives `text` and Enter in one read may take them for a paste, and the host
  * tells a pane's own replies from a person's typing by the frame.
  */
-function isTypedText(frame: DevStreamFrame): frame is InputFrame {
+export function isTypedText(frame: DevStreamFrame): frame is InputFrame {
   return (
     frame.type === 'input' &&
     frame.bytes.byteLength > 0 &&
@@ -151,10 +151,12 @@ function isTypedText(frame: DevStreamFrame): frame is InputFrame {
 }
 
 /** One frame carrying the bytes of a contiguous batch, at the first frame's offset. */
-function joinTypedText(batch: readonly { frame: DevStreamFrame }[]): DevStreamFrame {
+export function joinTypedText<Frame extends DevStreamFrame>(
+  batch: readonly { frame: Frame }[]
+): Frame {
   const first = batch[0]!.frame
   if (batch.length === 1 || first.type !== 'input') return first
-  const parts = batch.map(({ frame }) => (frame as InputFrame).bytes)
+  const parts = batch.map(({ frame }) => (frame as Frame & InputFrame).bytes)
   const bytes = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0))
   let offset = 0
   for (const part of parts) {

@@ -48,6 +48,19 @@ class ScmError extends Error {
   }
 }
 
+const REFUSED = new Set<unknown>([
+  'unauthenticated',
+  'capability_unavailable',
+  'unauthorized',
+  'not_found',
+])
+
+/**
+ * True when the provider answered that the viewer may not read this. Any other failure (offline,
+ * rate limited) says nothing about what was read before, so readers keep it.
+ */
+export const refused = (error: unknown): boolean => REFUSED.has((error as { code?: unknown }).code)
+
 /** Plain, bounded text for any failure the UI shows. */
 export function errorText(error: unknown): string {
   if (error instanceof ScmError) return error.message
@@ -128,7 +141,9 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
     operation: Operation,
     body: Record<string, unknown>,
     resource?: Resource,
-    maxPages = 20
+    maxPages = 20,
+    /** The provider pages from the newest: each later page goes before the ones read. */
+    newestFirst = false
   ): Promise<T[]> {
     const items: T[] = []
     let cursor: string | undefined
@@ -138,7 +153,8 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
         { ...body, ...(cursor ? { cursor } : {}) },
         resource
       )
-      items.push(...result.items)
+      if (newestFirst) items.unshift(...result.items)
+      else items.push(...result.items)
       if (!result.nextCursor) break
       cursor = result.nextCursor
     }
@@ -162,8 +178,12 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
     sessions: () => allPages<RuntimeSession>('dev.session.list', { archived: false, limit: 500 }),
 
     // ── Provider reads (GitHub, or GitLab's mirror) ──
-    account: (provider: ScmProvider = 'github') =>
-      call<GitHubAccount>(`dev.${provider}.account` as Operation, {}),
+    /** GitLab's account read is cached for minutes; `refresh` asks glab again. GitHub's is not. */
+    account: (provider: ScmProvider = 'github', refresh = false) =>
+      call<GitHubAccount>(
+        `dev.${provider}.account` as Operation,
+        refresh && provider === 'gitlab' ? { refresh } : {}
+      ),
     /** Every repository the signed-in account can reach (owned, member and
      *  organization repositories), newest-updated first: one bounded read. */
     accountRepositories: (provider: ScmProvider) =>
@@ -223,10 +243,12 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
         )
       ).toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
     commits: (pullRequestId: string) =>
-      call<DevRuntimePage<GitHubCommitSummary>>(
+      allPages<GitHubCommitSummary>(
         op('commits', pullRequestId),
         { pullRequestId, limit: 100 },
-        pr(pullRequestId)
+        pr(pullRequestId),
+        10,
+        providerOf(pullRequestId) === 'gitlab'
       ),
     files: (pullRequestId: string) =>
       allPages<GitHubChangedFile>(
@@ -236,7 +258,7 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
         30
       ),
     checks: (pullRequestId: string, sha?: string) =>
-      call<DevRuntimePage<GitHubCheck>>(
+      allPages<GitHubCheck>(
         op('checks', pullRequestId),
         { pullRequestId, limit: 100, ...(sha ? { sha } : {}) },
         pr(pullRequestId)
@@ -247,8 +269,13 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
         { pullRequestId, checkId },
         pr(pullRequestId)
       ),
-    labels: (repoId: string) =>
-      call<DevRuntimePage<GitHubLabel>>(op('labels', repoId), { repoId, limit: 100 }, repo(repoId)),
+    labels: async (repoId: string) => ({
+      items: await allPages<GitHubLabel>(
+        op('labels', repoId),
+        { repoId, limit: 100 },
+        repo(repoId)
+      ),
+    }),
     assignableUsers: (repoId: string, query: string) =>
       call<DevRuntimePage<GitHubActor>>(
         op('assignableUsers', repoId),
@@ -376,3 +403,33 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
 }
 
 export type ScmClient = ReturnType<typeof createScmClient>
+
+/** The most pages of open pull requests one repository read follows (50 each). */
+const OPEN_PAGES = 4
+
+/**
+ * A repository's open pull requests, most recently updated first, across pages: one page alone
+ * leaves the viewer's older ones and the reviews asked of them out of every list. `more` says the
+ * list is a lower bound, because the cap was reached or a later page failed; a failed first page
+ * rejects.
+ */
+export async function readOpenPullRequests(
+  client: Pick<ScmClient, 'summaries'>,
+  repoId: string
+): Promise<Readonly<{ items: readonly GitHubPullRequestSummary[]; more: boolean }>> {
+  const first = await client.summaries(repoId, 'open')
+  // By id: one updated between two page reads can be on both.
+  const items = new Map(first.items.map((item) => [item.id, item]))
+  let cursor = first.nextCursor
+  for (let page = 1; cursor && page < OPEN_PAGES; page += 1) {
+    let next
+    try {
+      next = await client.summaries(repoId, 'open', cursor)
+    } catch {
+      break
+    }
+    for (const item of next.items) if (!items.has(item.id)) items.set(item.id, item)
+    cursor = next.nextCursor
+  }
+  return { items: [...items.values()], more: Boolean(cursor) }
+}

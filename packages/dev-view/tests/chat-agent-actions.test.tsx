@@ -9,6 +9,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { ChatView } = await import('../src/chat/chat-view')
+const { until } = await import('./until')
 const { transcriptWindow } = await import('../src/chat/model/transcript')
 const { sessionLineageStore } = await import('../src/chat/model/session-lineage')
 const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
@@ -187,9 +188,12 @@ test('with them, a finished turn offers Fork from here and the switch dialog pre
     expect(view.host.querySelector('[data-chat-compare]')).not.toBeNull()
     expect(view.host.querySelector('[data-chat-fork-turn="prompt-1"]')).not.toBeNull()
     view.button('Switch agent')!.click()
+    // The dialog's code loads on demand.
+    await until(
+      () => document.querySelector('[data-agent-switch-dialog="switch"]') !== null,
+      'the switch dialog'
+    )
     await flush(12)
-    const dialog = document.querySelector('[data-agent-switch-dialog="switch"]')
-    expect(dialog).not.toBeNull()
     expect(
       document.querySelector('[data-agent-switch-continuity="portable_handoff"]')?.textContent
     ).toContain('Context handoff')

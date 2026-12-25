@@ -65,17 +65,17 @@ export function HarnessAccountsList(props: {
   return (
     <>
       <ul class="divide-y divide-border" aria-label="Harnesses" data-slot="harness-accounts">
-        <For each={ordered()}>
+        <For each={ordered()} keyed={(row) => row.harnessId}>
           {(row, index) => (
             <li
-              data-harness-id={row.harnessId}
+              data-harness-id={row().harnessId}
               data-default={index() === 0 ? 'true' : undefined}
-              data-drop-target={over() === row.harnessId ? 'true' : undefined}
+              data-drop-target={over() === row().harnessId ? 'true' : undefined}
               class="flex flex-col data-[drop-target]:bg-muted/60"
               onDragOver={(event) => {
-                if (dragging() === undefined || dragging() === row.harnessId) return
+                if (dragging() === undefined || dragging() === row().harnessId) return
                 event.preventDefault()
-                setOver(row.harnessId)
+                setOver(row().harnessId)
               }}
               onDragLeave={() => setOver(undefined)}
               onDrop={(event) => {
@@ -83,10 +83,14 @@ export function HarnessAccountsList(props: {
                 const id = dragging()
                 setDragging(undefined)
                 setOver(undefined)
-                if (id === undefined || id === row.harnessId) return
+                if (id === undefined || id === row().harnessId) return
+                // The row takes the place it is dropped on: from above, that is after the row there.
                 const list = ordered()
-                store().move(id, row.harnessId)
-                announce(list, id, row.harnessId)
+                const at = list.findIndex((candidate) => candidate.harnessId === row().harnessId)
+                const down = list.findIndex((candidate) => candidate.harnessId === id) < at
+                const before = list[down ? at + 1 : at]?.harnessId
+                store().move(id, before)
+                announce(list, id, before)
               }}
             >
               <div class="flex flex-wrap items-center justify-between gap-3 p-3">
@@ -99,22 +103,22 @@ export function HarnessAccountsList(props: {
                     size="icon-sm"
                     tooltip="Drag to reorder"
                     draggable="true"
-                    data-harness-handle={row.harnessId}
-                    aria-label={`Reorder ${row.displayName}`}
+                    data-harness-handle={row().harnessId}
+                    aria-label={`Reorder ${row().displayName}`}
                     aria-description="Drag, or press the up and down arrow keys to move."
                     class="shrink-0 cursor-grab active:cursor-grabbing"
                     onKeyDown={(event) => {
                       if (event.key === 'ArrowUp') {
                         event.preventDefault()
-                        nudge(row.harnessId, -1)
+                        nudge(row().harnessId, -1)
                       } else if (event.key === 'ArrowDown') {
                         event.preventDefault()
-                        nudge(row.harnessId, 1)
+                        nudge(row().harnessId, 1)
                       }
                     }}
                     onDragStart={(event) => {
-                      setDragging(row.harnessId)
-                      event.dataTransfer?.setData('text/plain', row.harnessId)
+                      setDragging(row().harnessId)
+                      event.dataTransfer?.setData('text/plain', row().harnessId)
                       if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
                     }}
                     onDragEnd={() => {
@@ -125,22 +129,26 @@ export function HarnessAccountsList(props: {
                     <GripVertical class="size-4" aria-hidden="true" />
                   </ActionButton>
                   <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
-                    <HarnessMark harnessId={row.harnessId} name={row.displayName} class="size-4" />
+                    <HarnessMark
+                      harnessId={row().harnessId}
+                      name={row().displayName}
+                      class="size-4"
+                    />
                   </span>
                   <div class="flex min-w-0 flex-auto items-center gap-2">
                     <span
                       class="max-w-full shrink-0 truncate text-sm font-medium"
-                      title={row.displayName}
+                      title={row().displayName}
                     >
-                      {row.displayName}
+                      {row().displayName}
                     </span>
-                    <Show when={row.version}>
+                    <Show when={row().version}>
                       {(version) => (
                         <span
                           class="min-w-0 truncate font-mono text-xs text-muted-foreground tabular-nums"
-                          data-harness-version={row.harnessId}
+                          data-harness-version={row().harnessId}
                           title={
-                            row.outdated === false
+                            row().outdated === false
                               ? `${version()} is the newest version`
                               : undefined
                           }
@@ -155,25 +163,27 @@ export function HarnessAccountsList(props: {
                   {/* Only an install with a newer published version offers "Update to <version>".
                       An up-to-date install, or one whose newest version is unknown, shows
                       nothing here. */}
-                  <Show when={props.onUpdate && row.update && row.latestVersion && row.outdated}>
+                  <Show
+                    when={props.onUpdate && row().update && row().latestVersion && row().outdated}
+                  >
                     <ActionButton
                       type="button"
                       size="sm"
                       variant="outline"
-                      tooltip={`${row.version} → ${row.latestVersion} · ${row.update!.command}`}
-                      aria-label={`Update ${row.displayName} to ${row.latestVersion}`}
-                      data-harness-update={row.harnessId}
-                      disabled={props.busy || props.updating?.has(row.harnessId) === true}
-                      aria-busy={props.updating?.has(row.harnessId) ? 'true' : undefined}
-                      onClick={() => props.onUpdate?.(row)}
+                      tooltip={`${row().version} → ${row().latestVersion} · ${row().update?.command}`}
+                      aria-label={`Update ${row().displayName} to ${row().latestVersion}`}
+                      data-harness-update={row().harnessId}
+                      disabled={props.busy || props.updating?.has(row().harnessId) === true}
+                      aria-busy={props.updating?.has(row().harnessId) ? 'true' : undefined}
+                      onClick={() => props.onUpdate?.(row())}
                     >
                       <Show
-                        when={props.updating?.has(row.harnessId)}
+                        when={props.updating?.has(row().harnessId)}
                         fallback={<CircleArrowUp aria-hidden="true" />}
                       >
                         <Spinner size="inline" label={false} />
                       </Show>
-                      Update to {row.latestVersion}
+                      Update to {row().latestVersion}
                     </ActionButton>
                   </Show>
                   {/* One cell width on every row (wider only for larger text): the default's tag stands where the other rows
@@ -184,13 +194,13 @@ export function HarnessAccountsList(props: {
                         type="button"
                         size="sm"
                         variant="ghost"
-                        aria-label={`Make ${row.displayName} the default`}
+                        aria-label={`Make ${row().displayName} the default`}
                         onClick={() => {
                           const list = ordered()
-                          store().makeDefault(row.harnessId)
-                          announce(list, row.harnessId, list[0]?.harnessId)
+                          store().makeDefault(row().harnessId)
+                          announce(list, row().harnessId, list[0]?.harnessId)
                           // The default has no Make default button; its row keeps the focus.
-                          focusWhenDrawn(() => handleOf(row.harnessId))
+                          focusWhenDrawn(() => handleOf(row().harnessId))
                         }}
                       >
                         Make default

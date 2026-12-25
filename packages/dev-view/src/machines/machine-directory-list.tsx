@@ -12,7 +12,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import type { DirectConnection } from '@adea-ai/types/dev-runtime'
 import { HostRow } from '@adea-ai/workspace-nav/host-mark'
-import { For, Show, createEffect } from 'solid-js'
+import { For, Show, createEffect, type Accessor } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -97,11 +97,11 @@ export type MachineDirectoryListProps = {
   /** Opens Add machine at Nearby, to pair a machine only seen on the network. */
   onPairNearby?: () => void
   /** Badges after a row's status (a role the workspace gives the machine). */
-  badges?: (entry: DirectoryEntry) => JSX.Element
+  badges?: (entry: Accessor<DirectoryEntry>) => JSX.Element
   /** Extra controls after a row's own (Edit, Run agents here). */
-  actions?: (entry: DirectoryEntry) => JSX.Element
+  actions?: (entry: Accessor<DirectoryEntry>) => JSX.Element
   /** What goes under a row: folders, the Edit form. */
-  details?: (entry: DirectoryEntry) => JSX.Element
+  details?: (entry: Accessor<DirectoryEntry>) => JSX.Element
 }
 
 /** What Remove is called for the way a machine was added. */
@@ -138,32 +138,34 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
       aria-label="Your machines"
       class="flex flex-col divide-y divide-border"
     >
-      <For each={props.entries}>
+      {/* Keyed by machine: the list is rebuilt on every read, and a row rebuilt with it lost what the
+          person was typing under it. */}
+      <For each={props.entries} keyed={(entry) => entry.id}>
         {(entry) => {
           const removable = () =>
-            entry.routes.find(
-              (route) => removeLabel(route) !== undefined && entry.status !== 'revoked'
+            entry().routes.find(
+              (route) => removeLabel(route) !== undefined && entry().status !== 'revoked'
             )
           return (
-            <li data-machine-id={entry.id} data-machine-identity={entry.canonicalId}>
+            <li data-machine-id={entry().id} data-machine-identity={entry().canonicalId}>
               <HostRow
-                icon={<KindIcon kind={entry.kind} />}
-                title={entry.title}
-                muted={entry.status === 'offline' || entry.status === 'revoked'}
-                detail={machineDetail(entry)}
+                icon={<KindIcon kind={entry().kind} />}
+                title={entry().title}
+                muted={entry().status === 'offline' || entry().status === 'revoked'}
+                detail={machineDetail(entry())}
                 badges={
                   <>
                     <StatusChip
-                      label={STATUS_LABEL[entry.status]}
-                      tone={STATUS_TONE[entry.status]}
+                      label={STATUS_LABEL[entry().status]}
+                      tone={STATUS_TONE[entry().status]}
                     />
-                    <Show when={entry.direction ? DIRECTION_LABEL[entry.direction] : undefined}>
+                    <Show when={DIRECTION_LABEL[entry().direction ?? 'this-controls-it']}>
                       {(label) => <StatusChip label={label()} tone="info" />}
                     </Show>
-                    <For each={connectionLabels(entry)}>
+                    <For each={connectionLabels(entry())}>
                       {(label) => <Badge variant="outline">{label}</Badge>}
                     </For>
-                    <Show when={installLabel(entry.install)}>
+                    <Show when={installLabel(entry().install)}>
                       {(label) => (
                         <Badge variant="outline" class="max-w-full">
                           <span class="min-w-0 truncate" title={label()}>
@@ -177,41 +179,41 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
                 }
                 actions={
                   <>
-                    <Show when={reconnectRoute(entry)}>
+                    <Show when={reconnectRoute(entry())}>
                       {(route) => (
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           disabled={props.busy}
-                          aria-label={`Reconnect ${entry.title}`}
+                          aria-label={`Reconnect ${entry().title}`}
                           onClick={() => props.onReconnect(route())}
                         >
                           Reconnect
                         </Button>
                       )}
                     </Show>
-                    <Show when={entry.status === 'nearby' && props.onPairNearby}>
+                    <Show when={entry().status === 'nearby' && props.onPairNearby}>
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         disabled={props.busy}
-                        aria-label={`Pair ${entry.title}`}
+                        aria-label={`Pair ${entry().title}`}
                         onClick={() => props.onPairNearby?.()}
                       >
                         Pair
                       </Button>
                     </Show>
-                    <Show when={props.onOpenMachinePage && hasMachinePages(entry)}>
+                    <Show when={props.onOpenMachinePage && hasMachinePages(entry())}>
                       <For each={['execution', 'agents'] as const}>
                         {(page) => (
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
-                            aria-label={`${PAGE_LABEL[page]} on ${entry.title}`}
-                            onClick={() => props.onOpenMachinePage?.(entry.id, page)}
+                            aria-label={`${PAGE_LABEL[page]} on ${entry().title}`}
+                            onClick={() => props.onOpenMachinePage?.(entry().id, page)}
                           >
                             {PAGE_LABEL[page]}
                           </Button>
@@ -226,7 +228,7 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
                           variant="outline"
                           size="sm"
                           disabled={props.busy}
-                          aria-label={`${removeLabel(route())} ${entry.title}`}
+                          aria-label={`${removeLabel(route())} ${entry().title}`}
                           onClick={() => props.onRemove(route())}
                         >
                           {removeLabel(route())}

@@ -63,6 +63,9 @@ const SUMMARY_FIELDS = `
   latestReviews(first: 50) {
     nodes { author { ${ACTOR_FIELDS} } state commit { oid } submittedAt }
   }
+  latestOpinionatedReviews(first: 50) {
+    nodes { author { ${ACTOR_FIELDS} } state commit { oid } submittedAt }
+  }
   reviewDecision mergeable mergeStateStatus
   autoMergeRequest { mergeMethod enabledBy { login } }
   viewerCanUpdateBranch
@@ -106,6 +109,8 @@ const THREAD_FIELDS = `
   comments(first: 50) { nodes { id author { ${ACTOR_FIELDS} } body createdAt diffHunk } }
   pullRequest { number repository { owner { login } name } }`
 
+const THREAD_PAGE = `pageInfo { hasNextPage endCursor } nodes { ${THREAD_FIELDS} }`
+
 export const TIMELINE_QUERY = `query($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String, $withThreads: Boolean!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -138,8 +143,14 @@ export const TIMELINE_QUERY = `query($owner: String!, $name: String!, $number: I
           ... on BaseRefChangedEvent { id actor { ${ACTOR_FIELDS} } createdAt currentRefName }
         }
       }
-      reviewThreads(first: 100) @include(if: $withThreads) { nodes { ${THREAD_FIELDS} } }
+      reviewThreads(first: 100) @include(if: $withThreads) { ${THREAD_PAGE} }
     }
+  }
+}`
+
+export const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { reviewThreads(first: 100, after: $after) { ${THREAD_PAGE} } }
   }
 }`
 
@@ -394,9 +405,9 @@ export function mapSummary(
     )
     return actor ? [actor] : []
   })
-  const reviews = nodes(item.latestReviews, `${path}.latestReviews`).flatMap(
-    (entry, index): GitHubLatestReview[] => {
-      const at = `${path}.latestReviews[${index}]`
+  const reviewsOf = (field: 'latestReviews' | 'latestOpinionatedReviews') =>
+    nodes(item[field], `${path}.${field}`).flatMap((entry, index): GitHubLatestReview[] => {
+      const at = `${path}.${field}[${index}]`
       const review = obj(entry, at)
       const actor = mapActor(review.author, `${at}.author`)
       if (!actor) return []
@@ -413,7 +424,16 @@ export function mapSummary(
           ...(submittedAt ? { submittedAt } : {}),
         },
       ]
-    }
+    })
+  // A verdict stands until its reviewer gives another: a comment after it does not take it back,
+  // but is the newer of the two in `latestReviews`.
+  const verdicts = reviewsOf('latestOpinionatedReviews').filter(
+    (review) => review.state === 'approved' || review.state === 'changes_requested'
+  )
+  const reviews = reviewsOf('latestReviews').map((review) =>
+    review.state === 'commented'
+      ? (verdicts.find((verdict) => verdict.actor.login === review.actor.login) ?? review)
+      : review
   )
   const linkedIssues = nodes(item.closingIssuesReferences, `${path}.closingIssues`).map(
     (entry, index): GitHubLinkedIssue => {

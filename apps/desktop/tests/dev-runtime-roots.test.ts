@@ -220,6 +220,23 @@ describe('root bookmark authority', () => {
     }
   })
 
+  test('adding a replaced folder again works the first time, checked since or not', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-roots-'))
+    try {
+      const root = join(dataDir, 'checkout')
+      mkdirSync(root)
+      const roots = authority(dataDir)
+      const minted = roots.authorize({ scope, absolutePath: root })
+      renameSync(root, join(dataDir, 'old'))
+      mkdirSync(root)
+      const again = roots.authorize({ scope, absolutePath: root })
+      expect(again.id).toBe(minted.id)
+      expect(roots.validate({ scope, bookmarkId: again.id }).state).toBe('active')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('fails closed when the root disappears or the bookmark was revoked', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-roots-'))
     try {
@@ -475,6 +492,20 @@ describe('root bookmark authorize (dev.project.authorizeRoot mint path)', () => 
       expect(again.id).toBe(minted.id)
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a folder with a long name is authorized under a shortened label', () => {
+    const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-roots-')))
+    try {
+      const folder = join(dataDir, 'a'.repeat(200))
+      mkdirSync(folder)
+      const roots = authority(dataDir)
+      const record = roots.authorize({ scope, absolutePath: folder })
+      expect(record.canonicalRoot).toBe(folder)
+      expect(record.label).toBe('a'.repeat(128))
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
     }
   })
 

@@ -886,7 +886,6 @@ function RunEntry(props: {
   const declared = (stepId: string) =>
     props.automation.spec.steps.find((step) => step.id === stepId)
   const title = (stepId: string) => declared(stepId)?.title ?? stepId
-  const [reason, setReason] = createSignal('')
   const needsReason = (stepId: string) =>
     declared(stepId)?.reasonRequiredOn?.includes('reject') === true
   return (
@@ -950,22 +949,50 @@ function RunEntry(props: {
           class="flex flex-col gap-2 border-l border-border pl-3"
           aria-label={`Steps of this run`}
         >
-          <For each={props.run.steps ?? []} keyed={(entry) => entry.stepId}>
-            {(step) => (
-              <li
-                data-slot="automation-step-run"
-                data-step-id={step().stepId}
-                class="flex flex-col gap-1"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <span class="flex min-w-0 flex-auto items-center gap-2">
-                    <Badge variant={stepBadge(step().state)}>
-                      {STEP_STATE_LABELS[step().state]}
-                    </Badge>
-                    <span class="truncate" title={title(step().stepId)}>
-                      {title(step().stepId)}
+          <For each={props.run.steps ?? []} keyed={(step) => step.stepId}>
+            {(step) => {
+              const [reason, setReason] = createSignal('')
+              return (
+                <li
+                  data-slot="automation-step-run"
+                  data-step-id={step().stepId}
+                  class="flex flex-col gap-1"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <span class="flex min-w-0 flex-auto items-center gap-2">
+                      <Badge variant={stepBadge(step().state)}>
+                        {STEP_STATE_LABELS[step().state]}
+                      </Badge>
+                      <span class="truncate" title={title(step().stepId)}>
+                        {title(step().stepId)}
+                      </span>
                     </span>
-                  </span>
+                    <Show
+                      when={
+                        step().kind === 'approval' &&
+                        step().state === 'waiting' &&
+                        runIsActive(props.run)
+                      }
+                    >
+                      <span class="ms-auto flex shrink-0 items-center gap-1">
+                        <Button
+                          size="sm"
+                          disabled={props.busy}
+                          onClick={() => props.onDecide(step(), 'approve', reason())}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={props.busy || (needsReason(step().stepId) && !reason().trim())}
+                          onClick={() => props.onDecide(step(), 'reject', reason())}
+                        >
+                          Reject
+                        </Button>
+                      </span>
+                    </Show>
+                  </div>
                   <Show
                     when={
                       step().kind === 'approval' &&
@@ -973,58 +1000,35 @@ function RunEntry(props: {
                       runIsActive(props.run)
                     }
                   >
-                    <span class="ms-auto flex shrink-0 items-center gap-1">
-                      <Button
-                        size="sm"
-                        disabled={props.busy}
-                        onClick={() => props.onDecide(step(), 'approve', reason())}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={props.busy || (needsReason(step().stepId) && !reason().trim())}
-                        onClick={() => props.onDecide(step(), 'reject', reason())}
-                      >
-                        Reject
-                      </Button>
+                    <Input
+                      aria-label={`Reason for ${title(step().stepId)}`}
+                      placeholder={
+                        needsReason(step().stepId)
+                          ? 'Reason (needed to reject)'
+                          : 'Reason (optional)'
+                      }
+                      maxlength={2000}
+                      value={reason()}
+                      onInput={(event) => setReason(event.currentTarget.value)}
+                    />
+                  </Show>
+                  <Show when={stepDetail(step(), when)}>
+                    {(detail) => <span class="text-muted-foreground">{detail()}</span>}
+                  </Show>
+                  <Show when={step().summary}>
+                    {(summary) => <span class="text-pretty">{summary()}</span>}
+                  </Show>
+                  <For each={outputLines(step(), declared(step().stepId))}>
+                    {(line) => <span class="font-mono text-xs break-words">{line}</span>}
+                  </For>
+                  <Show when={stepSessionId(step())}>
+                    <span class="text-muted-foreground">
+                      In Dev on this computer: {`Automation · ${title(step().stepId)}`}
                     </span>
                   </Show>
-                </div>
-                <Show
-                  when={
-                    step().kind === 'approval' &&
-                    step().state === 'waiting' &&
-                    runIsActive(props.run)
-                  }
-                >
-                  <Input
-                    aria-label={`Reason for ${title(step().stepId)}`}
-                    placeholder={
-                      needsReason(step().stepId) ? 'Reason (needed to reject)' : 'Reason (optional)'
-                    }
-                    maxlength={2000}
-                    value={reason()}
-                    onInput={(event) => setReason(event.currentTarget.value)}
-                  />
-                </Show>
-                <Show when={stepDetail(step(), when)}>
-                  {(detail) => <span class="text-muted-foreground">{detail()}</span>}
-                </Show>
-                <Show when={step().summary}>
-                  {(summary) => <span class="text-pretty">{summary()}</span>}
-                </Show>
-                <For each={outputLines(step(), declared(step().stepId))}>
-                  {(line) => <span class="font-mono text-xs break-words">{line}</span>}
-                </For>
-                <Show when={stepSessionId(step())}>
-                  <span class="text-muted-foreground">
-                    In Dev on this computer: {`Automation · ${title(step().stepId)}`}
-                  </span>
-                </Show>
-              </li>
-            )}
+                </li>
+              )
+            }}
           </For>
         </ol>
       </Show>

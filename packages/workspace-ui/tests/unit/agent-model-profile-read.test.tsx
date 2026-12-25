@@ -6,6 +6,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 import type { ApiAgentModelProfile } from '@adea-ai/api-client'
 
+import type { AgentModelProfilesService } from '../../src/agent-model-profile-dialog'
+
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
@@ -69,7 +71,10 @@ const refuse = async () => {
   throw new Error('not used')
 }
 
-function mount(list: () => Promise<readonly ApiAgentModelProfile[]>) {
+function mount(
+  list: () => Promise<readonly ApiAgentModelProfile[]>,
+  service: Partial<AgentModelProfilesService> = {}
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const root = document.createElement('div')
   document.body.append(root)
@@ -86,6 +91,7 @@ function mount(list: () => Promise<readonly ApiAgentModelProfile[]>) {
               create: refuse,
               update: refuse,
               remove: refuse,
+              ...service,
             }}
             onArchive={noop}
             onCreate={noop}
@@ -168,4 +174,50 @@ test('each opening reads the profiles again', async () => {
   await waitFor(() => !picker())
   await openCustomize()
   await waitFor(() => reads === first + 1)
+})
+
+test('a profile changed somewhere else can be saved after opening it again, as its toast says', async () => {
+  let listed = fast
+  const sent: number[] = []
+  mount(async () => [listed], {
+    update: async (_id, input) => {
+      sent.push(input.expectedRevision)
+      if (input.expectedRevision !== 2)
+        throw Object.assign(new Error('409'), { code: 'AGENT_MODEL_PROFILE_CONFLICT' })
+      return [{ ...listed, revision: 3 }]
+    },
+  })
+  await openCustomize()
+  const edit = async () => (await waitFor(() => button('Edit profile'))).click()
+  const save = async () => {
+    const saving = await waitFor(() => button('Save profile'))
+    await waitFor(() => !saving.disabled)
+    saving.click()
+  }
+  await edit()
+  listed = { ...fast, revision: 2 }
+  await save()
+  await waitFor(() => recordedTitles().includes('This profile changed. Open it again.'))
+  button('Cancel')!.click()
+  await waitFor(() => !button('Save profile'))
+  await edit()
+  await save()
+  await waitFor(() => recordedTitles().includes('Fast was saved'))
+  expect(sent).toEqual([1, 2])
+})
+
+test('models that could not be read are not reported as none on the machine', async () => {
+  mount(async () => [], {
+    models: async () => {
+      throw new Error('503')
+    },
+  })
+  await openCustomize()
+  ;(await waitFor(() => button('New profile'))).click()
+  await waitFor(() =>
+    recordedTitles().includes('Couldn’t load the models on your machine. Try again.')
+  )
+  const model = await waitFor(() => button('Model'))
+  expect(model.textContent).toContain('Couldn’t load')
+  expect(document.body.textContent).not.toContain('No models on your machine')
 })

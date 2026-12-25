@@ -27,6 +27,8 @@ import { RemoteSignedOutError } from './remote-machines'
 
 /** How many sessions, terminals and worktrees one read asks a machine for. */
 const LIST_LIMIT = 100
+/** The most pages of one list a read follows. */
+const LIST_PAGES = 20
 /** A read older than this is labelled stale. */
 export const STALE_AFTER_MS = 60_000
 
@@ -79,6 +81,9 @@ export type RemoteDevWorkspace = Readonly<{
 /** The last sessions each machine answered with, so an offline machine still shows what it had. */
 const lastRead = new Map<string, Readonly<{ at: number; sessions: readonly RemoteDevSession[] }>>()
 
+/** The machines each workspace last listed, so a list that fails once does not empty the page. */
+const lastListed = new Map<string, readonly AccountPeerMachine[]>()
+
 const links = new Map<string, Promise<AccountPeerLink>>()
 
 /** The relay route to one workspace's machines, sealed by this browser's approved session. */
@@ -118,6 +123,27 @@ export async function askRemote<T>(
       })
     throw new RemoteDevError(message.replace('this computer', 'this device'), error)
   }
+}
+
+/** Every record of one of a machine's lists that is not archived, page after page. */
+export async function askAll<T>(
+  link: AccountPeerLink,
+  machine: Pick<AccountPeerMachine, 'machineId' | 'name'>,
+  operation: 'dev.session.list' | 'dev.worktree.list'
+): Promise<readonly T[]> {
+  const items: T[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < LIST_PAGES; page += 1) {
+    const read = await askRemote<{ items: readonly T[]; nextCursor?: string }>(link, machine, {
+      v: 1,
+      operation,
+      body: { archived: false, limit: LIST_LIMIT, ...(cursor ? { cursor } : {}) },
+    })
+    items.push(...read.items)
+    cursor = read.nextCursor
+    if (!cursor) break
+  }
+  return items
 }
 
 export class RemoteDevError extends Error {
@@ -200,6 +226,19 @@ export function remoteDevSessions(
 
 const shortRef = (ref?: string) => ref?.replace(/^refs\/heads\//, '')
 
+/** A machine that could not be asked, with the sessions it last answered with. */
+function unread(workspaceId: string, machine: AccountPeerMachine): RemoteDevMachine {
+  const cached = lastRead.get(`${workspaceId}:${machine.machineId}`)
+  return {
+    machineId: machine.machineId,
+    name: machine.name,
+    state: machine.state,
+    sessions: cached?.sessions ?? [],
+    ...(cached ? { readAt: cached.at } : {}),
+    unavailable: `${machine.name} cannot be reached`,
+  }
+}
+
 async function readMachine(
   link: AccountPeerLink,
   workspaceId: string,
@@ -218,23 +257,15 @@ async function readMachine(
       await askRemote(link, machine, { v: 1, operation: 'peer.hello', body: {} })
     )
     const [sessions, terminals, worktrees] = await Promise.all([
-      askRemote<{ items: readonly LocalRuntimeSession[] }>(link, machine, {
-        v: 1,
-        operation: 'dev.session.list',
-        body: { archived: false, limit: LIST_LIMIT },
-      }),
+      askAll<LocalRuntimeSession>(link, machine, 'dev.session.list'),
       askRemote<{ items: readonly TerminalRecord[] }>(link, machine, {
         v: 1,
         operation: 'dev.terminal.list',
         body: { limit: LIST_LIMIT },
       }).catch(() => ({ items: [] as readonly TerminalRecord[] })),
-      askRemote<{ items: readonly Worktree[] }>(link, machine, {
-        v: 1,
-        operation: 'dev.worktree.list',
-        body: { limit: LIST_LIMIT },
-      }).catch(() => ({ items: [] as readonly Worktree[] })),
+      askAll<Worktree>(link, machine, 'dev.worktree.list').catch((): readonly Worktree[] => []),
     ])
-    const rows = remoteDevSessions(sessions.items, terminals.items, worktrees.items)
+    const rows = remoteDevSessions(sessions, terminals.items, worktrees)
     const at = now()
     lastRead.set(key, { at, sessions: rows })
     return {
@@ -310,9 +341,12 @@ export async function loadRemoteDev(now: () => number = Date.now): Promise<{
         let machines: RemoteDevMachine[] = []
         if (access === 'connected') {
           const link = await peerLink(workspace.id)
-          const listed = await link.machines().catch(() => [])
+          const listed = await link.machines().catch(() => undefined)
+          if (listed) lastListed.set(workspace.id, listed)
           machines = await Promise.all(
-            listed.map((machine) => readMachine(link, workspace.id, machine, now))
+            listed
+              ? listed.map((machine) => readMachine(link, workspace.id, machine, now))
+              : (lastListed.get(workspace.id) ?? []).map((machine) => unread(workspace.id, machine))
           )
         }
         return {
@@ -588,12 +622,7 @@ export async function readRemoteCheckouts(
   machine: Pick<RemoteDevMachine, 'machineId' | 'name'>
 ): Promise<readonly RemoteDevCheckout[]> {
   const link = await peerLink(workspaceId)
-  const page = await askRemote<{ items: readonly Worktree[] }>(link, machine, {
-    v: 1,
-    operation: 'dev.worktree.list',
-    body: { limit: LIST_LIMIT },
-  })
-  return remoteDevCheckouts(page.items)
+  return remoteDevCheckouts(await askAll<Worktree>(link, machine, 'dev.worktree.list'))
 }
 
 const PROFILE_VERSION = /^[1-9]\d*$/

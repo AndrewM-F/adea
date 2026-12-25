@@ -10,7 +10,7 @@
 // merge outcome (auto-merge, branch update) are plan/commit pairs that bind
 // the head SHA and re-prove it at commit time; everything else re-reads
 // server truth before reporting success.
-import { CappedMap, ExpiringMap, PROVIDER_CACHE_MAX } from '../bounded-map'
+import { ExpiringMap } from '../bounded-map'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type {
@@ -31,6 +31,7 @@ import type {
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import { isBranchName } from '../git/branch-name'
 import {
   ASSIGNABLE_USERS_QUERY,
   BODY_MAX,
@@ -44,6 +45,7 @@ import {
   RESOLVE_THREAD_MUTATION,
   SUMMARIES_QUERY,
   SUMMARY_QUERY,
+  THREADS_QUERY,
   THREAD_QUERY,
   TIMELINE_QUERY,
   UNRESOLVE_THREAD_MUTATION,
@@ -69,11 +71,35 @@ import { arr, bool, gitSha, num, obj, optStr, str } from './untrusted'
 
 const PLAN_TTL_MS = 10 * 60_000
 const LOG_TAIL_MAX = 524_288
+/** Pages of 100 review threads one timeline read follows: a reply page holds 500 items in all. */
+const THREAD_PAGES_MAX = 4
 const LOG_READ_BUDGET = 32 * 1024 * 1024
 const LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/
 const TEAM_PATTERN = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
-const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
 const CHECK_ID_PATTERN = /^\d{1,20}$/
+
+/** The collaboration read cache, shared with the #423 handlers so that a merge, an update or a
+ *  create drops the lists it changed. `epoch` moves with every such write: a read that started
+ *  before one must not cache what it saw. */
+export type CollaborationReads = {
+  cache: Map<string, { value: unknown; observedAt: number }>
+  epoch: number
+}
+
+/** Forget a repository's pull request lists and, when named, one pull request's reads. */
+export function forgetCollaborationReads(
+  reads: CollaborationReads,
+  target: { owner: string; repo: string; number?: number }
+): void {
+  reads.epoch += 1
+  const repository = `${target.owner}/${target.repo}`
+  for (const key of reads.cache.keys())
+    if (
+      key.startsWith(`summaries:${repository}:`) ||
+      (target.number !== undefined && key.startsWith(`pr:${repository}#${target.number}:`))
+    )
+      reads.cache.delete(key)
+}
 
 export type CollaborationContext = Readonly<{
   scope: Scope
@@ -89,8 +115,12 @@ export type CollaborationContext = Readonly<{
   remoteOf(canonicalRoot: string, remoteName: string): Promise<ParsedRemote>
   prIdParts(pullRequestId: string): { owner: string; repo: string; number: number }
   repoIdForRemote(parts: { owner: string; repo: string }): string
-  ghJson(args: readonly string[], options?: { staleFallback?: boolean }): Promise<unknown>
+  ghJson(
+    args: readonly string[],
+    options?: { staleFallback?: boolean; cacheKey?: string; allowCached?: boolean }
+  ): Promise<unknown>
   apiArgs(host: string, path: string, extra?: readonly string[]): string[]
+  reads: CollaborationReads
   /** Drop the #423 REST read-model cache for a pull request after a write. */
   invalidatePullRequest(parts: { owner: string; repo: string; number: number }): void
 }>
@@ -136,7 +166,7 @@ export function createCollaborationHandlers(
   ctx: CollaborationContext
 ): Partial<Record<DevOperation, (command: DevCommand) => unknown>> {
   const plans = new ExpiringMap<CollaborationPlan>(ctx.now)
-  const cache = new CappedMap<{ value: unknown; observedAt: number }>(PROVIDER_CACHE_MAX)
+  const { cache } = ctx.reads
   const STALEABLE: ReadonlySet<DevError['code']> = new Set([
     'rate_limited',
     'remote_unavailable',
@@ -157,6 +187,7 @@ export function createCollaborationHandlers(
       const hit = cache.get(cacheKey)
       if (hit && ctx.now() - hit.observedAt < ctx.cacheTtlMs) return hit.value
     }
+    const { epoch } = ctx.reads
     const extra = ['--input', '-', ...(options.method ? ['--method', options.method] : [])]
     const result = await ctx.runGh(ctx.apiArgs(ctx.host, path, extra), {
       stdin: JSON.stringify(body),
@@ -173,7 +204,8 @@ export function createCollaborationHandlers(
     } catch {
       throw ctx.devError('corrupt_state', 'gh returned output that is not valid JSON')
     }
-    if (cacheKey !== undefined) cache.set(cacheKey, { value: parsed, observedAt: ctx.now() })
+    if (cacheKey !== undefined && epoch === ctx.reads.epoch)
+      cache.set(cacheKey, { value: parsed, observedAt: ctx.now() })
     return parsed
   }
 
@@ -187,11 +219,7 @@ export function createCollaborationHandlers(
   }
 
   function forgetPullRequest(parts: Parts): void {
-    for (const key of cache.keys())
-      if (key.startsWith(`pr:${parts.owner}/${parts.repo}#${parts.number}:`)) cache.delete(key)
-    cache.delete(`summaries:${parts.owner}/${parts.repo}`)
-    for (const key of cache.keys())
-      if (key.startsWith(`summaries:${parts.owner}/${parts.repo}:`)) cache.delete(key)
+    forgetCollaborationReads(ctx.reads, parts)
     ctx.invalidatePullRequest(parts)
   }
 
@@ -470,12 +498,27 @@ export function createCollaborationHandlers(
         const mapped = mapTimelineNode(node, `timelineItems.nodes[${index}]`)
         if (mapped) items.push(mapped)
       })
-      if (pr.reviewThreads !== undefined && pr.reviewThreads !== null)
-        arr(obj(pr.reviewThreads, 'reviewThreads').nodes ?? [], 'reviewThreads.nodes').forEach(
-          (node, index) => {
-            if (node !== null) items.push(mapThread(node, `reviewThreads.nodes[${index}]`).item)
-          }
+      let threads = pr.reviewThreads
+      for (let page = 1; threads !== undefined && threads !== null; page += 1) {
+        const connection = obj(threads, 'reviewThreads')
+        arr(connection.nodes ?? [], 'reviewThreads.nodes').forEach((node, index) => {
+          if (node !== null) items.push(mapThread(node, `reviewThreads.nodes[${index}]`).item)
+        })
+        const pageInfo = obj(connection.pageInfo ?? {}, 'reviewThreads.pageInfo')
+        if (pageInfo.hasNextPage !== true || page >= THREAD_PAGES_MAX) break
+        // Oldest first: without the later pages the newest conversations would be missing.
+        const more = await graphql(
+          THREADS_QUERY,
+          {
+            owner: parts.owner,
+            name: parts.repo,
+            number: parts.number,
+            after: str(pageInfo.endCursor, 'reviewThreads.endCursor', 512),
+          },
+          { operation: 'review thread read' }
         )
+        threads = obj(obj(more.repository, 'repository').pullRequest, 'pullRequest').reviewThreads
+      }
       items.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
       return pageOf(items, obj(timeline.pageInfo, 'pageInfo'))
     },
@@ -567,7 +610,9 @@ export function createCollaborationHandlers(
         ctx.apiArgs(
           parsed.host,
           `repos/${parsed.owner}/${parsed.repo}/labels?per_page=${limit}&page=${page}`
-        )
+        ),
+        // The picker filters this list as you type: one read serves every key.
+        { cacheKey: `labels:${parsed.owner}/${parsed.repo}:${limit}:${page}`, allowCached: true }
       )
       const items = arr(payload, 'labels').map((entry, index): GitHubLabel => {
         const item = obj(entry, `labels[${index}]`)
@@ -645,12 +690,7 @@ export function createCollaborationHandlers(
       const { parsed } = await repoRemote(command)
       const baseRef = String(body.baseRef)
       const headRef = String(body.headRef)
-      if (
-        !REF_PATTERN.test(baseRef) ||
-        !REF_PATTERN.test(headRef) ||
-        baseRef.includes('..') ||
-        headRef.includes('..')
-      )
+      if (!isBranchName(baseRef) || !isBranchName(headRef))
         throw ctx.devError('identity_mismatch', 'base and head must be simple branch names')
       const payload = obj(
         await ctx.ghJson(

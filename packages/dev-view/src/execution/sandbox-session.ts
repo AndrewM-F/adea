@@ -135,9 +135,14 @@ export function sandboxContextOf(
   }
 }
 
+/** How many reads in a row may go unanswered before the wait gives up on the sandbox. */
+const WAIT_MISSED_READS = 5
+
 /**
  * Follows a new session's sandbox until it is made or failed. `onProgress` hears each report;
- * the returned report is the last one read (still `preparing` when `timeoutMs` passed).
+ * the returned report is the last one read (still `preparing` when `timeoutMs` passed). A read
+ * that fails, or that cannot tell the state (`unknown`), says nothing about the start: the wait
+ * asks again, up to `WAIT_MISSED_READS` in a row.
  */
 export async function waitForSandbox(
   runtime: Execute,
@@ -156,10 +161,19 @@ export async function waitForSandbox(
   const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const started = now()
   const deadline = started + (options.timeoutMs ?? 15 * 60_000)
+  let missed = 0
   for (;;) {
-    const report = await readSandboxReport(runtime, scope, sessionId)
-    if (report.state !== 'preparing' || now() >= deadline) return report
-    options.onProgress?.(report, now() - started)
+    const last = missed + 1 >= WAIT_MISSED_READS || now() >= deadline
+    const report = await readSandboxReport(runtime, scope, sessionId).catch((error: unknown) => {
+      if (last) throw error
+      return undefined
+    })
+    if (!report || (report.state === 'unknown' && !last)) missed += 1
+    else {
+      if (report.state !== 'preparing' || now() >= deadline) return report
+      missed = 0
+      options.onProgress?.(report, now() - started)
+    }
     await sleep(options.intervalMs ?? 1_500)
   }
 }
@@ -199,6 +213,22 @@ export function sandboxGuestPending(
 ): boolean {
   if (!input.sessionId || input.contextSessionId === input.sessionId) return false
   return input.recordMode === 'sandbox' || input.guestKnown
+}
+
+/**
+ * How long until the selected session's context is read again; undefined ends the reads. One being
+ * made, or one that could not be told (Docker Sandboxes restarting, a worktree list that did not
+ * come), is asked again soon. A ready or stopped sandbox now and then: Docker Sandboxes can stop it
+ * under the session.
+ */
+export function contextRereadMs(
+  context: Pick<SessionExecutionContext, 'mode' | 'state'> | undefined
+): number | undefined {
+  const state = context?.state
+  if (state === 'preparing') return 2_000
+  if (state === 'unknown') return 5_000
+  if (context?.mode !== 'sandbox') return undefined
+  return state === 'ready' || state === 'stopped' ? 10_000 : undefined
 }
 
 /** One line for a report that is not ready, as the person reads it. */
@@ -369,6 +399,41 @@ export function createRuntimeGuestBridge(
     closePort: async () => undefined,
     closeSession: async () => undefined,
   }
+}
+
+/**
+ * The runtime an editor of a Sandbox session's file uses: it reads and saves in the session's
+ * guest while that is ready and refuses otherwise. Nothing goes to this computer's own checkout,
+ * which the session's worktree id also names.
+ */
+export function createGuestEditorRuntime(
+  runtime: DevRuntimeService,
+  guest: Pick<ReturnType<typeof createRuntimeGuestBridge>, 'reply' | 'save'>,
+  sessionId: string,
+  settled: () => Promise<SessionExecutionContext | undefined>
+): DevRuntimeService {
+  async function execute(command: DevCommand): Promise<DevReply> {
+    const { operation, requestId } = command
+    const context = await settled().catch(() => undefined)
+    const write = operation === 'dev.files.write'
+    if (write || isSandboxGuestOperation(operation)) {
+      if (context?.sessionId === sessionId && context.state === 'ready')
+        return guest[write ? 'save' : 'reply'](command, sessionId, context.generation)
+    }
+    return {
+      schemaVersion: 1,
+      operation,
+      requestId,
+      ok: false,
+      error: {
+        code: 'unavailable',
+        retryable: true,
+        message: context?.state === 'stopped' ? 'Session stopped' : 'Unavailable in Sandbox',
+      },
+    } as DevReply
+  }
+  // No byte streams: they would open this computer's file.
+  return { ...runtime, execute, streams: () => undefined }
 }
 
 /**

@@ -7,6 +7,7 @@ import { ChevronDown, Sparkles } from '@lucide/solid'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
 
+import { firstPress } from './first-press'
 import {
   acceptSuggestion,
   dismissSuggestion,
@@ -142,7 +143,7 @@ export function TaskSuggestions(props: {
                         aria-busy={busy() === item().messageId ? 'true' : 'false'}
                         aria-label={`Accept ${item().suggestion.title}`}
                         data-suggestion-action=""
-                        onClick={() => void accept(item())}
+                        onClick={firstPress(() => void accept(item()))}
                       >
                         <Show when={busy() === item().messageId}>
                           <Spinner size="inline" label={false} />
@@ -156,7 +157,7 @@ export function TaskSuggestions(props: {
                         disabled={busy() !== undefined}
                         aria-label={`Dismiss ${item().suggestion.title}`}
                         data-suggestion-action=""
-                        onClick={() => void dismiss(item())}
+                        onClick={firstPress(() => void dismiss(item()))}
                       >
                         Dismiss
                       </Button>

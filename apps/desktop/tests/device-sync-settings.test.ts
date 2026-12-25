@@ -12,6 +12,7 @@ import {
   createDeviceSyncSettings,
   displaySyncFolder,
   readDeviceSyncSetting,
+  revealFolderInFileManager,
 } from '../shell/src/device-sync-settings'
 import type { PiDeviceSyncHandle, PiSyncStatus } from '../shell/src/pi-device/sync/surface'
 
@@ -290,6 +291,35 @@ describe('device sync settings in the shell', () => {
     } finally {
       h.cleanup()
     }
+  })
+
+  test('opens the folder with the opener of each platform, and only a real failure is one', async () => {
+    const opened: Array<{ command: string[]; env: Record<string, string | undefined> }> = []
+    const reveal = (platform: NodeJS.Platform, exited: Promise<number>) =>
+      revealFolderInFileManager('/data/My Files', {
+        platform,
+        env: { PATH: '/usr/bin', DISPLAY: ':0', SECRET: 'x' },
+        waitMs: 1,
+        spawn: (command, env) => {
+          opened.push({ command, env })
+          return { exited }
+        },
+      })
+    // The file manager needs the display of the session it opens in.
+    await reveal('linux', Promise.resolve(0))
+    expect(opened.at(-1)).toMatchObject({
+      command: ['xdg-open', '/data/My Files'],
+      env: { DISPLAY: ':0' },
+    })
+    // Some desktops run the file manager as xdg-open itself, for as long as its window is open.
+    await reveal('linux', new Promise(() => undefined))
+    // Explorer exits with 1 after opening the folder.
+    await reveal('win32', Promise.resolve(1))
+    expect(opened.at(-1)?.command).toEqual(['explorer', '/data/My Files'])
+    await reveal('darwin', Promise.resolve(0))
+    expect(opened.at(-1)?.command).toEqual(['open', '/data/My Files'])
+    expect(opened.at(-1)?.env).not.toHaveProperty('SECRET')
+    await expect(reveal('linux', Promise.resolve(3))).rejects.toThrow('device_sync_reveal_failed')
   })
 
   test('shows folders under home with ~', () => {

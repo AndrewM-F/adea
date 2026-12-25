@@ -335,6 +335,19 @@ export function registerRepoRuntime(input: {
     })
   }
 
+  /** The remote to fetch the base from: the recorded one while the checkout still has it, else the
+   *  one the proof read (`git remote rename origin upstream` leaves the record naming nothing). */
+  async function fetchRemoteOf(
+    recorded: string | undefined,
+    proven: Awaited<ReturnType<typeof proveBinding>>
+  ): Promise<string | undefined> {
+    if (proven.remote === undefined) return recorded
+    const read = proven.remoteName ?? 'origin'
+    if (recorded === undefined || recorded === read) return read
+    const url = await readGit(proven.canonicalRoot, ['config', '--get', `remote.${recorded}.url`])
+    return url?.exitCode === 0 ? recorded : read
+  }
+
   /** Materialize or re-prove the durable record under `expectedVersion`.
    *  A not-yet-proven binding materializes at version 1 (the initial version
    *  every registry record carries); an existing record re-proofs at
@@ -404,6 +417,7 @@ export function registerRepoRuntime(input: {
     const projectIds = [
       ...new Set([...bindings.map((binding) => binding.projectId), ...(stored?.projectIds ?? [])]),
     ]
+    const fetchRemote = await fetchRemoteOf(stored?.fetchRemote, proven)
     const next: RepoRecord = {
       id: request.repoId,
       scope: input.scope,
@@ -417,13 +431,8 @@ export function registerRepoRuntime(input: {
         : {}),
       ...(bookmarkId !== undefined ? { rootBookmarkId: bookmarkId } : {}),
       ...(proven.remote !== undefined ? { remote: proven.remote } : {}),
-      // The base for new worktrees is fetched by remote name: the remote the
-      // proof read (`origin`, else the first configured remote).
-      ...(stored?.fetchRemote !== undefined
-        ? { fetchRemote: stored.fetchRemote }
-        : proven.remote !== undefined
-          ? { fetchRemote: proven.remoteName ?? 'origin' }
-          : {}),
+      // The base for new worktrees is fetched by remote name.
+      ...(fetchRemote !== undefined ? { fetchRemote } : {}),
       ...(proven.defaultRef !== undefined ? { defaultRef: proven.defaultRef } : {}),
       ...(request.credentialRefId !== undefined
         ? { credentialRefId: request.credentialRefId }
@@ -487,15 +496,17 @@ export function registerRepoRuntime(input: {
   /** Persist the canonical facts a `refresh: true` inspection proved, but
    *  only when they actually moved — a proof that changes nothing is not a
    *  mutation and does not bump the version. */
-  function persistProvenFacts(
+  async function persistProvenFacts(
     previous: RepoRecord,
     proven: Awaited<ReturnType<typeof proveBinding>>
-  ): RepoRecord {
+  ): Promise<RepoRecord> {
+    const fetchRemote = await fetchRemoteOf(previous.fetchRemote, proven)
     const moved =
       previous.kind !== proven.kind ||
       previous.canonicalRoot !== proven.canonicalRoot ||
       !sameIdentity(previous.rootIdentity, proven.identity) ||
       previous.remote !== proven.remote ||
+      previous.fetchRemote !== fetchRemote ||
       previous.defaultRef !== proven.defaultRef
     if (!moved) return previous
     const next: RepoRecord = {
@@ -507,9 +518,7 @@ export function registerRepoRuntime(input: {
         ? { gitCommonDirIdentity: proven.gitCommonDirIdentity }
         : { gitCommonDirIdentity: undefined }),
       remote: proven.remote,
-      ...(previous.fetchRemote === undefined && proven.remote !== undefined
-        ? { fetchRemote: proven.remoteName ?? 'origin' }
-        : {}),
+      ...(fetchRemote !== undefined ? { fetchRemote } : {}),
       defaultRef: proven.defaultRef,
       version: previous.version + 1,
       updatedAt: new Date().toISOString(),
@@ -531,18 +540,16 @@ export function registerRepoRuntime(input: {
       next = { ...next, lifecycle: 'unavailable' }
     } else {
       const proven = await proveRecord(stored)
+      const fetchRemote = await fetchRemoteOf(stored.fetchRemote, proven)
       let lifecycle: RepoRecord['lifecycle'] = 'ready'
       if (proven.kind === 'git') {
-        const probe = await git(
-          ['ls-remote', stored.fetchRemote ?? proven.remoteName ?? 'origin', 'HEAD'],
-          {
-            cwd: proven.canonicalRoot,
-            timeoutMs: LS_REMOTE_TIMEOUT_MS,
-            maxOutputBytes: GIT_READ_MAX_OUTPUT_BYTES,
-            // A managed clone's network children never prompt (batch SSH).
-            ...(stored.layout === 'bare_managed' ? { env: nonInteractiveTransportEnv() } : {}),
-          }
-        ).catch(() => undefined)
+        const probe = await git(['ls-remote', fetchRemote ?? 'origin', 'HEAD'], {
+          cwd: proven.canonicalRoot,
+          timeoutMs: LS_REMOTE_TIMEOUT_MS,
+          maxOutputBytes: GIT_READ_MAX_OUTPUT_BYTES,
+          // A managed clone's network children never prompt (batch SSH).
+          ...(stored.layout === 'bare_managed' ? { env: nonInteractiveTransportEnv() } : {}),
+        }).catch(() => undefined)
         if (probe?.exitCode !== 0) lifecycle = 'stale'
       }
       next = {
@@ -554,9 +561,7 @@ export function registerRepoRuntime(input: {
           ? { gitCommonDirIdentity: proven.gitCommonDirIdentity }
           : { gitCommonDirIdentity: undefined }),
         remote: proven.remote,
-        ...(stored.fetchRemote === undefined && proven.remote !== undefined
-          ? { fetchRemote: proven.remoteName ?? 'origin' }
-          : {}),
+        ...(fetchRemote !== undefined ? { fetchRemote } : {}),
         defaultRef: proven.defaultRef,
         lifecycle,
       }
@@ -566,6 +571,7 @@ export function registerRepoRuntime(input: {
       next.canonicalRoot === stored.canonicalRoot &&
       sameIdentity(next.rootIdentity, stored.rootIdentity) &&
       next.remote === stored.remote &&
+      next.fetchRemote === stored.fetchRemote &&
       next.defaultRef === stored.defaultRef &&
       next.lifecycle === stored.lifecycle
     if (unchanged) return stored

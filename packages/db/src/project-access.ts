@@ -1,11 +1,13 @@
 import type { ProjectMemberRole, UserPrincipalRef } from '@adea-ai/types'
-import { and, eq, inArray, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm'
+import { and, eq, inArray, isNull, not, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
   groupHistoryAccessByUser,
+  type GroupHistoryAccess,
   groupHistoryMessageAndThreadVisibleCondition,
+  userChannelVisibility,
 } from './group-participation-store'
 import { filterVisibleMessageRows } from './message-visibility'
 import { isReadSnapshot } from './transactions'
@@ -13,6 +15,7 @@ import {
   channelParticipants,
   channels,
   contentRefs,
+  leadTurnIntents,
   messages,
   projectMembers,
   projects,
@@ -197,15 +200,124 @@ export function visibleProjectCondition(
 }
 
 /**
- * SQL predicate keeping rows whose task (if any) belongs to a visible project:
- * artifacts and other task-owned rows inherit their task's project.
+ * What one member may see of a workspace's tasks: the project scope, and the groups they are
+ * currently admitted to, which decide the lead tasks of a group conversation.
+ */
+export type TaskAccessScope = ProjectAccessScope &
+  Readonly<{
+    historyAccess: ReadonlyMap<string, GroupHistoryAccess>
+    inForceGroupIds: readonly string[]
+    workspaceId: string
+  }>
+
+/** The task scope of a reader that already holds the project scope and the group admissions. */
+export function taskAccessScope(
+  scope: ProjectAccessScope,
+  workspaceId: string,
+  historyAccess: ReadonlyMap<string, GroupHistoryAccess>
+): TaskAccessScope {
+  return Object.freeze({
+    ...scope,
+    historyAccess,
+    inForceGroupIds: [...historyAccess.keys()],
+    workspaceId,
+  })
+}
+
+export async function resolveTaskAccessScope(
+  database: Database,
+  workspaceId: string,
+  userId: string
+): Promise<TaskAccessScope | null> {
+  // The two reads are independent, so they go out together.
+  const [scope, historyAccess] = await Promise.all([
+    resolveProjectAccessScope(database, workspaceId, userId),
+    groupHistoryAccessByUser(database, userId, new Date().toISOString(), workspaceId),
+  ])
+  return scope && taskAccessScope(scope, workspaceId, historyAccess)
+}
+
+export async function requireTaskAccessScope(
+  database: Database,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  unavailable: string
+): Promise<TaskAccessScope> {
+  const scope = await resolveTaskAccessScope(database, workspaceId, principal.userId)
+  if (!scope) throw new Error(unavailable)
+  return scope
+}
+
+// Fully qualified, because Drizzle drops the table name in single-table projections.
+const qualified = (
+  table: typeof tasks | typeof channels | typeof leadTurnIntents | typeof messages,
+  column: string
+) => sql`${table}.${sql.identifier(column)}`
+
+/**
+ * SQL predicate over `tasks`: a task the lead recorded follows the conversation that asked for it.
+ * It is listed to the people who can see that conversation (a group's current admissions and join
+ * points included) and its project, whatever their workspace role. The lead turn names the
+ * conversation, so relinking the task does not change who reads it, and an archived conversation
+ * keeps its audience. Every other task, and the missing row of an outer join, passes.
+ */
+export function visibleLeadTaskCondition(scope: TaskAccessScope): SQL<boolean> {
+  return sql<boolean>`(
+    ${qualified(tasks, 'lead_intent_id')} is null
+    or exists (
+      select 1 from ${leadTurnIntents}
+      inner join ${channels}
+        on ${qualified(channels, 'id')} = ${qualified(leadTurnIntents, 'channel_id')}
+      inner join ${messages}
+        on ${qualified(messages, 'id')} = ${qualified(leadTurnIntents, 'message_id')}
+      where ${qualified(leadTurnIntents, 'id')} = ${qualified(tasks, 'lead_intent_id')}
+        and ${qualified(leadTurnIntents, 'workspace_id')} = ${qualified(tasks, 'workspace_id')}
+        and ${
+          scope.hiddenProjectIds.length
+            ? sql`(
+                ${qualified(channels, 'project_id')} is null
+                or ${notInArray(qualified(channels, 'project_id'), [...scope.hiddenProjectIds])}
+              )`
+            : sql`true`
+        }
+        and ${userChannelVisibility({
+          channelId: qualified(channels, 'id'),
+          inForceGroupIds: scope.inForceGroupIds,
+          kind: qualified(channels, 'kind'),
+          userId: scope.userId,
+          visibility: qualified(channels, 'visibility'),
+        })}
+        and (
+          ${qualified(channels, 'kind')} <> 'group'
+          or ${groupHistoryMessageAndThreadVisibleCondition({
+            access: scope.historyAccess,
+            channelId: qualified(messages, 'channel_id'),
+            replyToMessageId: qualified(messages, 'reply_to_message_id'),
+            sequence: qualified(messages, 'sequence'),
+            threadRootMessageId: qualified(messages, 'thread_root_message_id'),
+          })}
+        )
+    )
+  )`
+}
+
+/**
+ * The one rule for which `tasks` rows a member sees: outside every hidden project, and for a lead's
+ * task, in a conversation they can see. Every read and every change by id applies it.
+ */
+export function visibleTaskRowCondition(scope: TaskAccessScope): SQL {
+  return and(visibleProjectCondition(tasks.projectId, scope), visibleLeadTaskCondition(scope))!
+}
+
+/**
+ * SQL predicate keeping rows whose task (if any) is visible: artifacts and other task-owned rows
+ * follow their task.
  */
 export function visibleTaskCondition(
   database: Database,
   column: PgColumn,
-  scope: ProjectAccessScope
-): SQL | undefined {
-  if (!scope.hiddenProjectIds.length) return undefined
+  scope: TaskAccessScope
+): SQL {
   return or(
     isNull(column),
     notInArray(
@@ -213,9 +325,9 @@ export function visibleTaskCondition(
       database
         .select({ id: tasks.id })
         .from(tasks)
-        .where(inArray(tasks.projectId, [...scope.hiddenProjectIds]))
+        .where(and(eq(tasks.workspaceId, scope.workspaceId), not(visibleTaskRowCondition(scope))))
     )
-  )
+  )!
 }
 
 /**
@@ -248,9 +360,6 @@ export async function isMembersProjectEditorForConversation(
   return Boolean(scope && isMembersProjectEditor(scope, row.projectId))
 }
 
-/** A message column that keeps its outer-table qualifier inside a condition's subqueries. */
-const messageColumn = (name: string) => sql`${messages}.${sql.identifier(name)}`
-
 /**
  * Which of these group messages the user may read: their admission is in force and the message,
  * its thread root and its reply parent are inside the history it covers. A group's participant
@@ -279,10 +388,10 @@ async function groupMessageIdsInHistory(
         inArray(messages.id, [...messageIds]),
         groupHistoryMessageAndThreadVisibleCondition({
           access,
-          channelId: messageColumn('channel_id'),
-          replyToMessageId: messageColumn('reply_to_message_id'),
-          sequence: messageColumn('sequence'),
-          threadRootMessageId: messageColumn('thread_root_message_id'),
+          channelId: qualified(messages, 'channel_id'),
+          replyToMessageId: qualified(messages, 'reply_to_message_id'),
+          sequence: qualified(messages, 'sequence'),
+          threadRootMessageId: qualified(messages, 'thread_root_message_id'),
         })
       )
     )
@@ -310,18 +419,23 @@ export async function isContentRefVisible(
     .for('share')
   if (!contentRef) return false
 
-  let taskProjectId: string | null = null
   if (contentRef.taskId) {
+    const taskScope = await resolveTaskAccessScope(database, workspaceId, userId)
+    if (!taskScope) return false
     const [task] = await database
-      .select({ projectId: tasks.projectId })
+      .select({ id: tasks.id })
       .from(tasks)
-      .where(and(eq(tasks.id, contentRef.taskId), eq(tasks.workspaceId, workspaceId)))
+      .where(
+        and(
+          eq(tasks.id, contentRef.taskId),
+          eq(tasks.workspaceId, workspaceId),
+          visibleTaskRowCondition(taskScope)
+        )
+      )
       .limit(1)
       .for('share')
     if (!task) return false
-    taskProjectId = task.projectId
   }
-  if (!canReadProject(scope, taskProjectId)) return false
   if (!contentRef.messageId) return true
 
   const [message] = await database
@@ -410,19 +524,27 @@ export async function filterVisibleContentRefIds(
     .where(and(eq(contentRefs.workspaceId, workspaceId), inArray(contentRefs.id, ids)))
     .for('share')
   const taskIds = [...new Set(refs.flatMap((ref) => (ref.taskId ? [ref.taskId] : [])))]
-  const taskProjects = new Map(
-    (taskIds.length
+  const taskScope = taskIds.length
+    ? await resolveTaskAccessScope(database, workspaceId, userId)
+    : null
+  const visibleTaskIds = new Set(
+    (taskScope
       ? await database
-          .select({ id: tasks.id, projectId: tasks.projectId })
+          .select({ id: tasks.id })
           .from(tasks)
-          .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.id, taskIds)))
+          .where(
+            and(
+              eq(tasks.workspaceId, workspaceId),
+              inArray(tasks.id, taskIds),
+              visibleTaskRowCondition(taskScope)
+            )
+          )
           .for('share')
       : []
-    ).map((task) => [task.id, task.projectId])
+    ).map((task) => task.id)
   )
   const messageRefs = refs.filter((ref) => {
-    if (ref.taskId && !taskProjects.has(ref.taskId)) return false
-    if (!canReadProject(scope, ref.taskId ? taskProjects.get(ref.taskId) : null)) return false
+    if (ref.taskId && !visibleTaskIds.has(ref.taskId)) return false
     if (!ref.messageId) {
       visible.add(ref.id)
       return false

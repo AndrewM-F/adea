@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { WorkspaceSummary } from '@adea-ai/types'
+import { flush } from 'solid-js'
 
 import {
   createDeviceLocalIdentity,
@@ -71,5 +72,21 @@ describe('device-local workspace identity', () => {
       kind: 'icon',
       value: 'box',
     })
+  })
+
+  test('two windows keep each other’s changes', async () => {
+    const storage = memoryStorage()
+    const first = createDeviceLocalIdentity(storage)
+    const second = createDeviceLocalIdentity(storage)
+    await first.update('home-1', { accent: 'violet' })
+    await second.update('home-1', { name: 'Studio' })
+    expect(createDeviceLocalIdentity(storage).apply(home)).toMatchObject({
+      accent: 'violet',
+      name: 'Studio',
+    })
+    // The window that did not make the change shows it once the browser announces it.
+    first.refresh()
+    flush()
+    expect(first.apply(home).name).toBe('Studio')
   })
 })

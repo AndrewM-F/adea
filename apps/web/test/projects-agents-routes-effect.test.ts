@@ -431,13 +431,12 @@ describe('projects list and create', () => {
     }
   })
 
-  test('POST rethrows a null body as a defect, as the handler always did', async () => {
-    await expect(
-      projectsRoute.POST!({
-        request: send('POST', projectsPath, { body: 'null' }),
-        params,
-      })
-    ).rejects.toThrow()
+  test('POST refuses a null body as an invalid request', async () => {
+    const response = await projectsRoute.POST!({
+      request: send('POST', projectsPath, { body: 'null' }),
+      params,
+    })
+    expect(response.status).toBe(400)
   })
 
   test('POST refuses bad JSON, bad fields and an unknown lowercase-only id', async () => {
@@ -572,13 +571,12 @@ describe('project reorder', () => {
     })
   })
 
-  test('POST rethrows a null body as a defect, as the handler always did', async () => {
-    await expect(
-      reorderRoute.POST!({
-        request: send('POST', `${projectsPath}/reorder`, { body: 'null' }),
-        params,
-      })
-    ).rejects.toThrow()
+  test('POST refuses a null body as an invalid request', async () => {
+    const response = await reorderRoute.POST!({
+      request: send('POST', `${projectsPath}/reorder`, { body: 'null' }),
+      params,
+    })
+    expect(response.status).toBe(400)
   })
 
   test('POST refuses a non-array or blank id list', async () => {

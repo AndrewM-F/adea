@@ -17,6 +17,8 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Show, createMemo, createSignal, createUniqueId, untrack, type Accessor } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { createOutcome } from './dialog-outcome'
+
 /** What the popover creates a worktree in. */
 type NewWorktreeTarget = Readonly<{
   projectName: string
@@ -75,6 +77,11 @@ function NewWorktreeForm(
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'new-worktree' })
   const [busy, setBusy] = createSignal(false)
+  const land = createOutcome((failure) => {
+    setBusy(false)
+    if (failure) setError(failure)
+    else props.onOpenChange(false)
+  })
   const id = createUniqueId()
   const nameId = `dev-new-worktree-name-${id}`
   const baseId = `dev-new-worktree-base-${id}`
@@ -89,11 +96,7 @@ function NewWorktreeForm(
     if (busy() || name().trim() === '') return
     setBusy(true)
     setError(undefined)
-    void run(request()).then((failure) => {
-      setBusy(false)
-      if (failure) setError(failure)
-      else props.onOpenChange(false)
-    })
+    void run(request()).then(land)
   }
 
   return (

@@ -17,7 +17,7 @@ import {
   reportStale,
   todayTotals,
 } from '../src/usage-app/model'
-import { barLayout } from '../src/usage-app/stacked-bars'
+import { barLayout, valueTicks } from '../src/usage-app/stacked-bars'
 
 const counts = (tokens: number, cost: number, cacheRead = 0): UsageTokenCounts => ({
   inputTokens: String(tokens - cacheRead),
@@ -80,6 +80,10 @@ describe('Usage model', () => {
     expect(formatTokens('24900000000')).toBe('24.9B')
     expect(formatTokens('1500000')).toBe('1.5M')
     expect(formatTokens('999')).toBe('999')
+    // Rounding carries into the next unit: these read "1000K" and "1000.0M".
+    expect(formatTokens('999499')).toBe('999K')
+    expect(formatTokens('999500')).toBe('1.0M')
+    expect(formatTokens('999999999')).toBe('1.0B')
     expect(formatCost('2253000000')).toBe('$2,253')
     expect(formatCost('3730000')).toBe('$3.73')
   })
@@ -128,6 +132,31 @@ describe('Usage model', () => {
     expect(series[1]!.data).toEqual([1, 0])
   })
 
+  // Hosts leave out periods with no use, so 9 and 13 November stood side by side as if in a row.
+  test('a day, week or month with no use keeps its empty place on the chart', () => {
+    const [first, second] = report.rows
+    const at = (granularity: UsageReport['granularity'], a: string, b: string, until: string) =>
+      chartSeries(
+        {
+          ...report,
+          granularity,
+          until,
+          rows: [
+            { ...first!, period: a },
+            { ...second!, period: b },
+          ],
+        },
+        'cost'
+      )
+    const days = at('daily', '2026-10-30', '2026-11-02', '2026-11-03')
+    expect(days.labels).toHaveLength(5)
+    expect(days.series[0]!.data).toEqual([2, 0, 0, 4, 0])
+    expect(at('weekly', '2026-10-26', '2026-11-09', '2026-11-15').series[0]!.data).toEqual([
+      2, 0, 4,
+    ])
+    expect(at('monthly', '2026-11', '2027-01', '2027-02-01').series[0]!.data).toEqual([2, 0, 4, 0])
+  })
+
   test('an agent switched off in Sources leaves the chart; the rest keep their colours', () => {
     const all = chartSeries(report, 'cost')
     const { series } = chartSeries(report, 'cost', new Set(['claude']))
@@ -147,6 +176,35 @@ describe('Usage model', () => {
     expect(
       Array.from({ length: 90 }, (_, i) => ninety.labelShown(i)).filter(Boolean).length
     ).toBeLessThan(20)
+  })
+
+  // A $96 day drew its lines at $33.33 and $66.67.
+  test('the value axis has round steps up to the tallest stack', () => {
+    expect(valueTicks(96)).toEqual([0, 25, 50, 75, 100])
+    expect(valueTicks(100)).toEqual([0, 25, 50, 75, 100])
+    expect(valueTicks(101)).toEqual([0, 50, 100, 150])
+    expect(valueTicks(0.9)).toEqual([0, 0.25, 0.5, 0.75, 1])
+    expect(valueTicks(0.3)).toEqual([0, 0.1, 0.2, 0.3])
+    expect(valueTicks(1234)).toEqual([0, 500, 1000, 1500])
+    expect(valueTicks(0)).toEqual([0, 0.25, 0.5, 0.75, 1])
+  })
+
+  // At 90 days the last label read "Nov": the day ran past the chart's edge.
+  test('no period label runs past the chart, and none overlap', () => {
+    for (const [count, width] of [
+      [30, 820],
+      [90, 820],
+      [90, 340],
+    ] as const) {
+      const label = 40
+      const layout = barLayout(count, width, 48, label)
+      const middles = Array.from({ length: count }, (_, i) => i)
+        .filter(layout.labelShown)
+        .map(layout.labelX)
+      expect(middles.at(-1)! + label / 2).toBeLessThanOrEqual(width)
+      for (const [i, middle] of middles.entries())
+        if (i > 0) expect(middle - middles[i - 1]!).toBeGreaterThanOrEqual(label)
+    }
   })
 
   test('a report older than the cache window is stale', () => {

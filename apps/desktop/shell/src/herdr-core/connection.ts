@@ -45,11 +45,19 @@ export type CoreStreamClose = Readonly<{
   signal?: number | null
 }>
 
+/**
+ * What the viewer's terminal looks like (schema `Display`). Core answers a program's colour questions
+ * (OSC 10/11/12, CSI ? 996 n) itself, from these, and as a dark terminal when it has none.
+ */
+export type CoreDisplay = Readonly<{ bg?: string; fg?: string; cursor?: string }>
+
 export type CoreAttachStream = {
   readonly channel: number
   /** Viewer keystrokes; Core never encodes keys, the viewer sends the bytes. */
   write(bytes: Uint8Array): void
   resize(cols: number, rows: number): void
+  /** The viewer's colours changed: Core answers with these from now on. */
+  display(display: CoreDisplay): void
   /** Tells Core this many received bytes were written out (flow control). */
   credit(bytes: number): void
   /** Detaches; the program keeps running. */
@@ -75,6 +83,7 @@ export type CoreConnection = {
       history?: number
       observe?: boolean
       resumed?: boolean
+      display?: CoreDisplay
     }>,
     handlers: CoreStreamHandlers
   ): Promise<{ stream: CoreAttachStream; terminal: CoreTerminal }>
@@ -430,6 +439,12 @@ export async function connectCore(options: {
         resize: (cols, rows) => {
           if (!state.closed && !closed)
             transport.write(encodeFrame(channel, FRAME_KIND.resize, encodeResize(cols, rows)))
+        },
+        display: (display) => {
+          if (!state.closed && !closed)
+            transport.write(
+              encodeFrame(channel, FRAME_KIND.facts, encoder.encode(JSON.stringify(display)))
+            )
         },
         // Credit for a stream that already ended (its close raced the ack) has no channel to pay.
         credit: (bytes) => {

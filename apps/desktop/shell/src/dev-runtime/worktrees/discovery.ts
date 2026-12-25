@@ -73,8 +73,20 @@ export async function discoverWorktrees(repoPath: string): Promise<WorktreeListE
   const result = await runGitChecked(['worktree', 'list', '--porcelain'], { cwd: repoPath })
   return parseWorktreeList(result.stdout).map((entry) => ({
     ...entry,
-    path: realpathSync(entry.path),
+    path: listedPath(entry.path),
   }))
+}
+
+/** A listed worktree's real path. Git keeps listing a worktree whose folder was deleted or moved by
+ *  hand (`prunable`): one such row keeps the path git recorded and never fails the whole list. */
+function listedPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return path
+    throw error
+  }
 }
 
 /** Adoption proof for an externally created worktree: it must be a real

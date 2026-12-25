@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
 import {
+  popupChoice,
   LANE_AGENT_BINDING,
   LANE_AGENT_SCRIPT,
   parseLaneAgentReport,
@@ -19,12 +20,19 @@ class FakeElement {
   ) {}
   closest(selector: string): FakeElement | null {
     if (selector === 'a[href]') return this.link ? this : null
-    return null
+    return selector.includes('select') && this instanceof FakeSelect ? this : null
   }
+  getRootNode = () => ({})
 }
 class FakeInput extends FakeElement {}
 class FakeTextArea extends FakeElement {}
-class FakeSelect extends FakeElement {}
+class FakeSelect extends FakeElement {
+  size = 0
+  selectedIndex = 0
+  options = [{ label: 'one', parentElement: null }]
+  focus() {}
+  getBoundingClientRect = () => ({ x: 1, y: 2, width: 30, height: 4 })
+}
 class FakeOptGroup extends FakeElement {}
 class FakeEvent {
   constructor(readonly type = '') {}
@@ -47,11 +55,16 @@ function agentWorld(options: {
   const body = new FakeElement()
   const textNode = options.caret ? { nodeType: 3, data: options.caret.data } : undefined
   let range = { start: 0 }
+  let clock = 1_000_000
   const document = {
     body,
     documentElement: new FakeElement(),
     readyState: 'complete',
     activeElement: null,
+    fullscreenElement: undefined as FakeElement | undefined,
+    exitFullscreen: async () => {
+      document.fullscreenElement = undefined
+    },
     addEventListener(type: string, listener: (event: unknown) => void) {
       listeners.set(type, [...(listeners.get(type) ?? []), listener])
     },
@@ -88,7 +101,7 @@ function agentWorld(options: {
     }),
     getSelection: () => '',
     addEventListener: () => undefined,
-    performance: { now: () => 1_000_000 },
+    performance: { now: () => clock },
     setTimeout,
     WeakRef,
     Event: FakeEvent,
@@ -99,11 +112,19 @@ function agentWorld(options: {
   new Function(...names, LANE_AGENT_SCRIPT)(
     ...names.map((name) => globals[name as keyof typeof globals])
   )
-  const move = (target: FakeElement, x = 5, y = 5) => {
-    for (const listener of listeners.get('mousemove') ?? [])
-      listener({ target, clientX: x, clientY: y })
+  /** An event as the document sees it: `target` is the outermost component, the path is whole. */
+  const fire = (type: string, path: FakeElement[], more: Record<string, unknown> = {}) => {
+    for (const listener of listeners.get(type) ?? [])
+      listener({
+        target: path.at(-1),
+        composedPath: () => path,
+        preventDefault: () => undefined,
+        ...more,
+      })
   }
-  return { reports, move, body }
+  const move = (target: FakeElement, x = 5, y = 5) =>
+    fire('mousemove', [target], { clientX: x, clientY: y })
+  return { document, reports, fire, move, body, advance: (ms: number) => (clock += ms) }
 }
 
 afterEach(() => {
@@ -127,6 +148,20 @@ describe('the lane page agent', () => {
     delete scope[AGENT_GLOBAL]
     const main = agentWorld({ top: true })
     expect(main.reports).toEqual([{ kind: 'page', background: 'rgb(1, 2, 3)' }])
+  })
+
+  test('a pointer back from another frame reports its cursor again, not on every move', () => {
+    const world = agentWorld({ top: false })
+    const paragraph = new FakeElement()
+    world.move(paragraph)
+    world.advance(50)
+    world.move(paragraph)
+    expect(world.reports).toHaveLength(1)
+    // Meanwhile a frame's agent set the I-beam; the page is not told that the pointer came back.
+    world.advance(200)
+    world.move(paragraph)
+    expect(world.reports).toHaveLength(2)
+    expect(world.reports.at(-1)).toMatchObject({ cursor: 'default' })
   })
 
   test('an I-beam on a glyph of text, the arrow beside it, and none where text is not selectable', () => {
@@ -158,6 +193,37 @@ describe('the lane page agent', () => {
     })
     unselectable.move(new FakeElement({ userSelect: 'none' }), 4, 8)
     expect(unselectable.reports.at(-1)).toMatchObject({ cursor: 'default' })
+  })
+
+  test('Escape leaves full screen', () => {
+    const { document, fire, body } = agentWorld({ top: true })
+    document.fullscreenElement = body
+    fire('keydown', [body], { key: 'a' })
+    expect(document.fullscreenElement).toBe(body)
+    fire('keydown', [body], { key: 'Escape' })
+    expect(document.fullscreenElement).toBeUndefined()
+  })
+
+  test('a drop-down inside a web component opens, by a click or a key', () => {
+    const { reports, fire } = agentWorld({ top: false })
+    const path = [new FakeSelect(), new FakeElement()]
+    fire('mousedown', path, { button: 0 })
+    fire('keydown', path, { key: ' ' })
+    expect(reports).toMatchObject([
+      { kind: 'popup', id: 'p1', control: 'select', rect: { x: 1, y: 2 } },
+      { kind: 'popup', id: 'p2', control: 'select' },
+    ])
+  })
+
+  test('every time zone of a drop-down can be chosen', () => {
+    const { reports, fire } = agentWorld({ top: false })
+    const select = new FakeSelect()
+    const zones = Intl.supportedValuesOf('timeZone')
+    expect(zones.length).toBeGreaterThan(400)
+    select.options = zones.map((label) => ({ label, parentElement: null }))
+    fire('mousedown', [select], { button: 0 })
+    expect(reports[0]?.options).toHaveLength(zones.length)
+    expect(popupChoice({ index: zones.length - 1 })).toEqual({ index: zones.length - 1 })
   })
 
   test('a link keeps the hand and a text field the I-beam, whatever is under the caret', () => {

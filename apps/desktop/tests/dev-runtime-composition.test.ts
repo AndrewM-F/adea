@@ -20,6 +20,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { until } from '../../../packages/dev-view/tests/until'
+
 import {
   devCommandProofMessage,
   devOperationDecoders,
@@ -1481,6 +1483,164 @@ describe('production worktrees (ADR 0011)', () => {
       expect(git(['worktree', 'list', '--porcelain'])).not.toContain('adea-prepared')
     } finally {
       await shell.currentHost().worktreeService?.preparedIdle()
+      rmSync(workspace, { recursive: true, force: true })
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a dev server a project action left running ends with its session, its project and Adea', async () => {
+    const shell = await boot()
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'adea-composition-action-')))
+    const serving: number[] = []
+    try {
+      const host = shell.currentHost()
+      const repoPath = join(workspace, 'app')
+      mkdirSync(repoPath)
+      const git = (args: string[]) =>
+        Bun.spawnSync(['git', ...args], {
+          cwd: repoPath,
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: 'Adea Tests',
+            GIT_AUTHOR_EMAIL: 'adea@example.com',
+            GIT_COMMITTER_NAME: 'Adea Tests',
+            GIT_COMMITTER_EMAIL: 'adea@example.com',
+          },
+          timeout: 60_000,
+        }).stdout.toString()
+      git(['init', '-q', '-b', 'main'])
+      git(['config', 'core.hooksPath', '/dev/null'])
+      writeFileSync(join(repoPath, 'README.md'), '# app\n')
+      mkdirSync(join(repoPath, '.adea'))
+      writeFileSync(
+        join(repoPath, '.adea', 'actions.json'),
+        JSON.stringify({
+          version: 1,
+          actions: [{ id: 'dev', label: 'Dev server', kind: 'dev', argv: ['sh', 'serve.sh'] }],
+        })
+      )
+      writeFileSync(
+        join(repoPath, 'serve.sh'),
+        'echo $$ > "$(git rev-parse --git-common-dir)/serve.pid"\nexec sleep 300\n'
+      )
+      git(['add', '.'])
+      git(['commit', '-qm', 'initial'])
+      const approval = {
+        method: 'owner_dialog' as const,
+        reference: `composition-action-${randomUUID()}`,
+        scope: SCOPE_A,
+        issuedAt: new Date(Date.now() - 1_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      }
+      createOwnerApprovalVerifier({ dataDir: shell.dataDir }).recordIssuance(
+        approval,
+        SCOPE_A,
+        'authorize a root bookmark'
+      )
+      const bookmark = host.roots.mint({
+        scope: SCOPE_A,
+        label: 'Workspace',
+        kind: 'repository',
+        absolutePath: workspace,
+        approval,
+      })
+      const projectId = randomUUID()
+      const repoId = randomUUID()
+      host.projectSession!.upsertProject({
+        id: projectId,
+        scope: SCOPE_A,
+        repoIds: [repoId],
+        repos: [{ repoId, rootBookmarkId: bookmark.id, canonicalRoot: repoPath }],
+        lifecycle: 'ready',
+        version: 1,
+      })
+      const channel = await shell.openChannel()
+      expect(
+        await channel.execute(
+          commandFor(
+            'dev.repo.adopt',
+            SCOPE_A,
+            { repoId, rootBookmarkId: bookmark.id, expectedVersion: 1 },
+            { resource: { kind: 'repository', id: repoId, generation: 1 } }
+          )
+        )
+      ).toMatchObject({ ok: true })
+      const run = async <T>(operation: DevOperation, body: unknown, resource?: unknown) => {
+        const reply = await channel.execute(
+          commandFor(operation, SCOPE_A, body, { resource } as Partial<DevCommand>)
+        )
+        if (!reply.ok) throw new Error(`${operation}: ${reply.error.message}`)
+        return reply.value as T
+      }
+      const { worktree } = await host.worktreeService!.createWorktree({
+        scope: SCOPE_A,
+        repoId,
+        projectId,
+        baseRef: 'main',
+        worktreeBaseDir: workspace,
+      })
+      const resource = { kind: 'worktree', id: worktree.id, generation: worktree.generation }
+      const worktreeId = worktree.id
+      const session = await run<{ id: string; generation: number }>('dev.session.create', {
+        projectId,
+        repoId,
+        worktreeId,
+        executionMode: 'worktree',
+      })
+      type Actions = { manifest: { digest: string }; actions: { digest: string }[] }
+      const serve = async (target: { id: string; generation: number }) => {
+        const bound = { kind: 'worktree', id: target.id, generation: target.generation }
+        const id = { worktreeId: target.id }
+        const { manifest, actions } = await run<Actions>('dev.action.list', id, bound)
+        const approve = { ...id, manifestDigest: manifest.digest, actionIds: ['dev'] }
+        await run('dev.action.approve', approve, bound)
+        const start = { ...id, actionId: 'dev', actionDigest: actions[0]!.digest }
+        await run('dev.action.run', start, bound)
+        const pidFile = join(repoPath, '.git', 'serve.pid')
+        await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '')
+        const pid = Number(readFileSync(pidFile, 'utf8'))
+        rmSync(pidFile)
+        serving.push(pid)
+        return pid
+      }
+      const pid = await serve(worktree)
+
+      const plan = await run<{ blockers: { message: string }[] }>(
+        'dev.worktree.cleanupPlan',
+        {
+          worktreeId,
+          expectedGeneration: worktree.generation,
+          selectedOwnedResourceIds: [],
+          allowedSteps: ['quarantine_worktree', 'unregister_worktree', 'delete_quarantine'],
+        },
+        resource
+      )
+      const blockers = plan.blockers.map((blocker) => blocker.message)
+
+      const named = { runtimeSessionId: session.id, expectedGeneration: session.generation }
+      const bound = { kind: 'runtime_session', id: session.id, generation: session.generation }
+      expect(blockers).toContain('1 project action is still running in it; stop it first')
+      await run('dev.session.archive', named, bound)
+      expect(() => process.kill(pid, 0)).toThrow()
+      await run('dev.session.delete', named, bound)
+      expect(existsSync(worktree.canonicalRoot)).toBe(false)
+
+      const { items } = await run<{ items: Worktree[] }>('dev.worktree.list', { repoId })
+      const other = await serve(items.find((item) => item.kind === 'primary')!)
+      await host.stopActions()
+      expect(() => process.kill(other, 0)).toThrow()
+
+      const last = await serve(items.find((item) => item.kind === 'primary')!)
+      const project = { kind: 'project', id: projectId, generation: 1 }
+      await run('dev.project.unbind', { projectId, expectedVersion: 1 }, project)
+      expect(() => process.kill(last, 0)).toThrow()
+    } finally {
+      for (const pid of serving)
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // Gone, as it should be.
+        }
       rmSync(workspace, { recursive: true, force: true })
       rmSync(shell.dataDir, { recursive: true, force: true })
     }

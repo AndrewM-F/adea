@@ -467,7 +467,7 @@ test.describe('account directory routes behind real sign-in', () => {
       why: 'the open app reads its tasks and its waiting and live lead turns after reconnect, and all reject the revoked session',
       method: 'GET',
       status: 401,
-      url: /\/api\/v1\/workspaces\/[^/]+\/(?:tasks|lead-turns\?state=(?:awaiting_input|active))$/,
+      url: /\/api\/v1\/workspaces\/[^/]+\/(?:tasks|lead-turns\?state=(?:awaiting_input|active(?:&channelIds=[^&]*)?))$/,
     })
     consoleGuard.expect({
       why: 'the open app’s Agent Memory read on reconnect also rejects the revoked session',

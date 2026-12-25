@@ -2,7 +2,7 @@
 // WorkspaceEntries.browse). Directories only, prefix-filtered, hidden folders only on
 // request, home-relative paths expanded, and nothing but names returned.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -57,6 +57,19 @@ describe('dev.project.browse', () => {
       }) as never,
     })
     expect(denied.entries).toEqual([])
+  })
+
+  test('a link to a folder is listed, a link to a file or to nothing is not', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'adea-browse-links-'))
+    try {
+      symlinkSync(path.join(root, 'adea'), path.join(home, 'code'), 'dir')
+      symlinkSync(path.join(root, 'adea.txt'), path.join(home, 'code.txt'))
+      symlinkSync(path.join(root, 'missing'), path.join(home, 'code-gone'))
+      const result = await browseFolders('~/co', { homeDirectory: home })
+      expect(result.entries).toEqual([{ name: 'code', fullPath: path.join(home, 'code') }])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   test('with remotes, a checkout carries its configured remotes, redacted', async () => {

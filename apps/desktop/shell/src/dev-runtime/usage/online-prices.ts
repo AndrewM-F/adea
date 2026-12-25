@@ -16,6 +16,8 @@ import type {
 const MODELS_DEV_URL = 'https://models.dev/api.json'
 const CATALOG_MAX_AGE_MS = 24 * 60 * 60_000
 const FETCH_TIMEOUT_MS = 15_000
+/** After a failed download, reports go on without it for this long instead of each waiting again. */
+const RETRY_AFTER_MS = 60_000
 const CATALOG_CAP_BYTES = 16 * 1024 * 1024
 
 /** USD per million tokens. */
@@ -34,22 +36,54 @@ const isObject = (value: unknown): value is Json =>
 const rate = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 
-/** A model id as transcripts and catalogs both spell it: no provider, date or context suffix. */
+/**
+ * A model id as transcripts and catalogs both spell it: no provider, date or context suffix, and no
+ * agent in front, which ccusage adds to Pi's models (`[pi] minimax-m4`).
+ */
 export function normalizeModel(model: string): string {
   return model
     .toLowerCase()
     .trim()
+    .replace(/^\[[^\]]*\]\s*/, '')
     .replace(/\[[^\]]*\]$/, '')
     .replace(/^.*\//, '')
     .replace(/[-@](\d{8}|\d{4}-\d{2}-\d{2})$/, '')
     .replace(/:.*$/, '')
 }
 
-/** Builds the lookup from models.dev's `api.json` (providers → models → cost per 1M tokens). */
+/**
+ * models.dev's entries for the companies that make the models. Hundreds of resellers list the same
+ * model names at their own prices, so the maker's price wins; Alibaba and Mistral also resell the
+ * others' models, so they come last.
+ */
+const MAKERS = [
+  'anthropic',
+  'openai',
+  'google',
+  'xai',
+  'deepseek',
+  'moonshotai',
+  'zai',
+  'xiaomi',
+  'minimax',
+  'mistral',
+  'alibaba',
+]
+
+/**
+ * Builds the lookup from models.dev's `api.json` (providers → models → cost per 1M tokens). Many
+ * providers resell one model; `canonical_model_id` (`google/gemini-…`) names its maker, whose own
+ * price wins. Without it, or when the maker sells no API, a
+ * known maker's price wins, then the first one listed.
+ */
 export function catalogPrices(catalog: unknown): PriceLookup {
   const prices = new Map<string, ModelPrice>()
+  const fromMaker = new Set<string>()
   if (isObject(catalog))
-    for (const provider of Object.values(catalog)) {
+    for (const [providerId, provider] of [
+      ...MAKERS.map((id) => [id, catalog[id]] as const),
+      ...Object.entries(catalog),
+    ]) {
       if (!isObject(provider) || !isObject(provider.models)) continue
       for (const [id, model] of Object.entries(provider.models)) {
         if (!isObject(model) || !isObject(model.cost)) continue
@@ -62,8 +96,12 @@ export function catalogPrices(catalog: unknown): PriceLookup {
           cacheRead: rate(model.cost.cache_read) ?? input,
           cacheWrite: rate(model.cost.cache_write) ?? input,
         }
-        for (const key of new Set([normalizeModel(id), normalizeModel(String(model.id ?? id))]))
-          if (!prices.has(key)) prices.set(key, price)
+        const maker = String(model.canonical_model_id ?? '').startsWith(`${providerId}/`)
+        for (const key of new Set([normalizeModel(id), normalizeModel(String(model.id ?? id))])) {
+          if (prices.has(key) && (!maker || fromMaker.has(key))) continue
+          prices.set(key, price)
+          if (maker) fromMaker.add(key)
+        }
       }
     }
   return (model) => prices.get(normalizeModel(model))
@@ -151,6 +189,7 @@ export function createOnlinePrices(input: OnlinePricesInput): OnlinePrices {
   const now = input.now ?? Date.now
   let memo: { lookup: PriceLookup; at: number } | undefined
   let pending: Promise<PriceLookup | undefined> | undefined
+  let failedAt: number | undefined
 
   const fromDisk = (): { lookup: PriceLookup; at: number } | undefined => {
     try {
@@ -177,8 +216,10 @@ export function createOnlinePrices(input: OnlinePricesInput): OnlinePrices {
         // Unsaved, the catalog is fetched again tomorrow; today's lookup still works.
       }
       memo = { lookup, at: now() }
+      failedAt = undefined
       return lookup
     } catch {
+      failedAt = now()
       return memo?.lookup
     } finally {
       clearTimeout(timer)
@@ -190,6 +231,7 @@ export function createOnlinePrices(input: OnlinePricesInput): OnlinePrices {
       memo ??= fromDisk()
       if (memo && now() - memo.at < CATALOG_MAX_AGE_MS) return memo.lookup
       if (input.offline) return memo?.lookup
+      if (failedAt !== undefined && now() - failedAt < RETRY_AFTER_MS) return memo?.lookup
       pending ??= download().finally(() => {
         pending = undefined
       })

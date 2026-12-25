@@ -42,6 +42,33 @@ export const PANE_BATCH_EVENTS_MAX = 64
 /** Moves and wheels are sent at most this often: one batch per 60 Hz frame on any display. */
 export const PANE_CONTINUOUS_FLUSH_MS = 16
 
+/** Most UTF-8 bytes of text one input carries: the lane refuses a batch over 4,096 bytes. */
+const PASTE_PART_BYTES = 3_000
+/** Parts one paste may send: the lane takes 240 inputs a second. */
+const PASTE_PARTS_MAX = 160
+
+/** Pasted text as the parts the lane takes one by one; `cut` when it was too long for all of it. */
+export function pasteParts(text: string): Readonly<{ parts: string[]; cut: boolean }> {
+  const parts: string[] = []
+  let start = 0
+  let at = 0
+  let bytes = 0
+  while (at < text.length) {
+    const point = text.codePointAt(at)!
+    const size = point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4
+    if (bytes + size > PASTE_PART_BYTES) {
+      parts.push(text.slice(start, at))
+      if (parts.length === PASTE_PARTS_MAX) return { parts, cut: true }
+      start = at
+      bytes = 0
+    }
+    bytes += size
+    at += point < 0x10000 ? 1 : 2
+  }
+  if (start < text.length) parts.push(text.slice(start))
+  return { parts, cut: false }
+}
+
 const continuous = (event: PaneInputEvent) => event.t === 'move' || event.t === 'wheel'
 
 /**

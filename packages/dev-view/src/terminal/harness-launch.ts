@@ -30,13 +30,15 @@ type InventoryEntry = Readonly<{ family?: unknown; displayName?: unknown }>
  */
 export function launchableHarnesses(
   items: readonly InventoryEntry[],
-  additions: LaunchAdditionsTable = NO_LAUNCH_ADDITIONS
+  additions: LaunchAdditionsTable = NO_LAUNCH_ADDITIONS,
+  /** The shell the command is typed in. */
+  shell?: string
 ): LaunchableHarness[] {
   const seen = new Set<string>()
   const harnesses: LaunchableHarness[] = []
   for (const item of items) {
     if (typeof item.family !== 'string' || seen.has(item.family)) continue
-    const command = harnessCommand(item.family, additions)
+    const command = harnessCommand(item.family, additions, shell)
     if (!command) continue
     seen.add(item.family)
     harnesses.push({
@@ -62,6 +64,7 @@ export class HarnessesUnavailable extends Error {
 export async function listLaunchableHarnesses(options: {
   execute: (command: DevCommand) => Promise<DevReply>
   scope: Scope
+  shell?: string | undefined
 }): Promise<readonly LaunchableHarness[]> {
   try {
     // The launch defaults are read beside the list: each command carries the person's flags.
@@ -83,7 +86,8 @@ export async function listLaunchableHarnesses(options: {
     return Array.isArray(items)
       ? launchableHarnesses(
           items as InventoryEntry[],
-          defaults ? launchAdditionsTable(defaults) : NO_LAUNCH_ADDITIONS
+          defaults ? launchAdditionsTable(defaults) : NO_LAUNCH_ADDITIONS,
+          options.shell
         )
       : []
   } catch (error) {

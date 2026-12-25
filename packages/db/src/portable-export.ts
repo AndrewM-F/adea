@@ -51,9 +51,11 @@ import {
   type ProjectAccessScope,
   resolveProjectAccessScope,
   visibleProjectCondition,
+  resolveTaskAccessScope,
+  type TaskAccessScope,
   visibleTaskCondition,
+  visibleTaskRowCondition,
 } from './project-access'
-import { readVisibleLeadJobCondition } from './task-visibility'
 import {
   agents,
   artifacts,
@@ -358,14 +360,27 @@ const artifactColumns = {
   version: artifacts.version,
 } as const
 
+/** What the requester may see of the workspace's tasks now. */
+async function readTaskScope(
+  transaction: Database,
+  workspaceId: string,
+  principal: UserPrincipalRef
+): Promise<TaskAccessScope> {
+  const scope = await readExportRows(transaction, (readTransaction) =>
+    resolveTaskAccessScope(readTransaction, workspaceId, principal.userId)
+  )
+  if (!scope) throw new PortableExportError('denied', 'Workspace unavailable')
+  return scope
+}
+
 /**
  * The active artifacts of a workspace, optionally under the product's artifact list rule: an
- * artifact of a hidden project's task is hidden with it (`listArtifactsForUser`).
+ * artifact of a task the reader cannot see is hidden with it (`listArtifactsForUser`).
  */
 async function readArtifactRows(
   transaction: Database,
   workspaceId: string,
-  scope: ProjectAccessScope | undefined
+  scope: TaskAccessScope | undefined
 ): Promise<ArtifactRow[]> {
   const rows = await readExportRows(transaction, (readTransaction) =>
     readTransaction
@@ -393,6 +408,7 @@ async function readRequesterInputs(
 ): Promise<ReadInputs> {
   const { scope, workspace } = start
   const workspaceId = workspace.id
+  const taskScope = await readTaskScope(transaction, workspaceId, principal)
   await hooks?.beforeStep?.({ name: 'projects' })
   const baselineProjectIds = [...start.projectIds]
   const baselineProjectCondition = baselineProjectIds.length
@@ -503,7 +519,7 @@ async function readRequesterInputs(
       )
     `
     const withinByteBound = sql<boolean>`${cumulativeTaskTextBytes} <= ${textByteBudget}`
-    const page = await readExportRows(transaction, async (readTransaction) =>
+    const page = await readExportRows(transaction, (readTransaction) =>
       readTransaction
         .select({
           agentId: tasks.agentId,
@@ -531,8 +547,7 @@ async function readRequesterInputs(
         .where(
           and(
             eq(tasks.workspaceId, workspaceId),
-            visibleProjectCondition(tasks.projectId, scope),
-            await readVisibleLeadJobCondition(readTransaction, workspaceId, scope),
+            visibleTaskRowCondition(taskScope),
             projectCondition,
             afterCondition
           )
@@ -587,7 +602,7 @@ async function readRequesterInputs(
   ]
   await hooks?.beforeStep?.({ name: 'artifacts' })
   await assertAccess(transaction, workspaceId, principal, start)
-  const artifactRows = await readArtifactRows(transaction, workspaceId, scope)
+  const artifactRows = await readArtifactRows(transaction, workspaceId, taskScope)
   for (const row of artifactRows)
     accountExportLowerBound(readBudget, { filename: row.filename, mediaType: row.mediaType })
 
@@ -1182,6 +1197,7 @@ async function proveRetainedRecords(
   // Reassignment or a version change can withdraw a task without changing the
   // workspace's visible-project set. Reprove fixed-size identity fields, not
   // potentially oversized objectives/titles that have already been read.
+  const taskScope = await readTaskScope(snapshot, workspaceId, principal)
   for (let offset = 0; offset < inputs.taskRows.length; offset += REFERENCE_PAGE) {
     const expected = inputs.taskRows.slice(offset, offset + REFERENCE_PAGE)
     const current = await snapshot
@@ -1195,6 +1211,7 @@ async function proveRetainedRecords(
       .where(
         and(
           eq(tasks.workspaceId, workspaceId),
+          visibleTaskRowCondition(taskScope),
           inArray(
             tasks.id,
             expected.map((row) => row.id)

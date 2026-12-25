@@ -8,6 +8,8 @@ import { devOperationMetadataFor_dev_harness_launchDefaults } from '@adea-ai/typ
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
 import { agentOfCommandName, harnessCommandName } from './agents'
+import { shellKindOf } from './shell-fallback'
+import { shellBasename } from './terminal-shells'
 
 /** What a launch of one family adds: argv words, and variables set before the command. */
 export type LaunchAdditions = Readonly<{
@@ -44,10 +46,13 @@ export async function readLaunchDefaults(options: {
   }
 }
 
-/** A word as bash, zsh and fish read it back: bare when safe, quoted otherwise. */
-function quoteWord(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word)
-    ? word
+const PLAIN_WORD = /^[\w@%+=:,./-]+$/
+
+/** A word as the shell (PowerShell, or bash, zsh and fish) reads it back: bare when safe, quoted otherwise. */
+function quoteWord(word: string, powershell: boolean): string {
+  if (PLAIN_WORD.test(word)) return word
+  return powershell
+    ? `'${word.replaceAll("'", "''")}'`
     : `'${word.replace(/'|\\(?=[\\']|$)/g, (char) => `'\\${char}'`)}'`
 }
 
@@ -106,8 +111,16 @@ function leadingWords(line: string): { word: string; end: number }[] {
  * command, then nothing, flags, or a quoted prompt. A subcommand (`claude update`, `codex resume`),
  * a runner (`npx claude`), several lines, or any shell operator leaves the line alone, since the
  * flags might not apply there. Flags the person typed themselves win over the defaults.
+ * `shell` names the shell that reads the line. PowerShell has no `env`, so a variable is set before
+ * the command there; cmd.exe has neither that nor single quotes, so it gets the plain flags only.
  */
-export function withLaunchDefaults(line: string, table: LaunchAdditionsTable): string {
+export function withLaunchDefaults(
+  line: string,
+  table: LaunchAdditionsTable,
+  shell?: string
+): string {
+  const powershell = shell !== undefined && shellKindOf(shell) === 'pwsh'
+  const cmd = shell !== undefined && shellBasename(shell) === 'cmd'
   if (table.size === 0 || line.includes('\n')) return line
   // Operators, substitutions and redirections: what runs is not just this one agent.
   if (/[;&|<>`]|\$\(/.test(line)) return line
@@ -127,18 +140,24 @@ export function withLaunchDefaults(line: string, table: LaunchAdditionsTable): s
     return line
   const typed = words.map((entry) => entry.word)
   const args = groups(additions.args)
-    .filter((group) => !alreadyTyped(group, typed))
+    .filter(
+      (group) =>
+        !alreadyTyped(group, typed) && (!cmd || group.every((word) => PLAIN_WORD.test(word)))
+    )
     .flat()
   const assigned = new Set(typed.slice(0, index).map((word) => word.split('=')[0]))
-  const env = additions.env.filter((variable) => !assigned.has(variable.name))
+  const env = cmd ? [] : additions.env.filter((variable) => !assigned.has(variable.name))
   if (args.length === 0 && env.length === 0) return line
   const head = line.slice(0, program.end)
   const leading = head.length - head.trimStart().length
-  const envPrefix =
-    env.length > 0
-      ? `env ${env.map((variable) => `${variable.name}=${quoteWord(variable.value)}`).join(' ')} `
+  const envPrefix = powershell
+    ? env
+        .map((variable) => `$env:${variable.name}='${variable.value.replaceAll("'", "''")}'; `)
+        .join('')
+    : env.length > 0
+      ? `env ${env.map((variable) => `${variable.name}=${quoteWord(variable.value, false)}`).join(' ')} `
       : ''
-  return `${head.slice(0, leading)}${envPrefix}${head.slice(leading)}${args.map((arg) => ` ${quoteWord(arg)}`).join('')}${rest}`
+  return `${head.slice(0, leading)}${envPrefix}${head.slice(leading)}${args.map((arg) => ` ${quoteWord(arg, powershell)}`).join('')}${rest}`
 }
 
 /**
@@ -147,8 +166,9 @@ export function withLaunchDefaults(line: string, table: LaunchAdditionsTable): s
  */
 export function harnessCommand(
   id: string,
-  additions: LaunchAdditionsTable = NO_LAUNCH_ADDITIONS
+  additions: LaunchAdditionsTable = NO_LAUNCH_ADDITIONS,
+  shell?: string
 ): string | undefined {
   const base = harnessCommandName(id)
-  return base === undefined ? undefined : withLaunchDefaults(base, additions)
+  return base === undefined ? undefined : withLaunchDefaults(base, additions, shell)
 }

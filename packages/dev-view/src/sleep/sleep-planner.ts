@@ -40,7 +40,7 @@ export type SleepCandidate = Readonly<{
   runVersion: number
 }>
 
-/** The most sessions one pass asks to sleep, so a long-idle workspace settles over a few polls. */
+/** The most sessions one pass puts to sleep, so a long-idle workspace settles over a few polls. */
 export const SLEEP_PLAN_BATCH = 4
 
 const ACTIVE_RUN_STATES: ReadonlySet<string> = new Set([

@@ -1,7 +1,7 @@
 // Session history's Resume (adea#450): "All sessions" recorded a new generation and started no
 // process, and the Runs list never offered Resume at all. Both now start the agent again in a
 // terminal, as the Agents panel does, and show it.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type {
@@ -23,7 +23,7 @@ const { isResumable } = await import('../src/history/run-history-model')
 const { newestRun } = await import('../src/history/turns-model')
 const { harnessResume } = await import('../src/agents/harness-status-model')
 type DevUtilityContext = import('../src/utility-context').DevUtilityContext
-const { until } = await import('./until')
+const { pause, until } = await import('./until')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -256,6 +256,24 @@ test('the Runs list offers no Resume while an agent works in the session', async
   await until(() => pane.container.textContent!.includes('gen 1'), 'the runs')
   expect(pane.find('Resume harness run generation 1')).toBeUndefined()
   pane.dispose()
+})
+
+test('Resume appears when the agent ends while the pane is open', async () => {
+  jest.useFakeTimers()
+  try {
+    const runs = [{ ...run, state: 'working' } as HarnessRun]
+    const pane = mount({ runs })
+    await until(() => pane.find('Runs') !== undefined, 'the Runs tab')
+    pane.find('Runs')!.click()
+    await until(() => pane.container.textContent!.includes('gen 1'), 'the runs')
+    expect(pane.find('Resume harness run generation 1')).toBeUndefined()
+    runs[0] = run
+    await pause(6_000)
+    expect(pane.find('Resume harness run generation 1')).toBeDefined()
+    pane.dispose()
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 test('All sessions resumes in a terminal, and never only records a generation', async () => {

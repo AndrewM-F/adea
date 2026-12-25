@@ -1,12 +1,14 @@
 import { appendArtifactPage, type ArtifactOlderPages } from '@adea-ai/data'
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
-import { AtSign, Check } from '@lucide/solid'
+import { Check } from '@lucide/solid'
 import {
   createEffect,
   createMemo,
   createSignal,
   createUniqueId,
   For,
+  lazy,
+  Loading,
   onCleanup,
   Show,
   untrack,
@@ -24,15 +26,11 @@ import {
   type VoiceClient,
 } from '@adea-ai/app-framework/voice'
 
-import {
-  ComposerAttachmentButton,
-  ComposerMenu,
-  ComposerMenuItem,
-} from '@adea-ai/ui/components/conversation'
+import { ComposerAttachmentButton, ComposerMenuItem } from '@adea-ai/ui/components/conversation'
 import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
 import { SourceDictationButton } from '@adea-ai/dev-view/dictation'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
-import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { artifactAttachment } from './artifact-attachment'
@@ -45,6 +43,8 @@ import { useViewActive } from './view-active'
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { openMentionStart, parseAgentMentions } from './workspace-text-match'
 import { createNoticeToast, notifyWarning } from '@adea-ai/app-ui/lib/notify'
+
+const ComposerMentionList = lazy(() => import('./composer-mention-list'))
 
 export type ComposerSubmission = Readonly<{
   artifactIds: readonly string[]
@@ -679,36 +679,16 @@ export function MessageComposer(props: {
       }
       mentions={
         mentionSuggestions().length ? (
-          <ComposerMenu label="Mention an Agent">
-            <Listbox
+          <Loading>
+            <ComposerMentionList
               id={mentionListId}
-              aria-label="Mention an Agent"
-              virtualFocus
-              activation="manual"
-              value={null}
-              onValueChange={(id: string | null) => {
-                const agent = mentionSuggestions().find((entry) => entry.id === id)
-                if (agent) insertMention(agent)
-              }}
-            >
-              <For each={mentionSuggestions()}>
-                {(agent, index) => (
-                  <ListboxItem
-                    id={mentionId(index())}
-                    value={agent.id}
-                    index={index()}
-                    data-highlighted={litMention() === index() ? '' : undefined}
-                    // The field keeps focus and its caret.
-                    onPointerDown={(event: PointerEvent) => event.preventDefault()}
-                    onMouseMove={() => setLitMention(index())}
-                  >
-                    <AtSign aria-hidden="true" />
-                    <span class="truncate">{agent.name}</span>
-                  </ListboxItem>
-                )}
-              </For>
-            </Listbox>
-          </ComposerMenu>
+              rowId={mentionId}
+              agents={mentionSuggestions()}
+              lit={litMention()}
+              onLight={setLitMention}
+              onPick={insertMention}
+            />
+          </Loading>
         ) : undefined
       }
       leadingActions={
@@ -744,37 +724,45 @@ export function MessageComposer(props: {
                 <div class="text-muted-foreground px-2 py-1 text-2xs shrink-0 font-semibold">
                   Attach Artifact
                 </div>
-                <div class="min-h-0 overflow-y-auto">
-                  <For each={artifactRows()}>
-                    {(entry) => {
-                      const attached = () => attachmentIds().includes(entry.item().id)
-                      const attachment = () => artifactAttachment(entry.item())
-                      return (
-                        <ComposerMenuItem
-                          type="button"
-                          aria-pressed={attached() ? 'true' : 'false'}
-                          disabled={attachment().status !== 'ready'}
-                          onClick={() =>
-                            attached() ? detach(entry.item().id) : attach(entry.item().id)
-                          }
-                        >
-                          <span class="min-w-0 flex-1 truncate">{attachment().name}</span>
-                          <Show
-                            when={attachment().statusLabel}
-                            fallback={
-                              <Show when={attached()}>
-                                <Check aria-hidden="true" />
+                {/* The padding, taken back by the margin, is the room MenuSearch's field spans. */}
+                <div class="-mx-1 -mt-1 min-h-0 overflow-y-auto px-1 pt-1">
+                  <MenuSearch
+                    items={artifactRows()}
+                    text={(entry) => artifactAttachment(entry.item()).name}
+                  >
+                    {(shown) => (
+                      <For each={shown()}>
+                        {(entry) => {
+                          const attached = () => attachmentIds().includes(entry.item().id)
+                          const attachment = () => artifactAttachment(entry.item())
+                          return (
+                            <ComposerMenuItem
+                              type="button"
+                              aria-pressed={attached() ? 'true' : 'false'}
+                              disabled={attachment().status !== 'ready'}
+                              onClick={() =>
+                                attached() ? detach(entry.item().id) : attach(entry.item().id)
+                              }
+                            >
+                              <span class="min-w-0 flex-1 truncate">{attachment().name}</span>
+                              <Show
+                                when={attachment().statusLabel}
+                                fallback={
+                                  <Show when={attached()}>
+                                    <Check aria-hidden="true" />
+                                  </Show>
+                                }
+                              >
+                                {(statusLabel) => (
+                                  <small class="text-muted-foreground">{statusLabel()}</small>
+                                )}
                               </Show>
-                            }
-                          >
-                            {(statusLabel) => (
-                              <small class="text-muted-foreground">{statusLabel()}</small>
-                            )}
-                          </Show>
-                        </ComposerMenuItem>
-                      )
-                    }}
-                  </For>
+                            </ComposerMenuItem>
+                          )
+                        }}
+                      </For>
+                    )}
+                  </MenuSearch>
                 </div>
                 <Show when={props.artifactPager?.hasOlder ? props.artifactPager : undefined}>
                   {(pager) => (

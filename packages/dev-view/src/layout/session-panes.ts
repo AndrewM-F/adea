@@ -14,6 +14,33 @@ export type SessionPane = Readonly<{
   folder?: string
 }>
 
+/**
+ * The folder each terminal pane's shell last reported, per session: pane ids repeat between
+ * sessions, and a session whose panes were kept does not report again when it comes back.
+ */
+export type PaneFolders = ReadonlyMap<string, string | undefined>
+
+const folderKey = (runtimeSessionId: string, leafId: string) => `${runtimeSessionId}:${leafId}`
+
+export function paneFolder(
+  folders: PaneFolders,
+  runtimeSessionId: string | undefined,
+  leafId: string
+): string | undefined {
+  return runtimeSessionId ? folders.get(folderKey(runtimeSessionId, leafId)) : undefined
+}
+
+export function withPaneFolder(
+  folders: PaneFolders,
+  runtimeSessionId: string,
+  leafId: string,
+  folder: string | undefined
+): PaneFolders {
+  const key = folderKey(runtimeSessionId, leafId)
+  if (folders.has(key) && folders.get(key) === folder) return folders
+  return new Map(folders).set(key, folder)
+}
+
 const [panes, setPanes] = createCurrentSignal<ReadonlyMap<string, readonly SessionPane[]>>(
   new Map()
 )

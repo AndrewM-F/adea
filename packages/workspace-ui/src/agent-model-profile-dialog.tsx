@@ -98,12 +98,14 @@ export function effortChoices(levels: readonly ApiModelThinkingLevel[]): EffortC
   ]
 }
 
+const refusalCode = (error: unknown) =>
+  typeof error === 'object' && error !== null
+    ? ((error as { code?: unknown }).code ?? (error as { body?: { code?: unknown } }).body?.code)
+    : undefined
+
 /** Which toast a refused save or delete shows. */
 export function modelProfileErrorCopy(error: unknown, action: 'saved' | 'deleted'): string {
-  const code =
-    typeof error === 'object' && error !== null
-      ? ((error as { code?: unknown }).code ?? (error as { body?: { code?: unknown } }).body?.code)
-      : undefined
+  const code = refusalCode(error)
   if (code === 'AGENT_MODEL_PROFILE_NAME_TAKEN') return 'Another profile has this name.'
   if (code === 'AGENT_MODEL_PROFILE_CONFLICT') return 'This profile changed. Open it again.'
   if (code === 'AGENT_MODEL_PROFILE_LIMIT') return 'You have the most profiles allowed.'

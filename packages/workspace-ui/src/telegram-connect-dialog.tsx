@@ -16,6 +16,7 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 
+import { KEYRING_REFUSED } from './keyring-refused'
 import { ServiceMark } from './service-mark'
 
 export const MESSAGING_PROVIDER_NAMES: Readonly<Record<MessagingProvider, string>> = {
@@ -88,6 +89,8 @@ function problem(provider: MessagingProvider, cause: unknown) {
       return 'Turn off Public Bot for this application, then try again.'
     case 'binding_conflict':
       return 'This agent or bot is already paired, here or in another workspace on this computer, or all connection slots are in use.'
+    case 'credential_store_unavailable':
+      return KEYRING_REFUSED
     case 'messaging_host_unsupported':
       return `Octy’s Pi host on this computer does not support ${name} yet.`
     default:
@@ -205,8 +208,12 @@ export function MessagingConnectDialog(
     agents: readonly AgentSummary[]
     service: MessagingConnectionsService
     onClose: () => void
+    /** A change was made. It can land after the person closed the dialog on it. */
+    onChanged?: () => void
   }>
 ) {
+  const activityText = (activity: MessagingActivity | undefined) =>
+    activity ? messagingActivityLabel(props.provider, activity) : 'Checking the connection…'
   const name = () => MESSAGING_PROVIDER_NAMES[props.provider]
   // The first Agent (the lead) is only the starting choice; the picker owns it after that.
   const [agentId, setAgentId] = createSignal(untrack(() => props.agents[0]?.id ?? ''))
@@ -220,10 +227,11 @@ export function MessagingConnectDialog(
   })
   createNoticeToast(error, { key: 'messaging-connections-error' })
   let loadRevision = 0
-  async function refetch() {
+  /** `id` is passed in after a pick: a signal written in this tick still reads as it was. */
+  async function refetch(id = agentId()) {
     const revision = ++loadRevision
     try {
-      const next = await props.service.list(agentId())
+      const next = await props.service.list(id)
       if (revision === loadRevision) {
         setLoadFailed(false)
         if (JSON.stringify(next) !== JSON.stringify(state())) setState(next)
@@ -247,6 +255,7 @@ export function MessagingConnectDialog(
     setError(undefined)
     try {
       await work()
+      props.onChanged?.()
       await refetch()
     } catch (cause) {
       setError(problem(props.provider, cause))
@@ -307,20 +316,22 @@ export function MessagingConnectDialog(
                 setPairing(undefined)
                 setError(undefined)
                 setState(undefined)
-                setAgentId(event.currentTarget.value)
-                void refetch()
+                const picked = event.currentTarget.value
+                setAgentId(picked)
+                void refetch(picked)
               }}
               options={props.agents.map((agent) => ({ value: agent.id, label: agent.name }))}
             />
           </FormField>
         </Show>
-        <Show when={!loadFailed() && state()} keyed>
+        {/* Not keyed: a re-read, or one that failed, keeps the form and what is typed in it. */}
+        <Show when={state()}>
           {(latest) => (
             <Show
-              when={rows(latest).length}
+              when={rows(latest()).length}
               fallback={
                 <Show
-                  when={available(latest)}
+                  when={available(latest())}
                   fallback={
                     <p role="status" class="text-sm text-muted-foreground">
                       {name()} needs Octy’s Pi host running on this computer. Turn it on in Machines
@@ -385,21 +396,22 @@ export function MessagingConnectDialog(
                 </Show>
               }
             >
-              <For each={rows(latest)}>
+              <For each={rows(latest())} keyed={(row) => row.id}>
                 {(row) => (
                   <section class="flex flex-col gap-3">
                     <div class="flex min-w-0 items-center gap-3">
                       <ServiceMark serviceId={props.provider} name={name()} />
-                      <span class="min-w-0 truncate text-sm font-medium" title={`@${row.username}`}>
-                        {row.team ? `@${row.username} in ${row.team}` : `@${row.username}`}
+                      <span
+                        class="min-w-0 truncate text-sm font-medium"
+                        title={`@${row().username}`}
+                      >
+                        {row().team ? `@${row().username} in ${row().team}` : `@${row().username}`}
                       </span>
                     </div>
                     <p aria-live="polite" class="text-sm text-muted-foreground">
-                      {row.activity
-                        ? messagingActivityLabel(props.provider, row.activity)
-                        : 'Checking the connection…'}
+                      {activityText(row().activity)}
                     </p>
-                    <Show when={!row.paired ? pairing() : undefined}>
+                    <Show when={!row().paired ? pairing() : undefined}>
                       {(current) => (
                         <Show
                           when={current().code}
@@ -431,7 +443,7 @@ export function MessagingConnectDialog(
                                   current().invite
                                     ? 'Add the bot to a server you are in, then send'
                                     : 'Send'
-                                } this code to @${row.username} in a direct message from your own account. It expires in 10 minutes.`}
+                                } this code to @${row().username} in a direct message from your own account. It expires in 10 minutes.`}
                               </p>
                               <code class="wrap-anywhere rounded-md border border-border bg-muted px-3 py-2 text-sm">
                                 {code()}
@@ -476,7 +488,7 @@ export function MessagingConnectDialog(
                       )}
                     </Show>
                     <div class="flex flex-wrap justify-end gap-2">
-                      <Show when={!row.paired ? props.service.renew : undefined} keyed>
+                      <Show when={!row().paired ? props.service.renew : undefined} keyed>
                         {(renew) => (
                           <Button
                             type="button"
@@ -484,7 +496,7 @@ export function MessagingConnectDialog(
                             disabled={busy()}
                             onClick={() =>
                               void change(async () => {
-                                setPairing(await renew(agentId(), row.id))
+                                setPairing(await renew(agentId(), row().id))
                               })
                             }
                           >
@@ -498,11 +510,11 @@ export function MessagingConnectDialog(
                         disabled={busy()}
                         onClick={() =>
                           void change(() =>
-                            props.service.configure(agentId(), row.id, !row.read, row.post)
+                            props.service.configure(agentId(), row().id, !row().read, row().post)
                           )
                         }
                       >
-                        {row.read ? 'Pause reading' : 'Resume reading'}
+                        {row().read ? 'Pause reading' : 'Resume reading'}
                       </Button>
                       <Button
                         type="button"
@@ -510,11 +522,11 @@ export function MessagingConnectDialog(
                         disabled={busy()}
                         onClick={() =>
                           void change(() =>
-                            props.service.configure(agentId(), row.id, row.read, !row.post)
+                            props.service.configure(agentId(), row().id, row().read, !row().post)
                           )
                         }
                       >
-                        {row.post ? 'Pause replies' : 'Resume replies'}
+                        {row().post ? 'Pause replies' : 'Resume replies'}
                       </Button>
                       <Button
                         type="button"
@@ -522,7 +534,7 @@ export function MessagingConnectDialog(
                         disabled={busy()}
                         onClick={() =>
                           void change(async () => {
-                            await props.service.revoke(agentId(), row.id)
+                            await props.service.revoke(agentId(), row().id)
                             setPairing(undefined)
                           })
                         }

@@ -2,7 +2,7 @@
  * Per-viewer conveniences the source control app keeps in browser storage,
  * scoped to the runtime scope: the selected project, the details panel's
  * open state per tab, the remembered merge method, the diff layout, viewed
- * files, and review drafts. Review comments stay local until Submit review,
+ * files, review drafts, and comments being typed. Review comments stay local until Submit review,
  * so a reload must not lose them. Every read decodes strictly and falls back
  * to the default; every write tolerates a full or unavailable store.
  */
@@ -179,6 +179,8 @@ export function decodeDraft(value: unknown): ReviewDraft | undefined {
 
 export function createAppStorage(storage: KeyValueStorage | undefined, scope: Scope) {
   const base = `${PREFIX}:${scopeKey(scope)}`
+  const commentKey = (pullRequestId: string, threadId?: string) =>
+    `${base}:comment:${pullRequestId}${threadId === undefined ? '' : `:${threadId}`}`
   return {
     loadPreferences: (): AppPreferences => decodePreferences(read(storage, `${base}:prefs`)),
     savePreferences: (value: AppPreferences) => write(storage, `${base}:prefs`, value),
@@ -190,6 +192,13 @@ export function createAppStorage(storage: KeyValueStorage | undefined, scope: Sc
         `${base}:draft:${pullRequestId}`,
         draft && (draft.comments.length > 0 || draft.body.length > 0) ? draft : undefined
       ),
+    /** A comment being typed, or a reply to one of its threads; empty when there is none. */
+    loadComment: (pullRequestId: string, threadId?: string): string => {
+      const value = read(storage, commentKey(pullRequestId, threadId))
+      return typeof value === 'string' ? value.slice(0, 65_536) : ''
+    },
+    saveComment: (pullRequestId: string, text: string, threadId?: string) =>
+      write(storage, commentKey(pullRequestId, threadId), text.length > 0 ? text : undefined),
     loadViewed: (pullRequestId: string, headSha: string): ReadonlySet<string> => {
       const value = read(storage, `${base}:viewed:${pullRequestId}`)
       // Viewed marks belong to one head: a new push resets them.

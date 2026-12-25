@@ -34,7 +34,9 @@ export function composerSendHint(value: ComposerSendKey, modLabel: string): stri
 type KeyLike = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'isComposing'> &
   Partial<Pick<KeyboardEvent, 'keyCode'>>
 
-const COMPOSERS = '[data-slot="message-composer"], [data-slot="chat-composer"]'
+// `data-message-reply` marks a plain field that sends a message, such as a task's reply.
+const COMPOSERS =
+  '[data-slot="message-composer"], [data-slot="chat-composer"], [data-message-reply]'
 
 /** Whether a key press in a composer should be a plain line break rather than a send. */
 export function keepsLineBreak(

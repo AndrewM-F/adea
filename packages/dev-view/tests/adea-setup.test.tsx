@@ -337,6 +337,49 @@ test('a connected SSH machine whose Adea is stopped offers Start, run over SSH',
   container.remove()
 })
 
+test('Adea on an SSH machine that does not answer says so, and is asked again', async () => {
+  const { SshMachineAdeaSettings } = await import('../src/machines/machines-settings')
+  let reachable = false
+  const runtime = {
+    ready: Promise.resolve(),
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => ({ accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }),
+    execute: async (command: { operation: string }) => ({
+      schemaVersion: 1,
+      operation: command.operation,
+      requestId: '',
+      ...(reachable
+        ? { ok: true, value: { machine: 'box', action: 'status', installed: true, running: true } }
+        : {
+            ok: false,
+            error: {
+              code: 'remote_unavailable',
+              retryable: true,
+              message: "box can't be reached.",
+            },
+          }),
+    }),
+  }
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => <SshMachineAdeaSettings runtime={runtime as never} machine="box" title="box" connected />,
+    container
+  )
+  try {
+    await settle()
+    expect(container.textContent).not.toContain('Checking')
+    expect(container.textContent).toContain("Couldn't check")
+    reachable = true
+    ;[...container.querySelectorAll('button')].find((b) => b.textContent === 'Retry')!.click()
+    await settle()
+    expect(container.textContent).toContain('Running')
+  } finally {
+    dispose()
+    container.remove()
+  }
+})
+
 test('an SSH machine without Adea offers Set up, which opens the dialog', async () => {
   const { SshMachineAdeaSettings } = await import('../src/machines/machines-settings')
   const runtime = {

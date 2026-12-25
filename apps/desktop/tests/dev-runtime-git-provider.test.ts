@@ -4,9 +4,18 @@
 // explicit discard/restore plan-commit pairs. Filenames with leading dashes,
 // spaces, and Unicode stay representable end to end.
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
@@ -16,7 +25,9 @@ import {
   devOperationDefinitions,
   type DevCommand,
   type DevOperation,
+  type DiffHunk,
   type FileIdentity,
+  type GitCommit,
   type GitStatus,
   type Scope,
 } from '../../../packages/types/src/dev-runtime'
@@ -727,7 +738,7 @@ describe('local git provider', () => {
     }
   })
 
-  test('discard is a plan/commit pair that restores tracked paths from HEAD', async () => {
+  test('discard is a plan/commit pair that restores tracked paths', async () => {
     writeFileSync(join(repoPath, 'discardable.txt'), 'wanted\n')
     git(repoPath, ['add', 'discardable.txt'])
     git(repoPath, ['commit', '-q', '-m', 'discard base'])
@@ -1457,3 +1468,466 @@ describe('single-call status shape', () => {
 })
 
 void randomUUID
+
+// Real repositories, one per test: what a person's files and git configuration make git print.
+describe('real repositories', () => {
+  function repoWith(files: Record<string, string | Uint8Array> = {}) {
+    const base = mkdtempSync(join(tmpdir(), 'adea-gitreal-'))
+    scratch.push(base)
+    const root = initRepo(join(base, 'repo'))
+    const write = (name: string, content: string | Uint8Array) => {
+      mkdirSync(dirname(join(root, name)), { recursive: true })
+      writeFileSync(join(root, name), content)
+    }
+    for (const [name, content] of Object.entries(files)) write(name, content)
+    if (Object.keys(files).length > 0) {
+      git(root, ['add', '-A'])
+      git(root, ['commit', '-q', '-m', 'base'])
+    }
+    const identity = directoryIdentity(root).identity as FileIdentity
+    const { authority } = runtime(root, identity)
+    const channel = handshakeChannel(authority)
+    const path = (relativePath: string) => ({
+      worktreeId: WORKTREE_ID,
+      rootIdentity: identity,
+      relativePath,
+    })
+    const run = async (operation: DevOperation, body: Record<string, unknown> = {}) => {
+      const reply = await execute(channel, authority, makeCommand(operation, body))
+      if (!reply.ok) throw new Error(`${reply.error.code}: ${reply.error.message}`)
+      // Each caller names the operation, so it knows the reply's shape.
+      return reply.value as any
+    }
+    const call = (operation: DevOperation, body: Record<string, unknown> = {}) =>
+      run(operation, { worktreeId: WORKTREE_ID, ...body })
+    const status = async (): Promise<string[]> =>
+      (await call('dev.git.status')).entries.map(
+        (entry: GitStatus['entries'][number]) =>
+          `${entry.staged}${entry.unstaged} ${entry.path.relativePath}`
+      )
+    const diff = async (name: string, mode: 'worktree' | 'staged' = 'worktree') =>
+      (await call('dev.git.diff', { mode, path: path(name) })).items as DiffHunk[]
+    /** A plan and its commit, or the plan's blockers. */
+    const planned = async (
+      name: 'discard' | 'hunkStaging' | 'push',
+      body: Record<string, unknown>
+    ): Promise<string[]> => {
+      const plan = await call(`dev.git.${name}Plan`, body)
+      if (plan.blockers.length > 0)
+        return plan.blockers.map((blocker: { message: string }) => blocker.message)
+      await run(`dev.git.${name}Commit`, { planId: plan.id, planDigest: plan.digest })
+      return []
+    }
+    return { root, write, path, call, status, diff, planned }
+  }
+
+  const drawn = (hunk: DiffHunk | undefined): string[] =>
+    (hunk?.lines ?? []).map(
+      (line) => ({ add: '+', delete: '-', context: ' ' })[line.kind] + line.text
+    )
+
+  test('changed lines that look like diff headers stay lines of their file', async () => {
+    const middle = 'keep\n'.repeat(12)
+    const repo = repoWith({ 'schema.sql': `-- the users table\nselect 1;\n${middle}end\n` })
+    repo.write('schema.sql', `select 1;\n++ counter\n${middle}END\n`)
+    const hunks = await repo.diff('schema.sql')
+    expect(drawn(hunks[0]).slice(0, 3)).toEqual([
+      '--- the users table',
+      ' select 1;',
+      '+++ counter',
+    ])
+    expect(hunks.map((hunk) => [hunk.oldPath, hunk.path.relativePath])).toEqual([
+      [undefined, 'schema.sql'],
+      [undefined, 'schema.sql'],
+    ])
+  })
+
+  test('blank context lines survive diff.suppressBlankEmpty', async () => {
+    const repo = repoWith({ 'a.txt': 'a\n\nb\n\nc\n' })
+    git(repo.root, ['config', 'diff.suppressBlankEmpty', 'true'])
+    repo.write('a.txt', 'a\n\nB\n\nc\n')
+    expect(drawn((await repo.diff('a.txt'))[0])).toEqual([' a', ' ', '-b', '+B', ' ', ' c'])
+  })
+
+  test('a new file shows its lines, and nothing else untracked passes for one', async () => {
+    const repo = repoWith({ 'a.txt': 'one\n', '.gitignore': 'ignored.txt\n' })
+    repo.write('new [1].txt', 'first\nsecond\n')
+    repo.write('new 1.txt', 'another file\n')
+    repo.write('ignored.txt', 'secret\n')
+    repo.write('empty.txt', '')
+    repo.write('data.bin', new Uint8Array([0, 1, 2, 0]))
+    initRepo(join(repo.root, 'nested'))
+    const hunks = await repo.diff('new [1].txt')
+    expect(hunks.map((hunk) => [hunk.oldPath, hunk.path.relativePath, hunk.newLines])).toEqual([
+      [undefined, 'new [1].txt', 2],
+    ])
+    expect(drawn(hunks[0])).toEqual(['+first', '+second'])
+    for (const name of ['a.txt', 'ignored.txt', 'empty.txt', 'data.bin', 'nested'])
+      expect(await repo.diff(name)).toEqual([])
+    expect(await repo.diff('new [1].txt', 'staged')).toEqual([])
+  })
+
+  // Windows cannot hold these names.
+  test.skipIf(process.platform === 'win32')(
+    'a hunk of a file with a quote, tab or newline in its name can be staged',
+    async () => {
+      const names = ['we"ird.txt', 'tab\there.txt', 'new\nline.txt', 'bell\u0001.txt', 'a b.txt']
+      const repo = repoWith(Object.fromEntries(names.map((name) => [name, 'one\n'])))
+      for (const name of names) {
+        repo.write(name, 'two\n')
+        const hunks = await repo.diff(name)
+        expect(hunks.map((hunk) => [hunk.oldPath, hunk.path.relativePath])).toEqual([
+          [undefined, name],
+        ])
+        await repo.planned('hunkStaging', { direction: 'stage', hunks })
+      }
+      expect((await repo.status()).toSorted()).toEqual(names.map((name) => `M. ${name}`).toSorted())
+    }
+  )
+
+  test('staging a hunk keeps the bytes of a file that is not UTF-8', async () => {
+    const latin1 = (text: string) => Buffer.from(text, 'latin1')
+    const name = 'été.txt'
+    const repo = repoWith({ [name]: latin1('one\ntwo\nthé\n') })
+    const edited = latin1('one\ncafé\ntwo\nthé\n')
+    repo.write(name, edited)
+    await repo.planned('hunkStaging', { direction: 'stage', hunks: await repo.diff(name) })
+    expect(await repo.status()).toEqual([`M. ${name}`])
+    git(repo.root, ['checkout-index', '-f', '--', name])
+    expect(readFileSync(join(repo.root, name)).equals(edited)).toBe(true)
+  })
+
+  test('a textconv filter never replaces the lines a diff shows and a hunk stages', async () => {
+    const repo = repoWith({ '.gitattributes': '*.txt diff=upper\n', 'a.txt': 'one\ntwo\n' })
+    git(repo.root, ['config', 'diff.upper.textconv', 'tr a-z A-Z <'])
+    repo.write('a.txt', 'one\nTWO!\n')
+    const hunks = await repo.diff('a.txt')
+    expect(drawn(hunks[0])).toEqual([' one', '-two', '+TWO!'])
+    await repo.planned('hunkStaging', { direction: 'stage', hunks })
+    expect(await repo.status()).toEqual(['M. a.txt'])
+  })
+
+  test('a hunk of a staged rename can be unstaged, from its own diff or the whole one', async () => {
+    const lines = Array.from({ length: 12 }, (_, index) => `line ${index}`)
+    const repo = repoWith({ 'old.txt': `${lines.join('\n')}\n` })
+    const renameWithEdit = () => {
+      git(repo.root, ['mv', 'old.txt', 'new.txt'])
+      repo.write('new.txt', `${lines.with(11, 'edited').join('\n')}\n`)
+      git(repo.root, ['add', '-A'])
+    }
+    renameWithEdit()
+    await repo.planned('hunkStaging', {
+      direction: 'unstage',
+      hunks: await repo.diff('new.txt', 'staged'),
+    })
+    expect(await repo.status()).toEqual(['D. old.txt', '?? new.txt'])
+
+    git(repo.root, ['reset', '-q', '--hard'])
+    rmSync(join(repo.root, 'new.txt'))
+    renameWithEdit()
+    const whole = (await repo.call('dev.git.diff', { mode: 'staged' })).items as DiffHunk[]
+    expect(whole[0]?.oldPath?.relativePath).toBe('old.txt')
+    await repo.planned('hunkStaging', { direction: 'unstage', hunks: whole })
+    expect(await repo.status()).toEqual(['.D old.txt', '?? new.txt'])
+  })
+
+  test('one hunk of repeated text is staged and unstaged where it was picked', async () => {
+    const repeated = 'a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n'.repeat(12).split('\n')
+    const repo = repoWith({ 'a.txt': repeated.join('\n') })
+    // Ten lines more at the top move the second hunk by exactly one copy of the text.
+    const edited = [...Array.from({ length: 10 }, (_, at) => `new ${at}`), ...repeated]
+    edited.splice(75, 1)
+    const only = (at: number) => repeated.toSpliced(at, 1).join('\n')
+    const staged = () => git(repo.root, ['show', ':a.txt']).stdout
+
+    repo.write('a.txt', edited.join('\n'))
+    const hunk = (await repo.diff('a.txt'))[1]
+    await repo.planned('hunkStaging', { direction: 'stage', hunks: [hunk] })
+    expect(staged()).toBe(only(65))
+
+    git(repo.root, ['add', '-A'])
+    const second = (await repo.diff('a.txt', 'staged'))[1]
+    await repo.planned('hunkStaging', { direction: 'unstage', hunks: [second] })
+    expect(staged()).toBe(edited.toSpliced(75, 0, 'f').join('\n'))
+  })
+
+  test('a hunk stages while another file has a diff past the output budget', async () => {
+    const repo = repoWith({ 'small.txt': 'one\n', 'huge.txt': 'x\n' })
+    repo.write('small.txt', 'two\n')
+    repo.write('huge.txt', `${'y'.repeat(1023)}\n`.repeat(9 * 1024))
+    await repo.planned('hunkStaging', { direction: 'stage', hunks: await repo.diff('small.txt') })
+    expect(await repo.status()).toEqual(['.M huge.txt', 'M. small.txt'])
+    await expect(repo.diff('huge.txt')).rejects.toThrow('This diff is too large to show.')
+  })
+
+  test('a path with glob characters is that one file for diff, stage, unstage and discard', async () => {
+    const routed = 'app/[id]/page.tsx'
+    const other = 'app/i/page.tsx'
+    const repo = repoWith({ [routed]: 'one\n', [other]: 'one\n' })
+    repo.write(routed, 'two\n')
+    repo.write(other, 'two\n')
+    expect((await repo.diff(routed)).map((hunk) => hunk.path.relativePath)).toEqual([routed])
+    await repo.call('dev.git.stage', { paths: [repo.path(routed)] })
+    expect(await repo.status()).toEqual([`M. ${routed}`, `.M ${other}`])
+    await repo.call('dev.git.stage', { paths: [repo.path(other)] })
+    await repo.call('dev.git.unstage', { paths: [repo.path(routed)] })
+    expect(await repo.status()).toEqual([`.M ${routed}`, `M. ${other}`])
+    git(repo.root, ['reset', '-q'])
+    expect(await repo.planned('discard', { paths: [repo.path(routed)] })).toEqual([])
+    expect(await repo.status()).toEqual([`.M ${other}`])
+  })
+
+  test('discard drops the unstaged edits and keeps what is staged', async () => {
+    const body = Array.from({ length: 9 }, (_, index) => `line ${index}\n`).join('')
+    const repo = repoWith({ 'edited.txt': 'one\n', 'old.txt': body })
+    repo.write('edited.txt', 'staged\n')
+    repo.write('added.txt', 'first version\n')
+    git(repo.root, ['mv', 'old.txt', 'new.txt'])
+    git(repo.root, ['add', '-A'])
+    for (const name of ['edited.txt', 'added.txt', 'new.txt']) {
+      repo.write(name, `${readFileSync(join(repo.root, name), 'utf8')}unwanted\n`)
+      expect(await repo.planned('discard', { paths: [repo.path(name)] })).toEqual([])
+    }
+    expect(await repo.status()).toEqual(['A. added.txt', 'M. edited.txt', 'R. new.txt'])
+    const content = (name: string) => readFileSync(join(repo.root, name), 'utf8')
+    expect(['edited.txt', 'added.txt', 'new.txt'].map(content)).toEqual([
+      'staged\n',
+      'first version\n',
+      body,
+    ])
+  })
+
+  test('discard never deletes an untracked file that took the place of a tracked one', async () => {
+    const repo = repoWith({ notes: 'one\n', 'dir/a.txt': 'one\n' })
+    rmSync(join(repo.root, 'notes'))
+    repo.write('notes/draft.md', 'precious\n')
+    rmSync(join(repo.root, 'dir'), { recursive: true })
+    repo.write('dir', 'precious\n')
+    repo.write('intended.txt', 'precious\n')
+    git(repo.root, ['add', '-N', 'intended.txt'])
+    for (const name of ['notes', 'dir/a.txt', 'intended.txt'])
+      expect(await repo.planned('discard', { paths: [repo.path(name)] })).toHaveLength(1)
+    for (const name of ['notes/draft.md', 'dir', 'intended.txt'])
+      expect(readFileSync(join(repo.root, name), 'utf8')).toBe('precious\n')
+    // Once it is out of the way the discard goes through.
+    rmSync(join(repo.root, 'dir'))
+    expect(await repo.planned('discard', { paths: [repo.path('dir/a.txt')] })).toEqual([])
+    expect(readFileSync(join(repo.root, 'dir/a.txt'), 'utf8')).toBe('one\n')
+  })
+
+  test('discarding a changed submodule says why it cannot, rather than doing nothing', async () => {
+    const library = repoWith({ 'lib.txt': 'one\n' })
+    const repo = repoWith()
+    git(repo.root, [
+      '-c',
+      'protocol.file.allow=always',
+      'submodule',
+      'add',
+      '-q',
+      library.root,
+      'lib',
+    ])
+    git(repo.root, ['commit', '-q', '-m', 'add lib'])
+    repo.write('lib/lib.txt', 'two\n')
+    expect(await repo.status()).toEqual(['.M lib'])
+    expect(await repo.planned('discard', { paths: [repo.path('lib')] })).toEqual([
+      'lib is a submodule; discard its changes from inside it',
+    ])
+  })
+
+  test('unstaging a renamed file unstages both of its paths', async () => {
+    const body = 'some content worth a rename\n'.repeat(4)
+    const repo = repoWith({ 'old.txt': body, 'other.txt': 'one\n' })
+    git(repo.root, ['mv', 'old.txt', 'new.txt'])
+    repo.write('other.txt', 'two\n')
+    git(repo.root, ['add', '-A'])
+    expect(await repo.status()).toEqual(['R. new.txt', 'M. other.txt'])
+    await repo.call('dev.git.unstage', { paths: [repo.path('new.txt')] })
+    expect(await repo.status()).toEqual(['.D old.txt', 'M. other.txt', '?? new.txt'])
+  })
+
+  test.skipIf(process.platform === 'win32')(
+    'an unstage that meets a busy index changes nothing',
+    async () => {
+      const repo = repoWith({ 'a.txt': 'one\n' })
+      repo.write('a.txt', 'two\n')
+      git(repo.root, ['add', '-A'])
+      // Another git command holds the index just while the unstage runs.
+      const bin = mkdtempSync(join(tmpdir(), 'adea-gitbusy-'))
+      scratch.push(bin)
+      const lock = join(repo.root, '.git/index.lock')
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh\ncase " $* " in *" reset "*) : > '${lock}'; '${Bun.which('git')}' "$@"; code=$?; rm -f '${lock}'; exit $code;; esac\nexec '${Bun.which('git')}' "$@"\n`,
+        { mode: 0o755 }
+      )
+      const before = process.env.PATH
+      process.env.PATH = `${bin}:${before}`
+      try {
+        await expect(repo.call('dev.git.unstage', { paths: [repo.path('a.txt')] })).rejects.toThrow(
+          'index.lock'
+        )
+      } finally {
+        process.env.PATH = before
+      }
+      expect(await repo.status()).toEqual(['M. a.txt'])
+    }
+  )
+
+  test('a repository with very many files has a status, and its changes can be committed', async () => {
+    const repo = repoWith({ 'a.txt': 'one\n' })
+    const plumb = (args: string[], stdin = '') => {
+      const ran = Bun.spawnSync(['git', ...args], { cwd: repo.root, stdin: Buffer.from(stdin) })
+      expect(ran.exitCode).toBe(0)
+      return ran.stdout.toString().trim()
+    }
+    const blob = plumb(['rev-parse', 'HEAD:a.txt'])
+    const names = Array.from(
+      { length: 100_000 },
+      (_, at) => `packages/module-${at % 300}/src/components/feature/file-number-${at}.ts`
+    )
+    plumb(
+      ['update-index', '--index-info'],
+      names.map((name) => `100644 ${blob}\t${name}\n`).join('')
+    )
+    git(repo.root, ['commit', '-q', '-m', 'many'])
+    // Kept out of the folder, as a sparse checkout does, so the test writes no 100,000 files.
+    plumb(['update-index', '--skip-worktree', '-z', '--stdin'], names.join('\0'))
+    repo.write('a.txt', 'two\n')
+    expect(await repo.status()).toEqual(['.M a.txt'])
+    const { indexSha } = await repo.call('dev.git.stage', { paths: [repo.path('a.txt')] })
+    await repo.call('dev.git.commit', { message: 'one change', expectedIndexSha: indexSha })
+    expect(plumb(['show', '--name-only', '--format=%s', 'HEAD'])).toBe('one change\n\na.txt')
+  }, 30_000)
+
+  test('the diff of a conflicted file shows the conflict, not an empty diff', async () => {
+    const repo = repoWith({ 'c.txt': 'a\nb\nc\n' })
+    git(repo.root, ['checkout', '-q', '-b', 'side'])
+    repo.write('c.txt', 'a\nside\nc\n')
+    git(repo.root, ['commit', '-qam', 'side'])
+    git(repo.root, ['checkout', '-q', 'main'])
+    repo.write('c.txt', 'a\nmain\nc\n')
+    git(repo.root, ['commit', '-qam', 'main'])
+    git(repo.root, ['merge', 'side'])
+    expect(await repo.status()).toEqual(['UU c.txt'])
+    expect(drawn((await repo.diff('c.txt'))[0])).toEqual([
+      ' a',
+      '+<<<<<<< HEAD',
+      ' main',
+      '+=======',
+      '+side',
+      '+>>>>>>> side',
+      ' c',
+    ])
+  })
+
+  test('history names each commit by its hash alone, whatever the log settings say', async () => {
+    const repo = repoWith({ 'a.txt': 'one\n' })
+    git(repo.root, ['commit', '-q', '--allow-empty', '-m', 'café \u001e au lait\n\nThe body.'])
+    git(repo.root, ['config', 'log.showSignature', 'true'])
+    git(repo.root, ['config', 'i18n.logOutputEncoding', 'latin1'])
+    const { items } = await repo.call('dev.git.history', { limit: 10 })
+    expect(items.map((commit: GitCommit) => commit.sha)).toEqual(
+      git(repo.root, ['rev-list', 'HEAD']).stdout.trim().split('\n')
+    )
+    expect(items.map((commit: GitCommit) => commit.subject)).toEqual([
+      'café \u001e au lait',
+      'base',
+      'initial',
+    ])
+    expect(items[0].body).toBe('The body.')
+    repo.write('a.txt', 'two\n')
+    await repo.call('dev.git.stage', { paths: [repo.path('a.txt')] })
+    const { indexSha } = await repo.call('dev.git.status')
+    const commit = await repo.call('dev.git.commit', {
+      message: 'three',
+      expectedIndexSha: indexSha,
+    })
+    expect(commit.sha).toBe(git(repo.root, ['rev-parse', 'HEAD']).stdout.trim())
+  })
+
+  test('a repository without a commit has an empty history, not an error', async () => {
+    const repo = repoWith()
+    git(repo.root, ['checkout', '-q', '--orphan', 'fresh'])
+    expect((await repo.call('dev.git.history', { limit: 10 })).items).toEqual([])
+    await expect(repo.call('dev.git.history', { ref: 'nowhere' })).rejects.toThrow('base_not_found')
+  })
+
+  test('an untracked repository inside this one has a name and can be staged with the rest', async () => {
+    const repo = repoWith()
+    repo.write('note.txt', 'one\n')
+    initRepo(join(repo.root, 'vendor/lib'))
+    expect(await repo.status()).toEqual(['?? note.txt', '?? vendor/lib'])
+    await repo.call('dev.git.stage', { paths: [repo.path('note.txt'), repo.path('vendor/lib')] })
+    expect(await repo.status()).toEqual(['A. note.txt', 'A. vendor/lib'])
+  })
+
+  test('a branch git accepts can be pushed, whatever characters it has', async () => {
+    const remote = repoWith()
+    const repo = repoWith()
+    git(repo.root, ['remote', 'add', 'origin', remote.root])
+    for (const ref of ['fix/#123', 'deps/@types/node', 'feat/añadir', 'a+b=(c)']) {
+      git(repo.root, ['checkout', '-q', '-b', ref])
+      const { headRef, headSha } = await repo.call('dev.git.status')
+      expect(headRef).toBe(ref)
+      expect(await repo.planned('push', { ref, expectedLocalSha: headSha })).toEqual([])
+      expect(git(remote.root, ['rev-parse', `refs/heads/${ref}`]).stdout.trim()).toBe(headSha)
+    }
+    for (const ref of [
+      'a:b',
+      '+a',
+      'a..b',
+      'a~1',
+      'a^',
+      '@{u}',
+      'a b',
+      '.a',
+      'a.lock',
+      'refs/heads/a',
+    ])
+      await expect(
+        repo.call('dev.git.pushPlan', { ref, expectedLocalSha: 'a'.repeat(40) })
+      ).rejects.toThrow()
+  })
+
+  test('a commit git refuses always says why', async () => {
+    const repo = repoWith({ 'a.txt': 'one\n' })
+    repo.write('a.txt', 'two\n')
+    const { indexSha } = await repo.call('dev.git.status')
+    await expect(
+      repo.call('dev.git.commit', { message: 'nothing staged', expectedIndexSha: indexSha })
+    ).rejects.toThrow(/nothing to commit|no changes added/)
+    // -q keeps even that quiet, and so may a hook.
+    git(repo.root, ['config', 'core.hooksPath', join(repo.root, 'hooks')])
+    repo.write('hooks/pre-commit', '#!/bin/sh\nexit 1\n')
+    chmodSync(join(repo.root, 'hooks/pre-commit'), 0o755)
+    await repo.call('dev.git.stage', { paths: [repo.path('a.txt')] })
+    const staged = await repo.call('dev.git.status')
+    await expect(
+      repo.call('dev.git.commit', { message: 'quiet hook', expectedIndexSha: staged.indexSha })
+    ).rejects.toThrow('gave no reason')
+  })
+
+  test.skipIf(process.platform === 'win32')(
+    'checkpoints and hunk staging run the git the rest of the pane runs',
+    async () => {
+      const repo = repoWith({ 'a.txt': 'one\n' })
+      repo.write('a.txt', 'two\n')
+      const home = mkdtempSync(join(tmpdir(), 'adea-githome-'))
+      scratch.push(home)
+      mkdirSync(join(home, '.local/bin'), { recursive: true })
+      symlinkSync(Bun.which('git')!, join(home, '.local/bin/git'))
+      const before = { PATH: process.env.PATH, HOME: process.env.HOME }
+      // A Dock-launched app has a short PATH; git is found in the person's own folders.
+      process.env.PATH = join(home, 'empty')
+      process.env.HOME = home
+      try {
+        await repo.planned('hunkStaging', { direction: 'stage', hunks: await repo.diff('a.txt') })
+        expect((await repo.call('dev.git.checkpoint')).treeSha).toMatch(/^[0-9a-f]{40}$/)
+        expect(await repo.status()).toEqual(['M. a.txt'])
+      } finally {
+        Object.assign(process.env, before)
+      }
+    }
+  )
+})

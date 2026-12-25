@@ -32,8 +32,10 @@ import { relayPinsOutsideKeyring } from '../pi-device/relay-pin'
 import { withNamedSecrets } from './named-secrets'
 import {
   createBunSecretsVaultKeyStore,
+  createSystemVaultKeyStore,
   KeyringUnavailableError,
   type BunSecretsApi,
+  type SecurityCommandRunner,
   type KeyringProblem,
   type VaultKeyStore,
 } from '../dev-runtime/vault'
@@ -143,9 +145,12 @@ export async function resolveBootCredentialStore(
     dataDir?: string
     /**
      * Services whose secrets the owner sets while ADEA runs (installed apps' tokens). On Linux and
-     * Windows they are kept in the OS store by name (named-secrets.ts); macOS keeps any name.
+     * Windows they are kept in the OS store by name (named-secrets.ts); the macOS Keychain adapter
+     * keeps any name, and text of any length under these.
      */
     namedSecretServices?: readonly string[]
+    /** Runs macOS' `security`; tests inject it. */
+    runSecurity?: SecurityCommandRunner
   } = {}
 ): Promise<BootCredentialStore> {
   try {
@@ -170,8 +175,17 @@ export async function resolveBootCredentialStore(
         return deriveRelayPinKey(loadPiDeviceSeed(resolved))
       },
     })
+    const { runSecurity, namedSecretServices } = dependencies
+    const legacyStore =
+      dependencies.legacyStore ??
+      (process.platform === 'darwin' || runSecurity
+        ? createSystemVaultKeyStore({
+            ...(runSecurity ? { runSecurity } : {}),
+            ...(namedSecretServices ? { textServices: namedSecretServices } : {}),
+          })
+        : undefined)
     const store = await createBunSecretsVaultKeyStore({
-      ...(dependencies.legacyStore ? { legacyStore: dependencies.legacyStore } : {}),
+      ...(legacyStore ? { legacyStore } : {}),
       secrets: nativeSecrets,
       // Linux keeps the device seed in the same keyring as the vault key.
       extraSlots: [{ service: PI_DEVICE_SEED_SERVICE, account: PI_DEVICE_SEED_ACCOUNT }],

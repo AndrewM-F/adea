@@ -345,38 +345,57 @@ async function workspaceMembers(input: KeyringInput): Promise<Map<string, Worksp
   }
 }
 
-/**
- * On every manager device, answers each workspace member's session or machine that asked for the
- * workspace's keys. Every manager sees the same requests; the first answer wins, and the request is
- * then gone for the others. A key is approved only after this device's person confirmed that both
- * fingerprints match. Sessions of members who may run work get command access; every other
- * member's session only reads history, and their machine is denied without asking. Approving never
- * makes a manager. An approval adds the key in a new signed revision; any other answer only removes
- * the request.
- */
-export async function answerRelaySessionApprovals(
-  input: KeyringInput &
-    Readonly<{ confirm: (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision> }>
-): Promise<Readonly<{ approved: number; declined: number }> | 'not_manager' | 'refused'> {
-  const base = `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`
+/** While a question waits, how often it is checked against what Adea still lists. */
+const RELAY_APPROVAL_RECHECK_MS = 30_000
+
+/** The requests for the workspace's keys that wait on a manager, or the step that failed. */
+async function listSessionApprovals(
+  input: KeyringInput
+): Promise<readonly PiRelaySessionApproval[] | string> {
   let listed: unknown
   try {
-    const response = await cloudFetch(input.fetchImpl)(`${base}?members=all`, {
-      method: 'GET',
-      headers: desktopHeaders(input),
-    })
-    if (!response.ok) return refusedAt(input, `list_http_${response.status}`)
+    const response = await cloudFetch(input.fetchImpl)(
+      `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals?members=all`,
+      { method: 'GET', headers: desktopHeaders(input) }
+    )
+    if (!response.ok) return `list_http_${response.status}`
     listed = await response.json()
   } catch {
-    return refusedAt(input, 'list_unreachable')
+    return 'list_unreachable'
   }
-  const approvals = (
+  return (
     Array.isArray((listed as { approvals?: unknown } | null)?.approvals)
       ? (listed as { approvals: unknown[] }).approvals
       : []
   )
     .map(parsePiRelaySessionApproval)
     .filter((approval): approval is PiRelaySessionApproval => approval !== null)
+}
+
+/**
+ * On every manager device, answers each workspace member's session or machine that asked for the
+ * workspace's keys. Every manager sees the same requests; the first answer wins, and the request is
+ * then gone for the others, also while one of them is asking its person. A key is approved only
+ * after this device's person confirmed that both fingerprints match. Sessions of members who may run
+ * work get command access; every other member's session only reads history, and their machine is
+ * denied without asking. Approving never makes a manager. An approval adds the key in a new signed
+ * revision; any other answer only removes the request. Once `signal` aborts (this machine's relay stopped) nothing more is asked or removed: the
+ * requests wait for another manager, or for this one's next start.
+ */
+export async function answerRelaySessionApprovals(
+  input: KeyringInput &
+    Readonly<{
+      confirm: (
+        prompt: RelaySessionApprovalPrompt,
+        withdrawn: AbortSignal
+      ) => Promise<RelayApprovalDecision>
+      signal?: AbortSignal
+      recheckMs?: number
+    }>
+): Promise<Readonly<{ approved: number; declined: number }> | 'not_manager' | 'refused'> {
+  const base = `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`
+  const approvals = await listSessionApprovals(input)
+  if (typeof approvals === 'string') return refusedAt(input, approvals)
   // An idle round reads nothing more: neither the keyring nor the roster (adea#292).
   if (approvals.length === 0) return { approved: 0, declined: 0 }
   let current = await managedKeyring(input)
@@ -392,7 +411,26 @@ export async function answerRelaySessionApprovals(
   let approved = 0
   let declined = 0
   let denialRefused = false
+  /** Asks the person, until they answer, the request is no longer listed or the relay stops. */
+  const ask = async (prompt: RelaySessionApprovalPrompt) => {
+    const gone = new AbortController()
+    const recheck = setInterval(() => {
+      void listSessionApprovals(input).then((listed) => {
+        // A list that could not be read says nothing.
+        if (typeof listed !== 'string' && !listed.some((one) => one.requestId === prompt.requestId))
+          gone.abort()
+      })
+    }, input.recheckMs ?? RELAY_APPROVAL_RECHECK_MS)
+    const withdrawn = input.signal ? AbortSignal.any([input.signal, gone.signal]) : gone.signal
+    try {
+      const decision = await input.confirm(prompt, withdrawn)
+      return decision === false && withdrawn.aborted ? 'withdrawn' : decision
+    } finally {
+      clearInterval(recheck)
+    }
+  }
   for (const approval of approvals) {
+    if (input.signal?.aborted) break
     const kind = approval.deviceId === undefined ? 'session' : 'device'
     const senderKeyId = await relaySigningKeyId(kind, approval.signingPublicKey)
     const isSelf = approval.principalId === input.pairing.relay.principalId
@@ -428,7 +466,7 @@ export async function answerRelaySessionApprovals(
       (await vouchesForEncryptionKey(approval)) &&
       (unsignable
         ? 'denied'
-        : await input.confirm({
+        : await ask({
             workspaceId: input.workspaceId,
             requestId: approval.requestId,
             kind,
@@ -440,6 +478,8 @@ export async function answerRelaySessionApprovals(
             deviceFingerprint,
             requestedAt: approval.requestedAt,
           }))
+    // Withdrawn, not declined.
+    if (decision === 'withdrawn') continue
     if (decision === true) {
       const encryptionKeyId = await relayEncryptionKeyId(approval.encryptionPublicKey)
       const committed = await commitKeyringChange(input, current, async (keyring, issuedAt) => {

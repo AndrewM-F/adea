@@ -179,11 +179,16 @@ export function createPlacementObserver(input: PlacementInput) {
             '-z',
           ],
           opts
-        ),
+        ).catch((error) => {
+          // More changes than the answer holds: the checkout is not clean, whatever they are.
+          if ((error as { code?: unknown }).code === 'limit_exceeded') return undefined
+          throw error
+        }),
         runGit(['rev-parse', '--show-toplevel', '--git-common-dir'], opts),
         input.modes(),
         delay(150),
       ])
+      if (!branch) return { status: 409, body: { code: 'checkout_not_equivalent' } }
       const status = branch.stdout.split('\0').filter(Boolean)
       const head = status.find((entry) => entry.startsWith('# branch.head '))?.slice(14)
       const oid = status.find((entry) => entry.startsWith('# branch.oid '))?.slice(13)
@@ -198,7 +203,7 @@ export function createPlacementObserver(input: PlacementInput) {
         branch.exitCode !== 0 ||
         realpathSync(topLevel) !== cwd ||
         !sameIdentity(identityOfPath(realpathSync(commonPath)), checkout.gitCommonDirIdentity) ||
-        status.some((entry) => !entry.startsWith('# branch.')) ||
+        status.some((entry) => !entry.startsWith('# ')) ||
         !remote ||
         !head ||
         head === '(detached)' ||

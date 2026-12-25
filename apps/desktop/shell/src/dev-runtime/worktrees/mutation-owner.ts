@@ -18,12 +18,14 @@ import {
   renameSync,
   closeSync,
   fsyncSync,
+  linkSync,
+  statSync,
   unlinkSync,
-  writeSync,
 } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 
+import { writeFullySync } from '../../durable-file'
 import { createDurableJsonStore } from '../host-store'
 import { WorktreeError } from './errors'
 
@@ -66,21 +68,35 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** Nonces of the locks operations of this process hold right now. */
+const heldHere = new Set<string>()
+
 /** Rename-aside then re-claim exclusively. Two stealers race on the rename;
- *  only one rename succeeds, and the loser re-reads before retrying. */
-function stealStaleLock(file: string): boolean {
+ *  only one rename succeeds, and the loser re-reads before retrying. What was
+ *  moved aside must still be the lock that was read as `stale`: another process
+ *  may have taken it over (or its owner woken up) in between, and that live
+ *  lock goes back. */
+function stealStaleLock(file: string, stale: string): boolean {
   const aside = `${file}.stale-${process.pid}-${Date.now()}`
   try {
     renameSync(file, aside)
   } catch {
     return false
   }
+  let mine = true
+  try {
+    mine = readFileSync(aside, 'utf8') === stale
+    // `link` never replaces a lock claimed in the meantime.
+    if (!mine) linkSync(aside, file)
+  } catch {
+    // Unreadable, or claimed again already: the caller reads the lock afresh.
+  }
   try {
     unlinkSync(aside)
   } catch {
     // Another stealer unlinked first; harmless.
   }
-  return true
+  return mine
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -91,7 +107,7 @@ function writeLockFile(file: string, record: MutationOwnerRecord & { commonDir: 
   const temporary = `${file}.tmp-${process.pid}-${Date.now()}`
   const handle = openSync(temporary, 'wx', 0o600)
   try {
-    writeSync(handle, JSON.stringify(record))
+    writeFullySync(handle, Buffer.from(JSON.stringify(record)))
     fsyncSync(handle)
   } finally {
     closeSync(handle)
@@ -134,11 +150,23 @@ export function createRepoMutationOwner(options: {
     return sha256(`${sha256(repoCommonDir)}\n${operation}`)
   }
 
-  function readLockRecord(file: string): (MutationOwnerRecord & { commonDir: string }) | null {
+  function readLockText(file: string): string | null {
     try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as
-        | (MutationOwnerRecord & { commonDir: string })
-        | null
+      return readFileSync(file, 'utf8')
+    } catch {
+      return null
+    }
+  }
+
+  function readLockRecord(file: string): (MutationOwnerRecord & { commonDir: string }) | null {
+    return parseLockRecord(readLockText(file))
+  }
+
+  function parseLockRecord(
+    text: string | null
+  ): (MutationOwnerRecord & { commonDir: string }) | null {
+    try {
+      const parsed = JSON.parse(text ?? '') as (MutationOwnerRecord & { commonDir: string }) | null
       if (!parsed || typeof parsed !== 'object' || typeof parsed.nonce !== 'string') return null
       return parsed
     } catch {
@@ -147,8 +175,9 @@ export function createRepoMutationOwner(options: {
   }
 
   /** Exclusive-create the lock file. Only `wx` makes acquisition atomic:
-   *  a tmp+rename publish would silently replace an existing owner's lock. */
-  function claim(file: string, operation: string, repoCommonDir: string): boolean {
+   *  a tmp+rename publish would silently replace an existing owner's lock.
+   *  Returns the lock's nonce, or null while another owner has it. */
+  function claim(file: string, operation: string, repoCommonDir: string): string | null {
     const at = clock().toISOString()
     const record: MutationOwnerRecord & { commonDir: string } = {
       pid: process.pid,
@@ -163,22 +192,38 @@ export function createRepoMutationOwner(options: {
     try {
       handle = openSync(file, 'wx', 0o600)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return null
       throw error
     }
     try {
-      writeSync(handle, JSON.stringify(record))
-      fsyncSync(handle)
-    } finally {
-      closeSync(handle)
+      try {
+        writeFullySync(handle, Buffer.from(JSON.stringify(record)))
+        fsyncSync(handle)
+      } finally {
+        closeSync(handle)
+      }
+    } catch (error) {
+      // An unwritten lock names no owner, so nobody could prove it stale.
+      unlinkSync(file)
+      throw error
     }
-    return true
+    return record.nonce
+  }
+
+  /** Whether a lock file that names no owner (a crash or a full disk between
+   *  its creation and its write) is older than the stale-consideration window. */
+  function unreadableLockIsStale(file: string, at: Date): boolean {
+    const stat = statSync(file, { throwIfNoEntry: false })
+    return stat !== undefined && at.getTime() - stat.mtimeMs > staleAfterMs
   }
 
   /** True only when the recorded owner is provably gone or provably abandoned:
    *  a same-host PID that no longer exists, or a heartbeat older than the
-   *  stale-consideration window (the only proof available across nodes). */
+   *  stale-consideration window (the only proof available across nodes). A lock
+   *  this process holds is neither: after the computer slept its heartbeat is
+   *  old, but its operation goes on. */
   function lockIsStale(record: MutationOwnerRecord, at: Date): boolean {
+    if (record.runtimeNodeId === runtimeNodeId && heldHere.has(record.nonce)) return false
     const heartbeatAge = at.getTime() - new Date(record.heartbeatAt).getTime()
     if (record.runtimeNodeId === runtimeNodeId && !processAlive(record.pid)) return true
     return heartbeatAge > staleAfterMs
@@ -192,9 +237,9 @@ export function createRepoMutationOwner(options: {
     const file = lockPath(repoCommonDir)
     const deadline = clock().getTime() + timeoutMs
     while (true) {
-      if (claim(file, operation, repoCommonDir)) {
-        const ours = readLockRecord(file)
-        const ourNonce = ours?.nonce ?? ''
+      const ourNonce = claim(file, operation, repoCommonDir)
+      if (ourNonce !== null) {
+        heldHere.add(ourNonce)
         const heartbeat = setInterval(() => {
           const record = readLockRecord(file)
           // Only refresh a lock this process still owns (never a replacement
@@ -213,19 +258,20 @@ export function createRepoMutationOwner(options: {
           if (released) return
           released = true
           clearInterval(heartbeat)
+          heldHere.delete(ourNonce)
           const record = readLockRecord(file)
           // Never delete a lock we do not own (a stolen-then-reclaimed file).
-          if (record && record.pid === process.pid) unlinkSync(file)
+          if (record && record.nonce === ourNonce) unlinkSync(file)
         }
       }
 
-      const record = readLockRecord(file)
+      const text = readLockText(file)
       const at = clock()
-      if (!record) {
-        // Malformed or vanished between the claim and the read: retry immediately.
-        continue
-      }
-      if (lockIsStale(record, at) && stealStaleLock(file)) {
+      // Released between the claim and the read: claim again at once.
+      if (text === null && !existsSync(file) && at.getTime() < deadline) continue
+      const record = parseLockRecord(text)
+      const stale = record ? lockIsStale(record, at) : unreadableLockIsStale(file, at)
+      if (stale && stealStaleLock(file, text ?? '')) {
         continue
       }
       if (at.getTime() >= deadline) {

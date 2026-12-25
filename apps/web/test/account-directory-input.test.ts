@@ -37,6 +37,8 @@ describe('account directory request boundary', () => {
     expect(query('?q=')).toBeNull()
     expect(query('?q=%20%20')).toBeNull()
     expect(query(`?q=${'a'.repeat(201)}`)).toBeNull()
+    // PostgreSQL text cannot hold a NUL; the query would fail as a server fault.
+    expect(query('?q=in%00box')).toBeNull()
     expect(query('?limit=101')).toBeNull()
     expect(query('?limit=-1')).toBeNull()
     expect(query('?limit=50.5')).toBeNull()

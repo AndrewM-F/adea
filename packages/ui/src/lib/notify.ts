@@ -83,11 +83,17 @@ export function createNoticeToast(
 ): void {
   // The memo's equality keeps a recomputed but unchanged text from toasting again.
   const text = createMemo(() => message() || null)
+  // Several components can share a key: each takes down only the toast it put up itself.
+  let shown: number | undefined
+  const takeDown = () => {
+    if (shown !== undefined && shownByKey.get(options.key) === shown) dismissNotice(options.key)
+    shown = undefined
+  }
   createEffect(text, (current) => {
-    if (current) notify(options.tone ?? 'error', current, options)
-    else dismissNotice(options.key)
+    if (current) shown = notify(options.tone ?? 'error', current, options)
+    else takeDown()
   })
   // A persistent toast stands for a condition of its component, and nothing takes it down once
   // that component is gone: a chat's stale-transcript toast stayed over the next session's chat.
-  if (options.persistent) onCleanup(() => dismissNotice(options.key))
+  if (options.persistent) onCleanup(takeDown)
 }

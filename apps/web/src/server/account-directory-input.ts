@@ -33,12 +33,15 @@ function parsePageLimit(value: string): number | null {
 // The authoritative search term. Bounded so one keystroke can never turn into
 // an unbounded scan, trimmed so "box " and "box" are one search (and therefore
 // one cache entry), and rejected when blank rather than silently meaning
-// "everything" — clearing the box omits the parameter entirely.
+// "everything" — clearing the box omits the parameter entirely. PostgreSQL text
+// cannot hold a NUL, so a term with one is a client error, not a failed query.
 const MAX_SEARCH_LENGTH = 200
 
 function parseSearch(value: string): string | null {
   const term = value.trim()
-  return term.length >= 1 && term.length <= MAX_SEARCH_LENGTH ? term : null
+  return term.length >= 1 && term.length <= MAX_SEARCH_LENGTH && !term.includes('\u0000')
+    ? term
+    : null
 }
 
 /**

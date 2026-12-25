@@ -105,6 +105,12 @@ describe('live tree', () => {
     expect(tints.get('top.ts')).toBe('added')
   })
 
+  test('a folder that lost a file reads as changed, not as deleted', () => {
+    const tints = tintMap(new Map([['src/gone.ts', marker('.', 'D')]]))
+    expect(tints.get('src/gone.ts')).toBe('deleted')
+    expect(tints.get('src')).toBe('modified')
+  })
+
   test('quick open reads path:line[:column]', () => {
     expect(parseQuickOpenQuery(' app.ts ')).toEqual({ text: 'app.ts' })
     expect(parseQuickOpenQuery('src/app.ts:42')).toEqual({ text: 'src/app.ts', line: 42 })

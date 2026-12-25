@@ -127,6 +127,9 @@ describe('files tree model', () => {
     // inside a directory part.
     const scoped = ['readme/notes.md', 'src/readme.md']
     expect(createQuickOpenIndex(scoped).search('readme')[0]).toBe('src/readme.md')
+    // A name typed in full wins, although its folders hold the same letters earlier.
+    const named = ['web/src/server/sim-r2-store.ts', 'packages/dev-view/src/state/store.ts']
+    expect(createQuickOpenIndex(named).search('store.ts')[0]).toBe(named[1]!)
     // Non-matching needles return nothing; empty queries never rank.
     expect(createQuickOpenIndex(paths).search('zzz')).toEqual([])
     expect(createQuickOpenIndex(paths).search('')).toEqual([])

@@ -12,7 +12,6 @@ import {
 
 const PROBE_TIMEOUT_MS = 3000
 const FRESH_MS = 10_000
-const CLOCK_SKEW_MS = 2000
 const FAMILY = 'adea'
 const CONTRACT_VERSION = '1.0.0'
 
@@ -107,12 +106,12 @@ export function parsePlacementPlan(value: unknown): Plan | undefined {
   }
 }
 
-function parseObservation(value: unknown, target: Target) {
+/** `askedAt` dates the answer: the machine's own clock may be minutes away from this one's. */
+function parseObservation(value: unknown, target: Target, askedAt: number) {
   const source = record(value)
   const checkout = record(source?.checkout)
   const pressure = record(source?.pressure)
   const activity = record(source?.activity)
-  const observedAt = typeof source?.observedAt === 'string' ? Date.parse(source.observedAt) : NaN
   if (
     !source ||
     !checkout ||
@@ -121,7 +120,8 @@ function parseObservation(value: unknown, target: Target) {
     checkout.generation === 0 ||
     typeof checkout.fingerprint !== 'string' ||
     !/^[a-f0-9]{64}$/.test(checkout.fingerprint) ||
-    !Number.isFinite(observedAt) ||
+    typeof source.observedAt !== 'string' ||
+    !Number.isFinite(Date.parse(source.observedAt)) ||
     !token(source.platform) ||
     !token(source.arch) ||
     !Array.isArray(source.modes) ||
@@ -141,7 +141,7 @@ function parseObservation(value: unknown, target: Target) {
   return {
     fingerprint: checkout.fingerprint,
     generation: checkout.generation,
-    observedAt,
+    observedAt: askedAt,
     platform: source.platform,
     arch: source.arch,
     modes: source.modes as Mode[],
@@ -205,7 +205,7 @@ function eligibleFor(
 ): Exclusion | undefined {
   if (probe.reason) return probe.reason
   const item = probe.observation
-  if (now - item.observedAt > FRESH_MS || item.observedAt - now > CLOCK_SKEW_MS) return 'stale'
+  if (now - item.observedAt > FRESH_MS) return 'stale'
   if (!reference) return 'reference_unavailable'
   if (item.fingerprint !== reference.fingerprint) return 'different_checkout'
   if ((plan.platform && plan.platform !== item.platform) || (plan.arch && plan.arch !== item.arch))
@@ -225,7 +225,8 @@ function needsManualChoice(plan: Plan, target: Target): boolean {
 async function probeTarget(
   plan: Plan,
   target: Target,
-  observe: (target: Target) => Promise<unknown>
+  observe: (target: Target) => Promise<unknown>,
+  clock: () => number
 ): Promise<Candidate> {
   if (needsManualChoice(plan, target) && target.machineId !== plan.referenceMachineId)
     return { target, probe: { reason: 'manual_only' } }
@@ -235,8 +236,9 @@ async function probeTarget(
       const timer = setTimeout(resolve, PROBE_TIMEOUT_MS)
       cancel = () => clearTimeout(timer)
     })
+    const askedAt = clock()
     const value = await Promise.race([observe(target), deadline])
-    const observation = parseObservation(value, target)
+    const observation = parseObservation(value, target, askedAt)
     return { target, probe: observation ? { observation } : { reason: 'unavailable' } }
   } catch (error) {
     switch (record(error)?.code) {
@@ -262,16 +264,13 @@ export async function planDirectPlacement(
   clock: () => number = Date.now
 ) {
   const gathered = await Promise.all(
-    plan.targets.map((target) => probeTarget(plan, target, observe))
+    plan.targets.map((target) => probeTarget(plan, target, observe, clock))
   )
   const now = clock()
   const evaluatedAt = new Date(now).toISOString()
   const basis = gathered.find(({ target }) => target.machineId === plan.referenceMachineId)?.probe
     .observation
-  const reference =
-    basis && now - basis.observedAt <= FRESH_MS && basis.observedAt - now <= CLOCK_SKEW_MS
-      ? basis
-      : undefined
+  const reference = basis && now - basis.observedAt <= FRESH_MS ? basis : undefined
   const executionPlanId = opaque(
     'pln',
     JSON.stringify({

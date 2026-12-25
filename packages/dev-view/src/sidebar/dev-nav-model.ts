@@ -886,6 +886,7 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
           projectId: rowId,
           title: folder.label ?? root.label,
           status: root.status,
+          ...(root.statusDetail ? { statusDetail: root.statusDetail } : {}),
           lastActivityAt: orderTimestamp(index),
           machine: location.machine,
           host: withAlsoOn(machine.host, alsoOnNames(projectFolders, folder, hostTitles)),

@@ -310,24 +310,26 @@ export type PrCreateRecord = Readonly<{ startedAt: string }>
 
 export const PR_ID_PATTERN = /^gh:([A-Za-z0-9-]{1,100})\/([A-Za-z0-9._-]{1,100})#(\d{1,9})$/
 export const SHA_PATTERN = /^[0-9a-f]{40}$/
-export const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
 
 export function pullRequestIdOf(owner: string, repo: string, number: number): string {
   return `gh:${owner}/${repo}#${number}`
 }
 
+/** GitHub's other words for a check run that has not started: a deployment protection rule holds
+ *  it (`waiting`), a concurrency limit holds it (`pending`), or it was only just asked for. */
+const NOT_STARTED: ReadonlySet<unknown> = new Set(['waiting', 'requested', 'pending'])
+
 export function mapCheck(payload: unknown): GitHubCheck {
   const item = obj(payload, 'check')
-  const status = literal(
-    item.status,
-    ['queued', 'in_progress', 'completed'] as const,
-    'check.status'
-  )
+  const status = NOT_STARTED.has(item.status)
+    ? 'queued'
+    : literal(item.status, ['queued', 'in_progress', 'completed'] as const, 'check.status')
   const conclusion =
     item.conclusion === undefined || item.conclusion === null
       ? undefined
-      : literal(
-          item.conclusion,
+      : // A workflow that could not start at all failed.
+        literal(
+          item.conclusion === 'startup_failure' ? 'failure' : item.conclusion,
           [
             'success',
             'failure',
@@ -340,7 +342,7 @@ export function mapCheck(payload: unknown): GitHubCheck {
           ] as const,
           'check.conclusion'
         )
-  const detailsUrl = optStr(item.details_url, 'check.details_url', 512)
+  const detailsUrl = checkUrl(item.details_url, 'check.details_url')
   const output =
     item.output === undefined || item.output === null ? undefined : obj(item.output, 'check.output')
   const title = output ? optStr(output.title, 'check.output.title', 4096) : undefined
@@ -356,6 +358,43 @@ export function mapCheck(payload: unknown): GitHubCheck {
     ...(detailsUrl !== undefined ? { detailsUrl } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
     ...(completedAt !== undefined ? { completedAt } : {}),
+  }
+}
+
+/** A check's link, left out when it is empty or longer than the DTO carries: an app may put a
+ *  signed URL there, and one long link must not fail the whole list. */
+function checkUrl(value: unknown, path: string): string | undefined {
+  const url = optStr(value, path, 65_536)
+  return url !== undefined && url.length > 0 && url.length <= 512 ? url : undefined
+}
+
+/** A commit status (the older API CircleCI, Jenkins and Vercel report through) as a check. Its
+ *  numeric id is another id space than check runs', so it carries a prefix. */
+export function mapCommitStatus(payload: unknown): GitHubCheck {
+  const item = obj(payload, 'status')
+  const state = literal(
+    item.state,
+    ['success', 'pending', 'failure', 'error'] as const,
+    'status.state'
+  )
+  const title = optStr(item.description, 'status.description', 4096)
+  const detailsUrl = checkUrl(item.target_url, 'status.target_url')
+  const startedAt = isoTimestamp(item.created_at, 'status.created_at')
+  const completedAt = isoTimestamp(item.updated_at, 'status.updated_at')
+  return {
+    id: `status-${num(item.id, 'status.id')}`,
+    name: str(item.context, 'status.context', 4096).slice(0, 256),
+    ...(state === 'pending'
+      ? { status: 'in_progress' as const }
+      : {
+          status: 'completed' as const,
+          conclusion: state === 'success' ? ('success' as const) : ('failure' as const),
+        }),
+    // oxlint-disable-next-line no-control-regex -- stripping provider control characters is intentional
+    ...(title ? { title: title.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 256) } : {}),
+    ...(detailsUrl !== undefined ? { detailsUrl } : {}),
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(completedAt !== undefined && state !== 'pending' ? { completedAt } : {}),
   }
 }
 

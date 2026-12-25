@@ -49,6 +49,7 @@ import {
 } from './workspace-model'
 import { useWorkspacePersistence } from './use-workspace-persistence'
 import { createClientRequestId } from './request-id'
+import { cancelTaskAndTurn } from './stop-cancelled-task'
 import {
   captureWorkspaceSelectionAuthority,
   isWorkspaceSelectionAuthorityCurrent,
@@ -442,7 +443,9 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       assign: (task: TaskSummary, agentId: string | null) =>
         taskMutation(assignTask, { agentId, command: taskInput(task, 'assign'), taskId: task.id }),
       cancel: (task: TaskSummary) =>
-        taskMutation(cancelTask, { command: taskInput(task, 'cancel'), taskId: task.id }),
+        cancelTaskAndTurn(client(), task, () =>
+          taskMutation(cancelTask, { command: taskInput(task, 'cancel'), taskId: task.id })
+        ),
       create: (
         task: Readonly<{
           kind?: TaskSummary['kind']

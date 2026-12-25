@@ -83,6 +83,32 @@ function refusal(error: unknown): BridgeResult {
   }
 }
 
+/**
+ * Runs one identity command for the window that asked. A scope change ends every window's channel,
+ * and only the asking window is told. Pop-outs load again on every scope change (bun/index.ts), so
+ * after one made in a pop-out the main window must too. Whose channel it was is read first: the
+ * change removes it. A pop-out goes on with a bootstrap of its own; the main window's is for the
+ * page that loads now.
+ */
+export async function invokeIdentityCommand(
+  input: Readonly<{
+    commands: IdentityCommandSurface
+    /** The pop-out a channel belongs to; undefined for the main window. */
+    windowOf: (channelId: string) => string | undefined
+    popOutBootstrap: (windowId: string) => string
+    reloadMainWindow: () => void
+  }>,
+  cmd: IdentityCommand,
+  args?: Record<string, unknown>,
+  caller?: Readonly<{ channelId: string }>
+): Promise<BridgeResult> {
+  const popOut = caller && input.windowOf(caller.channelId)
+  const result = await input.commands.invoke(cmd, args)
+  if (!('rehandshake' in result) || popOut === undefined) return result
+  input.reloadMainWindow()
+  return { ...result, rehandshake: input.popOutBootstrap(popOut) }
+}
+
 export function createIdentityCommandSurface(input: {
   identity: DesktopIdentityAuthority
   /** Mints the next single-use launch bootstrap (the gateway's). */

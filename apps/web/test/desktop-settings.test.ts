@@ -331,6 +331,22 @@ describe('desktop workspace preferences boundary', () => {
     expect(service.value()).toMatchObject({ windowTransparency: null, windowGlass: 0.6 })
   })
 
+  test("a saved surface does not undo another window's later pick", async () => {
+    const service = shell()
+    const first = createDesktopSettingsProvider(service.request)
+    const second = createDesktopSettingsProvider(service.request)
+    await first.updateWindowOpacity('glassy')
+    await first.updateWindowTransparency(0.81234)
+    await first.updateWindowGlass(0.6)
+    await second.updateWindowOpacity('opaque')
+    await second.updateWindowTransparency(0.7)
+    await second.updateWindowGlass(null)
+    const saved = await first.update!({ notifyErrors: false })
+    const kept = { windowOpacity: 'opaque', windowTransparency: 0.7, windowGlass: null }
+    expect(service.value()).toMatchObject({ ...kept, notifyErrors: false })
+    expect(saved).toMatchObject(kept)
+  })
+
   test('rejects a read failure without claiming a save', async () => {
     const error = new Error('unavailable')
     const provider = createDesktopSettingsProvider(async () => {

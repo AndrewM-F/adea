@@ -12,15 +12,16 @@ function scopeKey(scope: Scope): string {
 }
 
 /**
- * Keeps an ephemeral visible-session hint only while the authenticated scope
+ * Keeps each window's ephemeral visible-session hint only while the authenticated scope
  * and current host projection continue to validate it. The hint is not a
  * command grant and never supplies an operation scope.
  */
 export function createPresentedRuntimeSession(options: PresentedRuntimeSessionOptions) {
-  let presented: Readonly<{ id: string; scopeKey: string }> | undefined
+  /** By window: `main`, or a pop-out's id. */
+  const presented = new Map<string, Readonly<{ id: string; scopeKey: string }>>()
 
-  function set(candidate: string | undefined): void {
-    presented = undefined
+  function set(candidate: string | undefined, windowId = 'main'): void {
+    presented.delete(windowId)
     if (!candidate || candidate.length > 128) return
 
     const scope = options.currentScope()
@@ -28,36 +29,38 @@ export function createPresentedRuntimeSession(options: PresentedRuntimeSessionOp
     try {
       const session = options.resolveSession(candidate)
       if (session?.id === candidate && !session.archived)
-        presented = { id: candidate, scopeKey: scopeKey(scope) }
+        presented.set(windowId, { id: candidate, scopeKey: scopeKey(scope) })
     } catch {
       // A stale or unbound renderer hint simply clears presentation state.
     }
   }
 
-  function current(): string | undefined {
-    if (!presented) return undefined
+  function current(windowId = 'main'): string | undefined {
+    const shown = presented.get(windowId)
+    if (!shown) return undefined
     const scope = options.currentScope()
-    if (!scope || scopeKey(scope) !== presented.scopeKey) {
-      presented = undefined
+    if (!scope || scopeKey(scope) !== shown.scopeKey) {
+      presented.delete(windowId)
       return undefined
     }
     try {
-      const session = options.resolveSession(presented.id)
-      if (session?.id === presented.id && !session.archived) return presented.id
+      const session = options.resolveSession(shown.id)
+      if (session?.id === shown.id && !session.archived) return shown.id
     } catch {
       // The hint is optional and expires when its host projection is unavailable.
     }
-    presented = undefined
+    presented.delete(windowId)
     return undefined
   }
 
   function revalidateAfterComposition(): void {
-    const previous = presented
-    presented = undefined
-    if (!previous) return
+    const previous = [...presented]
+    presented.clear()
+    if (!previous.length) return
     const scope = options.currentScope()
-    if (!scope || scopeKey(scope) !== previous.scopeKey) return
-    set(previous.id)
+    if (!scope) return
+    for (const [windowId, shown] of previous)
+      if (scopeKey(scope) === shown.scopeKey) set(shown.id, windowId)
   }
 
   return { current, revalidateAfterComposition, set }

@@ -678,6 +678,64 @@ test('a desktop window that signed in before its machine paired keeps asking unt
   dispose()
 })
 
+test('a hidden desktop window without its machine looks for it again, and stops once it has it', async () => {
+  // It starts Octy's tasks and follow-ups: one lost request must not leave it cut off until
+  // somebody looks at the window.
+  const before = globalThis.document
+  Object.assign(globalThis, {
+    document: {
+      visibilityState: 'hidden',
+      hasFocus: () => false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    },
+  })
+  let driven = false
+  let connects = 0
+  let reads = 0
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client: {
+        ...client,
+        hasMachineLeadTurns: () => driven,
+        useMachineLeadTurns: () => (driven = false),
+      } as unknown as AgentHqApiClient,
+      workspaceId: () => 'ws-hidden-cut-off',
+      userId: () => 'user-1',
+      selfRelaySession: { register: async () => ({ primaryFingerprint: null }) },
+      deps: {
+        presenceMs: 5,
+        unattendedPresenceMs: 40,
+        approveOwnRelaySession: async () => true,
+        readMachineSelection: async () => {
+          reads += 1
+          return connection(deskId, 'This Mac')
+        },
+        connectMachine: async () => {
+          connects += 1
+          // The machines could not be read the first time.
+          if (connects === 1)
+            return { historyOpens: true, machines: [], choice: null, synced: null }
+          driven = true
+          return connection(deskId, 'This Mac')
+        },
+      },
+    })
+  )
+  await settle()
+  expect(driven).toBe(false)
+  await jest.advanceTimersByTimeAsync(6)
+  expect(driven).toBe(true)
+  await jest.advanceTimersByTimeAsync(200)
+  expect([connects, reads]).toEqual([2, 1])
+  // It loses the machine for good: it asks less and less often, down to the unattended pace.
+  driven = false
+  await jest.advanceTimersByTimeAsync(5)
+  expect(connects).toBe(3)
+  dispose()
+  Object.assign(globalThis, { document: before })
+})
+
 test('presence is read every tick with focus, once per unattended interval without, never hidden', () => {
   expect(presenceReadDue({ hidden: true, focused: true, sinceLastReadMs: 10 * 60_000 })).toBe(false)
   expect(presenceReadDue({ hidden: false, focused: true, sinceLastReadMs: 0 })).toBe(true)

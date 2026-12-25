@@ -259,6 +259,8 @@ function AddFolderPair(props: {
   const [machineId, setMachineId] = createSignal('')
   const [remoteProjectId, setRemoteProjectId] = createSignal('')
   const [mode, setMode] = createSignal<'git' | 'files'>('git')
+  const [readError, setReadError] = createSignal<string | undefined>()
+  createNoticeToast(readError, { key: 'folder-sync-error' })
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -286,6 +288,7 @@ function AddFolderPair(props: {
 
   const chooseMachine = (id: string) => {
     setMachineId(id)
+    setReadError(undefined)
     setRemote([])
     setRemoteProjectId('')
     if (!id) return
@@ -295,7 +298,11 @@ function AddFolderPair(props: {
         setRemote(items)
         setRemoteProjectId(items[0]?.id ?? '')
       },
-      () => undefined
+      // Without a word the list looks like a machine with no projects.
+      (failure) => {
+        if (disposed || machineId() !== id) return
+        setReadError((failure as Error)?.message || "Couldn't read that machine's projects.")
+      }
     )
   }
 

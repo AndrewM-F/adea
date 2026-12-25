@@ -47,35 +47,46 @@ export type OctySshRow = Readonly<{
   /** The SSH machine's host id (`ssh:<name>`). */
   target: string
   name: string
-  access: OctyAccessChoice
+  access: OctyPeerStatus
   /** Octy's grant there, to turn it off. */
   grantId?: string
 }>
 
-export type OctyPeerRow = Readonly<{ machineId: string; name: string; status: OctyPeerStatus }>
+/** Another machine; `checking` until it answers, which one that is offline may take a while to do. */
+export type OctyPeerRow = Readonly<{
+  machineId: string
+  name: string
+  status: OctyPeerStatus | 'checking'
+}>
+
+/** Octy's grant on this computer; `unknown` when it could not be read. */
+export type OctyHere = OctyMachineAccess | Readonly<{ access: 'unknown'; grantId?: undefined }>
 
 export type OctyMachinesView = Readonly<{
-  here: OctyMachineAccess
+  here: OctyHere
   ssh: readonly OctySshRow[]
   peers: readonly OctyPeerRow[]
 }>
 
 const EMPTY: OctyMachinesView = { here: { access: 'off' }, ssh: [], peers: [] }
 
-/** Octy's access on an SSH machine, from the grants there made from its grant here. */
+/**
+ * Octy's access on an SSH machine, from the grants there made from its grant here; unknown when
+ * either could not be read.
+ */
 export function sshRow(
   machine: Pick<Machine, 'name' | 'nickname'>,
-  here: OctyMachineAccess,
-  there: readonly MachineControlGrant[]
+  here: OctyHere,
+  there: readonly MachineControlGrant[] | undefined
 ): OctySshRow {
   const target = sshFolderHostId(machine.name)
   const grant = here.grantId
-    ? there.find((item) => item.controllerGrantId === here.grantId && item.revokedAt === undefined)
+    ? there?.find((item) => item.controllerGrantId === here.grantId && item.revokedAt === undefined)
     : undefined
   return {
     target,
     name: machine.nickname ?? machine.name,
-    access: grant ? grant.access : 'off',
+    access: grant ? grant.access : there && here.access !== 'unknown' ? 'off' : 'unknown',
     ...(grant ? { grantId: grant.id } : {}),
   }
 }
@@ -97,6 +108,8 @@ export function createOctyMachinesController(
   const [busy, markBusy] = createCurrentSignal(false)
   const setBusy = keepFocusWhile(markBusy)
   const [error, setError] = createSignal<string | undefined>()
+  /** What each other machine answered, by context and machine. */
+  const [answers, setAnswers] = createSignal<Readonly<Record<string, OctyPeerStatus>>>({})
   const key = () => {
     const current = readContext()
     return current.runtime.state().status === 'ready' && current.scope
@@ -120,7 +133,7 @@ export function createOctyMachinesController(
     async ({ key: wanted }) => {
       const fence = fences.capture('scope')
       if (!fence || `${devUtilityContextKey(fence.context)}\0${workspaceId()}` !== wanted)
-        return { contextKey: undefined, view: EMPTY }
+        return { contextKey: undefined, view: EMPTY, others: [] }
       const read = <T,>(operation: Parameters<typeof readDevUtilityCommand>[1], body = {}) =>
         readDevUtilityCommand<T>(fence, operation, body).catch(() => undefined)
       const [here, machines, peers] = await Promise.all([
@@ -128,7 +141,7 @@ export function createOctyMachinesController(
         read<{ items: readonly Machine[] }>('dev.machine.list'),
         read<{ items: readonly PeerMachine[] }>('dev.peer.list'),
       ])
-      const octy = here ?? { access: 'off' as const }
+      const octy: OctyHere = here ?? { access: 'unknown' }
       const ssh = await Promise.all(
         (machines?.items ?? [])
           .filter((machine) => !machine.temporary)
@@ -137,26 +150,41 @@ export function createOctyMachinesController(
               'dev.machine.grantList',
               { target: sshFolderHostId(machine.name) }
             )
-            return sshRow(machine, octy, there?.items ?? [])
+            return sshRow(machine, octy, there?.items)
           })
       )
       // Octy reaches the workspace's other machines through the account, never a direct pairing.
-      const others = await Promise.all(
-        (peers?.items ?? [])
-          .filter((peer) => peer.via === 'account' && peer.state !== 'revoked')
-          .map(async (peer) => ({
+      // Each is asked on its own: a machine that is offline holds up only its own row.
+      const others = (peers?.items ?? [])
+        .filter((peer) => peer.via === 'account' && peer.state !== 'revoked')
+        .map((peer) => {
+          const answerKey = `${wanted}\0${peer.machineId}`
+          void askPeer(fence.context, peer)
+            .catch(() => undefined)
+            .then((answer) =>
+              setAnswers((known) => ({ ...known, [answerKey]: peerStatus(answer) }))
+            )
+          return {
+            answerKey,
             machineId: peer.machineId,
             name: peer.nickname ?? peer.label ?? peer.name,
-            status: peerStatus(await askPeer(fence.context, peer).catch(() => undefined)),
-          }))
-      )
-      return { contextKey: wanted, view: { here: octy, ssh, peers: others } }
+          }
+        })
+      return { contextKey: wanted, view: { here: octy, ssh, peers: [] }, others }
     },
     sameKey
   )
   const current = (): OctyMachinesView => {
     const value = view()
-    return value?.contextKey !== undefined && value.contextKey === key()?.key ? value.view : EMPTY
+    if (value?.contextKey === undefined || value.contextKey !== key()?.key) return EMPTY
+    return {
+      ...value.view,
+      peers: value.others.map(({ answerKey, machineId, name }) => ({
+        machineId,
+        name,
+        status: answers()[answerKey] ?? 'checking',
+      })),
+    }
   }
   const change = async (
     run: (fence: NonNullable<ReturnType<typeof fences.capture>>) => Promise<unknown>
@@ -223,18 +251,24 @@ const ACCESS_OPTIONS: readonly { value: OctyAccessChoice; label: string }[] = [
   { value: 'full', label: 'Full' },
 ]
 
-const PEER_CHIP: Readonly<Record<OctyPeerStatus, Readonly<{ label: string; tone: StatusTone }>>> = {
+const PEER_CHIP: Readonly<
+  Record<OctyPeerRow['status'], Readonly<{ label: string; tone: StatusTone }>>
+> = {
   full: { label: 'Full', tone: 'info' },
   view: { label: 'View', tone: 'neutral' },
   off: { label: 'Asks first', tone: 'pending' },
   unknown: { label: 'Can’t check', tone: 'unknown' },
+  checking: { label: 'Checking', tone: 'unknown' },
 }
 
-/** An Off / View / Full select, no option wider than `ceiling`. */
+/**
+ * An Off / View / Full select, no option wider than `ceiling`. Access that could not be read is
+ * said so: a select on Off would tell the person Octy has none.
+ */
 function AccessSelect(props: {
   name: string
-  value: OctyAccessChoice
-  ceiling?: OctyAccessChoice
+  value: OctyPeerStatus
+  ceiling?: OctyPeerStatus
   disabled: boolean
   onChange: (access: OctyAccessChoice) => void
 }) {
@@ -244,14 +278,19 @@ function AccessSelect(props: {
     props.ceiling === 'full' ||
     (props.ceiling === 'view' && value === 'view')
   return (
-    <NativeSelect
-      size="sm"
-      aria-label={`Octy’s access to ${props.name}`}
-      disabled={props.disabled}
-      value={props.value}
-      options={ACCESS_OPTIONS.map((option) => ({ ...option, disabled: !allowed(option.value) }))}
-      onChange={(event) => props.onChange(event.currentTarget.value as OctyAccessChoice)}
-    />
+    <Show
+      when={props.value !== 'unknown'}
+      fallback={<StatusChip label={PEER_CHIP.unknown.label} tone={PEER_CHIP.unknown.tone} />}
+    >
+      <NativeSelect
+        size="sm"
+        aria-label={`Octy’s access to ${props.name}`}
+        disabled={props.disabled}
+        value={props.value}
+        options={ACCESS_OPTIONS.map((option) => ({ ...option, disabled: !allowed(option.value) }))}
+        onChange={(event) => props.onChange(event.currentTarget.value as OctyAccessChoice)}
+      />
+    </Show>
   )
 }
 

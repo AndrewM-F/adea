@@ -22,9 +22,9 @@ import {
 } from '@adea-ai/types'
 
 import { withAgentProfileAvailability } from './agent-profile-availability'
-import { readBoundedText } from './bounded-request-body'
 import { isConversationUuid } from './conversation-request'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
+import { readLimitedJson } from './strict-json-body'
 import { workspaceJsonResponse } from './workspace-response'
 
 /** The store calls the handlers make, already bound to the request's database. */
@@ -71,10 +71,6 @@ const invalid = (resolution: WorkspacePrincipalResolution, request: Request) =>
   answer(resolution, request, 400, { code: 'invalid_request', message: 'Invalid request' })
 const missing = (resolution: WorkspacePrincipalResolution, request: Request) =>
   answer(resolution, request, 404, { code: 'not_found', message: 'Not found' })
-
-async function readBody(request: Request, max: number): Promise<unknown> {
-  return JSON.parse(await readBoundedText(request, max))
-}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -130,7 +126,7 @@ export async function externalAgentBindResponse(
 ): Promise<Response> {
   let body: unknown
   try {
-    body = await readBody(request, BIND_BODY_MAX_BYTES)
+    body = await readLimitedJson(request, BIND_BODY_MAX_BYTES)
   } catch {
     return invalid(resolution, request)
   }
@@ -170,7 +166,7 @@ export async function externalAgentSetupResponse(
   if (!isConversationUuid(agentId)) return missing(resolution, request)
   let body: unknown
   try {
-    body = await readBody(request, SETUP_BODY_MAX_BYTES)
+    body = await readLimitedJson(request, SETUP_BODY_MAX_BYTES)
   } catch {
     return invalid(resolution, request)
   }
@@ -202,7 +198,7 @@ export async function externalAgentReplyResponse(
   if (!isConversationUuid(channelId)) return missing(resolution, request)
   let body: unknown
   try {
-    body = await readBody(request, REPLY_BODY_MAX_BYTES)
+    body = await readLimitedJson(request, REPLY_BODY_MAX_BYTES)
   } catch {
     return invalid(resolution, request)
   }

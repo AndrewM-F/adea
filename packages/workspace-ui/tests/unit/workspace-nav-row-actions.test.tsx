@@ -303,3 +303,22 @@ test("a host's create icon replaces the + and the button still creates", async (
   control('New session in Project 2').click()
   expect(created).toEqual(['p2'])
 })
+
+test('the grouping gives way to the Projects heading when the sidebar is narrow', async () => {
+  dispose = render(
+    () => (
+      <WorkspaceNav
+        tree={tree}
+        groupBy="project"
+        onGroupByChange={() => undefined}
+        onSelectLeaf={() => undefined}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const trigger = document.querySelector('[data-slot="workspace-nav-group-by"]')!
+  // A button keeps its width by default, and would then cover the heading.
+  expect(trigger.classList.contains('shrink-0')).toBe(false)
+  expect(trigger.classList.contains('min-w-0')).toBe(true)
+})

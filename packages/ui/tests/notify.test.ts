@@ -85,4 +85,27 @@ describe('notify', () => {
     ])
     expect(saved.id).toBeDefined()
   })
+
+  // A group conversation draws one lead turn per agent asked, all under the workspace's one key.
+  test('a notice with nothing to say leaves the toast another one shows for the same key', () => {
+    const [first, setFirst] = createSignal<string | undefined>('Spending limit reached')
+    const [second, setSecond] = createSignal<string | undefined>()
+    const dispose = createRoot((disposeRoot) => {
+      createNoticeToast(first, { key: 'lead-turn-spend' })
+      createNoticeToast(second, { key: 'lead-turn-spend' })
+      return disposeRoot
+    })
+    flush()
+    expect(calls.map((call) => call.kind)).toEqual(['error'])
+    // Its own words still go when they clear, and only its own.
+    setSecond('Another turn hit the limit')
+    flush()
+    setFirst(undefined)
+    flush()
+    expect(calls.map((call) => call.kind)).toEqual(['error', 'dismiss', 'error'])
+    setSecond(undefined)
+    flush()
+    expect(calls.at(-1)).toMatchObject({ kind: 'dismiss', id: calls[2]!.id })
+    dispose()
+  })
 })

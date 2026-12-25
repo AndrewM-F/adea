@@ -31,14 +31,15 @@ import {
   balanceHomeLayout,
   formatHomeClock,
   HOME_COLORS,
+  HOME_SETTINGS_STORAGE_KEY,
   homeColumnCount,
   homeDisplayColumns,
   homeLayoutColumns,
   homeGreeting,
-  homeLayoutFor,
   homeWidgetShown,
   isDarkHomeColor,
   moveHomeWidget,
+  placeHomeWidgets,
   stepHomeWidget,
   readHomeSettings,
   resolveHomeBackground,
@@ -111,6 +112,22 @@ function save(key: string, value: string) {
     storage()?.setItem(key, value)
   } catch {
     // Storage can be full or blocked; the value lasts for this session.
+  }
+}
+
+/** Saves the focus under the day it is now, which Home's last tick can be behind after a sleep. */
+const saveFocus = (value: string) => save(focusKey(new Date()), value)
+
+/** Deletes the focuses of days before `today` (a `focusKey`): nothing shows them again. */
+function pruneFocuses(today: string) {
+  try {
+    const store = storage()
+    if (!store) return
+    const keys = Array.from({ length: store.length }, (_, index) => store.key(index))
+    for (const key of keys)
+      if (key?.startsWith(`${FOCUS_KEY}:`) && key < today) store.removeItem(key)
+  } catch {
+    // Storage that refuses keeps them.
   }
 }
 
@@ -371,17 +388,22 @@ export function HomeView(props: HomeViewProps) {
   const theme = useDocumentTheme()
   const now = useNow()
   const today = createMemo(() => focusKey(now()))
-  // A new day clears the field: each day's focus is stored under that day.
-  const [focusText, setFocusText] = createSignal(() => storage()?.getItem(today()) ?? '')
   // A set focus reads as text in the accent color; the field returns to change or clear it.
   const [editingFocus, setEditingFocus] = createSignal(false)
+  // A new day clears the field: each day's focus is stored under that day. Text still being typed
+  // at midnight stays, and is saved for the new day.
+  const [focusText, setFocusText] = createSignal<string>((typed) => {
+    const saved = storage()?.getItem(today()) ?? ''
+    return untrack(editingFocus) ? typed || saved : saved
+  })
+  createEffect(today, pruneFocuses)
   const focusSet = () => !editingFocus() && Boolean(focusText().trim())
   let focusInput: HTMLInputElement | undefined
   let focusEdit: HTMLButtonElement | undefined
   const commitFocus = () => {
     const text = focusText().trim()
     setFocusText(text)
-    save(today(), text)
+    saveFocus(text)
     setEditingFocus(false)
   }
   const editFocus = () => {
@@ -390,7 +412,7 @@ export function HomeView(props: HomeViewProps) {
   }
   const clearFocus = () => {
     setFocusText('')
-    save(today(), '')
+    saveFocus('')
     editFocus()
   }
 
@@ -406,6 +428,21 @@ export function HomeView(props: HomeViewProps) {
     })
   }
   onSettled(() => void loadUpload())
+  // Every write stores the whole record, so a Home in another window has to be followed: a change
+  // here would otherwise put back what this window read when it opened.
+  const follow = (event: StorageEvent) => {
+    if (event.key === HOME_SETTINGS_STORAGE_KEY || event.key === null) {
+      const next = readHomeSettings(storage)
+      if (next.background === 'upload' && settings().background !== 'upload') void loadUpload()
+      setSettings(next)
+    }
+    if ((event.key === today() || event.key === null) && !editingFocus())
+      setFocusText(storage()?.getItem(today()) ?? '')
+  }
+  onSettled(() => {
+    window.addEventListener('storage', follow)
+    return () => window.removeEventListener('storage', follow)
+  })
   onCleanup(() => {
     gone = true
     const url = uploadUrl()
@@ -450,11 +487,12 @@ export function HomeView(props: HomeViewProps) {
       else element.style.removeProperty('--home-ground')
     }
   )
-  // A dark custom color reads like a scene: the header switches to the light scrim foreground.
+  // A custom color the theme's text cannot be read on is drawn over like a scene: any dark one, and
+  // a light one in the dark theme.
   const onScene = () => {
     const bg = background()
     if (bg.kind !== 'color') return true
-    return bg.custom !== undefined && isDarkHomeColor(bg.custom)
+    return bg.custom !== undefined && (theme() === 'dark' || isDarkHomeColor(bg.custom))
   }
   const entry = (id: HomeWidgetId) => props.widgets.find((widget) => widget.id === id)
   const titleOf = (id: HomeWidgetId) => entry(id)?.title ?? id
@@ -473,11 +511,11 @@ export function HomeView(props: HomeViewProps) {
    */
   const threeColumns = () =>
     count() === 3 || (count() === 1 && homeLayoutColumns(backgroundKind()) === 3)
-  /** Home's layout of the widgets it offers now. */
+  /** Home's layout, with every widget it offers now; `shown` leaves out the ones it does not. */
   const placed = createMemo((): HomeColumns =>
     threeColumns()
-      ? homeLayoutFor(settings().layout3, props.widgets)
-      : homeLayoutFor(settings().layout, props.widgets)
+      ? placeHomeWidgets(settings().layout3, props.widgets)
+      : placeHomeWidgets(settings().layout, props.widgets)
   )
   const wide = () => count() > 1
   const [dragging, setDragging] = createSignal<HomeWidgetId>()
@@ -525,7 +563,10 @@ export function HomeView(props: HomeViewProps) {
   const [announcement, setAnnouncement] = createSignal('')
   /** Where a moved card is now. The place also makes each move a new message: a repeated one is silent. */
   const moveAnnouncement = (id: HomeWidgetId, layout: HomeColumns) => {
-    const drawn = homeDisplayColumns(layout, count()).map((ids) => ids.filter(shown))
+    // The columns on screen: one with nothing shown in it is not drawn.
+    const drawn = homeDisplayColumns(layout, count())
+      .map((ids) => ids.filter(shown))
+      .filter((ids) => ids.length)
     const column = drawn.findIndex((ids) => ids.includes(id))
     const ids = drawn[column] ?? []
     const place = `position ${ids.indexOf(id) + 1} of ${ids.length}`
@@ -536,7 +577,12 @@ export function HomeView(props: HomeViewProps) {
   const setLayout = (layout: HomeColumns) =>
     update(
       layout.length === 3
-        ? { ...settings(), layout3: layout, layout3Arranged: true }
+        ? {
+            ...settings(),
+            layout3: layout,
+            // Stacked in one column, a move says nothing about the third column: still unfilled.
+            layout3Arranged: settings().layout3Arranged || count() === 3,
+          }
         : { ...settings(), layout }
     )
   // A two-column layout arranged before Home had three columns fills its third column once, the
@@ -624,8 +670,13 @@ export function HomeView(props: HomeViewProps) {
       if (next === placed()) return
       setLayout(next)
       setAnnouncement(moveAnnouncement(id, next))
+      // By id: two apps' widgets can share a title.
       requestAnimationFrame(() =>
-        document.querySelector<HTMLElement>(`button[aria-label="Move ${titleOf(id)}"]`)?.focus()
+        grid()
+          ?.querySelector<HTMLElement>(
+            `[data-home-widget="${id}"] > header button[aria-label^="Move "]`
+          )
+          ?.focus()
       )
     },
   })
@@ -710,10 +761,11 @@ export function HomeView(props: HomeViewProps) {
           )}
         </Show>
 
-        {/* In one column the header takes the full width, so the actions sit above it. */}
+        {/* In one column the header takes the full width, so the actions sit above it; beside it, they stay on top
+            of its card. */}
         <div
           class={cn(
-            'me-4 mt-4 flex shrink-0 items-center gap-1 self-end min-[900px]:absolute min-[900px]:end-4 min-[900px]:top-4 min-[900px]:m-0',
+            'me-4 mt-4 flex shrink-0 items-center gap-1 self-end min-[900px]:absolute min-[900px]:end-4 min-[900px]:top-4 min-[900px]:z-10 min-[900px]:m-0',
             { 'rounded-lg bg-card/85 text-card-foreground backdrop-blur-xl': onScene() }
           )}
         >
@@ -799,7 +851,7 @@ export function HomeView(props: HomeViewProps) {
                         onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) => {
                           setEditingFocus(true)
                           setFocusText(event.currentTarget.value)
-                          save(today(), event.currentTarget.value)
+                          saveFocus(event.currentTarget.value)
                         }}
                         onKeyDown={(event: KeyboardEvent) => {
                           if (event.key === 'Enter' && !event.isComposing) {
@@ -867,7 +919,18 @@ export function HomeView(props: HomeViewProps) {
           </Show>
           <Show
             when={!focusMode()}
-            fallback={<p class="mt-6 text-sm">Approvals still notify you.</p>}
+            fallback={
+              <p
+                class={cn(
+                  'mt-6 text-sm',
+                  onScene()
+                    ? 'w-fit rounded-lg bg-card/85 px-3 py-1.5 text-card-foreground'
+                    : 'opacity-80'
+                )}
+              >
+                Approvals still notify you.
+              </p>
+            }
           >
             <div
               ref={setGrid}

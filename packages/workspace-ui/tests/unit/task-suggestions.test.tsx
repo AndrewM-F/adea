@@ -256,3 +256,18 @@ test('a list nobody can see reads nothing, and reads at once when it is shown ag
     Reflect.deleteProperty(document, 'visibilityState')
   }
 })
+
+test('a double click on Accept starts one task, not the next that moves under it', async () => {
+  const { client, calls } = fakeClient([
+    suggestion('a', 'Renew the certificate'),
+    suggestion('bb', 'Reply to Dana'),
+  ])
+  const { container, button } = mount(client)
+  await settle()
+  for (const detail of [1, 2]) {
+    const row = container.querySelector('section[aria-label="Suggested"] li')!
+    button(row, 'Accept').dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+    await settle()
+  }
+  expect(calls.filter((call) => call.startsWith('create:'))).toEqual(['create:Reply to Dana'])
+})

@@ -138,7 +138,7 @@ test.describe('task links and the task panel', () => {
       timeout: 40_000,
     })
     await expect(page).not.toHaveURL(/task=/)
-    await expect(page.getByRole('button', { name: 'Remaining task' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Remaining task', exact: true })).toBeVisible()
   })
 
   test('the task panel closes when Back leaves Kanban', async ({ page, context }) => {
@@ -147,7 +147,7 @@ test.describe('task links and the task panel', () => {
     await page.goto('/?view=agent')
     const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
     await rail.getByRole('button', { name: 'Kanban', exact: true }).click({ timeout: 40_000 })
-    await page.getByRole('button', { name: 'Panel task' }).click()
+    await page.getByRole('button', { name: 'Panel task', exact: true }).click()
     await expect(editTask(page)).toBeVisible()
 
     await page.goBack()
@@ -157,7 +157,7 @@ test.describe('task links and the task panel', () => {
     await expect(rail.getByRole('button', { name: 'Kanban', exact: true })).toBeVisible()
 
     await page.goForward()
-    await expect(page.getByRole('button', { name: 'Panel task' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Panel task', exact: true })).toBeVisible()
     await expect(editTask(page)).toHaveCount(0)
   })
 
@@ -169,7 +169,7 @@ test.describe('task links and the task panel', () => {
       .getByRole('navigation', { name: 'ADEA navigation' })
       .getByRole('button', { name: 'Kanban', exact: true })
       .click({ timeout: 40_000 })
-    await page.getByRole('button', { name: task.title }).click()
+    await page.getByRole('button', { name: task.title, exact: true }).click()
     await editTask(page).getByRole('button', { name: 'Open conversation' }).click()
     await expect(page.getByText('This task has no conversation yet').first()).toBeVisible()
   })
@@ -204,7 +204,7 @@ test.describe('task links and the task panel', () => {
       .getByRole('navigation', { name: 'ADEA navigation' })
       .getByRole('button', { name: 'Kanban', exact: true })
       .click()
-    await page.getByRole('button', { name: task.title }).click()
+    await page.getByRole('button', { name: task.title, exact: true }).click()
     await editTask(page).getByRole('button', { name: 'Open conversation' }).click()
     await expect(page).not.toHaveURL(/app=kanban/)
     await expect(editTask(page)).toHaveCount(0)

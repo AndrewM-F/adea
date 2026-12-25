@@ -39,7 +39,15 @@ function typeInto(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-async function mount(remoteTitle?: string) {
+const folder = (name: string, state: string) => ({
+  id: name,
+  label: name,
+  kind: 'repository',
+  canonicalRoot: `C:\\work\\${name}`,
+  state,
+})
+
+async function mount(remoteTitle?: string, bookmarks?: (cursor?: unknown) => unknown) {
   const commands: DevCommand[] = []
   const execute = async (command: DevCommand): Promise<DevReply> => {
     commands.push(command)
@@ -50,7 +58,11 @@ async function mount(remoteTitle?: string) {
         ok: true,
         value: { parentPath: 'C:\\Users\\me\\', entries: [] },
       } as DevReply
-    return { ...base, ok: true, value: { items: [] } } as DevReply
+    const value =
+      command.operation === 'dev.project.bookmarks'
+        ? bookmarks?.((command.body as { cursor?: unknown }).cursor)
+        : undefined
+    return { ...base, ok: true, value: value ?? { items: [] } } as DevReply
   }
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -90,6 +102,17 @@ describe('Add project on another machine', () => {
       expect(command.scope).toEqual(WINDOWS)
       expect(['dev.project.bookmarks', 'dev.project.browse']).toContain(command.operation)
     }
+    picker.dispose()
+  })
+
+  test('lists a folder in use that is past the first page of folders', async () => {
+    const picker = await mount('Windows PC', (cursor) =>
+      cursor === undefined
+        ? { items: [folder('removed', 'revoked')], nextCursor: 'MTAw' }
+        : { items: [folder('current', 'active')] }
+    )
+    expect(picker.text()).toContain('current')
+    expect(picker.text()).not.toContain('removed')
     picker.dispose()
   })
 

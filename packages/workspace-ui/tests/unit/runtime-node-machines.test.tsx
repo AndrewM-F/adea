@@ -59,6 +59,12 @@ const old = node('old', {
 })
 const studio = node('studio', { displayName: 'studio', platform: 'darwin-arm64' })
 
+/** Forget in the confirmation dialog, once it is open. */
+const confirmForget = () =>
+  [...document.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Forget' && !button.getAttribute('aria-label')
+  )
+
 describe('machines from runtime nodes', () => {
   test('one machine per key, named by its freshest live path, labelled when guessed', () => {
     const machines = runtimeNodeMachines([old, desktop, server, studio])
@@ -208,6 +214,48 @@ describe('Your machines', () => {
       confirm.click()
       await until(() => forgotten.length === 2, 'both paths forgotten')
       expect(forgotten).toEqual(['lost', 'lost-server'])
+    } finally {
+      dispose()
+      root.remove()
+    }
+  })
+
+  test('a Forget that stops half way shows the path that is left, not the one forgotten', async () => {
+    let listed = [
+      node('gone-app', { displayName: 'old-laptop', machineKey: 'host:gone' }),
+      node('gone-server', { displayName: 'old-laptop', machineKey: 'host:gone' }),
+      studio,
+    ].map((entry) => (entry === studio ? entry : { ...entry, pairingState: 'revoked' as const }))
+    const client = {
+      listRuntimeNodes: async () => ({ nodes: listed }),
+      forgetRuntimeNode: async (_workspaceId: string, id: string) => {
+        if (id === 'gone-server') throw new Error('offline')
+        listed = listed.filter((entry) => entry.id !== id)
+      },
+    } as unknown as AgentHqApiClient
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => (
+        <AgentHqQueryProvider>
+          <RuntimeNodesPane client={client} workspaceId="workspace-half" />
+        </AgentHqQueryProvider>
+      ),
+      root
+    )
+    try {
+      await until(() => Boolean(root.querySelector('[aria-label="Forget old-laptop"]')), 'Forget')
+      expect(root.querySelectorAll('[data-machine-path]')).toHaveLength(2)
+      root.querySelector<HTMLButtonElement>('[aria-label="Forget old-laptop"]')!.click()
+      await until(() => confirmForget() !== undefined, 'the confirmation')
+      confirmForget()!.click()
+      await until(() => listed.length === 2, 'the first path forgotten')
+      await until(
+        () =>
+          root.querySelector('[aria-label="Forget old-laptop"]') !== null &&
+          root.querySelectorAll('[data-machine-path]').length === 0,
+        'the path that is left, alone'
+      )
     } finally {
       dispose()
       root.remove()

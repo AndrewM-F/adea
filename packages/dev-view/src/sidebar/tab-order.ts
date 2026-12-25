@@ -25,23 +25,24 @@ export type TabOrder = Readonly<{
 
 export function createTabOrder(storage: OrderStorage | undefined = browserStorage()): TabOrder {
   let orders: Record<string, readonly string[]> | undefined
-  const load = (): Record<string, readonly string[]> => {
-    if (orders) return orders
+  const stored = (): Record<string, readonly string[]> => {
+    const read: Record<string, readonly string[]> = {}
     try {
       const parsed: unknown = JSON.parse(storage?.getItem(ORDER_KEY) ?? '{}')
-      orders = {}
       if (parsed && typeof parsed === 'object')
         for (const [project, ids] of Object.entries(parsed))
-          if (Array.isArray(ids)) orders[project] = ids.filter((id) => typeof id === 'string')
+          if (Array.isArray(ids)) read[project] = ids.filter((id) => typeof id === 'string')
     } catch {
-      orders = {}
+      return {}
     }
-    return orders
+    return read
   }
+  const load = () => (orders ??= stored())
   const save = (projectId: string, next: readonly string[]) => {
     load()[projectId] = next
     try {
-      storage?.setItem(ORDER_KEY, JSON.stringify(load()))
+      // Another window may have kept other projects' orders since this one read them.
+      storage?.setItem(ORDER_KEY, JSON.stringify({ ...stored(), [projectId]: next }))
     } catch {
       // Storage can be blocked; the order still holds for this run.
     }

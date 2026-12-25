@@ -138,7 +138,7 @@ describe('Usage scan cache', () => {
 })
 
 /** A host whose scans answer at once with the fixture, counting spawns. */
-function instant() {
+function instant(options: { stdout?: string; now?: number; zone?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'adea-usage-slice-'))
   scratch.push(dir)
   const calls: string[][] = []
@@ -152,15 +152,43 @@ function instant() {
     statePath: join(dir, 'usage', 'ccusage.json'),
     run: async (_binary, args) => {
       calls.push([...args])
-      return { exitCode: 0, stdout: sections, stderr: '' }
+      return { exitCode: 0, stdout: options.stdout ?? sections, stderr: '' }
     },
-    now: () => Date.parse('2026-11-10T08:00:00Z'),
-    defaultTimezone: () => 'Europe/London',
+    now: () => options.now ?? Date.parse('2026-11-10T08:00:00Z'),
+    defaultTimezone: () => options.zone ?? 'Europe/London',
   })
   return { host, calls }
 }
 
+/** The fixture's first day under each of `periods`, so a range decides which ones count. */
+function daysAt(...periods: string[]): string {
+  const body = JSON.parse(sections) as { daily: Record<string, unknown>[] }
+  const [day] = body.daily
+  return JSON.stringify({ ...body, daily: periods.map((period) => ({ ...day, period })) })
+}
+
 describe('one scan per zone, sliced per request (#252)', () => {
+  // 29 x 24 hours back from half past midnight crosses the clock change into another day.
+  test('the 30-day estimates hold exactly 30 days across a clock change', async () => {
+    const [first] = JSON.parse(sections).daily as { agents: { totalTokens: number }[] }[]
+    const oneDay = first!.agents.reduce((total, agent) => total + agent.totalTokens, 0)
+    const tokensAt = async (now: string, ...days: string[]) => {
+      const { host } = instant({
+        stdout: daysAt(...days),
+        now: Date.parse(now),
+        zone: 'America/New_York',
+      })
+      await host.setEnabled(true)
+      const result = await host.adapter.fetchUsage({ now: Date.now })
+      if (!result.ok) throw new Error(result.message)
+      return result.observations.reduce((total, row) => total + Number(row.quantity), 0)
+    }
+    // 00:30 on 1 April: 3 March to 1 April, so 2 March is out.
+    expect(await tokensAt('2027-04-01T04:30:00Z', '2027-03-02', '2027-03-03')).toBe(oneDay)
+    // 23:30 on 29 November: 31 October to 29 November, so 31 October is in.
+    expect(await tokensAt('2026-11-30T04:30:00Z', '2026-10-30', '2026-10-31')).toBe(oneDay)
+  })
+
   test('switching period and range never starts a second scan', async () => {
     const { host, calls } = instant()
     await host.setEnabled(true)

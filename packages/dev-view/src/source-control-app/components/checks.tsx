@@ -22,7 +22,7 @@ import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
 import { errorText, type ScmClient } from '../client'
-import { hasCheckLog, runTiming } from '../model/checks'
+import { failed, hasCheckLog, rerunTargets, runTiming } from '../model/checks'
 import { duration, relativeTime, shortSha } from '../model/format'
 import { failureLines, logLines } from '../model/log'
 import { providerOf, type ProviderCapabilities, type PullRequestView } from '../model/types'
@@ -58,12 +58,6 @@ function checkRank(check: GitHubCheck): number {
   if (check.status !== 'completed') return 1
   return check.conclusion === 'skipped' || check.conclusion === 'neutral' ? 3 : 2
 }
-
-const failed = (check: GitHubCheck) =>
-  check.status === 'completed' &&
-  (check.conclusion === 'failure' ||
-    check.conclusion === 'timed_out' ||
-    check.conclusion === 'cancelled')
 
 export function CommitsList(props: {
   commits: readonly GitHubCommitSummary[] | undefined
@@ -145,7 +139,7 @@ export function ChecksView(props: {
   const [checks, { refetch }] = createReadResource(
     () => ({ pr: props.pr.id, sha: sha() }),
     async (source) =>
-      (await props.client.checks(source.pr, source.sha)).items.toSorted(
+      (await props.client.checks(source.pr, source.sha)).toSorted(
         (left, right) => checkRank(left) - checkRank(right) || left.name.localeCompare(right.name)
       ),
     // A new head (a push) or another commit re-reads the same pull request's checks: the list stays
@@ -184,17 +178,19 @@ export function ChecksView(props: {
   const shown = createMemo(() => (mode() === 'failures' ? failureLines(lines()) : lines()))
   const commit = () => (props.commits ?? []).find((entry) => entry.sha === sha())
 
+  const rerunnable = () => rerunTargets(checks() ?? [], providerOf(props.pr.id))
   const rerun = async () => {
-    const target = (checks() ?? []).find(failed)
-    if (!target) return
+    const targets = rerunnable()
+    if (targets.length === 0) return
     setRerunning(true)
     try {
-      await props.client.rerunFailedJobs(props.pr.id, target.id)
+      for (const target of targets) await props.client.rerunFailedJobs(props.pr.id, target.id)
       props.actions.notify('Failed jobs are re-running.', 'success')
-      void refetch()
     } catch (error) {
       props.actions.notify(errorText(error), 'error')
     } finally {
+      // Also after a refusal: the runs before it have started.
+      void refetch()
       setRerunning(false)
     }
   }
@@ -269,7 +265,7 @@ export function ChecksView(props: {
           <Show
             when={
               props.capabilities.rerunFailedJobs &&
-              summary().failing > 0 &&
+              rerunnable().length > 0 &&
               sha() === props.pr.headSha
             }
           >

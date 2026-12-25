@@ -181,6 +181,11 @@ function adea(seed: readonly TaskSummary[], { hosted = true } = {}) {
       }
       return status(intentId)
     },
+    cancelLeadTurn: async (_w: string, intentId: string) => {
+      calls.push(`stop:${intentId}`)
+      turns.get(intentId)!.state = 'cancelled'
+      return status(intentId)
+    },
   }
   return {
     calls,
@@ -1276,5 +1281,43 @@ describe('a yes starts the words the person was shown', () => {
     await window.look()
     expect(service.starts).toEqual(['i2'])
     expect(service.turns.get('i2')!.body).toContain('Look again')
+  })
+})
+
+const stops = (service: Adea) => service.calls.filter((call) => call.startsWith('stop:'))
+
+describe('a task cancelled while its turn runs', () => {
+  test('has its turn stopped once, and the next task starts', async () => {
+    const service = adea([makeTask({ id: 't1' }), makeTask({ id: 't2' })])
+    const window = openWindow(service)
+    await window.look()
+    service.edit('t1', { lifecycleState: 'cancelled' })
+    await window.look()
+    await window.poll()
+    await window.poll()
+    expect(stops(service)).toEqual(['stop:i1'])
+    await window.look()
+    expect(service.starts).toEqual(['i1', 'i2'])
+  })
+
+  test('elsewhere, while this window was closed, is stopped when it opens', async () => {
+    const service = adea([makeTask({ id: 't1' })])
+    const first = openWindow(service)
+    await first.look()
+    first.close()
+    service.edit('t1', { lifecycleState: 'cancelled' })
+    await openWindow(service).look()
+    expect(stops(service)).toEqual(['stop:i1'])
+  })
+
+  test('is left alone once the turn has ended', async () => {
+    const service = adea([makeTask({ id: 't1' })])
+    const window = openWindow(service)
+    await window.look()
+    service.finish('i1')
+    service.edit('t1', { lifecycleState: 'cancelled' })
+    await window.look()
+    await window.poll()
+    expect(stops(service)).toEqual([])
   })
 })

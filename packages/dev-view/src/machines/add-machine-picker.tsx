@@ -567,12 +567,12 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
   )
 
   /** The code shown on a nearby machine, typed here; the routes come from its advert. */
-  const nearbyPairForm = (machine: NearbyMachine) => {
+  const nearbyPairForm = (machine: () => NearbyMachine) => {
     const codeId = createUniqueId()
     const [code, setCode] = createSignal('')
     return (
       <form
-        aria-label={`Pair ${machine.label}`}
+        aria-label={`Pair ${machine().label}`}
         class="flex flex-col gap-2 pt-1"
         onSubmit={(event) => {
           event.preventDefault()
@@ -580,17 +580,17 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           const typedCode = String(data.get('code') ?? '').trim()
           if (!isPairCode(typedCode)) return
           const name =
-            String(data.get('name') ?? '').trim() || machineNameFor(machine.label, props.taken)
+            String(data.get('name') ?? '').trim() || machineNameFor(machine().label, props.taken)
           const kind = String(data.get('kind') ?? '') as MachineKind
-          props.onPairNearby?.(machine, typedCode, name, {
+          props.onPairNearby?.(machine(), typedCode, name, {
             direction: pairingDirection(),
             ...(kind ? { kind } : {}),
           })
         }}
       >
         <Label for={codeId}>
-          <span class="min-w-0 truncate leading-tight" title={`Code shown on ${machine.label}`}>
-            Code shown on {machine.label}
+          <span class="min-w-0 truncate leading-tight" title={`Code shown on ${machine().label}`}>
+            Code shown on {machine().label}
           </span>
         </Label>
         <Input
@@ -610,7 +610,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
             label="Name"
             maxLength={32}
             pattern="[a-z0-9][a-z0-9_-]*"
-            placeholder={machineNameFor(machine.label, props.taken)}
+            placeholder={machineNameFor(machine().label, props.taken)}
           />
           <KindField name="kind" />
         </span>
@@ -652,17 +652,18 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
         </Match>
         <Match when={(props.nearby?.items.length ?? 0) > 0}>
           <ul aria-label="Machines on this network">
-            <For each={props.nearby?.items ?? []}>
+            {/* Keyed: nearby machines are read every few seconds while a code is typed. */}
+            <For each={props.nearby?.items ?? []} keyed={(machine) => machine.id}>
               {(machine) => (
                 <li>
                   <ListRowControl
                     as="div"
                     dense
                     leading={<Radar aria-hidden="true" />}
-                    description={`Code ${machine.machineCode}`}
+                    description={`Code ${machine().machineCode}`}
                     trailing={
                       <Show
-                        when={machine.pairedId === undefined}
+                        when={machine().pairedId === undefined}
                         fallback={<Badge variant="outline">Added</Badge>}
                       >
                         <Button
@@ -670,8 +671,8 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                           size="sm"
                           variant="outline"
                           disabled={props.busy || props.inProgress}
-                          aria-label={`Pair ${machine.label}`}
-                          onClick={() => setPairingWith(machine.id)}
+                          aria-label={`Pair ${machine().label}`}
+                          onClick={() => setPairingWith(machine().id)}
                         >
                           Pair
                         </Button>
@@ -679,15 +680,15 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                     }
                   >
                     <span class="flex min-w-0 items-baseline gap-2">
-                      <span class="max-w-full shrink-0 truncate" title={machine.label}>
-                        {machine.label}
+                      <span class="max-w-full shrink-0 truncate" title={machine().label}>
+                        {machine().label}
                       </span>
                       <span class="min-w-0 truncate text-muted-foreground">
-                        {nearbyDetail(machine)}
+                        {nearbyDetail(machine())}
                       </span>
                     </span>
                   </ListRowControl>
-                  <Show when={pairingWith() === machine.id}>{nearbyPairForm(machine)}</Show>
+                  <Show when={pairingWith() === machine().id}>{nearbyPairForm(machine)}</Show>
                 </li>
               )}
             </For>

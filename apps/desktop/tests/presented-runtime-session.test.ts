@@ -34,6 +34,25 @@ describe('presented runtime session', () => {
     expect(presentation.current()).toBe('runtime-1')
   })
 
+  test("keeps each window's own session, so a pop-out never answers for the main window", () => {
+    const presentation = createPresentedRuntimeSession({
+      currentScope: () => scopeA,
+      resolveSession: (id) => ({ id, archived: false }),
+    })
+    // The main window shows Home; a pop-out opens a session.
+    presentation.set(undefined, 'main')
+    presentation.set('runtime-1', 'pop-out')
+    expect(presentation.current('main')).toBeUndefined()
+    expect(presentation.current('pop-out')).toBe('runtime-1')
+
+    // The main window shows a session; the pop-out leaving its own does not clear it.
+    presentation.set('runtime-2', 'main')
+    presentation.set(undefined, 'pop-out')
+    presentation.revalidateAfterComposition()
+    expect(presentation.current('main')).toBe('runtime-2')
+    expect(presentation.current('pop-out')).toBeUndefined()
+  })
+
   test('clears the selected session when the new host cannot validate it', () => {
     let sessions = new Map([['runtime-1', { id: 'runtime-1', archived: false }]])
     const presentation = createPresentedRuntimeSession({

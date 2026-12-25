@@ -11,6 +11,7 @@ import {
   type BrowserWebView,
   type BrowserWebViewFactory,
 } from '../shell/src/dev-runtime/browser/engine'
+import { LANE_AGENT_WORLD } from '../shell/src/dev-runtime/browser/lane-agent'
 import { queueCdp } from '../shell/src/dev-runtime/browser/webview-host'
 import { desktopDataDir } from '../shell/src/desktop-profile'
 import {
@@ -36,8 +37,12 @@ class FakeWebView implements BrowserWebView {
   readonly options: Parameters<BrowserWebViewFactory>[0]
   private nextUrl: string | undefined
   boxModelError: Error | undefined
+  /** What the page agent answers for the selection. */
+  selection: string | undefined
   /** What the page does after its first document request and before its load event. */
   beforeLoad: (() => Promise<void>) | undefined
+  /** The page's script is in an endless loop: it answers nothing until it is stopped. */
+  looping = false
 
   constructor(options: Parameters<BrowserWebViewFactory>[0]) {
     this.options = options
@@ -83,6 +88,8 @@ class FakeWebView implements BrowserWebView {
 
   async cdp<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
     this.cdpCalls.push({ method, ...(params ? { params } : {}) })
+    if (method === 'Runtime.terminateExecution') this.looping = false
+    if (method === 'Runtime.evaluate' && this.looping) return new Promise<T>(() => {})
     if (method === 'Fetch.continueRequest') this.nextUrl = String(params?.url ?? this.nextUrl)
     if (method === 'DOM.getDocument') return { root: { nodeId: 1 } } as T
     if (method === 'DOM.querySelector') {
@@ -112,6 +119,8 @@ class FakeWebView implements BrowserWebView {
           childFrames: [{ frame: { id: 'child-frame', url: 'https://embed.test/' } }],
         },
       } as T
+    if (this.selection !== undefined && String(params?.expression).includes('LaneSelection'))
+      return { result: { value: this.selection } } as T
     if (method === 'Runtime.evaluate') {
       if (params?.contextId === 42) return { result: { objectId: 'child-node' } } as T
       return { result: { value: { text: 'Example' } } } as T
@@ -312,6 +321,7 @@ describe('live Bun WebView/CDP browser engine', () => {
       'Page.addScriptToEvaluateOnNewDocument',
       'Log.enable',
       'Page.setInterceptFileChooserDialog',
+      'Input.setInterceptDrags',
       'Emulation.setFocusEmulationEnabled',
       'Fetch.continueRequest',
       'Page.getFrameTree',
@@ -1113,10 +1123,20 @@ describe('the lane fast path', () => {
       onClose: undefined as (() => void) | undefined,
     }
   }
-  async function live(options: Partial<Parameters<typeof createBunWebViewLaneEngine>[0]> = {}) {
+  async function live({
+    webViewFactory,
+    ...options
+  }: Partial<Omit<Parameters<typeof createBunWebViewLaneEngine>[0], 'webViewFactory'>> & {
+    webViewFactory?: (options: Parameters<BrowserWebViewFactory>[0]) => FakeWebView
+  } = {}) {
     const views: FakeWebView[] = []
+    const makeView = webViewFactory ?? fakeFactory(views)
     const engine = createBunWebViewLaneEngine({
-      webViewFactory: fakeFactory(views),
+      webViewFactory: (viewOptions) => {
+        const view = makeView(viewOptions)
+        if (webViewFactory) views.push(view as FakeWebView)
+        return view
+      },
       ...options,
     })
     const browserLane = lane()
@@ -1144,7 +1164,25 @@ describe('the lane fast path', () => {
     return { engine, browserLane, view, read, send, controls }
   }
   const inputCalls = (view: FakeWebView) =>
-    view.cdpCalls.filter((call) => call.method.startsWith('Input.'))
+    view.cdpCalls.filter((call) => call.method.startsWith('Input.dispatch'))
+
+  test('a page in an endless loop is stopped before another address opens', async () => {
+    const { engine, browserLane, view } = await live({ pageStuckMs: 5 })
+    view.emit('Page.frameNavigated', { frame: { id: 'main', url: 'https://example.test/' } })
+    view.cdpCalls.length = 0
+    await engine.navigate(browserLane, 'https://example.test/two', { admitHop: admission })
+    expect(view.cdpCalls.map((call) => call.method)).not.toContain('Runtime.terminateExecution')
+
+    view.looping = true
+    view.cdpCalls.length = 0
+    await engine.navigate(browserLane, 'https://example.test/three', { admitHop: admission })
+    const methods = view.cdpCalls.map((call) => call.method)
+    expect(methods).toContain('Runtime.terminateExecution')
+    // Chrome takes no word about the old page once the new one is on its way.
+    expect(methods.indexOf('Runtime.terminateExecution')).toBeLessThan(
+      methods.indexOf('Fetch.continueRequest')
+    )
+  })
 
   test('a batch goes to Chrome in order, one CDP call per event, without waiting on replies', async () => {
     const { view, send } = await live({ platform: 'linux' })
@@ -1179,6 +1217,70 @@ describe('the lane fast path', () => {
       'keyUp',
     ])
     expect(inputCalls(view)[3]?.params).toMatchObject({ deltaY: 53.5 })
+  })
+
+  test('a move with a button held names that button, or Chrome drags nothing', async () => {
+    const { view, send } = await live()
+    send({
+      kind: 'batch',
+      seq: 1,
+      events: [0, 1, 2, 4, 3].map((b) => ({ t: 'move', x: 10, y: 10, b, m: 0 })),
+    })
+    expect(inputCalls(view).map(({ params }) => [params?.buttons, params?.button])).toEqual([
+      [0, 'none'],
+      [1, 'left'],
+      [2, 'right'],
+      [4, 'middle'],
+      [3, 'left'],
+    ])
+  })
+
+  test('something the page drags follows the pointer and is dropped, or given up with Escape', async () => {
+    const { view, send } = await live()
+    let seq = 0
+    const batch = (...events: Record<string, unknown>[]) => {
+      view.cdpCalls.length = 0
+      send({ kind: 'batch', seq: ++seq, events })
+      return inputCalls(view).map(({ params }) => [params?.type, params?.x])
+    }
+    const move = (x: number, b = 1) => ({ t: 'move', x, y: 5, b, m: 0 })
+    const down = { t: 'down', x: 1, y: 5, button: 0, b: 1, n: 1, m: 0 }
+    const up = (x: number) => ({ t: 'up', x, y: 5, button: 0, b: 0, n: 1, m: 0 })
+    const escape = { t: 'key', type: 'down', key: 'Escape', code: 'Escape', kc: 27, m: 0, loc: 0 }
+    const card = { items: [{ mimeType: 'text/plain', data: 'card' }], dragOperationsMask: 1 }
+    const pick = () => {
+      view.cdpCalls.length = 0
+      view.emit('Input.dragIntercepted', { data: card })
+      return inputCalls(view).map(({ params }) => [params?.type, params?.x])
+    }
+
+    batch(down, move(20))
+    expect(pick()).toEqual([
+      ['dragEnter', 20],
+      ['dragOver', 20],
+    ])
+    expect(batch(move(30), move(40), up(40))).toEqual([
+      ['dragOver', 30],
+      ['dragOver', 40],
+      ['drop', 40],
+    ])
+    expect(inputCalls(view)[0]?.params?.data).toEqual(card)
+    expect(batch(move(50, 0))).toEqual([['mouseMoved', 50]])
+
+    // Let go before the page said it was dragging: dropped at once.
+    batch(down, move(20), up(60))
+    expect(pick()).toEqual([
+      ['dragEnter', 60],
+      ['dragOver', 60],
+      ['drop', 60],
+    ])
+
+    batch(down, move(20))
+    pick()
+    expect(batch(escape, up(20))).toEqual([
+      ['dragCancel', 20],
+      ['mouseReleased', 20],
+    ])
   })
 
   test('the first frame Chrome drew after a batch carries its sequence and the page scroll', async () => {
@@ -1418,6 +1520,149 @@ describe('the lane fast path', () => {
     expect(controls().filter((message) => message.kind === 'location')).toHaveLength(2)
   })
 
+  test('an address that differs by its fragment opens, and opening it again reloads', async () => {
+    const reloads: string[] = []
+    class HashView extends FakeWebView {
+      override async navigate(url: string): Promise<void> {
+        if (!url.includes('#')) return super.navigate(url)
+        // Chrome moves within the document: no request, no load.
+        this.emit('Page.navigatedWithinDocument', { frameId: 'root-frame', url })
+      }
+      async reload(): Promise<void> {
+        reloads.push(this.url)
+        this.emit('Page.frameNavigated', {
+          frame: { id: 'root-frame', url: 'https://example.test/', urlFragment: '#/a' },
+        })
+        await super.navigate('https://example.test/')
+      }
+    }
+    const { engine, browserLane } = await live({
+      webViewFactory: (options) => new HashView(options),
+    })
+    const open = () =>
+      engine.navigate(browserLane, 'https://example.test/#/a', { admitHop: admission })
+    await open()
+    expect(engine.targets(browserLane)[0]?.url).toBe('https://example.test/#/a')
+    expect(reloads).toHaveLength(0)
+    await open()
+    expect(reloads).toHaveLength(1)
+    expect(engine.targets(browserLane)[0]?.url).toBe('https://example.test/#/a')
+  })
+
+  test("a page's dialogs are answered at once, so none freezes the page or holds a navigation", async () => {
+    const seen: string[] = []
+    const { view } = await live({ onDiagnostic: (_lane, row) => seen.push(row.message) })
+    for (const type of ['alert', 'beforeunload', 'confirm', 'prompt'])
+      view.emit('Page.javascriptDialogOpening', { type, message: 'Sure?', url: 'https://x.test/' })
+    expect(
+      view.cdpCalls
+        .filter((call) => call.method === 'Page.handleJavaScriptDialog')
+        .map((call) => call.params?.accept)
+    ).toEqual([true, true, false, false])
+    expect(seen).toEqual([
+      'alert: Sure?',
+      'confirm: Sure? (answered Cancel)',
+      'prompt: Sure? (answered Cancel)',
+    ])
+  })
+
+  test('a link that opens a new window opens in the lane, and a window nobody asked for is refused', async () => {
+    const seen: string[] = []
+    const { view } = await live({ onDiagnostic: (_lane, row) => seen.push(row.message) })
+    const opened = () => view.cdpCalls.filter((call) => call.method === 'Page.navigate')
+    view.emit('Page.windowOpen', { url: 'https://example.test/next', userGesture: true })
+    expect(opened()).toEqual([
+      { method: 'Page.navigate', params: { url: 'https://example.test/next' } },
+    ])
+    view.emit('Page.windowOpen', { url: 'https://ads.test/', userGesture: false })
+    view.emit('Page.windowOpen', { url: 'javascript:alert(1)', userGesture: true })
+    expect(opened()).toHaveLength(1)
+    expect(seen).toEqual([
+      'the page tried to open a new window: https://ads.test/',
+      'the page tried to open a new window: javascript:alert(1)',
+    ])
+  })
+
+  test('a navigation told to stop stops loading and leaves the next one its own', async () => {
+    class HangingView extends FakeWebView {
+      override navigate(url: string): Promise<void> {
+        return url.includes('hang') ? new Promise(() => {}) : super.navigate(url)
+      }
+    }
+    const { engine, browserLane, view } = await live({
+      webViewFactory: (options) => new HangingView(options),
+    })
+    const abort = new AbortController()
+    const hanging = engine.navigate(browserLane, 'https://example.test/hang', {
+      admitHop: admission,
+      signal: abort.signal,
+    })
+    const refused = expect(hanging).rejects.toMatchObject({ code: 'navigation_blocked' })
+    await tick()
+    abort.abort()
+    const next = engine.navigate(browserLane, 'https://example.test/next', { admitHop: admission })
+    await refused
+    expect(view.cdpCalls.some((call) => call.method === 'Page.stopLoading')).toBe(true)
+    expect((await next).finalUrl).toBe('https://example.test/next')
+  })
+
+  test('a download is refused without failing the lane, and a dead address says why', async () => {
+    let failure = ''
+    class FailingView extends FakeWebView {
+      override async navigate(url: string): Promise<void> {
+        if (failure) throw new Error(failure)
+        return super.navigate(url)
+      }
+    }
+    const { engine, browserLane } = await live({
+      webViewFactory: (options) => new FailingView(options),
+    })
+    const open = () =>
+      engine.navigate(browserLane, 'https://example.test/file', { admitHop: admission })
+    failure = 'net::ERR_ABORTED'
+    await expect(open()).rejects.toMatchObject({
+      code: 'navigation_blocked',
+      message: 'this address opened no page; it may be a file to download',
+    })
+    failure = 'net::ERR_CONNECTION_REFUSED'
+    await expect(open()).rejects.toMatchObject({
+      code: 'crash_loop',
+      message: 'the page could not be opened (ERR_CONNECTION_REFUSED)',
+    })
+  })
+
+  test('a long copied selection reaches the pane whole, in parts that fit a control frame', async () => {
+    const copied = `${'a'.repeat(15_999)}😀${'日'.repeat(70_000)}`
+    const { view, send, read, controls } = await live()
+    view.emit('Runtime.executionContextCreated', {
+      context: { id: 9, name: LANE_AGENT_WORLD, auxData: { frameId: 'root-frame' } },
+    })
+    view.selection = copied
+    send({ kind: 'batch', seq: 1, events: [{ t: 'copy', id: 3, cut: false }] })
+    await tick()
+    const parts = controls().filter((message) => message.kind === 'clipboard')
+    expect(parts.map((part) => part.text).join('')).toBe(copied)
+    expect(parts.map((part) => part.more === true)).toEqual([
+      ...parts.slice(1).map(() => true),
+      false,
+    ])
+    for (const frame of read)
+      if (frame.type === 'data') expect(frame.bytes.byteLength).toBeLessThanOrEqual(60_000)
+  })
+
+  test('a copied selection that fits one message goes whole, as a pane of an older Adea expects', async () => {
+    const { view, send, controls } = await live()
+    view.emit('Runtime.executionContextCreated', {
+      context: { id: 9, name: LANE_AGENT_WORLD, auxData: { frameId: 'root-frame' } },
+    })
+    view.selection = 'a'.repeat(50_000)
+    send({ kind: 'batch', seq: 1, events: [{ t: 'copy', id: 3, cut: false }] })
+    await tick()
+    expect(controls().filter((message) => message.kind === 'clipboard')).toEqual([
+      { kind: 'clipboard', id: 3, text: view.selection },
+    ])
+  })
+
   test("a page's JS error, 404 and console call reach the lane diagnostics", async () => {
     const seen: {
       laneId: string
@@ -1617,6 +1862,7 @@ describe('the lane fast path', () => {
     const methodsIn = (id: string) =>
       view.frameCalls.filter((call) => call.session === id).map((call) => call.method)
     expect(methodsIn('oopif-1')).toEqual([
+      'Page.enable',
       'Runtime.addBinding',
       'Page.addScriptToEvaluateOnNewDocument',
       'Runtime.enable',
@@ -1842,14 +2088,17 @@ describe('the lane fast path', () => {
     expect(read.map((frame) => frame.sequence)).toEqual(read.map((_, index) => String(index + 1)))
   })
 
-  test('a failed download tells the pane before the stream closes', async () => {
+  test.each([
+    ['part way', true],
+    ['offline from the start', false],
+  ])('a failed download tells the pane before the stream closes: %s', async (_, started) => {
     const browserLane = lane()
     const closed: string[] = []
     const engine = createBunWebViewLaneEngine({
       webViewFactory: fakeFactory([]),
       laneLookup: (id) => (id === browserLane.id ? browserLane : undefined),
       resolveExecutable: async (report) => {
-        report({ phase: 'downloading', receivedBytes: 0, totalBytes: 200 })
+        if (started) report({ phase: 'downloading', receivedBytes: 0, totalBytes: 200 })
         throw new Error('offline')
       },
     })
@@ -1973,6 +2222,10 @@ describe('the lane profile root', () => {
 describe('idle lanes', () => {
   class ClosableWebView extends FakeWebView {
     closed = false
+    die: (reason: string) => void = () => {}
+    onGone(listener: (reason: string) => void): void {
+      this.die = listener
+    }
     override close(): void {
       this.closed = true
     }
@@ -2043,6 +2296,7 @@ describe('idle lanes', () => {
     }
     const stream = (browserLane: BrowserLaneRecord) => {
       const frames: DevStreamFrame[] = []
+      const closes: string[] = []
       const session = {
         grant: {
           direction: 'read' as const,
@@ -2050,13 +2304,15 @@ describe('idle lanes', () => {
           resource: { id: browserLane.id, generation: browserLane.generation },
         },
         send: (frame: DevStreamFrame) => frames.push(frame),
-        close: () => {},
+        close: (code: string) => {
+          closes.push(code)
+        },
         onFrame: undefined as ((frame: DevStreamFrame) => void) | undefined,
         onClose: undefined as (() => void) | undefined,
       }
       const controls = () =>
         frames.flatMap((frame) => (frame.type === 'data' ? [decodeCbor(frame.bytes).value] : []))
-      return { session, frames, controls }
+      return { session, frames, controls, closes }
     }
     return { registry, engine, views, restored, events, open, running, check, advance, stream }
   }
@@ -2108,6 +2364,49 @@ describe('idle lanes', () => {
     expect(watcher.frames.some((frame) => frame.type === 'video')).toBe(true)
     // Chrome runs again, so the idle check does too.
     expect(h.running()).toHaveLength(1)
+  })
+
+  test('a page that takes its Chrome down again as it reopens ends the stream, not a dead pane', async () => {
+    const h = idleHarness()
+    const browserLane = await h.open('https://example.test/heavy')
+    h.views[0]!.die('the page crashed')
+    const navigate = ClosableWebView.prototype.navigate
+    ClosableWebView.prototype.navigate = async function (this: ClosableWebView, url: string) {
+      await navigate.call(this, url)
+      if (url.includes('heavy')) {
+        this.die('the page crashed')
+        throw new Error('the page crashed')
+      }
+    }
+    const again = h.stream(h.registry.get(browserLane.id))
+    h.engine.attachStream(again.session)
+    for (let turn = 0; turn < 4; turn += 1) await tick()
+    ClosableWebView.prototype.navigate = navigate
+    expect(again.controls()).not.toContainEqual({ kind: 'opened' })
+    // Nothing was downloaded, so the pane must not say a download failed.
+    expect(again.controls()).toEqual([{ kind: 'opening' }])
+    expect(again.closes).toEqual(['incompatible'])
+  })
+
+  test('a Chrome that dies ends the streams, and the next attach starts another on the same page', async () => {
+    const h = idleHarness()
+    const browserLane = await h.open('https://example.test/docs')
+    const watcher = h.stream(browserLane)
+    h.engine.attachStream(watcher.session)
+    await tick()
+    h.views[0]!.die('the browser process exited')
+    expect(watcher.closes).toEqual(['incompatible'])
+    expect(h.views[0]!.closed).toBe(true)
+    expect(h.running()).toHaveLength(0)
+    expect(h.registry.get(browserLane.id).state).toBe('suspended')
+
+    const again = h.stream(h.registry.get(browserLane.id))
+    h.engine.attachStream(again.session)
+    for (let turn = 0; turn < 4; turn += 1) await tick()
+    expect(again.controls()).toContainEqual({ kind: 'opened' })
+    expect(h.views[1]!.url).toBe('https://example.test/docs')
+    expect(h.registry.get(browserLane.id).state).toBe('ready')
+    expect(again.closes).toEqual([])
   })
 
   test('a watched browserLane is never idle; its clock starts when the last pane leaves', async () => {

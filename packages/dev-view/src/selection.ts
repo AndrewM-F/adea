@@ -41,7 +41,7 @@ const RECOVERY_COPY: Record<Exclude<DevSelectionReason, 'project_empty'>, string
   project_missing: 'That project link is no longer available. The first live project is selected.',
   session_missing: 'That session link is no longer available. A live session is selected.',
   session_archived:
-    'That session is archived. A live session is selected — restore it from Archived sessions.',
+    'That session is archived, so another one is open. You can restore it from Archived sessions.',
   session_revoked: 'That session is no longer active. A live session is selected.',
   stale_generation:
     'That link points to an older session generation. The current session is selected.',

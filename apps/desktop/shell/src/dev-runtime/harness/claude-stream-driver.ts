@@ -21,8 +21,9 @@
 // Claude asks this driver before a tool that needs approval (`--permission-prompt-tool stdio`: a
 // `can_use_tool` control request). While the host observes the connection the request is held and
 // handed on as a `permission_request` update, as the ACP driver does, and the host's answer
-// (`answerPermission`) allows or denies that one use; unobserved, it is denied at once, so a tool
-// never runs because nobody was asked (adea#402: a Compare candidate's Write was declined with no
+// (`answerPermission`) allows or denies that one use, unless Claude takes the request back first
+// (`control_cancel_request`, handed on as `permission_withdrawn`); unobserved, it is denied at once,
+// so a tool never runs because nobody was asked (adea#402: a Compare candidate's Write was declined with no
 // approval shown). Only what Claude itself reported is mapped.
 //
 // Claude's own settings are isolated (adea-ai/adea#262): `--setting-sources` is pinned to none of
@@ -384,6 +385,12 @@ export function createClaudeStreamDriver(
           }
           if (isRecord(message) && message['type'] === 'control_request') {
             controlRequest(connection, message)
+            continue
+          }
+          if (isRecord(message) && message['type'] === 'control_cancel_request') {
+            const held = claudePermissionRequestId(message['request_id'])
+            if (held !== undefined && connection.permissions.delete(held))
+              emit(connection, { sessionUpdate: 'permission_withdrawn', requestId: held })
             continue
           }
           observeClaudeMessage(connection.limits, message)

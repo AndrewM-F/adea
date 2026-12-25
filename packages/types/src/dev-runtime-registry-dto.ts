@@ -49,6 +49,9 @@ export const worktreeLifecycles = [
   'failed',
 ] as const
 
+/** A ref read from a repository. Git limits each part of a name to 255 bytes, not the whole. */
+const REF_MAX = 1024
+
 function stringArray(value: unknown, path: string, maxLength: number): readonly unknown[] {
   if (!Array.isArray(value)) fail(path, 'expected array')
   if (value.length > maxLength) fail(path, `array exceeds ${maxLength}`)
@@ -239,7 +242,8 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
       decodeRegistryDto('FileIdentity', item.gitCommonDirIdentity, `${path}.gitCommonDirIdentity`)
     if (item.remote !== undefined)
       decodeRegistryDto('RedactedRemote', item.remote, `${path}.remote`)
-    if (item.defaultRef !== undefined) stringValue(item.defaultRef, `${path}.defaultRef`, 1, 256)
+    if (item.defaultRef !== undefined)
+      stringValue(item.defaultRef, `${path}.defaultRef`, 1, REF_MAX)
     stringArray(item.projectIds, `${path}.projectIds`, 128)
     integerValue(item.version, `${path}.version`, 1)
     return value
@@ -249,7 +253,7 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
     exactKeys(item, ['repo', 'rootIdentity', 'dirty', 'observedAt'], ['headRef', 'headSha'], path)
     decodeRegistryDto('Repo', item.repo, `${path}.repo`)
     decodeRegistryDto('FileIdentity', item.rootIdentity, `${path}.rootIdentity`)
-    if (item.headRef !== undefined) stringValue(item.headRef, `${path}.headRef`, 1, 256)
+    if (item.headRef !== undefined) stringValue(item.headRef, `${path}.headRef`, 1, REF_MAX)
     if (item.headSha !== undefined) {
       if (!gitShaPattern.test(stringValue(item.headSha, `${path}.headSha`)))
         fail(`${path}.headSha`, 'expected git sha')
@@ -290,7 +294,7 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
     decodeRegistryDto('FileIdentity', item.rootIdentity, `${path}.rootIdentity`)
     literal(item.provenance, ['adea', 'external'], `${path}.provenance`)
     for (const key of ['branchRef', 'baseRef', 'headRef'] as const)
-      if (item[key] !== undefined) stringValue(item[key], `${path}.${key}`, 1, 256)
+      if (item[key] !== undefined) stringValue(item[key], `${path}.${key}`, 1, REF_MAX)
     if (item.title !== undefined) stringValue(item.title, `${path}.title`, 1, 120)
     if (item.taskId !== undefined) stringValue(item.taskId, `${path}.taskId`, 1, 256)
     for (const key of ['baseSha', 'headSha'] as const)

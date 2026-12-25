@@ -21,6 +21,8 @@ import {
   appLibraryNavigationForPreferenceChange,
   appLibraryNavigationForRecovery,
   appLibraryNavigationForRequestedView,
+  devSessionNavigation,
+  taskLinkApp,
 } from '../src/lib/app-library-navigation'
 import {
   defaultRailPreferences,
@@ -161,5 +163,53 @@ describe('App Library selection', () => {
         libraryOpen: false,
       })
     ).toEqual({ kind: 'stay' })
+  })
+})
+
+describe('opening a Dev session from another surface', () => {
+  const withDev = defaultRailPreferences
+
+  test('leaves the page that covers the Dev view', () => {
+    // Home opened from the Dev view keeps `view=dev` under it: the Dev view is not on screen.
+    expect(
+      devSessionNavigation({ preferences: withDev, requestedAppId: 'dev', covered: true })
+    ).toBe('navigate')
+    expect(
+      devSessionNavigation({ preferences: withDev, requestedAppId: 'dev', covered: false })
+    ).toBe('stay')
+    expect(
+      devSessionNavigation({ preferences: withDev, requestedAppId: 'agent', covered: false })
+    ).toBe('navigate')
+  })
+
+  test('offers Dev in the App Library while it is off the rail', () => {
+    const preferences = setWorkspaceAppEnabled(defaultRailPreferences, 'dev', false)
+    expect(devSessionNavigation({ preferences, requestedAppId: 'agent', covered: true })).toBe(
+      'open-library'
+    )
+  })
+})
+
+describe('opening a task from Home', () => {
+  test('a new workspace, with Kanban off the rail, opens it in Agent view', () => {
+    const app = taskLinkApp(defaultRailPreferences)
+    expect(app).toBe('agent')
+    // An app that is off is recovered to another one, and the link to the task is dropped with it.
+    expect(
+      appLibraryNavigationForRecovery({
+        preferences: defaultRailPreferences,
+        requestedAppId: app!,
+        libraryOpen: false,
+      })
+    ).toEqual({ kind: 'stay' })
+  })
+
+  test('Kanban opens it once it is on the rail, and the App Library with both off', () => {
+    expect(taskLinkApp(setWorkspaceAppEnabled(defaultRailPreferences, 'kanban', true))).toBe(
+      'kanban'
+    )
+    expect(
+      taskLinkApp(setWorkspaceAppEnabled(defaultRailPreferences, 'agent', false))
+    ).toBeUndefined()
   })
 })

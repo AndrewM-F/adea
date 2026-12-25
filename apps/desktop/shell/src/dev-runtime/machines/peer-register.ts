@@ -34,7 +34,7 @@ import type { DirectMachines } from '../../pi-device/direct-machines'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
 import { randomUUID } from 'node:crypto'
-import { startDirectPreview } from '../peer/preview-controller'
+import { createPreviewSlots, startDirectPreview } from '../peer/preview-controller'
 import { parsePlacementPlan, planDirectPlacement, type PlacementProof } from './placement-plan'
 import { devError } from '../dev-error'
 import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
@@ -77,6 +77,10 @@ function placementRefusal(answer: PeerDevAnswer, name: string): DevError | undef
   }
 }
 
+/** The previews this app keeps open at once, and how long one without a page counts as in use. */
+const MAX_PREVIEWS = 4
+const PREVIEW_UNUSED_MS = 60_000
+
 export type PeerRuntime = Readonly<{
   operations: readonly DevOperation[]
   /** Forgets what each machine said, so the next list asks again. */
@@ -94,6 +98,7 @@ export function registerPeerRuntime(input: {
   const now = input.now ?? Date.now
   const seen = new Map<string, Seen>()
   const previews = new Map<string, Awaited<ReturnType<typeof startDirectPreview>>>()
+  const previewSlots = new Map<string, ReturnType<typeof createPreviewSlots>>()
   let pendingPreviews = 0
   let pendingPlans = 0
   const placementApprovals = new Map<string, { proof: PlacementProof; expiresAt: number }>()
@@ -341,7 +346,21 @@ export function registerPeerRuntime(input: {
     },
     'dev.peer.previewOpen': async (command) => {
       requireScope(command)
-      if (disposed || previews.size + pendingPreviews >= 4)
+      // A window that closed or reloaded never says its previews are done with: the one no page has
+      // been connected to for longest makes room.
+      if (previews.size + pendingPreviews >= MAX_PREVIEWS) {
+        const [oldest] = [...previews]
+          .flatMap(([id, preview]) => {
+            const since = preview.unusedSince()
+            return since !== undefined && Date.now() - since > PREVIEW_UNUSED_MS
+              ? [{ id, preview, since }]
+              : []
+          })
+          .toSorted((left, right) => left.since - right.since)
+        oldest?.preview.close()
+        if (oldest) previews.delete(oldest.id)
+      }
+      if (disposed || previews.size + pendingPreviews >= MAX_PREVIEWS)
         throw devError('limit_exceeded', 'Close an existing remote preview first.')
       const body = devOperationDecoders['dev.peer.previewOpen'].request(command.body)
       const machineId = body.machineId as string
@@ -374,7 +393,10 @@ export function registerPeerRuntime(input: {
           : undefined
         if (!port)
           throw devError('not_found', 'Refresh the session ports before opening a preview.')
+        let slots = previewSlots.get(machineId)
+        if (!slots) previewSlots.set(machineId, (slots = createPreviewSlots()))
         const preview = await startDirectPreview({
+          slots,
           guestPort: port.port,
           selection: { runtimeSessionId, worktreeId, listenerId },
           call: (request) => call(machineId, request),

@@ -19,6 +19,7 @@ import {
   setEditorTabDirty,
   type EditorTabFile,
 } from '../src/editor/editor-tabs'
+import { keepEditorPanes, keptEditorPanes } from '../src/editor/editor-drafts'
 import { documentPeerCount, joinDocument, type DocumentPeer } from '../src/editor/editor-sync'
 import { baseTextFromHunks, diffLineChanges } from '../src/editor/git-gutter'
 
@@ -40,6 +41,20 @@ describe('editor panes', () => {
     state = updateEditorPane(state, 'b', (tabs) => openEditorTab(tabs, file('b.ts'), { pin: true }))
     expect(editorPaneTabs(state, 'a').tabs.map((tab) => tab.key)).toEqual([key('a.ts')])
     expect(editorPaneTabs(state, 'b').tabs.map((tab) => tab.key)).toEqual([key('b.ts')])
+  })
+
+  test('a session finds its open files again after another session was on screen', () => {
+    const open = updateEditorPane(EMPTY_EDITOR_PANES, 'a', (tabs) =>
+      openEditorTab(tabs, file('a.ts'), { pin: true })
+    )
+    keepEditorPanes('session-a', open)
+    keepEditorPanes('session-b', EMPTY_EDITOR_PANES)
+    keepEditorPanes(undefined, open)
+    expect(keptEditorPanes('session-a')).toBe(open)
+    expect(keptEditorPanes('session-b')).toBe(EMPTY_EDITOR_PANES)
+    expect(keptEditorPanes(undefined)).toBe(EMPTY_EDITOR_PANES)
+    keepEditorPanes('session-a', EMPTY_EDITOR_PANES)
+    expect(keptEditorPanes('session-a')).toBe(EMPTY_EDITOR_PANES)
   })
 
   test('a plain open lands in the focused editor, else the last focused, else the first', () => {
@@ -96,9 +111,20 @@ describe('editor panes', () => {
 })
 
 const peer = (text: string | undefined, received: ChangeSet[] = []): DocumentPeer<string> => ({
-  text: () => text,
+  held: () =>
+    text === undefined
+      ? undefined
+      : {
+          text,
+          document: { text, eols: [], endsWithNewline: false, hadBom: false },
+          savedText: text,
+          identity: 'on disk',
+          conflict: false,
+          dirty: false,
+        },
   applyChanges: (changes) => received.push(changes),
-  baselineChanged: () => undefined,
+  shown: () => undefined,
+  saved: () => undefined,
 })
 
 describe('editor sync', () => {
@@ -107,7 +133,7 @@ describe('editor sync', () => {
     const second: ChangeSet[] = []
     const a = joinDocument('file', peer('hello', first))
     const b = joinDocument('file', peer(undefined, second))
-    expect(b.existing()?.text()).toBe('hello')
+    expect(b.existing()?.text).toBe('hello')
     const change = ChangeSet.of({ from: 5, insert: '!' }, 5)
     a.changed(change)
     expect(second).toEqual([change])
@@ -136,6 +162,16 @@ describe('git gutter', () => {
       },
     ])
     expect(base).toBe(['one', 'two', 'three', 'four'].join('\n'))
+  })
+
+  test('rebuilds the index text of a file with Windows line endings', () => {
+    // Git prints the carriage return as part of the line; the open text never holds it.
+    const lines = [
+      { kind: 'context' as const, text: 'one\r' },
+      { kind: 'delete' as const, text: 'two\r' },
+      { kind: 'add' as const, text: 'TWO\r' },
+    ]
+    expect(baseTextFromHunks('one\nTWO', [{ newStart: 1, newLines: 2, lines }])).toBe('one\ntwo')
   })
 
   test('refuses hunks that no longer fit the text', () => {

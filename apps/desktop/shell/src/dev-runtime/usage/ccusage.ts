@@ -461,6 +461,13 @@ function mondayOf(day: string): string {
   return date.toISOString().slice(0, 10)
 }
 
+/** The day `count` calendar days before `day`; 24-hour steps drift where a clock change falls. */
+function daysBefore(day: string, count: number): string {
+  const date = new Date(`${day}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() - count)
+  return date.toISOString().slice(0, 10)
+}
+
 /** Groups by appending in place; a copied array per value made grouping quadratic. */
 function appendTo<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
   const group = groups.get(key)
@@ -559,6 +566,14 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     sources: [...CCUSAGE_SOURCE_FOLDERS],
   })
 
+  function removeDownload(): void {
+    try {
+      input.installer.remove()
+    } catch {
+      // Windows keeps a running binary locked. The opt-out is saved, so what is left never runs.
+    }
+  }
+
   async function exec(args: readonly string[], signal?: AbortSignal): Promise<string> {
     let binary: string
     try {
@@ -567,7 +582,11 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     } catch (error) {
       throw installFailure(error)
     }
-    if (signal?.aborted) throw turnedOff()
+    if (signal?.aborted) {
+      // Turned off while that install ran: it leaves nothing behind, unless Usage is on again.
+      if (intended === false) removeDownload()
+      throw turnedOff()
+    }
     let result: CcusageRunResult
     try {
       result = await run(binary, args, signal)
@@ -817,6 +836,12 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     if (request.granularity === 'session')
       rows = rows.toSorted((a, b) => (a.lastActivity ?? '').localeCompare(b.lastActivity ?? ''))
     const kept = rows.slice(-USAGE_REPORT_MAX_ROWS)
+    // ccusage names every model without a price in all history; the report names its own.
+    const used = new Set(
+      (request.granularity === 'session' && !wanted ? (parsed.sections.daily ?? []) : rows).flatMap(
+        (row) => row.agents.flatMap((agent) => agent.models.map((model) => model.model))
+      )
+    )
     const agents = [
       ...new Set(rows.flatMap((row) => row.agents.map((agent) => agent.agent))),
     ].toSorted()
@@ -827,7 +852,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       rows: kept,
       omittedRows: rows.length - kept.length,
       totals: wanted ? sum(rows) : parsed.totals,
-      unpricedModels: parsed.unpricedModels,
+      unpricedModels: parsed.unpricedModels.filter((model) => used.has(model)),
     }
   }
 
@@ -858,16 +883,15 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       // Turned off (or on again) while this install ran: the later choice stands. If it was off,
       // remove what this install just wrote.
       if (mine !== intent) {
-        if (intended === false) input.installer.remove()
+        if (intended === false) removeDownload()
         return status()
       }
-    } else {
-      input.installer.remove()
     }
     mkdirSync(dirname(input.statePath), { recursive: true, mode: 0o700 })
     writeFileSync(input.statePath, `${JSON.stringify({ enabled })}\n`, {
       mode: 0o600,
     })
+    if (!enabled) removeDownload()
     input.onEnabledChange?.(enabled)
     return status()
   }
@@ -879,15 +903,16 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       // Not opted in: truthfully nothing to report, and no transcript is read.
       if (!readEnabled()) return { ok: true, observations: [] }
       const until = new Date(now())
-      const since = new Date(now() - 29 * 86_400_000)
       // Days in the same zone the report groups by, so "the last 30 days" ends today here.
       const zone = defaultTimezone()
+      const today = dayIn(until.getTime(), zone)
+      const since = daysBefore(today, 29)
       let monthly: UsageReport
       try {
         monthly = await report({
           granularity: 'daily',
-          since: dayIn(since.getTime(), zone),
-          until: dayIn(until.getTime(), zone),
+          since,
+          until: today,
         })
       } catch (error) {
         return {
@@ -899,7 +924,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       const byAgent = new Map<string, UsageTokenCounts[]>()
       for (const row of monthly.rows)
         for (const agent of row.agents) appendTo(byAgent, agent.agent, agent)
-      const period = { from: since.toISOString(), to: until.toISOString() }
+      const period = { from: new Date(`${since}T00:00:00Z`).toISOString(), to: until.toISOString() }
       const observations: UsageObservation[] = [...byAgent].map(([agent, rows]) => {
         const total = sum(rows)
         return {
@@ -912,6 +937,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
           accountLabel: 'Last 30 days',
           period,
           expiresInSeconds: CCUSAGE_CACHE_MS / 1000,
+          capturedAtMs: Date.parse(monthly.generatedAt),
         }
       })
       return { ok: true, observations }

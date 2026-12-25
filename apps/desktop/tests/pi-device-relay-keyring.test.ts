@@ -18,6 +18,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import { contentKeyStatePath } from '../shell/src/pi-device/relay-content-keys'
 import {
@@ -320,6 +321,90 @@ describe('manager device keyring on disk', () => {
 })
 
 describe('manager device session approvals', () => {
+  /** One browser of the person's asking for the keys, and a round asking through the app's queue. */
+  async function waitingRound(directory: string) {
+    const browser = await generateRelaySigningKeyPair('session')
+    const encryption = await generateRelayEncryptionKeyPair()
+    const signature = await crypto.subtle.sign(
+      'Ed25519',
+      browser.privateKey,
+      piRelayEncryptionKeySigningInput(browser.publicKey, encryption.publicKey)
+    )
+    const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+    const contentKeys = contentKeyStore()
+    const deleted: string[] = []
+    let open = true
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      const kept = contentKeys(url, init)
+      if (kept) return kept
+      if (init.method === 'DELETE') deleted.push(url)
+      if (init.method !== 'GET') return Response.json({})
+      return Response.json({
+        approvals: !open
+          ? []
+          : [
+              {
+                requestId: 'a'.repeat(32),
+                principalId: 'user:user-1',
+                label: 'Laptop browser',
+                signingPublicKey: browser.publicKey,
+                encryptionPublicKey: encryption.publicKey,
+                encryptionKeySignature: encodeBase64Url(new Uint8Array(signature)),
+                requestedAt: '2026-10-30T21:59:00.000Z',
+                expiresAt: '2026-10-30T22:09:00.000Z',
+              },
+            ],
+      })
+    }) as unknown as typeof fetch
+    const queue = createRelayApprovalQueue({ timeoutMs: 400 })
+    const stopped = new AbortController()
+    const round = answerRelaySessionApprovals({
+      cloudOrigin: 'https://octy.ink',
+      shellOrigin: 'http://127.0.0.1:4789',
+      session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+      workspaceId: WORKSPACE,
+      pairing,
+      identity,
+      statePath,
+      now: () => new Date('2026-10-30T22:00:00.000Z'),
+      fetchImpl,
+      confirm: queue.confirm,
+      signal: stopped.signal,
+      recheckMs: 10,
+    })
+    while (queue.list().length === 0) await Bun.sleep(1)
+    return { queue, round, stopped, deleted, answeredElsewhere: () => (open = false) }
+  }
+
+  test('a request another manager answered leaves this machine while it still asks', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-elsewhere-'))
+    try {
+      const asked = await waitingRound(directory)
+      await Bun.sleep(40)
+      expect(asked.queue.list()).toHaveLength(1)
+      asked.answeredElsewhere()
+      await Bun.sleep(60)
+      expect(asked.queue.list()).toEqual([])
+      expect(await asked.round).toEqual({ approved: 0, declined: 0 })
+      expect(asked.deleted).toEqual([])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('stopping withdraws the question and leaves the request for another manager', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-stopped-'))
+    try {
+      const asked = await waitingRound(directory)
+      asked.stopped.abort()
+      expect(asked.queue.list()).toEqual([])
+      expect(await asked.round).toEqual({ approved: 0, declined: 0 })
+      expect(asked.deleted).toEqual([])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   test('members confirmed by its person are added in a new signed revision, scoped by role', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relay-approvals-'))
     try {

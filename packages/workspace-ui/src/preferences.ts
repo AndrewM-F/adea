@@ -32,7 +32,7 @@ function worktreeLocationOf(candidate: {
 }): Pick<WorkspacePreferences, 'worktreeLocation' | 'worktreeFolder'> {
   const folder =
     typeof candidate.worktreeFolder === 'string' &&
-    /^(?:\/|[A-Za-z]:[\\/])/.test(candidate.worktreeFolder) &&
+    /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/])/.test(candidate.worktreeFolder) &&
     candidate.worktreeFolder.length <= 4096
       ? candidate.worktreeFolder
       : ''

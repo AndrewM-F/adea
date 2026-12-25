@@ -482,6 +482,8 @@ export function serverGroups(input: {
   now?: number
   /** The session the sheet is scoped to, named `this session` on its rows. */
   currentSessionId?: string
+  /** The unlisted worktrees known to be gone; without it, every unlisted one is. */
+  missingWorktreeIds?: ReadonlySet<string>
   /** Titles of worktrees seen earlier, so a deleted worktree keeps its branch. */
   rememberedWorktreeTitles?: ReadonlyMap<string, string>
 }): ServerGroup[] {
@@ -505,6 +507,14 @@ export function serverGroups(input: {
     const worktree = worktreesById.get(worktreeId)
     if (!worktree) {
       const remembered = input.rememberedWorktreeTitles?.get(worktreeId)
+      if (input.missingWorktreeIds?.has(worktreeId) === false) {
+        return groupFor(`worktree:${worktreeId}`, () => ({
+          id: `worktree:${worktreeId}`,
+          kind: 'worktree',
+          title: remembered ?? 'Worktree',
+          subtitle: 'Worktree',
+        }))
+      }
       return groupFor(`missing:${worktreeId}`, () => ({
         id: `missing:${worktreeId}`,
         kind: 'missing_worktree',
@@ -674,8 +684,12 @@ function hasLeak(group: ServerGroup): boolean {
 }
 
 /** Adea's own rows: proven launches and processes started in Adea terminals. */
-function isAdeaRow(row: ServerRow): boolean {
-  return row.kind === 'owned' || row.record.attribution.kind === 'adea_terminal'
+export function isAdeaRow(row: ServerRow): boolean {
+  return (
+    row.kind === 'owned' ||
+    row.record.adeaTerminal === true ||
+    row.record.attribution.kind === 'adea_terminal'
+  )
 }
 
 /** Adea (its servers and its terminals' processes), the listed processes
@@ -829,12 +843,18 @@ const LIFECYCLE_BADGES: Partial<
   bootstrapping: { label: 'Setting up', tone: 'info' },
 }
 
+/** The register keeps a removed worktree's record, so the list still names it. */
+function isRemoved(worktree: Worktree): boolean {
+  return worktree.lifecycle === 'quarantined' || worktree.lifecycle === 'cleaned'
+}
+
 export function storageRows(
   worktrees: readonly Worktree[],
   records: readonly WorktreeStorageRecord[]
 ): StorageRow[] {
   const byId = new Map(records.map((record) => [record.worktreeId, record]))
   return worktrees
+    .filter((worktree) => worktree.lifecycle !== 'cleaned')
     .map((worktree) => {
       const record = byId.get(worktree.id)
       const sourceBytes = bytes(record?.sourceBytes)
@@ -901,7 +921,10 @@ export function storageTotals(
     ...(retainedBytes !== undefined ? { retainedBytes } : {}),
     ...(totalBytes !== undefined ? { totalBytes } : {}),
     ...(checkoutBytes !== undefined ? { checkoutBytes } : {}),
-    partial: rows.some((row) => row.state !== 'measured'),
+    // An unreadable or removed worktree has nothing more to wait for.
+    partial: rows.some(
+      (row) => row.state !== 'measured' && row.state !== 'unreadable' && !isRemoved(row.worktree)
+    ),
   }
 }
 
@@ -933,12 +956,14 @@ export type CleanupCandidate =
     }>
 
 /** Owned servers idle for the configured time: every CPU sample in the window
- * stayed under 1% and the history covers the whole window. */
+ * stayed under 1% and the history covers the whole window. A sample covers the
+ * time since the one before it, so the one at the window's start is outside. */
 function idleFor(row: OwnedServerRow, idleSeconds: number): boolean {
   const first = row.history[0]
   const last = row.history.at(-1)
   if (!first || !last || last.at - first.at < idleSeconds * 1000) return false
-  return row.cpuHistory.length > 0 && row.cpuHistory.every((value) => value < 1)
+  const inWindow = row.cpuPoints.filter((point) => point.at > last.at - idleSeconds * 1000)
+  return inWindow.length > 0 && inWindow.every((point) => point.value < 1)
 }
 
 export function cleanupCandidates(input: {
@@ -984,8 +1009,7 @@ export function cleanupCandidates(input: {
   }
   const storageById = new Map(input.storage.map((row) => [row.worktree.id, row]))
   for (const worktree of input.worktrees) {
-    if (worktree.kind !== 'managed' || worktree.provenance !== 'adea' || !worktree.archived)
-      continue
+    if (!isAdeaWorktree(worktree) || !worktree.archived || isRemoved(worktree)) continue
     const storage = storageById.get(worktree.id)
     candidates.push({
       kind: 'worktree',

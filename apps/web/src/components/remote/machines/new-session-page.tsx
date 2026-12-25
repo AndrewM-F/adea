@@ -62,12 +62,20 @@ export function NewSessionPage(props: {
   const [picked, setPicked] = createSignal<string | undefined>(
     props.workspaceId && props.machineId ? `${props.workspaceId} ${props.machineId}` : undefined
   )
-  const host = () =>
-    picked() === undefined
-      ? hosts().length === 1
-        ? hosts()[0]
-        : undefined
-      : hosts().find((entry) => hostKey(entry) === picked())
+  // The machine being filled in stays while it misses a read: what was written for it is kept, and
+  // it says itself when it cannot start.
+  const host = createMemo((before: Host | undefined): Host | undefined => {
+    const wanted = picked() ?? (before && hostKey(before))
+    if (wanted === undefined) return hosts().length === 1 ? hosts()[0] : undefined
+    return (
+      hosts().find((entry) => hostKey(entry) === wanted) ??
+      (before && hostKey(before) === wanted ? before : undefined)
+    )
+  })
+  const listed = () => {
+    const kept = host()
+    return !kept || hosts().includes(kept) ? hosts() : [...hosts(), kept]
+  }
   const several = () => new Set(hosts().map((entry) => entry.workspaceId)).size > 1
   return (
     <RemotePage title="New session" back="/machines">
@@ -87,7 +95,7 @@ export function NewSessionPage(props: {
         <Match when={!dev.latest}>
           <LoadingSkeleton label="Loading machines" count={3} />
         </Match>
-        <Match when={hosts().length === 0}>
+        <Match when={listed().length === 0}>
           <EmptyState
             title="No machine can start one"
             detail="A machine has to be online and let this device control it."
@@ -102,14 +110,14 @@ export function NewSessionPage(props: {
               value={host() ? hostKey(host()!) : ''}
               onChange={setPicked}
             >
-              <For each={hosts()}>
+              <For each={listed()} keyed={hostKey}>
                 {(entry) => (
                   <RadioGroupItem
                     variant="card"
-                    value={hostKey(entry)}
+                    value={hostKey(entry())}
                     media={<Laptop class="size-5" aria-hidden="true" />}
-                    label={entry.machine.name}
-                    {...(several() ? { description: entry.workspaceName } : {})}
+                    label={entry().machine.name}
+                    {...(several() ? { description: entry().workspaceName } : {})}
                   />
                 )}
               </For>
@@ -118,7 +126,7 @@ export function NewSessionPage(props: {
           <Show when={host() && hostKey(host()!)} keyed>
             {(key) => (
               <StartOn
-                host={hosts().find((entry) => hostKey(entry) === key)!}
+                host={listed().find((entry) => hostKey(entry) === key)!}
                 onStarted={(sessionId) => {
                   const chosen = host()
                   if (!chosen) return

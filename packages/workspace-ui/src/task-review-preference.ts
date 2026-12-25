@@ -19,6 +19,11 @@ const [review, setReviewSignal] = createSignal(stored())
 
 export const taskReviewRequired = review
 
+// Another window changed it, or cleared storage (no key).
+globalThis.addEventListener?.('storage', (event: StorageEvent) => {
+  if (event.key === null || event.key === KEY) setReviewSignal(stored())
+})
+
 export function setTaskReviewRequired(required: boolean) {
   setReviewSignal(required)
   try {

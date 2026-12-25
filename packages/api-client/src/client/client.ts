@@ -309,6 +309,7 @@ export class AgentHqApiClient {
     Readonly<{ models: AgentHqModelConnectionsClient }>
   >()
   private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
+  private readonly machineLeadTurnListeners = new Set<(workspaceId: string) => void>()
   /** Adea's record of each turn as last read, by workspace and intent; see `readLeadTurnMachine`. */
   private readonly leadTurnRecords = new Map<
     string,
@@ -931,8 +932,20 @@ export class AgentHqApiClient {
    * relay is approved; null leaves the session unable to drive them.
    */
   useMachineLeadTurns(workspaceId: string, turns: RelayLeadTurn | null) {
-    if (turns) this.machineLeadTurns.set(workspaceId, turns)
-    else this.machineLeadTurns.delete(workspaceId)
+    if (!turns) {
+      this.machineLeadTurns.delete(workspaceId)
+      return
+    }
+    this.machineLeadTurns.set(workspaceId, turns)
+    for (const listener of Array.from(this.machineLeadTurnListeners)) listener(workspaceId)
+  }
+
+  /** Told when a workspace's machine can take lead turns here (again). Returns the unsubscribe. */
+  onMachineLeadTurns(listener: (workspaceId: string) => void): () => void {
+    this.machineLeadTurnListeners.add(listener)
+    return () => {
+      this.machineLeadTurnListeners.delete(listener)
+    }
   }
 
   /**

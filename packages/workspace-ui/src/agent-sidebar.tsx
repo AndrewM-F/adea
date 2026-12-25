@@ -61,6 +61,7 @@ import {
   untrack,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { createMediaQuery } from '@adea-ai/app-framework/app-utilities'
 import { type ContextualSidebarRenderContext } from '@adea-ai/ui/components/layout/contextual-sidebar'
 import { useWorkspaceState, wideViewportAtLoad } from '@adea-ai/state'
@@ -403,7 +404,7 @@ function GlobalQuickActions(props: {
         <MessageCircle aria-hidden="true" />
         <span class="min-w-0 truncate">Mark all read</span>
         {/* The keys follow Settings › Keyboard shortcuts and go away while the shortcut is off.
-            The caps are for the eye: the chord is in `aria-keyshortcuts`. */}
+    The caps are for the eye: the chord is in `aria-keyshortcuts`. */}
         <Show when={shortcutTooltip('agent.mark-all-read')}>
           {(keys) => (
             <KbdGroup size="compact" class="ml-auto" aria-hidden="true">
@@ -446,26 +447,30 @@ function NewConversationMenu(props: {
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent hideArrow portalMount={props.portalMount}>
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Start with</DropdownMenuLabel>
-          <For each={props.agents} keyed={(agent) => agent.id}>
-            {(agent, index) => (
-              <DropdownMenuItem
-                data-new-conversation-agent={agent().id}
-                onSelect={() => props.onStart(agent().id)}
-              >
-                <AgentAvatarMark src={agentAvatarSrc(agent())} class="size-4 shrink-0" />
-                <span class="max-w-64 truncate" title={agent().name}>
-                  {agent().name}
-                </span>
-                <Show when={index() === 0}>
-                  <span class="shrink-0 ps-2 text-xs text-muted-foreground">Default</span>
-                  <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
-                </Show>
-              </DropdownMenuItem>
-            )}
-          </For>
-        </DropdownMenuGroup>
+        <MenuSearch items={props.agents} text={(agent) => agent.name}>
+          {(shown) => (
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Start with</DropdownMenuLabel>
+              <For each={shown()} keyed={(agent) => agent.id}>
+                {(agent) => (
+                  <DropdownMenuItem
+                    data-new-conversation-agent={agent().id}
+                    onSelect={() => props.onStart(agent().id)}
+                  >
+                    <AgentAvatarMark src={agentAvatarSrc(agent())} class="size-4 shrink-0" />
+                    <span class="max-w-64 truncate" title={agent().name}>
+                      {agent().name}
+                    </span>
+                    <Show when={agent().id === props.agents[0]?.id}>
+                      <span class="shrink-0 ps-2 text-xs text-muted-foreground">Default</span>
+                      <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
+                    </Show>
+                  </DropdownMenuItem>
+                )}
+              </For>
+            </DropdownMenuGroup>
+          )}
+        </MenuSearch>
       </DropdownMenuContent>
     </DropdownMenu>
   )

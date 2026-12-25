@@ -248,6 +248,15 @@ describe('shell event filter', () => {
       ['S', 'bash;shell'],
       ['P', '/tmp'],
     ])
+    // A shell found again after a relaunch, in a folder that is no repository, says so: the pane
+    // shows no branch there, not the worktree's.
+    const noRepo = initialShellState({
+      shell: 'bash',
+      promptMode: 'adea',
+      cwd: '/tmp',
+      branch: '',
+    })
+    expect(text(encodeShellState(noRepo))).toContain('\x1b]6974;G;\x07')
     const recovered = initialShellState({
       shell: 'bash',
       promptMode: 'adea',
@@ -458,7 +467,8 @@ async function runShell(
   lines: readonly string[],
   extraEnv: Readonly<Record<string, string>> = {}
 ): Promise<Session> {
-  const root = tempRoot()
+  // The data folder on macOS holds a space ("Application Support").
+  const root = join(tempRoot(), 'Application Support')
   const integration = createShellIntegration(root)
   const terminalId = '11111111-2222-4333-8444-555555555555'
   const launch = integration.launch({
@@ -859,7 +869,7 @@ function snapshot(home: string): Record<string, string> {
     for (const name of readdir(dir)) {
       const path = join(dir, name)
       if (statSync(path).isDirectory()) walk(path)
-      else if (!path.includes('fish_variables') && !path.includes('history'))
+      else if (!/fish_variables|generated_completions|history/.test(path))
         files[path] = readFileSync(path, 'utf8')
     }
   }
@@ -899,3 +909,178 @@ describe.skipIf(!zsh)('zsh wrapper with a moved ZDOTDIR', () => {
     expect(session.output).toContain('zd=unset')
   })
 })
+
+const ran = (session: Session) =>
+  session.events
+    .filter((event) => event.kind === 'C' || event.kind === 'D')
+    .map((event) => `${event.kind}:${event.payload}`)
+
+describe.skipIf(!zsh)('zsh wrapper beside the person’s own setup', () => {
+  test('keeps the person’s history file, not one in the wrapper’s folder', async () => {
+    const home = tempRoot()
+    // macOS's /etc/zshrc runs between .zprofile and .zshrc and sets HISTFILE from ZDOTDIR, which
+    // is the wrapper's folder then.
+    writeFileSync(join(home, '.zprofile'), 'HISTFILE="$_adea_dir/.zsh_history"\n')
+    const session = await runShell('zsh', zsh!, home, ['echo "h=$HISTFILE"', 'exit'])
+    expect(session.output).toContain(`h=${home}/.zsh_history`)
+  })
+
+  test.each([
+    ['nounset', 'setopt nounset'],
+    ['ksh_arrays', 'setopt ksh_arrays'],
+    ['a global alias', "alias -g C='| wc -l'\nalias -g P='| cat'"],
+  ])('reports commands with %s in .zshrc', async (_name, rc) => {
+    const home = tempRoot()
+    writeFileSync(join(home, '.zshrc'), `${rc}\n`)
+    const session = await runShell('zsh', zsh!, home, ['false', 'exit'])
+    expect(ran(session)).toEqual(['C:false', 'D:1', 'C:exit'])
+    expect(session.output).not.toMatch(/_adea_\w+:\d+:/)
+  })
+
+  test('set -e typed at the prompt does not end the shell', async () => {
+    const session = await runShell('zsh', zsh!, tempRoot(), ['set -e', 'true', 'exit'])
+    expect(ran(session)).toEqual(['C:set -e', 'D:0', 'C:true', 'D:0', 'C:exit'])
+  })
+
+  test('stops powerlevel10k from drawing its prompt over the empty one', async () => {
+    const home = tempRoot()
+    // Its hook, as the theme installs it: last in the list, setting the prompt again.
+    writeFileSync(
+      join(home, '.zshrc'),
+      `_p9k_precmd() { precmd_functions=(\${precmd_functions:#_p9k_precmd} _p9k_precmd); PROMPT='p10k> ' }
+powerlevel10k_plugin_unload() { precmd_functions=(\${precmd_functions:#_p9k_precmd}); PROMPT='%m%# ' }
+precmd_functions+=(_p9k_precmd)\n`
+    )
+    const session = await runShell('zsh', zsh!, home, ['true', 'exit'])
+    expect(ran(session)).toEqual(['C:true', 'D:0', 'C:exit'])
+    expect(session.output).not.toContain('p10k>')
+  })
+})
+
+const bash = which('bash')
+describe.skipIf(!bash)('bash wrapper beside the person’s own setup', () => {
+  const run = (rc: string, lines: string[]) => {
+    const home = tempRoot()
+    writeFileSync(join(home, '.bash_profile'), `${rc}\n`)
+    return runShell('bash', bash!, home, lines)
+  }
+
+  test('leaves $_ to the command that reads it', async () => {
+    const session = await run('', ['mkdir made', 'cd $_ && pwd', 'exit'])
+    expect(session.output).toMatch(/\/made\r\n/)
+    expect(ran(session)).toEqual(['C:mkdir made', 'D:0', 'C:cd $_ && pwd', 'D:0', 'C:exit'])
+  })
+
+  test.each([
+    ['a PROMPT_COMMAND that ends in ";"', 'PROMPT_COMMAND="history -a; $PROMPT_COMMAND"'],
+    ['an array PROMPT_COMMAND', 'PROMPT_COMMAND=("history -a" "true")'],
+    ['set -u', 'set -u'],
+    ['a changed IFS', "IFS=';0'"],
+    ['set -o posix', 'set -o posix'],
+    ['set +o history', 'set +o history'],
+  ])('reports commands with %s in the startup file', async (_name, rc) => {
+    const session = await run(rc, ['false', 'exit'])
+    expect(ran(session)).toEqual(['C:false', 'D:1', 'C:exit'])
+    expect(session.output).not.toContain('bash:')
+  })
+
+  test('set -e typed at the prompt does not end the shell', async () => {
+    const session = await run('', ['set -e', 'true', 'exit'])
+    expect(ran(session)).toEqual(['C:set -e', 'D:0', 'C:true', 'D:0', 'C:exit'])
+  })
+
+  test('tells the exit code of a ( subshell ) and of a line kept out of the history', async () => {
+    const session = await run('HISTCONTROL=ignoreboth', ['echo one', ' false', '(exit 3)', 'exit'])
+    expect(ran(session)).toEqual([
+      'C:echo one',
+      'D:0',
+      'C:false',
+      'D:1',
+      'C:(exit 3)',
+      'D:3',
+      'C:exit',
+    ])
+  })
+
+  test('keeps reporting after PROMPT_COMMAND is added to or replaced', async () => {
+    const session = await run('PROMPT_COMMAND="true"', [
+      'PROMPT_COMMAND="$PROMPT_COMMAND; true added"',
+      'false',
+      'source ~/.bash_profile',
+      '(exit 4)',
+      'exit',
+    ])
+    expect(ran(session)).toEqual([
+      'C:PROMPT_COMMAND="$PROMPT_COMMAND; true added"',
+      'D:0',
+      'C:false',
+      'D:1',
+      'C:source ~/.bash_profile',
+      'D:0',
+      'C:(exit 4)',
+      'D:4',
+      'C:exit',
+    ])
+  })
+
+  test('an exported PROMPT_COMMAND gives a child bash no hooks it does not have', async () => {
+    const session = await run('export PROMPT_COMMAND="true"', [
+      'echo exit | bash --norc -i 2>&1 | grep -c _adea_',
+      'exit',
+    ])
+    expect(session.output).toContain('grep -c _adea_\x070\r\n')
+  })
+})
+
+test.each(shells)('%s tells the start of a command longer than an event', async (kind, path) => {
+  const long = `echo "${'é'.repeat(3000)}" | wc -m`
+  const session = await runShell(kind, path, tempRoot(), [long, 'exit'], { LANG: 'C.UTF-8' })
+  expect(ran(session).slice(0, 3)).toEqual([`C:${long.slice(0, 2000)}`, 'D:0', 'C:exit'])
+})
+
+// The pane draws a block's frame to the row its end is on and shares the blank row under it with
+// the next frame, so output with no final newline had the frame drawn through its last row.
+test.each(shells)(
+  '%s ends a command on a fresh row, with one blank row after it',
+  async (kind, path) => {
+    const lines = [`printf 'a\\nb'`, `printf 'c\\n'`, 'true', `printf '%120s' wide`, 'exit']
+    const { output } = await runShell(kind, path, tempRoot(), lines)
+    const ends = output
+      .split('\x1b]6974;C;')
+      .slice(1, lines.length)
+      .map((block) => {
+        const [printed, after] = block.slice(block.indexOf('\x07') + 1).split('\x1b]6974;D;0\x07')
+        expect(after!.startsWith('\r\n')).toBe(true)
+        let row = 0
+        let column = 0
+        // oxlint-disable-next-line no-control-regex
+        for (const char of printed!.replace(/\x1b(?:7|\[[0-9;?=]*[A-Za-z]|\][^\x07]*\x07)/g, '')) {
+          if (char === '\r') column = 0
+          else if (char === '\n') row += 1
+          else if (column === 120) [row, column] = [row + 1, 1]
+          else column += 1
+        }
+        return [row, column]
+      })
+    expect(ends).toEqual([
+      [2, 0],
+      [1, 0],
+      [0, 0],
+      [1, 0],
+    ])
+  }
+)
+
+// Herdr Core keeps the alternate screen until something leaves it, so a killed program's last
+// picture stayed up, without a prompt, in every pane and after a reload.
+test.each(shells)(
+  '%s takes back the screen and the mouse from a program that left them on',
+  async (kind, path) => {
+    const lines = [`sh -c 'printf "\\033[?1049h\\033[?1003hpicture"; kill -9 $$'`, 'exit']
+    const { output } = await runShell(kind, path, tempRoot(), lines)
+    const [printed] = output.split('\x1b]6974;C;')[1]!.split('\x1b]6974;D;137\x07')
+    const ended = printed!.slice(printed!.lastIndexOf('picture'))
+    expect(ended).toContain('\x1b7\x1b[?1049l')
+    expect(ended).toContain('\x1b[?1003l')
+  }
+)

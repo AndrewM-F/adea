@@ -66,12 +66,27 @@ export function remoteConversations(
   )
 }
 
-/** Each workspace's conversations as last read, for this page load. */
+/** What each workspace answered last, for this page load. */
 const lastChannels = new Map<string, readonly ChannelSummary[]>()
+const lastAgents = new Map<string, readonly AgentSummary[]>()
+const lastReadState = new Map<string, readonly ChannelReadStateSummary[]>()
+
+/** A read that keeps its answer in `last`, and answers with that when it fails. */
+const orLast = <T>(last: Map<string, T>, workspaceId: string, read: Promise<T>) =>
+  read.then(
+    (answer) => {
+      last.set(workspaceId, answer)
+      return answer
+    },
+    (error: unknown) => {
+      if (error instanceof ApiClientError && error.status === 401) throw error
+      return last.get(workspaceId)
+    }
+  )
 
 /**
  * Loads every conversation across the account's workspaces. A workspace that fails keeps the ones
- * it had, so a moment's trouble does not empty the list.
+ * it had, with their names and unread marks, so a moment's trouble does not change the list.
  */
 export async function loadRemoteConversations(): Promise<RemoteConversation[]> {
   const client = remoteClient()
@@ -82,21 +97,13 @@ export async function loadRemoteConversations(): Promise<RemoteConversation[]> {
     const listed = await Promise.all(
       workspaces.map(async (workspace) => {
         const [channels, agents, readState] = await Promise.all([
-          client.listChannels(workspace.id).then(
-            (read) => {
-              lastChannels.set(workspace.id, read)
-              return read
-            },
-            (error: unknown) => {
-              if (error instanceof ApiClientError && error.status === 401) throw error
-              return lastChannels.get(workspace.id)
-            }
-          ),
-          client.listAgents(workspace.id).catch(() => []),
-          // Without it the list still opens; nothing in that workspace shows as unread.
-          client.getReadState(workspace.id).then(
-            (read) => read.readState,
-            () => []
+          orLast(lastChannels, workspace.id, client.listChannels(workspace.id)),
+          orLast(lastAgents, workspace.id, client.listAgents(workspace.id)),
+          // Never read, the list still opens; nothing in that workspace shows as unread.
+          orLast(
+            lastReadState,
+            workspace.id,
+            client.getReadState(workspace.id).then((answer) => answer.readState)
           ),
         ])
         return { workspace, channels, agents, readState }

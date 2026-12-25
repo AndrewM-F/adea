@@ -9,6 +9,7 @@ import type {
   DevCommand,
   DevReply,
   HarnessPreference,
+  HarnessRun,
   RuntimeConnectionInventoryEntry,
   Scope,
 } from '@adea-ai/types/dev-runtime'
@@ -64,6 +65,7 @@ type World = {
   items: RuntimeConnectionInventoryEntry[]
   preferences: HarnessPreference[]
   deviceDefaultFamily?: string
+  runs?: HarnessRun[]
   /** Operations that answer with a typed failure while set. */
   failing: Set<string>
 }
@@ -93,7 +95,7 @@ function fakeRuntime(world: World) {
       const ok = (value: unknown) => ({ ...base, ok: true, value }) as DevReply
       switch (command.operation) {
         case 'dev.harness.runs':
-          return ok({ items: [] })
+          return ok({ items: world.runs ?? [] })
         case 'dev.harness.preferences':
           return ok({ items: world.preferences })
         case 'dev.harness.inventory':
@@ -193,6 +195,24 @@ describe('opening the pane never scans', () => {
       ])
       expect(controller.inventoryRows().map((row) => row.name)).toEqual(['Codex'])
     })
+  })
+})
+
+const runs = (state: string) =>
+  [{ id: 'run-1', scope: SCOPE, runtimeSessionId: 'session-1', state }] as unknown as HarnessRun[]
+
+test('a run that ends while the pane is open is shown, and a failed re-read keeps it', async () => {
+  const state = world({ runs: runs('working') })
+  await withController(state, async (controller) => {
+    expect(controller.runs().map((run) => run.state)).toEqual(['working'])
+    state.failing.add('dev.harness.runs')
+    await pause(6_000)
+    expect(controller.runs()).toHaveLength(1)
+    expect(controller.readErrors()).toEqual([])
+    state.failing.clear()
+    state.runs = runs('completed')
+    await pause(6_000)
+    expect(controller.runs().map((run) => run.state)).toEqual(['completed'])
   })
 })
 

@@ -1293,18 +1293,25 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // The New session menu's locked review and its lock mark (Dec 25, adea#452), measured on Linux
   // over main 77aa897b: 9,220,219 / 3,137,774 / 757. The total gzip adds the macOS gap; the view
   // gzip caps leave a little room for it.
-  total: { rawBytes: 9_221_319, gzipBytes: 3_138_560, fileCount: 757 },
-  startup: { rawBytes: 1_430_538, gzipBytes: 514_000 },
+  // The Dec 25 review sets: Home, Tasks, Dev View, Settings and Machines, accessibility, first run
+  // and saved drafts, on top of what main had grown before them. Measured on Linux with
+  // `bun apps/desktop/scripts/client.ts`: 9,849,463 / 3,391,427 / 870; startup 1,413,814 / 513,404;
+  // Virtual 151,965 / 59,855; Chat 410,335 / 157,063; App Library 17,600 / 6,367; Dev shell 539,290
+  // / 199,639; utility panes 619,423 / 223,237; terminal 1,173,484 / 375,790; editor 930,466 /
+  // 329,625; location pane 18,856 / 7,973. Each cap is about 1% over its measurement; startup gzip
+  // takes 0.5% and the shared utility host keeps its cap.
+  total: { rawBytes: 9_950_000, gzipBytes: 3_426_000, fileCount: 880 },
+  startup: { rawBytes: 1_430_538, gzipBytes: 516_000 },
   views: {
-    virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 357_483, gzipBytes: 135_321 },
-    appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
-    devShell: { rawBytes: 517_942, gzipBytes: 190_600 },
-    devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
+    virtual: { rawBytes: 153_500, gzipBytes: 60_500 },
+    chat: { rawBytes: 414_500, gzipBytes: 158_700 },
+    appLibrary: { rawBytes: 17_800, gzipBytes: 6_450 },
+    devShell: { rawBytes: 544_700, gzipBytes: 201_700 },
+    devUtilityPanes: { rawBytes: 625_700, gzipBytes: 225_500 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_138_839, gzipBytes: 361_300 },
-    devEditor: { rawBytes: 901_314, gzipBytes: 316_700 },
-    devLocationPane: { rawBytes: 17_440, gzipBytes: 7_400 },
+    devTerminal: { rawBytes: 1_185_300, gzipBytes: 379_600 },
+    devEditor: { rawBytes: 939_800, gzipBytes: 333_000 },
+    devLocationPane: { rawBytes: 19_100, gzipBytes: 8_100 },
   },
 }
 

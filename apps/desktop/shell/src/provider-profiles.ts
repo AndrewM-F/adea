@@ -409,15 +409,18 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
   const deleteHome = (id: string) => rmSync(homeOf(id), { recursive: true, force: true })
 
   /** Runs the family's sign-in; an account removed meanwhile keeps nothing of it. */
-  async function whileKept(profile: ProviderProfileRecord, run: () => Promise<unknown>) {
+  async function whileKept(profile: ProviderProfileRecord, run: () => Promise<number>) {
+    let exitCode: number
     try {
-      await run()
+      exitCode = await run()
     } finally {
       if (!get(profile.id)) {
         await signOutHome(profile)
         deleteHome(profile.id)
       }
     }
+    if (exitCode !== 0 && get(profile.id))
+      fail('auth_required', 'The sign-in did not finish. Try again.')
   }
 
   async function signIn(id: string) {

@@ -1020,6 +1020,22 @@ describe('where a link keeps its keys', () => {
     expect(externalAgentKeysInOneItem(await open()).get(account)).toBe(key)
   })
 
+  test('a keyring that refuses the write after it was sent takes the link back too', async () => {
+    const port = await createSecretsKeychainPort({
+      secrets: {
+        get: async () => null,
+        set: async () => {
+          throw new Error('Cannot create an item in a locked collection')
+        },
+      },
+      accounts: [EXTERNAL_AGENT_KEYS_ACCOUNT],
+    })
+    const { linked, relay, agents } = await connect(externalAgentKeysInOneItem(port))
+    await expect(linked).rejects.toMatchObject({ code: 'credential_store_unavailable' })
+    expect(relay.revoked).toBe(true)
+    expect(agents.list('wrk_cloud')).toEqual([])
+  })
+
   test('a store that refuses the key takes the link back and says why', async () => {
     const full = externalAgentKeysInOneItem(createMemoryKeychainPort(), 10)
     const { linked, relay, lines, agents } = await connect(full)
