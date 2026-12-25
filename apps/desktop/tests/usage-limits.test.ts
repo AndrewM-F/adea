@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { until } from '../../../packages/dev-view/tests/until'
 import { whileUnreadable } from './fs-faults'
 import { createSecretsKeychainPort } from '../shell/src/desktop-auth-store'
 import {
@@ -21,7 +22,9 @@ import {
   parseOpenCodeUsage,
   parseOpenRouterCredits,
   parseOpenRouterKey,
+  runProviderCli,
   type UsageLimitsFetch,
+  type UsageLimitsInput,
 } from '../shell/src/usage-limits'
 
 const NOW = Date.parse('2026-11-17T12:00:00Z')
@@ -214,7 +217,7 @@ describe('the host', () => {
     options: {
       platform?: NodeJS.Platform
       findCli?: (provider: 'claude' | 'codex') => string | undefined
-      runCli?: (argv: readonly string[]) => Promise<number>
+      runCli?: UsageLimitsInput['runCli']
       now?: () => number
     } = {}
   ) {
@@ -255,7 +258,7 @@ describe('the host', () => {
         sqliteItem: () => undefined,
         // Hermetic: no real `claude` or `codex` is ever looked up or run.
         findCli: options.findCli ?? (() => undefined),
-        runCli: async (argv) => (options.runCli ? options.runCli(argv) : -1),
+        runCli: async (...args) => (options.runCli ? options.runCli(...args) : -1),
       })
     return {
       home,
@@ -595,6 +598,33 @@ describe('the host', () => {
     expect(runs).toEqual([
       ['/bin/claude', '-p', '--model', 'haiku', '--max-turns', '1', 'Reply OK'],
     ])
+  })
+
+  test('a sign-in left open in the browser is ended by Cancel, or by the next one', async () => {
+    const open: string[] = []
+    const { host } = setup({
+      findCli: (provider) => `/bin/${provider}`,
+      // The real runner, with a tool that waits as a browser sign-in does.
+      runCli: async (argv, timeoutMs, signal) => {
+        const name = argv[0]!
+        open.push(name)
+        const code = await runProviderCli(['/bin/sleep', '60'], {}, timeoutMs, signal)
+        open.splice(open.indexOf(name), 1)
+        return code
+      },
+    })
+    const limits = host()
+    const abandoned = limits.renew('codex')
+    await until(() => open.length === 1)
+    limits.cancelRenew('claude')
+    expect(open).toEqual(['/bin/codex'])
+    const next = limits.renew('claude')
+    await abandoned
+    await until(() => open.includes('/bin/claude'))
+    expect(open).toEqual(['/bin/claude'])
+    limits.cancelRenew('claude')
+    await next
+    expect(open).toEqual([])
   })
 
   test('when Claude Code cannot renew, its browser sign-in opens; Codex signs in with its own', async () => {

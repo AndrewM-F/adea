@@ -1,6 +1,7 @@
 import { Brain, ChevronDown } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { PromptInputControl } from '@adea-ai/ui/components/composites/prompt-input'
 import {
   DropdownMenu,
@@ -108,8 +109,8 @@ export function ComposerMenuPill(
 }
 
 /**
- * One choice from a short list (agent, mode, harness, location): a pill over a radio menu, in place
- * of a labelled native select. The accessible name is "Label: Value", so the choice is announced
+ * One choice from a list (agent, mode, harness, location): a pill over a radio menu, in place of a
+ * labelled native select. The accessible name is "Label: Value", so the choice is announced
  * without a visible label beside it.
  */
 export function ComposerPill(props: ComposerPillProps): JSX.Element {
@@ -132,15 +133,19 @@ export function ComposerPill(props: ComposerPillProps): JSX.Element {
                 if (typeof value === 'string') onChange()(value)
               }}
             >
-              {/* Keyed by value: a host rebuilds its options on every live update, and rows
-                  keyed by object were torn down under the pointer while the menu was open. */}
-              <For each={props.options} keyed={(option) => option.value}>
-                {(option) => (
-                  <DropdownMenuRadioItem value={option().value} closeOnSelect>
-                    <span class="truncate">{option().label}</span>
-                  </DropdownMenuRadioItem>
+              <MenuSearch items={props.options} text={(option) => option.label}>
+                {(shown) => (
+                  // Keyed by value: a host rebuilds its options on every live update, and rows
+                  // keyed by object were torn down under the pointer while the menu was open.
+                  <For each={shown()} keyed={(option) => option.value}>
+                    {(option) => (
+                      <DropdownMenuRadioItem value={option().value} closeOnSelect>
+                        <span class="truncate">{option().label}</span>
+                      </DropdownMenuRadioItem>
+                    )}
+                  </For>
                 )}
-              </For>
+              </MenuSearch>
             </DropdownMenuRadioGroup>
           </DropdownMenuGroup>
         </ComposerMenuPill>

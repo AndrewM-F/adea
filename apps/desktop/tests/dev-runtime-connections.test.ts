@@ -873,6 +873,24 @@ describe('connection transport env', () => {
     expect(gitTransportEnv({ connection: 'device_default', host: 'github.com' })).toBeUndefined()
   })
 
+  test('each git host gets the user name it expects beside a token', () => {
+    const username = (host: string, token: string) =>
+      gitTransportEnv({
+        connection: 'workspace',
+        host,
+        credentialRefId: randomUUID(),
+        credentialKind: 'git_https',
+        secret: { ...secretHolder, reveal: () => token },
+      })!.ADEA_GIT_CONNECTION_USERNAME
+    expect(username('github.com', 'fake')).toBe('x-access-token')
+    expect(username('gitlab.com', 'fake')).toBe('oauth2')
+    // An access token of a repository, project or workspace, then a person's API token.
+    expect(username('bitbucket.org', ['ATCTT', 'fake'].join('-'))).toBe('x-token-auth')
+    expect(username('bitbucket.org', ['ATATT', 'fake'].join('-'))).toBe(
+      'x-bitbucket-api-token-auth'
+    )
+  })
+
   test('real git answers with the workspace token for the bound host only, never the device helper', async () => {
     const home = mkdtempSync(join(tmpdir(), 'adea-connections-git-home-'))
     try {

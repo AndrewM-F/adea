@@ -190,6 +190,20 @@ describe('workspace settings sections', () => {
     expect(currentSettingsHash('#settings/workspace-machines')).toBe('#settings/workspace-machines')
     expect(currentSettingsHash('#other')).toBe('#other')
   })
+
+  test("a short link to a tab of the old workspace dialog opens that tab's page", () => {
+    expect(
+      ['workspace', 'memory', 'connections', 'skills'].map((id) =>
+        currentSettingsHash(`#settings/${id}`)
+      )
+    ).toEqual([
+      '#settings/workspace-general',
+      '#settings/workspace-memory',
+      '#settings/machine-connections',
+      '#settings/workspace-overrides',
+    ])
+    expect(currentSettingsHash('#settings/constructor')).toBe('#settings/constructor')
+  })
 })
 
 test('the Machines navigation dot follows the waiting approval count', () => {

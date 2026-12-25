@@ -2257,6 +2257,7 @@ function composeHost(scope = identity.currentScope()): {
         // A new session's harness opens on the session, not on its folder trust prompt.
         trustHarnessFolders: true,
         providerProfileEnv: (profileId, family) => providerProfiles.launchEnv(profileId, family),
+        usageAccountHomes: () => providerProfiles.sources(),
         // One provider account on two of the person's machines shows once there (adea#403).
         usageLimitsSnapshot: peerUsageSnapshots,
         askpassNotification: {

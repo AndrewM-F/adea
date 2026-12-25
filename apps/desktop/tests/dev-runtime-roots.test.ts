@@ -306,6 +306,44 @@ describe('root bookmark authority', () => {
     }
   })
 
+  test('carries a folder approved in another workspace, unless it was removed or replaced', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-roots-'))
+    try {
+      const root = join(realpathSync(dataDir), 'worktrees')
+      mkdirSync(root)
+      const roots = authority(dataDir)
+      const carry = (to: typeof otherScope | typeof stranger) =>
+        roots.carry({ scope: to, canonicalRoot: root, label: 'Worktrees' })
+      const stranger = {
+        ...otherScope,
+        accountId: '00000000-0000-4000-8000-000000000077',
+      } as const
+      expect(carry(otherScope)).toBeUndefined()
+      const approvedRoot = roots.authorize({ scope, absolutePath: root })
+      expect(carry(stranger)).toBeUndefined()
+      const carried = carry(otherScope)!
+      expect(carried).toMatchObject({ canonicalRoot: root, state: 'active', label: 'Worktrees' })
+      expect(carry(otherScope)!.id).toBe(carried.id)
+      // Removed from this workspace: it stays removed.
+      roots.revoke({
+        scope: otherScope,
+        bookmarkId: carried.id,
+        expectedVersion: carried.version,
+      })
+      expect(carry(otherScope)).toBeUndefined()
+      // Another folder at the same path was never approved.
+      const third = { ...otherScope, workspaceId: '00000000-0000-4000-8000-000000000098' } as const
+      rmSync(root, { recursive: true })
+      writeFileSync(join(dataDir, 'inode-holder'), '')
+      mkdirSync(root)
+      writeFileSync(join(root, 'touched'), '')
+      expect(roots.carry({ scope: third, canonicalRoot: root, label: 'Worktrees' })).toBeUndefined()
+      expect(approvedRoot.state).toBe('active')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('resolves contained paths with immediate revalidation', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-roots-'))
     try {

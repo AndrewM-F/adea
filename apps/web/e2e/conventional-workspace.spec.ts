@@ -3991,6 +3991,41 @@ test('the address names the open Settings page after a link and the Settings sho
   await expect(prompts).toHaveAttribute('aria-selected', 'true')
 })
 
+test("a reload on an installed app's Settings page opens it once the app has loaded", async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  let registryUrl = ''
+  page.on('request', (request) => {
+    if (/\/app-sdk\/(?:src|dist)\/registry\.[jt]s/.test(request.url())) registryUrl = request.url()
+  })
+  await page.goto('/#settings/dev-example-late-settings')
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const account = settings.getByRole('tab', { name: 'Account & app' })
+  await expect(account).toHaveAttribute('aria-selected', 'true')
+  // The app joins the page's own registry, as the desktop app adds an installed one after start.
+  await page.evaluate(async (url) => {
+    const registry = await import(/* @vite-ignore */ url)
+    registry.registerApps(
+      [
+        {
+          id: 'dev.example.late',
+          name: 'Late app',
+          description: 'An app that loads after the page',
+          icon: () => null,
+          settings: [{ key: 'wrap', label: 'Wrap lines', type: 'switch', default: true }],
+        },
+      ],
+      'installed'
+    )
+  }, registryUrl)
+  await expect(settings.getByRole('tab', { name: 'Late app' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await expect(page).toHaveURL(/#settings\/dev-example-late-settings$/)
+})
+
 test('history back closes Settings that a link opened', async ({ page }) => {
   await mockWorkspace(page)
   await page.goto('/')

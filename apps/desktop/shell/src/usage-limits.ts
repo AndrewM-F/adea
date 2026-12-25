@@ -232,7 +232,7 @@ export type UsageLimitsInput = Readonly<{
   /** Finds a provider's own command-line tool (`claude`, `codex`, `agy`) on this machine. */
   findCli?: (provider: RenewableProvider) => string | undefined
   /** Runs that tool with a fixed argv and resolves its exit code; tests pass their own. */
-  runCli?: (argv: readonly string[], timeoutMs: number) => Promise<number>
+  runCli?: (argv: readonly string[], timeoutMs: number, signal?: AbortSignal) => Promise<number>
   /** Runs a CLI with a fixed argv and resolves exit code + stdout/stderr; tests pass their own. */
   runCliOutput?: (
     argv: readonly string[],
@@ -257,6 +257,8 @@ export type UsageLimitsHost = Readonly<{
    * (Claude when renewing cannot work, Codex). Resolves the accounts read afterwards.
    */
   renew(provider: UsageLimitProvider): Promise<readonly UsageLimitAccount[]>
+  /** Ends that provider's open renewal, which then resolves the accounts as they are. */
+  cancelRenew(provider: UsageLimitProvider): void
 }>
 
 const CACHE_MS = 2 * 60_000
@@ -1009,8 +1011,12 @@ const SIGN_IN_CREDENTIAL_ENV = [
   ...accountCredentialEnv('codex'),
 ]
 
-async function defaultRunCli(argv: readonly string[], timeoutMs: number): Promise<number> {
-  return runProviderCli(argv, {}, timeoutMs)
+async function defaultRunCli(
+  argv: readonly string[],
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<number> {
+  return runProviderCli(argv, {}, timeoutMs, signal)
 }
 
 /**
@@ -1021,7 +1027,8 @@ async function defaultRunCli(argv: readonly string[], timeoutMs: number): Promis
 export async function runProviderCli(
   argv: readonly string[],
   extra: Readonly<Record<string, string>>,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<number> {
   const [program] = argv
   if (!program) return -1
@@ -1033,6 +1040,7 @@ export async function runProviderCli(
       stdout: 'ignore',
       stderr: 'ignore',
       timeout: timeoutMs,
+      ...(signal ? { signal } : {}),
       // A GUI launch has no shell PATH: the tool's own folder carries its runtime.
       env: withTelemetryOptOut(withPath(env, joinPathList([dirname(program), envPath(env)]))),
     })
@@ -2038,6 +2046,14 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return { renew: provider === 'claude' && state === 'expired' ? 'renew' : 'sign_in' }
   }
 
+  /** The sign-in still waiting on the browser. One at a time: a new one ends it. */
+  let openSignIn:
+    | { provider: UsageLimitProvider; abort: AbortController; ended: Promise<void> }
+    | undefined
+  const cancelRenew = (provider: UsageLimitProvider) => {
+    if (openSignIn?.provider === provider) openSignIn.abort.abort()
+  }
+
   async function renew(provider: UsageLimitProvider) {
     if (!(provider in RENEWABLE)) throw new Error('no sign-in for provider')
     if (!hostSignIns) throw new Error('isolated_profile')
@@ -2048,19 +2064,33 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       inFlight.delete(provider)
       return (await fetchProvider(provider)).reading.state
     }
-    if (provider === 'claude') {
-      // Claude Code refreshes its own token before any request, and keeps the new one where it
-      // keeps the old. One tiny answer on Haiku is the lightest request it makes.
-      if ((cache.get(provider)?.reading.state ?? 'expired') === 'expired') {
-        await runCli(
-          [cli, '-p', '--model', 'haiku', '--max-turns', '1', 'Reply OK'],
-          RENEW_TIMEOUT_MS
-        )
-        if ((await fresh()) === 'ok') return read()
+    const before = openSignIn
+    before?.abort.abort()
+    const abort = new AbortController()
+    const ended = Promise.withResolvers<void>()
+    openSignIn = { provider, abort, ended: ended.promise }
+    try {
+      // The tool's local callback port is free again only once it has ended.
+      if (before) await before.ended
+      if (abort.signal.aborted) return read()
+      if (provider === 'claude') {
+        // Claude Code refreshes its own token before any request, and keeps the new one where it
+        // keeps the old. One tiny answer on Haiku is the lightest request it makes.
+        if ((cache.get(provider)?.reading.state ?? 'expired') === 'expired') {
+          await runCli(
+            [cli, '-p', '--model', 'haiku', '--max-turns', '1', 'Reply OK'],
+            RENEW_TIMEOUT_MS,
+            abort.signal
+          )
+          if ((await fresh()) === 'ok') return read()
+        }
+        if (!abort.signal.aborted)
+          await runCli([cli, 'auth', 'login'], SIGN_IN_TIMEOUT_MS, abort.signal)
+      } else {
+        await runCli([cli, 'login'], SIGN_IN_TIMEOUT_MS, abort.signal)
       }
-      await runCli([cli, 'auth', 'login'], SIGN_IN_TIMEOUT_MS)
-    } else {
-      await runCli([cli, 'login'], SIGN_IN_TIMEOUT_MS)
+    } finally {
+      ended.resolve()
     }
     await fresh()
     return read()
@@ -2146,7 +2176,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return read({ refresh: true })
   }
 
-  return { read, connect, renew, systemIdentity }
+  return { read, connect, renew, cancelRenew, systemIdentity }
 }
 
 /** Where an isolated account's sign-in file lives in its config home. */

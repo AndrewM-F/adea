@@ -175,7 +175,10 @@ export function resolveHarnessUpdate(input: {
   spec?: HarnessUpdateSpec
   exists?: (path: string) => boolean
 }): ResolvedHarnessUpdate | undefined {
-  const { executable, spec } = input
+  const { spec } = input
+  // A Windows path is read with the separators every layout below is written with.
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(input.executable)
+  const executable = windows ? input.executable.replaceAll('\\', '/') : input.executable
   const exists = input.exists ?? isFile
   const own = interpreterDirs(executable)
 
@@ -209,7 +212,16 @@ export function resolveHarnessUpdate(input: {
     }
   }
 
-  const packageName = npmPackageOfPath(executable)
+  // Windows finds an npm global by its launcher (`<prefix>/gemini.cmd`), a file of its own and not a
+  // link into the package, which sits beside it in `node_modules`.
+  const launcherPrefix =
+    windows &&
+    spec?.npmPackage &&
+    /\.(?:cmd|ps1)$/i.test(executable) &&
+    exists(`${dirname(executable)}/node_modules/${spec.npmPackage}/package.json`)
+      ? dirname(executable)
+      : undefined
+  const packageName = launcherPrefix ? spec?.npmPackage : npmPackageOfPath(executable)
   if (packageName) {
     const target = `${packageName}@latest`
     const bun = bunHome(executable)
@@ -246,13 +258,14 @@ export function resolveHarnessUpdate(input: {
     // with `npm.cmd` beside it).
     const lib = executable.indexOf('/lib/node_modules/')
     const prefix = lib > 0 ? executable.slice(0, lib) : undefined
-    const windows = /^(.*\/AppData\/Roaming\/npm)\/node_modules\//i.exec(executable)?.[1]
-    const npmPrefix = prefix ?? windows
+    const roaming = /^(.*\/AppData\/Roaming\/npm)\/node_modules\//i.exec(executable)?.[1]
+    const npmPrefix = prefix ?? launcherPrefix ?? roaming
     if (npmPrefix !== undefined) {
       const local = [`${npmPrefix}/bin/npm`, `${npmPrefix}/npm.cmd`].find((path) => exists(path))
       return {
         plan: { manager: 'npm', command: `npm install -g ${target}` },
-        argv: [local ?? 'npm', 'install', '-g', target],
+        // Node's own folder, on PATH, holds npm when the prefix does not.
+        argv: [local ?? (windows ? 'npm.cmd' : 'npm'), 'install', '-g', target],
         pathDirs: own,
         npmPackage: packageName,
         latestSource: packageName,
@@ -335,7 +348,7 @@ export function resolveHarnessUpdate(input: {
         manager: 'self',
         command: `${basename(executable)} ${spec.selfUpdateArgv.join(' ')}`,
       },
-      argv: [executable, ...spec.selfUpdateArgv],
+      argv: [input.executable, ...spec.selfUpdateArgv],
       pathDirs: own,
       ...(spec.npmPackage ? { npmPackage: spec.npmPackage } : {}),
       ...withLatest(latestSourceOf(spec)),

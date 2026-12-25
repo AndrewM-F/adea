@@ -89,11 +89,16 @@ export function settingsSectionForWorkspaceSection(
 
 /**
  * Links from before Machines became the place things are set up: Providers and Connections moved
- * from a workspace to the machine. A retired link opens the page that replaced it.
+ * from a workspace to the machine. The short links named a tab of the workspace's own dialog, from
+ * before it became Settings pages. A retired link opens the page that replaced it.
  */
 export const retiredSettingsSections: Readonly<Record<string, SettingsSection>> = {
   'workspace-providers': 'machine-providers',
   'workspace-connections': 'machine-connections',
+  workspace: 'workspace-general',
+  memory: 'workspace-memory',
+  connections: 'machine-connections',
+  skills: 'workspace-overrides',
 }
 
 /**
@@ -105,8 +110,23 @@ export function currentSettingsHash(hash: string): string {
   if (!hash.startsWith(prefix)) return hash
   const roamPlace = takeRoamPlaceHash(hash)
   if (roamPlace) return roamPlace
-  const replacement = retiredSettingsSections[hash.slice(prefix.length)]
+  const section = hash.slice(prefix.length)
+  const replacement = Object.hasOwn(retiredSettingsSections, section)
+    ? retiredSettingsSections[section]
+    : undefined
   return replacement ? `${prefix}${replacement}` : hash
+}
+
+/**
+ * The page a link names that is not there yet: an installed app adds its Settings pages only once it
+ * has loaded, after a reload has already opened Settings on the first page.
+ */
+export function awaitedSettingsSection(
+  hash: string,
+  sections: readonly Readonly<{ id: string }>[]
+): string | undefined {
+  const id = hash.startsWith('#settings/') ? hash.slice('#settings/'.length) : ''
+  return id && !sections.some((section) => section.id === id) ? id : undefined
 }
 
 /** The canonical deep link for a Settings section. */

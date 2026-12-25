@@ -59,6 +59,9 @@ export const desktopProviderProfilesService: ProviderProfilesService = Object.fr
     decodeProviderProfiles(await invoke<unknown>('provider_profiles_add', { family, label })),
   signIn: async (id) =>
     decodeProviderProfiles(await invoke<unknown>('provider_profiles_sign_in', { id })),
+  cancelSignIn: async (id) => {
+    await invoke<unknown>('provider_profiles_cancel_sign_in', { id })
+  },
   remove: async (id) =>
     decodeProviderProfiles(await invoke<unknown>('provider_profiles_remove', { id })),
 })

@@ -63,6 +63,7 @@ test('add, sign in and remove (with a confirm); removal waits for running sessio
       profiles = [...profiles, profile({ id: 'p2', family, label, signedIn: false })]
       return profiles
     },
+    cancelSignIn: async () => {},
     signIn: async (id) => {
       calls.push(`sign-in:${id}`)
       return profiles
@@ -114,6 +115,37 @@ test('add, sign in and remove (with a confirm); removal waits for running sessio
   expect(container.querySelector('[data-profile-id="p2"]')).toBeNull()
 })
 
+test('a sign-in left open in the browser can be cancelled, and the accounts are free again', async () => {
+  let ended: (() => void) | undefined
+  const cancelled: string[] = []
+  const service = {
+    list: async () => ({ families: ['codex'], profiles: [profile({ signedIn: false })] }),
+    signIn: () =>
+      new Promise((resolve) => {
+        ended = () => resolve([profile({ signedIn: false })])
+      }),
+    cancelSignIn: async (id: string) => {
+      cancelled.push(id)
+      ended?.()
+    },
+  } as unknown as Service
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(() => <ProviderAccountsPane service={service} />, container)
+  await settle()
+  const button = (text: string) =>
+    [...container.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === text)
+  button('Sign in')!.click()
+  await settle()
+  expect(button('Remove')!.disabled).toBe(true)
+  button('Cancel sign-in')!.click()
+  await settle()
+  expect(cancelled).toEqual(['p1'])
+  expect(button('Sign in')).toBeDefined()
+  expect(button('Remove')!.disabled).toBe(false)
+  expect(recordedTitles()).toEqual([])
+})
+
 test('a refusal shows the host sentence', async () => {
   const service: Service = {
     list: async () => ({ families: ['codex'], profiles: [profile({ family: 'codex' })] }),
@@ -121,6 +153,7 @@ test('a refusal shows the host sentence', async () => {
     signIn: async () => {
       throw new Error('the harness is not installed on this machine')
     },
+    cancelSignIn: async () => {},
     remove: async () => [],
   }
   const container = document.createElement('div')
@@ -142,6 +175,7 @@ test('an account removed in another window leaves the list once a change to it i
     signIn: async () => {
       throw new Error('no such provider profile on this machine')
     },
+    cancelSignIn: async () => {},
     remove: async () => profiles,
   }
   const container = document.createElement('div')
@@ -178,6 +212,7 @@ test('with no account yet there is no empty list, and Add account puts the curso
     list: async () => ({ families: ['claude-code'], profiles: [] }),
     add: async () => [],
     signIn: async () => [],
+    cancelSignIn: async () => {},
     remove: async () => [],
   }
   const container = document.createElement('div')
@@ -205,6 +240,7 @@ test('a sign-in that fails after Settings closed still says so', async () => {
     list: async () => ({ families: ['claude-code'], profiles: [profile({})] }),
     add: async () => [],
     signIn: () => held.promise,
+    cancelSignIn: async () => {},
     remove: async () => [],
   }
   const container = document.createElement('div')

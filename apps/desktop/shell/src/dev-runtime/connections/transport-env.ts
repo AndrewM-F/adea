@@ -36,8 +36,14 @@ export type GitHostingResolution =
 const GIT_CREDENTIAL_HELPER =
   '!f() { test "$1" = get || exit 0; h=; p=; while IFS= read -r l; do case "$l" in host=*) h="${l#host=}";; protocol=*) p="${l#protocol=}";; esac; done; test "$h" = "$ADEA_GIT_CONNECTION_HOST" || exit 0; case "$p $h" in "https "*|"http localhost"|"http localhost:"*|"http 127.0.0.1"|"http 127.0.0.1:"*) ;; *) exit 0;; esac; echo "username=$ADEA_GIT_CONNECTION_USERNAME"; echo "password=$ADEA_GIT_CONNECTION_TOKEN"; }; f'
 
-/** GitHub accepts any username with a token; GitLab expects `oauth2`. */
-function tokenUsername(host: string, kind: string): string {
+/**
+ * GitHub accepts any username with a token; GitLab expects `oauth2`. Bitbucket expects one name for
+ * a repository, project or workspace access token and another for a person's Atlassian API token,
+ * which starts with `ATATT`.
+ */
+function tokenUsername(host: string, kind: string, token: string): string {
+  if (host === 'bitbucket.org')
+    return token.startsWith('ATATT') ? 'x-bitbucket-api-token-auth' : 'x-token-auth'
   return host === 'github.com' || kind === 'github_token' ? 'x-access-token' : 'oauth2'
 }
 
@@ -50,6 +56,7 @@ export function gitTransportEnv(
   resolution: GitHostingResolution
 ): Record<string, string> | undefined {
   if (resolution.connection !== 'workspace') return undefined
+  const token = resolution.secret.reveal()
   return {
     GIT_CONFIG_COUNT: '2',
     GIT_CONFIG_KEY_0: 'credential.helper',
@@ -57,8 +64,8 @@ export function gitTransportEnv(
     GIT_CONFIG_KEY_1: 'credential.helper',
     GIT_CONFIG_VALUE_1: GIT_CREDENTIAL_HELPER,
     ADEA_GIT_CONNECTION_HOST: resolution.host,
-    ADEA_GIT_CONNECTION_USERNAME: tokenUsername(resolution.host, resolution.credentialKind),
-    ADEA_GIT_CONNECTION_TOKEN: resolution.secret.reveal(),
+    ADEA_GIT_CONNECTION_USERNAME: tokenUsername(resolution.host, resolution.credentialKind, token),
+    ADEA_GIT_CONNECTION_TOKEN: token,
   }
 }
 

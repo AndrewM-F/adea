@@ -90,6 +90,38 @@ describe('the update command for an install', () => {
     expect(update?.argv[0]).toBe(`${prefix}/npm.cmd`)
   })
 
+  test('a Windows npm global found by its launcher updates through npm', () => {
+    const prefix = 'C:/Users/a/AppData/Roaming/npm'
+    const update = resolveHarnessUpdate({
+      executable: 'C:\\Users\\a\\AppData\\Roaming\\npm\\gemini.cmd',
+      spec: { npmPackage: '@google/gemini-cli' },
+      exists: (path) => path === `${prefix}/node_modules/@google/gemini-cli/package.json`,
+    })
+    expect(update?.plan).toEqual({
+      manager: 'npm',
+      command: 'npm install -g @google/gemini-cli@latest',
+    })
+    expect(update?.argv[0]).toBe('npm.cmd')
+    expect(update?.latestSource).toBe('@google/gemini-cli')
+    // A launcher with no package beside it was not made by npm.
+    expect(
+      resolveHarnessUpdate({
+        executable: 'C:\\tools\\gemini.cmd',
+        spec: { npmPackage: '@google/gemini-cli' },
+        exists: none,
+      })
+    ).toBeUndefined()
+  })
+
+  test('a Windows path into the package updates through npm too', () => {
+    const update = resolveHarnessUpdate({
+      executable:
+        'C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js',
+      exists: none,
+    })
+    expect(update?.plan.command).toBe('npm install -g @openai/codex@latest')
+  })
+
   test('a volta tool updates through volta, never through the npm it wraps', () => {
     const update = resolveHarnessUpdate({
       executable:

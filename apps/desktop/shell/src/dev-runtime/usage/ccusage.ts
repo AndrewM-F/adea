@@ -16,6 +16,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import {
@@ -63,7 +64,8 @@ export type CcusageRun = (
   binary: string,
   args: readonly string[],
   /** Aborted when Usage is turned off: the child is killed and its partial output dropped. */
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  env?: Readonly<Record<string, string>>
 ) => Promise<CcusageRunResult>
 
 const turnedOff = () => new UsageHostError('unavailable', 'Usage was turned off')
@@ -72,7 +74,8 @@ const turnedOff = () => new UsageHostError('unavailable', 'Usage was turned off'
 function spawnCcusage(
   binary: string,
   args: readonly string[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  env?: Readonly<Record<string, string>>
 ): Promise<CcusageRunResult> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -81,7 +84,7 @@ function spawnCcusage(
     }
     const child = spawn(binary, [...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: withTelemetryOptOut({ ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' }),
+      env: withTelemetryOptOut({ ...process.env, ...env, NO_COLOR: '1', FORCE_COLOR: '0' }),
     })
     const out: Buffer[] = []
     const err: Buffer[] = []
@@ -355,6 +358,56 @@ const CCUSAGE_SOURCE_FOLDERS = [
   '~/.grok',
 ] as const
 
+/** Another provider account a harness runs under (provider-profiles.ts), with its own config home. */
+export type UsageAccountHome = Readonly<{
+  family: 'claude-code' | 'codex' | 'gemini'
+  home: string
+}>
+
+/**
+ * The environment that has ccusage read the other accounts' transcripts beside the machine's own.
+ * Each variable replaces ccusage's default folders, so those are named too. ccusage refuses to run
+ * when no Claude folder named has transcripts, so an account that never ran is left out.
+ */
+export function accountHomesEnv(
+  accounts: readonly UsageAccountHome[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  home: string = homedir()
+): Record<string, string> {
+  const added = (family: UsageAccountHome['family'], ...path: string[]) =>
+    accounts
+      .filter((account) => account.family === family)
+      .map((account) => join(account.home, ...path))
+  const claude = added('claude-code').filter((folder) => existsSync(join(folder, 'projects')))
+  const codex = added('codex')
+  const gemini = added('gemini', '.gemini')
+  const list = (own: string | undefined, defaults: readonly string[], more: readonly string[]) =>
+    [...(own ? [own] : defaults), ...more].join(',')
+  return {
+    ...(claude.length > 0
+      ? {
+          CLAUDE_CONFIG_DIR: list(
+            env.CLAUDE_CONFIG_DIR,
+            [join(env.XDG_CONFIG_HOME || join(home, '.config'), 'claude'), join(home, '.claude')],
+            claude
+          ),
+        }
+      : {}),
+    ...(codex.length > 0
+      ? { CODEX_HOME: list(env.CODEX_HOME, [join(home, '.codex')], codex) }
+      : {}),
+    ...(gemini.length > 0
+      ? { GEMINI_DATA_DIR: list(env.GEMINI_DATA_DIR, [join(home, '.gemini')], gemini) }
+      : {}),
+  }
+}
+
+const ACCOUNT_FAMILY_NAMES = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  gemini: 'Gemini',
+} as const satisfies Record<UsageAccountHome['family'], string>
+
 export type UsageReportRequest = Readonly<{
   granularity: UsageReportGranularity
   since?: string
@@ -376,6 +429,8 @@ export type CcusageHostInput = Readonly<{
   defaultTimezone?: () => string
   /** Extra pi-agent session folders (`--pi-path`), e.g. a Pi agent dir outside ~/.pi. */
   piSessionDirs?: () => readonly string[]
+  /** The other provider accounts on this machine, whose sessions count too. */
+  accountHomes?: () => readonly UsageAccountHome[]
   /** Called after the opt-in changes, e.g. so Agents & usage drops its cached ccusage rows. */
   onEnabledChange?: (enabled: boolean) => void
   /** Where finished scans are saved (`<data>/usage/scans`); omitted, scans live in memory only. */
@@ -542,6 +597,8 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
   let intent = 0
   let intended: boolean | undefined
 
+  const accountHomes = () => input.accountHomes?.() ?? []
+
   const readEnabled = (): boolean => {
     try {
       if (!existsSync(input.statePath)) return false
@@ -569,7 +626,12 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       version: input.installer.version(),
       state: binaryState(),
     },
-    sources: [...CCUSAGE_SOURCE_FOLDERS],
+    sources: [
+      ...CCUSAGE_SOURCE_FOLDERS,
+      ...new Set(
+        accountHomes().map(({ family }) => `Your other ${ACCOUNT_FAMILY_NAMES[family]} accounts`)
+      ),
+    ],
   })
 
   function removeDownload(): void {
@@ -595,7 +657,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     }
     let result: CcusageRunResult
     try {
-      result = await run(binary, args, signal)
+      result = await run(binary, args, signal, accountHomesEnv(accountHomes()))
     } catch (error) {
       throw signal?.aborted ? turnedOff() : error
     }

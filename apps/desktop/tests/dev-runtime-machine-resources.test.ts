@@ -8,7 +8,7 @@
 // observation is never reported as truth.
 import { describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -1139,6 +1139,28 @@ describe('resource preferences', () => {
       expect(() => store.update(0, DEFAULT_RESOURCE_PREFERENCES)).toThrow()
       const reloaded = createResourcePreferenceStore({ dataDir })
       expect(reloaded.current()).toMatchObject({ coverage: 'adea', version: 1 })
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('settings that cannot be read just now are never saved over, and are read again', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-resource-prefs-'))
+    try {
+      createResourcePreferenceStore({ dataDir }).update(0, {
+        ...DEFAULT_RESOURCE_PREFERENCES,
+        coverage: 'adea',
+      })
+      const folder = join(dataDir, 'dev-runtime', 'resources')
+      renameSync(folder, `${folder}.held`)
+      // A file where the folder belongs fails every read, for root too.
+      writeFileSync(folder, '')
+      const store = createResourcePreferenceStore({ dataDir })
+      expect(store.current()).toMatchObject({ coverage: 'machine', version: 0 })
+      expect(() => store.update(0, DEFAULT_RESOURCE_PREFERENCES)).toThrow('could not be read')
+      rmSync(folder)
+      renameSync(`${folder}.held`, folder)
+      expect(store.current()).toMatchObject({ coverage: 'adea', version: 1 })
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

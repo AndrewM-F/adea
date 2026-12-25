@@ -1237,6 +1237,10 @@ export function createCommandSurface(
       await profileCall(() => profiles.signIn(String(args?.id ?? '')))
       return { profiles: await profiles.list() }
     },
+    provider_profiles_cancel_sign_in: (args) => {
+      providerProfilesOrThrow().cancelSignIn(String(args?.id ?? ''))
+      return null
+    },
     provider_profiles_remove: async (args) => {
       const profiles = providerProfilesOrThrow()
       await profileCall(() => profiles.remove(String(args?.id ?? '')))
@@ -1258,6 +1262,13 @@ export function createCommandSurface(
         throw new Error('invalid provider')
       if (!options?.usageLimits) throw new Error('usage_limits_unavailable')
       return { accounts: await options.usageLimits.renew(provider as UsageLimitProvider) }
+    },
+    usage_limits_cancel_renew: (args) => {
+      const provider = args?.provider
+      if (!USAGE_LIMIT_PROVIDERS.includes(provider as UsageLimitProvider))
+        throw new Error('invalid provider')
+      options?.usageLimits?.cancelRenew(provider as UsageLimitProvider)
+      return null
     },
     default_editor_get: () => defaultEditorReply(),
     default_editor_set: (args) => {

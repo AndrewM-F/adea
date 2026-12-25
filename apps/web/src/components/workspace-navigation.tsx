@@ -109,6 +109,7 @@ import {
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
 import {
   appearanceSettingsPlacement,
+  awaitedSettingsSection,
   currentSettingsHash,
   provideSettingsDeviceWorkspace,
   settingsSectionHash,
@@ -2078,6 +2079,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   let pendingFrameRelease: (() => () => void) | undefined
   const [hashSettingsOpen, setHashSettingsOpen] = createSignal(false)
   const [settingsSection, setSettingsSection] = createSignal<string>('account')
+  let awaitedSection: string | undefined
   // A link from before Providers and Connections moved to Machines opens the page that replaced it.
   // The first link is rewritten before the dialog reads it; a later one is re-assigned, so the
   // dialog reads the new link on the hashchange that follows.
@@ -2096,6 +2098,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   })
   const settingsOpen = () => globalPanel() === 'settings' || hashSettingsOpen()
   const closeSettings = () => {
+    awaitedSection = undefined
     setHashSettingsOpen(false)
     workspaceStore.getState().setGlobalPanel(null)
     if (isSettingsLink(window.location.hash))
@@ -3537,6 +3540,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       pages: settingsPageContributions(),
     })
   )
+  // A reload on an installed app's page opens it once the app has added it, unless the person has
+  // gone to another page meanwhile.
+  if (typeof window !== 'undefined')
+    awaitedSection = untrack(() => awaitedSettingsSection(window.location.hash, settingsSections()))
+  createEffect(settingsSections, (sections) => {
+    const awaited = awaitedSection
+    if (!awaited || !sections.some((section) => section.id === awaited)) return
+    awaitedSection = undefined
+    if (settingsOpen()) setSettingsSection(awaited)
+  })
   const settingsConfig: ApplicationSettingsConfig = {
     get sections() {
       return settingsSections()
@@ -3565,6 +3578,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       workspaceStore.getState().setGlobalPanel('settings')
     },
     onSectionChange: (id) => {
+      if (id !== 'account') awaitedSection = undefined
       if (!appearancePanelTabForSection(id)) lastRealSettingsSection = id
       setSettingsSection(id)
     },
