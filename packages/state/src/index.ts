@@ -381,13 +381,14 @@ export const workspaceStore = {
   },
 }
 
-// Under 48rem the sidebar is a sheet over the page, which a narrowed window closes. A window made
-// wide again gets back the sidebar it had: this listener is added before any sidebar's own, so it
-// still sees it open.
+// Up to 48rem, that width included, the sidebar is a sheet over the page, which a narrowed window
+// closes. A window made wide again gets back the sidebar it had: this listener is added before any
+// sidebar's own, so it still sees it open. It asks the sidebar's own query: at exactly 48rem
+// `min-width` matches too, and the sheet opened over the page.
 if (typeof window !== 'undefined') {
   let openWhenWide = false
-  window.matchMedia('(min-width: 48rem)').addEventListener?.('change', (event) => {
-    if (!event.matches) openWhenWide = workspaceStore.snapshot().mobileSidebarOpen
+  window.matchMedia('(max-width: 48rem)').addEventListener?.('change', (event) => {
+    if (event.matches) openWhenWide = workspaceStore.snapshot().mobileSidebarOpen
     else if (openWhenWide) workspaceStore.getState().setMobileSidebarOpen(true)
   })
 }

@@ -1193,7 +1193,8 @@ test('loads older artifacts on demand and still resolves a transcript attachment
   const olderOption = menu.getByRole('button', { name: older.filename, exact: true })
   await expect(olderOption).toBeVisible()
   await expect(menu.getByRole('button', { name: attached.filename, exact: true })).toHaveCount(1)
-  await expect(menu.getByRole('status')).toHaveCount(0)
+  // Nothing is loading any more; the menu's search field keeps an empty status of its own.
+  await expect(menu.getByRole('status').filter({ hasText: /\S/ })).toHaveCount(0)
   await olderOption.click()
   await expect(page.getByLabel('Selected attachments')).toContainText(older.filename)
 
@@ -3959,6 +3960,8 @@ test('the settings dialog survives re-selecting its active tab and keeps its dis
   await page.getByRole('button', { name: 'User settings' }).click()
   await page.getByRole('menuitem', { name: 'Settings' }).click()
   await expect(settings).toBeVisible()
+  // For half a second after it opens, a press outside counts as part of the double click that opened it.
+  await page.waitForTimeout(600)
   await page.mouse.click(24, 400)
   await expect(settings).not.toBeVisible()
   await expect(page.locator('.conventional-workspace')).toBeVisible()
