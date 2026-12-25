@@ -75,6 +75,7 @@ import {
 import type { DevHarnessTerminalLaunch } from '../lib/dev-harness-terminal'
 import { answerWorkspaceMembershipLocally } from '../lib/device-local-bootstrap'
 import { sessionNameFor } from '../lib/session-name'
+import { clearSimCharacter, savedSimCharacter } from '../lib/sim-route'
 import type { DevSessionChatTarget } from './dev-session-chat'
 import type {
   UsageLimitAccount,
@@ -1531,10 +1532,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   })
   const scene = () => {
     const value = currentSearch().scene
-    return props.activeWorkspace?.scene ?? (value === 'work' ? 'work' : 'home')
+    // The list follows a world chosen in Settings; the open workspace's summary is from the start.
+    return (
+      orderedWorkspaces().find(({ id }) => id === props.activeWorkspace?.id)?.scene ??
+      props.activeWorkspace?.scene ??
+      (value === 'work' ? 'work' : 'home')
+    )
   }
   const currentCharacter = () =>
-    parseSimCharacterValue(currentSearch().character) ?? props.virtualProps.initialCharacter
+    parseSimCharacterValue(currentSearch().character) ??
+    savedSimCharacter(globalThis.window?.localStorage, props.activeWorkspace?.id) ??
+    props.virtualProps.initialCharacter
   createEffect(
     () => {
       const query = currentSearch()
@@ -1633,7 +1641,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       .catch(() => undefined)
       .then(() =>
         navigate({
-          search: { ...urlSearch(), ...(search() as WorkspaceSearch), ...patch } as never,
+          search: {
+            ...urlSearch(),
+            ...(search() as WorkspaceSearch),
+            // Agent Sim writes this one straight to the address, ahead of the router's value.
+            character: urlSearch().character,
+            ...patch,
+          } as never,
           // Carry the hash through: a search update must not drop a deep link such
           // as `#settings/privacy-data` while the dialog it opened is mounting.
           hash: window.location.hash.replace(/^#/, ''),
@@ -1716,6 +1730,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           return false
         addBootstrapWorkspace(queryClient, workspace)
         props.onOpenWorkspace?.(workspace)
+        clearSimCharacter(window)
         workspaceStore.getState().switchWorkspace(workspace.id)
         // The scene is a router fact: this navigation is the single write.
         void setScene(workspace.scene)
@@ -2008,10 +2023,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   createEffect(
     () => ({
       activeWorkspace: props.activeWorkspace,
+      activeScene: scene(),
       selected: selectedWorkspaceId(),
       currentScene: (search() as WorkspaceSearch).scene,
     }),
-    ({ activeWorkspace, selected, currentScene }) => {
+    ({ activeWorkspace, activeScene, selected, currentScene }) => {
       if (!activeWorkspace) return
       // Reconcile the store with the server-authoritative active workspace. The
       // summary lands asynchronously, so this is a fill-in, not a user switch:
@@ -2030,7 +2046,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       // The scene is a router fact. The workspace summary is the fact's
       // authority; the URL below is its single mirror, and this one navigation
       // (not a store write plus a param write) is what keeps it there.
-      if (currentScene !== activeWorkspace.scene) void setScene(activeWorkspace.scene)
+      if (currentScene !== activeScene) void setScene(activeScene)
     }
   )
 

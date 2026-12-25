@@ -79,6 +79,7 @@ const ACCOUNT_PREFIXES: readonly string[] = [
   'adea:home-focus:v1',
   'adea:home-reminders:v1',
   'adea:roam-layout:',
+  'adea:sim-character:v1:',
 ]
 
 const CACHE_PREFIXES: readonly string[] = [

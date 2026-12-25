@@ -2,11 +2,7 @@ import { SoundProvider } from '@adea-ai/audio'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { hqSceneFromSearchParams } from '@adea-ai/app-core'
-import {
-  configurableCharacterId,
-  isPlausibleCharacterId,
-  readSceneStartPosition,
-} from '@adea-ai/spatial'
+import { configurableCharacterId, readSceneStartPosition } from '@adea-ai/spatial'
 import { installTooltipStyle } from '@adea-ai/workspace-ui/tooltip-style'
 import { onCleanup } from 'solid-js'
 import { WorkspaceEntry } from '../components/workspace-entry'
@@ -29,9 +25,8 @@ export default function WorkspaceMount() {
     ...selection,
     virtualProps: {
       initialScene: hqSceneFromSearchParams(params),
-      initialCharacter: isPlausibleCharacterId(selection.character)
-        ? selection.character!
-        : configurableCharacterId,
+      // The address's own character is read live, so it does not outlast the workspace it is for.
+      initialCharacter: configurableCharacterId,
       startPosition: readSceneStartPosition(params.spawn),
       cameraViewMode: selection.cameraViewMode,
     },

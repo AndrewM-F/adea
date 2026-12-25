@@ -163,3 +163,67 @@ test('a workspace created in the desktop opens and stays open', async ({ page })
   await expect(page.getByRole('heading', { name: 'Second workspace', level: 1 })).toBeVisible()
   expect(errors).toEqual([])
 })
+
+// Virtual kept the world and the character the window started with: a world chosen in Settings did
+// not show until a reload, and one workspace's character followed the person into the next.
+test('Virtual follows the chosen world, and a character stays in its workspace', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
+  await openSignedInDesktop(page)
+  let scene = 'work'
+  await page.route('**/api/workspaces', (route) =>
+    route.fulfill({ json: [{ ...CLOUD_WORKSPACE, scene }, NEW_WORKSPACE] })
+  )
+  await page.route(`**/api/workspaces/${CLOUD_WORKSPACE.id}`, (route) => {
+    if (route.request().method() === 'PATCH') scene = route.request().postDataJSON().scene
+    return route.fulfill({ json: { workspace: { ...CLOUD_WORKSPACE, scene } } })
+  })
+  await page.goto('/?character=avatar-id#settings/workspace-general')
+  page.setDefaultTimeout(15_000)
+  await page.evaluate(() => window.signedInStart.restoreSignIn())
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/, { timeout: 60_000 })
+  const param = (name: string) => new URL(page.url()).searchParams.get(name)
+  await expect.poll(() => param('scene')).toBe('work')
+
+  const world = page.getByRole('group', { name: 'Virtual world' })
+  await world.getByText('Home', { exact: true }).click()
+  await expect.poll(() => param('scene')).toBe('home')
+  expect(param('character')).toBe('avatar-id')
+  await page.keyboard.press('Escape')
+
+  await workspace.click()
+  await page.getByRole('menuitemradio', { name: 'Second workspace' }).click()
+  await expect(workspace).toHaveAccessibleName(/current: Second workspace/)
+  await expect.poll(() => param('character')).toBeNull()
+  expect(errors).toEqual([])
+})
+
+// Adea reloaded on Virtual opens the local workspace there first, Agent Sim included. Closing that
+// one threw in a cleanup, so the window stayed on the start screen for good.
+test('a saved sign-in opens from Virtual with Agent Sim showing', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
+  await openSignedInDesktop(page)
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'adea:rail-preferences:v1',
+      JSON.stringify({ version: 1, order: ['virtual', 'agent', 'dev', 'kanban'], hidden: [] })
+    )
+  )
+  await page.route('**/sim/config', (route) =>
+    route.fulfill({ json: { frameOrigin: 'https://sim.example', allowLoopbackHttp: false } })
+  )
+  await page.goto('/?view=virtual')
+  page.setDefaultTimeout(15_000)
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toHaveAccessibleName(/current: Home/, { timeout: 60_000 })
+  await expect(page.locator('[data-agent-sim-hosted]')).toBeAttached()
+
+  await page.evaluate(() => window.signedInStart.restoreSignIn())
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/)
+  await expect(page.locator('[data-agent-sim-hosted]')).toBeAttached()
+  expect(errors).toEqual([])
+})

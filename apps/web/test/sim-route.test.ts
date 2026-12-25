@@ -1,15 +1,25 @@
 import { expect, test } from 'bun:test'
-import { commitSimCharacter, navigateSimDesigner } from '../src/lib/sim-route'
+import {
+  clearSimCharacter,
+  commitSimCharacter,
+  navigateSimDesigner,
+  savedSimCharacter,
+} from '../src/lib/sim-route'
 
 function fixture() {
   let href = 'https://app.example/?view=virtual&characterDesigner=1&other=retained#settings/account'
   let notifications = 0
+  const kept = new Map<string, string>()
   const state = { router: 'retained' }
   const win = {
     location: {
       get href() {
         return href
       },
+    },
+    localStorage: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
     },
     history: {
       state,
@@ -45,6 +55,22 @@ test('save commits the parent selection before acknowledging, preserving other r
   expect(f.notifications()).toBe(1)
 })
 
+test('a saved character comes back without the address, only in its own workspace', () => {
+  const f = fixture()
+  expect(savedSimCharacter(f.win.localStorage, 'one')).toBeUndefined()
+  commitSimCharacter(f.win, 'avatar-id', f.request, f.current)
+  expect(savedSimCharacter(f.win.localStorage, 'one')).toBe('avatar-id')
+  expect(savedSimCharacter(f.win.localStorage, 'two')).toBeUndefined()
+  expect(savedSimCharacter(f.win.localStorage, undefined)).toBeUndefined()
+
+  clearSimCharacter(f.win)
+  clearSimCharacter(f.win)
+  expect(new URL(f.href()).searchParams.has('character')).toBe(false)
+  expect(new URL(f.href()).searchParams.get('other')).toBe('retained')
+  expect(f.notifications()).toBe(2)
+  expect(savedSimCharacter(f.win.localStorage, 'one')).toBe('avatar-id')
+})
+
 test('cancelled, superseded and malformed saves cannot overwrite the parent route', () => {
   const f = fixture()
   const before = f.href()
@@ -59,6 +85,7 @@ test('cancelled, superseded and malformed saves cannot overwrite the parent rout
       false
     )
   expect(commitSimCharacter(f.win, 'invalid value', f.request, f.current)).toBe(false)
+  expect(savedSimCharacter(f.win.localStorage, 'one')).toBeUndefined()
   f.abort.abort()
   expect(commitSimCharacter(f.win, 'avatar-id', f.request, f.current)).toBe(false)
   expect(f.href()).toBe(before)
