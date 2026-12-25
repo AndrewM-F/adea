@@ -59,7 +59,20 @@ const history = [
   message('m5', 5, ana, '@Writer draft the release notes'),
 ]
 
-function fake(options: { channel?: ChannelSummary; failNames?: boolean } = {}) {
+const joined = (participant: object, joinedSequence: number, inForce = true) => ({
+  inForce,
+  joinedSequence,
+  participant,
+})
+
+function fake(
+  options: {
+    channel?: ChannelSummary
+    failNames?: boolean
+    benJoined?: number
+    failStanding?: boolean
+  } = {}
+) {
   const calls: string[] = []
   const client = {
     getMessage: async (_workspace: string, id: string) => {
@@ -71,6 +84,21 @@ function fake(options: { channel?: ChannelSummary; failNames?: boolean } = {}) {
     getChannel: async (_workspace: string, id: string) => {
       calls.push(`channel:${id}`)
       return { channel: options.channel ?? group() }
+    },
+    getGroupStanding: async () => {
+      if (options.failStanding) throw new Error('offline')
+      return {
+        standing: {
+          channelId,
+          members: [
+            joined(ana, 0),
+            joined(ben, options.benJoined ?? 0),
+            // Neither an Agent nor someone who left limits what the people here read.
+            joined(scout, 5),
+            joined({ kind: 'user', userId: 'usr_gone' }, 5, false),
+          ],
+        },
+      }
     },
     listMessages: async (
       _workspace: string,
@@ -129,13 +157,33 @@ test('a group turn carries what the addresser read of the group, by name, for th
   expect(calls).toContain(`messages:${channelId}:6:100`)
 })
 
-test('the context starts after the asked agent’s previous answer', async () => {
+test('what was said before someone in the group joined is not told to the agent', async () => {
+  const { client } = fake({ benJoined: 4 })
+  const json = await groupLeadContextSource({ client, workspaceId })({
+    intentId: 'intent-writer',
+    messageId: 'm5',
+  })
+  expect(JSON.parse(json!).context).toBe('Ben: Ana owns the notes.')
+})
+
+test('without knowing who reads what, no history is told to the agent', async () => {
+  const { client } = fake({ failStanding: true })
+  const json = await groupLeadContextSource({ client, workspaceId })({
+    intentId: 'intent-writer',
+    messageId: 'm5',
+  }).catch(() => undefined)
+  expect(json).toBeUndefined()
+})
+
+test('an answer to someone else is still told to the agent asked by this person', async () => {
   const { client } = fake()
   const json = await groupLeadContextSource({ client, workspaceId })({
     intentId: 'intent-scout',
     messageId: 'm5',
   })
-  expect(JSON.parse(json!).context).toBe('Ben: Ana owns the notes.')
+  expect(JSON.parse(json!).context).toBe(
+    'Ben: We ship on Friday.\nScout: Noted.\nBen: Ana owns the notes.'
+  )
 })
 
 test('a direct conversation has no group context and reads no history', async () => {

@@ -418,6 +418,7 @@ mock.module(
 
 type Handler = (context: { request: Request; params: Record<string, string> }) => Promise<Response>
 type Handlers = Record<string, Handler>
+const { conversationSessionRef } = await import('../src/server/pi-device-relay-routes')
 const load = async (path: string) => (await import(path)).Route.options.server.handlers as Handlers
 
 const base = '../src/start/routes/api/v1/workspaces/$workspaceId'
@@ -1375,6 +1376,20 @@ describe('relay lead intent', () => {
       },
       status: 200,
     })
+  })
+
+  test('in a group, each person who asks has a session of their own', async () => {
+    const own = await conversationSessionRef(WORKSPACE_ID, CHANNEL_ID, PRINCIPAL.userId)
+    expect(own).toMatch(/^conv_[0-9a-f]{64}$/)
+    expect(own).not.toBe(await conversationSessionRef(WORKSPACE_ID, CHANNEL_ID, 'someone-else'))
+    // The direct chat the group was before keeps a session the group never reaches.
+    expect(own).not.toBe(CONVERSATION_REF)
+    productOverride = { inGroup: true }
+    const response = await leadIntentRoute.GET!({
+      request: send('GET', path),
+      params: intentParams,
+    })
+    expect(await snapshot(response)).toMatchObject({ body: { conversationRef: own }, status: 200 })
   })
 
   test('answers 404 for an invalid intent id, a fenced turn, a stale turn, or no evidence', async () => {

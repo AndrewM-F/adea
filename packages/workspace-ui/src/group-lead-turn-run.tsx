@@ -22,6 +22,8 @@ export function GroupLeadTurnRun(props: {
   channelId: string
   audienceEpoch: number
   intentId: string
+  /** This view just asked for the turn: its preparation starts at once, as in a 1:1 conversation. */
+  sent: boolean
   agentLabel: string
   onTimelineChange: () => void
 }) {
@@ -87,6 +89,7 @@ export function GroupLeadTurnRun(props: {
               channelId={props.channelId}
               audienceEpoch={props.audienceEpoch}
               receipt={turn}
+              sent={props.sent}
               onTimelineChange={props.onTimelineChange}
             />
           </Loading>

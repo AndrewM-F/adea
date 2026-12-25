@@ -46,25 +46,41 @@ function input(
   }
 }
 
-test('the context runs from the agent’s previous answer to the trigger, labelled by author', () => {
+test('the context runs from the addresser’s last answered question to the trigger, labelled by author', () => {
   const old = message(ben, 'before the last answer')
-  const answer = message(octy, 'my earlier answer')
+  const asked = message(ana, 'my earlier question')
+  const meanwhile = message(ben, 'said while Octy answered')
+  const answer = message(octy, 'my earlier answer', { replyToMessageId: asked.id })
+  const benAsked = message(ben, '@Octy and for me?')
+  const toBen = message(octy, 'an answer to Ben', { replyToMessageId: benAsked.id })
   const between = message(ben, 'what about the budget?')
   const other = message(scout, 'Scout thinks so too')
   const trigger = message(ana, '@Octy please summarise')
   const later = message(ben, 'written after the question')
   const composed = composeGroupLeadContext(
-    input([later, trigger, other, between, answer, old], trigger)
+    input([later, trigger, other, between, toBen, benAsked, answer, meanwhile, asked, old], trigger)
   )
   expect(composed).not.toBeNull()
   expect(composed!.schemaVersion).toBe('lead-context/v1')
-  expect(composed!.context).toBe('Ben: what about the budget?\nScout: Scout thinks so too')
+  expect(composed!.context).toBe(
+    'Ben: said while Octy answered\nBen: @Octy and for me?\nOcty: an answer to Ben\nBen: what about the budget?\nScout: Scout thinks so too'
+  )
   expect(composed!.instructions).toContain('You are Octy, in a group conversation called')
   expect(composed!.instructions).toContain('People in the group: Ana, Ben.')
   expect(composed!.instructions).toContain('Agents in the group: Octy, Scout.')
   expect(composed!.instructions).toContain('Ana asked you this turn, so only you answer it.')
-  expect(composed!.instructions).toContain('only what Ana can read')
-  expect(composed!.instructions).toContain('since your previous answer here')
+  expect(composed!.instructions).toContain('only what everyone in this group can read')
+  expect(composed!.instructions).toContain('since you last answered Ana here')
+})
+
+test('messages from before someone here joined stay out', () => {
+  const secret = message(ana, 'said in private before Ben joined')
+  const joined = message(ben, 'hello all')
+  const trigger = message(ana, 'go')
+  const composed = composeGroupLeadContext(
+    input([secret, joined, trigger], trigger, { readableFrom: joined.sequence })
+  )
+  expect(composed!.context).toBe('Ben: hello all')
 })
 
 test('only this group’s readable main-line messages go in', () => {

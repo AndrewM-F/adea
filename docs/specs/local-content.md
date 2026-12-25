@@ -343,13 +343,28 @@ while the file's identity (device, inode, size, mtime) is unchanged.
 
 ## Group conversations and the workspace content key (#388)
 
+Only workspace owners and admins ask a group's agents; plain members read and write. The signed
+sender keyring lists a member's session with the `content` scope, which no machine takes commands
+from, and has no such scope for a machine, so a manager denies a member's machine without asking
+its person. Letting members ask on their own machine needs a reviewed change to that rule.
+A direct conversation that becomes a group loses its name, which came from a message the new members
+cannot read.
+
 Group message bodies, prompts, answers and a group turn's `lead-context` are
 sealed under the same workspace content key versions as every other channel.
 There is no per-group key: every workspace member whose session was approved for
 the keyring can unwrap every version (fetching one's own wraps needs only
 `workspace.read`). A group turn's context is composed and sealed on the
-addresser's own session from the history that session already opened, so it
-holds only what the addresser could read; Adea never sees it.
+addresser's own session from the history that session already opened, and only
+from the sequence every person now in the group reads, because the answer is
+posted to all of them; Adea never sees it. A linked external agent's group
+history starts at the same sequence. When that sequence cannot be read, no
+history is sent.
+
+An agent's host keeps one durable session per direct conversation, and in a
+group one per person who asks. A direct conversation that becomes a group
+starts new sessions, so what its agent was told before the others joined never
+answers them.
 
 What keeps a removed group member out today is the server, not the key:
 

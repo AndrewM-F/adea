@@ -196,6 +196,7 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       getMessage: async (_workspace: string, id: string) => ({
         message: timeline.find((entry) => entry.id === id),
       }),
+      getGroupStanding: async () => ({ standing: { channelId: 'grp', members: [] } }),
       heldExternalAgentReplies: async () => [],
       listAddressedTurns: async () => ({ nextAfter: null, turns: [] }),
       listChannels: async () => [],
@@ -261,6 +262,37 @@ describe('messages a signed-in desktop hands to its external agent', () => {
         text: 'Grok, agree?',
       } as never,
     ])
+  })
+
+  test('in a group, what was said before someone joined is not handed over', async () => {
+    const delivered: { history: unknown }[] = []
+    const done = Promise.withResolvers<void>()
+    const stop = startExternalAgentCarrier({
+      channels: () => [group()],
+      client: groupClient({
+        deliverExternalAgentGroupMessage: async (_: string, input: { history: unknown }) => {
+          delivered.push(input)
+        },
+        getGroupStanding: async () => ({
+          standing: {
+            channelId: 'grp',
+            members: [
+              { inForce: true, joinedSequence: 3, participant: { kind: 'user', userId: 'new' } },
+            ],
+          },
+        }),
+        heldExternalAgentReplies: async () => {
+          done.resolve()
+          return []
+        },
+        listAddressedTurns: async () => ({ nextAfter: null, turns: [turn('t-1', 'msg-3')] }),
+      }),
+      now: () => NOW,
+      workspaceId: 'wrk',
+    })
+    await done.promise
+    stop()
+    expect(delivered.map((entry) => entry.history)).toEqual([[]])
   })
 
   test('an answer its group refuses is dropped, and never holds back the next one', async () => {

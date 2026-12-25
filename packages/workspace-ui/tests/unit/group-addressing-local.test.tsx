@@ -96,7 +96,7 @@ function fakeAddressing() {
       setChosen((current) => (current.includes(id) ? current : [...current, id])),
     mode,
     canRunLead: () => true,
-    needsOwnMachine: () => false,
+    askedHere: () => false,
     everyAgentRuns: () => true,
     canAsk: () => true,
     livesWithProvider: (id: string) => id === 'grok',
@@ -193,19 +193,15 @@ describe('addressing a group on this machine', () => {
     expect(root.textContent).toContain('The group’s lead and linked agents answer')
   })
 
-  test('a member with no machine of their own is offered to connect one, and addresses no one', () => {
-    const addressing = { ...fakeAddressing(), needsOwnMachine: () => true }
+  test('a plain member is told who can ask, and addresses no one', () => {
+    const addressing = { ...fakeAddressing(), canRunLead: () => false }
     const root = document.createElement('div')
     document.body.append(root)
     dispose = render(() => <GroupRecipientPicker addressing={addressing} />, root)
-    expect(root.textContent).toContain('Connect your computer to ask agents here.')
+    expect(root.textContent).toContain(
+      'Only workspace owners and admins can ask Agents here. Your messages still reach everyone in the conversation.'
+    )
     expect(root.querySelector('[aria-label="Agents your next message addresses"]')).toBeNull()
-    const connect = [...root.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Connect your computer'
-    )!
-    connect.click()
-    expect(globalThis.location.hash).toBe('#settings/machines')
-    globalThis.location.hash = ''
   })
 
   test("the roster names the group's Agents and the one that shares one memory, with no grant management", () => {

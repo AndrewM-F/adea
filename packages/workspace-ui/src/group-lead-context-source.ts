@@ -12,6 +12,7 @@ export type GroupLeadContextClient = Pick<
   AgentHqApiClient,
   | 'getMessage'
   | 'getChannel'
+  | 'getGroupStanding'
   | 'listMessages'
   | 'listAddressedTurns'
   | 'listWorkspaceMembers'
@@ -39,7 +40,27 @@ const contextMessage = (message: OpenedMessage): GroupContextMessage => ({
   text: message.bodyText,
   deleted: message.deleted,
   ...(message.threadRootMessageId ? { threadRootMessageId: message.threadRootMessageId } : {}),
+  ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
 })
+
+/**
+ * The first sequence every person now in the group reads without an explicit share. An Agent's answer
+ * is posted to all of them, so it is told nothing earlier: when a direct chat becomes a group, what
+ * was said before the others joined stays out.
+ */
+export async function groupReadableFrom(
+  client: Pick<AgentHqApiClient, 'getGroupStanding'>,
+  workspaceId: string,
+  channelId: string
+): Promise<number> {
+  const { standing } = await client.getGroupStanding(workspaceId, channelId)
+  return Math.max(
+    0,
+    ...standing.members.flatMap((member) =>
+      member.participant.kind === 'user' && member.inForce ? [member.joinedSequence] : []
+    )
+  )
+}
 
 /** The Agent the intent asked: its addressed turn, else the group's only or lead Agent. */
 async function askedAgent(
@@ -87,11 +108,12 @@ export function groupLeadContextSource(input: {
     if (channel.kind !== 'group') return undefined
     const agentId = await askedAgent(client, workspaceId, channel, intentId)
     if (!agentId) return undefined
-    const [page, members, agents, { groupLeadContextJson }] = await Promise.all([
+    const [page, readableFrom, members, agents, { groupLeadContextJson }] = await Promise.all([
       client.listMessages(workspaceId, channel.id, {
         beforeSequence: trigger.sequence + 1,
         limit: HISTORY_PAGE,
       }),
+      groupReadableFrom(client, workspaceId, channel.id),
       client
         .listWorkspaceMembers(workspaceId)
         .then((listed) => listed.members)
@@ -127,6 +149,7 @@ export function groupLeadContextSource(input: {
       addresserUserId: trigger.sender.userId,
       participants,
       messages: messages.map(contextMessage),
+      readableFrom,
     })
   }
 }

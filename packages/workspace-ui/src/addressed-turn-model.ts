@@ -252,30 +252,16 @@ export function turnsByTrigger(
 export type AddressingFailure = Readonly<{ retryable: boolean; text: string }>
 
 /**
- * Asking a group's Agent starts a run as the person who asks. Workspace owners and admins may
- * (`runtime.invoke`), and so may anyone admitted to the group right now: the turn then runs as
- * them, on their own machine, and they pay for it (#388). Someone not admitted, or whose admission
- * was revoked or expired, may not.
+ * Asking a group's Agent starts a run as the person who asks, on a machine they command. Only
+ * workspace owners and admins (`runtime.invoke`) command one: the signed sender keyring lists a
+ * plain member's session for reading only and cannot list their machine at all, so a member's turn
+ * could never start. Members read and write in the group.
  */
-export const LEAD_RUN_NOT_PERMITTED_COPY =
-  'Only people admitted to this group, and workspace owners and admins, can ask its Agents.'
+export const LEAD_RUN_NOT_PERMITTED_COPY = 'Only workspace owners and admins can ask Agents here.'
 
-/**
- * Whether the signed-in person may ask the group's Agents: by workspace role, or by being admitted
- * to the group now. Null while either is unknown and could still allow it.
- */
-export function canAskGroupAgents(
-  role: string | undefined,
-  admitted: boolean | null | undefined
-): boolean | null {
-  if (role === 'owner' || role === 'admin' || admitted === true) return true
-  if (role === undefined || admitted === null || admitted === undefined) return null
-  return false
-}
-
-/** Whether a role alone settles the answer, so the group's standing need not be read. */
-export function roleAllowsGroupAgents(role: string | undefined): boolean {
-  return role === 'owner' || role === 'admin'
+/** Whether the signed-in person may ask the group's Agents; null until their role is read. */
+export function canAskGroupAgents(role: string | undefined): boolean | null {
+  return role === undefined ? null : role === 'owner' || role === 'admin'
 }
 
 const CONFLICT_COPY: Readonly<Record<string, string>> = {

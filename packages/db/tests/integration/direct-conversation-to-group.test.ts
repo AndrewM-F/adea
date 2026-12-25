@@ -119,7 +119,8 @@ describe.skipIf(!connectionUrl)('a direct conversation becomes a group in place'
       humans: [f.member.userId],
     })
 
-    expect(converted.channel).toMatchObject({ id: f.topic.id, kind: 'group', title: 'Launch plan' })
+    // The name came from the first message, which the member who joins now cannot read.
+    expect(converted.channel).toMatchObject({ id: f.topic.id, kind: 'group', title: 'New group' })
     expect(converted.channel.version).toBeGreaterThan(f.topic.version)
     expect(converted.channel.participants).toHaveLength(4)
     expect(converted.channel.participants).toEqual(

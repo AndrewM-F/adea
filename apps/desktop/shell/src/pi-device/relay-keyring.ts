@@ -350,8 +350,9 @@ async function workspaceMembers(input: KeyringInput): Promise<Map<string, Worksp
  * workspace's keys. Every manager sees the same requests; the first answer wins, and the request is
  * then gone for the others. A key is approved only after this device's person confirmed that both
  * fingerprints match. Sessions of members who may run work get command access; every other
- * member's session only reads history. Approving never makes a manager. An approval adds the key in a new signed revision; any other answer
- * only removes the request.
+ * member's session only reads history, and their machine is denied without asking. Approving never
+ * makes a manager. An approval adds the key in a new signed revision; any other answer only removes
+ * the request.
  */
 export async function answerRelaySessionApprovals(
   input: KeyringInput &
@@ -408,22 +409,28 @@ export async function answerRelaySessionApprovals(
     const member = members.get(approval.principalId)
     const access = isSelf || COMMAND_ROLES.has(member?.role ?? '') ? 'commands' : 'content'
     const wasKnown = known(current.keyring)
+    // The protocol limits only a session's key to content, so the machine of a member who may not
+    // run work has no entry this device could sign. It is denied without a prompt: approving it
+    // could only fail, and would keep every other request waiting behind it.
+    const unsignable = approval.deviceId !== undefined && access === 'content'
     const decision =
       !wasKnown &&
       (isSelf || member !== undefined) &&
       (await vouchesForEncryptionKey(approval)) &&
-      (await input.confirm({
-        workspaceId: input.workspaceId,
-        requestId: approval.requestId,
-        kind,
-        memberName: member?.displayName ?? (isSelf ? 'You' : 'A workspace member'),
-        isSelf,
-        access,
-        label: approval.label,
-        sessionFingerprint: await piRelayKeyFingerprint(approval.signingPublicKey),
-        deviceFingerprint,
-        requestedAt: approval.requestedAt,
-      }))
+      (unsignable
+        ? 'denied'
+        : await input.confirm({
+            workspaceId: input.workspaceId,
+            requestId: approval.requestId,
+            kind,
+            memberName: member?.displayName ?? (isSelf ? 'You' : 'A workspace member'),
+            isSelf,
+            access,
+            label: approval.label,
+            sessionFingerprint: await piRelayKeyFingerprint(approval.signingPublicKey),
+            deviceFingerprint,
+            requestedAt: approval.requestedAt,
+          }))
     if (decision === true) {
       const encryptionKeyId = await relayEncryptionKeyId(approval.encryptionPublicKey)
       const committed = await commitKeyringChange(input, current, async (keyring, issuedAt) => {

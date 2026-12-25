@@ -747,11 +747,23 @@ describe("approving another of the member's machines", () => {
         if (kept) return kept
         if (init.method === 'GET' && url.endsWith('/members'))
           return Response.json({
-            members: [{ displayName: 'Andrew', role: 'owner', userId: 'user-1' }],
+            members: [
+              { displayName: 'Andrew', role: 'owner', userId: 'user-1' },
+              { displayName: 'Dana', role: 'member', userId: 'member-2' },
+            ],
           })
         if (init.method === 'GET')
           return Response.json({
-            approvals: [stored(impostorRequest, 'b'), stored(asked!, 'c')],
+            approvals: [
+              stored(impostorRequest, 'b'),
+              // A plain member's machine has no entry to sign: it never holds up the ones after it.
+              {
+                ...stored(impostorRequest, 'd'),
+                principalId: 'user:member-2',
+                deviceId: 'rnr_colleague',
+              },
+              stored(asked!, 'c'),
+            ],
           })
         return Response.json({}, { status: 200 })
       }) as unknown as typeof fetch
@@ -767,7 +779,13 @@ describe("approving another of the member's machines", () => {
             return true
           },
         })
-      ).toEqual({ approved: 1, declined: 0 })
+      ).toEqual({ approved: 1, declined: 1 })
+      // The member's machine is told so with a signed denial, without asking this device's person.
+      expect(
+        sent
+          .filter((call) => call.method === 'PUT' && call.url.includes('/session-approvals/'))
+          .map((call) => new URL(call.url).pathname.slice(-32) + new URL(call.url).search)
+      ).toEqual([`${'d'.repeat(32)}?principal=user%3Amember-2`])
       expect(prompts).toEqual([
         expect.objectContaining({
           requestId: 'c'.repeat(32),
