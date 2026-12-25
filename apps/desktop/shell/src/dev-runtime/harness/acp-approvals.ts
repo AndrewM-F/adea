@@ -14,7 +14,8 @@
 //   option) and records `approval.resolved` with the decision, who answered and when.
 // - Fail closed: a request is expired (the harness told no, `approval.expired` recorded) when its
 //   run ends, its session moves to another generation or is archived, or nobody answers within
-//   `HARNESS_APPROVAL_TIMEOUT_MS`. A request that cannot be recorded is refused at once.
+//   `HARNESS_APPROVAL_TIMEOUT_MS`. Requests live in memory only: one an earlier app process held is
+//   recorded expired when the next start ends its run (`expireRecorded`). A request that cannot be recorded is refused at once.
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
 
@@ -23,6 +24,7 @@ import type {
   DevErrorCode,
   HarnessPendingApproval,
   HarnessRunState,
+  RuntimeEvent,
   RuntimeSession,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { HARNESS_APPROVAL_ANSWER_COMMAND } from '../../../../../../packages/types/src/dev-runtime-interactions'
@@ -183,12 +185,17 @@ export type HarnessApprovals = Readonly<{
   expireRun(harnessRunId: string): void
   /** Expires every request a session holds (its generation is about to change). */
   expireSession(runtimeSessionId: string): void
+  /**
+   * Records as expired every request of a run that the log still shows open and nobody holds: the
+   * app that held it is gone, so its harness is too and no answer can reach it.
+   */
+  expireRecorded(input: { session: RuntimeSession; harnessRunId: string }): void
   /** The requests a run holds, oldest first, for `HarnessRun.pendingApprovals`. */
   pendingFor(harnessRunId: string): readonly HarnessPendingApproval[]
 }>
 
 export function createHarnessApprovals(input: {
-  events: Pick<SessionEventLog, 'append'>
+  events: Pick<SessionEventLog, 'append' | 'events'>
   lane: Pick<AcpLane, 'answerPermission'>
   resolveSession: (runtimeSessionId: string) => RuntimeSession | undefined
   runState: (harnessRunId: string) => HarnessRunState | undefined
@@ -226,12 +233,13 @@ export function createHarnessApprovals(input: {
     remember(key)
   }
 
-  /** Refuses the request to the harness and records it expired, as far as the log still admits. */
-  function expire(entry: Pending): void {
-    const key = keyOf(entry.harnessRunId, entry.requestId)
-    if (pending.get(key) !== entry) return
-    settle(entry)
-    tellHarness(entry, 'reject')
+  /** Records a request expired, as far as the log still admits. */
+  function recordExpired(
+    entry: Pick<
+      Pending,
+      'runtimeSessionId' | 'generation' | 'harnessRunId' | 'requestId' | 'requestEventId'
+    >
+  ): void {
     try {
       input.events.append({
         runtimeSessionId: entry.runtimeSessionId,
@@ -254,6 +262,15 @@ export function createHarnessApprovals(input: {
       // The session already moved on (another generation, archived, another run): the request
       // was refused to the harness all the same, and that session's log takes no new facts.
     }
+  }
+
+  /** Refuses the request to the harness and records it expired. */
+  function expire(entry: Pending): void {
+    const key = keyOf(entry.harnessRunId, entry.requestId)
+    if (pending.get(key) !== entry) return
+    settle(entry)
+    tellHarness(entry, 'reject')
+    recordExpired(entry)
     input.onChanged?.({
       harnessRunId: entry.harnessRunId,
       runtimeSessionId: entry.runtimeSessionId,
@@ -411,6 +428,40 @@ export function createHarnessApprovals(input: {
     expireSession(runtimeSessionId: string) {
       for (const entry of pending.values())
         if (entry.runtimeSessionId === runtimeSessionId) expire(entry)
+    },
+    expireRecorded({ session, harnessRunId }) {
+      const recorded = input.events
+        .events()
+        .filter(
+          (event) =>
+            event.runtimeSessionId === session.id &&
+            event.generation === session.generation &&
+            event.harnessRunId === harnessRunId &&
+            event.source === 'host' &&
+            event.kind.startsWith('approval.')
+        )
+      const payloadOf = (event: RuntimeEvent): Json =>
+        isRecord(event.payload) ? event.payload : {}
+      const closed = new Set(recorded.map((event) => payloadOf(event)['requestEventId']))
+      for (const event of recorded) {
+        const { requestId, eligibility } = payloadOf(event)
+        if (
+          event.kind !== 'approval.requested' ||
+          typeof requestId !== 'string' ||
+          !isRecord(eligibility) ||
+          eligibility['command'] !== HARNESS_APPROVAL_ANSWER_COMMAND ||
+          closed.has(event.eventId) ||
+          pending.has(keyOf(harnessRunId, requestId))
+        )
+          continue
+        recordExpired({
+          runtimeSessionId: session.id,
+          generation: session.generation,
+          harnessRunId,
+          requestId,
+          requestEventId: event.eventId,
+        })
+      }
     },
     pendingFor(harnessRunId: string) {
       return [...pending.values()]

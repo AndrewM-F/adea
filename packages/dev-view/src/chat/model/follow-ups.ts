@@ -170,6 +170,14 @@ export type FollowUpQueueController = Readonly<{
   dispose(): void
 }>
 
+/** Whether the host said no, as opposed to an answer that never came or may yet come. */
+export function definitelyRefused(error: unknown): boolean {
+  const code = errorCode(error)
+  return (
+    code !== undefined && code !== 'timeout' && code !== 'backpressure' && code !== 'unavailable'
+  )
+}
+
 function errorCode(error: unknown): DevError['code'] | undefined {
   if (error instanceof ChatRuntimeError) return error.code
   if (typeof error === 'object' && error !== null && 'code' in error)
@@ -203,7 +211,10 @@ export function createFollowUpQueueController(input: {
   let disposed = false
   // A retry of the same change reuses its key, so a transport loss between the host
   // applying it and us hearing back replays the answer instead of repeating the change.
-  let lastAttempt: { fingerprint: string; key: string; messageId: string } | undefined
+  // The host ties a key to the whole request, version included, so the version stays too.
+  let lastAttempt:
+    | { fingerprint: string; key: string; messageId: string; version: number }
+    | undefined
 
   const set = (next: FollowUpQueueView) => {
     if (disposed) return
@@ -261,8 +272,7 @@ export function createFollowUpQueueController(input: {
     action: Exclude<FollowUpAction, 'read'>,
     fingerprint: string,
     work: (
-      snapshot: FollowUpQueueSnapshot,
-      attempt: Readonly<{ key: string; messageId: string }>
+      attempt: Readonly<{ key: string; messageId: string; version: number }>
     ) => Promise<FollowUpQueueSnapshot>
   ): Promise<boolean> => {
     const snapshot = current.snapshot
@@ -280,6 +290,7 @@ export function createFollowUpQueueController(input: {
             fingerprint,
             key: mutationKey(randomId),
             messageId: `message-${randomId()}`.slice(0, 128),
+            version: snapshot.version,
           }
     lastAttempt = attempt
     const startedIn = epoch
@@ -299,7 +310,14 @@ export function createFollowUpQueueController(input: {
       })
     }
     try {
-      const next = await work(snapshot, attempt)
+      const next = await work(attempt).catch((error: unknown) => {
+        // The host looks for the key before the version, so a repeat it calls stale never
+        // landed the first time: ask once more against the queue as it is shown now.
+        if (errorCode(error) !== 'stale_version' || attempt.version === snapshot.version)
+          throw error
+        attempt.version = snapshot.version
+        return work(attempt)
+      })
       if (disposed || startedIn !== epoch) return false
       lastAttempt = undefined
       finish({ snapshot: next })
@@ -327,8 +345,7 @@ export function createFollowUpQueueController(input: {
       }
       // Anything else: the host's own words, the queue as it now stands.
       // A definite refusal is final for this attempt; an unknown outcome keeps its key.
-      if (code && code !== 'timeout' && code !== 'backpressure' && code !== 'unavailable')
-        lastAttempt = undefined
+      if (definitelyRefused(error)) lastAttempt = undefined
       finish({
         notice: {
           tone: 'error',
@@ -377,9 +394,9 @@ export function createFollowUpQueueController(input: {
         return false
       }
       // The message identity is fixed per attempt: a retry of the same text reuses it.
-      return run('enqueue', `enqueue:${body}`, (snapshot, attempt) =>
+      return run('enqueue', `enqueue:${body}`, (attempt) =>
         input.port.enqueue(input.identity, {
-          expectedVersion: snapshot.version,
+          expectedVersion: attempt.version,
           messageId: attempt.messageId,
           text: body,
           idempotencyKey: attempt.key,
@@ -389,9 +406,9 @@ export function createFollowUpQueueController(input: {
     remove(messageId) {
       const item = current.snapshot?.items.find((entry) => entry.id === messageId)
       if (!item || item.state === 'dispatching') return Promise.resolve(false)
-      return run('remove', `remove:${messageId}`, (snapshot, attempt) =>
+      return run('remove', `remove:${messageId}`, (attempt) =>
         input.port.remove(input.identity, {
-          expectedVersion: snapshot.version,
+          expectedVersion: attempt.version,
           messageId,
           idempotencyKey: attempt.key,
         })
@@ -400,9 +417,9 @@ export function createFollowUpQueueController(input: {
     deliver() {
       const snapshot = current.snapshot
       if (!snapshot || !canDeliverNext(snapshot)) return Promise.resolve(false)
-      return run('deliver', `deliver:${snapshot.version}`, (latest, attempt) =>
+      return run('deliver', `deliver:${snapshot.version}`, (attempt) =>
         input.port.deliver(input.identity, {
-          expectedVersion: latest.version,
+          expectedVersion: attempt.version,
           idempotencyKey: attempt.key,
         })
       )

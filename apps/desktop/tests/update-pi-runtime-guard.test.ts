@@ -166,6 +166,45 @@ describe('an update whose Pi host cannot reopen the data is held', () => {
       expect(installs).toEqual(['0.170.0'])
     }
   })
+
+  test('a feed that cannot be read is a retryable failure, not a held version', async () => {
+    const { updater, installs } = fakeUpdater()
+    let online = false
+    const guarded = guardPiRuntimeUpdates(updater, {
+      storeRuntime: () => '1.7.0',
+      targetRuntime: async () => {
+        if (!online) throw new Error('offline')
+        return '1.7.0'
+      },
+    })
+    const request = { expectedVersion: '0.170.0', approved: true }
+    const failed = await guarded.install(request)
+    expect(failed.phase).toBe('failed')
+    expect(failed.available_version).toBe('0.170.0')
+    expect(failed.error).toBe(
+      "Adea couldn't check whether 0.170.0 can open your agent data, so it was not installed. Check your connection and try again."
+    )
+    expect(installs).toEqual([])
+    expect((await guarded.check()).phase).toBe('available')
+    online = true
+    expect((await guarded.install(request)).phase).toBe('installed')
+  })
+
+  test('an install reports itself in flight while the runtime check still runs', async () => {
+    // The dialog polls only while the phase is in flight: an `available` answer in this gap would
+    // stop it, and the download that follows would show no progress.
+    const { updater } = fakeUpdater()
+    const pin = Promise.withResolvers<string>()
+    const guarded = guardPiRuntimeUpdates(updater, {
+      storeRuntime: () => '1.6.0',
+      targetRuntime: () => pin.promise,
+    })
+    const installing = guarded.install({ expectedVersion: '0.170.0', approved: true })
+    expect((await guarded.status()).phase).toBe('downloading')
+    pin.resolve('1.5.2')
+    expect((await installing).phase).toBe('failed')
+    expect((await guarded.status()).phase).toBe('failed')
+  })
 })
 
 describe('a release publishes its Pi runtime in the feed', () => {
@@ -192,6 +231,12 @@ describe('a release publishes its Pi runtime in the feed', () => {
     )
     expect(await read('0.170.0')).toBe('1.5.2')
     expect(await read('../0.170.0')).toBe(undefined)
+  })
+
+  test('a feed that answers with an error is not a release without a pin', async () => {
+    const broken = (async () => new Response(null, { status: 503 })) as unknown as typeof fetch
+    await expect(releaseFeedPiRuntime(feed, broken)('0.170.0')).rejects.toThrow('503')
+    expect(await releaseFeedPiRuntime(feed, serve({}))('0.170.0')).toBe(undefined)
   })
 
   test('an unlisted or altered pin gives nothing', async () => {

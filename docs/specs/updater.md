@@ -106,7 +106,9 @@ records the newest Pi runtime its pin embeds (`piRuntime` in `pi-host-pin.json`)
 sha256. A release that lists none counts as Pi 1.6.0, the runtime of every release
 published before. An older target is not installed: the dialog reports `failed` with
 the reason while that version is on offer, and the running version and its data stay
-as they are.
+as they are. When the feed cannot be read and the answer matters, that one install fails with a
+message to check the connection, and the next attempt asks again. While the check runs, status
+reports `downloading`, so the dialog keeps polling into the real download.
 
 On Linux, another launch of the same application and channel first asks the
 running window to activate when its profile answers on the local socket. A

@@ -538,6 +538,7 @@ export function failureText(code: string, kind?: AutomationStep['kind']): string
     case 'STEP_AGENT_FAILED':
       return 'The agent failed'
     case 'STEP_AGENT_CANCELLED':
+    case 'STEP_AGENT_INTERRUPTED':
       return 'The agent was stopped'
     case 'STEP_AGENT_DISCONNECTED':
       return 'The agent disconnected'

@@ -932,6 +932,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     if (wrapsTerminal()) return tui.send(text)
     if (props.onSend) return props.onSend(text)
     const tray = currentAttachments
+    // The session the message is for: another may be shown by the time a restart answers.
+    const target = conversation().runtimeSessionId
     const attachmentIds = tray?.stored() ?? []
     const relaunch = restartLaunch()
     const ended = endedRun()
@@ -945,11 +947,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       props.onRestarted?.(launched)
       if (attachmentIds.length === 0) return
     }
-    await props.model?.send(
-      conversation().runtimeSessionId,
-      text,
-      attachmentIds.length > 0 ? { attachmentIds } : undefined
-    )
+    await props.model?.send(target, text, attachmentIds.length > 0 ? { attachmentIds } : undefined)
     tray?.sent(attachmentIds)
   }
   const send = async (text: string) => {

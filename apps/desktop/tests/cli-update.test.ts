@@ -12,7 +12,9 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -23,7 +25,7 @@ import { join } from 'node:path'
 import { signReleaseDescriptor } from '@adea-ai/app-framework/signed-release'
 
 import { CLI_VERSION, runCli, type CliIo } from '../shell/src/cli/main'
-import { readCliConfig } from '../shell/src/cli/state'
+import { acquireServeLock, readCliConfig, writeServeStatus } from '../shell/src/cli/state'
 import {
   checkArchiveListing,
   checkArchiveTypes,
@@ -35,6 +37,7 @@ import {
   parseCliUpdateChannel,
   updateCli,
   type CliInstall,
+  type CliPlatform,
 } from '../shell/src/cli/update'
 
 const directories: string[] = []
@@ -68,12 +71,13 @@ type ReleaseFixture = {
   tamper?: (root: string) => void
   /** An extra top-level entry beside the release root. */
   stray?: boolean
+  platform?: CliPlatform
 }
 
 /** A release archive in the artifact's layout, packed with the system tar as release staging does. */
 function buildArchive(version: string, fixture: ReleaseFixture = {}): Uint8Array {
   const work = temporary()
-  const root = `adea-cli-v${version}-${PLATFORM}`
+  const root = `adea-cli-v${version}-${fixture.platform ?? PLATFORM}`
   const tree = join(work, root)
   mkdirSync(join(tree, 'bin'), { recursive: true })
   mkdirSync(join(tree, 'lib'), { recursive: true })
@@ -114,10 +118,12 @@ function releaseServer(options: {
   assetUrl?: string
   /** Leaves the descriptor out of the release's asset inventory. */
   unlisted?: boolean
+  platform?: CliPlatform
 }): Server {
+  const platform = options.platform ?? PLATFORM
   const tag = `v${options.version}`
-  const asset = `adea-cli-${tag}-${PLATFORM}.tar.gz`
-  const discovery = cliDiscoveryName('stable', PLATFORM)
+  const asset = `adea-cli-${tag}-${platform}.tar.gz`
+  const discovery = cliDiscoveryName('stable', platform)
   const sha256 = options.signedDigest ?? digest(options.archive)
   const signed = new TextEncoder().encode(
     JSON.stringify(
@@ -133,7 +139,7 @@ function releaseServer(options: {
           workflowSha: 'b'.repeat(40),
           runId: '42',
           runAttempt: 1,
-          platform: 'linux',
+          platform: platform === 'windows-x64' ? 'win32' : 'linux',
           arch: 'x64',
           asset: {
             name: asset,
@@ -448,6 +454,317 @@ describe.if(unix)('adea update', () => {
       expect(readlinkSync(link)).toBe(before)
       expect(readdirSync(install.releasesDir).toSorted()).toEqual(releases)
     })
+
+  test('says a channel has no release yet when the feed has no pointer for it', async () => {
+    const lines: string[] = []
+    const base = temporary()
+    const io: CliIo = {
+      out: () => {},
+      err: (line) => lines.push(line),
+      readLine: async () => null,
+      readSecret: async () => null,
+      environment: { ADEA_DATA_DIR: join(base, 'data') },
+      entryDir: base,
+      home: base,
+      platform: 'linux',
+      arch: 'x64',
+      fetchImpl: (async () =>
+        new Response('Not found', { status: 404 })) as unknown as typeof fetch,
+    }
+    expect(await runCli(['update', '--channel', 'daily'], io)).toBe(1)
+    expect(lines).toEqual(['There is no daily release of Adea Server yet. Nothing was changed.'])
+    // Any other answer is a failed check, not an empty channel.
+    lines.length = 0
+    const failing = (async () => new Response('', { status: 503 })) as unknown as typeof fetch
+    expect(await runCli(['update'], { ...io, fetchImpl: failing })).toBe(1)
+    expect(lines[0]).toContain('no signed stable release was found')
+  })
+
+  test('repoints a PATH link that reaches the releases through a linked home directory', async () => {
+    const { keys, privateKey } = keyPair()
+    const server = releaseServer({
+      version: '0.113.0',
+      archive: buildArchive('0.113.0'),
+      privateKey,
+    })
+    const { base, install, link } = installed()
+    // install.sh writes `$HOME/...` as it is spelled; the running CLI knows only its real path.
+    const alias = join(temporary(), 'home')
+    symlinkSync(base, alias)
+    rmSync(link)
+    symlinkSync(join(alias, 'releases', install.current, 'bin', 'adea'), link)
+    const result = await updateCli({
+      currentVersion: '0.112.0',
+      channel: 'stable',
+      platform: PLATFORM,
+      install,
+      keys,
+      fetchImpl: server.fetch,
+    })
+    expect(result.status === 'updated' && result.linked).toBe(true)
+    expect(Bun.spawnSync([link, '--version']).stdout.toString().trim()).toBe('0.113.0')
+  })
+
+  test('keeps an intact copy of the new release in place and replaces a damaged one', async () => {
+    const { keys, privateKey } = keyPair()
+    const server = releaseServer({
+      version: '0.113.0',
+      archive: buildArchive('0.113.0'),
+      privateKey,
+    })
+    const { install } = installed()
+    const options = {
+      currentVersion: '0.112.0',
+      channel: 'stable',
+      platform: PLATFORM,
+      install,
+      keys,
+      fetchImpl: server.fetch,
+    } as const
+    await updateCli(options)
+    // A service may already run it, so updating again from the old release must not remove it.
+    const target = join(install.releasesDir, `adea-cli-v0.113.0-${PLATFORM}`)
+    const inode = statSync(target).ino
+    expect((await updateCli(options)).status).toBe('updated')
+    expect(statSync(target).ino).toBe(inode)
+    writeFileSync(join(target, 'lib', 'adea.js'), '// damaged\n')
+    expect((await updateCli(options)).status).toBe('updated')
+    expect(readFileSync(join(target, 'lib', 'adea.js'), 'utf8')).toBe('// adea 0.113.0\n')
+    expect(readdirSync(install.releasesDir).toSorted()).toEqual([
+      `adea-cli-v0.112.0-${PLATFORM}`,
+      `adea-cli-v0.113.0-${PLATFORM}`,
+    ])
+  })
+
+  test('refuses to run beside another update, and takes over from one that died', async () => {
+    const { keys, privateKey } = keyPair()
+    const server = releaseServer({
+      version: '0.113.0',
+      archive: buildArchive('0.113.0'),
+      privateKey,
+    })
+    const { install, link } = installed()
+    const options = {
+      currentVersion: '0.112.0',
+      channel: 'stable',
+      platform: PLATFORM,
+      install,
+      keys,
+      fetchImpl: server.fetch,
+    } as const
+    const before = readlinkSync(link)
+    const lock = join(install.releasesDir, '.adea-update.lock')
+    const other = Bun.spawn(['sleep', '30'])
+    writeFileSync(lock, `${other.pid}\n`)
+    await expect(updateCli(options)).rejects.toThrow('another adea update is running')
+    expect(readlinkSync(link)).toBe(before)
+    expect(server.requests.some((url) => url.endsWith('.tar.gz'))).toBe(false)
+    other.kill()
+    await other.exited
+    expect((await updateCli(options)).status).toBe('updated')
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  test('keeps the release a running serve was started from', async () => {
+    const { keys, privateKey } = keyPair()
+    const { base, install } = installed()
+    const dataDir = join(base, 'data')
+    const serve = Bun.spawn(['sleep', '30'])
+    try {
+      const lock = acquireServeLock(dataDir)
+      expect('heldBy' in lock).toBe(false)
+      writeFileSync(join(dataDir, 'cli', 'serve.lock'), `${serve.pid}\n`)
+      const at = new Date().toISOString()
+      const status = {
+        pid: serve.pid,
+        status: 'running',
+        workspaceId: null,
+        hostPort: 1,
+        startedAt: at,
+        updatedAt: at,
+      }
+      const update = (from: string, to: string) =>
+        updateCli({
+          currentVersion: from,
+          channel: 'stable',
+          platform: PLATFORM,
+          install: { ...install, current: `adea-cli-v${from}-${PLATFORM}` },
+          keys,
+          fetchImpl: releaseServer({ version: to, archive: buildArchive(to), privateKey }).fetch,
+          dataDir,
+        })
+      const names = (...versions: string[]) => versions.map((v) => `adea-cli-v${v}-${PLATFORM}`)
+      // Two updates without a service restart: the service still runs 0.112.0.
+      writeServeStatus(dataDir, { ...status, version: '0.112.0' })
+      await update('0.112.0', '0.113.0')
+      await update('0.113.0', '0.114.0')
+      expect(readdirSync(install.releasesDir).toSorted()).toEqual(
+        names('0.112.0', '0.113.0', '0.114.0')
+      )
+      // A serve from before the status named its version could run any of them.
+      writeServeStatus(dataDir, status)
+      await update('0.114.0', '0.115.0')
+      expect(readdirSync(install.releasesDir)).toHaveLength(4)
+    } finally {
+      serve.kill()
+      await serve.exited
+    }
+    await updateCli({
+      currentVersion: '0.115.0',
+      channel: 'stable',
+      platform: PLATFORM,
+      install: { ...install, current: `adea-cli-v0.115.0-${PLATFORM}` },
+      keys,
+      fetchImpl: releaseServer({ version: '0.116.0', archive: buildArchive('0.116.0'), privateKey })
+        .fetch,
+      dataDir,
+    })
+    expect(readdirSync(install.releasesDir).toSorted()).toEqual([
+      `adea-cli-v0.115.0-${PLATFORM}`,
+      `adea-cli-v0.116.0-${PLATFORM}`,
+    ])
+  })
+
+  test('refuses to start when the disk cannot hold the release', async () => {
+    const { keys, privateKey } = keyPair()
+    const server = releaseServer({
+      version: '0.113.0',
+      archive: buildArchive('0.113.0'),
+      privateKey,
+    })
+    const { install } = installed()
+    const releases = readdirSync(install.releasesDir)
+    await expect(
+      updateCli({
+        currentVersion: '0.112.0',
+        channel: 'stable',
+        platform: PLATFORM,
+        install,
+        keys,
+        fetchImpl: server.fetch,
+        freeBytes: () => 100,
+      })
+    ).rejects.toThrow('not enough disk space')
+    expect(server.requests.some((url) => url.endsWith('.tar.gz'))).toBe(false)
+    expect(readdirSync(install.releasesDir)).toEqual(releases)
+  })
+
+  test('succeeds when an old release cannot be removed, and leaves that release whole', async () => {
+    const { keys, privateKey } = keyPair()
+    const server = releaseServer({
+      version: '0.113.0',
+      archive: buildArchive('0.113.0'),
+      privateKey,
+    })
+    const { install, link } = installed()
+    const busy = join(install.releasesDir, `adea-cli-v0.111.0-${PLATFORM}`)
+    const result = await updateCli({
+      currentVersion: '0.112.0',
+      channel: 'stable',
+      platform: PLATFORM,
+      install,
+      keys,
+      fetchImpl: server.fetch,
+      // Windows refuses to move a directory holding a running program.
+      retire: (from, to) => {
+        if (from === busy) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+        renameSync(from, to)
+      },
+    })
+    expect(result.status === 'updated' && result.linked).toBe(true)
+    expect(readlinkSync(link)).toContain('v0.113.0')
+    expect(existsSync(join(busy, 'bin', 'adea'))).toBe(true)
+  })
+
+  test('says a download stalled, and why an archive could not be unpacked', async () => {
+    const { keys, privateKey } = keyPair()
+    const archive = buildArchive('0.113.0')
+    const server = releaseServer({ version: '0.113.0', archive, privateKey })
+    const { install, link } = installed()
+    const before = readlinkSync(link)
+    const releases = readdirSync(install.releasesDir)
+    const options = {
+      currentVersion: '0.112.0',
+      channel: 'stable',
+      platform: PLATFORM,
+      install,
+      keys,
+    } as const
+    const stalling = (async (input: string | URL | Request) =>
+      String(input).endsWith('.tar.gz')
+        ? new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => controller.enqueue(archive.subarray(0, 10)),
+            })
+          )
+        : server.fetch(input as string)) as typeof fetch
+    await expect(
+      updateCli({ ...options, fetchImpl: stalling, downloadStallMs: 50 })
+    ).rejects.toThrow('the download stalled')
+    await expect(
+      updateCli({
+        ...options,
+        fetchImpl: server.fetch,
+        run: (argv) => {
+          if (argv[1] === '-xzf')
+            return { status: 2, stdout: '', stderr: 'tar: x: No space left on device\ntar: end\n' }
+          const result = Bun.spawnSync([...argv])
+          return { status: result.exitCode, stdout: result.stdout.toString() }
+        },
+      })
+    ).rejects.toThrow('could not be unpacked: tar: x: No space left on device')
+    expect(readlinkSync(link)).toBe(before)
+    expect(readdirSync(install.releasesDir)).toEqual(releases)
+  })
+
+  test('on Windows, keeps a release the service script in the data directory names', async () => {
+    const { keys, privateKey } = keyPair()
+    const base = temporary()
+    const releasesDir = join(base, 'releases')
+    const dataDir = join(base, 'data')
+    const name = (version: string) => `adea-cli-v${version}-windows-x64`
+    for (const version of ['0.110.0', '0.111.0', '0.112.0'])
+      mkdirSync(join(releasesDir, name(version), 'bin'), { recursive: true })
+    mkdirSync(join(releasesDir, 'bin'))
+    mkdirSync(join(dataDir, 'cli'), { recursive: true })
+    writeFileSync(
+      join(dataDir, 'cli', 'service.cmd'),
+      `"${join(releasesDir, name('0.111.0'), 'bin', 'adea.cmd')}" serve\r\n`
+    )
+    const server = releaseServer({
+      version: '0.113.0',
+      archive: buildArchive('0.113.0', { platform: 'windows-x64' }),
+      privateKey,
+      platform: 'windows-x64',
+    })
+    const result = await updateCli({
+      currentVersion: '0.112.0',
+      channel: 'stable',
+      platform: 'windows-x64',
+      install: {
+        platform: 'windows-x64',
+        releasesDir,
+        current: name('0.112.0'),
+        link: { kind: 'shim', path: join(releasesDir, 'bin', 'adea.cmd') },
+      },
+      keys,
+      fetchImpl: server.fetch,
+      environment: {},
+      dataDir,
+      run: ([command, ...args]) => {
+        if (command!.endsWith('adea.cmd')) return { status: 0, stdout: '0.113.0\r\n' }
+        const ran = Bun.spawnSync(['tar', ...args])
+        return { status: ran.exitCode, stdout: ran.stdout.toString() }
+      },
+    })
+    expect(result.status).toBe('updated')
+    expect(readdirSync(releasesDir).toSorted()).toEqual([
+      name('0.111.0'),
+      name('0.112.0'),
+      name('0.113.0'),
+      'bin',
+    ])
+  })
 
   test('leaves a PATH entry the installer did not make and says where the new release is', async () => {
     const { keys, privateKey } = keyPair()

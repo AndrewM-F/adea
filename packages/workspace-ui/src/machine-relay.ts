@@ -30,6 +30,23 @@ export async function machineRelaySession(
 }
 
 /**
+ * Tells the desktop which session key is this window's, so its commands to the computer it runs on
+ * are not taken for another browser's. A desktop that does not answer leaves the window as any other
+ * session: the person is asked.
+ */
+export async function registerOwnSession(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  service: SelfRelaySessionService
+  session?: MachineRelaySession
+}): Promise<void> {
+  try {
+    const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
+    await input.service.register((await session.identity()).fingerprint)
+  } catch {}
+}
+
+/**
  * The desktop app's own session: on a machine that manages the workspace the window and the
  * approver are one app, so the window registers its key with the desktop, asks for approval, and
  * pins the workspace key only when it is the one the desktop says it is. Resolves true once
@@ -48,7 +65,11 @@ export async function approveOwnRelaySession(input: {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   if (await session.pinned()) {
     const state = (await session.approval()).state
-    if (state === 'approved') return true
+    if (state === 'approved') {
+      // The app forgets its window's key when it closes, so an approved window names it again.
+      await registerOwnSession({ ...input, session })
+      return true
+    }
     // Pinned, but this window's key is not in the newest keyring (the machine paired again, or an
     // earlier request lapsed): ask again below instead of staying unapproved for good.
     if (state !== 'pending') return false

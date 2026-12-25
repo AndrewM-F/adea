@@ -1,5 +1,19 @@
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
@@ -185,37 +199,55 @@ export async function revokeExternalAgentConnection(
   connectionId: string
 ): Promise<ExternalAgentConnectionRecord | undefined> {
   return database.transaction(async (transaction) => {
-    const [row] = await transaction
-      .update(externalAgentConnections)
-      .set({
-        state: 'revoked',
-        revokedAt: sql`coalesce(${externalAgentConnections.revokedAt}, now())`,
-      })
-      .where(
-        and(
-          eq(externalAgentConnections.id, connectionId),
-          eq(externalAgentConnections.userId, principal.userId)
-        )
+    const [row] = await revokeConnections(
+      transaction,
+      and(
+        eq(externalAgentConnections.id, connectionId),
+        eq(externalAgentConnections.userId, principal.userId)
       )
-      .returning(connectionColumns)
-    if (!row) return undefined
-    await transaction
-      .delete(externalAgentOAuthGrants)
-      .where(eq(externalAgentOAuthGrants.connectionId, connectionId))
-    await transaction
-      .delete(externalAgentSubscriptions)
-      .where(eq(externalAgentSubscriptions.connectionId, connectionId))
-    await transaction
-      .update(externalAgentDeliveries)
-      .set({ state: 'cancelled' })
-      .where(
-        and(
-          eq(externalAgentDeliveries.connectionId, connectionId),
-          inArray(externalAgentDeliveries.state, ['queued', 'sent'])
-        )
-      )
+    )
     return row
   })
+}
+
+/** Revokes every link one person still has, inside the caller's transaction (account deletion). */
+export async function revokeOwnerExternalAgentConnections(
+  transaction: AgentHqTransaction,
+  userId: string
+): Promise<void> {
+  await revokeConnections(
+    transaction,
+    and(eq(externalAgentConnections.userId, userId), ne(externalAgentConnections.state, 'revoked'))
+  )
+}
+
+async function revokeConnections(transaction: AgentHqTransaction, which: SQL | undefined) {
+  const rows = await transaction
+    .update(externalAgentConnections)
+    .set({
+      state: 'revoked',
+      revokedAt: sql`coalesce(${externalAgentConnections.revokedAt}, now())`,
+    })
+    .where(which)
+    .returning(connectionColumns)
+  if (rows.length === 0) return rows
+  const connectionIds = rows.map((row) => row.id)
+  await transaction
+    .delete(externalAgentOAuthGrants)
+    .where(inArray(externalAgentOAuthGrants.connectionId, connectionIds))
+  await transaction
+    .delete(externalAgentSubscriptions)
+    .where(inArray(externalAgentSubscriptions.connectionId, connectionIds))
+  await transaction
+    .update(externalAgentDeliveries)
+    .set({ state: 'cancelled' })
+    .where(
+      and(
+        inArray(externalAgentDeliveries.connectionId, connectionIds),
+        inArray(externalAgentDeliveries.state, ['queued', 'sent'])
+      )
+    )
+  return rows
 }
 
 /**

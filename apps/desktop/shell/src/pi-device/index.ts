@@ -26,7 +26,12 @@ import {
   type AuthorizedSenderKey,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
-import { accountControlPeerId, createAccountControlGate } from './account-control-gate'
+import {
+  accountControlPeerId,
+  controllerLabel,
+  createAccountControlGate,
+  isOwnWindowEntry,
+} from './account-control-gate'
 import { nameControlGrants } from './control-grant-names'
 import { controlGrantsPath, createControlGrantStore } from './control-grants'
 import { createDirectDevHandler, type PeerDevHost } from './direct-dev'
@@ -351,6 +356,11 @@ export function createPiDeviceManager(
      * comparing both fingerprints. Without it this machine approves nothing.
      */
     confirmRelaySession?: (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision>
+    /**
+     * Whether this app's own window named the session key with this fingerprint as its own
+     * (self-relay-sessions.ts). That window is not asked about before it controls this machine.
+     */
+    isOwnWindow?: (sessionFingerprint: string) => boolean
     /**
      * Whether the person is at the app window, where they answer those prompts. While they are not,
      * an idle approval round waits longer (relay-approval-poll.ts); `wakeRelayApprovals` runs one
@@ -956,6 +966,11 @@ export function createPiDeviceManager(
         deviceId: pairing.runtimeNodeRefId,
         keyring: () => storedRelayKeyring(keyringStatePath, pairing),
         own: () => ownKeys,
+        ownWindow: (entry: AuthorizedSenderKey) =>
+          isOwnWindowEntry(entry, {
+            principalId: pairing.relay.principalId,
+            ...(options.isOwnWindow ? { isOwnWindow: options.isOwnWindow } : {}),
+          }),
         // A key the keyring lists asks this machine's person before it first controls it.
         ...(options.confirmRelaySession
           ? {
@@ -1588,10 +1603,6 @@ export function resolvePiHostBundle(
 }
 
 /**
- * The question this machine's person answers before a key the keyring lists first controls it: the
- * device by the name it was given (or a browser or phone session), whose it is, and its access.
- */
-/**
  * The prompt when Octy first sends this machine work (octy-gate.ts): the same control prompt any
  * other controller raises, named Octy, with Octy's key's code to compare.
  */
@@ -1613,6 +1624,10 @@ async function octyControlPrompt(
   }
 }
 
+/**
+ * The question this machine's person answers before a key the keyring lists first controls it: the
+ * machine by the name it was given, else what kind of session asks and whose it is, and its access.
+ */
 async function controlPrompt(
   input: KeyringInput,
   entry: AuthorizedSenderKey
@@ -1629,7 +1644,7 @@ async function controlPrompt(
     memberName: isSelf ? 'You' : 'A workspace member',
     isSelf,
     access: entry.scope === 'content' ? 'content' : 'commands',
-    label: name ?? (entry.kind === 'device' ? 'Another machine' : 'A browser or phone session'),
+    label: controllerLabel({ kind: entry.kind, isSelf, ...(name ? { name } : {}) }),
     sessionFingerprint: await piRelayKeyFingerprint(entry.signingPublicKey),
     deviceFingerprint: await piRelayKeyFingerprint(input.pairing.relay.primarySigningPublicKey),
     requestedAt: (input.now?.() ?? new Date()).toISOString(),

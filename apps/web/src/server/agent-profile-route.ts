@@ -18,6 +18,7 @@ import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
 import { ControlPlaneProxyError } from './control-plane-client'
 import { admitAgentProfilePin } from './agent-profile-pin'
 import { parseAgentProfileChange } from './agent-profile-request'
+import { readJsonRequest } from './bounded-request-body'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 
 type AgentProfileRouteDependencies = Readonly<{
@@ -90,12 +91,9 @@ export function agentProfileChange(
       dependencies.read(database, workspaceId, agentId, resolution.principal)
     )
     if (!agent) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-    const declaredSize = Number(request.headers.get('content-length') ?? 0)
-    if (declaredSize > 4096) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     const input = yield* Effect.tryPromise({
       try: async () => {
-        const text = await request.text()
-        return text.length <= 4096 ? parseAgentProfileChange(JSON.parse(text)) : null
+        return parseAgentProfileChange(await readJsonRequest(request, 4096))
       },
       catch: () => new WorkspaceRouteInvalidRequest(),
     })

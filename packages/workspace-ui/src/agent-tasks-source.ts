@@ -13,6 +13,7 @@ import type { TaskSummary } from '@adea-ai/types'
 import { createMemo } from 'solid-js'
 
 import type { AgentTasksSource } from './agent-tasks'
+import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { shortTitle } from './new-conversation-model'
 import { createClientRequestId } from './request-id'
 import { taskReopenTarget } from './task-reopen'
@@ -47,6 +48,8 @@ export function useAgentTasksSource(
   const completeTask = useCompleteTaskMutation(client, writeWorkspace)
   const reviewTask = useReviewTaskMutation(client, writeWorkspace)
   const followUp = useSetTaskFollowUpMutation(client, writeWorkspace)
+  // A reply whose answer was lost keeps its key, so trying it again cannot start a second turn.
+  const replies = createComposerSubmissionIdentity(() => `tasks:reply:${createClientRequestId()}`)
   const list = createMemo(() => settledData(tasks))
   const projectRows = createMemo(
     () => settledData(projects)?.map(({ id, name }) => ({ id, name })) ?? []
@@ -95,10 +98,11 @@ export function useAgentTasksSource(
       if (!ws || !channelId) throw new Error('This task has no conversation to reply in.')
       await client.createMessage(ws, channelId, {
         bodyText: text,
-        idempotencyKey: `tasks:reply:${createClientRequestId()}`,
+        idempotencyKey: replies.key({ channelId, bodyText: text, artifactIds: [], mentions: [] }),
         leadTurn: true,
         mentions: [],
       })
+      replies.reset(channelId)
     },
   }
 }

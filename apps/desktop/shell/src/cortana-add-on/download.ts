@@ -25,6 +25,8 @@ const MAX_MANIFEST_BYTES = 64 * 1024
 const MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024
 const METADATA_TIMEOUT_MS = 15_000
 const ARTIFACT_TIMEOUT_MS = 600_000
+/** How long a body may go without a byte, so a dead connection does not wait out the limit above. */
+const STALL_TIMEOUT_MS = 60_000
 
 /** Cortana's feed channel for the channel this app updates on. */
 export type CortanaReleaseFailure =
@@ -53,6 +55,8 @@ export type CortanaReleaseFeed = Readonly<{
   tempDir?: string
   /** This host's release platform; detected unless given. */
   platform?: InstallerPlatform | null
+  /** How long a download may go without a byte. */
+  stallMs?: number
 }>
 
 /** Which release: an exact tag, or the newest on the channel this app updates on. */
@@ -82,7 +86,8 @@ async function get(feed: CortanaReleaseFeed, path: string, timeoutMs: number): P
 async function stream(
   response: Response,
   limit: number,
-  chunk: (bytes: Uint8Array) => void
+  chunk: (bytes: Uint8Array) => void,
+  stallMs = STALL_TIMEOUT_MS
 ): Promise<number> {
   const length = response.headers.get('content-length')
   if (length !== null && Number(length) > limit) {
@@ -93,9 +98,15 @@ async function stream(
   const reader = response.body!.getReader()
   try {
     while (true) {
-      const { done, value } = await reader.read().catch(() => {
-        throw new ReleaseRefusal('release_unavailable')
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const stalled = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('stalled')), stallMs)
       })
+      const { done, value } = await Promise.race([reader.read(), stalled])
+        .catch(() => {
+          throw new ReleaseRefusal('release_unavailable')
+        })
+        .finally(() => clearTimeout(timer))
       if (done) break
       size += value.length
       if (size > limit) throw new ReleaseRefusal('asset_mismatch')
@@ -178,11 +189,16 @@ async function downloadArtifact(
   const hash = createHash('sha256')
   const file = openSync(path, 'wx', 0o600)
   try {
-    const size = await stream(response, asset.size, (bytes) => {
-      hash.update(bytes)
-      let offset = 0
-      while (offset < bytes.length) offset += writeSync(file, bytes, offset)
-    })
+    const size = await stream(
+      response,
+      asset.size,
+      (bytes) => {
+        hash.update(bytes)
+        let offset = 0
+        while (offset < bytes.length) offset += writeSync(file, bytes, offset)
+      },
+      feed.stallMs
+    )
     checkDigest(size, hash.digest('hex'), asset)
   } finally {
     closeSync(file)

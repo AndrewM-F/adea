@@ -19,6 +19,7 @@ import {
 import { Effect } from 'effect'
 import { parseLeadTurnMode } from './lead-turn-request'
 
+import { readJsonRequest } from './bounded-request-body'
 import { isConversationUuid, parseConversationParticipant } from './conversation-request'
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
@@ -36,6 +37,9 @@ export type ChannelMessagePostParams = Readonly<{
   channelId: string
   workspaceId: string
 }>
+
+/** One sealed message body (at most 1,400,000 characters) and the fields around it. */
+const MESSAGE_BODY_LIMIT = 2 * 1024 * 1024
 
 const invalidRequest = () => Effect.fail(new WorkspaceRouteInvalidRequest())
 
@@ -59,7 +63,8 @@ export function postChannelMessage(
         const hostMediatedChannel =
           request.headers.get('authorization')?.startsWith('Desktop ') ?? false
         const body = yield* Effect.tryPromise({
-          try: async () => (await request.json()) as Record<string, unknown>,
+          try: async () =>
+            (await readJsonRequest(request, MESSAGE_BODY_LIMIT)) as Record<string, unknown>,
           catch: () => new WorkspaceRouteInvalidRequest(),
         })
         const leadTurnMode = body && !Array.isArray(body) ? parseLeadTurnMode(body) : null

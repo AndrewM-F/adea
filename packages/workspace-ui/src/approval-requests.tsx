@@ -172,7 +172,7 @@ export function machineRequestWaitingCopy(requests: readonly ApprovalRequest[]):
 }
 
 /**
- * Opens a dialog once for each newly observed request about this machine: another machine joining
+ * Opens a dialog once each time a request about this machine starts waiting: another machine joining
  * its keyring, or a controller (Octy, another machine, a browser) asking to control it. Closed
  * while one still waits, a standing toast says so and reopens it, so the request is always in view.
  */
@@ -184,14 +184,16 @@ export function MachineApprovalPrompt(props: Parameters<typeof ApprovalRequests>
     setClosed(false)
     setOpen(true)
   }
-  const seen = new Set<string>()
+  let seen: ReadonlySet<string> = new Set()
   const waiting = () => props.requests.filter(machineRequest)
   createEffect(
     () => props.requests,
     (requests) => {
       const machines = requests.filter(machineRequest)
       const fresh = machines.some((request) => !seen.has(request.id))
-      for (const request of machines) seen.add(request.id)
+      // Only what waits now counts as seen: a request that ran out of time is asked again under the
+      // same id, and has to open the dialog again.
+      seen = new Set(machines.map((request) => request.id))
       if (fresh) show()
       else if (machines.length === 0) setOpen(false)
     }

@@ -4318,7 +4318,9 @@ A structured harness on the ACP lane asks the client before it runs a tool
   `approval.expired` when its run ends or is stopped, its session moves to
   another generation or is archived, the connection closes (the driver answers
   cancelled), or nobody answers within `HARNESS_APPROVAL_TIMEOUT_MS` (ten
-  minutes). A request the event log cannot admit is refused at once.
+  minutes). Held requests live in memory only, so the next start records one an
+  earlier app process still held as expired when it ends that run. A request the
+  event log cannot admit is refused at once.
 
 `packages/types/tests/dev-runtime-interactions.test.ts` pins the schema and
 wire boundary; `apps/desktop/tests/dev-runtime-interactions.test.ts` pins host

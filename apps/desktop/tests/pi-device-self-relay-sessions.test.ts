@@ -52,6 +52,24 @@ describe('the desktop window approves its own relay session', () => {
     await expect(sessions.register('x')).rejects.toThrow('relay_self_session_invalid')
   })
 
+  test('knows the keys its window named until the app closes, and no others', async () => {
+    let now = 0
+    const sessions = createSelfRelaySessions({ now: () => now })
+    expect(sessions.isOwnWindow('SESS-FPRT-0000-0001')).toBe(false)
+    await sessions.register('SESS-FPRT-0000-0001')
+    // The window may first drive this machine long after it opened.
+    now = SELF_RELAY_SESSION_TTL_MS * 10
+    expect(sessions.isOwnWindow('SESS-FPRT-0000-0001')).toBe(true)
+    expect(sessions.isOwnWindow('SESS-FPRT-0000-0002')).toBe(false)
+    // A control prompt is never answered here: the gate decides on the signed command.
+    expect(sessions.accepts(prompt({ kind: 'control' }))).toBe(false)
+    // An app that opened many workspaces forgets the oldest key.
+    for (let index = 100; index < 164; index += 1)
+      await sessions.register(`SESS-FPRT-0000-0${index}`)
+    expect(sessions.isOwnWindow('SESS-FPRT-0000-0001')).toBe(false)
+    expect(sessions.isOwnWindow('SESS-FPRT-0000-0163')).toBe(true)
+  })
+
   test('a registration expires, so a stale window key is not approved later', async () => {
     let now = 0
     const sessions = createSelfRelaySessions({ now: () => now })

@@ -516,6 +516,32 @@ test('the desktop approves its own session and pins only the workspace key it vo
   expect(elsewhere.calls).toEqual(['request:This desktop app'])
 })
 
+test('a window already approved names its key again, so this computer knows it after a relaunch', async () => {
+  const { approveOwnRelaySession } = await import('../../src/machine-relay')
+  const registered: string[] = []
+  const openedBefore = {
+    pinned: async () => true,
+    identity: async () => ({ keyId: 'key-1', fingerprint: 'SESS-FPRT-0000-0001' }),
+    approval: async () => ({ state: 'approved', keyring: {} }),
+  } as unknown as MachineRelaySession
+  const approve = (register: () => Promise<{ primaryFingerprint: string | null }>) =>
+    approveOwnRelaySession({
+      client: {} as AgentHqApiClient,
+      workspaceId: 'workspace',
+      service: {
+        register: (fingerprint) => {
+          registered.push(fingerprint)
+          return register()
+        },
+      },
+      session: openedBefore,
+    })
+  expect(await approve(async () => ({ primaryFingerprint: null }))).toBe(true)
+  expect(registered).toEqual(['SESS-FPRT-0000-0001'])
+  // A desktop that cannot take it leaves the window approved; its person is asked instead.
+  expect(await approve(() => Promise.reject(new Error('unavailable')))).toBe(true)
+})
+
 test('a pinned window whose key fell out of the keyring asks again instead of giving up', async () => {
   // The machine paired again (or an earlier request lapsed): the window still trusts the workspace
   // key, but its own key is pending. It used to stop there, unapproved until a relaunch.

@@ -33,7 +33,7 @@ import {
 } from '@adea-ai/types/pi-device-relay'
 import { keyringManagers } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { Cause, Data, Effect, Exit } from 'effect'
-import { readBoundedRequestBytesEffect } from './bounded-request-body'
+import { readBoundedRequestBytesEffect, readBoundedTextEffect } from './bounded-request-body'
 import { readRelayAccess, rememberRelayAccess, relayAccessCacheKey } from './relay-access-cache'
 import { provideRequestDatabase } from './database'
 import { desktopSessionCompanion } from './desktop-session-companion'
@@ -151,11 +151,9 @@ function routingFields(text: string): Readonly<Record<string, unknown>> | null {
   }
 }
 function readBodyEffect(request: Request): Effect.Effect<string | null> {
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const text = yield* settledStep(async () => request.text())
-      return text.length > 0 && text.length <= PI_DEVICE_RELAY_MAX_ENVELOPE ? text : null
-    })
+  return readBoundedTextEffect(request, PI_DEVICE_RELAY_MAX_ENVELOPE).pipe(
+    Effect.map((text) => text || null),
+    Effect.catch(() => Effect.succeed(null))
   )
 }
 /** The relay binding of the request: a test's injected namespace, else the worker's. */
@@ -1204,9 +1202,10 @@ export const handlePiDeviceRelayContentKeysProgram = (
           { headers: { 'cache-control': 'private, no-store' } }
         )
       }
-      const wraps = yield* Effect.promise(() => request.text())
-      if (wraps.length < 1 || wraps.length > MAX_CONTENT_KEY_WRAPS_BYTES)
-        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const wraps = yield* readBoundedTextEffect(request, MAX_CONTENT_KEY_WRAPS_BYTES).pipe(
+        Effect.mapError(() => new WorkspaceRouteInvalidRequest())
+      )
+      if (!wraps) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       // A manager starting a new content key version names it (`?creates=`); the relay keeps the
       // first manager's and refuses the next with 409, which re-reads and wraps that one instead.
       const creates = new URL(request.url).searchParams.get('creates')
@@ -1289,8 +1288,9 @@ export const handlePiDeviceRelaySessionApprovalsProgram = (
       const retry = new URL(request.url).searchParams.get('retry')
       if (retry !== null && !REQUEST_ID.test(retry))
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      const asked = yield* Effect.promise(() => request.text())
-      if (asked.length > 1024) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const asked = yield* readBoundedTextEffect(request, 1024).pipe(
+        Effect.mapError(() => new WorkspaceRouteInvalidRequest())
+      )
       const created = yield* relayObjectResponseEffect(
         access.namespace,
         access.workspaceId,
@@ -1617,8 +1617,10 @@ export const handleLeadTurnRelayProgram = (
       const operation = RELAY_LEAD_TURN_STEPS.find((step) => step === params.step)
       if (!operation || !UUID.test(params.intentId))
         return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      const text = yield* Effect.promise(() => request.text())
-      const body = text.length <= PI_DEVICE_RELAY_MAX_ENVELOPE * 2 ? routingFields(text) : null
+      const text = yield* readBoundedTextEffect(request, PI_DEVICE_RELAY_MAX_ENVELOPE * 2).pipe(
+        Effect.mapError(() => new WorkspaceRouteInvalidRequest())
+      )
+      const body = routingFields(text)
       if (!body) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const stored = yield* relayObjectResponseEffect(
         access.namespace,

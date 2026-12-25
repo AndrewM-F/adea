@@ -479,6 +479,12 @@ export type HarnessRuntimeRegistration = Readonly<{
   preferences: HarnessPreferenceAuthority
   /** Bounded run history store (test/ops seam). */
   history: RunHistoryStore
+  /**
+   * Whether the run's last turn was stopped before it finished, as its harness's own session says.
+   * The run's state cannot tell: a stopped turn waits for input like a finished one, and Pi exits
+   * with 0 after one (adea#499). Kept in memory, for runs this app has followed.
+   */
+  turnStopped(harnessRunId: string): boolean
   /** Runs waiting to continue after a usage limit resets (adea#403); absent when not opted in. */
   limitRecovery?: LimitRecoveryHost
   /**
@@ -650,6 +656,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
   /** Runs whose bound terminal's exit and status this register observes. */
   const observedTerminalRuns = new Set<string>()
+  /** Runs whose last turn was stopped before it finished; `turnStopped` in the registration. */
+  const stoppedTurns = new Set<string>()
+  const noteTurnEnd = (runId: string, stopReason: unknown) => {
+    if (stopReason === 'cancelled') stoppedTurns.add(runId)
+    else stoppedTurns.delete(runId)
+  }
 
   /**
    * Reasoning the native follower just read from a harness's own session log, by source event id:
@@ -1620,6 +1632,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       ) {
         // The turn ended (finished or cancelled): what it still asked can no longer matter.
         approvals.expireRun(params.run.id)
+        noteTurnEnd(params.run.id, (update as { stopReason?: unknown }).stopReason)
         const current = runs.get(params.run.id)
         if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
         try {
@@ -2125,11 +2138,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           sourceEventId: `native:user:${userKey}:${item.id}`,
         })
         recordedUsers.add(`native:user:${userKey}:${item.id}`)
+        stoppedTurns.delete(run.id)
         moveRun('working')
         return
       }
       producer.observe(item.update)
-      if (item.update['sessionUpdate'] === 'prompt_response') moveRun('awaiting_input')
+      if (item.update['sessionUpdate'] === 'prompt_response') {
+        noteTurnEnd(run.id, item.update['stopReason'])
+        moveRun('awaiting_input')
+      }
     }
     const onFound = () =>
       appendEventFact({
@@ -2610,6 +2627,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const session = input.resolveSession(run.runtimeSessionId)
       if (session) {
         try {
+          // After a restart nothing holds what an earlier app process recorded as waiting.
+          approvals.expireRecorded({ session, harnessRunId: run.id })
           appendEventFact({
             session,
             harnessRunId: run.id,
@@ -4616,6 +4635,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     events,
     preferences,
     history: runs,
+    turnStopped: (harnessRunId) => stoppedTurns.has(harnessRunId),
     ...(limitRecoveryHost ? { limitRecovery: limitRecoveryHost } : {}),
     ingestSessionPublish,
     discoveredFamilies,

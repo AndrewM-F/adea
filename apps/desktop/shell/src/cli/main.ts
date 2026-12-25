@@ -980,6 +980,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           install,
           check,
           environment: io.environment,
+          dataDir,
+          ...(io.home ? { home: io.home } : {}),
           ...(io.updateKeys ? { keys: io.updateKeys } : {}),
           ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
           ...(io.updateRun ? { run: io.updateRun } : {}),

@@ -71,10 +71,7 @@ export function agentCreateProgram(
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const input = yield* Effect.tryPromise({
         try: async () => {
-          if (Number(request.headers.get('content-length') ?? 0) > 65_536) throw new RangeError()
-          const body = await request.text()
-          if (body.length > 65_536) throw new RangeError()
-          return JSON.parse(body) as ApiAgentCreateInput
+          return (await readJsonRequest(request, 65_536)) as ApiAgentCreateInput
         },
         catch: () => new WorkspaceRouteInvalidRequest(),
       })
@@ -302,12 +299,9 @@ export function agentProjectProgram(
 /** Provisioning takes no fields: an empty JSON object, within 512 bytes, and nothing else. */
 async function isEmptyObjectBody(request: Request): Promise<boolean> {
   try {
-    if (Number(request.headers.get('content-length') ?? 0) > 512) return false
-    const text = await request.text()
-    if (text.length > 512) return false
-    const body = JSON.parse(text)
+    const body = await readJsonRequest(request, 512)
     return (
-      Boolean(body) &&
+      body !== null &&
       typeof body === 'object' &&
       !Array.isArray(body) &&
       Object.keys(body).length === 0

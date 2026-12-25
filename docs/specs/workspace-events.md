@@ -471,7 +471,8 @@ cross-workspace status").
   one root read and one publication gate per page, not per thread.
 - **Changes follow visibility.** Editing or deleting a message the caller cannot see is refused as
   `Message unavailable` before any version check, so a wrong version reveals nothing and nothing
-  changes. A lead turn on a message the caller cannot see is `Lead turn unavailable`.
+  changes. An edited message keeps its sender's name, so only that sender may edit it; anyone else,
+  an owner or admin included, gets the same refusal. A lead turn on a message the caller cannot see is `Lead turn unavailable`.
 - **Search fills its window from visible matches.** Matching messages are read in sequence order
   and gated a page at a time until the page's window is full, or the scan budget (5051 raw rows)
   is spent. A hidden publication or a reply in a hidden thread never takes a place in the window.

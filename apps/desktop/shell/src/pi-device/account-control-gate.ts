@@ -8,15 +8,23 @@
 // answer, its commands are refused as pending (`CONTROL_GRANT_PENDING`). Approved, the key is
 // granted the access the keyring gives it (`via: account`); denied, a revoked grant records the
 // answer, so it is not asked again. A prompt left unanswered is not raised again for that key for
-// ten minutes (`ASK_AGAIN_AFTER_MS`), so a listed key cannot keep a prompt on screen. Only a command the key really signed asks: the envelope's
-// signature is checked against the keyring first, so Adea cannot raise a prompt, let alone a grant,
-// in another key's name. Grants are kept by key (`key:<senderKeyId>`), never by a device id a
-// header names. Keys approved before this machine first ran a gate are carried in once (`carryIn`),
-// as the direct listener does; later keys are asked about.
+// ten minutes (`ASK_AGAIN_AFTER_MS`), so a listed key cannot keep a prompt on screen. Only a command
+// the key really signed asks: the envelope's signature is checked against the keyring first, so Adea
+// cannot raise a prompt, let alone a grant, in another key's name.
+//
+// This app's own window is the one session that is never asked about: it already runs this machine,
+// and it named its key over the desktop bridge (self-relay-sessions.ts). Its first signed command
+// grants it, and the person can revoke that like any other grant.
+//
+// Grants are kept by key (`key:<senderKeyId>`), never by a device id a header names. Keys approved
+// before this machine first ran a gate are carried in once (`carryIn`), as the direct listener does;
+// later keys are asked about.
 import {
   verifyAuthenticatedRelayCommandSender,
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
+
+import { piRelayKeyFingerprint } from '../../../../../packages/types/src/pi-device-relay'
 
 import {
   createControlGate,
@@ -34,6 +42,41 @@ export type AccountControlGate = (envelope: string) => Promise<ControlRefusal | 
 /** The peer id an account grant is kept under: the key that signs, whatever device it names. */
 export function accountControlPeerId(entry: Pick<KeyringEntry, 'senderKeyId'>): string {
   return `key:${entry.senderKeyId}`
+}
+
+/** What the grant of this app's own window reads as in Settings › Machines. */
+export const OWN_WINDOW_LABEL = 'This desktop app'
+
+/**
+ * Whether a keyring entry is the session of this app's own window: the person's own session, not a
+ * machine or another member, whose key the window named as its own (self-relay-sessions.ts).
+ */
+export async function isOwnWindowEntry(
+  entry: Pick<KeyringEntry, 'kind' | 'principalId' | 'signingPublicKey'>,
+  input: Readonly<{
+    principalId: string
+    isOwnWindow?: (sessionFingerprint: string) => boolean
+  }>
+): Promise<boolean> {
+  return (
+    entry.kind === 'session' &&
+    entry.principalId === input.principalId &&
+    input.isOwnWindow?.(await piRelayKeyFingerprint(entry.signingPublicKey)) === true
+  )
+}
+
+/**
+ * Who a control prompt says is asking: a machine by its name, else what kind of session and whose.
+ * A session's own label is never shown: it names itself, so another one could call itself this app.
+ */
+export function controllerLabel(
+  input: Readonly<{ kind: KeyringEntry['kind']; isSelf: boolean; name?: string }>
+): string {
+  if (input.name) return input.name
+  if (input.kind === 'device') return 'Another machine'
+  return input.isSelf
+    ? 'Another browser, phone or ADEA window signed in as you'
+    : 'browser, phone or ADEA window'
 }
 
 /** How long a key whose prompt went unanswered waits before it may raise another. */
@@ -55,6 +98,11 @@ export function createAccountControlGate(
      * is refused.
      */
     ask?: (entry: KeyringEntry) => Promise<RelayApprovalDecision>
+    /**
+     * Whether the entry is the session of this app's own window. Only read for a key that really
+     * signed the command and that this machine's person never answered about.
+     */
+    ownWindow?: (entry: KeyringEntry) => Promise<boolean>
     now?: () => Date
   }>
 ): AccountControlGate {
@@ -103,13 +151,8 @@ export function createAccountControlGate(
     const sender = envelopeSender(envelope)?.senderKeyId
     const entry = sender === undefined ? undefined : firstSeen.get(sender)
     if (sender !== undefined) firstSeen.delete(sender)
-    if (!entry || !input.ask) return refusal
+    if (!entry || (!input.ask && !input.ownWindow)) return refusal
     if (denied.has(entry.senderKeyId)) return { status: 403, code: 'CONTROL_GRANT_REVOKED' }
-    const until = quiet.get(entry.senderKeyId)
-    if (until !== undefined) {
-      if (clock() < until) return refusal
-      quiet.delete(entry.senderKeyId)
-    }
     try {
       const signer = await verifyAuthenticatedRelayCommandSender({
         envelope: JSON.parse(envelope) as unknown,
@@ -121,6 +164,25 @@ export function createAccountControlGate(
       if (signer.senderKeyId !== entry.senderKeyId) return refusal
     } catch {
       return refusal
+    }
+    if (await input.ownWindow?.(entry).catch(() => false)) {
+      // The answer that counts is the store's: a revocation made meanwhile stands.
+      if (!input.store.find(accountControlPeerId(entry), input.workspaceId))
+        input.store.grant(
+          await grantForEntry(entry, {
+            workspaceId: input.workspaceId,
+            via: 'account',
+            label: OWN_WINDOW_LABEL,
+            peerId: accountControlPeerId,
+          })
+        )
+      return gate(envelope)
+    }
+    if (!input.ask) return refusal
+    const until = quiet.get(entry.senderKeyId)
+    if (until !== undefined) {
+      if (clock() < until) return refusal
+      quiet.delete(entry.senderKeyId)
     }
     if (!asking.has(entry.senderKeyId)) {
       asking.add(entry.senderKeyId)

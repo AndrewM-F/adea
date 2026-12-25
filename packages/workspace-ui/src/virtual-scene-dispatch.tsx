@@ -11,6 +11,7 @@ import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { createSignal, Show } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
+import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { isWorkspaceLeadConversation } from './lead-conversation-model'
 import { leadTurnMachineMismatchCopy, leadTurnMessageConflictCopy } from './lead-turn-presentation'
 import { leadTurnRefusalState } from './lead-turn-state'
@@ -68,6 +69,8 @@ export function VirtualSceneDispatch(props: {
     () => props.workspaceId,
     () => props.leadChannel?.id ?? ''
   )
+  // A send whose answer was lost keeps its key, so trying it again cannot start a second turn.
+  const identity = createComposerSubmissionIdentity(createClientRequestId)
   const [open, setOpen] = createSignal(false)
   const [draft, setDraft] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
@@ -96,10 +99,16 @@ export function VirtualSceneDispatch(props: {
     try {
       await createMessage.mutateAsync({
         bodyText,
-        idempotencyKey: createClientRequestId(),
+        idempotencyKey: identity.key({
+          channelId: channel.id,
+          bodyText,
+          artifactIds: [],
+          mentions: [],
+        }),
         mentions: [],
         leadTurn: true,
       })
+      identity.reset()
       setDraft('')
       setOpen(false)
       setSent(true)

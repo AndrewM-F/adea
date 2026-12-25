@@ -85,6 +85,9 @@ function requestedChange(event: RuntimeEvent): NamedApproval | undefined {
     : undefined
 }
 
+/** Each event as last named, so naming a turn's events again keeps the same objects. */
+const namedEvents = new WeakMap<RuntimeEvent, Readonly<{ prompt: string; event: RuntimeEvent }>>()
+
 /** A turn's events with each machine change naming its machine; the same list when none does. */
 export function nameApprovalEvents(
   events: readonly RuntimeEvent[],
@@ -94,10 +97,15 @@ export function nameApprovalEvents(
   let changed = false
   const named = events.map((event) => {
     const change = requestedChange(event)
-    const prompt = change && nameApprovalMachines([change], names)[0]!.prompt
-    if (!change || prompt === change.prompt) return event
+    if (!change) return event
+    const { prompt } = nameApprovalMachines([change], names)[0]!
+    if (prompt === change.prompt) return event
     changed = true
-    return { ...event, payload: { ...(event.payload as object), prompt } } as RuntimeEvent
+    const known = namedEvents.get(event)
+    if (known && known.prompt === prompt) return known.event
+    const renamed = { ...event, payload: { ...(event.payload as object), prompt } } as RuntimeEvent
+    namedEvents.set(event, { prompt, event: renamed })
+    return renamed
   })
   return changed ? named : events
 }

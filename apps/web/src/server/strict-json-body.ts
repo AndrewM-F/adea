@@ -1,9 +1,8 @@
-/** A request's JSON body, refused with a `RangeError` when it is longer than `max`. */
+import { readBoundedText } from './bounded-request-body'
+
+/** A request's JSON body, cut off and refused while it arrives once it is longer than `max` bytes. */
 export async function readLimitedJson(request: Request, max: number): Promise<unknown> {
-  if (Number(request.headers.get('content-length') ?? 0) > max) throw new RangeError()
-  const text = await request.text()
-  if (text.length > max) throw new RangeError()
-  return JSON.parse(text)
+  return JSON.parse(await readBoundedText(request, max))
 }
 
 export const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>

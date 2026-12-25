@@ -8,6 +8,8 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { PeerDevAnswer } from '@adea-ai/types/peer-dev-answer'
 import type { PeerDevRequest } from '@adea-ai/types/peer-dev'
 
+import type { SelfRelaySessionService } from './platform'
+
 /** One of the workspace's machines, as the relay sees it now. */
 export type AccountPeerMachine = Readonly<{
   /** `account:` and the Adea runtime node id. */
@@ -30,16 +32,27 @@ export const ACCOUNT_PEER_PREFIX = 'account:'
 
 const links = new Map<string, AccountPeerLink>()
 
-/** Publishes, or with null withdraws, the relay route of one workspace. */
-export function publishAccountPeerLink(workspaceId: string, client: AgentHqApiClient | null): void {
+/**
+ * Publishes, or with null withdraws, the relay route of one workspace. In the desktop app, `service`
+ * is told the window's own key before anything is sent, so this computer knows its window's commands
+ * from another session's.
+ */
+export function publishAccountPeerLink(
+  workspaceId: string,
+  client: AgentHqApiClient | null,
+  service?: SelfRelaySessionService
+): void {
   if (!client) {
     links.delete(workspaceId)
     return
   }
   let created: Promise<AccountPeerLink> | undefined
   const link = () =>
-    (created ??= import('./machine-relay').then(({ createAccountPeerLink }) =>
-      createAccountPeerLink({ client, workspaceId })
+    (created ??= import('./machine-relay').then(
+      async ({ createAccountPeerLink, registerOwnSession }) => {
+        if (service) await registerOwnSession({ client, workspaceId, service })
+        return createAccountPeerLink({ client, workspaceId })
+      }
     ))
   links.set(workspaceId, {
     machines: async () => (await link()).machines(),

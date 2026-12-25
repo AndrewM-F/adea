@@ -10,6 +10,9 @@ import type { RelaySessionApprovalPrompt } from './relay-keyring'
 /** How long a registered session waits to be approved before the window has to register again. */
 export const SELF_RELAY_SESSION_TTL_MS = 10 * 60_000
 
+/** One key per workspace the window opened; the oldest are forgotten, and are asked about again. */
+const MAX_WINDOW_KEYS = 64
+
 const FINGERPRINT = /^[A-Za-z0-9 :_-]{8,128}$/
 
 export function createSelfRelaySessions(
@@ -28,6 +31,10 @@ export function createSelfRelaySessions(
   const now = options.now ?? Date.now
   const registered = new Map<string, number>()
   const approvedBy = new Map<string, string>()
+  // Every key this app's window named as its own since the app started, newest last. Unlike a
+  // registration, which only waits for the keyring loop, this does not lapse: the window may send
+  // its first command to this machine hours after it opened.
+  const windowKeys = new Set<string>()
   const live = (fingerprint: string) => {
     const at = registered.get(fingerprint)
     if (at === undefined) return false
@@ -62,6 +69,13 @@ export function createSelfRelaySessions(
       sessionFingerprint: string
     ): Promise<Readonly<{ primaryFingerprint: string | null }>> {
       if (!FINGERPRINT.test(sessionFingerprint)) throw new Error('relay_self_session_invalid')
+      windowKeys.delete(sessionFingerprint)
+      windowKeys.add(sessionFingerprint)
+      if (windowKeys.size > MAX_WINDOW_KEYS)
+        for (const oldest of windowKeys) {
+          windowKeys.delete(oldest)
+          break
+        }
       sweep()
       if (!live(sessionFingerprint)) registered.set(sessionFingerprint, now())
       const approved = approvedBy.get(sessionFingerprint)
@@ -70,6 +84,11 @@ export function createSelfRelaySessions(
       if (durable !== null) approvedBy.set(sessionFingerprint, durable)
       return { primaryFingerprint: durable }
     },
+    /**
+     * Whether this app's own window named the key as its session since the app started. Only the
+     * window reaches `register` (the desktop bridge), so no browser, phone or other machine can.
+     */
+    isOwnWindow: (sessionFingerprint: string): boolean => windowKeys.has(sessionFingerprint),
     /**
      * True for this app's own window session: the person's own (`isSelf`) session request whose
      * key the window registered. Any other request (another member, a device, an unknown key) is

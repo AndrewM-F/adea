@@ -8,6 +8,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
+const { ChatHistoryRail } = await import('../src/chat/chat-history-rail')
 const { ChatTranscript } = await import('../src/chat/chat-transcript')
 const { nativeClaudeTurnEvents } = await import('../src/chat/visual-fixture-data')
 const { pause } = await import('./until')
@@ -40,6 +41,8 @@ function draw(events: readonly RuntimeEvent[]) {
     },
   }
 }
+
+const at = (top: number, height: number) => () => ({ top, height }) as DOMRect
 
 describe('message history rail', () => {
   test('one line per message, labelled with its words, that jumps to the message', async () => {
@@ -92,6 +95,72 @@ describe('message history rail', () => {
       expect(view.host.querySelector('[data-chat-column]')?.className ?? '').not.toContain('ps-8')
     } finally {
       view.dispose()
+    }
+  })
+
+  test('a long thread marks the message being read with one search of the thread per frame', async () => {
+    const host = document.createElement('div')
+    const scroller = document.createElement('div')
+    document.body.append(host, scroller)
+    let scrolled = 0
+    scroller.getBoundingClientRect = at(0, 1000)
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 40_000 },
+      clientHeight: { value: 1000 },
+      scrollTop: { get: () => scrolled },
+    })
+    // Every message is 100 px tall; the third is not on the page.
+    const items = Array.from({ length: 400 }, (_, index) => ({
+      key: `turn-${index}`,
+      kind: 'message' as const,
+      target: { attribute: 'data-anchor-id' as const, value: `turn-${index}` },
+      text: `Message ${index}`,
+    }))
+    let rects = 0
+    for (const [index, item] of items.entries()) {
+      if (index === 2) continue
+      const element = document.createElement('div')
+      element.setAttribute('data-anchor-id', item.key)
+      element.getBoundingClientRect = () => {
+        rects++
+        return at(index * 100 - scrolled, 100)()
+      }
+      scroller.append(element)
+    }
+    let searches = 0
+    const search = scroller.querySelectorAll.bind(scroller)
+    scroller.querySelectorAll = ((selector: string) => {
+      searches++
+      return search(selector)
+    }) as typeof scroller.querySelectorAll
+    const dispose = render(
+      () => <ChatHistoryRail items={() => items} scroller={() => scroller} />,
+      host
+    )
+    const current = () => host.querySelector('[data-current]')?.getAttribute('aria-label')
+    const scrollTo = async (top: number) => {
+      scrolled = top
+      searches = rects = 0
+      scroller.dispatchEvent(new Event('scroll'))
+      await settle()
+    }
+    try {
+      await settle()
+      // The reading line is 300 px down the box.
+      expect(current()).toContain('Message 3')
+      await scrollTo(20_000)
+      expect(current()).toContain('Message 203')
+      expect(searches).toBe(1)
+      expect(rects).toBeLessThan(12)
+      await scrollTo(39_000)
+      expect(current()).toContain('Message 399')
+      // A message above the reading line that is not on the page is passed over.
+      await scrollTo(-50)
+      expect(current()).toContain('Message 1')
+    } finally {
+      dispose()
+      host.remove()
+      scroller.remove()
     }
   })
 })

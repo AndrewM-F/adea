@@ -130,7 +130,9 @@ export function createOperatorApproval(
       if (readRelayApprovals(input.dataDir).decisions[code] !== undefined) return settle(code)
       await sleep(pollMs)
     }
-    settle(code)
+    // An answer given after the last look and before the deadline was told "Approved." or "Denied.".
+    const answered = settle(code)
+    if (answered !== false) return answered
     input.log(`the session request ${code} was not answered in time and was declined`)
     return false
   }
@@ -349,6 +351,7 @@ export function startServe(options: ServeOptions): ServeHandle {
         ...(devRuntime ? { devRuntime: 'headless' } : {}),
         ...(stopRequestId ? { stopRequestId } : {}),
         displayName,
+        version: options.softwareVersion,
         startedAt,
         updatedAt: new Date(now()).toISOString(),
       }

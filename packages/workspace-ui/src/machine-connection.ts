@@ -251,7 +251,7 @@ export function createMachineConnection(options: {
     () => [options.workspaceId(), options.userId(), localRoute()] as const,
     ([workspaceId, userId]) => {
       if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) return
-      publishAccountPeerLink(workspaceId, options.client)
+      publishAccountPeerLink(workspaceId, options.client, options.selfRelaySession)
       return () => publishAccountPeerLink(workspaceId, null)
     }
   )

@@ -29,6 +29,8 @@ export function ThreadPanel(props: {
   draft: string
   onClose: () => void
   onDraftChange: (value: string) => void
+  /** A reply was taken after this thread closed. */
+  onDraftSent?: (bodyText: string) => void
   onOpenTask: (taskId: string) => void
   onMarkRead: (lastReadSequence: number) => Promise<void>
   onMarkUnread: () => Promise<void>
@@ -168,6 +170,7 @@ export function ThreadPanel(props: {
       channelId={`thread-${props.root.id}`}
       draft={props.draft}
       onDraftChange={props.onDraftChange}
+      onSentElsewhere={(_channelId, bodyText) => props.onDraftSent?.(bodyText)}
       onSubmit={submit}
       replyTo={{
         label: props.root.bodyText?.slice(0, 56) || 'private message',

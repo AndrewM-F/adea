@@ -20,6 +20,8 @@ import {
 import type { ExternalAgentIssuedTokens, ExternalAgentOAuthClientRecord } from '@adea-ai/db'
 import { isRecord } from './is-record'
 
+import { readBoundedText } from './bounded-request-body'
+
 export type ExternalAgentOAuthStore = Readonly<{
   registerClient(input: ExternalAgentOAuthClientRecord): Promise<ExternalAgentOAuthClientRecord>
   client(clientId: string): Promise<ExternalAgentOAuthClientRecord | undefined>
@@ -135,10 +137,7 @@ function isRedirectUri(value: unknown): value is string {
 }
 
 async function readJson(request: Request): Promise<unknown> {
-  if (Number(request.headers.get('content-length') ?? 0) > BODY_MAX_BYTES) throw new RangeError()
-  const text = await request.text()
-  if (text.length > BODY_MAX_BYTES) throw new RangeError()
-  return JSON.parse(text)
+  return JSON.parse(await readBoundedText(request, BODY_MAX_BYTES))
 }
 
 /** POST /api/oauth/external-agents/register */
@@ -342,10 +341,7 @@ export async function externalAgentAuthorizeResponse(
     return new Response(null, { status: 405, headers: { allow: 'GET, POST' } })
   let form: URLSearchParams
   try {
-    if (Number(request.headers.get('content-length') ?? 0) > BODY_MAX_BYTES) throw new RangeError()
-    const text = await request.text()
-    if (text.length > BODY_MAX_BYTES) throw new RangeError()
-    form = new URLSearchParams(text)
+    form = new URLSearchParams(await readBoundedText(request, BODY_MAX_BYTES))
   } catch {
     return problemPage('The request is too long.')
   }
@@ -429,10 +425,7 @@ export async function externalAgentTokenResponse(
 ): Promise<Response> {
   let form: URLSearchParams
   try {
-    if (Number(request.headers.get('content-length') ?? 0) > BODY_MAX_BYTES) throw new RangeError()
-    const text = await request.text()
-    if (text.length > BODY_MAX_BYTES) throw new RangeError()
-    form = new URLSearchParams(text)
+    form = new URLSearchParams(await readBoundedText(request, BODY_MAX_BYTES))
   } catch {
     return oauthError('invalid_request', 'The body must be form-encoded')
   }

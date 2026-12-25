@@ -1158,6 +1158,9 @@ export async function editMessage(
     // A message the writer cannot see is unavailable to change, before any version check can tell.
     if ((await filterVisibleMessageRows(transaction, [message])).length === 0)
       throw new Error('Message unavailable')
+    // The message goes on carrying its sender's name, so nobody else may change its words.
+    if (message.senderKind !== 'user' || message.senderUserId !== principal.userId)
+      throw new Error('Message unavailable')
     if (message.deletedAt) throw new Error('Message unavailable')
     if (message.version !== expectedVersion) throw new Error('Message version conflict')
     if (

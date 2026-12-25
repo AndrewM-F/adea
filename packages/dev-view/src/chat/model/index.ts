@@ -38,7 +38,13 @@ import type {
 } from './types'
 import { normalizeChatDraft } from '../draft'
 import { eventIdentity, openRuntimeEventStream, type RuntimeEventStream } from './event-stream'
-import { createFollowUpQueuePort, type FollowUpQueuePort } from './follow-ups'
+import type { FollowUpQueueSnapshot } from '@adea-ai/types/dev-runtime-follow-ups'
+import {
+  createFollowUpQueuePort,
+  definitelyRefused,
+  type FollowUpIdentity,
+  type FollowUpQueuePort,
+} from './follow-ups'
 import { createSteerPort, type SteerPort } from './steer'
 import { createCheckpointRestorePort, type CheckpointRestorePort } from './checkpoint-restore'
 import { createAttachmentPort, type AttachmentPort } from './attachments'
@@ -790,6 +796,60 @@ export function createChatConversationModel(
   }
   const followUps = createFollowUpQueuePort(service, scope, { now, randomId })
   const steer = createSteerPort(service, scope, { now, randomId })
+  /**
+   * A message whose send has not finished, by session. The person sends it again when the answer
+   * is lost or the hand-over fails; the same key, id and version then make the host answer for
+   * the message it already holds instead of queueing it a second time.
+   */
+  const unfinishedSends = new Map<
+    string,
+    Readonly<{ fingerprint: string; key: string; messageId: string; version: number }>
+  >()
+  const enqueueOnce = async (
+    identity: FollowUpIdentity,
+    text: string,
+    attachmentIds: readonly string[]
+  ): Promise<FollowUpQueueSnapshot> => {
+    const session = identity.runtimeSessionId
+    const fingerprint = JSON.stringify([identity.generation, text, attachmentIds])
+    const enqueue = async (attempt: { key: string; messageId: string; version: number }) => {
+      try {
+        return await followUps.enqueue(identity, {
+          expectedVersion: attempt.version,
+          messageId: attempt.messageId,
+          text,
+          idempotencyKey: attempt.key,
+          ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+        })
+      } catch (error) {
+        if (definitelyRefused(error)) unfinishedSends.delete(session)
+        throw error
+      }
+    }
+    const unfinished = unfinishedSends.get(session)
+    if (unfinished?.fingerprint === fingerprint) {
+      const held = await enqueue(unfinished).catch((error: unknown) => {
+        // The host looks for the key before the version: a stale repeat never landed.
+        if (error instanceof ChatRuntimeError && error.code === 'stale_version') return undefined
+        throw error
+      })
+      if (
+        held?.items.some((item) => item.id === unfinished.messageId) ||
+        held?.lastDelivery?.messageId === unfinished.messageId
+      )
+        return held!
+      // Never landed, or taken out of the queue since: this is a new message.
+    }
+    const queued = await followUps.read(identity)
+    const attempt = {
+      fingerprint,
+      key: `send-${randomId()}`.replace(/[^\x21-\x7e]/g, '-').slice(0, 128),
+      messageId: `msg-${randomId()}`.replace(/[^\x21-\x7e]/g, '-').slice(0, 128),
+      version: queued.version,
+    }
+    unfinishedSends.set(session, attempt)
+    return enqueue(attempt)
+  }
   const send = async (
     runtimeSessionId: string,
     text: string,
@@ -823,15 +883,12 @@ export function createChatConversationModel(
     // No dedicated input transport: a message joins the session's follow-up queue and is handed
     // over as soon as the harness is waiting for it; while it is busy the message stays queued.
     const identity = { runtimeSessionId, generation: conversation.generation }
-    const queued = await followUps.read(identity)
-    const enqueued = await followUps.enqueue(identity, {
-      expectedVersion: queued.version,
-      messageId: `msg-${randomId()}`.replace(/[^\x21-\x7e]/g, '-').slice(0, 128),
-      text: input.text,
-      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-    })
-    if (enqueued.delivery === 'ready')
+    const enqueued = await enqueueOnce(identity, input.text, attachmentIds)
+    // A repeated send whose message was handed over already leaves nothing to deliver.
+    const messageId = unfinishedSends.get(runtimeSessionId)?.messageId
+    if (enqueued.delivery === 'ready' && enqueued.items.some((item) => item.id === messageId))
       await followUps.deliver(identity, { expectedVersion: enqueued.version })
+    unfinishedSends.delete(runtimeSessionId)
   }
   const openTranscript = async (
     runtimeSessionId: string,

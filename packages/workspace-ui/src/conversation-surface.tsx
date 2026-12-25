@@ -7,11 +7,12 @@ import type {
 } from '@adea-ai/types'
 import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
+import { MutationObserver, useQueryClient } from '@tanstack/solid-query'
 import {
+  messageMutationOptions,
   settledConversationPage,
   useArtifactBackfill,
   useArtifactOlderPages,
-  useCreateMessageMutation,
   useFetchMessagePage,
   useMessageListQuery,
   usePrefetchThreadMessages,
@@ -37,7 +38,7 @@ import { Portal, type JSX } from '@solidjs/web'
 
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   ConversationPane,
@@ -72,6 +73,7 @@ import {
   withOlderPage,
   withTailPage,
 } from './transcript-history'
+import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { createTranscriptWindow } from './transcript-window'
 import { shownInTranscript } from './octy-proactive-model'
@@ -226,6 +228,16 @@ const dayFormatter = new Intl.DateTimeFormat(undefined, {
 /** How long voice mode waits for an Agent's reply before it stops waiting. */
 const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
 
+/**
+ * A message was taken after its composer moved to another conversation or closed: its draft (kept
+ * under its channel id, or `thread:<root id>`) goes too, unless it was written over since. Left
+ * there, it read as not sent, and sending it again posted the message twice.
+ */
+function clearSentDraft(draftKey: string, bodyText: string) {
+  const store = workspaceStore.getState()
+  if (store.drafts[draftKey]?.trim() === bodyText) store.setDraft(draftKey, '')
+}
+
 export { LeadApprovalAuthorityProvider } from './lead-approval-authority'
 
 export function ConversationSurface(props: {
@@ -331,18 +343,32 @@ export function ConversationSurface(props: {
     // Retry prepares the turn the controls show, so only its message offers it.
     setNotSentRetry(send.refused ? { messageId: send.messageId, retry: send.retry } : null)
   }
+  // By refused message: a resend whose answer was lost keeps its key, so it is not posted twice.
+  const resends = createComposerSubmissionIdentity(createClientRequestId)
   /** Sends a refused lead turn's message again, as a new message with the current model pick. */
   const sendAgain = async (messageId: string) => {
     const original = messages().find((message) => message.id === messageId)
     if (!original?.bodyText) return
-    await submit({
+    const content = {
       artifactIds: original.artifactIds ?? [],
       bodyText: original.bodyText,
-      idempotencyKey: createClientRequestId(),
       mentions: original.mentions ?? [],
-    }).catch((error: unknown) => {
-      setOpeningFailure({ channelId: original.channelId, message: composerFailureMessage(error) })
-    })
+    }
+    await submit({
+      ...content,
+      idempotencyKey: resends.key({
+        channelId: messageId,
+        ...content,
+        submissionContext: submissionContext(),
+      }),
+    }).then(
+      ({ clearDraft, sent }) => {
+        if (clearDraft || sent) resends.reset(messageId)
+      },
+      (error: unknown) => {
+        setOpeningFailure({ channelId: original.channelId, message: composerFailureMessage(error) })
+      }
+    )
   }
   const retryOf = (messageId: string) => {
     const value = notSentRetry()
@@ -456,11 +482,7 @@ export function ConversationSurface(props: {
     () => props.workspaceId,
     () => props.channel?.id
   )
-  const createMessage = useCreateMessageMutation(
-    () => props.client,
-    () => props.workspaceId,
-    () => props.channel?.id ?? ''
-  )
+  const queryClient = useQueryClient()
 
   // Channel bookkeeping and page application are deliberately one effect. Two
   // effects race: Solid applies a cached query's result to the store before the
@@ -830,6 +852,7 @@ export function ConversationSurface(props: {
               draft={props.threadDraft}
               onClose={() => props.onThreadChange(null)}
               onDraftChange={props.onThreadDraftChange}
+              onDraftSent={(bodyText) => clearSentDraft(`thread:${rootId}`, bodyText)}
               onOpenTask={props.onOpenTask}
               onMarkRead={(sequence) => props.onMarkThreadRead(rootId, sequence)}
               onMarkUnread={() => props.onMarkThreadUnread(rootId)}
@@ -851,6 +874,12 @@ export function ConversationSurface(props: {
     props.threadRootMessageId && !threadHost() ? threadPanel() : undefined
   )
 
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
+  /** The last message a running turn took, by its key (see `submit`). */
+  let steeredKey: string | undefined
   /**
    * `pickedChoices` stands in for the requested choices when the caller has just set them: a signal read
    * right after its write still returns the earlier value until the next flush.
@@ -869,7 +898,8 @@ export function ConversationSurface(props: {
     // Who a group message addresses is chosen explicitly and resolved by identity, never by typed
     // name: the picker's Agents, then the group's Agents picked from the @ list.
     const groupAddressing = isActiveGroup() ? addressing() : undefined
-    const addressedAgentIds = isActiveGroup()
+    const activeGroup = isActiveGroup()
+    const addressedAgentIds = activeGroup
       ? groupAddressedAgentIds(
           props.channel,
           groupAddressing?.recipients() ?? [],
@@ -883,6 +913,13 @@ export function ConversationSurface(props: {
       props.workspaceId === submittedWorkspaceId &&
       props.channel?.id === submittedChannelId &&
       audienceEpoch() === submittedAudienceEpoch
+    // Names the conversation a send did not leave from, for a person who has moved on from it.
+    const conversationName = directAgent()?.name ?? props.channel?.title
+    const toastNotSent = (error?: unknown) =>
+      notifyError(composerFailureMessage(error), {
+        key: `composer-not-sent:${submittedChannelId}`,
+        ...(conversationName ? { description: conversationName } : {}),
+      })
     const createdAt = new Date().toISOString()
     setOptimisticMessage({
       artifactIds: submission.artifactIds,
@@ -904,8 +941,9 @@ export function ConversationSurface(props: {
       // at its next step and answers both. The message is then only a transcript entry, never a
       // second turn. When the run does not take it, it goes as its own turn, which waits.
       const running = useLead && !isActiveGroup() ? shownLeadTurn() : null
-      let steered = false
-      if (running?.state === 'running' && running.dispatchId) {
+      // A send being retried that a run already took stays that: only its post is repeated.
+      let steered = submission.idempotencyKey === steeredKey
+      if (!steered && running?.state === 'running' && running.dispatchId) {
         const module = await import('./lead-chat')
         steered = await module.steerLeadFollowUp(
           submittedClient,
@@ -913,6 +951,7 @@ export function ConversationSurface(props: {
           running,
           submission
         )
+        if (steered) steeredKey = submission.idempotencyKey
       }
       const newTurn = useLead && !steered
       const composed: LeadRequestedChoices = choicesCleared
@@ -935,7 +974,10 @@ export function ConversationSurface(props: {
       // "Default" (lead-model-request.ts).
       if (newTurn && !modelRequests) {
         const module = await import('./lead-chat')
-        if (!stillCurrent()) return { clearDraft: false }
+        if (!stillCurrent()) {
+          toastNotSent()
+          return { clearDraft: false }
+        }
         modelRequests = module.createLeadModelRequestResolver(submittedClient)
         modelRequestClient = submittedClient
       }
@@ -948,15 +990,28 @@ export function ConversationSurface(props: {
           )
         : undefined
       // A follow-up the run took is posted whatever the view shows now: the agent has read it.
-      if (!steered && !stillCurrent()) return { clearDraft: false }
+      if (!steered && !stillCurrent()) {
+        toastNotSent()
+        return { clearDraft: false }
+      }
       // The payer picked before the turn goes with the admission; Adea enforces it at prepare. In a
       // group it rides on the address request, which admits the group lead's turn.
       const requestedPayer = newTurn && choices.payer ? { fundingSource: choices.payer } : undefined
       const groupPayer =
         groupAddressing && choices.payer ? { fundingSource: choices.payer } : undefined
-      const created = await createMessage.mutateAsync({
+      // Bound to the conversation it was typed in. A hook's mutation follows the view, so a send still
+      // under way after a switch would be posted to the conversation then shown.
+      const created = await new MutationObserver(
+        queryClient,
+        messageMutationOptions.create(
+          submittedClient,
+          queryClient,
+          submittedWorkspaceId,
+          submittedChannelId ?? ''
+        )
+      ).mutate({
         ...submission,
-        ...(isActiveGroup() ? groupMessageFields(addressedAgentIds, groupPayer) : {}),
+        ...(activeGroup ? groupMessageFields(addressedAgentIds, groupPayer) : {}),
         ...(newTurn ? { leadTurn: true as const } : {}),
         ...(requestedModelSelections ? { requestedModelSelections } : {}),
         ...(requestedPayer ? { requestedPayer } : {}),
@@ -985,7 +1040,7 @@ export function ConversationSurface(props: {
             .map((entry) => entry.agentId),
           groupPayer
         )
-      if (!stillCurrent()) return { clearDraft: false }
+      if (!stillCurrent()) return { clearDraft: false, sent: Boolean(created.message?.id) }
       if (directAgent()?.external) setExternalSent((count) => count + 1)
       if (created.leadTurn)
         setLeadReceipt({
@@ -1007,6 +1062,10 @@ export function ConversationSurface(props: {
         )
       })
       return messageSubmissionOutcome(created, stillCurrent())
+    } catch (error) {
+      // The composer says why while it still shows this conversation; elsewhere nothing would.
+      if (closed || props.channel?.id !== submittedChannelId) toastNotSent(error)
+      throw error
     } finally {
       if (stillCurrent()) setOptimisticMessage(null)
     }
@@ -1032,7 +1091,7 @@ export function ConversationSurface(props: {
       const keepDraft = () => props.onInitialSubmissionFailed?.(initial.channelId)
       void submit(initial.submission, picked).then(
         (outcome) => {
-          if (outcome.clearDraft) props.onSubmissionSettled?.(initial.channelId)
+          if (outcome.clearDraft || outcome.sent) props.onSubmissionSettled?.(initial.channelId)
           else keepDraft()
         },
         (error: unknown) => {
@@ -1193,6 +1252,7 @@ export function ConversationSurface(props: {
                 channelId={openChannelId()}
                 draft={props.draft}
                 onDraftChange={props.onDraftChange}
+                onSentElsewhere={clearSentDraft}
                 onSubmit={submit}
                 retained={props.retainedSubmission}
                 retainedFailure={
@@ -1200,7 +1260,7 @@ export function ConversationSurface(props: {
                     ? openingFailure()?.message
                     : undefined
                 }
-                onRetainedSettled={() => props.onSubmissionSettled?.(openChannelId())}
+                onRetainedSettled={(channelId) => props.onSubmissionSettled?.(channelId)}
                 submissionContext={submissionContext()}
                 voice={props.voice}
                 voiceReply={voiceReply()}

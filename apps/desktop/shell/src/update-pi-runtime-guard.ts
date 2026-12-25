@@ -40,7 +40,8 @@ export function piRuntimeHold(
 
 /**
  * The updater, with an install held when its target's Pi runtime is older than `storeRuntime()`.
- * A held version reports `failed` with the reason for as long as it is the one on offer.
+ * A held version reports `failed` with the reason for as long as it is the one on offer. A pin
+ * that could not be read fails only that install, so the next one asks again.
  */
 export function guardPiRuntimeUpdates(
   updater: DesktopUpdater,
@@ -51,6 +52,7 @@ export function guardPiRuntimeUpdates(
   }>
 ): DesktopUpdater {
   let held: { version: string; error: string } | undefined
+  let installing = 0
   const withHold = (status: DesktopUpdateStatus): DesktopUpdateStatus =>
     held &&
     status.available_version === held.version &&
@@ -59,23 +61,50 @@ export function guardPiRuntimeUpdates(
       : status
   return {
     ...updater,
-    status: async () => withHold(await updater.status()),
+    async status() {
+      const status = await updater.status()
+      // The runtime check comes before the updater's own phases. The dialog polls only while an
+      // install is in flight, so an offer reported here would hide the download that follows.
+      if (installing > 0 && status.phase === 'available') return { ...status, phase: 'downloading' }
+      return withHold(status)
+    },
     check: async () => withHold(await updater.check()),
     async install(request) {
-      const store = request.approved ? parsePiRuntime(options.storeRuntime()) : undefined
-      if (store) {
-        const target = await options.targetRuntime(request.expectedVersion).catch(() => undefined)
-        const error = piRuntimeHold(request.expectedVersion, store, parsePiRuntime(target))
-        if (error) {
-          held = { version: request.expectedVersion, error }
-          options.log?.(
-            `update ${request.expectedVersion} held: Pi ${target ?? 'unknown'} cannot reopen data from Pi ${store}`
-          )
-          return withHold(await updater.status())
+      installing += 1
+      try {
+        const store = request.approved ? parsePiRuntime(options.storeRuntime()) : undefined
+        if (store) {
+          let unread = false
+          const target = await options.targetRuntime(request.expectedVersion).catch(() => {
+            unread = true
+            return undefined
+          })
+          const error = piRuntimeHold(request.expectedVersion, store, parsePiRuntime(target))
+          if (error && unread) {
+            held = undefined
+            options.log?.(
+              `update ${request.expectedVersion} not installed: its Pi pin is unreadable`
+            )
+            return {
+              ...(await updater.status()),
+              phase: 'failed',
+              error: `Adea couldn't check whether ${request.expectedVersion} can open your agent data, so it was not installed. Check your connection and try again.`,
+              restart_required: false,
+            }
+          }
+          if (error) {
+            held = { version: request.expectedVersion, error }
+            options.log?.(
+              `update ${request.expectedVersion} held: Pi ${target ?? 'unknown'} cannot reopen data from Pi ${store}`
+            )
+            return withHold(await updater.status())
+          }
         }
+        held = undefined
+        return await updater.install(request)
+      } finally {
+        installing -= 1
       }
-      held = undefined
-      return updater.install(request)
     },
   }
 }
@@ -83,7 +112,7 @@ export function guardPiRuntimeUpdates(
 /**
  * Reads a release's Pi runtime from the pin it publishes in the release feed (`feed` ends in `/`),
  * checked against the size and sha256 its `release.json` lists. Undefined when the release
- * publishes no pin or the feed cannot be read.
+ * publishes no pin; rejects when the feed cannot be reached or answers with an error.
  */
 export function releaseFeedPiRuntime(
   feed: string,
@@ -91,7 +120,8 @@ export function releaseFeedPiRuntime(
 ): (version: string) => Promise<string | undefined> {
   const read = async (url: string, limit: number): Promise<Uint8Array | undefined> => {
     const response = await fetchImpl(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-    if (!response.ok) return undefined
+    if (response.status === 404) return undefined
+    if (!response.ok) throw new Error(`the release feed answered ${response.status}`)
     const bytes = new Uint8Array(await response.arrayBuffer())
     return bytes.byteLength <= limit ? bytes : undefined
   }

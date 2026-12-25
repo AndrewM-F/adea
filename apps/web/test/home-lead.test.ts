@@ -32,6 +32,12 @@ const resolved = (requestId: string) => ({
   payload: { requestId },
 })
 
+const askedQuestion = (requestId: string, prompt: string) => ({
+  seq: 1,
+  kind: 'question.requested',
+  payload: { requestId, questions: [{ id: 'q', prompt, required: true, kind: 'text' }] },
+})
+
 const machineChange = {
   ...requested('m1'),
   payload: {
@@ -222,6 +228,38 @@ describe('lead approvals across the workspace', () => {
     } finally {
       log.mockRestore()
     }
+  })
+
+  test('an open question asks for a reply and opens its chat; an answered or expired one is gone', async () => {
+    const waits = await readHomeLeadApprovals(
+      fakeClient(['c1', 'c2'], {
+        c1: [
+          askedQuestion('q1', 'Which branch?'),
+          { seq: 2, kind: 'question.resolved', payload: { requestId: 'q1' } },
+          askedQuestion('q2', 'Which day?'),
+          { seq: 4, kind: 'question.expired', payload: { requestId: 'q2' } },
+          askedQuestion('q3', 'Which name?'),
+        ],
+        c2: [requested('a1')],
+      }),
+      'w1',
+      [channel('c1'), channel('c2')]
+    )
+    expect(waits.map((wait) => wait.approvalId)).toEqual(['q3', 'a1'])
+    const [question, approval] = homeData({ lead: waits }).approvals!
+    expect(question).toMatchObject({
+      lead: true,
+      title: 'Which name?',
+      detail: 'Chat c1',
+      need: 'Reply',
+      choices: [],
+    })
+    expect(approval).toMatchObject({ need: 'Approval' })
+    expect(homeAnswer(question!.id, 'approve', waits)).toBeUndefined()
+    expect(homeApprovalOpen(question!.id, undefined, waits)).toEqual({
+      kind: 'channel',
+      channelId: 'c1',
+    })
   })
 
   test('answers inline with the turn, the approval and its digest; clicking opens the chat', () => {
