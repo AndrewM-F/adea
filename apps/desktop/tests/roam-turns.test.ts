@@ -424,9 +424,12 @@ describe('which engine a conversation uses', () => {
     })
     const turns = context.store.channelLeadTurns(channel.id, 10)
     expect(turns).toHaveLength(2)
-    for (const { intentId, host } of turns) {
+    for (const { intentId, host } of turns.toReversed()) {
       expect(host).toBe('pi-roam')
       await run(context, intentId)
+      // The next agent answers once this one has.
+      context.roam.tell(intentId, { state: 'answered', text: 'Me.', entry: 1 })
+      await until(async () => (await read(context, intentId)).state === 'completed')
     }
     expect(context.roam.sessions).toHaveLength(2)
     expect(new Set([...context.roam.messages.values()].map(({ session }) => session)).size).toBe(2)

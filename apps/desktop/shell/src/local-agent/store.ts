@@ -117,6 +117,8 @@ export type LeadTurnDelivery = Readonly<{
   hostPrompt?: Seal
   conversationRef?: string
   sealedContext?: Seal
+  /** The newest answer of another agent that a group turn's prompt holds, by its place. */
+  groupSeen?: number
 }>
 
 /**
