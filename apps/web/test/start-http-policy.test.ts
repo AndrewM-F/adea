@@ -6,13 +6,12 @@ import {
   ENTRY_ACCESS_HEADER,
   failure,
   finalizeDynamicResponse,
-  isRemoteDocumentPath,
-  REMOTE_DOCUMENT_PATHS,
   remoteDocumentPolicy,
   rootDocumentPolicy,
   stripEntryAccessHeader,
   withEntryAccess,
 } from '../src/start/http-policy.ts'
+import { isRemoteDocumentPath, REMOTE_SECTIONS } from '../src/lib/remote-navigation.ts'
 
 const origin = 'https://adea-start.test'
 const request = (path = '/', options: RequestInit = {}) => new Request(`${origin}${path}`, options)
@@ -175,26 +174,21 @@ describe('entry-gate redirect target', () => {
 })
 
 describe('remote access documents', () => {
-  it('lists only the remote pages, with or without a trailing slash', () => {
+  it('covers each section and everything below it', () => {
     assert.deepEqual(
-      [...REMOTE_DOCUMENT_PATHS],
-      ['/today', '/approvals', '/chat', '/team', '/machines', '/dev', '/me']
+      [...REMOTE_SECTIONS],
+      ['/home', '/approvals', '/agents', '/tasks', '/machines', '/dev', '/connections', '/settings']
     )
-    for (const path of REMOTE_DOCUMENT_PATHS) {
+    for (const path of REMOTE_SECTIONS) {
       assert.equal(isRemoteDocumentPath(path), true)
       assert.equal(isRemoteDocumentPath(`${path}/`), true)
+      assert.equal(isRemoteDocumentPath(`${path}/deeper/page`), true)
     }
-    for (const path of ['/', '/todays', '/api/today', '/me/other', '/auth/sign-in', '/invite'])
-      assert.equal(isRemoteDocumentPath(path), false)
-  })
-  it('includes one open conversation, and nothing deeper or shallower under chat', () => {
-    assert.equal(isRemoteDocumentPath('/chat/wsp_1/chn_1'), true)
-    assert.equal(isRemoteDocumentPath('/chat/wsp_1/chn_1/'), true)
-    for (const path of ['/chat/wsp_1', '/chat/wsp_1/chn_1/more', '/chat//chn_1', '/chats/a/b'])
+    for (const path of ['/', '/homes', '/api/home', '/agentsx/a/b', '/auth/sign-in', '/invite'])
       assert.equal(isRemoteDocumentPath(path), false)
   })
   it('takes GET and HEAD only on Octy pages', () => {
-    for (const path of ['/today', '/chat/wsp_1/chn_1']) {
+    for (const path of ['/home', '/agents/wsp_1/chn_1']) {
       assert.equal(remoteDocumentPolicy(request(path)), null)
       assert.equal(remoteDocumentPolicy(request(path, { method: 'HEAD' })), null)
       const posted = remoteDocumentPolicy(request(path, { method: 'POST' }))
@@ -208,8 +202,8 @@ describe('remote access documents', () => {
   it('gates every page on octy.ink, so a signed-out visitor never sees a 404', () => {
     for (const path of [
       '/',
-      '/today',
-      '/chat/wsp_1/chn_1',
+      '/home',
+      '/agents/wsp_1/chn_1',
       '/not-a-page',
       '/settings/deep/link',
       '/guest/more',
@@ -237,7 +231,7 @@ describe('remote access documents', () => {
   })
   it('keeps the desktop workspace at the root only in local development', () => {
     assert.equal(documentGate('/', true), 'workspace')
-    assert.equal(documentGate('/today', true), 'octy')
+    assert.equal(documentGate('/home', true), 'octy')
     assert.equal(documentGate('/not-a-page', true), null)
   })
 })

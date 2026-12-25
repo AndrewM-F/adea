@@ -5,14 +5,27 @@ import { pathToFileURL } from 'node:url'
 import { hostSync, runHostSync } from './host-effect.ts'
 
 // Capacitor resolves Bun's symlinks into versioned or machine-local cache paths.
-// Keep Gradle pointing at the mobile package's stable dependency entry instead.
+// Keep Gradle and Swift packages pointing at the mobile package's stable dependency entries instead.
 export function normalizeAndroidSettings(source: string): string {
   const pattern = /^project\(':capacitor-android'\)\.projectDir = new File\('[^'\r\n]*'\)\r?$/gm
   const matches = [...source.matchAll(pattern)]
   if (matches.length !== 1) throw new Error('Expected one Capacitor Android project directory')
+  return source
+    .replace(
+      pattern,
+      "project(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')"
+    )
+    .replace(
+      /^(project\(':[^']+'\)\.projectDir = new File\(')[^'\r\n]*\/node_modules\/(@capacitor\/[^'\r\n]+'\))\r?$/gm,
+      '$1../node_modules/$2'
+    )
+}
+
+/** The generated Swift package manifest, with each plugin at its stable dependency entry. */
+export function normalizeSwiftPackage(source: string): string {
   return source.replace(
-    pattern,
-    "project(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')"
+    /(\.package\(name: "[^"]+", path: ")[^"]*\/node_modules\/(@capacitor\/[^"]+"\))/g,
+    '$1../../../node_modules/$2'
   )
 }
 
@@ -36,6 +49,10 @@ export function normalizeMobileAndroidSettings(root: string): boolean {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  if (process.env.CAPACITOR_PLATFORM_NAME === 'android')
-    normalizeMobileAndroidSettings(resolve(import.meta.dirname, '../../apps/mobile'))
+  const root = resolve(import.meta.dirname, '../../apps/mobile')
+  if (process.env.CAPACITOR_PLATFORM_NAME === 'android') normalizeMobileAndroidSettings(root)
+  if (process.env.CAPACITOR_PLATFORM_NAME === 'ios') {
+    const manifest = resolve(root, 'ios/App/CapApp-SPM/Package.swift')
+    writeFileSync(manifest, normalizeSwiftPackage(readFileSync(manifest, 'utf8')))
+  }
 }

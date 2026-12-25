@@ -48,7 +48,7 @@ import {
 } from '../../lib/remote-dev-link'
 import { SessionApprovals, SessionFollowUps, StartSessionDialog } from './dev-session-controls'
 import { RefreshButton } from './remote-machines-view'
-import { RemotePageHeader, RemoteSection } from './remote-shell'
+import { RemotePage, RemoteSection } from './shell/remote-page'
 
 /** How often a visible page reads again; a hidden tab or a locked phone reads nothing. */
 const REFRESH_MS = 20_000
@@ -128,10 +128,10 @@ export function DevPage() {
     const hidden = setInterval(() => {
       if (document.visibilityState !== 'visible' && alertsOn() && !dev.loading) refetch()
     }, ALERT_REFRESH_MS)
-    onCleanup(() => {
+    return () => {
       clearInterval(timer)
       clearInterval(hidden)
-    })
+    }
   })
   createEffect(
     () => dev.latest,
@@ -205,11 +205,11 @@ export function DevPage() {
     { key: 'remote-dev-session-missing', tone: 'warning' }
   )
   return (
-    <>
-      <RemotePageHeader
-        title="Dev sessions"
-        action={<RefreshButton busy={dev.loading} onRefresh={() => refetch()} />}
-      />
+    <RemotePage
+      title="Dev sessions"
+      back="/machines"
+      actions={<RefreshButton busy={dev.loading} onRefresh={() => refetch()} />}
+    >
       <div class="mb-5 flex flex-wrap items-start justify-between gap-2">
         <p class="text-muted-foreground text-sm">
           Your Dev sessions, read from each machine. A machine shows only what it lets this browser
@@ -268,7 +268,7 @@ export function DevPage() {
           )}
         </Match>
       </Switch>
-    </>
+    </RemotePage>
   )
 }
 

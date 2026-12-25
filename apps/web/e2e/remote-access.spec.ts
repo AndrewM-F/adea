@@ -6,7 +6,7 @@ import { expect, test } from './helpers/app-harness-test'
 import { approveBrowser } from './helpers/approved-browser'
 
 // Octy, the site octy.ink serves to a signed-in browser: the worker gate as the dev server
-// answers it, and the Approvals, Today and Chat journeys over mocked Adea routes. The machine that
+// answers it, and the Approvals, Home and Agents journeys over mocked Adea routes. The machine that
 // runs turns is simulated in the harness behind the same client methods the relay answers through,
 // so these prove what the pages show and send; the sealed relay itself is proven in api-client.
 
@@ -64,6 +64,8 @@ const channelList = (url: URL) => url.pathname === `/api/v1/workspaces/${workspa
 async function mockWorkspace(page: Page) {
   const base = `**/api/v1/workspaces/${workspace.id}`
   await page.route('**/api/workspaces', (route) => route.fulfill(json([workspace])))
+  // The frame names the account on its settings button; the e2e Worker has no auth service.
+  await page.route('**/api/auth/get-session', (route) => route.fulfill(json(null)))
   await page.route(channelList, (route) =>
     route.fulfill(
       json([
@@ -165,13 +167,16 @@ const machineEvents = () => ({
 test.describe('the worker gate', () => {
   test('sends a signed-out visitor on every Octy page straight to sign-in', async ({ request }) => {
     for (const path of [
-      '/today',
+      '/home',
       '/approvals',
-      '/chat',
-      '/chat/workspace-remote/chn-octy',
-      '/team',
+      '/agents',
+      '/agents/workspace-remote/chn-octy',
+      '/tasks',
       '/machines',
-      '/me',
+      '/dev',
+      '/connections',
+      '/settings',
+      '/settings/team',
     ]) {
       const response = await request.get(path, { maxRedirects: 0 })
       expect(response.status(), path).toBe(307)
@@ -179,6 +184,20 @@ test.describe('the worker gate', () => {
         `/auth/sign-in?returnTo=${encodeURIComponent(path)}`
       )
       expect(response.headers()['cache-control'], path).toContain('no-store')
+    }
+  })
+
+  test('sends an earlier address to its current page, query included', async ({ request }) => {
+    for (const [from, to] of [
+      ['/today', '/home'],
+      ['/chat', '/agents'],
+      ['/chat/workspace-remote/chn-octy?focus=1', '/agents/workspace-remote/chn-octy?focus=1'],
+      ['/team', '/settings/team'],
+      ['/me', '/settings'],
+    ] as const) {
+      const response = await request.get(from, { maxRedirects: 0 })
+      expect(response.status(), from).toBe(307)
+      expect(response.headers()['location'], from).toBe(to)
     }
   })
 })
@@ -256,13 +275,13 @@ test.describe('approvals', () => {
     await expect(page.getByText('All caught up')).toBeVisible()
   })
 
-  test('Today leads with what needs you', async ({ page }) => {
+  test('Home leads with what needs you', async ({ page }) => {
     await mockWorkspace(page)
     await page.route(`**/api/v1/workspaces/${workspace.id}/runtime-nodes`, (route) =>
       route.fallback()
     )
     await approved(page)
-    await open(page, '/today', machineEvents())
+    await open(page, '/home', machineEvents())
     const needsYou = page.getByRole('list', { name: 'Needs you' })
     await expect(needsYou.getByRole('listitem')).toHaveCount(2)
     await expect(page.getByRole('list', { name: 'Machines' })).toContainText('Main machine')
@@ -315,7 +334,7 @@ test.describe('machines', () => {
   })
 })
 
-test.describe('chat', () => {
+test.describe('agents', () => {
   test('an approved hosted conversation switches to the VPS and keeps it on reopening', async ({
     page,
     consoleGuard,
@@ -524,7 +543,7 @@ test.describe('chat', () => {
       })
     })
 
-    const conversation = `/chat/${workspace.id}/chn-octy`
+    const conversation = `/agents/${workspace.id}/chn-octy`
     await open(page, conversation)
     // The composer's machine pill: a machine icon and the machine's first name, left of the model.
     const picker = page.getByRole('button', { name: /^Machine that runs Octy: / })
@@ -555,33 +574,37 @@ test.describe('chat', () => {
     expect(savedHosts).toEqual([vps.deviceId])
   })
 
-  test('lists conversations newest first and opens one full screen with a way back', async ({
+  test('the drawer lists conversations newest first, and Agents returns to the one last open', async ({
     page,
     consoleGuard,
   }) => {
     consoleGuard.expect({
-      why: 'the workspace mock aborts the event stream; the chat reads conversations by request',
+      why: 'the workspace mock aborts the event stream; the page reads conversations by request',
       message: /^Failed to load resource: net::ERR_FAILED$/,
-    })
-    consoleGuard.expect({
-      why: 'the e2e Worker has no auth service; the chat works from the relay session without it',
-      status: 500,
-      url: /\/api\/auth\/get-session$/,
     })
     await page.setViewportSize({ width: 390, height: 844 })
     await mockWorkspace(page)
     await page.route(`**/api/v1/workspaces/${workspace.id}/relay/keyring`, (route) =>
       route.fulfill({ contentType: 'application/json', json: { keyring: null } })
     )
-    await open(page, '/chat')
-    const list = page.getByRole('list', { name: 'Conversations' })
-    await expect(list.getByRole('listitem')).toHaveCount(2)
-    await expect(list.getByRole('listitem').first()).toContainText('Octy')
-    const tabs = page.getByRole('navigation', { name: 'Octy' }).last()
-    await expect(tabs.getByRole('link', { name: 'Chat' })).toHaveAttribute('aria-current', 'page')
+    await open(page, '/tasks')
+    const tabs = page.getByRole('navigation', { name: 'Octy' })
+    await expect(tabs.getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page')
+    await page.getByRole('button', { name: 'Conversations', exact: true }).click()
+    const drawer = page.getByRole('dialog', { name: 'Conversations' })
+    const recent = drawer.getByRole('list', { name: 'Recent' })
+    await expect(recent.getByRole('listitem')).toHaveCount(2)
+    await expect(recent.getByRole('listitem').first()).toContainText('Octy')
+    await drawer.getByRole('searchbox', { name: 'Search conversations' }).fill('launch')
+    await expect(recent.getByRole('listitem')).toHaveCount(1)
+    await drawer.getByRole('searchbox', { name: 'Search conversations' }).fill('')
+    await drawer.getByRole('button', { name: 'Pin Launch plan' }).click()
+    await expect(drawer.getByRole('list', { name: 'Pinned' })).toContainText('Launch plan')
 
-    await list.getByRole('link', { name: 'Octy' }).click()
+    await recent.getByRole('link', { name: 'Octy' }).click()
+    await expect(drawer).toBeHidden()
     await expect(page.getByRole('heading', { name: 'Octy' })).toBeVisible()
+    await expect(tabs.getByRole('link', { name: 'Agents' })).toHaveAttribute('aria-current', 'page')
     // A browser the main machine has not approved is sent to ask, rather than shown sealed text.
     // It is a toast, so the conversation keeps its layout.
     const notifications = page.getByRole('region', { name: /^Notifications/ })
@@ -590,10 +613,13 @@ test.describe('chat', () => {
       'href',
       '/approvals'
     )
-    // The open conversation fills the phone: no tab bar under the composer.
-    await expect(page.getByRole('link', { name: 'Today' })).toBeHidden()
-
-    await page.getByRole('link', { name: 'All conversations' }).click()
-    await expect(list.getByRole('listitem')).toHaveCount(2)
+    // A draft and its conversation outlast a visit to another destination.
+    const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
+    await composer.fill('Half a thought')
+    await composer.blur()
+    await tabs.getByRole('link', { name: 'Tasks' }).click()
+    await expect(page.getByRole('heading', { name: 'Tasks', level: 1, exact: true })).toBeVisible()
+    await tabs.getByRole('link', { name: 'Agents' }).click()
+    await expect(composer).toHaveValue('Half a thought')
   })
 })

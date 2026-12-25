@@ -1,10 +1,41 @@
-import { Link, useLocation } from '@tanstack/solid-router'
-import { createSignal, For, onSettled, Show } from 'solid-js'
+import { useLocation } from '@tanstack/solid-router'
+import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
 
+import { X } from '@lucide/solid'
+import { cn } from '@adea-ai/app-ui/lib/utils'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from '@adea-ai/ui/components/ui/sheet'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
+
 import lazyComponent from '../lazy-component'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { desktopPromptLinkUrl, watchPromptLinks } from '../../lib/prompt-link-host'
+import { loadRemoteConversations } from '../../lib/remote-chat'
+import {
+  conversationAt,
+  readLastConversation,
+  remoteDestinationFor,
+  writeLastConversation,
+  type RemoteDestinationId,
+} from '../../lib/remote-navigation'
+import { readRemoteProfile } from '../../lib/remote-profile'
+import { watchVisibleViewport } from '../../lib/remote-viewport'
+import { ConversationList } from './shell/conversation-list'
+import { RemoteBottomNav, RemoteRail } from './shell/remote-nav'
+import {
+  RemoteShellContext,
+  type RemotePageChrome,
+  type RemoteShellApi,
+} from './shell/remote-shell-context'
+import { RemoteTopBar } from './shell/remote-top-bar'
 
 // A prompt link (adea#398) opened on the web: Octy has no new conversation composer, so the review
 // hands the same draft to ADEA on this computer. Its chunk loads only when a link arrives.
@@ -15,127 +46,139 @@ const PromptLinkReview = lazyComponent(
     ),
   { ssr: false }
 )
-import { CircleUser, House, MessagesSquare, ShieldCheck, Users } from '@lucide/solid'
-import { Toaster } from '@adea-ai/ui/components/ui/toast'
 
 /**
- * Octy's frame. A phone gets the mockups' bottom tab bar; a wider window gets the
- * same destinations in a left rail, with the page in a readable column beside it.
+ * Octy's frame (#423). Home, Tasks and Machines read across the account; Agents holds one
+ * conversation. The conversations drawer opens over any of them and leads to Agents.
  *
- * Destinations follow the Octy Mobile canvas: Today, Approvals, Chat, Team and Me. Machines sits
- * under Me as on the canvas ("Paired Macs").
- *
- * An open conversation fills the window instead: its own header and composer, no phone tab bar.
+ * Phones get the floating bottom bar, tablets an icon rail, and a wide window a labelled rail that
+ * lists the conversations. The pages, routes and state are the same in all three, in a browser and
+ * in the installed app.
  */
-const DESTINATIONS = [
-  { to: '/today', label: 'Today', icon: House },
-  { to: '/approvals', label: 'Approvals', icon: ShieldCheck },
-  { to: '/chat', label: 'Chat', icon: MessagesSquare },
-  { to: '/team', label: 'Team', icon: Users },
-  { to: '/me', label: 'Me', icon: CircleUser },
-] as const
-
-/** An open conversation: `/chat/<workspace>/<conversation>`. */
-const CONVERSATION_PATH = /^\/chat\/[^/]+\/[^/]+\/?$/
-
 export function RemoteShell(props: { children: JSX.Element }) {
   const location = useLocation()
-  const fill = () => CONVERSATION_PATH.test(location().pathname)
   const [promptLink, setPromptLink] = createSignal<PromptLinkResult>()
   onSettled(() => watchPromptLinks(window, (result) => setPromptLink(() => result)))
+
+  const [conversations, { refetch }] = createAsyncResource(loadRemoteConversations)
+  const [profile] = createAsyncResource(readRemoteProfile)
+  const accountName = () => profile.latest?.displayName || profile.latest?.email || 'Account'
+  const [drawerOpen, setDrawerOpen] = createSignal(false)
+  const [keyboardOpen, setKeyboardOpen] = createSignal(false)
+  onSettled(() => watchVisibleViewport(setKeyboardOpen))
+  const [badges, setBadges] = createSignal<Partial<Record<RemoteDestinationId, boolean>>>({})
+  const [page, setPage] = createSignal<RemotePageChrome | undefined>(undefined, {
+    // A page names itself while it is set up, inside its own scope.
+    ownedWrite: true,
+  })
+
+  const [lastConversation, setLastConversation] = createSignal(readLastConversation())
+  createEffect(
+    () => conversationAt(location().pathname),
+    (conversation) => {
+      if (!conversation) return
+      setLastConversation(conversation)
+      writeLastConversation(conversation)
+    }
+  )
+
+  const shell: RemoteShellApi = {
+    openConversations: () => {
+      refetch()
+      setDrawerOpen(true)
+    },
+    conversations,
+    refetchConversations: refetch,
+    lastConversation,
+    forgetConversation: () => {
+      setLastConversation(undefined)
+      writeLastConversation(undefined)
+    },
+    // A block body: pages call this from an effect, where a returned value is read as a cleanup.
+    setNavBadge: (id, on) => {
+      setBadges((current) => ({ ...current, [id]: on }))
+    },
+    showPage: (chrome) => {
+      setPage(() => chrome)
+      return () => setPage((current) => (current === chrome ? undefined : current))
+    },
+  }
+
+  const current = createMemo(() => remoteDestinationFor(location().pathname))
+  const fill = () => page()?.layout === 'fill' || page()?.immersive === true
+  // A page opened from another has its way back instead; the keyboard needs the bar's room.
+  const showNav = () => !page()?.back && !page()?.immersive && !keyboardOpen()
+
   return (
-    <div class="bg-background text-foreground flex min-h-dvh">
-      <Show when={promptLink()}>
-        {(result) => (
-          <PromptLinkReview
-            result={result()}
-            existingDraft=""
-            onOpenInDesktop={() =>
-              void desktopPromptLinkUrl(result()).then((url) => {
-                if (url) window.location.assign(url)
-              })
-            }
-            onClose={() => setPromptLink(undefined)}
-          />
-        )}
-      </Show>
-      <nav
-        aria-label="Octy"
-        class="border-sidebar-border bg-sidebar text-sidebar-foreground sticky top-0 hidden h-dvh w-56 shrink-0 flex-col gap-1 border-e px-3 py-4 md:flex"
-      >
-        <a href="/today" class="mb-4 flex items-center gap-2 px-2 text-base font-semibold">
-          <img src="/brand/octy-face.webp" alt="" width="28" height="28" class="size-7" />
-          Octy
-        </a>
-        <For each={DESTINATIONS}>
-          {(destination) => (
-            <Link
-              to={destination.to}
-              class="text-sidebar-muted-foreground hover:bg-surface-hover flex min-h-10 items-center gap-3 rounded-md px-3 text-sm font-medium"
-              activeProps={{ class: 'bg-primary-subtle text-primary', 'aria-current': 'page' }}
-            >
-              <destination.icon class="size-4" aria-hidden="true" />
-              {destination.label}
-            </Link>
+    <RemoteShellContext value={shell}>
+      <div class="bg-background text-foreground flex min-h-dvh">
+        <Show when={promptLink()}>
+          {(result) => (
+            <PromptLinkReview
+              result={result()}
+              existingDraft=""
+              onOpenInDesktop={() =>
+                void desktopPromptLinkUrl(result()).then((url) => {
+                  if (url) window.location.assign(url)
+                })
+              }
+              onClose={() => setPromptLink(undefined)}
+            />
           )}
-        </For>
-      </nav>
-      <div class="flex min-w-0 flex-1 flex-col">
-        <Show
-          when={!fill()}
-          fallback={
-            <main class="mx-auto flex h-dvh w-full max-w-3xl min-h-0 flex-col px-4 pt-3 pb-safe md:px-8 md:pt-6">
-              {props.children}
-            </main>
-          }
-        >
-          <main class="mx-auto w-full max-w-3xl flex-1 px-4 pt-4 pb-24 md:px-8 md:pt-10 md:pb-10">
-            {props.children}
-          </main>
-          <nav
-            aria-label="Octy"
-            class="border-border bg-background/95 fixed inset-x-0 bottom-0 z-10 flex pb-safe border-t backdrop-blur md:hidden"
-          >
-            <For each={DESTINATIONS}>
-              {(destination) => (
-                <Link
-                  to={destination.to}
-                  class="text-muted-foreground flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-medium"
-                  activeProps={{ class: 'text-primary', 'aria-current': 'page' }}
-                >
-                  <destination.icon class="size-5" aria-hidden="true" />
-                  {destination.label}
-                </Link>
-              )}
-            </For>
-          </nav>
         </Show>
+        <RemoteRail current={current()} lastConversation={lastConversation()} badges={badges()} />
+        <div
+          class={cn('flex min-w-0 flex-1 flex-col', {
+            'h-(--octy-viewport)': fill(),
+            // The floating bar covers the page's end, so the page ends above it.
+            'max-md:pb-24': showNav(),
+            'max-md:pb-safe': !showNav(),
+          })}
+        >
+          <RemoteTopBar
+            page={page()}
+            accountName={accountName()}
+            onOpenConversations={shell.openConversations}
+          />
+          {props.children}
+        </div>
+        <Show when={showNav()}>
+          <RemoteBottomNav
+            current={current()}
+            lastConversation={lastConversation()}
+            badges={badges()}
+          />
+        </Show>
+        <Sheet open={drawerOpen()} onOpenChange={setDrawerOpen}>
+          <SheetContent side="start" closeButton={false}>
+            {/* The sheet reaches the screen's edges, so its content keeps clear of a notch. */}
+            <div class="shrink-0 pt-safe" />
+            <SheetHeader>
+              <div class="flex items-center justify-between gap-2">
+                <SheetTitle>Conversations</SheetTitle>
+                <ActionButton
+                  variant="ghost"
+                  size="icon-sm"
+                  touchTarget="comfortable"
+                  class="-me-8"
+                  aria-label="Close conversations"
+                  tooltip="Close"
+                  onClick={() => setDrawerOpen(false)}
+                >
+                  <X aria-hidden="true" />
+                </ActionButton>
+              </div>
+            </SheetHeader>
+            <SheetBody class="flex flex-col">
+              <div class="flex min-h-0 flex-1 flex-col pb-safe">
+                <ConversationList onOpen={() => setDrawerOpen(false)} />
+              </div>
+            </SheetBody>
+          </SheetContent>
+        </Sheet>
+        {/* Page feedback floats here, below the top bar so it never blocks the way back. */}
+        <Toaster position="top-right" class="top-16" />
       </div>
-      {/* Page feedback floats here, below the page header so it never blocks the header's way back. */}
-      <Toaster position="top-right" class="top-16" />
-    </div>
-  )
-}
-
-/** A page's title row: the heading, and at most one action on the right. */
-export function RemotePageHeader(props: { title: string; action?: JSX.Element }) {
-  return (
-    <header class="mb-5 flex min-h-10 items-center gap-3">
-      <h1 class="min-w-0 flex-1 truncate text-2xl font-semibold tracking-tight">{props.title}</h1>
-      {props.action}
-    </header>
-  )
-}
-
-/** A small uppercase section label, as the mockups use above each list. */
-export function RemoteSection(props: { title: string; count?: number; children: JSX.Element }) {
-  return (
-    <section class="mb-6 flex flex-col gap-2">
-      <h2 class="text-muted-foreground flex items-center justify-between font-mono text-xs font-semibold tracking-widest uppercase">
-        {props.title}
-        {props.count !== undefined ? <span>{props.count}</span> : null}
-      </h2>
-      {props.children}
-    </section>
+    </RemoteShellContext>
   )
 }

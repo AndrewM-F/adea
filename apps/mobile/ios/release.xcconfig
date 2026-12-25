@@ -1,0 +1,2 @@
+// The build's id, name, link scheme and version, from `bun run channel` (src/channels.ts).
+#include "channel.xcconfig"

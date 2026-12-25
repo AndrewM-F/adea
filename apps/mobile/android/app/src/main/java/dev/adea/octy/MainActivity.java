@@ -1,4 +1,4 @@
-package com.adea.mobile;
+package dev.adea.octy;
 
 import com.getcapacitor.BridgeActivity;
 

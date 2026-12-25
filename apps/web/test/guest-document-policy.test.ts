@@ -116,7 +116,7 @@ describe('the cookieless guest origin (#409 F4)', () => {
   test('answers 404 for every authenticated route and page', async () => {
     for (const path of [
       '/',
-      '/today',
+      '/home',
       '/auth/sign-in',
       '/api/v1/workspaces/w/channels/c/guest-shares',
       '/api/guest-shares/open/x',

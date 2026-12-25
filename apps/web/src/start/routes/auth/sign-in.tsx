@@ -3,7 +3,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 import { SignInForm } from '../../../components/sign-in-form'
 import { normalizeDesktopAuthorizationReturnTo } from '../../../lib/desktop-auth-navigation'
-import { OCTY_HOME } from '../../http-policy.ts'
+import { OCTY_HOME } from '../../../lib/remote-navigation'
 import { PageToaster } from '../../../components/page-toaster'
 
 export const Route = createFileRoute('/auth/sign-in')({

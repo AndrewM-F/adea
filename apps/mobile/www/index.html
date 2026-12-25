@@ -3,12 +3,70 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Adea</title>
+    <meta name="color-scheme" content="light dark" />
+    <title>Octy</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        background: light-dark(#ffffff, #111113);
+        color: light-dark(#1c1b1f, #f4f3f6);
+      }
+
+      body {
+        margin: 0;
+      }
+
+      main {
+        box-sizing: border-box;
+        display: flex;
+        min-height: 100dvh;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        padding: env(safe-area-inset-top) 2rem env(safe-area-inset-bottom);
+        text-align: center;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.125rem;
+      }
+
+      p {
+        margin: 0;
+        max-width: 20rem;
+        opacity: 0.75;
+      }
+
+      button {
+        margin-top: 0.75rem;
+        min-height: 48px;
+        border: 0;
+        border-radius: 0.75rem;
+        padding: 0 1.5rem;
+        background: #7847b5;
+        color: #ffffff;
+        font: inherit;
+        font-weight: 600;
+      }
+    </style>
+    <script src="origin.js"></script>
   </head>
   <body>
     <main>
-      <p>Adea is loading the canonical web application.</p>
-      <p>Set <code>ADEA_WEB_URL</code> before syncing the mobile shell.</p>
+      <h1>Can't reach Octy</h1>
+      <p>Check your connection. Octy opens again when you're back online.</p>
+      <button type="button">Try again</button>
     </main>
+    <script>
+      // Shown by the app when the web client cannot load. It holds no plugins and no account data.
+      const openOcty = () => location.replace(globalThis.octyOrigin)
+      document.querySelector('button').addEventListener('click', openOcty)
+      addEventListener('online', openOcty)
+    </script>
   </body>
 </html>

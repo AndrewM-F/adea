@@ -84,7 +84,8 @@
       "ignoreDependencies": ["electrobun"],
     },
     "apps/mobile": {
-      "entry": ["src/index.ts"],
+      "entry": ["scripts/**/*.ts", "test/**/*.ts"],
+      "project": ["src/**/*.ts", "scripts/**/*.ts"],
     },
     "packages/db": {
       "entry": ["src/sim-allowlist-run.ts", "tests/**/*.{ts,tsx,mjs}"],
