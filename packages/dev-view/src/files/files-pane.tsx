@@ -280,7 +280,17 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     markerCache().value ?? EMPTY_MARKERS
   // Changed files tint their names, and folders the strongest change below them.
   const tints = createMemo(() => tintMap(markers()))
-  const [notice, setNotice] = createSignal<string | undefined>()
+  const [notice, setNoticeText] = createSignal<string | undefined>()
+  const [noticeTone, setNoticeTone] = createSignal<'info' | 'error'>('error')
+  const setNotice = (text: string | undefined) => {
+    setNoticeTone('error')
+    setNoticeText(text)
+  }
+  /** A question that waits for its Confirm button: nothing went wrong. */
+  const ask = (question: string) => {
+    setNoticeTone('info')
+    setNoticeText(question)
+  }
   const [statusTruncated, setStatusTruncated] = createSignal(false)
   const [confirmDelete, setConfirmDelete] = createSignal<string | undefined>()
   // Inline create (Zed and Terax): an input row appears inside the folder the new entry goes to.
@@ -942,7 +952,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       const code = (reply as { error?: { code?: string } })?.error?.code
       if (code === 'path_collision') {
         setOverwriteTarget(to)
-        setNotice(`${to} already exists — overwrite it? This replaces the destination file.`)
+        ask(`${to} already exists — overwrite it? This replaces the destination file.`)
         return
       }
       setNotice(fileErrorText(reply))
@@ -1034,7 +1044,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           summary: node.relativePath,
         })
         focusConfirm()
-        setNotice(`Delete ${node.relativePath}: ${plan.steps.length} items. Confirm to delete.`)
+        ask(`Delete ${node.relativePath}: ${plan.steps.length} items. Confirm to delete.`)
       } catch (reply) {
         setNotice(fileErrorText(reply))
       }
@@ -1071,7 +1081,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           summary: `${node.relativePath} → ${destination}`,
         })
         focusConfirm()
-        setNotice(
+        ask(
           `Copy ${node.relativePath} to ${destination}: ${plan.steps.length} items. Confirm to copy.`
         )
       } catch (reply) {
@@ -1760,7 +1770,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   createNoticeToast(
     () =>
       runtimeReady() && (worktree() || (switching() && nodes().length > 0)) ? notice() : undefined,
-    { key: 'files-pane-notice' }
+    { key: 'files-pane-notice', tone: () => noticeTone() }
   )
   createNoticeToast(
     () =>
@@ -2006,7 +2016,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       </Show>
       <Show
         when={runtimeReady()}
-        fallback={<p class="dev-empty-state">Waiting for Dev Runtime.</p>}
+        fallback={<p class="dev-empty-state">Waiting for this machine to connect.</p>}
       >
         <Show
           when={worktree() || (switching() && nodes().length > 0)}
@@ -2070,6 +2080,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                   setContextNode((id && nodeIndex().get(id)) || null)
                 }}
               >
+                <Show when={shownContext() !== undefined && !switching() && rows().length === 0}>
+                  <p class="dev-terminal-muted dev-files__quickopen-empty">
+                    {filesPreferences().showHidden
+                      ? 'This folder is empty.'
+                      : 'No files to show. Hidden and ignored files are turned off in Settings.'}
+                  </p>
+                </Show>
                 <Tree
                   ref={attachTree}
                   data-files-tree=""

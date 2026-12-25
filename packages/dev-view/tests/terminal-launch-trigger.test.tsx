@@ -145,3 +145,36 @@ test('an ended agent leads the menu with Start again, at this prompt or in a new
     done()
   }
 })
+
+const newTerminalRow = () => document.querySelector('[role="menuitem"][aria-label="New terminal"]')
+const menuSearch = () => document.querySelector<HTMLInputElement>('[data-slot="menu-search"] input')
+
+test('a search shows what matches, not New terminal above it', async () => {
+  const { host, done } = mount(() => (
+    <Toolbar aria-label="Terminal toolbar">
+      <LaunchMenu
+        shell="zsh"
+        onNewTerminal={() => undefined}
+        listHarnesses={async () =>
+          Array.from({ length: 20 }, (_, index) => ({
+            id: `agent-${index}`,
+            name: `Agent ${index}`,
+            command: `agent-${index}`,
+          }))
+        }
+      />
+    </Toolbar>
+  ))
+  const trigger = host.querySelector<HTMLElement>('[data-terminal-launch-menu]')!
+  trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+  trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+  trigger.click()
+  await until(() => newTerminalRow() !== null, 'New terminal')
+  await until(() => menuSearch() !== null, 'the search field')
+  const field = menuSearch()!
+  field.value = 'Agent 7'
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  await until(() => newTerminalRow() === null, 'the row to go')
+  expect(document.querySelector('[aria-label="Launch Agent 7"]')).not.toBeNull()
+  done()
+})

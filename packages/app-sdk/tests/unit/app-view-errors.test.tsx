@@ -55,7 +55,7 @@ async function mount(...apps: ReturnType<typeof app>[]) {
   return root
 }
 
-test('a view that throws while it draws shows why, and the view beside it stays', async () => {
+test('a view that throws while it draws offers Try again, and the view beside it stays', async () => {
   const logged = spyOn(console, 'error').mockImplementation(() => {})
   const root = await mount(
     app('broken', () => {
@@ -64,9 +64,28 @@ test('a view that throws while it draws shows why, and the view beside it stays'
     app('fine', () => <p>still here</p>)
   )
   expect(root.textContent).toContain("broken couldn't open")
-  expect(root.textContent).toContain('boom')
+  // The error's own words are for the console, not for the person.
+  expect(root.textContent).not.toContain('boom')
+  expect(root.querySelector('button')?.textContent).toBe('Try again')
   expect(root.textContent).toContain('still here')
   expect(logged).toHaveBeenCalled()
+  logged.mockRestore()
+})
+
+test('Try again draws a view that threw once more', async () => {
+  const logged = spyOn(console, 'error').mockImplementation(() => {})
+  let bad = true
+  const root = await mount(
+    app('once', () => {
+      if (bad) throw new Error('boom')
+      return <p>drawn</p>
+    })
+  )
+  expect(root.textContent).toContain("once couldn't open")
+  bad = false
+  root.querySelector('button')!.click()
+  flush()
+  expect(root.textContent).toBe('drawn')
   logged.mockRestore()
 })
 
@@ -82,7 +101,7 @@ test('a view that throws later, on a change, is replaced the same way', async ()
   setBad(true)
   flush()
   expect(root.textContent).toContain("late couldn't open")
-  expect(root.textContent).toContain('late boom')
+  expect(root.textContent).not.toContain('late boom')
   logged.mockRestore()
 })
 

@@ -100,13 +100,13 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-async function mount() {
+async function mount(names: readonly string[] = ['a.txt', 'b.txt', 'c.txt']) {
   const host = document.createElement('div')
   document.body.append(host)
-  const runtime = fakeRuntime(['a.txt', 'b.txt', 'c.txt'])
+  const runtime = fakeRuntime(names)
   disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt" />, host))
   const row = (name: string) => host.querySelector<HTMLElement>(`[data-tree-id="${name}"]`)
-  await until(() => row('c.txt') !== null, 'the listed files')
+  if (names.length > 0) await until(() => row(names.at(-1)!) !== null, 'the listed files')
   return { host, row }
 }
 
@@ -176,4 +176,13 @@ test("a changed file's row says so in its name", async () => {
   const { row } = await mount()
   await until(() => row('b.txt')!.textContent!.includes('b.txt, modified'), 'the git state')
   expect(row('a.txt')!.textContent).not.toContain('modified')
+})
+
+test('an empty folder says so until something is made in it', async () => {
+  const { host } = await mount([])
+  const empty = () => host.textContent!.includes('This folder is empty.')
+  await until(empty, 'the empty note')
+  host.querySelector<HTMLElement>('[aria-label="New file"]')!.click()
+  await until(() => document.activeElement?.tagName === 'INPUT', 'focus in the name field')
+  expect(empty()).toBe(false)
 })

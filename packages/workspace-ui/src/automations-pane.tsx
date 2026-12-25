@@ -117,6 +117,8 @@ export function AutomationsPane(props: {
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'automation-error' })
+  /** Why the first read failed, while there is no list to show. */
+  const [unread, setUnread] = createSignal<string>()
   const [editing, setEditing] = createSignal<Editing>()
   const [showProblems, setShowProblems] = createSignal(false)
   const [runForm, setRunForm] = createSignal<RunForm>()
@@ -128,10 +130,12 @@ export function AutomationsPane(props: {
 
   const refresh = async () => {
     try {
-      setAutomations(await props.service.list(props.workspaceId))
+      const list = await props.service.list(props.workspaceId)
+      setAutomations(list)
+      setUnread(undefined)
     } catch (failure) {
-      setAutomations([])
-      setError(automationErrorMessage(failure))
+      if (automations()) setError(automationErrorMessage(failure))
+      else setUnread(automationErrorMessage(failure))
     }
   }
   // The step worker's state is this computer's own; a host without it just shows no choice.
@@ -403,7 +407,29 @@ export function AutomationsPane(props: {
                 when={automations()}
                 fallback={
                   <div class="p-4">
-                    <LoadingSkeleton label="Loading automations" count={2} />
+                    <Show
+                      when={unread()}
+                      fallback={<LoadingSkeleton label="Loading automations" count={2} />}
+                    >
+                      {(reason) => (
+                        <div class="flex flex-col items-start gap-2">
+                          <p class="text-sm text-pretty text-muted-foreground">
+                            Your automations could not be loaded. {reason()}
+                          </p>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setUnread(undefined)
+                              void refresh()
+                            }}
+                          >
+                            Try again
+                          </Button>
+                        </div>
+                      )}
+                    </Show>
                   </div>
                 }
               >

@@ -3,6 +3,7 @@
  * areas.ts. Everything shown comes from Roam over `roam`; nothing is kept here.
  */
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { requestEventReveal } from '@adea-ai/dev-view/history/event-reveal'
 import type { RoamConversationTarget } from '@adea-ai/types/roam/conversation'
 import type { RoamInboxOps } from '@adea-ai/types/roam/inbox'
@@ -187,6 +188,9 @@ export function RoamAgentView(props: {
       return () => mine.dispose()
     }
   )
+
+  /** Nothing of the conversation arrived yet; its first answer always carries `live`. */
+  const unread = createMemo(() => state().entries.length === 0 && state().live === undefined)
 
   // What an agent changed is there to read once its run ends.
   const [runs, setRuns] = createSignal(0)
@@ -464,14 +468,24 @@ export function RoamAgentView(props: {
           />
         }
       >
-        <RoamTranscript
-          roam={props.roam}
-          target={target()}
-          state={state()}
-          self={self()}
-          onLoadOlder={async () => store?.loadOlder()}
-          onQuote={(text) => setQuote({ text })}
-        />
+        {/* An empty transcript asks "What should we work on?", which is wrong until it was read. */}
+        <Show
+          when={!unread()}
+          fallback={
+            <div class="p-4">
+              <LoadingSkeleton label="Opening this conversation" count={3} />
+            </div>
+          }
+        >
+          <RoamTranscript
+            roam={props.roam}
+            target={target()}
+            state={state()}
+            self={self()}
+            onLoadOlder={async () => store?.loadOlder()}
+            onQuote={(text) => setQuote({ text })}
+          />
+        </Show>
         <RoamSessionRequests
           roam={props.roam as unknown as RoamConnection<RoamInboxOps>}
           session={props.session}

@@ -312,9 +312,13 @@ describe('inspection and lifecycle rendering', () => {
 
 describe('typed notices', () => {
   test('typed-unavailable names the missing registry provider', () => {
-    expect(registryUnavailableNotice('capability_unavailable')).toContain('capability_unavailable')
+    expect(registryUnavailableNotice('capability_unavailable')).toBe(
+      'This machine can’t list repositories.'
+    )
     expect(registryUnavailableNotice('capability_denied')).toContain('can’t manage repositories')
-    expect(registryUnavailableNotice('weird_code')).toContain('weird_code')
+    expect(registryUnavailableNotice('weird_code')).toBe(
+      'Repositories could not be read. Try again.'
+    )
   })
 
   test('repo command notices explain retries and host mismatches', () => {

@@ -38,6 +38,9 @@ export function piRuntimeHold(
     : `ADEA ${version} doesn't say whether it can open your agent data (it needs Pi ${storeRuntime}), ${outcome}`
 }
 
+/** A status whose version ADEA will not install: nothing to retry, unlike any other failure. */
+type HeldUpdateStatus = DesktopUpdateStatus & { held?: true }
+
 /**
  * The updater, with an install held when its target's Pi runtime is older than `storeRuntime()`.
  * A held version reports `failed` with the reason for as long as it is the one on offer. A pin
@@ -53,11 +56,11 @@ export function guardPiRuntimeUpdates(
 ): DesktopUpdater {
   let held: { version: string; error: string } | undefined
   let installing = 0
-  const withHold = (status: DesktopUpdateStatus): DesktopUpdateStatus =>
+  const withHold = (status: DesktopUpdateStatus): HeldUpdateStatus =>
     held &&
     status.available_version === held.version &&
     (status.phase === 'available' || status.phase === 'installed')
-      ? { ...status, phase: 'failed', error: held.error, restart_required: false }
+      ? { ...status, phase: 'failed', error: held.error, restart_required: false, held: true }
       : status
   return {
     ...updater,

@@ -3,7 +3,7 @@
  *
  * `AppRegion` loads one region of an app (main, sidebar or utilities) on first mount, shows the
  * whole-view LoadingBar meanwhile (the loading rule: a bar for whole views, spinners inline), and
- * gives it the app's host. A region that fails to load shows an empty state with the reason
+ * gives it the app's host. A region that fails to load shows an empty state with "Try again"
  * instead of taking the frame down with it, so one broken app never breaks the shell.
  * `AppView` does the same for one contribution (a Home widget, a Settings
  * page). `KeptAppRegions` mounts the `keepMounted` apps' main regions and keeps each one, hidden, once it
@@ -73,6 +73,7 @@ function preloadView(loader: AppViewLoader | undefined): Promise<void> {
         },
         (error: unknown) => {
           started.delete(loader)
+          console.error('A view did not load', error)
           state[1]({ failure: errorText(error) })
         }
       )
@@ -103,18 +104,24 @@ export type AppViewProps = Readonly<{
 
 /**
  * One lazy view of an app (a region, a Home widget, a Settings page, a utility pane) under the
- * app's host. A view that fails to load, or throws while it draws, shows an empty state with the
- * reason instead of taking the frame down with it, so one broken app never breaks the shell. One
- * that failed to load is loaded again when it is opened again.
+ * app's host. A view that fails to load, or throws while it draws, shows an empty state with "Try
+ * again" instead of taking the frame down with it, so one broken app never breaks the shell; the
+ * error's own words go to the console. One that failed to load is also loaded again when it is
+ * opened again.
  */
 export function AppView(props: AppViewProps) {
   const installed = () => (props.app as Partial<RegisteredApp>).origin === 'installed'
   const state = (): Loaded =>
     props.load ? viewState(props.load)[0]() : { failure: `it has no ${props.view} view` }
   const load = () => void preloadView(props.load)
-  const failed = (reason: string) =>
+  const failed = (reason: string, detail: string, retry: () => void) =>
     props.failed?.(reason) ?? (
-      <EmptyState title={`${props.app.name} couldn't open`} detail={reason} announceAs="alert" />
+      <EmptyState
+        title={`${props.app.name} couldn't open`}
+        detail={props.load ? detail : 'This version of the app has nothing to show here.'}
+        announceAs="alert"
+        {...(props.load ? { action: retry, actionLabel: 'Try again' } : {})}
+      />
     )
   onSettled(() => {
     load()
@@ -135,9 +142,9 @@ export function AppView(props: AppViewProps) {
           >
             {(component) => (
               <Errored
-                fallback={(error) => {
+                fallback={(error, reset) => {
                   console.error(`${props.app.name} (${props.view}) stopped`, error())
-                  return failed(errorText(error()))
+                  return failed(errorText(error()), 'Something in it stopped working.', reset)
                 }}
               >
                 {installed() ? (
@@ -154,7 +161,7 @@ export function AppView(props: AppViewProps) {
           </Show>
         }
       >
-        {failed}
+        {(reason) => failed(reason, 'It did not load. Check your connection.', load)}
       </Show>
     </AppHostProvider>
   )

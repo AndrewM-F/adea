@@ -101,7 +101,7 @@ test('keyboard alone opens the picker with a labelled search and an announced re
 
   await input.fill('~/Documents/')
   await page.keyboard.press('Enter')
-  await expect(appAlert(page)).toContainText('is not authorized for import')
+  await expect(appAlert(page)).toContainText('is not allowed to use that folder')
 })
 
 test('Local folder browses from home, Tab completes, and Enter adds the folder named after it', async ({
@@ -156,7 +156,7 @@ test('a refused folder explains itself and keeps the picker open', async ({ page
   await openNewProject(page)
   await search(page).fill('~/Documents/')
   await page.keyboard.press('Enter')
-  await expect(appAlert(page)).toContainText('is not authorized for import')
+  await expect(appAlert(page)).toContainText('is not allowed to use that folder')
   await expect(page.getByRole('dialog', { name: 'Add project' })).toBeVisible()
 })
 
@@ -304,7 +304,7 @@ test('a retry after a failed bind binds the project it already created', async (
   await openNewProject(page)
   await search(page).fill('~/Documents/')
   await page.keyboard.press('Enter')
-  await expect(appAlert(page)).toContainText('is not authorized for import')
+  await expect(appAlert(page)).toContainText('is not allowed to use that folder')
   const created = JSON.parse((await page.getByTestId('created-ids').textContent()) ?? '[]')
   expect(created).toHaveLength(1)
   await search(page).fill('~/Developer/adea/')

@@ -10,6 +10,7 @@ import {
   projectNameFromRemote,
   projectNameFromRepository,
 } from '../src/sidebar/project-picker-model'
+import { pickerErrorText } from '../src/sidebar/project-picker-errors'
 import {
   appendBrowsePathSegment,
   filterFilesystemBrowseEntries,
@@ -155,5 +156,25 @@ describe('T3 folder browsing', () => {
         'c'
       )
     ).toEqual({ name: 'cortana-', isComplete: false })
+  })
+})
+
+describe('pickerErrorText', () => {
+  test('says a refusal in plain words, whatever the runtime called it', () => {
+    expect(pickerErrorText({ code: 'unavailable', message: 'The runtime is unavailable.' })).toBe(
+      'This machine is not answering. Try again in a moment.'
+    )
+    expect(
+      pickerErrorText({
+        code: 'not_git_repo',
+        message: 'the path is a linked worktree, not a repository root',
+      })
+    ).toBe('That folder is a worktree. Pick the main folder of its repository.')
+    expect(
+      pickerErrorText({ code: 'not_found', message: 'the remote repository was not found' })
+    ).toBe('The remote repository was not found')
+    expect(
+      pickerErrorText({ code: 'capability_unavailable', message: 'gh: not found' }, 'github')
+    ).toContain('GitHub')
   })
 })

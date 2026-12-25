@@ -231,3 +231,11 @@ test('New conversation: a chosen model that is gone goes back to Default in the 
   await settle()
   expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: Default')
 })
+
+test('a model without a known price names the account it runs on', async () => {
+  mount()
+  await settle()
+  pill('Model')!.click()
+  await settle()
+  expect(document.querySelector('[role="listbox"]')!.textContent).toContain('account-0')
+})

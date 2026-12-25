@@ -52,22 +52,40 @@ function placeField(root: HTMLElement, field: HTMLElement, searching: boolean) {
   panels.style.setProperty('grid-row', rail ? '1 / span 2' : '3')
 }
 
+/** The room the list keeps around a row it scrolls to: its own padding, for the focus ring. */
+const REVEAL_MARGIN = 8
+
+/** How far to scroll so that `start` to `end` shows between `min` and `max`; the start wins. */
+const delta = (start: number, end: number, min: number, max: number) =>
+  start < min || end - start > max - min ? start - min : Math.max(0, end - max)
+
+/** Scrolls the section list, on whichever axis it scrolls, until the whole selected row shows. */
+function revealSelected(nav: HTMLElement) {
+  const selected = nav.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+  if (!selected) return
+  const list = nav.getBoundingClientRect()
+  const row = selected.getBoundingClientRect()
+  nav.scrollLeft += delta(
+    row.left,
+    row.right,
+    list.left + REVEAL_MARGIN,
+    list.right - REVEAL_MARGIN
+  )
+  nav.scrollTop += delta(row.top, row.bottom, list.top + REVEAL_MARGIN, list.bottom - REVEAL_MARGIN)
+}
+
 /**
  * Keeps the section list on the open page. The framework scrolls to the selected section before the
- * field takes its height off the list, so the first placement scrolls again. Later, a page opened by
+ * field takes its height off the list, and only just to the row's edge, so each new section scrolls
+ * again. Later, a page opened by
  * a link or a button leaves focus on the old section (or on nothing, when the button went with its
  * page): it moves to the open one, and stays put anywhere else.
  */
 function followSelected(nav: HTMLElement, previous: HTMLElement | undefined) {
   const selected = nav.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
   if (!selected || selected === previous) return previous
-  if (!previous) {
-    const list = nav.getBoundingClientRect()
-    const row = selected.getBoundingClientRect()
-    if (row.bottom > list.bottom) nav.scrollTop += row.bottom - list.bottom
-    else if (row.top < list.top) nav.scrollTop -= list.top - row.top
-    return selected
-  }
+  revealSelected(nav)
+  if (!previous) return selected
   const focused = document.activeElement
   if (
     !focused ||
@@ -189,6 +207,13 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
   let root: HTMLElement | undefined
   let field: HTMLDivElement | undefined
   let selected: HTMLElement | undefined
+  // The rows widen when the app's font arrives or the text size changes, which moves the selected
+  // one out of view after it was scrolled to.
+  let list: HTMLElement | undefined
+  const rows =
+    typeof ResizeObserver === 'undefined'
+      ? undefined
+      : new ResizeObserver(() => list && revealSelected(list))
   const place = () => {
     if (root && field) placeField(root, field, searching())
   }
@@ -208,6 +233,11 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
     }
     place()
     selected = followSelected(nav, selected)
+    if (nav !== list) {
+      list = nav
+      rows?.disconnect()
+      for (const group of nav.children) rows?.observe(group)
+    }
   }
   onSettled(() => {
     // The dialog's content loads on demand and its layout follows the window width. The page makes
@@ -230,6 +260,7 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
     attach()
     return () => {
       observer.disconnect()
+      rows?.disconnect()
       if (frame) cancelAnimationFrame(frame)
       field?.remove()
       if (root) {

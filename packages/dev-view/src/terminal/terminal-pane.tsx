@@ -65,12 +65,6 @@ import {
   searchStep,
   searchToggleCaseSensitive,
 } from './search-model'
-import {
-  chooseShellProfile,
-  createShellSelection,
-  profileIntegrationNote,
-  shellSelectionPresentation,
-} from './shell-fallback'
 import { parseOsc133Marker, parseOsc7Cwd } from './shell-events'
 import {
   createTerminalTransport,
@@ -140,7 +134,6 @@ import {
   withLaunchDefaults,
   type LaunchAdditionsTable,
 } from './launch-defaults'
-import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 export type TerminalPaneProps = {
   /** Opens one authenticated terminal-bytes-v1 stream (new grant per call). */
@@ -189,21 +182,10 @@ export type TerminalPaneProps = {
   machineTitle?: string
   /** The branch checked out in this worktree; the branch chip shows it until the shell reports one. */
   branch?: string | undefined
-  /**
-   * Host-advertised shell profiles (each backed by an installed wrapper).
-   * Provided together with `onShellProfileSelected`, they power the typed
-   * fallback chooser when the preferred shell is missing.
-   */
+  /** Host-advertised shell profiles, to name the one this terminal was started with. */
   shellProfiles?: readonly ShellProfile[]
-  /** The user's preferred shell ($SHELL), when the host knows it. */
-  preferredShell?: string
   /** The profile this terminal was started with, when the host reports it. */
   currentShellProfileId?: string
-  /**
-   * The host already started this terminal, so its shell is not a pending choice: the chooser
-   * (which says nothing starts until you pick) never covers a running terminal.
-   */
-  started?: boolean
   /**
    * Starts a new terminal with the default shell. Absent where the surface
    * cannot create terminals; the launch menu then has no such row.
@@ -247,8 +229,6 @@ export type TerminalPaneProps = {
    * terminal ended, instead of a closed stream's "Reconnecting…" that no reconnect follows.
    */
   ended?: boolean
-  /** Reports the user's confirmed shell choice; never called automatically. */
-  onShellProfileSelected?: (profileId: string) => void
   /**
    * The project's command history, newest first, for the command input's suggestions. When given
    * it is followed as it changes (other terminals of the project add to it); `onCommand` reports
@@ -415,14 +395,6 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [hasSelection, setHasSelection] = createSignal(false)
   const [surfacePaste, setSurfacePaste] = createSignal<string | undefined>(undefined)
   const [announcement, setAnnouncement] = createSignal('')
-  const [shellSelection, setShellSelection] = createSignal(
-    untrack(() =>
-      createShellSelection({
-        preferredShell: props.preferredShell,
-        profiles: props.shellProfiles ?? [],
-      })
-    )
-  )
 
   const terminal = new Terminal({
     allowProposedApi: true,
@@ -1578,21 +1550,6 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminal.focus()
   }
 
-  // ── Typed fallback shell selection ────────────────────────────────────────
-
-  const shellPresent = createMemo(() => {
-    const presentation = shellSelectionPresentation(shellSelection())
-    return props.started ? { ...presentation, showChooser: false } : presentation
-  })
-
-  function pickShellProfile(profileId: string): void {
-    const profiles = props.shellProfiles ?? []
-    const next = chooseShellProfile(shellSelection(), profiles, profileId)
-    if (!next.confirmed) return
-    setShellSelection(next)
-    props.onShellProfileSelected?.(profileId)
-  }
-
   // ── Integration announcements ─────────────────────────────────────────────
 
   const integrationPresent = createMemo(() => integrationPresentation(integration()))
@@ -2481,41 +2438,6 @@ export function TerminalPane(props: TerminalPaneProps) {
       {/* ADEA view: the toolbar under every terminal, with the agent's logo while one runs
           and the terminal icon (its launch menu) otherwise. Shell view is a plain terminal. */}
       <Show when={view() === 'adea'}>{agentToolbar('bottom')}</Show>
-      <Show when={shellPresent().showChooser}>
-        <div class="dev-terminal-shell-chooser" role="group" aria-label={shellPresent().heading}>
-          <Heading as="h2" size="subsection">
-            {shellPresent().heading}
-          </Heading>
-          <Text variant="caption" tone="muted">
-            {shellPresent().detail}
-          </Text>
-          <ul>
-            {(props.shellProfiles ?? []).map((profile) => (
-              <li>
-                <Button
-                  type="button"
-                  variant={shellSelection().selectedProfileId === profile.id ? 'subtle' : 'outline'}
-                  class="w-full justify-between"
-                  onClick={() => pickShellProfile(profile.id)}
-                  aria-pressed={
-                    shellSelection().selectedProfileId === profile.id ? 'true' : 'false'
-                  }
-                >
-                  <span class="min-w-0 truncate">{profile.label}</span>
-                  <span class="min-w-0 truncate">
-                    <Text variant="code" tone="muted">
-                      {profile.argv.join(' ')}
-                    </Text>
-                  </span>
-                </Button>
-                <Show when={profileIntegrationNote(profile)}>
-                  {(note) => <p class="dev-terminal-hint">{note()}</p>}
-                </Show>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </Show>
       <span class="dev-terminal-sr" aria-live="polite">
         {ended()
           ? 'This terminal has ended.'

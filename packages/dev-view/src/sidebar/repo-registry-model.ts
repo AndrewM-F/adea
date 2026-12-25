@@ -234,15 +234,14 @@ export function lifecycleBadge(lifecycle: RepoRowLifecycle): {
 /**
  * Typed-unavailable copy: the registry operations live behind the M10 gate,
  * so a runtime without the provider answers `capability_unavailable` — the
- * panel says exactly that instead of rendering a dead control set.
+ * panel says so in plain words instead of rendering a dead control set.
  */
 export function registryUnavailableNotice(code: string): string {
-  if (code === 'capability_unavailable')
-    return 'The repository registry is not available on this runtime (capability_unavailable).'
+  if (code === 'capability_unavailable') return 'This machine can’t list repositories.'
   if (code === 'capability_denied') return 'This workspace can’t manage repositories.'
   if (code === 'unauthenticated' || code === 'channel_unauthenticated')
-    return 'The runtime channel is not authenticated; repositories are unavailable.'
-  return `Repositories are unavailable (${code}).`
+    return 'This machine is not connected yet. Try again in a moment.'
+  return 'Repositories could not be read. Try again.'
 }
 
 /** Non-blocking notice copy for a refused adopt/authorize/refresh. */
@@ -262,7 +261,7 @@ export function archiveNoticeForError(error: DevError): string {
     // The register refuses while live sessions exist; the message names them.
     return `Archive was refused: ${error.message}`
   if (error.code === 'stale_version') return 'The project changed. Reloaded; try again.'
-  if (error.code === 'capability_unavailable') return 'Archive isn’t available on this runtime.'
+  if (error.code === 'capability_unavailable') return 'This machine can’t archive projects.'
   return `Archive was refused: ${error.message}`
 }
 

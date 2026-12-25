@@ -238,7 +238,6 @@ function mount() {
         worktreeId="fixture-worktree"
         worktreeLabel="Example project"
         shellProfiles={shellProfiles}
-        preferredShell="/bin/sh"
         currentShellProfileId={SH_PROFILE_ID}
         onNewTerminal={() => state.newTerminals.push('default')}
       />

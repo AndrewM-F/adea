@@ -100,6 +100,24 @@ describe('the Roam session view', () => {
     await until(() => root.textContent?.includes('Ada also here') === true)
   })
 
+  test('a conversation still being opened does not ask what to work on', async () => {
+    const { roam, watches } = fakeRoam<RoamAgentOps>({
+      'roam.identity': () => ({ personId: 'me' }),
+    })
+    const root = show(() => <RoamAgentView roam={roam} session="s1" conversation="1" title="T" />)
+    const watch = () => watches.find(({ op }) => op === 'conversation.watch')
+    await until(() => watch() !== undefined)
+    const opening = () => root.querySelector('[aria-label="Opening this conversation"]')
+    expect(opening()).not.toBeNull()
+    expect(root.textContent).not.toContain('What should we work on?')
+    watch()!.handlers.onEvent({ type: 'waiting' })
+    await settle()
+    expect(opening()).not.toBeNull()
+    watch()!.handlers.onEvent({ ...snapshot, entries: [] })
+    await until(() => root.textContent?.includes('What should we work on?') === true)
+    expect(opening()).toBeNull()
+  })
+
   test('an answer that failed on the key says so and leads to the providers', async () => {
     const { roam, watches } = fakeRoam<RoamAgentOps>(
       { 'roam.identity': () => ({ personId: 'me' }) },

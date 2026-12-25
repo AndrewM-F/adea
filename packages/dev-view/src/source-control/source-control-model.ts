@@ -208,13 +208,6 @@ export function commitHint(
   return shortcut ? `${commit} (${shortcut})` : commit
 }
 
-/** A pane notice in sentence case: provider and runtime messages arrive as
- *  lowercase fragments ("the worktree is dirty"). */
-export function sentenceCase(message: string): string {
-  const text = message.trim()
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text
-}
-
 /** Branch/upstream read-model line: `main`, `main…origin/main`, detached. */
 export function branchLabel(status: Pick<GitStatus, 'headRef' | 'headSha'>): string {
   return (

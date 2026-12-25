@@ -152,7 +152,7 @@ describe('an update whose Pi host cannot reopen the data is held', () => {
     })
     const held = await guarded.install({ expectedVersion: '0.170.0', approved: true })
     expect(installs).toEqual([])
-    expect(held.phase).toBe('failed')
+    expect(held).toMatchObject({ phase: 'failed', held: true })
     expect(held.error).toContain("can't open your agent data")
     expect((await guarded.status()).phase).toBe('failed')
     expect((await guarded.check()).error).toBe(held.error)
@@ -191,6 +191,8 @@ describe('an update whose Pi host cannot reopen the data is held', () => {
     const failed = await guarded.install(request)
     expect(failed.phase).toBe('failed')
     expect(failed.available_version).toBe('0.170.0')
+    // The person can try again, so it is not marked as held.
+    expect(failed).not.toHaveProperty('held')
     expect(failed.error).toBe(
       "ADEA couldn't check whether 0.170.0 can open your agent data, so it was not installed. Check your connection and try again."
     )

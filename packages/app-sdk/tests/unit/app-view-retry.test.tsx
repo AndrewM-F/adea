@@ -84,3 +84,15 @@ test('a view that failed loads when the connection comes back, and only then', a
   await settle()
   expect(notes.loads()).toBe(2)
 })
+
+test('Try again loads a view that failed', async () => {
+  const notes = offlineApp('retry-button')
+  const { container } = notes.open()
+  await settle()
+  expect(container.textContent).toContain("Notes couldn't open")
+  notes.connect()
+  container.querySelector('button')!.click()
+  await settle()
+  expect(container.querySelector('[data-view]')).not.toBeNull()
+  expect(notes.loads()).toBe(2)
+})

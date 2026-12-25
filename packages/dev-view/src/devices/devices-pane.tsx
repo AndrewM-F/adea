@@ -22,6 +22,7 @@ import {
   groupDeviceInventory,
   runningResponsiveSession,
 } from './device-model'
+import { sentenceCase } from '../source-control/remote-model'
 import '../browser/browser-pane.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
@@ -127,7 +128,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
       })
       .catch((reply) => {
         if (fence.isCurrent() && !isDevUtilityContextChanged(reply))
-          setError(`${reply.error?.code ?? 'error'}: ${reply.error?.message ?? failure}`)
+          setError(sentenceCase(reply.error?.message ?? failure))
       })
   }
 
@@ -141,19 +142,22 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
         runtimeSessionId: fence.context.runtimeSessionId!,
       },
       { kind: 'device_inventory', id: item.id, generation: item.generation },
-      'start failed'
+      'The device did not start. Try again.'
     )
   }
 
   function startDevice(item: DeviceInventoryItem): void {
     const fence = fences.capture('session')
+    if (!fence) {
+      setError('Open a session first, then start the device.')
+      return
+    }
     if (
-      !fence ||
       !inventoryItems().some(
         (current) => current.id === item.id && current.generation === item.generation
       )
     ) {
-      setError('no active runtime session')
+      setError('The list of devices changed. Try again.')
       return
     }
     // `dev.device.start` binds a `device_inventory` resource, so the command
@@ -165,14 +169,14 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
   function startResponsive(): void {
     const fence = fences.capture('session')
     if (!fence) {
-      setError('no active runtime session')
+      setError('Open a session first, then start the device.')
       return
     }
     // The responsive row is an inventory entry like any other: it needs the
     // same resource binding and generation, not a hardcoded id and no binding.
     const responsive = findResponsiveInventoryItem(inventoryItems())
     if (!responsive) {
-      setError('the responsive device inventory entry is not available')
+      setError('The responsive device is not available on this machine.')
       return
     }
     startInventoryItem(fence, responsive)
@@ -195,7 +199,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
         confirmationId: `stop-${session.inventoryId}`,
       },
       { kind: 'device_session', id: session.id, generation: session.generation },
-      'stop failed'
+      'The device did not stop. Try again.'
     )
   }
 

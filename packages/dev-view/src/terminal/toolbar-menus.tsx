@@ -243,7 +243,7 @@ export function LaunchMenu(
                   )}
                 </Show>
                 {/* Above the agents: the menu's height is capped, and a long list pushed it out of sight. */}
-                <Show when={props.onNewTerminal}>
+                <Show when={searching() ? undefined : props.onNewTerminal}>
                   {(onNewTerminal) => (
                     <>
                       <DropdownMenuGroup>

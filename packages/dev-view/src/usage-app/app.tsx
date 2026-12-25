@@ -1206,9 +1206,10 @@ function SessionTable(props: { report: UsageReport; showCost: boolean }) {
                       </span>
                     </span>
                   </TableCell>
-                  <TableCell>
+                  {/* The column that gives way, so that the cost stays in view. */}
+                  <TableCell class="w-full max-w-0 min-w-32">
                     <span
-                      class="block max-w-80 truncate text-muted-foreground"
+                      class="block truncate text-muted-foreground"
                       title={row.agents[0]?.models.map((model) => model.model).join(', ')}
                     >
                       {row.agents[0]?.models.map((model) => model.model).join(', ')}

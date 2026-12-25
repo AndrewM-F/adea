@@ -506,7 +506,7 @@ function NewComparison(
           <Show when={busy()}>
             <Spinner size="inline" label={false} />
           </Show>
-          {`Start ${candidates().length} candidates`}
+          {candidates().length > 0 ? `Start ${candidates().length} candidates` : 'Start'}
         </Button>
       </div>
     </div>
