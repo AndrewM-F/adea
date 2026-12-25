@@ -24,7 +24,10 @@ import { windowsOwnerAcl } from '../windows-owner-acl'
 import { CLI_SHELL_ORIGIN } from './sign-in'
 
 export type HeadlessDevRuntime = Readonly<{
+  /** Dev requests of directly paired machines. */
   dispatch: PeerDevHost
+  /** Dev requests of the account's own machines, browsers and phones, over the relay. */
+  dispatchAccount: PeerDevHost
   stop(): Promise<void>
 }>
 
@@ -122,6 +125,7 @@ export function startHeadlessDevRuntime(input: {
       dataDir,
       serveDataDir: input.serveDataDir,
       peerDevBridge: false,
+      accountGrantsDir: input.serveDataDir,
       sshMachines: false,
       approvalVerifier: createOwnerApprovalVerifier({ dataDir }),
       credentialStore: input.credentialStore,
@@ -135,23 +139,28 @@ export function startHeadlessDevRuntime(input: {
       ),
     })
     const peer = host.directPeerDev
-    if (!peer) {
+    const account = host.accountPeerDev
+    if (!peer || !account) {
       host.dispose()
-      throw new Error('the headless Dev Runtime could not register direct peer execution')
+      throw new Error('the headless Dev Runtime could not register peer execution')
     }
     const inFlight = new Set<Promise<unknown>>()
     let stopping: Promise<void> | undefined
-    return {
-      async dispatch(request, caller) {
+    const tracked =
+      (run: PeerDevHost): PeerDevHost =>
+      async (request, caller) => {
         if (stopping) return { status: 503, body: { code: 'PEER_DEV_HOST_OFFLINE' } }
-        const operation = peer(request, caller)
+        const operation = run(request, caller)
         inFlight.add(operation)
         try {
           return await operation
         } finally {
           inFlight.delete(operation)
         }
-      },
+      }
+    return {
+      dispatch: tracked(peer),
+      dispatchAccount: tracked(account),
       stop() {
         stopping ??= Promise.allSettled(inFlight).then(() => {
           try {

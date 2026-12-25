@@ -424,6 +424,9 @@ export function startServe(options: ServeOptions): ServeHandle {
           : `waiting for approval of this machine (code ${enrollment.code}, expires ${enrollment.expiresAt}). ${piRelayApproversLine(enrollment.approvers, { recovery: false })} On a machine running ADEA Server, run adea sessions approve ${enrollment.code} there.`
       ),
     confirmRelaySession: createOperatorApproval({ dataDir: options.dataDir, log }),
+    // Dev work this account's machines, browsers and phones ask for through the relay (adea#407),
+    // once the operator allowed that session to run work here.
+    ...(options.startDevRuntime ? { peerDevHost: () => devRuntime?.dispatchAccount } : {}),
     onApprovalRound: approvalRoundLog(log),
     fetchImpl: options.fetchImpl,
     start: {

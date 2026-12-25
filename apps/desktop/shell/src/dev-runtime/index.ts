@@ -379,6 +379,12 @@ export type CreateDevRuntimeHostInput = {
    * Default on with `serveDataDir`; co-located callers can disable it and use `directPeerDev`.
    */
   peerDevBridge?: boolean
+  /**
+   * The data directory whose control grants admit this account's machines and sessions over the
+   * relay (adea#315). Default `dataDir`, the app's own; `adea serve` gates the relay with its own
+   * store, beside the direct pairs' grants (adea#407).
+   */
+  accountGrantsDir?: string
   /** Owner-only runtime root (harness credential launch pipes live beneath it). */
   runtimeRoot: string
   /** The app's Herdr Core host; without it terminal stays typed-unavailable. */
@@ -1720,7 +1726,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
 
   // The person's machines on their Adea account: the relay client opens and gates each request
   // (pi-device/index.ts) with this app's own grants, then hands it here.
-  const accountPeerDev = input.scope ? peerDevHostFor(input.scope, input.dataDir) : undefined
+  const accountPeerDev = input.scope
+    ? peerDevHostFor(input.scope, input.accountGrantsDir ?? input.dataDir)
+    : undefined
 
   // The shell event bus fans out to the host publisher AND the harness
   // event-log ingester, so the canonical stream carries the register's
