@@ -129,7 +129,8 @@ const DEVICE_INVENTORY_FRESH_MS = 3_000
 
 async function runDeviceProbe(argv: string[]): Promise<DeviceToolProbe> {
   try {
-    const process = Bun.spawn(argv, { stdout: 'pipe', stderr: 'ignore' })
+    // Without `env`, Bun looks the tool up on the PATH the app started with.
+    const process = Bun.spawn(argv, { env: Bun.env, stdout: 'pipe', stderr: 'ignore' })
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       const exitCodePromise = Promise.race([

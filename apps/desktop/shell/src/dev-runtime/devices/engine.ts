@@ -305,7 +305,12 @@ export function createHostDeviceEngine(runner: DeviceRunner): DeviceEngine {
 export function createBunDeviceRunner(): DeviceRunner {
   return {
     async run(argv, options) {
-      const process = Bun.spawn([...argv], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' })
+      const process = Bun.spawn([...argv], {
+        env: Bun.env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+        stdin: 'ignore',
+      })
       const [stdout, stderr] = await Promise.all([
         options?.bytes
           ? new Response(process.stdout).arrayBuffer().then((buffer) => new Uint8Array(buffer))
@@ -316,7 +321,12 @@ export function createBunDeviceRunner(): DeviceRunner {
       return { exitCode, stdout, stderr }
     },
     async spawn(argv) {
-      const process = Bun.spawn([...argv], { stdout: 'ignore', stderr: 'ignore', stdin: 'ignore' })
+      const process = Bun.spawn([...argv], {
+        env: Bun.env,
+        stdout: 'ignore',
+        stderr: 'ignore',
+        stdin: 'ignore',
+      })
       return { pid: process.pid }
     },
   }
