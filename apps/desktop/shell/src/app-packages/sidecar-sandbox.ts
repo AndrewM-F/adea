@@ -161,6 +161,8 @@ export type SidecarPolicyInput = Readonly<{
   /** Files Adea hands every sandboxed sidecar to read (the preload). */
   readFiles: readonly string[]
   projectRoot?: string
+  /** The `.git` folder a project folder in a git worktree shares with the main checkout. */
+  projectGitDir?: string
   /** The sidecar's environment: where this user's sockets are (XDG_RUNTIME_DIR, DOCKER_HOST). */
   sidecarEnv?: Readonly<Record<string, string>>
 }>
@@ -289,7 +291,9 @@ export function sidecarPolicy(input: SidecarPolicyInput): SidecarPolicy {
       input.dataDir,
       input.cacheDir,
       input.runDir,
-      ...(input.projectRoot && grants.includes('project-files') ? [input.projectRoot] : []),
+      ...(grants.includes('project-files')
+        ? [input.projectRoot, input.projectGitDir].filter((path) => path !== undefined)
+        : []),
       ...writable,
     ],
     unixSockets: [input.runDir, ...sockets],
@@ -586,6 +590,7 @@ export type SidecarSandbox = Readonly<{
       packageDir: string
       dataDir: string
       projectRoot?: string
+      projectGitDir?: string
       /** Linux: a granted service started since; only a fresh sidecar can reach it. */
       onServiceStarted?: () => void
     }>
@@ -937,6 +942,7 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
         ),
       ],
       ...(input.projectRoot ? { projectRoot: input.projectRoot } : {}),
+      ...(input.projectGitDir ? { projectGitDir: input.projectGitDir } : {}),
       sidecarEnv: input.env,
     })
     mkdirSync(input.dataDir, { recursive: true })

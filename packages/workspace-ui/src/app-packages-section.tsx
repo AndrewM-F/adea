@@ -36,6 +36,7 @@ import {
   Show,
   Switch,
   type Accessor,
+  untrack,
 } from 'solid-js'
 
 import { keyedRows } from './keyed-rows'
@@ -539,8 +540,11 @@ export function AppPackagesSection(props: {
     { key: 'app-packages-safe-mode' }
   )
   // Removals and sources that didn't answer are toasts: the library keeps its layout.
+  // Said once per removal, on the visit that shows it first; the toast stays while this view does.
+  const said = new Set<string>()
   const removals = createMemo(() =>
     (state()?.revoked ?? [])
+      .filter((entry) => !entry.seen || said.has(entry.id))
       .map((entry) =>
         entry.removedByAdea
           ? `ADEA removed ${entry.name ?? entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
@@ -564,8 +568,10 @@ export function AppPackagesSection(props: {
     else dismissNotice('app-packages-personal')
   })
   createEffect(removals, (description) => {
-    if (description) notifyWarning('App removed', { description, key: 'app-packages-revoked' })
-    else dismissNotice('app-packages-revoked')
+    if (!description) return dismissNotice('app-packages-revoked')
+    notifyWarning('App removed', { description, key: 'app-packages-revoked' })
+    for (const { id, seen } of untrack(state)?.revoked ?? []) if (!seen) said.add(id)
+    void props.service.removalsSeen?.().catch(() => undefined)
   })
   createEffect(sourceProblems, (description) => {
     if (description)
@@ -702,7 +708,7 @@ export function AppPackagesSection(props: {
 
   /** Loads the new version; answers false when it didn't start. */
   const loadUpdate = async ({ id, kind }: AppPackage) => {
-    const loaded = await props.service.load()
+    const loaded = await props.service.load(id)
     if (loaded.includes(id)) props.onUpdated?.(id)
     return loaded.includes(id) || kind !== 'module' || safeModeOn() === true
   }
@@ -719,13 +725,21 @@ export function AppPackagesSection(props: {
       },
       async () => {
         const { id, name, kind } = target.app
-        const loaded = await props.service.load()
+        const loaded = await props.service.load(id)
         props.onInstalled?.(id)
         if (safeModeOn()) setNotice(`${name} was installed. It stays off while safe mode is on.`)
         else if (kind === 'module' && !loaded.includes(id))
           setFailure(`${name} was installed, but it couldn't start.`)
         else setNotice(`${name} was installed.`)
         followApp(id)
+      }
+    )
+  const removeSource = (source: Readonly<{ id: string; name: string }>) =>
+    run(
+      source.id,
+      () => props.service.removeSource!(source.id),
+      async () => {
+        setNotice(`${source.name} was removed.`)
       }
     )
   /** A pasted package is downloading; a catalog link is a short read that isn't cancelled. */
@@ -929,11 +943,18 @@ export function AppPackagesSection(props: {
         !isAdeaSource(app) &&
         !DISCOVERY_SECTIONS.some((section) => section.kind === appSourceKind(app))
     )
+  /** The catalogs the owner added, listed so each can be removed, one that doesn't answer too. */
+  const addedSources = () =>
+    props.service.removeSource
+      ? (state()?.sources ?? []).filter(
+          (source) => source.kind === 'private' && matchesSearch(source.name, props.search)
+        )
+      : []
   const listed = () => props.listed !== false
   const sectionShown = (kind: string) =>
     listed() &&
     (kind === 'added'
-      ? added().length > 0
+      ? added().length > 0 || addedSources().length > 0
       : state()?.sources.some((source) => source.kind === kind && source.status === 'ready') ||
         // An installed app that isn't in the grid must stay removable while its source is down.
         apps().some(
@@ -1120,6 +1141,29 @@ export function AppPackagesSection(props: {
             title: 'Added catalogs',
             kind: 'added',
           })}
+          <Show when={addedSources().length > 0}>
+            <ul class="flex flex-wrap gap-x-4 gap-y-1" aria-label="Catalogs you added">
+              <For each={addedSources()}>
+                {(source) => (
+                  <li class="flex min-w-0 items-center gap-1" data-app-packages-source={source.id}>
+                    <span class="min-w-0 truncate">
+                      <Text variant="caption">{source.name}</Text>
+                    </span>
+                    <ActionButton
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Remove ${source.name}`}
+                      tooltip="Remove this catalog"
+                      disabled={busy() !== undefined}
+                      onClick={() => void removeSource(source)}
+                    >
+                      <Trash2 aria-hidden="true" />
+                    </ActionButton>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
           <AppPackageGrid
             apps={added}
             inDiscovery={false}

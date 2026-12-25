@@ -78,11 +78,15 @@ export type AppSettingsPage = Readonly<{
   body: AppViewLoader
 }>
 
-/** What a `slots['topbar.end']` button runs. Commands show nowhere else: not in Search. */
+/** Something the app does without its view: Search lists it, and a `slots['topbar.end']` button can run it. */
 export type AppCommand = Readonly<{
   id: string
   title: string
-  /** Reserved: ADEA binds no keys to an app's commands yet. */
+  /**
+   * Keys that run it while the app is open, such as `mod+shift+y` (`mod` is ⌘ on a Mac and Ctrl
+   * elsewhere). They need Ctrl, Alt, ⌘ or a function key; ADEA's own shortcuts and the keys that
+   * edit text go first.
+   */
   shortcut?: string
   run: () => void | Promise<void>
 }>

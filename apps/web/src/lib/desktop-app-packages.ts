@@ -115,15 +115,35 @@ async function tellLostList(): Promise<void> {
   })
 }
 
-let loading: Promise<readonly string[]> = Promise.resolve([])
+/** Each installed app's own load, by id. */
+type AppLoads = ReadonlyMap<string, Promise<void>>
 
-/** Loads what is installed now. One at a time: an install here and its event ask for it together. */
-function load(): Promise<readonly string[]> {
-  loading = loading.then(loadInstalled, loadInstalled).finally(noAppsListed)
-  return loading
+/** What the shell listed last: a load that ends after its app was replaced or removed counts no more. */
+let wanted: readonly LoadableAppPackage[] = []
+const inFlight = new Map<string, Readonly<{ app: LoadableAppPackage; done: Promise<void> }>>()
+/** When each app registered, counted up. */
+const registeredAt = new Map<string, number>()
+let registrations = 0
+
+let starting: Promise<AppLoads> = Promise.resolve(new Map())
+
+/**
+ * Loads what is installed now, and resolves once `id` did (or, without one, once every app did):
+ * an app that never answers holds up no other's install or update. The list is read one call at a
+ * time, since an install here and its event ask for it together.
+ */
+async function load(id?: string): Promise<readonly string[]> {
+  starting = starting.then(startLoads, startLoads)
+  try {
+    const loads = await starting
+    await (id === undefined ? Promise.all(loads.values()) : loads.get(id))
+    return [...loaded.keys()]
+  } finally {
+    noAppsListed()
+  }
 }
 
-async function loadInstalled(): Promise<readonly string[]> {
+async function startLoads(): Promise<AppLoads> {
   if (!listening) {
     listening = true
     void tellLostList().catch(() => undefined)
@@ -138,9 +158,10 @@ async function loadInstalled(): Promise<readonly string[]> {
   }
   const apps = await invoke<readonly LoadableAppPackage[]>('app_packages_loadable')
   setFirstLoad((known) => known ?? new Map(apps.map(({ id, name }) => [id, { name }])))
+  wanted = apps
   const appIds = new Set(apps.map((app) => app.id))
   await Promise.all([...loaded.keys()].filter((id) => !appIds.has(id)).map(unload))
-  if (apps.length === 0) return [...loaded.keys()]
+  if (apps.length === 0) return new Map()
   await exposeShared()
   const [{ attachAppStylesheet, detachAppStylesheet, loadAppModule }, { registerApps }] =
     await Promise.all([
@@ -149,14 +170,21 @@ async function loadInstalled(): Promise<readonly string[]> {
     ])
   // Side by side, so an app that is slow or never answers holds up no other. Each still takes its
   // place in install order, which decides between two apps that claim the same thing.
-  const registered = new Set<string>()
-  const register = (definition: AppDefinition, app: LoadableAppPackage) => {
-    const later = apps.slice(apps.indexOf(app) + 1).filter(({ id }) => registered.has(id))
+  const register = (definition: AppDefinition, app: LoadableAppPackage, since: number) => {
+    const later = wanted
+      .slice(wanted.findIndex(({ id }) => id === app.id) + 1)
+      .filter(({ id }) => (registeredAt.get(id) ?? 0) > since)
     registerApps([definition], 'installed', { before: later.map(({ id }) => id) })
-    registered.add(app.id)
+    registeredAt.set(app.id, ++registrations)
     loaded.set(app.id, app)
   }
+  const stillWanted = (app: LoadableAppPackage) =>
+    unchanged(
+      wanted.find(({ id }) => id === app.id),
+      app
+    )
   const loadApp = async (app: LoadableAppPackage): Promise<void> => {
+    const since = registrations
     await unloading.get(app.id)
     const current = loaded.get(app.id)
     if (unchanged(current, app)) {
@@ -165,9 +193,12 @@ async function loadInstalled(): Promise<readonly string[]> {
     }
     if (app.runtime === 'frame') {
       try {
-        register(await framedDefinition(app), app)
+        const definition = await framedDefinition(app)
+        if (!stillWanted(app)) return
+        register(definition, app, since)
         detachAppStylesheet(app.id)
       } catch (error) {
+        if (!stillWanted(app)) return
         console.warn(`[app-packages] ${app.id} did not load`, error)
         await dropReplaced(app)
       }
@@ -189,8 +220,10 @@ async function loadInstalled(): Promise<readonly string[]> {
               settings: app.settings as unknown as readonly AppSettingField[],
             })
           : loadedDefinition
-      register(definition, app)
+      if (!stillWanted(app)) return
+      register(definition, app, since)
     } catch (error) {
+      if (!stillWanted(app)) return
       // The version still registered keeps its own stylesheet.
       if (current?.css) await attachAppStylesheet(app.id, current.css).catch(() => undefined)
       else detachAppStylesheet(app.id)
@@ -199,9 +232,28 @@ async function loadInstalled(): Promise<readonly string[]> {
       await dropReplaced(app)
     }
   }
-  await Promise.all(apps.map((app) => loadApp(app).finally(() => settle(app.id))))
-  setJustInstalled(apps.filter((app) => app.justInstalled).map((app) => app.id))
-  return [...loaded.keys()]
+  const loads = new Map<string, Promise<void>>()
+  for (const app of apps) {
+    const running = inFlight.get(app.id)
+    // An earlier call is loading this very build.
+    const done =
+      running && unchanged(running.app, app)
+        ? running.done
+        : loadApp(app).finally(() => {
+            if (inFlight.get(app.id)?.done === done) inFlight.delete(app.id)
+            settle(app.id)
+          })
+    inFlight.set(app.id, { app, done })
+    loads.set(app.id, done)
+  }
+  void Promise.all(loads.values()).then(
+    () => {
+      if (wanted === apps)
+        setJustInstalled(apps.filter((app) => app.justInstalled).map((app) => app.id))
+    },
+    () => undefined
+  )
+  return loads
 }
 
 // What a framed app is (its views, widgets, commands), as a hidden frame of it once reported for
@@ -388,6 +440,8 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
     setUpWindowsSandbox: () => invoke<AppPackagesState>('app_packages_set_up_windows_sandbox'),
     addLink: (url: string) => invoke<AppPackageLinkResult>('app_packages_add_link', { url }),
     cancelLink: (url: string) => invoke<void>('app_packages_cancel_link', { url }),
+    removeSource: (id: string) => invoke<AppPackagesState>('app_packages_remove_source', { id }),
+    removalsSeen: () => invoke<AppPackagesState>('app_packages_removals_seen'),
     // The desktop's own folder picker; the shell reads the folder, the window only names it.
     async stageFolder() {
       const path = await pickFolder()

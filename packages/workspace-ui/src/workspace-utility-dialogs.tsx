@@ -47,6 +47,7 @@ import {
   type SettingsSearchEntry,
 } from './settings-search'
 import type { PrivateContentResolver } from './platform'
+import { appCommands, type AppCommandResult } from './app-commands'
 import { sessionCommands, type SessionCommandResult } from './roam/commands/session-commands'
 import { createRoamSearch, type RoamSearchResult } from './roam/search/roam-search'
 import {
@@ -58,12 +59,17 @@ import {
   CommandStatus,
 } from '@adea-ai/ui/components/ui/command'
 
-type SearchResult = WorkspaceSearchResult | RoamSearchResult | SessionCommandResult
+type SearchResult =
+  | WorkspaceSearchResult
+  | RoamSearchResult
+  | SessionCommandResult
+  | AppCommandResult
 
 // Drawn once per kind and copied into each result row (see static-icon).
 const resultIcons = {
   action: staticIcon(CheckCheck),
   agent: staticIcon(Bot),
+  'app-command': staticIcon(SquareChevronRight),
   artifact: staticIcon(FileText),
   channel: staticIcon(Hash),
   message: staticIcon(MessageSquare),
@@ -440,7 +446,10 @@ export function WorkspaceSearchDialog(props: {
           )
     const commandMatches = props.scopeChannelId
       ? []
-      : matchQuickResults(sessionCommands(props.workspaceId), live)
+      : matchQuickResults(
+          [...sessionCommands(props.workspaceId), ...appCommands(props.workspaceId)],
+          live
+        )
     // Settings the query names, each opening its section and flashing its row.
     const settingMatches: readonly SearchResult[] = props.scopeChannelId
       ? []

@@ -276,6 +276,45 @@ test('sources that are not ready, revocations and search are shown', async () =>
   expect(text()).toContain('No apps to install match this search.')
 })
 
+test('a removal is said on one visit, not on every one', async () => {
+  const revoked = [{ id: 'dev.example.keys', name: 'Keys', reason: 'It leaked keys.' }]
+  let state: State = { ...READY, revoked }
+  let marked = 0
+  const { service } = fakeService(state, {
+    state: async () => state,
+    refresh: async () => state,
+    removalsSeen: async () => {
+      marked += 1
+      return (state = { ...state, revoked: revoked.map((entry) => ({ ...entry, seen: true })) })
+    },
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  expect([recordedDetails().includes('Keys was removed'), marked]).toEqual([true, 1])
+  dispose()
+  clearRecordedToasts()
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  expect([recordedDetails().includes('Keys was removed'), marked]).toEqual([false, 1])
+})
+
+test('an added catalog can be removed, also one that does not answer', async () => {
+  const removed: string[] = []
+  const down: State = { ...READY, sources: [{ ...READY.sources[0]!, status: 'error' }], apps: [] }
+  const { service } = fakeService(down, {
+    removeSource: async (id) => {
+      removed.push(id)
+      return { ...down, sources: [] }
+    },
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  document.querySelector<HTMLButtonElement>('[aria-label="Remove Team apps"]')!.click()
+  await settle()
+  expect(removed).toEqual(['team'])
+  expect(document.querySelector('[data-app-packages-source]')).toBeNull()
+})
+
 test('copy helpers', () => {
   expect(appPermissionCopy('mcp-server')).toBe('Offer tools to your agents')
   expect(appPermissionCopy('network:x.dev')).toBe('Connect to x.dev')

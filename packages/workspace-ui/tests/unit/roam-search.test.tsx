@@ -11,6 +11,7 @@ const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { WorkspaceSearchDialog } = await import('../../src/workspace-utility-dialogs')
 const { offerSessionCommands } = await import('../../src/roam/commands/session-commands')
+const { provideAppCommands } = await import('../../src/app-commands')
 const { fakeRoam } = await import('./roam-views-fake')
 const { until } = await import('./until')
 
@@ -149,5 +150,24 @@ test('finds a command of the open session, but not from a conversation’s own s
     await until(() => document.body.textContent!.includes('No message matches'), 'no command')
   } finally {
     close()
+  }
+})
+
+test('finds a command of an app that is turned on', async () => {
+  const ran: string[] = []
+  const command = { id: 'export', title: 'Export notes', run: () => void ran.push('export') }
+  provideAppCommands(() => [
+    { id: 'dev.me.notes', name: 'Notes', origin: 'installed', commands: [command] } as never,
+  ])
+  try {
+    const selected = mount()
+    type('export')
+    await until(() => rows()[0] === 'Export notes Notes', 'the command')
+    document.querySelector<HTMLElement>('[role="option"]')!.click()
+    expect(selected).toEqual([expect.objectContaining({ kind: 'app-command' })])
+    ;(selected[0] as { run: () => void }).run()
+    await until(() => ran.length === 1, 'the run')
+  } finally {
+    provideAppCommands(() => [])
   }
 })

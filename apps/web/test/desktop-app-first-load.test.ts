@@ -37,12 +37,12 @@ const on = () => registeredApps().map((app) => app.id)
 
 test('an app that never answers holds up no other app, only a window that opens on it', async () => {
   const answers = Promise.withResolvers<unknown>()
+  const installed = ['dev.me.silent', 'dev.me.slow', 'dev.me.quick']
   const invoke = async (command: string, args?: { id: string }) => {
-    if (command === 'app_packages_loadable')
-      return ['dev.me.silent', 'dev.me.slow', 'dev.me.quick'].map(framed)
+    if (command === 'app_packages_loadable') return installed.map(framed)
     if (command !== 'app_packages_storage_get') return undefined
     // What each app is, as far as it says: at once, after a while, never.
-    if (args!.id === 'dev.me.quick') return described(args!.id)
+    if (args!.id === 'dev.me.quick' || args!.id === 'dev.me.new') return described(args!.id)
     return args!.id === 'dev.me.slow' ? answers.promise : new Promise(() => {})
   }
   Object.assign(window, { __adeaDesktop: { invoke, listen: async () => () => undefined } })
@@ -61,9 +61,13 @@ test('an app that never answers holds up no other app, only a window that opens 
   expect(service.startingApp!('dev.me.silent')).toEqual({ name: 'silent' })
   expect(service.startingApp!('dev.me.gone')).toBeUndefined()
 
+  // An app installed meanwhile waits for itself alone.
+  installed.push('dev.me.new')
+  expect(await service.load('dev.me.new')).toContain('dev.me.new')
+
   // One that comes later still takes its place in install order.
   answers.resolve(described('dev.me.slow'))
   await registers('dev.me.slow')
-  expect(on()).toEqual(['dev.me.slow', 'dev.me.quick'])
+  expect(on()).toEqual(['dev.me.slow', 'dev.me.quick', 'dev.me.new'])
   expect(service.startingApp!('dev.me.silent')).toEqual({ name: 'silent' })
 })

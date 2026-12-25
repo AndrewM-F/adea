@@ -83,6 +83,8 @@ export type AppPackagesState = Readonly<{
     name?: string
     reason: string
     removedByAdea?: true
+    /** The App Library has said so before. */
+    seen?: true
   }>[]
   /** Folders in `~/.adea/apps` that didn't install, and why. Absent from older shells. */
   personalSkipped?: readonly Readonly<{ folder: string; reason: string; detail?: string }>[]
@@ -173,6 +175,13 @@ export type AppPackagesLibraryService = Readonly<{
   /** Drops a link still being read, so its catalog isn't added. Absent from older shells. */
   cancelLink?(url: string): Promise<void>
   /**
+   * Drops a catalog the owner added; refused (`source_in_use`) while an app from it is installed.
+   * Absent from older shells.
+   */
+  removeSource?(id: string): Promise<AppPackagesState>
+  /** The library showed which apps a catalog removed, so it doesn't again. */
+  removalsSeen?(): Promise<AppPackagesState>
+  /**
    * Opens the desktop's folder picker and stages the picked folder (the owner's own app); resolves
    * undefined when nothing was picked. Absent where there is no folder picker.
    */
@@ -187,9 +196,10 @@ export type AppPackagesLibraryService = Readonly<{
   uninstall(id: string, keepData: boolean): Promise<AppPackagesState>
   /**
    * Loads installed apps into this window (registered as installed apps); resolves with the ids
-   * that are now registered. Called after an install or update, and once at start.
+   * that are now registered. Called after an install or update, and once at start. With an `id` it
+   * waits for that app only, so another one that never answers holds nothing up.
    */
-  load(): Promise<readonly string[]>
+  load(id?: string): Promise<readonly string[]>
   /**
    * An app this window's first `load` hasn't registered: on its way (its name unknown until the
    * shell has listed the apps), or failed. Undefined once it loaded, and for an app that isn't
@@ -472,6 +482,8 @@ export function appPackageFailureCopy(code: string): string {
       return 'Only apps you added from a folder can be saved to share.'
     case 'export_failed':
       return "ADEA couldn't save the package there. Pick another folder."
+    case 'source_in_use':
+      return 'Uninstall the apps from this catalog first, then remove it.'
     case 'safe_mode_forced':
       return 'ADEA was started in safe mode. Restart it normally to turn safe mode off.'
     default:

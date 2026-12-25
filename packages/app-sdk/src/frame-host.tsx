@@ -5,6 +5,7 @@
  * the app or runs one of its commands. `frameAppDefinition` turns an app's description into the
  * definition the shell registers: every view, widget and Settings page of it is a frame.
  */
+import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { toast } from '@adea-ai/ui/components/ui/toast'
@@ -189,29 +190,61 @@ function saveLocalStorage(host: AppHost, changes: FrameStorageChanges): Promise<
 const CLICK_LASTS_MS = 5_000
 
 /**
- * Whether the app may open a mail link now: the person just used its frame, and that click isn't
- * the one that opened the app (`bootedAt`). Checked here because the app can change what its own
- * document says about clicks.
+ * Whether the person just used the app, so a link it opens is theirs: they used its frame, and that
+ * click isn't the one that opened the app (`bootedAt`). A command has no view: the press that ran it
+ * counts. Checked here because the app can change what its own document says about clicks.
  */
-function mayOpenMail(iframe: HTMLIFrameElement, bootedAt: number): boolean {
-  const pressed = iframe.ownerDocument.defaultView?.navigator.userActivation?.isActive
+function justUsed(iframe: HTMLIFrameElement, region: FrameRegion, bootedAt: number): boolean {
+  if (iframe.ownerDocument.defaultView?.navigator.userActivation?.isActive !== true) return false
+  if (region.kind === 'command') return true
   const focused = (iframe.getRootNode() as Document | ShadowRoot).activeElement === iframe
-  return pressed === true && focused && performance.now() - bootedAt >= CLICK_LASTS_MS
+  return focused && performance.now() - bootedAt >= CLICK_LASTS_MS
+}
+
+const openRequests = new Map<string, number>()
+
+/**
+ * Asks before a web link opens that no click in the app stands behind: an address can carry what
+ * the app has read to any site, past its network permission. One question per app at a time.
+ */
+function askToOpen(host: AppHost, url: string): void {
+  const { id, name } = host.app
+  const previous = openRequests.get(id)
+  if (previous !== undefined) toast.dismiss(previous)
+  const question = toast.info(`${name} wants to open ${new URL(url).host}`, {
+    description: url.length > 200 ? `${url.slice(0, 200)}…` : url,
+    duration: 15_000,
+    action: () => (
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={() => {
+          toast.dismiss(question)
+          host.openExternal?.(url)
+        }}
+      >
+        Open
+      </Button>
+    ),
+  })
+  openRequests.set(id, question)
 }
 
 /** Answers one frame call with the app's host. Anything the host refuses rejects. */
 export function frameCallHandlers(
   host: AppHost,
   watchSidecar: (scope?: string) => void,
-  mayMail: () => boolean = () => false
+  clicked: () => boolean = () => false,
+  ask: (url: string) => void = (url) => askToOpen(host, url)
 ): { [Name in FrameCallName]: (...args: Parameters<FrameCalls[Name]>) => unknown } {
   const requests = new Map<number, AbortController>()
   return {
     openExternal(url) {
       if (typeof url !== 'string' || !isOpenableLink(url))
         throw new Error('only web and mail links open')
-      if (/^mailto:/i.test(url) && !mayMail()) throw new Error('a mail link opens on a click')
-      host.openExternal?.(url)
+      if (clicked()) host.openExternal?.(url)
+      else if (/^mailto:/i.test(url)) throw new Error('a mail link opens on a click')
+      else ask(url)
     },
     openApp: (id, params) => host.openApp(String(id), params),
     openSettings: (section) => host.openSettings(section),
@@ -363,7 +396,7 @@ export function bootFrame(options: BootOptions): FrameBridge {
       pushState()
       options.onWatchSidecar?.(scope ?? '')
     },
-    () => mayOpenMail(iframe, bootedAt)
+    () => justUsed(iframe, region, bootedAt)
   )
   const frames = openFrames.get(host.app.id) ?? new Set()
   openFrames.set(host.app.id, frames)

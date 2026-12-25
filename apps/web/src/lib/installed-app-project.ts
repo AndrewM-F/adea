@@ -1,5 +1,6 @@
 // The project installed apps work in: the one Dev has open, or, before Dev was opened in this
-// window, the one Dev would open. So an app opened first after a restart has its project too.
+// window, the one Dev would open. So an app opened first after a restart has its project too, also
+// when the project that was open is gone since.
 import type { AppProject } from '@adea-ai/app-sdk/host'
 import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
 
@@ -15,16 +16,24 @@ export function createInstalledAppProject(
   }>
 ): Accessor<AppProject | undefined> {
   const [found, setFound] = createSignal<AppProject>()
-  const projectId = createMemo(() =>
-    input.ready() ? input.open() || input.listed()?.[0]?.id : undefined
-  )
+  // A project that is open but nowhere to be found, and not listed: removed since it was opened.
+  const [gone, setGone] = createSignal<string>()
+  const projectId = createMemo(() => {
+    if (!input.ready()) return undefined
+    const open = input.open()
+    const listed = input.listed()
+    const removed = open === gone() && !listed?.some((project) => project.id === open)
+    return (removed ? undefined : open) || listed?.[0]?.id
+  })
   createEffect(projectId, (id) => {
     setFound(undefined)
     if (!id) return
     let current = true
     void input.read(id).then(
       (project) => {
-        if (current) setFound(project)
+        if (!current) return
+        setFound(project)
+        if (!project) setGone(id)
       },
       () => undefined
     )
