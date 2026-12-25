@@ -247,12 +247,12 @@ test('an undecided turn its model provider could not answer says so, never only 
     true
   )
   expect(value).toEqual({
-    label: 'Model provider unreachable',
+    label: 'Model provider error',
     tone: 'warn',
-    notice: { kind: 'provider', text: 'Nothing more will run.' },
+    notice: { kind: 'provider', text: LEAD_TURN_PROVIDER_UNREACHABLE_COPY },
   })
-  expect(LEAD_TURN_PROVIDER_UNREACHABLE_LABEL).toBe('Model provider unreachable')
-  expect(LEAD_TURN_PROVIDER_UNREACHABLE_COPY).toBe('Nothing more will run.')
+  expect(LEAD_TURN_PROVIDER_UNREACHABLE_LABEL).toBe('Model provider error')
+  expect(LEAD_TURN_PROVIDER_UNREACHABLE_COPY).toContain('Nothing more will run.')
   // Only an undecided turn reads so: the turn that then times out reads as timed out.
   const ended = leadTurnPresentation(
     observed({ state: 'timed_out' }),
@@ -498,10 +498,10 @@ test('a failed turn says why it failed, in words a person can act on', () => {
       },
     ],
     [
-      'Model provider unreachable',
+      'Model provider error',
       {
         kind: 'failure',
-        text: 'Octy couldn’t get an answer. Send again, or check Settings › Octy.',
+        text: 'It refused the request or didn’t answer. Send again, or check its key in Settings › Octy.',
       },
     ],
     // Not the refusal before a run, which says that nothing ran.

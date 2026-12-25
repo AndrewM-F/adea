@@ -129,7 +129,10 @@ test('previews a change, then saves exactly that preview over the opened revisio
 
   button('Save profile')!.click()
   await until(
-    () => recordedTitles().includes('These settings changed elsewhere. Showing the latest.'),
+    () =>
+      recordedTitles().includes(
+        'These settings changed elsewhere. Your changes are kept: check them, then save again.'
+      ),
     'conflict toast'
   )
   expect(saves[0]).toMatchObject({ expectedRevision: 3, previewDigest: 'digest-1' })
@@ -137,9 +140,14 @@ test('previews a change, then saves exactly that preview over the opened revisio
   expect(reads).toBe(2)
 
   const reloaded = host.querySelector<HTMLTextAreaElement>('textarea:not([aria-hidden])')!
-  await until(() => reloaded.value === 'Saved elsewhere', 'latest settings shown')
+  // What the person typed is still there, and can be saved over the latest.
+  expect(reloaded.value).toBe('Cite sources.')
+  await until(() => previews.length === 2, 'the kept text previewed again')
+  expect(previews[1]).toMatchObject({ instructions: 'Cite sources.' })
+  await until(() => button('Save profile')?.disabled === false, 'the kept text ready to save')
   reloaded.value = 'Short answers.'
   reloaded.dispatchEvent(new Event('input', { bubbles: true }))
+  await until(() => previews.length === 3, 'the new text previewed')
   await until(() => button('Save profile')?.disabled === false, 'save enabled again')
   button('Save profile')!.click()
   await until(() => recordedTitles().includes("Ada's profile was saved"), 'saved toast')

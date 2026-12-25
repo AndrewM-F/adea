@@ -754,7 +754,7 @@ describe('one gateway, independent providers', () => {
     connector.close()
   })
 
-  test('one damaged connection does not stop the others, and keeps its record', () => {
+  test('one damaged connection does not stop the others, and is shown so it can be disconnected', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'messaging-damaged-'))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     const path = join(dir, 'agent.sqlite')
@@ -785,19 +785,30 @@ describe('one gateway, independent providers', () => {
     cleanups.push(() => file.close())
     for (const table of ['messaging_bindings', 'messaging_channel_bindings'])
       file.exec(`UPDATE ${table} SET body = substr(body, 1, 12) WHERE agent_id = 'ada'`)
+    const forgotten: string[] = []
     const connector = createMessagingConnector({
       store,
       workspaceId: () => WORKSPACE,
       eligible: () => true,
       run: async () => ({ state: 'policy_blocked' }),
-      secrets: { get: () => undefined, set: () => {}, delete: () => {} },
+      secrets: { get: () => undefined, set: () => {}, delete: (id) => forgotten.push(id) },
     })
     cleanups.push(() => connector.close())
     connector.start()
     expect(connector.list('octy').map(({ provider }) => provider)).toEqual(['telegram', 'slack'])
+    expect(connector.list('ada')).toMatchObject([
+      { id: 'telegram-ada', provider: 'telegram', paired: false, activity: 'damaged' },
+      { id: 'slack-ada', provider: 'slack', paired: false, activity: 'damaged' },
+    ])
+    expect(() => connector.configure('ada', 'telegram-ada', true, true)).toThrow()
+    // Only its own agent's page takes it away.
+    expect(() => connector.revoke('octy', 'telegram-ada')).toThrow('binding_not_found')
+    connector.revoke('ada', 'telegram-ada')
+    expect(connector.list('ada').map(({ id }) => id)).toEqual(['slack-ada'])
+    connector.revokeAgent('ada')
     expect(connector.list('ada')).toEqual([])
-    expect(() => connector.revoke('ada', 'telegram-ada')).toThrow('binding_not_found')
-    expect(file.query('SELECT COUNT(*) AS n FROM messaging_bindings').get()).toEqual({ n: 2 })
+    expect(forgotten).toEqual(['telegram-ada', 'slack-ada'])
+    expect(connector.list('octy').map(({ activity }) => activity)).not.toContain('damaged')
   })
 })
 

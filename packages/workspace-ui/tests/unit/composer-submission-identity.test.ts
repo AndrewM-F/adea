@@ -1,4 +1,6 @@
-import { expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
+import { workspaceStore } from '@adea-ai/state'
+import { isComposerKeepKey, keptTopic, leadAttempts } from '../../src/composer-keep'
 import { createComposerSubmissionIdentity } from '../../src/composer-submission-identity'
 
 test('an interrupted or repeated unchanged save retries the same canonical key', () => {
@@ -48,84 +50,52 @@ test('changed requested-role choice creates a new save key while unchanged choic
   expect(identity.key({ ...input, submissionContext: 'lead-c-child-b' })).toBe('key-2')
 })
 
-/** Each load of the page starts the module afresh. */
-const load = (page: string): Promise<typeof import('../../src/composer-submission-identity')> =>
-  import(`../../src/composer-submission-identity?${page}`)
+// Drafts are what a restart brings back, so these hold after a full quit as well as a reload.
+describe('kept with the drafts', () => {
+  beforeEach(() => workspaceStore.replaceConventionalState({ drafts: {} }))
 
-test('a message on its way when the window reloads is still the same message after it', async () => {
-  const kept = new Map<string, string>()
-  const before = globalThis.sessionStorage
-  Object.defineProperty(globalThis, 'sessionStorage', {
-    configurable: true,
-    value: {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-    },
+  test('a lead message that may have arrived as its own turn is still known as one', () => {
+    // The run it may have joined is asked again after a restart, also once that run has ended.
+    const asked = { choices: '{}', unsure: { dispatchId: 'run', messageId: 'question' } }
+    leadAttempts.set('topic', 'key-1', asked)
+    expect(leadAttempts.get('topic', 'key-1')).toEqual(asked)
+    leadAttempts.set('topic', 'key-1', { choices: '{}', as: 'turn' })
+    const saved = { ...workspaceStore.snapshot().drafts }
+    workspaceStore.replaceConventionalState({ drafts: {} })
+    expect(leadAttempts.get('topic', 'key-1')).toBeUndefined()
+
+    for (const [key, text] of Object.entries(saved)) workspaceStore.getState().setDraft(key, text)
+    expect(leadAttempts.get('topic', 'key-1')).toEqual({ choices: '{}', as: 'turn' })
+    expect(leadAttempts.get('topic', 'key-2')).toBeUndefined()
+    expect(leadAttempts.get('other', 'key-1')).toBeUndefined()
+
+    // An older message settling late forgets nothing of the one after it.
+    leadAttempts.settle('topic', 'key-0')
+    expect(leadAttempts.get('topic', 'key-1')).toBeDefined()
+    leadAttempts.settle('topic', 'key-1')
+    expect(leadAttempts.get('topic', 'key-1')).toBeUndefined()
   })
-  try {
-    const first = await load('first-page')
-    const input = { channelId: 'topic', bodyText: 'A private plan', artifactIds: [], mentions: [] }
-    const key = first.submissionIdentity.key(input)
-    // The run it may have joined is asked again after the reload, also once that run has ended.
-    const attempt = { choices: '{}', unsure: { dispatchId: 'run', messageId: 'question' } }
-    first.leadAttempts.set(key, attempt)
-    // The person's words are not copied to this storage: the web app keeps drafts sealed.
-    expect([...kept.values()].join()).not.toContain('private')
 
-    const second = await load('second-page')
-    expect(second.submissionIdentity.key(input)).toBe(key)
-    expect(second.leadAttempts.get(key)).toEqual(attempt)
-    second.submissionIdentity.reset('topic', key)
-    second.leadAttempts.settle(key)
+  test('a new conversation asked for again keeps the title it was first asked for with', () => {
+    expect(keptTopic.title('topic:1', () => 'Octy')).toBe('Octy')
+    const saved = { ...workspaceStore.snapshot().drafts }
+    workspaceStore.replaceConventionalState({ drafts: {} })
+    for (const [key, text] of Object.entries(saved)) workspaceStore.getState().setDraft(key, text)
+    // The list has learned meanwhile of the conversation that was made.
+    expect(keptTopic.title('topic:1', () => 'Plan the launch')).toBe('Octy')
+    expect(keptTopic.title('topic:2', () => 'Plan the launch')).toBe('Plan the launch')
+    keptTopic.clear()
+    expect(keptTopic.title('topic:2', () => 'Another')).toBe('Another')
+  })
 
-    const third = await load('third-page')
-    expect(third.submissionIdentity.key(input)).not.toBe(key)
-    expect(third.leadAttempts.get(key)).toBeUndefined()
-  } finally {
-    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: before })
-  }
-})
-
-const memory = (kept = new Map<string, string>()) => ({
-  getItem: (key: string) => kept.get(key) ?? null,
-  setItem: (key: string, value: string) => void kept.set(key, value),
-  removeItem: (key: string) => void kept.delete(key),
-  key: (index: number) => [...kept.keys()][index] ?? null,
-  get length() {
-    return kept.size
-  },
-  kept,
-})
-
-test('what is kept for a resend goes with the account it belongs to', async () => {
-  const session = memory()
-  const local = memory()
-  const before = [globalThis.sessionStorage, globalThis.localStorage]
-  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: session })
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: local })
-  try {
-    const { adoptAccountStorage, signOutAccountStorage } = await import('../../src/account-storage')
-    adoptAccountStorage('user-1')
-    const page = await load('signed-in')
-    const input = { channelId: 'topic-1', bodyText: 'Hello', artifactIds: [], mentions: [] }
-    const key = page.submissionIdentity.key(input)
-    page.leadAttempts.set(key, { choices: '{}', as: 'turn' })
-    expect((await load('same-person')).leadAttempts.get(key)).toBeDefined()
-
-    const left = session.kept.get('adea.unacknowledged-sends.v1')!
-    expect(left).toContain(key)
-    signOutAccountStorage()
-    await Promise.resolve()
-    expect([...session.kept.values()].join()).not.toContain(key)
-    expect(page.leadAttempts.get(key)).toBeUndefined()
-
-    // Signed out in another window, and someone else signed in, before this one is loaded again.
-    session.kept.set('adea.unacknowledged-sends.v1', left)
-    adoptAccountStorage('user-2')
-    expect((await load('someone-else')).leadAttempts.get(key)).toBeUndefined()
-    expect([...session.kept.values()].join()).not.toContain(key)
-  } finally {
-    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: before[0] })
-    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: before[1] })
-  }
+  test('neither is text a person typed', () => {
+    leadAttempts.set('topic', 'key-1', { choices: '{}' })
+    keptTopic.title('topic:1', () => 'Octy')
+    const { drafts } = workspaceStore.snapshot()
+    expect(
+      Object.keys(drafts)
+        .filter((key) => drafts[key])
+        .every(isComposerKeepKey)
+    ).toBe(true)
+  })
 })

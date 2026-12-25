@@ -349,11 +349,20 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   version: 1,
 })
 
+/** A change to some preferences: of the quiet hours and an agent's switches, only the ones named. */
+export type WorkspacePreferencesChange = Partial<
+  Omit<WorkspacePreferences, 'quietHours' | 'agentNotifications'>
+> &
+  Readonly<{
+    quietHours?: Partial<QuietHours>
+    agentNotifications?: Readonly<Record<string, Partial<AgentNotificationChoices>>>
+  }>
+
 export type WorkspaceSettingsProvider = Readonly<{
   load(): Promise<WorkspacePreferences>
   save(preferences: WorkspacePreferences): Promise<WorkspacePreferences>
-  /** Changes only what `patch` names; in `agentNotifications`, only the agents it names. */
-  update?(patch: Partial<WorkspacePreferences>): Promise<WorkspacePreferences>
+  /** Changes only what `patch` names, down to one of the quiet hours or of an agent's switches. */
+  update?(patch: WorkspacePreferencesChange): Promise<WorkspacePreferences>
 }>
 
 export type WorkspacePluginCategory =

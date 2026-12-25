@@ -34,6 +34,7 @@ import {
   affectedLine,
   draftChanged,
   draftOfSettings,
+  draftOnto,
   effectiveLines,
   effortChoices,
   modelChoices,
@@ -147,6 +148,11 @@ export function AgentProfileSection(props: {
     }
   }
 
+  const schedulePreview = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => void runPreview(), PREVIEW_DELAY_MS)
+  }
+
   const change = (patch: Partial<ApiAgentProfileDraft>) => {
     const current = draft()
     if (!current) return
@@ -157,13 +163,36 @@ export function AgentProfileSection(props: {
     if (timer) clearTimeout(timer)
     const saved = view()
     if (saved && !draftChanged({ ...current, ...patch }, saved.settings)) return
-    timer = setTimeout(() => void runPreview(), PREVIEW_DELAY_MS)
+    schedulePreview()
   }
 
   const dirty = () => {
     const current = draft()
     const saved = view()
     return Boolean(current && saved && draftChanged(current, saved.settings))
+  }
+
+  /** Someone else saved first: theirs is read, and what the person changed is kept on top of it. */
+  const takeLatest = async (saved: ApiAgentProfileView) => {
+    const next = await props.service.read(props.agent.id).catch(() => undefined)
+    if (!alive) return
+    const typed = draft()
+    if (!next || !typed) {
+      notifyError('These settings changed elsewhere. Try saving again.', { key: 'agent-profile' })
+      return
+    }
+    const kept = draftOnto(typed, saved.settings, next.settings)
+    const changed = draftChanged(kept, next.settings)
+    setView(next)
+    setDraft(changed ? kept : draftOfSettings(next.settings))
+    setPreview(undefined)
+    notifyError(
+      changed
+        ? 'These settings changed elsewhere. Your changes are kept: check them, then save again.'
+        : 'These settings changed elsewhere. Showing the latest.',
+      { key: 'agent-profile' }
+    )
+    if (changed) schedulePreview()
   }
 
   const save = async () => {
@@ -192,18 +221,14 @@ export function AgentProfileSection(props: {
         setDraft(kept)
         previewRequest++
         if (timer) clearTimeout(timer)
-        if (draftChanged(kept, next.settings))
-          timer = setTimeout(() => void runPreview(), PREVIEW_DELAY_MS)
+        if (draftChanged(kept, next.settings)) schedulePreview()
       } else setDraft(draftOfSettings(next.settings))
       notifySuccess(`${props.agent.name}'s profile was saved`, { key: 'agent-profile' })
     } catch (error) {
       if (!alive) return
       const code = codeOf(error)
       if (code === 'agent_profile_conflict') {
-        notifyError('These settings changed elsewhere. Showing the latest.', {
-          key: 'agent-profile',
-        })
-        await load()
+        await takeLatest(saved)
       } else if (code === 'agent_profile_preview_stale') {
         notifyError('Something changed since the preview. Check it again.', {
           key: 'agent-profile',

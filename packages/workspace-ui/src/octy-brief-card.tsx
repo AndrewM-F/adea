@@ -17,19 +17,6 @@ export function briefStamp(iso: string): string {
 }
 
 /**
- * A brief's text for the shared Markdown body, which reads no backslash escapes and would show
- * them ("web \#10"). ADEA writes a brief itself and escapes every word that is someone else's, so
- * each escaped character shows as itself. One that could open a mark or a link gets a zero-width
- * space after it, which keeps it plain text.
- */
-export const briefMarkdown = (text: string): string =>
-  text.replace(/\\([!-/:-@[-`{-~])/g, (_, mark: string, at: number) =>
-    '*~]'.includes(mark) || (mark === '_' && !/[A-Za-z0-9]/.test(text[at - 1] ?? ''))
-      ? `${mark}\ufeff`
-      : mark
-  )
-
-/**
  * Octy's morning brief or a check-in, as a card in its main conversation (adea#446, canvas
  * ChM6Orchestrator): a titled header with the day and time, then what Octy wrote.
  */

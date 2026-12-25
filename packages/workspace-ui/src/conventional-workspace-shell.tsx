@@ -62,7 +62,13 @@ import { nextUnlistedTask, unlistedTaskFailure, type UnlistedTask } from './unli
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { agentChatChannel, conversationStranded } from './agent-view-surface'
-import { changeAttachments, keepAttachments, keptHost, keptOpenings } from './composer-keep'
+import {
+  changeAttachments,
+  keepAttachments,
+  keptHost,
+  keptOpenings,
+  keptTopic,
+} from './composer-keep'
 import {
   agentViewConversations,
   DEFAULT_DIRECT_TITLE,
@@ -185,7 +191,9 @@ const clearStartedDraft = (created: boolean, start: NewConversationStart) => {
     start.submission.bodyText
   )
   if (nextDraft !== undefined) store.setDraft(NEW_CONVERSATION_DRAFT, nextDraft)
-  if (created) keptHost.set(undefined)
+  if (!created) return
+  keptHost.set(undefined)
+  keptTopic.clear()
 }
 
 export function ConventionalWorkspaceShell(props: {
@@ -768,25 +776,21 @@ export function ConventionalWorkspaceShell(props: {
       }
     )
   }
-  let lastStart: Readonly<{ requestId: string; title: string }> | undefined
-  /**
-   * What a first message asks for. The same on a retry, or the server refuses it: the list may have
-   * learned meanwhile of the conversation whose creation was not answered.
-   */
+  /** What a first message asks for: the same on a retry, a restart between them included. */
   const topicFor = ({ agentId, submission }: NewConversationStart) => {
     // The composer keeps one key per unchanged message, so a retry after a lost answer reuses it
     // and cannot open a second conversation.
     const requestId = `topic:${submission.idempotencyKey}`
-    if (lastStart?.requestId !== requestId)
-      lastStart = {
-        requestId,
-        // An Agent's first conversation is its main one, listed under its name and reopened by Open
-        // chat; later ones are topics named after their first message.
-        title: agentChatChannel(notDeleted(controller.channels), agentId)
+    return {
+      requestId,
+      // An Agent's first conversation is its main one, listed under its name and reopened by Open
+      // chat; later ones are topics named after their first message.
+      title: keptTopic.title(requestId, () =>
+        agentChatChannel(notDeleted(controller.channels), agentId)
           ? newConversationTitle(submission.bodyText)
-          : DEFAULT_DIRECT_TITLE,
-      }
-    return lastStart
+          : DEFAULT_DIRECT_TITLE
+      ),
+    }
   }
   let chatHost: RoamChatHost | undefined
   /** Whether the conversation started on Pi Roam, in the workspace of an account that has it on. Off,

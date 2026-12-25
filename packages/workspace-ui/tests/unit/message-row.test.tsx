@@ -477,9 +477,7 @@ test('a brief shows its escaped characters as themselves, and none of them as a 
   })
   const [first, second] = [...root.querySelectorAll('li')]
   expect(first?.textContent).toBe('web #10 from octo_cat')
-  expect(second?.textContent.replaceAll('\ufeff', '')).toBe(
-    'web #11 *now* _or_ ~~never~~ [see](https://localhost/x) C:\\x'
-  )
+  expect(second?.textContent).toBe('web #11 *now* _or_ ~~never~~ [see](https://localhost/x) C:\\x')
   expect(root.querySelectorAll('li em, li del, li strong')).toHaveLength(0)
   expect(root.querySelectorAll('li a')).toHaveLength(2)
   dispose?.()

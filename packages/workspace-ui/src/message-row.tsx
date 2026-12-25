@@ -40,7 +40,7 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
 import { settleReplyFigures } from './reply-figures'
-import { briefMarkdown, OctyBriefCard } from './octy-brief-card'
+import { OctyBriefCard } from './octy-brief-card'
 import type { RowSizeMemory } from './row-size-memory'
 import { machineSelection } from './machine-selection'
 import { staticIcon } from './static-icon'
@@ -314,12 +314,7 @@ const replyText = (text: string, format: 'plain' | 'markdown' | undefined) =>
  * stays plain text with its fenced code drawn as a CodeBlock that copies the source exactly. Any
  * other body (a private content reference, a sealed body) is `PrivateMessageBody`'s.
  */
-function RowBody(props: {
-  message: OpenedMessage
-  privateContent?: PrivateContentResolver
-  /** ADEA's own brief, which escapes what other people wrote. */
-  brief?: boolean
-}) {
+function RowBody(props: { message: OpenedMessage; privateContent?: PrivateContentResolver }) {
   // Read once: who wrote a message does not change, and the shared body picks its renderer once.
   const format = untrack(() => (props.message.sender.kind === 'user' ? 'plain' : 'markdown'))
   return (
@@ -333,12 +328,7 @@ function RowBody(props: {
         />
       }
     >
-      {(text) => (
-        <SharedMessageBody
-          text={replyText(props.brief ? briefMarkdown(text()) : text(), format)}
-          format={format}
-        />
-      )}
+      {(text) => <SharedMessageBody text={replyText(text(), format)} format={format} />}
     </Show>
   )
 }
@@ -453,11 +443,7 @@ export function MessageRow(props: {
       >
         {(kind) => (
           <OctyBriefCard kind={kind()} createdAt={props.message.createdAt}>
-            <RowBody
-              message={props.message}
-              privateContent={props.privateContent}
-              brief={kind() === 'brief'}
-            />
+            <RowBody message={props.message} privateContent={props.privateContent} />
           </OctyBriefCard>
         )}
       </Show>

@@ -1,6 +1,9 @@
 import { defaultAppIcon, isAppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import { isExecutionMode } from '@adea-ai/types/execution-mode'
-import { normalizeNotificationPreferences } from '@adea-ai/types/notification-preferences'
+import {
+  agentNotificationChoices,
+  normalizeNotificationPreferences,
+} from '@adea-ai/types/notification-preferences'
 import {
   DEFAULT_SANDBOX_HARNESSES,
   isSandboxHarnessId,
@@ -11,6 +14,7 @@ import { keepDamagedCopy } from './damaged-copy'
 import {
   defaultWorkspacePreferences,
   type WorkspacePreferences,
+  type WorkspacePreferencesChange,
   type WorkspaceSettingsProvider,
 } from './platform'
 import {
@@ -88,15 +92,20 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
   })
 }
 
-/** A change on top of stored preferences. An agent's own choices leave the other agents' alone. */
+/** A change on top of stored preferences: what it does not name stays, quiet hours and an agent's
+ * switches included, so two windows never undo each other. */
 export function changeWorkspacePreferences(
   stored: WorkspacePreferences,
-  change: Partial<WorkspacePreferences>
+  change: WorkspacePreferencesChange
 ): WorkspacePreferences {
+  const agentNotifications = { ...stored.agentNotifications }
+  for (const [agentId, switches] of Object.entries(change.agentNotifications ?? {}))
+    agentNotifications[agentId] = { ...agentNotificationChoices(stored, agentId), ...switches }
   return {
     ...stored,
     ...change,
-    agentNotifications: { ...stored.agentNotifications, ...change.agentNotifications },
+    quietHours: { ...stored.quietHours, ...change.quietHours },
+    agentNotifications,
   }
 }
 

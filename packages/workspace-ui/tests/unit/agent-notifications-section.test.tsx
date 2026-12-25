@@ -11,6 +11,7 @@ const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { defaultWorkspacePreferences } = await import('../../src/platform')
 const {
+  changeWorkspacePreferences,
   createBrowserSettingsProvider,
   normalizeWorkspacePreferences,
   PreferenceSaveOutcomeUnknown,
@@ -19,6 +20,7 @@ const { AgentNotificationsSection, timeZoneLabel } =
   await import('../../src/agent-notifications-section')
 const { QUIET_HOUR_OPTIONS } = await import('@adea-ai/types/notification-preferences')
 type Preferences = import('../../src/platform').WorkspacePreferences
+type PreferencesChange = import('../../src/platform').WorkspacePreferencesChange
 
 const disposers: Array<() => void> = []
 beforeEach(() => clearRecordedToasts())
@@ -49,14 +51,14 @@ function mount(
   } = {}
 ) {
   let saved: Preferences = defaultWorkspacePreferences
-  const patches: Partial<Preferences>[] = []
+  const patches: PreferencesChange[] = []
   const settings = options.settings ?? {
     load: async () => saved,
     save: async (next: Preferences) => (saved = next),
-    update: async (patch: Partial<Preferences>) => {
+    update: async (patch: PreferencesChange) => {
       patches.push(patch)
       if (options.fail) throw new Error('disk full')
-      saved = normalizeWorkspacePreferences({ ...saved, ...patch })
+      saved = changeWorkspacePreferences(saved, patch)
       return saved
     },
   }
@@ -130,6 +132,32 @@ describe('agent notifications', () => {
     })
   })
 
+  test('two windows that change the same agent, or the quiet hours, keep both', async () => {
+    const stored = new Map<string, string>()
+    const settings = createBrowserSettingsProvider({
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => void stored.set(key, value),
+    })
+    const windows = [mount({ settings }), mount({ settings })]
+    for (const { host } of windows)
+      await waitFor(() => host.textContent?.includes('Notify me when') ?? false, 'the section')
+    const press = async (at: number, label: string) => {
+      windows[at]!.switchFor(label)!.click()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    await press(0, 'A task finishes')
+    await press(1, 'A task is ready for review')
+    expect((await settings.load()).agentNotifications['agent-1']).toEqual({
+      needsDecision: true,
+      finished: false,
+      readyForReview: false,
+    })
+    // Its times changed elsewhere: turning quiet hours on here does not put the old ones back.
+    await settings.update!({ quietHours: { from: '20:00' } })
+    await press(1, 'Quiet hours')
+    expect((await settings.load()).quietHours).toMatchObject({ enabled: true, from: '20:00' })
+  })
+
   test('a failed save puts the switch back and says so in a toast', async () => {
     const view = mount({ fail: true })
     await waitFor(() => view.host.textContent?.includes('Notify me when') ?? false, 'the section')
@@ -186,7 +214,7 @@ describe('agent notifications', () => {
       settings: {
         load: async () => stored,
         save: async (next: Preferences) => next,
-        update: async (patch: Partial<Preferences>) => {
+        update: async (patch: PreferencesChange) => {
           stored = normalizeWorkspacePreferences({ ...stored, ...patch })
           throw new PreferenceSaveOutcomeUnknown()
         },
@@ -229,8 +257,8 @@ describe('agent notifications', () => {
     const settings = {
       load: async () => saved,
       save: async (next: Preferences) => (saved = next),
-      update: async (patch: Partial<Preferences>) => {
-        saved = normalizeWorkspacePreferences({ ...saved, ...patch })
+      update: async (patch: PreferencesChange) => {
+        saved = changeWorkspacePreferences(saved, patch)
         const answer = saved
         await new Promise<void>((resolve) => answers.push(resolve))
         return answer

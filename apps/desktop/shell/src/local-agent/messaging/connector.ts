@@ -473,6 +473,16 @@ export function createMessagingConnector(options: ConnectorOptions) {
             provedAt: row.provedAt,
             activity: store.messagingActivity(row.id),
           })),
+        // Nothing runs one whose record is damaged, but the person can disconnect it.
+        ...store.damagedMessagingBindings(agentId).map((row) => ({
+          ...row,
+          username: '',
+          read: false,
+          post: false,
+          paired: false,
+          provedAt: null,
+          activity: 'damaged' as const,
+        })),
       ]
     },
     async connect(agentId: string, token: string, authorized: () => boolean) {
@@ -649,7 +659,10 @@ export function createMessagingConnector(options: ConnectorOptions) {
       if (next) launch(next)
     },
     revokeAgent(agentId: string) {
-      const rows = [...list(), ...channelList()].filter((item) => item.agentId === agentId)
+      const rows = [
+        ...[...list(), ...channelList()].filter((item) => item.agentId === agentId),
+        ...store.damagedMessagingBindings(agentId),
+      ]
       // Every bot stops before any token is dropped: the credential store may refuse that.
       for (const row of rows) {
         store.removeMessagingBinding(row.id)
@@ -659,7 +672,11 @@ export function createMessagingConnector(options: ConnectorOptions) {
     },
     revoke(agentId: string, id: string) {
       const row = binding(id) ?? channelBinding(id)
-      if (!row || row.agentId !== agentId) throw new MessagingRefusal('binding_not_found')
+      if (
+        row?.agentId !== agentId &&
+        !store.damagedMessagingBindings(agentId).some((damaged) => damaged.id === id)
+      )
+        throw new MessagingRefusal('binding_not_found')
       store.removeMessagingBinding(id)
       stop(id)
       secrets.delete(id)

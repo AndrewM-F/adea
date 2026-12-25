@@ -1,7 +1,7 @@
 // The lead turn's card as its 5 s poll re-reads the turn: what it follows, and what it keeps shown.
 import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import { ApiClientError, type ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
@@ -199,14 +199,41 @@ test('a turn not started yet is read again after its reads failed, until one suc
   await land()
   await advance(60_000)
   const reads = seen.reads
-  await advance(10_000)
+  await advance(35_000)
   expect(seen.reads).toBeGreaterThan(reads)
+  // Further and further apart: every five seconds was seven reads.
+  expect(seen.reads - reads).toBeLessThan(3)
   down = false
   // One good read ends it: past the short wait after a send, a turn nobody started is not followed.
   await advance(60_000)
   const after = seen.reads
   await advance(30_000)
   expect(seen.reads).toBe(after)
+})
+
+test('a turn that is not there any more is not asked for without end', async () => {
+  let gone = false
+  const seen = await mount(async () => {
+    if (gone) throw new ApiClientError('Not found', 404)
+    return { leadTurn: running }
+  })
+  gone = true
+  await advance(15_000)
+  expect(shown()).toContain('Status unavailable')
+  const { reads } = seen
+  await advance(5 * 60_000)
+  expect(seen.reads).toBe(reads)
+  // The person may still ask.
+  gone = false
+  ;[...document.querySelectorAll('button')]
+    .find((button) =>
+      /refresh/iu.test(button.getAttribute('aria-label') ?? button.textContent ?? '')
+    )!
+    .click()
+  await land()
+  expect(shown()).not.toContain('Status unavailable')
+  await advance(10_000)
+  expect(seen.reads).toBeGreaterThan(reads + 1)
 })
 
 const shown = () => document.body.textContent ?? ''

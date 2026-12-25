@@ -24,7 +24,11 @@ import {
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
-import type { WorkspacePreferences, WorkspaceSettingsProvider } from './platform'
+import type {
+  WorkspacePreferences,
+  WorkspacePreferencesChange,
+  WorkspaceSettingsProvider,
+} from './platform'
 import { createPreferenceSaver } from './preference-saver'
 import { changeWorkspacePreferences } from './preferences'
 
@@ -111,7 +115,7 @@ export function AgentNotificationsSection(props: {
   }
   onSettled(() => load())
 
-  let latestChange: Partial<WorkspacePreferences> = {}
+  let latestChange: WorkspacePreferencesChange = {}
   let unsure = false
   const saver = createPreferenceSaver<WorkspacePreferences>({
     read: () => preferences()!,
@@ -123,7 +127,7 @@ export function AgentNotificationsSection(props: {
     state: (next) => (unsure = next === 'unknown'),
   })
   // Saves one change on top of what is shown; a failed save puts the stored value back.
-  const save = (change: Partial<WorkspacePreferences>) => {
+  const save = (change: WorkspacePreferencesChange) => {
     if (!preferences()) return
     latestChange = change
     void saver
@@ -143,14 +147,9 @@ export function AgentNotificationsSection(props: {
   const toggle = (key: AgentNotificationEvent) => {
     const now = choices()
     if (!now) return
-    save({
-      agentNotifications: { [props.agent.id]: { ...now, [key]: !now[key] } },
-    })
+    save({ agentNotifications: { [props.agent.id]: { [key]: !now[key] } } })
   }
-  const setQuiet = (patch: Partial<QuietHours>) => {
-    const current = preferences()
-    if (current) save({ quietHours: { ...current.quietHours, ...patch } })
-  }
+  const setQuiet = (quietHours: Partial<QuietHours>) => save({ quietHours })
   const zones = createMemo(() => zoneOptions(preferences()?.quietHours.timeZone ?? ''))
 
   const clockSelect = (label: string, key: 'from' | 'to') => (

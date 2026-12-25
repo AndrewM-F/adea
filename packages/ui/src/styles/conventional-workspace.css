@@ -876,6 +876,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A row scrolled out of the list skips its contents: with hundreds of conversations every dialog,
+   search included, otherwise restyles all of them each time it makes the page inert. The height
+   stands in until a row first shows. */
+.conventional-conversation-row {
+  contain-intrinsic-block-size: auto 2.35rem;
+  content-visibility: auto;
+}
 /* Sidebar conversation rows: the item spans the whole row and its options and
    delete buttons sit inside its right edge, shown on hover, focus, an open menu,
    the selected row, or a touch pointer. The unread count yields to them. */

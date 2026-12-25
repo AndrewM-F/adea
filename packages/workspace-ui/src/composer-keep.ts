@@ -4,10 +4,11 @@ import type { PendingOpening } from './pending-openings'
 /**
  * What belongs to a conversation's unsent message beside its text, kept in the workspace store's
  * drafts under these keys, so it is saved, restored and scoped to its account as the text is:
- * the attached Artifacts, the retry key of a send with no answer yet, the host a new conversation
- * went to, and its opening message until it is acknowledged.
+ * the attached Artifacts, the retry key of a send with no answer yet and how a lead's one went, the
+ * host a new conversation went to, the title it asked for, and its opening message until it is
+ * acknowledged.
  */
-const KINDS = ['attachments', 'submission', 'host', 'opening'] as const
+const KINDS = ['attachments', 'submission', 'attempt', 'host', 'topic', 'opening'] as const
 type Kind = (typeof KINDS)[number]
 
 const composerKeepKey = (kind: Kind, channelId: string) => `${kind}:${channelId}`
@@ -82,6 +83,59 @@ export const keptSubmissionKeys = {
   set: (channelId: string, value: Readonly<{ signature: string; key: string }>) =>
     keep('submission', channelId, value),
   delete: (channelId: string) => keep('submission', channelId, undefined),
+}
+
+/**
+ * What a lead conversation's message was sent with: its picks, as `leadRequestedChoicesKey`, and how
+ * it went. A run that `joined` took it answers it; one posted as its own `turn` may have it. A
+ * running turn that was asked to take it and whose answer was lost is `unsure`: it is asked again,
+ * also once that run ended, before the message may go as a turn of its own.
+ */
+type LeadAttempt = Readonly<{
+  choices: string
+  as?: 'joined' | 'turn'
+  unsure?: Readonly<{ dispatchId: string; messageId: string }>
+}>
+
+/**
+ * A lead conversation's last message that was not acknowledged, with its retry key. Kept as long as
+ * the key is: sent again without it, a message that arrived as its own turn would join that turn.
+ */
+export const leadAttempts = {
+  get(channelId: string, key: string | undefined): LeadAttempt | undefined {
+    const value = kept('attempt', channelId)
+    if (key === undefined || value?.key !== key || typeof value.choices !== 'string')
+      return undefined
+    const { dispatchId, messageId } = (value.unsure ?? {}) as Record<string, unknown>
+    return {
+      choices: value.choices,
+      ...(value.as === 'joined' || value.as === 'turn' ? { as: value.as } : {}),
+      ...(typeof dispatchId === 'string' && typeof messageId === 'string'
+        ? { unsure: { dispatchId, messageId } }
+        : {}),
+    }
+  },
+  set: (channelId: string, key: string, attempt: LeadAttempt) =>
+    keep('attempt', channelId, { key, ...attempt }),
+  settle(channelId: string, key: string) {
+    if (kept('attempt', channelId)?.key === key) keep('attempt', channelId, undefined)
+  },
+}
+
+/**
+ * The title a new conversation was asked for with, by its request: the same on a retry, or the
+ * server refuses it. The list may have learned meanwhile of the conversation whose creation was not
+ * answered, which would give it another title.
+ */
+export const keptTopic = {
+  title(requestId: string, first: () => string): string {
+    const value = kept('topic', NEW_CONVERSATION_DRAFT)
+    if (value?.requestId === requestId && typeof value.title === 'string') return value.title
+    const title = first()
+    keep('topic', NEW_CONVERSATION_DRAFT, { requestId, title })
+    return title
+  },
+  clear: () => keep('topic', NEW_CONVERSATION_DRAFT, undefined),
 }
 
 /** Where the first message of a new conversation went, by its retry key; no session is the Pi host. */

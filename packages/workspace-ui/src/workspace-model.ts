@@ -1,3 +1,4 @@
+import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type {
   AgentSummary,
   ChannelReadStateSummary,
@@ -197,6 +198,22 @@ const errorStatus = (error: unknown): unknown =>
 function isVersionConflict(error: unknown): boolean {
   const status = errorStatus(error)
   return status === 409 || status === 412
+}
+
+/**
+ * Stops what still runs in a conversation about to be deleted (stop-deleted-conversation.ts), which
+ * is loaded here because the sidebar is part of the app's start and it is not.
+ */
+export async function stopRepliesIn(
+  client: Pick<AgentHqApiClient, 'cancelLeadTurn' | 'getChannelLeadTurns'>,
+  channel: Pick<ChannelSummary, 'id' | 'workspaceId' | 'kind'>
+): Promise<void> {
+  // Only these have replies of their own.
+  if (channel.kind !== 'direct_agent' && channel.kind !== 'group') return
+  await import('./stop-deleted-conversation').then(
+    ({ stopConversationTurns }) => stopConversationTurns(client, channel),
+    () => undefined
+  )
 }
 
 /**

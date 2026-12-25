@@ -60,59 +60,10 @@ export function createComposerSubmissionIdentity(
   }
 }
 
-/**
- * What a lead conversation's message was sent with: its picks, as `leadRequestedChoicesKey`, and how
- * it went. A run that `joined` took it answers it; one posted as its own `turn` may have it. A
- * running turn that was asked to take it and whose answer was lost is `unsure`: it is asked again,
- * also once that run ended, before the message may go as a turn of its own.
- */
-type LeadAttempt = Readonly<{
-  choices: string
-  as?: 'joined' | 'turn'
-  unsure?: Readonly<{ dispatchId: string; messageId: string }>
-}>
-
-const ATTEMPTS_LIMIT = 64
-
-// They outlive a reload in this window's own storage: a person whose message reads "Not sent" may
-// well reload before sending the kept draft again.
-const KEPT = 'adea.unacknowledged-sends.v1'
-
 /** Whose they are: signing out clears this device's storage, never another window's own. */
 const accountNow = () => globalThis.localStorage?.getItem(ACCOUNT_STORAGE_OWNER_KEY) ?? null
 
-function readKept(): [string, LeadAttempt][] {
-  try {
-    const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null')
-    if (kept?.owner !== accountNow()) sessionStorage.removeItem(KEPT)
-    else if (Array.isArray(kept?.attempts)) return kept.attempts
-  } catch {
-    // Without storage a reload forgets them.
-  }
-  return []
-}
-
-const attempts = new Map(readKept())
-
-function writeKept() {
-  try {
-    sessionStorage.setItem(
-      KEPT,
-      JSON.stringify({
-        owner: accountNow(),
-        attempts: [...attempts],
-      })
-    )
-  } catch {
-    // As above.
-  }
-}
-
-onAccountStorageCleared(() => {
-  attempts.clear()
-  writeKept()
-  writeUnprepared({})
-})
+onAccountStorageCleared(() => writeUnprepared({}))
 
 /**
  * Retry keys by conversation, kept with its draft, beyond any one composer: a composer goes away
@@ -123,23 +74,6 @@ export const submissionIdentity = createComposerSubmissionIdentity(
   createClientRequestId,
   keptSubmissionKeys
 )
-
-/**
- * Messages sent to a lead that were not acknowledged, by retry key and beyond any one view, as the
- * keys are.
- */
-export const leadAttempts = {
-  get: (key: string | undefined) => (key === undefined ? undefined : attempts.get(key)),
-  set(key: string, attempt: LeadAttempt) {
-    attempts.delete(key)
-    attempts.set(key, attempt)
-    if (attempts.size > ATTEMPTS_LIMIT) attempts.delete(attempts.keys().next().value!)
-    writeKept()
-  },
-  settle(key: string) {
-    if (attempts.delete(key)) writeKept()
-  },
-}
 
 const UNPREPARED = 'adea.unprepared-turns.v1'
 /** The window still waits for this one's answer. */
@@ -169,7 +103,7 @@ function writeUnprepared(turns: Record<string, string>) {
 /**
  * Turns of messages sent from this window whose machine has not answered yet whether it prepared
  * them. One that a reload cut short is asked for again by this window and no other: a turn a
- * teammate or another device sent is theirs. In the window's own storage, as the keys above. A
+ * teammate or another device sent is theirs. In the window's own storage, which outlives a reload. A
  * duplicated tab starts with a copy of that, so only a page that went away leaves its turns behind:
  * the tab it was copied from still waits for the others.
  */
