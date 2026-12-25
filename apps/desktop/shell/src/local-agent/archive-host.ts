@@ -1,7 +1,7 @@
 // Keeps this machine's old conversations readable: takes a closed copy of the conversation store and
 // serves it through the read-only archive reader. It needs no network, account or agent host, and
 // uses none of the live conversation service. The store itself is never written, moved or deleted.
-import { Database } from 'bun:sqlite'
+import { constants, Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -36,6 +36,7 @@ type Copy = Readonly<{ path: string; sha256: string }>
 type CopyRecord = Readonly<{ source: string; file: string; sha256: string }>
 
 const LOOK_MS = 10_000
+const NOTHING = '-|-'
 const COPY = /^conversations-[0-9a-f-]{36}\.sqlite$/
 
 /** Changes whenever the store does, including writes that are still only in its log. An empty log
@@ -107,9 +108,10 @@ async function copyStore(store: string, path: string): Promise<void> {
  * becomes readable. Undefined when this machine has no old conversations.
  */
 async function archiveCopy(store: string, folder: string): Promise<Copy | undefined> {
-  if (!existsSync(store)) return undefined
-  const index = join(folder, 'archive.json')
   const source = stampOf(store)
+  // No store, or one that is only being created: nothing was ever said here.
+  if (source === NOTHING) return undefined
+  const index = join(folder, 'archive.json')
   const kept = readRecord(index)
   if (kept?.source === source && existsSync(join(folder, kept.file))) {
     const path = join(realpathSync(folder), kept.file)
@@ -126,6 +128,8 @@ async function archiveCopy(store: string, folder: string): Promise<Copy | undefi
     const copy = new Database(path)
     try {
       // One file with nothing beside it, which reading can never change.
+      // The SQLite of macOS keeps the log's files after a close unless it is told not to.
+      copy.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0)
       copy.exec('PRAGMA journal_mode = DELETE')
     } finally {
       copy.close()

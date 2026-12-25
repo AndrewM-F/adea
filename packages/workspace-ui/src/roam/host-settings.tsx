@@ -9,7 +9,7 @@ import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { forgetRoamUsable } from './usable-once'
 
 const HELP =
-  'Pi Roam runs your own chats on this computer, with your own provider keys. Turning it off stops every chat that is working and ends their terminals. Your chats stay on this computer.'
+  'Pi Roam runs your own chats on this computer, with your own provider keys. The provider sees the paths of the folders a chat works in, which can include your account name on this computer. Turning it off stops every chat that is working and ends their terminals. Your chats stay on this computer.'
 
 const CHIPS: Readonly<
   Record<RoamHostStatus['state'], Readonly<{ label: string; tone: StatusTone }>>

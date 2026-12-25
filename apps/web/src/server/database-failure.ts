@@ -54,7 +54,7 @@ export function databaseUnavailableResponse(request: Request, code: string): Res
   console.error(JSON.stringify({ event: 'database_unavailable', code }))
   return withDesktopWorkspaceCors(
     Response.json(
-      { code: 'temporarily_unavailable', message: 'Adea is unreachable. Try again shortly.' },
+      { code: 'temporarily_unavailable', message: 'ADEA is unreachable. Try again shortly.' },
       { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '1' } }
     ),
     request

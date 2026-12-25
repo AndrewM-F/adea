@@ -640,6 +640,12 @@ describe('earlier conversations', () => {
       expect(button(label)).toBeUndefined()
   })
 
+  test('say so when nothing was written in one', async () => {
+    const { reader } = archive([])
+    await show(() => <EarlierConversation archive={reader} conversationId="c1" />)
+    expect(text()).toContain('Nothing was written in this conversation.')
+  })
+
   test('load older pages without a gap or a repeat', async () => {
     const all = Array.from({ length: 120 }, (_, index) => message(index + 1))
     const { reader } = archive(all)

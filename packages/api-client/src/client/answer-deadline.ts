@@ -30,7 +30,7 @@ export async function answeredWithin<T>(
   // transport may not heed the abort.
   const late = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const error = new TypeError('Adea did not answer in time.')
+      const error = new TypeError('ADEA did not answer in time.')
       reject(error)
       abort.abort(error)
     }, ms)
