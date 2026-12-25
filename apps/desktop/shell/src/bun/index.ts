@@ -1870,6 +1870,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   selfRelaySessions,
   piSpend: { alert: () => piDevice?.spendAlert() },
   keptChats: () => localAgent?.takeKeptStore(),
+  spendCapStandIn: () => piHostSpendCaps.standIn(),
   ...(agentOwner === 'roam' ? {} : { cortana: cortanaAddOn }),
   appPackages: agentOwner === 'roam' ? undefined : appPackages,
   updates,

@@ -1,5 +1,5 @@
 // Settings › Octy › Who pays keeps each workspace's spend cap on disk: one of a few presets, $50
-// until someone picks another, and the default again when the file can't be read.
+// until someone picks another. A copy keeps the last caps in force when the file can't be read.
 import { afterEach, expect, test } from 'bun:test'
 import {
   mkdirSync,
@@ -112,11 +112,56 @@ test('a file that cannot be read just now is never saved over, and is read again
   renameSync(path, `${path}.held`)
   mkdirSync(path)
   const caps = createPiHostSpendCaps(path)
-  expect(caps.capUsd('wsp-b')).toBe(OCTY_DEFAULT_SPEND_CAP_USD)
+  // The last cap set stays in force.
+  expect(caps.capUsd('wsp-b')).toBe('25')
+  expect(caps.standIn()).toBe('last')
   expect(() => caps.setCapUsd('wsp-a', '100')).toThrow()
   rmSync(path, { recursive: true })
   renameSync(`${path}.held`, path)
   expect(caps.capUsd('wsp-b')).toBe('25')
   caps.setCapUsd('wsp-a', '100')
   expect(createPiHostSpendCaps(path).capUsd('wsp-b')).toBe('25')
+})
+
+test('a damaged file leaves the last caps in force, and a new choice keeps the others', () => {
+  const path = piHostSpendCapPath(dataDir())
+  const first = createPiHostSpendCaps(path)
+  first.setCapUsd('wsp-a', '25')
+  first.setCapUsd('wsp-b', '250')
+  expect(first.standIn()).toBeUndefined()
+  for (const damaged of ['', '{"version":1,"workspa']) {
+    writeFileSync(path, damaged)
+    const caps = createPiHostSpendCaps(path)
+    expect(caps.standIn()).toBe('last')
+    expect(caps.capUsd('wsp-a')).toBe('25')
+    expect(caps.capUsd('wsp-b')).toBe('250')
+  }
+  // Stopped after the damaged file was set aside, before the new one was saved.
+  rmSync(path)
+  expect(createPiHostSpendCaps(path).capUsd('wsp-a')).toBe('25')
+  writeFileSync(path, 'not json')
+  createPiHostSpendCaps(path).setCapUsd('wsp-b', '100')
+  const again = createPiHostSpendCaps(path)
+  expect(again.standIn()).toBeUndefined()
+  expect(again.capUsd('wsp-a')).toBe('25')
+  expect(again.capUsd('wsp-b')).toBe('100')
+})
+
+test('caps saved before there was a copy get one when they are read', () => {
+  const path = piHostSpendCapPath(dataDir())
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, JSON.stringify({ version: 1, workspaces: { 'wsp-a': '25' } }))
+  expect(createPiHostSpendCaps(path).capUsd('wsp-a')).toBe('25')
+  writeFileSync(path, 'not json')
+  expect(createPiHostSpendCaps(path).capUsd('wsp-a')).toBe('25')
+})
+
+test('with no copy the default applies, and that is said', () => {
+  const path = piHostSpendCapPath(dataDir())
+  expect(createPiHostSpendCaps(path).standIn()).toBeUndefined()
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, 'not json')
+  const caps = createPiHostSpendCaps(path)
+  expect(caps.capUsd('wsp-a')).toBe(OCTY_DEFAULT_SPEND_CAP_USD)
+  expect(caps.standIn()).toBe('default')
 })

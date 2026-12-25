@@ -552,6 +552,11 @@ export function createCommandSurface(
      */
     keptChats?: () => string | undefined
     /**
+     * What stands in for a spend cap file that cannot be used (`pi_spend_cap_stand_in`): the last
+     * caps set, or the default. Absent, or when the file is fine, the command answers null.
+     */
+    spendCapStandIn?: () => 'last' | 'default' | undefined
+    /**
      * Settings › Open at login (`login_item_status`, `login_item_set`, login-item.ts). Absent,
      * status answers unsupported and a change is refused with `login_item_unavailable`.
      */
@@ -1736,6 +1741,7 @@ export function createCommandSurface(
     },
     pi_spend_alert: () => options?.piSpend?.alert() ?? null,
     local_agent_kept_store: () => options?.keptChats?.() ?? null,
+    pi_spend_cap_stand_in: () => options?.spendCapStandIn?.() ?? null,
     // The personal workspace's conversations, served by this machine (local-agent/service.ts).
     local_agent_request: async (args) => {
       const agent = localAgent

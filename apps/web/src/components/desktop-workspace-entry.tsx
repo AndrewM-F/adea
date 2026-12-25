@@ -63,7 +63,7 @@ import { createDesktopAppPackages } from '../lib/desktop-app-packages'
 import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
 import { desktopMemoryService } from '../lib/desktop-memory'
-import { showKeptChats } from '../lib/desktop-kept-chats'
+import { showKeptChats, showSpendCapStandIn } from '../lib/desktop-kept-chats'
 import {
   desktopRelayApprovals,
   desktopSelfRelaySession,
@@ -1296,6 +1296,7 @@ function DesktopWorkspace(props: {
   startupMark('workspace-mounted')
   onSettled(() => reportStartupWhenReady())
   onSettled(() => void showKeptChats())
+  onSettled(() => void showSpendCapStandIn())
   // A Dev link that names a lead's or child's session (a reload, or a link opened from elsewhere)
   // shows that session too, instead of Dev's project picker.
   onSettled(() => {
