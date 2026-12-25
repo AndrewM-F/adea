@@ -61,15 +61,21 @@ type CarrierClient = Pick<
 
 type Names = ReadonlyMap<string, Pick<AgentSummary, 'name'>>
 
-/** The messages of one chat page this machine should still hand to its agent, oldest first. */
+/**
+ * The messages of one chat page this machine should still hand to its agent, oldest first: only the
+ * link owner's. The agent answers on their account and with its one memory, so another person who
+ * can write in the chat cannot ask it, as in a group.
+ */
 export function messagesToDeliver(
   page: readonly OpenedMessage[],
   handedOut: ReadonlyMap<string, string>,
-  now: number
+  now: number,
+  ownerUserId: string
 ): readonly OpenedMessage[] {
   return page.filter(
     (message) =>
       message.sender.kind === 'user' &&
+      message.sender.userId === ownerUserId &&
       !message.deleted &&
       !message.threadRootMessageId &&
       typeof message.bodyText === 'string' &&
@@ -127,7 +133,7 @@ export function startExternalAgentCarrier(
     onPosted?: (channelId: string) => void
     /** The workspace's conversations as the window holds them, so a new group is carried at once. */
     channels?: () => readonly ChannelSummary[]
-    /** The workspace's agents, to name them to a provider in a group. */
+    /** The workspace's agents: whose account a linked one answers on, and their names in a group. */
     agents?: () => readonly AgentSummary[]
     /** A conversation's newest message as the window last heard, so one with news is read next. */
     latestSequence?: (channelId: string) => number | undefined
@@ -199,6 +205,10 @@ export function startExternalAgentCarrier(
    * window did not hear of is found that way without every quiet chat being read all the time.
    */
   const deliverNew = async (link: ApiExternalAgentLink) => {
+    const ownerUserId = options.agents?.().find((agent) => agent.id === link.agentId)
+      ?.external?.ownerUserId
+    // The workspace's agents are not read yet: looked at again on a later pass.
+    if (!ownerUserId) return
     const chats = await directChannels(link.agentId)
     // Of the chats nothing was heard of, one is read each time: the one read longest ago.
     const looked = Math.max(...chats.map(readAt))
@@ -209,16 +219,23 @@ export function startExternalAgentCarrier(
         ? options.latestSequence(channel.id)
         : options.activity?.()
       const readAnyway = channel === longest && now() - looked >= READ_ANYWAY_MS
-      await readWhenDue(channel.id, () => deliverChat(link, channel), heard, readAnyway).catch(
-        () => {
-          // A chat that cannot be read now is read again on a later pass, and does not hold up the rest.
-        }
-      )
+      await readWhenDue(
+        channel.id,
+        () => deliverChat(link, channel, ownerUserId),
+        heard,
+        readAnyway
+      ).catch(() => {
+        // A chat that cannot be read now is read again on a later pass, and does not hold up the rest.
+      })
     }
   }
 
   /** Hands over one chat's new messages; true while one of them cannot be read yet. */
-  const deliverChat = async (link: ApiExternalAgentLink, channel: ChannelSummary) => {
+  const deliverChat = async (
+    link: ApiExternalAgentLink,
+    channel: ChannelSummary,
+    ownerUserId: string
+  ) => {
     const [page, delivered] = await Promise.all([
       client.listMessages(workspaceId, channel.id, { tail: true, limit: PAGE }),
       client.channelExternalDeliveries(workspaceId, channel.id),
@@ -228,7 +245,7 @@ export function startExternalAgentCarrier(
         delivery.messageId ? [[delivery.messageId, delivery.state] as const] : []
       )
     )
-    for (const message of messagesToDeliver(page.messages, handedOut, now())) {
+    for (const message of messagesToDeliver(page.messages, handedOut, now(), ownerUserId)) {
       if (stopped) return true
       await client.deliverExternalAgentMessage(workspaceId, {
         agentId: link.agentId,

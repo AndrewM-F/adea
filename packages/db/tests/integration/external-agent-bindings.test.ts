@@ -24,17 +24,20 @@ import {
 import {
   acknowledgeExternalAgentReplies,
   createExternalAgentConnection,
+  externalAgentCallbackVerified,
   ExternalAgentDeliveryConflictError,
   externalAgentReplyTarget,
   listExternalAgentReplies,
   recordExternalAgentDelivery,
   revokeExternalAgentConnection,
+  saveExternalAgentSubscription,
   settleExternalAgentDelivery,
   storeExternalAgentReply,
 } from '../../src/external-agents'
 import { createUserWithAuthIdentity } from '../../src/identity'
 import { createProject } from '../../src/projects'
 import { agents, channels, messages, workspaceEvents } from '../../src/schema'
+import { externalAgentSubscriptions } from '../../src/schema/external-agents'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedBody, textOf } from '../fixtures/sealed-body'
 
@@ -227,6 +230,108 @@ describe.skipIf(!connectionUrl)('external agent bindings (#387)', () => {
         deliveryKey: 'delivery-3',
       })
     ).toBeUndefined()
+  })
+
+  test('subscribing drops the link’s expired subscriptions and refuses a new one past 100 live ones', async () => {
+    const owner = await person('owner')
+    const linked = await link(owner, 'openai_dot')
+    const other = await link(owner, 'openai_dot')
+    const now = new Date()
+    const later = new Date(now.getTime() + 60_000)
+    const earlier = new Date(now.getTime() - 60_000)
+    const subscription = (refreshBefore: Date, connectionId = linked.id) => ({
+      id: `sub_${randomBytes(20).toString('hex')}`,
+      connectionId,
+      eventName: 'message',
+      callbackDigest: randomBytes(32).toString('hex'),
+      sealed: { enc: 'sealed-key', ciphertext: 'sealed-body' },
+      refreshBefore,
+      verifiedAt: now,
+    })
+    const save = (input: ReturnType<typeof subscription>) =>
+      saveExternalAgentSubscription(connection.db, { ...input, now })
+    const idsOf = async (connectionId: string) =>
+      (
+        await connection.db
+          .select({ id: externalAgentSubscriptions.id })
+          .from(externalAgentSubscriptions)
+          .where(eq(externalAgentSubscriptions.connectionId, connectionId))
+      ).map((row) => row.id)
+
+    const expired = subscription(earlier)
+    const lapsed = subscription(earlier)
+    const others = subscription(earlier, other.id)
+    await connection.db.insert(externalAgentSubscriptions).values([expired, lapsed, others])
+    // Renewing one that lapsed keeps when its callback was checked; the other expired one goes.
+    await save({ ...lapsed, refreshBefore: later, verifiedAt: new Date(0) })
+    expect(await idsOf(linked.id)).toEqual([lapsed.id])
+    expect(
+      await externalAgentCallbackVerified(connection.db, {
+        connectionId: linked.id,
+        callbackDigest: lapsed.callbackDigest,
+        since: earlier,
+      })
+    ).toBe(true)
+    expect(await idsOf(other.id)).toEqual([others.id])
+
+    await connection.db
+      .insert(externalAgentSubscriptions)
+      .values(Array.from({ length: 98 }, () => subscription(later)))
+    // Two at once, with room for one: the count and the write are one step.
+    const raced = await Promise.allSettled([save(subscription(later)), save(subscription(later))])
+    expect(raced.map((result) => result.status).toSorted()).toEqual(['fulfilled', 'rejected'])
+    const reasons = raced.flatMap((result) =>
+      result.status === 'rejected' ? [(result.reason as Error).name] : []
+    )
+    expect(reasons).toEqual(['ExternalAgentSubscriptionLimitError'])
+    expect(await idsOf(linked.id)).toHaveLength(100)
+    // Renewing still works at the limit, and another link has its own.
+    expect((await save({ ...lapsed, refreshBefore: later })).id).toBe(lapsed.id)
+    await save(subscription(later, other.id))
+    expect(await idsOf(other.id)).toHaveLength(1)
+  })
+
+  test('one claim takes at most 50 reply ids, and a repeat of a known one stays the same reply', async () => {
+    const owner = await person('owner')
+    const linked = await link(owner)
+    const now = new Date()
+    const targetOf = async (deliveryKey: string) => {
+      const claimDigest = randomBytes(32).toString('hex')
+      await recordExternalAgentDelivery(connection.db, owner, linked.id, {
+        deliveryKey,
+        purpose: 'message',
+        conversationRef: `conv_${'a'.repeat(64)}`,
+        claimDigest,
+        answerDueAt: new Date(now.getTime() + 60_000),
+        claimExpiresAt: new Date(now.getTime() + 120_000),
+      })
+      const target = await externalAgentReplyTarget(connection.db, {
+        connectionId: linked.id,
+        claimDigest,
+        now,
+      })
+      if ('refused' in target) throw new Error(target.refused)
+      return target
+    }
+    const sealed = { enc: 'sealed-key', ciphertext: 'sealed-body' }
+    const first = await targetOf('delivery-1')
+    const second = await targetOf('delivery-2')
+    const reply = (target: typeof first, replyId: string) =>
+      storeExternalAgentReply(connection.db, target, { replyId, sealed })
+    for (let index = 1; index <= 50; index += 1)
+      expect(await reply(first, `reply-${index}`)).toBe('stored')
+    // Replies the device took still count.
+    const waiting = await listExternalAgentReplies(connection.db, owner, linked.id)
+    await acknowledgeExternalAgentReplies(
+      connection.db,
+      owner,
+      linked.id,
+      waiting!.map((entry) => entry.id)
+    )
+    expect(await reply(first, 'reply-51')).toEqual({ refused: 'reply_limit' })
+    expect(await reply(first, 'reply-1')).toBe('duplicate')
+    expect(await reply(second, 'reply-1')).toEqual({ refused: 'reply_id_conflict' })
+    expect(await reply(second, 'reply-51')).toBe('stored')
   })
 
   test('only the link owner marks it set up or posts its replies, in its own direct chat', async () => {

@@ -8,6 +8,7 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, eq } from 'drizzle-orm'
 
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
+import { getContentRefForUser, updateContentRef } from '../../src/content-refs'
 import {
   ChannelParticipantOverflowError,
   groupParticipantsInForce,
@@ -36,6 +37,8 @@ const connectionUrl = process.env.DATABASE_URL
 
 const describeParticipants = (participants: readonly unknown[]) =>
   participants.map((participant) => JSON.stringify(participant))
+
+const bothForms = (labels: string[]) => ({ set: labels, single: labels })
 
 // Count the statements a reader builds on its database, through its transactions.
 function countingStatements<T extends object>(target: T, tally: { statements: number }): T {
@@ -296,6 +299,83 @@ describe.skipIf(!connectionUrl)('portable export visibility: set form parity', (
     expect(matrix.member).toEqual(everyone.toSorted())
     expect(matrix.stranger).toEqual([])
   }, 120_000)
+
+  test('refuses group content metadata outside an admission in force and its history', async () => {
+    const owner = await user('history-owner')
+    const revoked = await user('history-revoked')
+    const expired = await user('history-expired')
+    const late = await user('history-late')
+    const outsider = await user('history-outsider')
+    const workspaceId = await workspaceWith(owner, 'Group content history')
+    for (const principal of [revoked, expired, late, outsider])
+      await addWorkspaceMembership(db(), workspaceId, principal, 'admin')
+    const group = await channel(workspaceId, { title: 'Group', visibility: 'participants' })
+    const admit = (principal: UserPrincipalRef, joinedSequence = 0) =>
+      admitGroupMember(db(), {
+        channelId: group.id,
+        joinedSequence,
+        member: { userId: principal.userId },
+        workspaceId,
+      })
+    for (const principal of [owner, revoked, expired]) await admit(principal)
+    const earlier = await message(workspaceId, owner, { channelId: group.id })
+    await admit(late, earlier.sequence + 1)
+    const recent = await message(workspaceId, owner, { channelId: group.id })
+    const replyToEarlier = await message(workspaceId, owner, {
+      channelId: group.id,
+      replyToMessageId: earlier.id,
+    })
+    const refs = {
+      earlier: await ref(workspaceId, { messageId: earlier.id }),
+      recent: await ref(workspaceId, { messageId: recent.id }),
+      replyToEarlier: await ref(workspaceId, { messageId: replyToEarlier.id }),
+    }
+    const endGrant = (
+      principal: UserPrincipalRef,
+      values: Partial<typeof groupAudienceGrants.$inferInsert>
+    ) =>
+      db()
+        .update(groupAudienceGrants)
+        .set(values)
+        .where(
+          and(
+            eq(groupAudienceGrants.channelId, group.id),
+            eq(groupAudienceGrants.userId, principal.userId)
+          )
+        )
+    await endGrant(revoked, { revokedAt: new Date().toISOString() })
+    await endGrant(expired, { expiresAt: new Date(Date.now() - 60_000).toISOString() })
+
+    const seen: Record<string, { set: string[]; single: string[] }> = {}
+    for (const [name, principal] of Object.entries({ expired, late, outsider, owner, revoked })) {
+      const set = await db().transaction((tx) =>
+        filterVisibleContentRefIds(tx, workspaceId, principal.userId, Object.values(refs))
+      )
+      const single: string[] = []
+      for (const [label, id] of Object.entries(refs))
+        if (await getContentRefForUser(db(), workspaceId, id, principal)) single.push(label)
+      seen[name] = {
+        set: Object.entries(refs).flatMap(([label, id]) => (set.has(id) ? [label] : [])),
+        single,
+      }
+    }
+    expect(seen).toEqual({
+      expired: bothForms([]),
+      late: bothForms(['recent']),
+      outsider: bothForms([]),
+      owner: bothForms(['earlier', 'recent', 'replyToEarlier']),
+      revoked: bothForms([]),
+    })
+    await expect(
+      updateContentRef(db(), workspaceId, refs.recent, revoked, {
+        availability: 'deleted',
+        digestSha256: 'c'.repeat(64),
+        expectedRevision: 1,
+        keyVersion: 1,
+        revision: 2,
+      })
+    ).rejects.toThrow('Content unavailable')
+  }, 60_000)
 
   test('the set read gives every group the participants and bound refusal the single read gives', async () => {
     const owner = await user('group-owner')

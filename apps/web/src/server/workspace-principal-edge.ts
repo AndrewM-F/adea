@@ -3,7 +3,7 @@ import 'server-only'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import type { WorkspacePermission } from '@adea-ai/types'
 import { Effect } from 'effect'
-import { runEffectPromise } from './effect/promise-boundary'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 import { readAuthConnectionString } from './effect/auth-database'
 import type { DesktopSessionRead } from './desktop-auth'
@@ -31,6 +31,12 @@ function productionWorkspacePrincipalDependencies(
     authConnectionString: () => readAuthConnectionString(inputs.environment),
     environment: inputs.environment,
     now: () => Date.now(),
+    // Loaded only when a guest would be created: the guest link module is not part of startup.
+    takeGuestCreation: (request) =>
+      Effect.gen(function* () {
+        const { takeAddressRequest } = yield* settledStep(() => import('./effect/guest-shares'))
+        return yield* takeAddressRequest(request, 'guest-identity')
+      }),
   }
 }
 

@@ -53,6 +53,7 @@ import {
   visibleProjectCondition,
   visibleTaskCondition,
 } from './project-access'
+import { readVisibleLeadJobCondition } from './task-visibility'
 import {
   agents,
   artifacts,
@@ -502,7 +503,7 @@ async function readRequesterInputs(
       )
     `
     const withinByteBound = sql<boolean>`${cumulativeTaskTextBytes} <= ${textByteBudget}`
-    const page = await readExportRows(transaction, (readTransaction) =>
+    const page = await readExportRows(transaction, async (readTransaction) =>
       readTransaction
         .select({
           agentId: tasks.agentId,
@@ -531,6 +532,7 @@ async function readRequesterInputs(
           and(
             eq(tasks.workspaceId, workspaceId),
             visibleProjectCondition(tasks.projectId, scope),
+            await readVisibleLeadJobCondition(readTransaction, workspaceId, scope),
             projectCondition,
             afterCondition
           )

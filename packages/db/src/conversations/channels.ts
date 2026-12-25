@@ -28,6 +28,7 @@ import {
   requireProjectWrite,
   visibleProjectCondition,
 } from '../project-access'
+import { requireVisibleLeadJob } from '../task-visibility'
 import { compareByStableKey, hashPayload, stableKey } from '../stable-hash'
 import { appendWorkspaceEvent, inReadSnapshot } from '../transactions'
 import {
@@ -364,7 +365,12 @@ export async function requireVisibleTask(
   principal: UserPrincipalRef
 ) {
   const [task] = await database
-    .select({ id: tasks.id, projectId: tasks.projectId })
+    .select({
+      id: tasks.id,
+      leadIntentId: tasks.leadIntentId,
+      projectId: tasks.projectId,
+      workspaceId: tasks.workspaceId,
+    })
     .from(tasks)
     .where(and(eq(tasks.id, taskId), eq(tasks.workspaceId, workspaceId)))
     .limit(1)
@@ -376,6 +382,7 @@ export async function requireVisibleTask(
     'Task unavailable'
   )
   if (!canReadProject(scope, task.projectId)) throw new Error('Task unavailable')
+  await requireVisibleLeadJob(database, task, scope, 'Task unavailable')
 }
 
 async function nextChannelSortOrder(database: Database, workspaceId: string) {

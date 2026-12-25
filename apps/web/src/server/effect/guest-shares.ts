@@ -148,21 +148,21 @@ export function guestShareOwnerProgram(
 const isolateLimiter = createSyncRateLimiter({ limit: GUEST_REQUESTS_PER_MINUTE, windowMs: 60_000 })
 
 /**
- * Draws one guest call from the address's budget (an IPv6 address's /64). The key is a digest of
- * the address, which is not kept anywhere: Cloudflare's rate limiter counts it for a minute. A
- * limiter that fails falls back to this isolate's own count rather than letting every call through.
+ * Draws one call without a session from the address's budget (an IPv6 address's /64) in `scope`:
+ * the guest routes share one, and registering an external agent's OAuth client and creating a
+ * guest identity each have their own. The key is a digest of the address, which is not kept
+ * anywhere: Cloudflare's rate limiter counts it for a minute. A limiter that fails falls back to
+ * this isolate's own count rather than letting every call through.
  */
-function takeGuestRequest(
+export function takeAddressRequest(
   request: Request,
+  scope: 'guest-shares' | 'external-agent-register' | 'guest-identity',
   limiter: GuestShareLimiter | undefined = workerBindings()?.GUEST_SHARE_LIMITER,
   nowMs: number = Date.now()
 ): Effect.Effect<Readonly<{ allowed: boolean; retryAfterSeconds: number }>> {
   return Effect.gen(function* () {
     const address = guestAddressBucket(request.headers.get('cf-connecting-ip') ?? 'unknown')
-    const key = (yield* Effect.promise(() => guestSha256Hex(`guest-shares:${address}`))).slice(
-      0,
-      32
-    )
+    const key = (yield* Effect.promise(() => guestSha256Hex(`${scope}:${address}`))).slice(0, 32)
     if (limiter) {
       const outcome = yield* Effect.tryPromise(() => limiter.limit({ key })).pipe(
         Effect.catch(() => Effect.succeed(undefined))
@@ -183,8 +183,9 @@ export function guestShareGuestProgram(
     Effect.gen(function* () {
       const config = yield* RuntimeConfig
       if (!guestSharesEnabled(config.environment)) return guestMissing()
-      const budget = yield* takeGuestRequest(
+      const budget = yield* takeAddressRequest(
         request,
+        'guest-shares',
         limiter ?? workerBindings()?.GUEST_SHARE_LIMITER
       )
       if (!budget.allowed) return guestTooManyRequests(budget.retryAfterSeconds)

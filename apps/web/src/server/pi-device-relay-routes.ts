@@ -27,6 +27,7 @@ import {
   parsePiDeviceOctyHost,
   parsePiDeviceRelayPresence,
   parsePiRelaySessionApproval,
+  parsePiRelaySessionApprovalRequest,
   verifyPiRelayDeviceDenial,
   RELAY_APPROVALS_PERSON_LIMIT_CODE,
   PI_DEVICE_RELAY_MAX_ENVELOPE,
@@ -1341,6 +1342,27 @@ export const handlePiDeviceRelaySessionApprovalsProgram = (
       const asked = yield* readBoundedTextEffect(request, 1024).pipe(
         Effect.mapError(() => new WorkspaceRouteInvalidRequest())
       )
+      // A machine asks only as itself: the reference it names must be one of the workspace's paired
+      // machines, and the key it asks for that machine's own signing key, so an approved entry
+      // never carries one machine's reference with another key.
+      const machine = parsePiRelaySessionApprovalRequest(asked)
+      if (machine?.deviceId !== undefined) {
+        const nodes = yield* settledStep(async () =>
+          listRuntimeNodesForUser(access.database, params.workspaceId)
+        )
+        const named = nodes.some(
+          (node) =>
+            node.pairingState === 'paired' &&
+            node.controlPlaneRuntimeNodeRefId === machine.deviceId &&
+            node.keys.some(
+              (key) =>
+                key.role === 'signing' &&
+                key.retiredAt === null &&
+                key.publicKey === machine.signingPublicKey
+            )
+        )
+        if (!named) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      }
       const created = yield* relayObjectResponseEffect(
         access.namespace,
         access.workspaceId,

@@ -75,6 +75,12 @@ export type ExternalAgentReplyRecord = Readonly<{
 /** At most this many links per person; a revoked one does not count. */
 export const EXTERNAL_AGENT_CONNECTIONS_MAX = 32
 
+/** At most this many live subscriptions per link; an expired one does not count. */
+const EXTERNAL_AGENT_SUBSCRIPTIONS_MAX = 100
+
+/** At most this many replies per delivery, counted by the agent's own reply ids. */
+const EXTERNAL_AGENT_REPLIES_PER_DELIVERY_MAX = 50
+
 /** Why a provider's reply was refused, as the agent is told. */
 export type ExternalAgentReplyRefusal =
   | 'connection_unknown'
@@ -83,11 +89,19 @@ export type ExternalAgentReplyRefusal =
   | 'claim_expired'
   | 'delivery_cancelled'
   | 'reply_id_conflict'
+  | 'reply_limit'
 
 export class ExternalAgentConnectionLimitError extends Error {
   constructor() {
     super('External agent connection limit reached')
     this.name = 'ExternalAgentConnectionLimitError'
+  }
+}
+
+export class ExternalAgentSubscriptionLimitError extends Error {
+  constructor() {
+    super('External agent subscription limit reached')
+    this.name = 'ExternalAgentSubscriptionLimitError'
   }
 }
 
@@ -404,8 +418,9 @@ export async function externalAgentReplyTarget(
 
 /**
  * Keeps one sealed reply for the device. A repeat of the agent's reply id is the same reply and
- * stores nothing. The delivery reads answered, and an answered ping makes the link ready: a link
- * is ready only after a real round trip.
+ * stores nothing; a new id past EXTERNAL_AGENT_REPLIES_PER_DELIVERY_MAX is refused. The delivery
+ * reads answered, and an answered ping makes the link ready: a link is ready only after a real
+ * round trip.
  */
 export async function storeExternalAgentReply(
   database: AgentHqDatabase,
@@ -435,33 +450,35 @@ export async function storeExternalAgentReply(
     if (!delivery) return { refused: 'claim_unknown' }
     if (delivery.state === 'cancelled') return { refused: 'delivery_cancelled' }
     if (delivery.claimExpiresAt.getTime() <= Date.now()) return { refused: 'claim_expired' }
-    const inserted = await transaction
-      .insert(externalAgentReplies)
-      .values({
-        connectionId: target.connectionId,
-        deliveryId: target.deliveryId,
-        replyId: input.replyId,
-        sealed: input.sealed,
-        late: target.late,
-      })
-      .onConflictDoNothing({
-        target: [externalAgentReplies.connectionId, externalAgentReplies.replyId],
-      })
-      .returning({ id: externalAgentReplies.id })
-    if (inserted.length === 0) {
-      const [existing] = await transaction
-        .select({ deliveryId: externalAgentReplies.deliveryId })
-        .from(externalAgentReplies)
-        .where(
-          and(
-            eq(externalAgentReplies.connectionId, target.connectionId),
-            eq(externalAgentReplies.replyId, input.replyId)
-          )
+    // The connection's lock holds every other reply of this link until this one is in.
+    const [existing] = await transaction
+      .select({ deliveryId: externalAgentReplies.deliveryId })
+      .from(externalAgentReplies)
+      .where(
+        and(
+          eq(externalAgentReplies.connectionId, target.connectionId),
+          eq(externalAgentReplies.replyId, input.replyId)
         )
-      return existing?.deliveryId === target.deliveryId
+      )
+    if (existing)
+      return existing.deliveryId === target.deliveryId
         ? 'duplicate'
         : { refused: 'reply_id_conflict' }
-    }
+    const taken = await transaction.$count(
+      externalAgentReplies,
+      and(
+        eq(externalAgentReplies.connectionId, target.connectionId),
+        eq(externalAgentReplies.deliveryId, target.deliveryId)
+      )
+    )
+    if (taken >= EXTERNAL_AGENT_REPLIES_PER_DELIVERY_MAX) return { refused: 'reply_limit' }
+    await transaction.insert(externalAgentReplies).values({
+      connectionId: target.connectionId,
+      deliveryId: target.deliveryId,
+      replyId: input.replyId,
+      sealed: input.sealed,
+      late: target.late,
+    })
     await transaction
       .update(externalAgentDeliveries)
       .set({ state: 'answered', failureCode: null })
@@ -841,10 +858,17 @@ export async function externalAgentCallbackVerified(
   return Boolean(row)
 }
 
-/** Creates or refreshes a subscription; the same id is the same subscription, with a new seal. */
+/**
+ * Creates or refreshes a subscription; the same id is the same subscription, with a new seal. The
+ * link's other expired subscriptions go, and a new one past EXTERNAL_AGENT_SUBSCRIPTIONS_MAX live
+ * ones is refused; refreshing one the link already has always works.
+ */
 export async function saveExternalAgentSubscription(
   database: AgentHqDatabase,
-  input: Readonly<{
+  {
+    now,
+    ...input
+  }: Readonly<{
     id: string
     connectionId: string
     eventName: string
@@ -852,24 +876,57 @@ export async function saveExternalAgentSubscription(
     sealed: ExternalAgentSeal
     refreshBefore: Date
     verifiedAt: Date
+    now: Date
   }>
 ): Promise<ExternalAgentSubscriptionRecord> {
-  const [row] = await database
-    .insert(externalAgentSubscriptions)
-    .values(input)
-    .onConflictDoUpdate({
-      target: externalAgentSubscriptions.id,
-      set: {
-        sealed: input.sealed,
-        refreshBefore: input.refreshBefore,
-        verifiedAt: sql`greatest(${externalAgentSubscriptions.verifiedAt}, ${input.verifiedAt.toISOString()}::timestamptz)`,
-        updatedAt: sql`now()`,
-      },
-      where: eq(externalAgentSubscriptions.connectionId, input.connectionId),
-    })
-    .returning(subscriptionColumns)
-  if (!row) throw new Error('External agent subscription belongs to another link')
-  return row
+  return database.transaction(async (transaction) => {
+    // One link's subscriptions are counted under a lock on its row, so two cannot both take the
+    // last place.
+    await transaction
+      .select({ id: externalAgentConnections.id })
+      .from(externalAgentConnections)
+      .where(eq(externalAgentConnections.id, input.connectionId))
+      .for('update')
+    const others = and(
+      eq(externalAgentSubscriptions.connectionId, input.connectionId),
+      ne(externalAgentSubscriptions.id, input.id)
+    )
+    // The one being refreshed stays even when it expired: it knows when its callback was checked.
+    await transaction
+      .delete(externalAgentSubscriptions)
+      .where(and(others, lte(externalAgentSubscriptions.refreshBefore, now)))
+    const [known] = await transaction
+      .select({ id: externalAgentSubscriptions.id })
+      .from(externalAgentSubscriptions)
+      .where(
+        and(
+          eq(externalAgentSubscriptions.connectionId, input.connectionId),
+          eq(externalAgentSubscriptions.id, input.id)
+        )
+      )
+    if (
+      !known &&
+      (await transaction.$count(externalAgentSubscriptions, others)) >=
+        EXTERNAL_AGENT_SUBSCRIPTIONS_MAX
+    )
+      throw new ExternalAgentSubscriptionLimitError()
+    const [row] = await transaction
+      .insert(externalAgentSubscriptions)
+      .values(input)
+      .onConflictDoUpdate({
+        target: externalAgentSubscriptions.id,
+        set: {
+          sealed: input.sealed,
+          refreshBefore: input.refreshBefore,
+          verifiedAt: sql`greatest(${externalAgentSubscriptions.verifiedAt}, ${input.verifiedAt.toISOString()}::timestamptz)`,
+          updatedAt: sql`now()`,
+        },
+        where: eq(externalAgentSubscriptions.connectionId, input.connectionId),
+      })
+      .returning(subscriptionColumns)
+    if (!row) throw new Error('External agent subscription belongs to another link')
+    return row
+  })
 }
 
 /** Ends a subscription of this link; ending one that is gone is fine. */

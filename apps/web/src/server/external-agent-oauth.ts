@@ -136,6 +136,13 @@ function isRedirectUri(value: unknown): value is string {
   }
 }
 
+/** One address registered clients too often; nothing was written. */
+export function externalAgentRegisterTooManyResponse(retryAfterSeconds: number): Response {
+  const response = oauthError('temporarily_unavailable', 'Too many requests', 429)
+  response.headers.set('retry-after', String(Math.max(1, Math.ceil(retryAfterSeconds))))
+  return response
+}
+
 async function readJson(request: Request): Promise<unknown> {
   return JSON.parse(await readBoundedText(request, BODY_MAX_BYTES))
 }

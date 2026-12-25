@@ -35,6 +35,9 @@ export const RUNTIME_NODE_STALE_AFTER_MS = 5 * 60 * 1_000
 /** A host id: the SHA-256 hex digest a node computes from its OS machine id and the workspace. */
 export const RUNTIME_NODE_HOST_ID = /^[0-9a-f]{64}$/
 
+/** The paired machines a member without `runtime.invoke` may own in one workspace. */
+export const GROUP_MEMBER_MACHINE_LIMIT = 16
+
 export class RuntimeNodeError extends Error {
   constructor(
     readonly code:
@@ -217,6 +220,8 @@ export async function registerRuntimeNode(
     keys: readonly RuntimeNodeKeyInput[]
     kind: RuntimeNodeKindValue
     ownerUserId: string
+    /** Refuse a new node when its owner already has this many paired in the workspace. */
+    ownerMachineLimit?: number
     platform: string
     softwareVersion: string
     trustMetadata?: JsonObject
@@ -294,6 +299,26 @@ export async function registerRuntimeNode(
         workspaceId: input.workspaceId,
       })
       return readRuntimeNode(transaction, input.workspaceId, existing.id)
+    }
+
+    if (input.ownerMachineLimit !== undefined) {
+      // One owner's pairings in a workspace count one at a time, so two at once cannot both fit.
+      await transaction.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`runtime-node-owner:${input.workspaceId}:${input.ownerUserId}`}, 0))`
+      )
+      const paired = await transaction
+        .select({ id: runtimeNodes.id })
+        .from(runtimeNodes)
+        .where(
+          and(
+            eq(runtimeNodes.workspaceId, input.workspaceId),
+            eq(runtimeNodes.ownerUserId, input.ownerUserId),
+            eq(runtimeNodes.pairingState, 'paired')
+          )
+        )
+        .limit(input.ownerMachineLimit)
+      if (paired.length >= input.ownerMachineLimit)
+        throw new RuntimeNodeError('conflict', 'This member has too many machines paired here')
     }
 
     const now = new Date()

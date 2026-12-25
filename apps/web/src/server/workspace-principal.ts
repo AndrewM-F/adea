@@ -51,6 +51,10 @@ export type WorkspacePrincipalDependencies = Readonly<{
   environment: RuntimeEnvironment
   /** Wall-clock time for a new temporary session's expiry. */
   now: () => number
+  /** Draws one new guest from the caller's address's budget; asked only when one would be stored. */
+  takeGuestCreation: (
+    request: Request
+  ) => Effect.Effect<Readonly<{ allowed: boolean; retryAfterSeconds: number }>>
 }>
 
 export type WorkspacePrincipalResolution = Readonly<{
@@ -89,6 +93,33 @@ export class WorkspacePrincipalUnavailableError extends RequestAnsweredError {
       options
     )
     this.name = 'WorkspacePrincipalUnavailableError'
+  }
+}
+
+/**
+ * The caller's address has created its budget of new guests for now. No guest was stored: the
+ * answer is 429 with Retry-After, and the same call succeeds later. An account and an existing
+ * guest are never refused this way.
+ */
+export class GuestCreationLimitedError extends RequestAnsweredError {
+  constructor(request: Request, retryAfterSeconds: number) {
+    super(
+      withDesktopWorkspaceCors(
+        Response.json(
+          { code: 'too_many_requests', message: 'Too many requests' },
+          {
+            status: 429,
+            headers: {
+              'cache-control': 'no-store',
+              'retry-after': String(Math.max(1, Math.ceil(retryAfterSeconds))),
+            },
+          }
+        ),
+        request
+      ),
+      'The address has created its budget of guests'
+    )
+    this.name = 'GuestCreationLimitedError'
   }
 }
 
@@ -134,7 +165,8 @@ function sameAccount(cached: AuthResult, fresh: AuthResult | null) {
 /**
  * Who is asking: a principal, or null when the request carries no credential this service accepts
  * (answer 401). A failure to look the credential up throws `WorkspacePrincipalUnavailableError`
- * (answer 503) instead of reading as "no principal".
+ * (answer 503) instead of reading as "no principal". Creating a guest past the address's budget
+ * throws `GuestCreationLimitedError` (answer 429).
  */
 export function resolveWorkspacePrincipalEffect(
   request: Request,
@@ -161,7 +193,11 @@ export function resolveWorkspacePrincipalEffect(
     })
   }).pipe(
     Effect.catchDefect((error) => {
-      if (error instanceof WorkspacePrincipalUnavailableError) return Effect.die(error)
+      if (
+        error instanceof WorkspacePrincipalUnavailableError ||
+        error instanceof GuestCreationLimitedError
+      )
+        return Effect.die(error)
       console.error(JSON.stringify(principalFailureLog(error)))
       return Effect.die(new WorkspacePrincipalUnavailableError(request, { cause: error }))
     })
@@ -322,6 +358,8 @@ function resolvePrincipalEffect(
         })
     }
     if (!options.createTemporary || allowlisted) return null
+    const budget = yield* dependencies.takeGuestCreation(request)
+    if (!budget.allowed) throw new GuestCreationLimitedError(request, budget.retryAfterSeconds)
     const createdCredential = createTemporaryCredential()
     const expiresAt = new Date(dependencies.now() + TEMPORARY_SESSION_LIFETIME_MS)
     const credentialDigest = yield* settledStep(() => digestTemporaryCredential(createdCredential))

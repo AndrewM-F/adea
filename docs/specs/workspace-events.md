@@ -258,6 +258,10 @@ subscriber is not currently authorized for is withheld, live and on replay, and 
 Workspace owners and admins retain their project privileges but cannot bypass a participant-only
 channel's audience. Removing a participant therefore withholds that channel's replay events as well
 as future events; archived conversation history follows the same current audience check.
+A task the lead recorded for one of its jobs is named after the conversation that asked for it, so its
+`task` events, like its board entry, search result and export record, also require current read access
+to that conversation and, in a group, to the message that started the turn. Tasks people create stay
+governed by their project alone.
 Roster replacement locks the channel before changing participant rows. Message-bound ContentRef
 visibility reads hold shared locks on the channel and participant row, so they take the same
 channel-before-roster order.

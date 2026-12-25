@@ -28,6 +28,19 @@ function optionsFor(environment: Record<string, string> = {}) {
   return { options, recorder }
 }
 
+function optionsAt(baseUrl: string, clientAddressHeader?: string) {
+  return createBetterAuthOptions({
+    config: readBetterAuthConfig({
+      ...base,
+      AUTH_BASE_URL: baseUrl,
+      AUTH_TRUSTED_ORIGINS: baseUrl,
+    }),
+    database,
+    delivery: createRecordingAuthDelivery().delivery,
+    ...(clientAddressHeader ? { clientAddressHeader } : {}),
+  })
+}
+
 describe('shared Better Auth options', () => {
   test('carry the configured origin, secret, session lifetimes and secure cookie policy', () => {
     const { options } = optionsFor({ AUTH_SESSION_EXPIRES_IN_SECONDS: '3600' })
@@ -62,6 +75,14 @@ describe('shared Better Auth options', () => {
       minPasswordLength: 8,
       revokeSessionsOnPasswordReset: true,
     })
+  })
+
+  test('limit attempts only for a hosted origin whose host names the caller address header', () => {
+    const hosted = optionsAt(origin, 'x-host-address')
+    expect(hosted.rateLimit?.enabled).toBe(true)
+    expect(hosted.advanced?.ipAddress?.ipAddressHeaders).toEqual(['x-host-address'])
+    expect(optionsAt('http://localhost:3000', 'x-host-address').rateLimit).toBeUndefined()
+    expect(optionsAt(origin).rateLimit).toBeUndefined()
   })
 
   test('mirror the verification requirement into sign-up behaviour', () => {

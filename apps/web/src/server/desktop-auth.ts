@@ -7,6 +7,7 @@ import {
   findUserPrincipalsByAuthIdentity,
   inspectDesktopSessionRecord,
   revokeDesktopSessionRecord,
+  revokeDesktopSessionsForAuthIdentity,
   resolveDesktopSessionRecord,
   rotateDesktopSessionRecord,
   saveDesktopAuthorizationCode,
@@ -21,6 +22,7 @@ import {
   parseDesktopSessionRequest,
   type DesktopAuthorizationCodeStore,
   type DesktopSessionStore,
+  type PasswordResetHook,
 } from '@adea-ai/auth/server'
 
 import type {
@@ -171,6 +173,17 @@ export function desktopPrincipalMapping(
       if (named.has(input.userId)) return
       await setUserDisplayNameIfMissing(database(), input)
     },
+  }
+}
+
+/** Signs every desktop out of an account whose password was reset, as the reset page says. */
+export function applicationPasswordReset(database: () => AgentHqDatabase): PasswordResetHook {
+  return async ({ subject }) => {
+    const ended = await revokeDesktopSessionsForAuthIdentity(database(), {
+      provider: 'better-auth',
+      subject,
+    })
+    for (const sessionId of ended) forgetRelayAccess(sessionId)
   }
 }
 

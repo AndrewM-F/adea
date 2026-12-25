@@ -1,7 +1,7 @@
 import type { BetterAuthOptions } from 'better-auth'
 import { APIError } from 'better-auth/api'
 
-import type { BetterAuthConfig } from './config'
+import { isLoopback, type BetterAuthConfig } from './config'
 import type { AuthDelivery } from './delivery'
 
 /**
@@ -10,6 +10,11 @@ import type { AuthDelivery } from './delivery'
  * runtime expects, so both build their options here.
  */
 export type BetterAuthOptionSources = Readonly<{
+  /**
+   * The request header in which the host itself writes the caller's address, never one a caller can
+   * set. Named by a hosted deployment, it turns the attempt limits on and is their only key.
+   */
+  clientAddressHeader?: string
   /**
    * Takes back the application side of an account before Better Auth deletes its user, sessions
    * and credentials. Omitted, account deletion stays switched off and `/delete-user` answers 404.
@@ -27,6 +32,8 @@ export type BetterAuthOptionSources = Readonly<{
   passwordHasher?: PasswordHasher
   /** Told of each session that ended: signed out, revoked, or read after it expired. */
   sessionEnded?: SessionEndedHook
+  /** Ends the application's own sign-ins of an account whose password was reset. */
+  passwordReset?: PasswordResetHook
 }>
 
 /** Better Auth's `emailAndPassword.password` pair. */
@@ -51,6 +58,13 @@ export type AccountDeletionHook = (
 export type SessionEndedHook = (sessionId: string) => Promise<void>
 
 /**
+ * Runs after a reset link set a new password and Better Auth ended its own sessions, with the
+ * Better Auth user id. A failure fails the request, so the person is not told that every device is
+ * signed out when one may not be; asking for a new link runs it again.
+ */
+export type PasswordResetHook = (account: Readonly<{ subject: string }>) => Promise<void>
+
+/**
  * The Better Auth options for the self-hosted service. Kept free of any
  * server-only import so the schema-initialization CLI can use the identical
  * options without the React Server export condition.
@@ -63,11 +77,13 @@ export type SessionEndedHook = (sessionId: string) => Promise<void>
  */
 export function createBetterAuthOptions({
   accountDeletion,
+  clientAddressHeader,
   config,
   database,
   delivery,
   passwordHasher,
   sessionEnded,
+  passwordReset,
 }: BetterAuthOptionSources): BetterAuthOptions {
   const sendVerificationEmail = async (data: {
     token: string
@@ -92,8 +108,27 @@ export function createBetterAuthOptions({
     })
   }
 
+  // A loopback deployment has one caller, so its attempts are not limited.
+  const limitedBy = isLoopback(new URL(config.baseUrl).hostname) ? undefined : clientAddressHeader
+
   return {
+    ...(limitedBy
+      ? {
+          // Better Auth turns its limits on by NODE_ENV, which a Worker does not have at runtime.
+          // Its own rules allow three sign-ins or sign-ups in ten seconds and three emails a minute.
+          rateLimit: {
+            enabled: true,
+            // Every page reads the session, and people behind one address share a limit.
+            customRules: { '/get-session': false as const },
+          },
+          // The address is for the limits only; it is not kept on the session row.
+          databaseHooks: {
+            session: { create: { before: async () => ({ data: { ipAddress: '' } }) } },
+          },
+        }
+      : {}),
     advanced: {
+      ...(limitedBy ? { ipAddress: { ipAddressHeaders: [limitedBy] } } : {}),
       // Better Auth skips its origin and callback-URL checks when NODE_ENV is `test`. Pin
       // them on so the tests exercise the same checks production runs.
       disableOriginCheck: false,
@@ -128,6 +163,12 @@ export function createBetterAuthOptions({
         : {}),
       requireEmailVerification: config.emailVerificationRequired,
       revokeSessionsOnPasswordReset: true,
+      ...(passwordReset
+        ? {
+            onPasswordReset: ({ user }: { user: { id: string } }) =>
+              passwordReset({ subject: user.id }),
+          }
+        : {}),
       sendResetPassword,
     },
     emailVerification: {

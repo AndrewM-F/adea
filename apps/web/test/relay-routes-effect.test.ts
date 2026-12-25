@@ -18,6 +18,8 @@ import {
 import { Effect } from 'effect'
 import { familyProblems } from './contracts/route-families-encoded'
 import { requestDatabaseLayer } from '../src/server/effect/database'
+import { derivePiDeviceIdentity } from '../../desktop/shell/src/pi-device/identity'
+import { requestRelayDeviceApproval } from '../../desktop/shell/src/pi-device/relay-keyring'
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const NODE_ID = '00000000-0000-4000-8000-0000000000bb'
@@ -1223,6 +1225,86 @@ describe('relay session approvals', () => {
       params,
     })
     expect(await snapshot(other)).toMatchObject({ body: unavailable, status: 503 })
+  })
+
+  const askForMachine = (deviceId: string, signingPublicKey: string) =>
+    approvalsRoute.POST!({
+      request: send('POST', path, {
+        body: {
+          label: 'Office laptop',
+          deviceId,
+          signingPublicKey,
+          encryptionPublicKey: Buffer.alloc(32, 9).toString('base64url'),
+          encryptionKeySignature: Buffer.alloc(64, 10).toString('base64url'),
+        },
+      }),
+      params,
+    })
+
+  test('refuses a machine approval request whose key is not the named machine own signing key', async () => {
+    const key = Buffer.alloc(32, 8).toString('base64url')
+    failures.set('primarySigningPublicKey', key)
+    objectReply = () => json(201, { id: REQUEST_ID, state: 'pending' })
+    const own = NODE.controlPlaneRuntimeNodeRefId
+    const otherKey = Buffer.alloc(32, 7).toString('base64url')
+    expect(await snapshot(await askForMachine(own, otherKey))).toMatchObject({
+      body: invalid,
+      status: 400,
+    })
+    expect((await askForMachine(`rnr_${'3'.repeat(26)}`, key)).status).toBe(400)
+    expect(callsNamed('relayObject')).toEqual([])
+    expect((await askForMachine(own, key)).status).toBe(201)
+  })
+
+  test('takes the request a paired desktop sends, and no longer once its key was replaced', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
+    // Pairing answers this reference only while the machine's own signing key is the current one.
+    failures.set('primarySigningPublicKey', identity.signingPublicKey)
+    let body: Record<string, unknown> = {}
+    objectReply = () =>
+      json(201, {
+        ...body,
+        requestId: REQUEST_ID,
+        principalId: 'user:user-1',
+        requestedAt: '2031-01-01T00:00:00.000Z',
+        expiresAt: '2031-01-01T00:10:00.000Z',
+      })
+    const statuses: number[] = []
+    const ask = (retryRequestId?: string) =>
+      requestRelayDeviceApproval({
+        cloudOrigin: 'https://adea.test',
+        shellOrigin: 'http://127.0.0.1:4789',
+        session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+        workspaceId: WORKSPACE_ID,
+        statePath: '/unused/keyring.json',
+        identity,
+        pairing: {
+          runtimeNodeRefId: NODE.controlPlaneRuntimeNodeRefId,
+          controlPlaneWorkspaceId: CP_WORKSPACE,
+          relay: {
+            principalId: 'user:user-1',
+            primaryDeviceId: `rnr_${'3'.repeat(26)}`,
+            primarySigningPublicKey: Buffer.alloc(32, 5).toString('base64url'),
+          },
+        } as never,
+        label: 'Studio desktop',
+        ...(retryRequestId ? { retryRequestId } : {}),
+        fetchImpl: (async (url: string, init: RequestInit) => {
+          body = JSON.parse(String(init.body))
+          const { pathname, search } = new URL(url)
+          const response = await approvalsRoute.POST!({
+            request: send('POST', pathname, { body, search }),
+            params,
+          })
+          statuses.push(response.status)
+          return response
+        }) as typeof fetch,
+      })
+    expect(await ask()).toMatchObject({ requestId: REQUEST_ID })
+    expect(await ask(REQUEST_ID)).toMatchObject({ requestId: REQUEST_ID })
+    failures.set('primarySigningPublicKey', Buffer.alloc(32, 8).toString('base64url'))
+    expect(await ask()).toBe('refused')
+    expect(statuses).toEqual([201, 201, 400])
   })
 
   test('closes an approval request for the member, 400 for a bad id or principal', async () => {

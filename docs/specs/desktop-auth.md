@@ -575,6 +575,8 @@ keyring.
   credential is derived from the retired one with the server's `AUTH_SECRET`, so the same refresh
   gets the same answer and nothing rotates. After that window, or once the new credential has
   itself been refreshed, the retired one is refused as `superseded`.
+- Resetting the account password ends every desktop session of the account and its unused
+  authorization codes, together with the web sessions. Each desktop is refused as `revoked`.
 - Sign-out and user-session revocation do **not** delete or revoke the separate
   RuntimeNode device credential.
 - The account allowlist (`ADEA_ALLOWED_EMAILS`) gates device sessions as well as

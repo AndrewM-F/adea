@@ -223,6 +223,24 @@ describe('self-hosted Better Auth service (synthetic, memory adapter)', () => {
     expect(ended).toEqual([revoked.id, left.id])
   })
 
+  test('tells the application of an expired session when a read finds it', async () => {
+    const ended: string[] = []
+    const { auth, config: settings } = createTestServer({
+      config: config({
+        AUTH_EMAIL_VERIFICATION_REQUIRED: 'false',
+        AUTH_SESSION_EXPIRES_IN_SECONDS: '1',
+      }),
+      sessionEnded: async (id) => void ended.push(id),
+    })
+    const response = await post(auth, settings, '/sign-up/email', signup('expired@example.test'))
+    const memory = createMemoryContext(response.headers.getSetCookie())
+    const adapter = createBetterAuthContextAdapter(auth, () => memory.context)
+    const id = (await adapter.refreshSession())!.session.id
+    await Bun.sleep(1_100)
+    expect(await adapter.refreshSession()).toBeNull()
+    expect(ended).toEqual([id])
+  })
+
   test('rejects a state-changing request whose origin is not trusted', async () => {
     const { auth, config: settings } = createTestServer()
     const response = await post(

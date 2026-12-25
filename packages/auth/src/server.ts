@@ -9,7 +9,12 @@ import {
   type AuthRequestContextFactory,
   type BetterAuthInstance,
 } from './better-auth-server'
-import type { AccountDeletionHook, PasswordHasher, SessionEndedHook } from './better-auth-options'
+import type {
+  AccountDeletionHook,
+  PasswordHasher,
+  PasswordResetHook,
+  SessionEndedHook,
+} from './better-auth-options'
 import { readBetterAuthConfig, type AuthEnvironment, type BetterAuthConfig } from './config'
 import { AUTH_ERROR_CODES } from './errors'
 import {
@@ -31,6 +36,8 @@ export type BetterAuthService = Readonly<{
 }>
 
 export type AuthServiceConsumer = Readonly<{
+  /** The header in which the host writes the caller's address (`createBetterAuthOptions`). */
+  clientAddressHeader?: string
   /**
    * A service the caller already built and owns for this request. Supplying it shares one
    * construction (and one pooler connection) between every call site in the request; the
@@ -59,6 +66,8 @@ export type AuthServiceConsumer = Readonly<{
   passwordHasher?: PasswordHasher
   /** Told of each session that ended in this request. */
   sessionEnded?: SessionEndedHook
+  /** Ends the application's own sign-ins of an account whose password was reset. */
+  passwordReset?: PasswordResetHook
 }>
 
 /**
@@ -74,7 +83,9 @@ export function createBetterAuthService(
   databaseConnectionString?: string,
   accountDeletion?: AccountDeletionHook,
   passwordHasher?: PasswordHasher,
-  sessionEnded?: SessionEndedHook
+  sessionEnded?: SessionEndedHook,
+  passwordReset?: PasswordResetHook,
+  clientAddressHeader?: string
 ): BetterAuthService {
   const settings = readBetterAuthConfig(environment)
   // Validate canonical configuration even when the hosting adapter supplies a
@@ -88,6 +99,8 @@ export function createBetterAuthService(
       delivery,
       ...(passwordHasher ? { passwordHasher } : {}),
       ...(sessionEnded ? { sessionEnded } : {}),
+      ...(passwordReset ? { passwordReset } : {}),
+      ...(clientAddressHeader ? { clientAddressHeader } : {}),
     }),
     close: database.close,
     config: settings,
@@ -135,7 +148,9 @@ export async function handleAuthRequest(
     consumer.databaseConnectionString,
     consumer.accountDeletion,
     consumer.passwordHasher,
-    consumer.sessionEnded
+    consumer.sessionEnded,
+    consumer.passwordReset,
+    consumer.clientAddressHeader
   )
   try {
     const response = await handleBetterAuthRequest(service.auth, method, request, service.config)
@@ -243,4 +258,5 @@ export type {
   AccountDeletionRefusalNotice,
   PasswordHasher,
   SessionEndedHook,
+  PasswordResetHook,
 } from './better-auth-options'

@@ -98,6 +98,10 @@ second identity. A different signing key in the same workspace is a different
 node, which is how a second laptop stays distinguishable. A revoked node refuses
 to resume and must be paired deliberately as a new identity.
 
+**A member without `runtime.invoke`** who pairs a machine for their own group turns may own
+`GROUP_MEMBER_MACHINE_LIMIT` paired nodes in a workspace; one more is refused with 409 `conflict`.
+Resuming a paired node is never refused by the limit, and a revoked node no longer counts.
+
 **A phone or browser pairs as a device of the account, not as a runtime node.** A machine that
 approves devices shows a QR code in Settings › Machines. It holds a link to `/machines/pair` on the
 Octy site whose fragment carries the workspace id, the workspace code (the fingerprint of its first

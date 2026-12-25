@@ -675,12 +675,13 @@ async function assertGroupTriggerReadable(
  * Current access to archived history (REQ 045). It requires a live workspace membership and a
  * current user participant. Actor-only mutations, such as cancellation, also need the same
  * runtime.invoke permission and audience membership as lockAuthority. It compares no pinned
- * execution state, because archival bumps the channel version. It grants no new effect.
+ * execution state, because archival bumps the channel version. It grants no new effect. A
+ * conversation filed in a project also follows that project's current access, as in lockAuthority.
  */
 async function lockArchivedAccess(
   tx: AgentHqTransaction,
   workspaceId: string,
-  channelId: string,
+  channel: Readonly<{ id: string; projectId: string | null }>,
   principal: UserPrincipalRef,
   requireAudienceMemberships: boolean
 ) {
@@ -700,6 +701,15 @@ async function lockArchivedAccess(
     )
     .for('share')
   if (!workspace || !member) throw new Error('Lead turn unavailable')
+  if (channel.projectId) {
+    const scope = await resolveProjectAccessScope(tx, workspaceId, principal.userId)
+    if (
+      !scope ||
+      !canReadProject(scope, channel.projectId) ||
+      (requireAudienceMemberships && !canWriteProject(scope, channel.projectId))
+    )
+      throw new Error('Lead turn unavailable')
+  }
   if (
     requireAudienceMemberships &&
     !(
@@ -719,7 +729,7 @@ async function lockArchivedAccess(
     .where(
       and(
         eq(channelParticipants.workspaceId, workspaceId),
-        eq(channelParticipants.channelId, channelId)
+        eq(channelParticipants.channelId, channel.id)
       )
     )
     .for('share')
@@ -766,7 +776,7 @@ async function lockGroupHistoryRead(
   principal: UserPrincipalRef
 ): Promise<ReadonlyMap<string, GroupHistoryAccess>> {
   const [locked] = await tx
-    .select({ id: channels.id })
+    .select({ id: channels.id, projectId: channels.projectId })
     .from(channels)
     .where(
       and(
@@ -778,7 +788,7 @@ async function lockGroupHistoryRead(
     )
     .for('share')
   if (!locked) throw new Error('Lead turn unavailable')
-  await lockArchivedAccess(tx, workspaceId, channelId, principal, false)
+  await lockArchivedAccess(tx, workspaceId, locked, principal, false)
   // Trusted time is read after the locks, so a grant lapsing during a lock wait still denies.
   const groupHistory = await groupHistoryAccessByUser(
     tx,
@@ -811,6 +821,7 @@ async function lockHistoricalChannel(
       id: channels.id,
       kind: channels.kind,
       agentId: channels.agentId,
+      projectId: channels.projectId,
       taskId: channels.taskId,
       version: channels.version,
       lifecycleState: channels.lifecycleState,
@@ -854,7 +865,7 @@ async function lockHistoricalChannel(
     )
     return { lifecycleState: 'active', channel: summary, authority }
   }
-  await lockArchivedAccess(tx, workspaceId, channelId, principal, access === 'cancel')
+  await lockArchivedAccess(tx, workspaceId, channel, principal, access === 'cancel')
   return { lifecycleState: 'archived', channel: summary }
 }
 

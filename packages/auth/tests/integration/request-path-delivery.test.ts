@@ -45,9 +45,15 @@ function environmentFor(schemaName: string): Record<string, string> {
 
 function request(
   path: string,
-  init: { body?: unknown; cookie?: string; method?: string; origin?: string } = {}
+  init: {
+    body?: unknown
+    cookie?: string
+    headers?: Record<string, string>
+    method?: string
+    origin?: string
+  } = {}
 ) {
-  const headers = new Headers({ origin: init.origin ?? origin })
+  const headers = new Headers({ ...init.headers, origin: init.origin ?? origin })
   if (init.body !== undefined) headers.set('content-type', 'application/json')
   if (init.cookie) headers.set('cookie', init.cookie)
   return new Request(`${origin}/api/auth/${path}`, {
@@ -342,8 +348,12 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
     expect(sessionCookie(signIn)).not.toBe('')
   }, 60_000)
 
-  test('password reset delivers one message, the token resets once, and the old password stops working', async () => {
+  test('password reset delivers one message, the token resets once and ends the application sign-ins, and the old password stops working', async () => {
     const recorder = createRecordingAuthDelivery()
+    const ended: string[] = []
+    const passwordReset = async ({ subject }: { subject: string }) => {
+      ended.push(subject)
+    }
     const requested = await handleAuthRequest(
       'POST',
       request('request-password-reset', { body: { email, redirectTo: `${origin}/reset` } }),
@@ -360,9 +370,13 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
       request('reset-password', { body: { newPassword: nextPassword, token: reset.token } }),
       'reset-password',
       environment,
-      { delivery: recorder.delivery }
+      { delivery: recorder.delivery, passwordReset }
     )
     expect(applied.status).toBe(200)
+    const account = await admin!.query(`select id from "${schema}"."user" where email = $1`, [
+      email,
+    ])
+    expect(ended).toEqual([account.rows[0].id])
 
     const replay = await handleAuthRequest(
       'POST',
@@ -371,9 +385,10 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
       }),
       'reset-password',
       environment,
-      { delivery: recorder.delivery }
+      { delivery: recorder.delivery, passwordReset }
     )
     expect(replay.status).not.toBe(200)
+    expect(ended).toHaveLength(1)
 
     const stale = await handleAuthRequest(
       'POST',
@@ -656,6 +671,46 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(recorder.sent).toEqual([])
   }, 30_000)
+
+  test('limits sign-in attempts and reset emails by the address the host reports, whatever else the caller sends', async () => {
+    const recorder = createRecordingAuthDelivery()
+    let attempts = 0
+    const attempt = async (path: string, body: unknown, address: string) => {
+      attempts += 1
+      const response = await handleAuthRequest(
+        'POST',
+        request(path, {
+          body,
+          headers: { 'cf-connecting-ip': address, 'x-forwarded-for': `198.51.100.${attempts}` },
+        }),
+        path,
+        environment,
+        { clientAddressHeader: 'cf-connecting-ip', delivery: recorder.delivery }
+      )
+      return response.status
+    }
+    const signIn = (address: string) =>
+      attempt('sign-in/email', { email, password: 'not the password at all' }, address)
+    const reset = (address: string) =>
+      attempt('request-password-reset', { email, redirectTo: `${origin}/reset` }, address)
+
+    for (let count = 0; count < 3; count += 1) expect(await signIn('203.0.113.7')).toBe(401)
+    expect(await signIn('203.0.113.7')).toBe(429)
+    // Another caller is not held back by the first one.
+    expect(await signIn('203.0.113.8')).toBe(401)
+
+    for (let count = 0; count < 3; count += 1) expect(await reset('203.0.113.7')).toBe(200)
+    expect(await reset('203.0.113.7')).toBe(429)
+    expect(recorder.sent.length).toBeLessThanOrEqual(3)
+
+    // The address is used for the limit and is not stored with the session.
+    const current = { email, password: 'third password long enough' }
+    expect(await attempt('sign-in/email', current, '203.0.113.9')).toBe(200)
+    const stored = await admin!.query(
+      `select "ipAddress" from "${schema}"."session" order by "createdAt" desc limit 1`
+    )
+    expect(stored.rows[0].ipAddress).toBe('')
+  }, 60_000)
 
   test('the adapter composition registers exactly one request-owned cleanup that closes its connection', async () => {
     const cleanups: Array<() => Promise<void>> = []

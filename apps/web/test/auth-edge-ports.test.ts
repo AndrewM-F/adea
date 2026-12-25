@@ -10,6 +10,69 @@ const { AuthDeliveryService, authDeliveryLayer } =
   await import('../src/server/effect/auth-delivery')
 const { AuthRequestContext, authRequestContextLayer } =
   await import('../src/server/effect/auth-request-context')
+const { AUTH_BODY_MAX_BYTES, authRequestEffect } = await import('../src/server/effect/auth-handler')
+
+describe('auth request bodies', () => {
+  const origin = 'https://adea.test'
+  const answer = async (path: string, body: BodyInit) => {
+    const received: string[] = []
+    let closes = 0
+    const service = {
+      config: { trustedOrigins: [origin] },
+      auth: {
+        handler: async (request: Request) => {
+          received.push(await request.text())
+          return Response.json({ type: request.headers.get('content-type') })
+        },
+      },
+      close: async () => {
+        closes += 1
+      },
+    }
+    const response = await Effect.runPromise(
+      authRequestEffect(
+        'POST',
+        new Request(`${origin}/api/auth/${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin },
+          body,
+        }),
+        {},
+        {},
+        (() => service) as never
+      )
+    )
+    expect(closes).toBe(1)
+    return { received, response }
+  }
+
+  test('refuses a body over the limit without reading it to its end', async () => {
+    for (const path of ['sign-in/email', 'delete-user']) {
+      let sent = 0
+      const upload = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          sent += 1
+          if (sent > 64) controller.close()
+          else controller.enqueue(new Uint8Array(AUTH_BODY_MAX_BYTES / 4))
+        },
+      })
+      const { received, response } = await answer(path, upload)
+      expect(response.status).toBe(413)
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(received).toEqual([])
+      expect(sent).toBeLessThan(10)
+    }
+  })
+
+  test('hands an ordinary body to the auth service unchanged', async () => {
+    const body = JSON.stringify({ email: 'zoë@adea.test', password: 'long enough' })
+    for (const path of ['sign-in/email', 'delete-user']) {
+      const { received, response } = await answer(path, body)
+      expect(received).toEqual([body])
+      expect(await response.json()).toEqual({ type: 'application/json' })
+    }
+  })
+})
 
 // The auth edge reads its delivery and its request context from ports, per request.
 describe('auth edge ports', () => {

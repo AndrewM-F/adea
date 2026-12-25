@@ -27,6 +27,12 @@ import {
   messages,
   workspaceMemberships,
 } from '../../src/schema'
+import {
+  removeProjectMember,
+  setProjectMember,
+  setProjectVisibility,
+} from '../../src/project-sharing'
+import { createProject } from '../../src/projects'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { untilDatabaseClockPasses } from '../fixtures/database-waits'
 import { sealedAnswer } from '../fixtures/sealed-answer'
@@ -52,7 +58,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
   })
   afterAll(() => connection.close())
 
-  async function fixture() {
+  async function fixture(options: Readonly<{ inProject?: boolean }> = {}) {
     const owner = await createTemporaryUserSession(connection.db, {
       credentialDigest: crypto.randomUUID(),
       expiresAt: new Date(Date.now() + 60_000),
@@ -63,12 +69,22 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
       idempotencyKey: crypto.randomUUID(),
     })
     const lead = await ensureWorkspaceLead(connection.db, workspace.id, owner.principal)
+    const project = options.inProject
+      ? await createProject(connection.db, workspace.id, owner.principal, {
+          iconKey: 'folder',
+          name: 'Filed',
+        })
+      : null
     const topic = await createDirectAgentTopic(
       connection.db,
       workspace.id,
       lead.id,
       owner.principal,
-      { title: 'Historical', idempotencyKey: crypto.randomUUID() }
+      {
+        title: 'Historical',
+        idempotencyKey: crypto.randomUUID(),
+        ...(project ? { projectId: project.id } : {}),
+      }
     )
     const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
       ...sealedBody('Canonical question', 'prompt'),
@@ -79,7 +95,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
       workspace.id,
       admitted.leadTurn.intentId
     )
-    return { owner, workspace, lead, topic, admitted, pin, binding }
+    return { owner, workspace, project, lead, topic, admitted, pin, binding }
   }
 
   type Fixture = Awaited<ReturnType<typeof fixture>>
@@ -380,6 +396,50 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
         observedAt: new Date().toISOString(),
       })
     )
+  })
+
+  test('A30 archived history filed in a project follows current project access', async () => {
+    const f = await fixture({ inProject: true })
+    const { owner, workspace, topic, pin, binding } = f
+    const projectId = f.project!.id
+    await dispatched(f)
+    const member = await addParticipant(f)
+    await setProjectVisibility(connection.db, workspace.id, projectId, owner.principal, 'members')
+    await setProjectMember(connection.db, workspace.id, projectId, owner.principal, {
+      role: 'viewer',
+      userId: member.principal.userId,
+    })
+    await fenceLeadTurnForRollback(connection.db, workspace.id, pin.intentId, ownerFence(f))
+    await archive(f)
+
+    const reads = [
+      () =>
+        getLeadTurnForUser(connection.db, workspace.id, f.admitted.message.id, member.principal),
+      () => getLatestLeadTurnForChannel(connection.db, workspace.id, topic.id, member.principal),
+      () => readLeadTurnRuntime(connection.db, workspace.id, pin.intentId, member.principal),
+    ]
+    for (const read of reads) expect(await read()).toBeTruthy()
+
+    await removeProjectMember(
+      connection.db,
+      workspace.id,
+      projectId,
+      owner.principal,
+      member.principal.userId
+    )
+    for (const read of reads) await denied(read())
+    await denied(
+      recoverLeadTurnRuntimeBinding(
+        connection.db,
+        workspace.id,
+        pin.intentId,
+        member.principal,
+        binding
+      )
+    )
+    expect(
+      await readLeadTurnRuntime(connection.db, workspace.id, pin.intentId, owner.principal)
+    ).toBeTruthy()
   })
 
   test('A31 an outsider and a foreign workspace get the same unavailable answer on every historical API', async () => {

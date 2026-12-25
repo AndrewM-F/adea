@@ -50,6 +50,10 @@ mock.module('@adea-ai/db', () => ({
     calls.push('openGuestShare')
     return { status: 'missing' }
   },
+  registerExternalAgentOAuthClient: async (input: unknown) => {
+    calls.push('registerExternalAgentOAuthClient')
+    return input
+  },
 }))
 
 mock.module('../src/server/database', () => ({
@@ -102,6 +106,7 @@ const sharesRoute = await load(
   '../src/start/routes/api/v1/workspaces/$workspaceId/channels/$channelId/guest-shares'
 )
 const openRoute = await load('../src/start/routes/api/guest-shares/open')
+const registerRoute = await load('../src/start/routes/api/oauth/external-agents/register')
 
 const previous = process.env.ADEA_GUEST_SHARES
 beforeAll(() => {
@@ -221,5 +226,48 @@ describe('guest link routes', () => {
     expect((await open('2001:db8:7:9:ffff:ffff:ffff:ffff')).status).toBe(429)
     // The next /64 is someone else.
     expect((await open('2001:db8:7:a::1')).status).toBe(404)
+  })
+})
+
+const register = (address: string) =>
+  registerRoute.POST!({
+    request: new Request('https://octy.test/api/oauth/external-agents/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': address },
+      body: JSON.stringify({ redirect_uris: ['https://connector.test/callback'] }),
+    }),
+    params: {},
+  })
+
+describe('registering an external agent’s OAuth client', () => {
+  test('draws from the address’s budget before anything is written', async () => {
+    let allowed = true
+    const keys: string[] = []
+    captureWorkerBindings({
+      GUEST_SHARE_LIMITER: {
+        limit: async ({ key }: { key: string }) => {
+          keys.push(key)
+          return { success: allowed }
+        },
+      },
+    })
+    expect((await register('203.0.113.7')).status).toBe(201)
+    expect(calls).toEqual(['registerExternalAgentOAuthClient'])
+    allowed = false
+    const limited = await register('203.0.113.7')
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBe('60')
+    expect(calls).toEqual(['registerExternalAgentOAuthClient'])
+    // Its budget is apart from the guest link routes' for the same address.
+    await open('203.0.113.7')
+    expect(new Set(keys).size).toBe(2)
+  })
+
+  test('without the binding this isolate still counts', async () => {
+    const statuses: number[] = []
+    for (let index = 0; index < 31; index += 1)
+      statuses.push((await register('198.51.100.20')).status)
+    expect(statuses.filter((status) => status === 201)).toHaveLength(30)
+    expect(statuses.at(-1)).toBe(429)
   })
 })

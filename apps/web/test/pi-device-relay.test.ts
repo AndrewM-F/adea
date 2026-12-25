@@ -22,6 +22,7 @@ import { runtimeNodeServiceIssuer } from '../src/server/lead-product-service-aut
 import {
   handleRelayObjectRequest,
   PiDeviceRelayHub,
+  PRESENCE_MACHINES,
   RELAY_REPLACED_CLOSE_CODE,
   RELAY_REVOKED_CLOSE_CODE,
   type RelayNamespace,
@@ -706,8 +707,16 @@ test('a command for an offline machine waits for that machine only and is delive
   })
   expect((await queued('user:mallory', 'cmd_first000')).status).toBe(404)
   expect((await queued('user:alice', 'cmd_expiring')).status).toBe(404)
-  // After 24 hours the answer is gone.
-  at += 24 * 60 * 60_000
+  // After 24 hours the answer is gone, whether or not its sender came back for it.
+  const answers = () => [...stored.keys()].filter((key) => key.startsWith('result'))
+  at += 24 * 60 * 60_000 - 1
+  hub.connect(new FakeSocket(), runtimeNodeRefId, at + 60_000)
+  await Bun.sleep(5)
+  expect(answers()).toContain('result:cmd_second00')
+  at += 1
+  hub.connect(new FakeSocket(), runtimeNodeRefId, at + 60_000)
+  await Bun.sleep(5)
+  expect(answers()).toEqual([])
   expect((await queued('user:alice', 'cmd_first000')).status).toBe(404)
 })
 
@@ -1349,6 +1358,31 @@ test('a command id already queued for one machine is not queued again for anothe
   // Once withdrawn, the session may queue it for the machine it picks instead.
   expect(await hub.withdraw('user:alice', 'cmd_shared00')).toBe(true)
   expect(await keep(otherDevice, 'user:alice', 'd')).toMatchObject({})
+})
+
+test('the presence list stays readable past its bound and keeps the machines online now', async () => {
+  let at = Date.parse('2026-10-30T12:00:00.000Z')
+  const stored = new Map<string, unknown>()
+  const relayState = { ...state(), storage: memoryStorage(stored) }
+  const hub = new PiDeviceRelayHub(relayState, 1_000, () => at)
+  const online = new FakeSocket()
+  hub.connect(online, runtimeNodeRefId, at + 3_600_000)
+  await Bun.sleep(0)
+  for (let index = 0; index < PRESENCE_MACHINES + 4; index += 1) {
+    at += 1_000
+    const socket = new FakeSocket()
+    hub.connect(socket, `rnr_${String(index).padStart(26, '0')}`, at + 60_000)
+    await Bun.sleep(0)
+    socket.close()
+  }
+  const machines = await hub.presence()
+  expect(parsePiDeviceRelayPresence({ machines })).toHaveLength(PRESENCE_MACHINES)
+  expect(machines.find((machine) => machine.deviceId === runtimeNodeRefId)?.online).toBe(true)
+  // The one seen longest ago gives way to the newest.
+  const ids = machines.map((machine) => machine.deviceId)
+  expect(ids).not.toContain(`rnr_${'0'.repeat(26)}`)
+  expect(ids).toContain(`rnr_${String(PRESENCE_MACHINES + 3).padStart(26, '0')}`)
+  expect(Object.keys(stored.get('machine-presence') as object)).toHaveLength(PRESENCE_MACHINES)
 })
 
 test('a signed device denial is scoped to one request and survives automatic enrollment', async () => {

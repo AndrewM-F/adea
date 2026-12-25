@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/solid-router'
 import {
   controlPlaneScopeIds,
   findRuntimeNodeChallenge,
+  GROUP_MEMBER_MACHINE_LIMIT,
   listRuntimeNodesForUser,
   registerRuntimeNode,
   runtimeNodeOwnerBySigningKey,
@@ -139,6 +140,7 @@ function post(request: Request, workspaceId: string) {
             keys: parsed.keys,
             kind: parsed.kind,
             ownerUserId: resolution.principal.userId,
+            ...(groupScoped ? { ownerMachineLimit: GROUP_MEMBER_MACHINE_LIMIT } : {}),
             platform: parsed.platform,
             softwareVersion: parsed.softwareVersion,
             trustMetadata: parsed.trustMetadata,

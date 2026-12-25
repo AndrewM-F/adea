@@ -347,11 +347,11 @@ describe('desktop packaging and single-UI client boundary', () => {
   })
 
   test('resolves the guest principal on every desktop marketplace route', async () => {
-    // The desktop app boots as a temporary guest until an account signs in
-    // (desktop-workspace-entry). Bootstrap provisions that guest principal;
-    // a marketplace route that resolves without `createTemporary` answers 401
-    // for the very session bootstrap just created, which surfaces as an
-    // empty "Plugin catalog unavailable" dialog for every guest.
+    // The desktop app can run as a temporary guest until an account signs in. Bootstrap provisions
+    // that guest, and the resolver recognizes its credential on every route without
+    // `createTemporary` (proven over the real routes in protected-home-lifecycle.test.ts). Only
+    // bootstrap creates a guest: a marketplace route answers a caller without a session 401, and
+    // the client then browses the published catalog.
     const programs = readFileSync(
       join(root, 'apps/web/src/server/marketplace-route-programs.ts'),
       'utf8'
@@ -359,7 +359,7 @@ describe('desktop packaging and single-UI client boundary', () => {
     // Both programs resolve their caller in one place.
     expect(programs.match(/requestPrincipalEffect\(/g)).toHaveLength(1)
     expect(programs).toMatch(
-      /const marketplaceCaller = [\s\S]*?requestPrincipalEffect\(authority, request, \{\s*createTemporary: true,\s*database,?\s*\}\)/
+      /const marketplaceCaller = [\s\S]*?requestPrincipalEffect\(authority, request, \{\s*database,?\s*\}\)/
     )
     for (const [route, name] of [
       ['catalog', 'marketplaceCatalogProgram'],

@@ -6,12 +6,21 @@ import { afterEach, describe, expect, mock, test } from 'bun:test'
 
 mock.module('server-only', () => ({}))
 
-const built: Array<{ closes: number }> = []
+type SessionEnded = (sessionId: string) => Promise<void>
+const built: Array<{ closes: number; sessionEnded?: SessionEnded }> = []
+const removed: unknown[][] = []
+const APPLICATION_DATABASE = {}
+mock.module('../src/server/database', () => ({ applicationDatabase: () => APPLICATION_DATABASE }))
+const actualDb = await import('@adea-ai/db')
+mock.module('@adea-ai/db', () => ({
+  ...actualDb,
+  removeSessionPushDevices: async (...input: unknown[]) => void removed.push(input),
+}))
 // A stub of the auth package: the real one builds a PostgreSQL pool and a Better Auth router,
 // which is what these tests are about avoiding twice.
 mock.module('@adea-ai/auth/server', () => ({
-  createBetterAuthService: () => {
-    const record = { closes: 0 }
+  createBetterAuthService: (...sources: unknown[]) => {
+    const record = { closes: 0, sessionEnded: sources[5] as SessionEnded | undefined }
     built.push(record)
     return {
       auth: { record },
@@ -31,6 +40,7 @@ const context = (id: string) => ({ id }) as never
 
 afterEach(() => {
   built.length = 0
+  removed.length = 0
 })
 
 describe('the request auth service lifecycle', () => {
@@ -50,6 +60,14 @@ describe('the request auth service lifecycle', () => {
     expect(second).not.toBe(first)
     expect(built).toHaveLength(2)
     expect(built.map((record) => record.closes)).toEqual([1, 1])
+  })
+
+  test('a session that a page or API read finds expired ends its notifications', async () => {
+    await withRequestScope(async () => {
+      requestAuthService({}, 'postgresql://auth')
+      await built[0]!.sessionEnded?.('session-1')
+    })
+    expect(removed).toEqual([[APPLICATION_DATABASE, 'session-1']])
   })
 
   test('outside a request scope each call builds its own, as before', () => {

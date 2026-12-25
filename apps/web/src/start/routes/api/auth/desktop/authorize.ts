@@ -14,6 +14,7 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { registerRequestCleanup } from '../../../../../server/request-scope'
 import { createAuthServerAdapter, parseDesktopAuthorizationRequest } from '@adea-ai/auth/server'
 
+import { endReadSession } from '../../../../../server/auth-service'
 import { isAllowedEmailIn } from '../../../../../server/allowed-emails'
 import {
   desktopAuthorizationBroker,
@@ -52,6 +53,7 @@ function getEffect(
       createAuthServerAdapter(() => requestContext, undefined, {
         registerCleanup: registerRequestCleanup,
         databaseConnectionString,
+        sessionEnded: endReadSession,
         // A desktop session outlives the browser one, so it is issued only from the durable session
         // row, never from the session-data cookie cache.
       }).refreshSession()

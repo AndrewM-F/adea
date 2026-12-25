@@ -60,6 +60,12 @@ export type WebConfigOptions = {
   persistState?: string
 }
 
+const LOCAL_REQUESTS_PER_MINUTE = 10_000
+
+type LocalWorkerConfig = Record<string, unknown> & {
+  ratelimits?: { simple: { limit: number } }[]
+}
+
 export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}): UserConfig => ({
   root,
   // No automatic environment-variable prefixes: public values are enumerated below.
@@ -171,11 +177,16 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
         path: options.persistState ?? fileURLToPath(new URL('./.wrangler/state', import.meta.url)),
       },
       remoteBindings: false,
-      ...(options.localWorkerName
+      ...(options.localWorkerName || command === 'serve'
         ? {
-            config: (worker: Record<string, unknown>) => {
+            config: (worker: LocalWorkerConfig) => {
+              // Every browser test calls from one local address and many start as a new guest, so a
+              // local Worker counts far more calls a minute. A deployed build keeps wrangler.jsonc.
+              for (const limiter of worker.ratelimits ?? [])
+                limiter.simple.limit = LOCAL_REQUESTS_PER_MINUTE
+              if (!options.localWorkerName) return
               worker.name = options.localWorkerName
-              for (const key of ['routes', 'route', 'account_id']) delete worker[key]
+              for (const key of ['routes', 'route', 'account_id'] as const) delete worker[key]
               worker.workers_dev = false
               worker.preview_urls = false
             },

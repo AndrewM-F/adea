@@ -34,17 +34,18 @@ import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceStreamResponse } from './workspace-response'
 import { Effect } from 'effect'
 
-/** The desktop guard, then the principal, then the body: the order every one of these routes uses. */
+/**
+ * The desktop guard, then the principal, then the body: the order every one of these routes uses.
+ * An existing guest is a principal here; a caller without a session is answered 401 and never made
+ * a guest, because a new guest belongs to no workspace these routes could serve.
+ */
 const marketplaceCaller = (request: Request) =>
   Effect.gen(function* () {
     yield* guardMarketplaceRoute(request)
     const authority = yield* RequestAuthority
     const { client } = yield* RequestDatabase
     const database = yield* client
-    const resolution = yield* requestPrincipalEffect(authority, request, {
-      createTemporary: true,
-      database,
-    })
+    const resolution = yield* requestPrincipalEffect(authority, request, { database })
     if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
     const body = yield* readMarketplaceJson(request)
     return { body, client, resolution }

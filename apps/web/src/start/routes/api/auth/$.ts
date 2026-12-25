@@ -9,6 +9,7 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { authRequestEffect } from '../../../../server/effect/auth-handler'
 
 import { applicationAccountDeletion } from '../../../../server/account-deletion'
+import { applicationPasswordReset } from '../../../../server/desktop-auth'
 import { endSessionPush } from '../../../../server/push/session-ended'
 import { durablePasswordHasher } from '../../../../server/password-hasher'
 import { workerBindings } from '../../../../server/worker-bindings'
@@ -35,6 +36,11 @@ function proxy(method: RouteMethod) {
             accountDeletion: applicationAccountDeletion(() => client),
             delivery,
             databaseConnectionString,
+            passwordReset: applicationPasswordReset(() => client),
+            // Cloudflare writes this header on every request it forwards, over any value sent.
+            ...(request.headers.has('cf-connecting-ip')
+              ? { clientAddressHeader: 'cf-connecting-ip' }
+              : {}),
             ...(passwordHasher ? { passwordHasher } : {}),
             sessionEnded: endSessionPush(() => client),
           })

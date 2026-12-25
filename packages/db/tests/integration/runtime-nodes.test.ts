@@ -259,6 +259,38 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     expect(keyless).toEqual(nodes.map((node) => ({ ...node, keys: [] })))
   })
 
+  test('an owner limit refuses one more paired node, and never a resume', async () => {
+    const { owner, workspace } = await fixture('runtime-owner-limit')
+    const pair = async (seed: string) => {
+      const opened = await challenge(workspace.id, owner.principal.userId, 'local_device')
+      return registerRuntimeNode(connection.db, {
+        challengeId: opened.challengeId,
+        displayName: seed,
+        keys: keys(seed, `${seed}-enc`),
+        kind: 'local_device',
+        ownerUserId: owner.principal.userId,
+        ownerMachineLimit: 2,
+        platform: 'linux',
+        softwareVersion: '1.0.0',
+        workspaceId: workspace.id,
+      })
+    }
+    const first = await pair('limit-a')
+    // Two at once: only one of them still fits.
+    const settled = await Promise.allSettled([pair('limit-b'), pair('limit-c')])
+    expect(settled.map((result) => result.status).toSorted()).toEqual(['fulfilled', 'rejected'])
+    await expect(pair('limit-d')).rejects.toMatchObject({ code: 'conflict' })
+    expect((await pair('limit-a')).id).toBe(first.id)
+    // A revoked node no longer counts.
+    await revokeRuntimeNode(connection.db, {
+      actorUserId: owner.principal.userId,
+      reason: 'retired',
+      runtimeNodeId: first.id,
+      workspaceId: workspace.id,
+    })
+    expect((await pair('limit-d')).pairingState).toBe('paired')
+  })
+
   test('Control Plane node references have an expand-only default and database constraints', async () => {
     const { owner, workspace } = await fixture('runtime-cp-ref')
     const insert = async (reference?: string) =>

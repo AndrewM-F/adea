@@ -347,7 +347,7 @@ const openedMessage = (sequence: number) =>
   ({
     artifactIds: [],
     bodyText: `Message ${sequence}`,
-    channelId: 'c1',
+    channelId: 'c-newest',
     createdAt: '2026-08-30T12:00:00.000Z',
     deleted: false,
     id: `m${sequence}`,
@@ -378,7 +378,7 @@ test('rows above are dropped only while the view is at the end, so following is 
         <ConversationSurface
           agents={[]}
           artifacts={[]}
-          channel={channel('c1', 1)}
+          channel={channel('c-newest', 1)}
           client={client}
           draft=""
           onDraftChange={noop}
