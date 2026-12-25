@@ -200,6 +200,8 @@ export type DesktopIdentityAuthority = Readonly<{
    * one. Not the opposite of the above: for a missing or lapsed word both are false.
    */
   sharedWorkspace(): boolean
+  /** The id of the signed-in person's personal workspace, also while another one is active. */
+  personalWorkspaceId(): string | undefined
   /**
    * Asks the account server about the active device workspace again with the saved sign-in, when
    * its membership lapses within `withinMs` or already has. The active scope never changes. An
@@ -799,6 +801,13 @@ export function createDesktopIdentityAuthority(options: {
     },
     personalWorkspace: () => memberOf(true),
     sharedWorkspace: () => memberOf(false),
+    personalWorkspaceId() {
+      const active = activeIdentity()
+      if (active.kind !== 'device') return undefined
+      const { principal } = active.selection
+      return liveMemberships().find((each) => each.principal === principal && each.personal)
+        ?.workspaceId
+    },
     async renewMembership(withinMs) {
       const active = activeIdentity()
       if (active.kind !== 'device') return

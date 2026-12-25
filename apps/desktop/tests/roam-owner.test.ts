@@ -92,7 +92,8 @@ const placeOf = (workspaceId: string) =>
 function setup(
   startMs?: number,
   renewMs?: number,
-  right: Partial<ReturnType<typeof roamRight>> = {},
+  right: Partial<ReturnType<typeof roamRight>> &
+    Pick<Parameters<typeof createRoamOwner>[0], 'closed'> = {},
   paid?: Parameters<typeof createRoamOwner>[0]['paid']
 ) {
   const dataDir = mkdtempSync(join(root, 'data-'))
@@ -132,7 +133,7 @@ function setup(
       const bound = {
         generation: 'g',
         port: server.port,
-        scope: (right.scope ?? scope)() ?? paid?.scope(),
+        scope: (right.scope ?? scope)() ?? paid?.scope() ?? right.closed?.()?.scope,
       } as never
       return {
         currentHost: () => bound,
@@ -684,6 +685,71 @@ test('a workspace that pays goes through its endpoint, and its own right always 
   pays = undefined
   await owner.apply()
   expect(owner.status()).toEqual({ on: false, state: 'off' })
+})
+
+test('a shared workspace’s groups use the personal place, and nothing else reaches it', async () => {
+  let pays: { accountId: string; workspaceId: string; runtimeNodeId: string } | undefined
+  let answered = Promise.withResolvers<void>()
+  const shared = { accountId: 'a', workspaceId: 's', runtimeNodeId: 'n' }
+  const open = { now: false }
+  const { owner, asked, last, reach, events } = setup(
+    undefined,
+    undefined,
+    { closed: () => (open.now ? { scope: shared, home: 'w' } : undefined) },
+    {
+      sync: (active) => (active ? answered.promise : Promise.resolve()),
+      scope: () => pays,
+      provide: () => {},
+      openChat: async () => undefined,
+      bindChat: async (_requestId, chat) => chat,
+    }
+  )
+  const group = () => owner.session('s', { closed: true })
+  // Before the personal workspace was ever set up here there are no keys to answer with.
+  asked.workspaceId = undefined
+  open.now = true
+  answered.resolve()
+  await owner.apply()
+  await Bun.sleep(5)
+  expect(group()).toBeUndefined()
+
+  open.now = false
+  asked.workspaceId = 'w'
+  await owner.apply()
+  await reach('ready')
+  const starts = () => events.filter((event) => event === 'install').length
+  const before = starts()
+
+  asked.workspaceId = undefined
+  open.now = true
+  answered = Promise.withResolvers()
+  const applied = owner.apply()
+  await Bun.sleep(5)
+  // Not while the server is asked who pays.
+  expect(group()).toBeUndefined()
+  answered.resolve()
+  await applied
+  for (let tries = 0; tries < 500; tries += 1) {
+    const answer = await group()?.call('ping', {}, never)
+    if (answer && 'ok' in answer) break
+    await Bun.sleep(10)
+  }
+  expect(await group()!.call('ping', {}, never)).toEqual({ ok: null })
+  expect(group()!.paid).toBe(false)
+  expect(last().place).toBe(placeOf('w'))
+  // The window, phones and backups see no Roam in it, nor the personal one behind it.
+  expect(owner.session('s')).toBeUndefined()
+  expect(owner.session('w')).toBeUndefined()
+  expect(owner.session('w', { closed: true })).toBeUndefined()
+  expect(owner.status()).toEqual({ on: false, state: 'off' })
+  await owner.apply()
+  expect(starts()).toBe(before + 1)
+
+  pays = shared
+  await owner.apply()
+  await reach('ready')
+  expect(group()!.paid).toBe(true)
+  expect(last().place).toBe(placeOf('s'))
 })
 
 test('places that cannot be read are never replaced by new ones', async () => {

@@ -1497,6 +1497,12 @@ function createDesktopRoamOwner() {
       placeRoamBridge({ source: shippedRoamBridge(import.meta.dir), dataDir, release }),
     host: (release) => createDesktopRoamHost({ release, identity, clientOnly: false }),
     ...roamRight(identity, roamTurnedOn),
+    // Groups of a workspace shared with others, by agents that only answer (roam-relay.ts).
+    closed: () => {
+      const home =
+        roamTurnsOn() && identity.sharedWorkspace() ? identity.personalWorkspaceId() : undefined
+      return home ? { scope: identity.currentScope(), home } : undefined
+    },
     capUsd: (workspaceId) => spendCapAmount(piHostSpendCaps.capUsd(workspaceId)),
     // A shared workspace pays only with `roamTurns`, and while Adea's server gives a ticket for it.
     // How Roam reads the ticket has not been checked on Windows.
@@ -2712,17 +2718,24 @@ function createLegacyPiDevice() {
     ...(roamChats ? { roamHistory: () => roamChats.history } : {}),
     // Dev work the person's other machines ask of this one through the relay (adea#315).
     peerDevHost: () => host?.accountPeerDev,
-    ...(roamChats
+    ...(roamOwner && roamChats
       ? {
           roamGroups: {
-            on: (workspaceId) =>
-              roamTurnsOn() &&
-              identity.personalWorkspace() &&
-              identity.currentScope().workspaceId === workspaceId,
+            on: (workspaceId) => {
+              if (!roamTurnsOn() || identity.currentScope().workspaceId !== workspaceId)
+                return false
+              if (identity.personalWorkspace()) return true
+              // A workspace that pays keeps its groups on the Pi host, which knows its limits.
+              return roamOwner.session(workspaceId, { closed: true })?.paid === false
+            },
+            closed: () => !identity.personalWorkspace(),
             turns: (workspaceId) =>
               createRoamTurns({
                 dir: join(DATA_DIR, 'roam-relay', 'runs', workspaceId),
-                session: roamChats.turns,
+                // Past the list of chats: a shared workspace must not be told the personal one's.
+                session: (id, given) =>
+                  roamChats.turns(id, given) ??
+                  (given?.memory === false ? roamOwner.session(id, { closed: true }) : undefined),
                 current: () => workspaceId,
                 log: shellLog,
               }),

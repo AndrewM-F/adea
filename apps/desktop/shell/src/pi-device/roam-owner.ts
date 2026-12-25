@@ -58,6 +58,10 @@ type Options = Readonly<{
   paid?:
     | Pick<RoamWorkspaceLaunch, 'sync' | 'scope' | 'provide' | 'openChat' | 'bindChat'>
     | undefined
+  /** A workspace shared with others, whose groups the person's own account answers. Roam then runs
+   * the place of `home`, their personal workspace, for closed sessions only (roam-closed-session.ts):
+   * nothing else of it is reachable while the shared one is open. Left out, none are. */
+  closed?: () => Readonly<{ scope: Scope; home: string }> | undefined
   /** Asks again for the right to run here when it lapses within this time, or already has. */
   renew?: (withinMs: number) => Promise<void>
   /** How often it is renewed while Roam is turned on. */
@@ -104,6 +108,10 @@ type Run = {
   readonly scope: Scope
   /** The workspace pays, through its endpoint. It never changes while this runs. */
   readonly paid: boolean
+  /** Only closed sessions may use it, for a workspace shared with others. */
+  readonly closed: boolean
+  /** The workspace whose place and spending limit it has. Another than the open one when closed. */
+  readonly home: string
   readonly key: string
   readonly life: AbortController
   bridge: ReturnType<typeof createRoamBridgeProcess> | undefined
@@ -235,7 +243,7 @@ export function createRoamOwner(options: Options) {
 
   async function bring(current: Run): Promise<void> {
     const { scope, life } = current
-    const { workspaceId } = scope
+    const workspaceId = current.home
     set('installing')
     // Asked for once: a replacement that failed leaves the copy that was here, and it may still work.
     const asked = reinstall ? { reinstall } : {}
@@ -416,9 +424,9 @@ export function createRoamOwner(options: Options) {
 
   /** A terminal's programs belong to its machine, so they outlive Roam. That is meant for a quit of
    * Adea; once Roam is turned off nobody could see or stop them any more. */
-  async function endTerminals({ bridge, scope }: Run): Promise<void> {
+  async function endTerminals({ bridge, home }: Run): Promise<void> {
     const signal = AbortSignal.timeout(TERMINALS_MS)
-    const workspace = places()[scope.workspaceId]
+    const workspace = places()[home]
     if (!bridge || !workspace) return
     const answer = await bridge.call('machines.list', { workspace }, signal)
     if (!('ok' in answer)) throw new RoamFailure('terminals_unknown')
@@ -464,10 +472,31 @@ export function createRoamOwner(options: Options) {
 
   const active = () => !closed && options.wanted()
   const own = () => (active() ? options.scope() : undefined)
-  const served = () => own() ?? (active() ? options.paid?.scope() : undefined)
+  /** Adea's server is being asked whether the workspace pays. */
+  let asking: Promise<unknown> | undefined
+  /** The shared workspace, once the personal one was set up here: it has the keys and the model. */
+  function closedNow() {
+    if (!active() || (asking && !run?.closed)) return undefined
+    const wanted = options.closed?.()
+    try {
+      return wanted && places()[wanted.home] ? wanted : undefined
+    } catch {
+      return undefined
+    }
+  }
+  /** What is served now: the person's own workspace, one that pays, or a shared one's groups. */
+  function right() {
+    const mine = own()
+    if (mine) return { kind: 'own', scope: mine, home: mine.workspaceId } as const
+    const paying = active() ? options.paid?.scope() : undefined
+    if (paying) return { kind: 'paid', scope: paying, home: paying.workspaceId } as const
+    const shared = closedNow()
+    return shared && ({ kind: 'closed', ...shared } as const)
+  }
+  const served = () => right()?.scope
   const keyNow = () => {
-    const scope = served()
-    return scope && `${own() ? 'own' : 'paid'}\n${scopeKey(scope)}`
+    const now = right()
+    return now && `${now.kind}\n${now.home}\n${scopeKey(now.scope)}`
   }
 
   let renewing: ReturnType<typeof setInterval> | undefined
@@ -509,18 +538,20 @@ export function createRoamOwner(options: Options) {
     keepRenewing()
     // The right may only have lapsed: nothing is ended before that was asked.
     if (!served() && !closed && options.wanted()) await renew(0)
-    const scope = served()
+    const now = right()
     const key = keyNow()
     if (run && (run.key !== key || state === 'failed')) {
       const ending = run
       run = undefined
       await end(ending)
     }
-    if (!scope || !key || run) return
+    if (!now || !key || run) return
     const next: Run = {
-      scope: { ...scope },
+      scope: { ...now.scope },
       key,
-      paid: own() === undefined,
+      paid: now.kind === 'paid',
+      closed: now.kind === 'closed',
+      home: now.home,
       life: new AbortController(),
       bridge: undefined,
       host: undefined,
@@ -544,11 +575,18 @@ export function createRoamOwner(options: Options) {
   function apply(): Promise<void> {
     // What no longer pays loses its ticket at once, before Roam has stopped.
     const paid = options.paid?.sync(active() && !options.scope())
+    // Who pays is known first, or Roam would start for a shared group and at once start again.
+    const asked = paid
+      ?.catch(() => {})
+      .then(() => {
+        if (asking === asked) asking = undefined
+      })
+    asking = asked
     serving = served()?.workspaceId
     work = work.then(follow, follow)
     if (paid)
       work = work
-        .then(() => paid)
+        .then(() => asked)
         .then(() => {
           serving = served()?.workspaceId
           return keyNow() === run?.key ? undefined : follow()
@@ -557,8 +595,13 @@ export function createRoamOwner(options: Options) {
     return work
   }
 
-  /** The workspace's Roam for the window: undefined while its chats do not run here. */
-  function session(workspaceId: string): RoamSession | undefined {
+  /** The workspace's Roam for the window: undefined while its chats do not run here. `closed` is for
+   * a caller that sends to closed sessions only, and then a shared workspace has one too. */
+  function session(
+    workspaceId: string,
+    given?: Readonly<{ closed: boolean }>
+  ): RoamSession | undefined {
+    if (right()?.kind === 'closed' && !given?.closed) return undefined
     const current = run?.scope.workspaceId === workspaceId ? run : undefined
     // `off` ends a watch for good, so it is not said while an earlier start is only being stopped.
     if (!current && serving !== workspaceId) return undefined
@@ -573,7 +616,7 @@ export function createRoamOwner(options: Options) {
     const call: RoamSession['call'] = async (op, input, signal) =>
       open()?.call(op, input, signal) ?? notReady
     return {
-      paid: own() === undefined,
+      paid: right()?.kind === 'paid',
       call: current?.paid && options.paid ? createPaidChat(options.paid, call) : call,
       watch: (op, input, handlers) => {
         const bridge = open()
@@ -585,9 +628,11 @@ export function createRoamOwner(options: Options) {
   }
 
   function status(): RoamHostStatus {
+    // A shared workspace's own chats do not run here, which is what this tells.
+    if (run?.closed) return { on: false, state: 'off' }
     const { phase, receivedBytes, totalBytes } = runtime.status()
     return {
-      on: served() !== undefined,
+      on: ['own', 'paid'].includes(right()?.kind ?? ''),
       state,
       ...(code ? { code } : {}),
       ...(state === 'installing' && totalBytes !== undefined

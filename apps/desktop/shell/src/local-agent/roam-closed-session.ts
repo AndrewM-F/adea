@@ -1,13 +1,21 @@
-// Closes the Roam session behind a chat app's conversation (Telegram, Slack, Discord). What people
-// write there comes from outside, so its agent gets no tools, files, memory or MCP servers, and no
-// other session's agent can read it or write to it.
+// Closes the Roam session behind a conversation that other people write in: a chat app's (Telegram,
+// Slack, Discord) and a signed-in group's. Its agent gets no tools, files, memory or MCP servers, and
+// no other session's agent can read it or write to it.
 //
 // The session takes nothing from the places above it but the one provider its model uses. So what
 // is added to the workspace later does not reach it either.
+import { createHash } from 'node:crypto'
 
 /** The Pi host keeps conversations with this start apart from every private one. */
 const OUTSIDE = 'conv_e4087e10609a4c22'
 export const isOutsideConversation = (ref: string): boolean => ref.startsWith(OUTSIDE)
+/** The closed conversation of one person's part in a group. Each asker has their own. */
+export const closedConversation = (ref: string, askerPrincipalId: string): string =>
+  OUTSIDE +
+  createHash('sha256')
+    .update(JSON.stringify([ref, askerPrincipalId]))
+    .digest('hex')
+    .slice(0, 48)
 
 /** The agent itself, and the network for agent messages, which only its own switch hides. A private
  * session takes no first message from it, and its tools need the code tool, which is off. */

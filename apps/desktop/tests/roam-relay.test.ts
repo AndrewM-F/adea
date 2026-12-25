@@ -36,8 +36,8 @@ const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
-const until = async (what: () => unknown) => {
-  for (let tries = 0; tries < 400; tries += 1) {
+const until = async (what: () => unknown, times = 400) => {
+  for (let tries = 0; tries < times; tries += 1) {
     if (await what()) return
     await Bun.sleep(5)
   }
@@ -51,15 +51,45 @@ function fakeRoam() {
   const sessions: { id: string; name: string }[] = []
   type Message = { session: string; text: string; state: RoamAskState; tell: Set<() => void> }
   const messages = new Map<string, Message>()
+  /** What applies in a session besides its model's provider, and whether one was made private. */
+  const above = new Map<string, Set<string>>()
+  const inherits = new Set<string>()
+  const closed = new Set<string>()
+  const stuck = { tools: false }
   const session: RoamSession = {
-    async call(_op, input) {
+    async call(op, input) {
+      const at = input as { place: string; thing: string }
+      if (op === 'places.setInherits') {
+        inherits.delete(at.place)
+        if (!stuck.tools) above.get(at.place)!.clear()
+      }
+      if (op === 'people.limitAccess') closed.add(at.place)
+      if (op === 'places.switchSetting') above.get(at.place)!.add(at.thing)
+      if (op !== 'sessions.create') return { ok: null }
+      inherits.add(`chat-${sessions.length + 1}`)
+      above.set(`chat-${sessions.length + 1}`, new Set(['key', 'files']))
       sessions.push({ id: `chat-${sessions.length + 1}`, name: (input as { name: string }).name })
       return { ok: { session: sessions.at(-1)!.id, conversation: 'main' } }
     },
     watch(op, input, { event }) {
       if (op === 'sessions.list') queueMicrotask(() => event({ sessions }))
       if (op === 'setup.status')
-        queueMicrotask(() => event({ ready: true, model: { model: 'm', offered: true } }))
+        queueMicrotask(() =>
+          event({ ready: true, model: { provider: 'key', model: 'm', offered: true } })
+        )
+      if (op === 'sessions.agent')
+        queueMicrotask(() => event({ model: { provider: 'key', model: 'm' } }))
+      if (op === 'places.settings') {
+        const { place } = input as { place: string }
+        const applies = [...above.get(place)!]
+        queueMicrotask(() =>
+          event({
+            kind: 'settings',
+            place: { inherits: inherits.has(place), private: closed.has(place) },
+            settings: applies.map((thing) => ({ thing, kind: 'k', state: 'applies' })),
+          })
+        )
+      }
       if (op !== 'sessions.ask') return () => {}
       const asked = input as { session: { id: string }; text: string; requestId: string }
       const message: Message = messages.get(asked.requestId) ?? {
@@ -81,6 +111,9 @@ function fakeRoam() {
   return {
     session,
     messages,
+    above,
+    closed,
+    stuck,
     tell(request: string, state: RoamAskState) {
       const message = messages.get(request)!
       message.state = state
@@ -113,17 +146,20 @@ async function setup() {
       ),
   }
   const roam = fakeRoam()
-  const state = { on: true, keyring: keyring as AuthorizedSenderKeyring }
+  const state = { on: true, shared: false, keyring: keyring as AuthorizedSenderKeyring }
   const start = () =>
     createRoamRelay({
       dir: join(dir, 'relay'),
       turns: createRoamTurns({
         dir: join(dir, 'runs'),
-        session: () => roam.session,
+        // A shared workspace's Roam is there for closed sessions only.
+        session: (_workspace, given) =>
+          state.shared && given?.memory !== false ? undefined : roam.session,
         current: () => 'home',
         retryMs: 5,
       }),
       on: () => state.on,
+      closed: () => state.shared,
       workspaceId,
       deviceId: pairing.runtimeNodeRefId,
       principalId: pairing.relay.principalId,
@@ -270,7 +306,8 @@ async function sealedBy(
   context: Context,
   principalId: string,
   signing: Awaited<ReturnType<typeof relaySigningKeyPairFromSeed>>,
-  request: Readonly<{ path: string; body: unknown }>
+  request: Readonly<{ path: string; body: unknown }>,
+  command = Math.floor(Math.random() * 9)
 ) {
   const encryption = await relayEncryptionKeyPairFromPrivateKey(
     context.identity.relaySecrets.encryptionPrivateKey
@@ -282,7 +319,7 @@ async function sealedBy(
       payloadSchemaVersion: 1,
       workspaceId: context.workspaceId,
       targetDeviceId: context.pairing.runtimeNodeRefId,
-      commandId: `cmd_${'0'.repeat(25)}${Math.floor(Math.random() * 9)}`,
+      commandId: `cmd_${'0'.repeat(25)}${command}`,
       issuedAt: at.toISOString(),
       expiresAt: new Date(at.getTime() + 60_000).toISOString(),
       plaintext: new TextEncoder().encode(JSON.stringify({ method: 'POST', ...request })),
@@ -291,6 +328,43 @@ async function sealedBy(
       returnKey: { keyId: encryption.keyId, publicKey: encryption.publicKey },
     })
   )
+}
+
+/** Another member with a key of their own, and the keyring that lists it. */
+async function samIn(context: Context) {
+  const signing = await relaySigningKeyPairFromSeed(
+    'session',
+    Buffer.alloc(32, 21).toString('base64url')
+  )
+  const encryption = await relayEncryptionKeyPairFromPrivateKey(
+    context.identity.relaySecrets.encryptionPrivateKey
+  )
+  const sam = {
+    senderKeyId: signing.keyId,
+    principalId: `user:${id(8)}`,
+    kind: 'session' as const,
+  }
+  const { signature: _signature, ...body } = context.keyring as Record<string, any>
+  const listed = (more: object, revision: number) =>
+    signAuthorizedSenderKeyring(
+      {
+        ...body,
+        revision,
+        entries: [
+          ...body.entries,
+          {
+            ...sam,
+            signingPublicKey: signing.publicKey,
+            encryptionKeyId: encryption.keyId,
+            encryptionPublicKey: encryption.publicKey,
+            approvedAt: body.issuedAt,
+            ...more,
+          },
+        ],
+      } as never,
+      context.primary
+    )
+  return { sam, signing, listed }
 }
 
 describe('a signed-in group on Pi Roam', () => {
@@ -407,7 +481,6 @@ describe('a signed-in group on Pi Roam', () => {
     })
     const others: [string, Partial<RelayLeadIntent>?][] = [
       [direct],
-      [groupText({ people: ['Dana', 'Sam'] })],
       // The Pi host answered here before, so it has the conversation.
       [groupText({ answered: true })],
       [groupText(), { requestedModelSelections: { lead: 'x' } }],
@@ -425,16 +498,84 @@ describe('a signed-in group on Pi Roam', () => {
     expect(context.roam.messages.size).toBe(0)
   })
 
-  test('a group that gets another person goes on at the Pi host and stays there', async () => {
+  test('with other people the agent only answers, in a session of its own', async () => {
+    const context = await setup()
+    const { roam } = context
+    await begin(context, await intentOf(context, id(1)))
+    const both = groupText({ people: ['Dana', 'Sam'], answered: true })
+    await begin(context, await intentOf(context, id(2), 'And you?', both))
+    const [open, closed] = [id(1), id(2)].map((each) => roam.messages.get(each)!.session)
+    expect(closed).not.toBe(open)
+    expect([...roam.above.get(closed!)!]).toEqual(['key'])
+    expect([...roam.closed]).toEqual([closed!])
+    expect([...roam.above.get(open!)!]).toContain('files')
+    // Sam left. What Sam wrote is still there, so it stays closed, also after a restart.
+    context.restart()
+    await begin(context, await intentOf(context, id(3), 'Alone?', groupText({ answered: true })))
+    expect(roam.messages.get(id(3))!.session).toBe(closed!)
+    expect(context.toHost).toEqual([])
+  })
+
+  test('in a shared workspace every group only answers, or nothing is sent', async () => {
+    const context = await setup()
+    const { roam, lead } = context
+    context.state.shared = true
+    await begin(context, await intentOf(context, id(1)))
+    expect([...roam.closed]).toEqual([roam.messages.get(id(1))!.session])
+    roam.stuck.tools = true
+    const other = { conversationRef: `conv_${'c'.repeat(64)}` }
+    const intent = await intentOf(context, id(2), 'Read my files', groupText(), other)
+    await lead.deliverIntent(intent)
+    const prepared = await lead.prepare(id(2))
+    const { data } = await lead.dispatch(id(2), String(prepared.data.preparationRef))
+    // A setting that Roam changed has five seconds to show.
+    const failed = async () => (await lead.status(String(data.dispatchId))).data.state === 'failed'
+    await until(failed, 2_000)
+    expect([...roam.messages.keys()]).toEqual([id(1)])
+  }, 20_000)
+
+  test('another admin asks on this computer’s keys, apart from the owner', async () => {
+    const context = await setup()
+    const { roam } = context
+    const { sam, signing, listed } = await samIn(context)
+    context.state.keyring = await listed({}, 5)
+    const both = groupText({ people: ['Dana', 'Sam'] })
+    await begin(context, await intentOf(context, id(1), 'Mine', both))
+    const LEAD = '/v3/pi-durable/lead-dispatches'
+    let sent = 0
+    const send = async (path: string, body: unknown) =>
+      context.relay.answer(
+        await sealedBy(context, sam.principalId, signing, { path, body }, (sent += 1))
+      )
+    // Sam names the same conversation, which is Sam's own all the same.
+    const intent = await intentOf(context, id(2), 'Sam asks', both, {
+      canonicalActorPrincipalId: sam.principalId,
+    })
+    expect(await send(INTENTS, { intent })).toMatchObject({ status: 200 })
+    const { data } = await (async () => {
+      await send(`${LEAD}/prepare`, { payload: { intentId: id(2) } })
+      const turns = readdirSync(join(context.dir, 'relay', 'turns')).map((name) =>
+        JSON.parse(readFileSync(join(context.dir, 'relay', 'turns', name), 'utf8'))
+      )
+      return { data: turns.find((turn) => turn.intent.intentId === id(2)) }
+    })()
+    expect(data.funding.fundingOwner.displayName).toBe('The computer’s owner')
+    const { preparationRef } = data.selection
+    await send(`${LEAD}/dispatch`, { payload: { intentId: id(2), preparationRef } })
+    await until(() => roam.messages.get(id(2)))
+    const [dana, sams] = [id(1), id(2)].map((each) => roam.messages.get(each)!.session)
+    expect(sams).not.toBe(dana)
+    expect([...roam.closed].toSorted()).toEqual([dana!, sams!].toSorted())
+    expect(context.toHost).toEqual([])
+  })
+
+  test('a conversation the Pi host was given stays there', async () => {
     const context = await setup()
     const one = await begin(context, await intentOf(context, id(1)))
-    const more = await intentOf(
-      context,
-      id(2),
-      'And you?',
-      groupText({ people: ['Dana', 'Sam'], answered: true })
-    )
+    context.state.on = false
+    const more = await intentOf(context, id(2), 'And you?', groupText({ answered: true }))
     await context.lead.deliverIntent(more).catch(() => undefined)
+    context.state.on = true
     const back = await intentOf(context, id(3), 'Again', groupText({ answered: true }))
     await context.lead.deliverIntent(back).catch(() => undefined)
     expect(context.toHost).toHaveLength(2)
@@ -462,38 +603,7 @@ describe('a signed-in group on Pi Roam', () => {
 
   test('another member, an unknown key and a removed key get nothing from Roam', async () => {
     const context = await setup()
-    const signing = await relaySigningKeyPairFromSeed(
-      'session',
-      Buffer.alloc(32, 21).toString('base64url')
-    )
-    const encryption = await relayEncryptionKeyPairFromPrivateKey(
-      context.identity.relaySecrets.encryptionPrivateKey
-    )
-    const sam = {
-      senderKeyId: signing.keyId,
-      principalId: `user:${id(8)}`,
-      kind: 'session' as const,
-    }
-    const { signature: _signature, ...body } = context.keyring as Record<string, any>
-    const listed = (more: object, revision: number) =>
-      signAuthorizedSenderKeyring(
-        {
-          ...body,
-          revision,
-          entries: [
-            ...body.entries,
-            {
-              ...sam,
-              signingPublicKey: signing.publicKey,
-              encryptionKeyId: encryption.keyId,
-              encryptionPublicKey: encryption.publicKey,
-              approvedAt: body.issuedAt,
-              ...more,
-            },
-          ],
-        } as never,
-        context.primary
-      )
+    const { sam, signing, listed } = await samIn(context)
     const intent = await intentOf(context, id(1), 'Hi', groupText(), {
       canonicalActorPrincipalId: sam.principalId,
     })
@@ -502,7 +612,11 @@ describe('a signed-in group on Pi Roam', () => {
     // Unknown to the keyring: the Pi host refuses it in its own words.
     expect(await context.relay.answer(await envelope())).toBeUndefined()
     context.state.keyring = await listed({}, 5)
-    expect(await context.relay.answer(await envelope())).toBeUndefined()
+    const asAnother = await intentOf(context, id(1), 'Hi')
+    const posing = { path: INTENTS, body: { intent: asAnother } }
+    expect(
+      await context.relay.answer(await sealedBy(context, sam.principalId, signing, posing))
+    ).toBeUndefined()
     // Someone who joined later can't stop the owner's turn, or read it.
     const { dispatchId } = await begin(context, await intentOf(context, id(2)))
     const stop = await sealedBy(context, sam.principalId, signing, {
