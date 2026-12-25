@@ -16,6 +16,8 @@ export type MessagingActivity =
   | 'missing_scopes'
   /** Discord: Public Bot is on, so anyone could add the bot. */
   | 'public_bot'
+  /** The agent has no model to answer with. */
+  | 'model_needed'
 
 /** The chat apps one shared gateway carries; each pairs, pauses and revokes on its own. */
 export type MessagingProvider = 'telegram' | 'slack' | 'discord'
@@ -55,15 +57,23 @@ export type MessagingCredentials =
 
 /**
  * A pairing in progress. Telegram gives a start link; Slack and Discord give a code the person
- * sends to the bot in a direct message (Discord also links the bot's profile).
+ * sends to the bot in a direct message (Discord also links the bot's profile, and where to add the
+ * bot to a server first; older hosts leave `invite` out).
  */
-export type MessagingPairing = Readonly<{ id: string; link: string | null; code?: string }>
+export type MessagingPairing = Readonly<{
+  id: string
+  link: string | null
+  code?: string
+  invite?: string | null
+}>
 
 export type MessagingConnectionsService = Readonly<{
   list: (agentId: string) => Promise<MessagingConnections>
   connect: (agentId: string, token: string) => Promise<Readonly<{ id: string; link: string }>>
   /** Any provider; `connect` stays the Telegram shorthand. */
   pair?: (agentId: string, credentials: MessagingCredentials) => Promise<MessagingPairing>
+  /** A new link or code for a bot that isn't paired yet; older hosts refuse it. */
+  renew?: (agentId: string, id: string) => Promise<MessagingPairing>
   configure: (agentId: string, id: string, read: boolean, post: boolean) => Promise<void>
   revoke: (agentId: string, id: string) => Promise<void>
 }>

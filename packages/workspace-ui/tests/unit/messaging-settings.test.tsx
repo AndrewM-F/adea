@@ -128,7 +128,15 @@ describe('Messaging in Settings › Connections', () => {
     connects()[1]!.click()
     await until(() => document.querySelector('[data-slack-steps]') !== null)
     expect(document.body.textContent).toContain('Message Octy from a direct message on Slack.')
-    expect(document.body.textContent).toContain('im:history')
+    // Slack's own page opens with every setting the gateway needs already filled in.
+    const create = document.querySelector<HTMLAnchorElement>('[data-slack-steps] a')!
+    const url = new URL(create.href)
+    expect(url.origin + url.pathname).toBe('https://api.slack.com/apps')
+    const manifest = JSON.parse(url.searchParams.get('manifest_json')!)
+    expect(manifest.oauth_config.scopes).toEqual({ bot: ['chat:write', 'im:history'] })
+    expect(manifest.settings.socket_mode_enabled).toBe(true)
+    expect(manifest.settings.event_subscriptions.bot_events).toEqual(['message.im'])
+    expect(manifest.features.app_home.messages_tab_read_only_enabled).toBe(false)
     expect(document.querySelector('input[name="appToken"]')).not.toBeNull()
   })
 
@@ -168,6 +176,46 @@ describe('Messaging in Settings › Connections', () => {
     expect(root.textContent?.match(/Not available in signed-in workspaces yet/gu)?.length).toBe(3)
     expect(root.textContent).not.toContain('Needs ADEA Desktop')
     expect(button(root, 'Connect')?.disabled).toBe(true)
+  })
+
+  test('a bot waiting for its code can get a new one without its token', async () => {
+    const { client } = fakeClient({
+      bindings: [
+        {
+          id: 'binding-1',
+          provider: 'discord',
+          username: 'octy',
+          paired: false,
+          read: true,
+          post: true,
+          provedAt: null,
+          activity: 'expired',
+        },
+      ],
+      unsupported: [],
+      telegramAvailable: true,
+      available: { telegram: true, slack: true, discord: true },
+    })
+    const service = client.messagingConnections('workspace-1')!
+    const renewed: string[] = []
+    const renewing = {
+      ...client,
+      messagingConnections: () => ({
+        ...service,
+        renew: async (agentId: string, id: string) => {
+          renewed.push(`${agentId}/${id}`)
+          return { id, link: null, code: 'fresh-code', invite: null }
+        },
+      }),
+    } as unknown as AgentHqApiClient
+    const root = mount(renewing)
+    await until(() => button(root, 'Manage') !== undefined)
+    button(root, 'Manage')!.click()
+    await until(() => button(document, 'New code') !== undefined)
+    button(document, 'New code')!.click()
+    await until(() => document.querySelector('[data-pairing-code]') !== null)
+    expect(document.querySelector('[data-pairing-code]')!.textContent).toContain('fresh-code')
+    expect(renewed).toEqual(['agent-octy/binding-1'])
   })
 
   test('a connected bot reads as who it talks to, with Manage', async () => {

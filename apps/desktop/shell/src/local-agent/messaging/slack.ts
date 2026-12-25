@@ -37,6 +37,26 @@ const ts = (value: unknown): value is string =>
 const escapeText = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
+/**
+ * Slack sends a message with `&`, `<` and `>` escaped and with links and mentions as `<…>` tokens.
+ * The agent reads what the person typed: links as their address, mentions as their name or ID.
+ */
+const readText = (text: string) =>
+  text
+    .replaceAll(/<([^<>|]+)(?:\|([^<>]*))?>/g, (_token, target: string, label?: string) => {
+      if (/^[@#!]/.test(target)) {
+        const sigil = target.startsWith('#') ? '#' : '@'
+        return `${sigil}${(label || target.slice(1)).replace(/^[@#]/, '')}`
+      }
+      const address = target.replace(/^(?:mailto|tel):/, '')
+      return !label || label === address || address.endsWith(`://${label}`)
+        ? address
+        : `${label} (${address})`
+    })
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&')
+
 function compareSlackTs(a: string, b: string) {
   const [aSeconds = '0', aMicros = '0'] = a.split('.')
   const [bSeconds = '0', bMicros = '0'] = b.split('.')
@@ -71,7 +91,7 @@ function readMessage(
   const subtype = event.subtype
   if (subtype !== undefined && subtype !== 'file_share' && subtype !== 'thread_broadcast')
     return undefined
-  const text = event.text
+  const text = typeof event.text === 'string' ? readText(event.text) : undefined
   const hasFiles = subtype === 'file_share' || (Array.isArray(event.files) && event.files.length)
   return {
     provider: 'slack',
@@ -82,9 +102,7 @@ function readMessage(
     senderId: event.user,
     threadId: ts(event.thread_ts) && event.thread_ts !== event.ts ? event.thread_ts : null,
     sentAt: Math.floor(Number(event.ts) * 1000),
-    ...(!hasFiles && typeof text === 'string' && text.trim() && text.length <= SLACK_TEXT_LIMIT
-      ? { text }
-      : {}),
+    ...(!hasFiles && text?.trim() && text.length <= SLACK_TEXT_LIMIT ? { text } : {}),
   }
 }
 
@@ -168,6 +186,7 @@ export function createSlackTransport(
         name: body.user,
         teamId: body.team_id,
         teamName: typeof body.team === 'string' ? body.team : null,
+        invite: null,
       }
     },
     async listen(onEvent, signal) {

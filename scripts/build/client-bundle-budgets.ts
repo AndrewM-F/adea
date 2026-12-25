@@ -1287,7 +1287,10 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // in the chat's diagnostics. Measured on Linux with `bun apps/desktop/scripts/client.ts` over main
   // 3271605: Chat 357,483 raw (+425 over its cap); total, startup and Chat gzip stay within theirs.
   // Chat's raw is set to the measured build.
-  total: { rawBytes: 9_220_013, gzipBytes: 3_136_256, fileCount: 756 },
+  // Slack and Discord bot setup (Dec 25, adea#436): the pre-filled Slack app link, New code and the
+  // no-model status. Total 3,136,286 gzip on Linux (30 over its cap): the measured build, plus the
+  // 459-byte macOS gap, rounded up to 256 bytes.
+  total: { rawBytes: 9_220_013, gzipBytes: 3_136_768, fileCount: 756 },
   startup: { rawBytes: 1_430_538, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

@@ -21,6 +21,10 @@ type GatewayResult =
   | Readonly<{ state: 'offline' }>
   | Readonly<{ state: 'waiting_for_reply' }>
   | Readonly<{ state: 'policy_blocked' }>
+  /** The agent has no model to answer with. `expired`: this message can no longer be answered. */
+  | Readonly<{ state: 'model_needed'; expired: boolean }>
+  /** The message waited too long to start; a later one can still be answered. */
+  | Readonly<{ state: 'expired' }>
 
 type GatewayOptions = Readonly<{
   store: LocalAgentStore
@@ -169,6 +173,11 @@ export async function runChannelBinding(
         settle(delivery, 'paused')
         continue
       }
+      // Checked before the turn too: a message that waited out the host must not run now.
+      if (now() - event.sentAt >= MESSAGE_MAX_AGE_MS) {
+        settle(delivery, 'expired')
+        continue
+      }
       const result = await options.run(
         row,
         { messageId: delivery.messageId, text: event.text },
@@ -194,8 +203,12 @@ export async function runChannelBinding(
         activity(id, result.state)
         return false
       }
-      if (result.state === 'policy_blocked') {
-        settle(delivery, 'policy_blocked')
+      if (result.state === 'model_needed' && !result.expired) {
+        activity(id, 'model_needed')
+        return false
+      }
+      if (result.state !== 'answer') {
+        settle(delivery, result.state)
         continue
       }
       if (now() - event.sentAt >= MESSAGE_MAX_AGE_MS) {

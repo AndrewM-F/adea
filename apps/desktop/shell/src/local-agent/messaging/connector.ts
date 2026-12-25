@@ -36,6 +36,10 @@ export type WorkerResult =
   | Readonly<{ state: 'offline' }>
   | Readonly<{ state: 'waiting_for_reply' }>
   | Readonly<{ state: 'policy_blocked' }>
+  /** The agent has no model to answer with. `expired`: this message can no longer be answered. */
+  | Readonly<{ state: 'model_needed'; expired: boolean }>
+  /** The message waited too long to start; a later one can still be answered. */
+  | Readonly<{ state: 'expired' }>
 
 type ConnectorOptions = Readonly<{
   store: LocalAgentStore
@@ -195,8 +199,12 @@ export function createMessagingConnector(options: ConnectorOptions) {
       activity(id, result.state)
       return false
     }
-    if (result.state === 'policy_blocked') {
-      advance(latest, message.messageId, 'policy_blocked')
+    if (result.state === 'model_needed' && !result.expired) {
+      activity(id, 'model_needed')
+      return false
+    }
+    if (result.state !== 'answer') {
+      advance(latest, message.messageId, result.state)
       return true
     }
     if (now() - message.sentAtSeconds * 1000 >= MESSAGE_MAX_AGE_MS) {
@@ -476,7 +484,8 @@ export function createMessagingConnector(options: ConnectorOptions) {
         )
       )
         throw new MessagingRefusal('binding_conflict')
-      const code = randomBytes(12).toString('base64url')
+      // Letters and digits only: a chat app may turn `_`, `*` or `--` into formatting.
+      const code = randomBytes(12).toString('hex')
       const row: ChannelBinding = {
         id: crypto.randomUUID(),
         provider,
@@ -514,6 +523,54 @@ export function createMessagingConnector(options: ConnectorOptions) {
         id: row.id,
         code,
         link: provider === 'discord' ? `https://discord.com/users/${account.id}` : null,
+        invite: account.invite,
+      }
+    },
+    /**
+     * A new pairing link or code for a bot that is linked but not paired yet, using the tokens this
+     * computer already keeps: the earlier one was lost or ran out. It replaces the earlier one.
+     */
+    async renew(agentId: string, id: string, authorized: () => boolean) {
+      const unpaired = () => {
+        const row = binding(id) ?? channelBinding(id)
+        const paired = row?.provider === 'telegram' ? row.chatId !== null : row?.conversationId
+        if (!row || row.agentId !== agentId || paired)
+          throw new MessagingRefusal('binding_not_found')
+        return row
+      }
+      let invite: string | null = null
+      const before = unpaired()
+      if (before.provider !== 'telegram') {
+        const credentials = channelCredentials(id)
+        if (!credentials) throw new ChannelError('token_rejected')
+        const account = await transport(before.provider, credentials).verify(
+          AbortSignal.timeout(15_000)
+        )
+        if (account.id !== before.account.id || account.teamId !== before.teamId)
+          throw new ChannelError('token_rejected')
+        invite = account.invite
+      }
+      if (!authorized() || !options.eligible(agentId) || !open)
+        throw new MessagingRefusal('agent_unavailable')
+      // The person may have paired or disconnected while the provider answered.
+      const row = unpaired()
+      stop(id)
+      const telegram = row.provider === 'telegram'
+      const code = telegram
+        ? randomBytes(24).toString('base64url')
+        : randomBytes(12).toString('hex')
+      const fresh = { read: true, post: true, pairingDigest: digest(code), createdAt: now() }
+      if (telegram) store.updateMessagingBinding({ ...row, ...fresh })
+      else store.updateMessagingChannelBinding({ ...row, ...fresh })
+      activity(id, 'waiting_for_pairing')
+      const next = binding(id) ?? channelBinding(id)
+      if (next) launch(next)
+      if (telegram) return { id, link: `https://t.me/${row.username}?start=${code}` }
+      return {
+        id,
+        code,
+        link: row.provider === 'discord' ? `https://discord.com/users/${row.account.id}` : null,
+        invite,
       }
     },
     configure(agentId: string, id: string, read: boolean, post: boolean) {

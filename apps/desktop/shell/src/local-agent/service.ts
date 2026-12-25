@@ -12,6 +12,7 @@ import { ChannelError } from './messaging/channel-transport'
 import type { MessagingBinding } from './messaging/contract'
 import type { GatewayMessage } from './messaging/gateway'
 import { TelegramError, type PrivateMessage } from './messaging/telegram'
+import { unstartedMessagingTurn } from './messaging/turn-state'
 import { createDeliveryBackoff } from './delivery-backoff'
 import {
   legacyArchiveUnavailable,
@@ -3790,6 +3791,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       return { state: 'policy_blocked' }
     const driver = await turnsOf(turn)
     let status = turn.status as ApiLeadTurnStatus
+    const lapsed = Date.parse(turn.admittedAt) + INTENT_LIFETIME_MS <= now().getTime()
+    const modelNeeded = status.reasonCode === 'MODEL_NOT_READY'
     if (!isSettledTurnState(status.state)) {
       const result =
         status.state === 'prepared'
@@ -3814,7 +3817,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const text = await openedText(answer.bodySealed)
       return text?.trim() ? { state: 'answer', text } : { state: 'policy_blocked' }
     }
-    if (status.availability === 'unavailable') return { state: 'offline' }
+    const unstarted = unstartedMessagingTurn(status, { lapsed, modelNeeded })
+    if (unstarted) return unstarted
     return status.state === 'prepared' || isRunningTurn(status)
       ? { state: 'waiting_for_reply' }
       : { state: 'policy_blocked' }
@@ -3897,6 +3901,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
           )
         )
       }
+      if (length === 3 && id && method === 'POST')
+        return ok(
+          201,
+          await messaging!.renew(
+            agentId,
+            id,
+            () => options.authorizeMessaging?.(workspaceId) ?? workspaceId === localWorkspace()
+          )
+        )
       if (length === 3 && id && method === 'DELETE') {
         messaging!.revoke(agentId, id)
         return ok(204, null)

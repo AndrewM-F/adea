@@ -41,6 +41,8 @@ type ChannelAccount = Readonly<{
   name: string
   teamId: string | null
   teamName: string | null
+  /** Discord: where the owner adds the bot to a server they share, without which no one can DM it. */
+  invite: string | null
 }>
 
 type ReplyTarget = Readonly<{
