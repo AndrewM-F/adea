@@ -3,6 +3,7 @@
 // from any project and any machine this computer lists. A member row opens its session where it
 // lives; leaving the group (or deleting it) never closes, archives or deletes a session. Members
 // this window cannot show are only counted, never named. Loaded on first use.
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -27,7 +28,7 @@ import {
   Trash2,
   X,
 } from '@lucide/solid'
-import { For, Show } from 'solid-js'
+import { For, Show, createEffect } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { SessionGroup } from '@adea-ai/types/dev-runtime'
@@ -51,6 +52,27 @@ export type SessionGroupsSectionProps = Readonly<{
 
 export function SessionGroupsSection(props: SessionGroupsSectionProps): JSX.Element {
   const tip = (text: string) => (props.tooltips === false ? undefined : text)
+  // A removed session takes its own button away: the keyboard goes to the session now in its
+  // place, or to the group once it is empty.
+  let removed: { row: HTMLElement; list: HTMLElement; index: number } | undefined
+  createEffect(
+    () => props.views,
+    () => {
+      if (!removed) return
+      const { row, list, index } = removed
+      focusWhenDrawn(() => {
+        if (row.isConnected) return undefined
+        const next = list.children[Math.min(index, list.children.length - 1)]
+        return (
+          next?.querySelector<HTMLElement>('[data-dev-session-group-remove]') ??
+          list.parentElement?.querySelector<HTMLElement>('button')
+        )
+      })
+      requestAnimationFrame(() => {
+        if (!row.isConnected) removed = undefined
+      })
+    }
+  )
   return (
     <section
       class="flex flex-col gap-0.5 pb-1"
@@ -176,7 +198,14 @@ export function SessionGroupsSection(props: SessionGroupsSectionProps): JSX.Elem
                           size="icon-xs"
                           tooltip={tip('Remove from group')}
                           aria-label={`Remove ${member().label} from ${view().group.name}`}
-                          onClick={() => props.onRemoveMember(view().group, member())}
+                          data-dev-session-group-remove=""
+                          onClick={(event: MouseEvent) => {
+                            const row = (event.currentTarget as HTMLElement).closest('li')
+                            const list = row?.parentElement
+                            if (row && list)
+                              removed = { row, list, index: [...list.children].indexOf(row) }
+                            props.onRemoveMember(view().group, member())
+                          }}
                         >
                           <X aria-hidden="true" />
                         </ActionButton>

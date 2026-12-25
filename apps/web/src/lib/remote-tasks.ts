@@ -4,9 +4,11 @@ import type { AgentSummary, ProjectSummary, TaskFollowUpCommand, TaskSummary } f
 import { taskOverviewItem, type TaskOverviewItem } from '@adea-ai/workspace-ui/task-overview-model'
 import { taskReopenTarget } from '@adea-ai/workspace-ui/task-reopen'
 import { readTaskSignals, type SettledTaskSignals } from '@adea-ai/workspace-ui/task-signals'
+import { taskWaitingNotes } from '@adea-ai/workspace-ui/task-waiting'
 import { createSignal, onSettled } from 'solid-js'
 
 import { refreshGap } from './data-use'
+import { recordOpenJobs } from './home-lead-read'
 import { remoteClient } from './remote-client'
 import { refreshWhileVisible } from './remote-dev-watch'
 import { RemoteSignedOutError } from './remote-machines'
@@ -38,7 +40,8 @@ type TasksClient = Pick<
   | 'getAwaitingLeadTurns'
   | 'getActiveLeadTurns'
   | 'getChannelLeadTurns'
->
+> &
+  Partial<Pick<AgentHqApiClient, 'getLeadTurnChildren'>>
 
 const signedOut = (error: unknown) => error instanceof ApiClientError && error.status === 401
 /** The account lost the workspace: its tasks go, rather than staying from the last read. */
@@ -89,8 +92,9 @@ export function createRemoteTasksReader(client: () => TasksClient, now: () => nu
     }
   }
 
-  const items = async (workspaceId: string) => {
+  const items = async (workspaceId: string, names: Promise<Directory>, member: boolean) => {
     const tasks = await client().listTasks(workspaceId)
+    recordOpenJobs(client(), workspaceId, tasks)
     let kept = settled.get(workspaceId)
     if (!kept) settled.set(workspaceId, (kept = new Map()))
     const signals = await readTaskSignals(client(), workspaceId, tasks, kept).catch(
@@ -99,12 +103,19 @@ export function createRemoteTasksReader(client: () => TasksClient, now: () => nu
         return new Map() as Awaited<ReturnType<typeof readTaskSignals>>
       }
     )
+    const lead = (await names).agents.find((agent) => agent.isLead)
+    const waiting = taskWaitingNotes(tasks, lead?.id, member ? 'owner_or_admin' : 'own_computer')
     return tasks
       .filter((task) => task.lifecycleState !== 'archived')
       .map((task) => {
         const channelId = task.job ? undefined : task.conversation.channelId
         const turn = channelId ? signals.get(channelId) : undefined
-        return taskOverviewItem(task, { ...(turn ? { turn } : {}), now: now() })
+        const note = waiting.get(task.id)
+        return taskOverviewItem(task, {
+          ...(turn ? { turn } : {}),
+          ...(note ? { note } : {}),
+          now: now(),
+        })
       })
   }
 
@@ -117,10 +128,11 @@ export function createRemoteTasksReader(client: () => TasksClient, now: () => nu
       const next = new Map<string, readonly TaskOverviewItem[]>()
       const rows = await Promise.all(
         workspaces.map(async (workspace): Promise<RemoteTaskWorkspace | undefined> => {
-          const { id, name, isPersonal, canDelete } = workspace
+          const { id, name, isPersonal, canDelete, tasksReadOnly } = workspace
+          const directoryRead = directory(id)
           const [names, read] = await Promise.all([
-            directory(id),
-            items(id).catch((error: unknown) => {
+            directoryRead,
+            items(id, directoryRead, tasksReadOnly === true).catch((error: unknown) => {
               if (signedOut(error)) throw error
               if (refused(error)) return undefined
               failed.push({ id, name })
@@ -264,6 +276,7 @@ export const remoteTasksSignedOut = () => store.state().error instanceof RemoteS
 type ActionsClient = Pick<
   AgentHqApiClient,
   | 'createTask'
+  | 'getTask'
   | 'queueTask'
   | 'reviewTask'
   | 'completeTask'
@@ -315,6 +328,22 @@ export function createRemoteTaskActions(
     settle(task)
     return task
   }
+  /** Ends a task. One refused because another device ended it the same way is done, not failed. */
+  const end = (
+    { workspaceId, id }: TaskSummary,
+    as: 'completed' | 'cancelled',
+    write: Promise<Readonly<{ task: TaskSummary }>>
+  ) =>
+    settled(
+      write.catch(async (error: unknown) => {
+        if (!(error instanceof ApiClientError && error.status === 409)) throw error
+        const now = await client()
+          .getTask(workspaceId, id)
+          .catch(() => undefined)
+        if (now?.task.lifecycleState !== as) throw error
+        return now
+      })
+    )
   /** Hands a task that waits on hold to the workspace's lead. */
   const start = (task: TaskSummary) =>
     settled(client().queueTask(task.workspaceId, task.id, command('queue', task.version)))
@@ -347,7 +376,11 @@ export function createRemoteTaskActions(
       }
     },
     complete: (task: TaskSummary) =>
-      settled(client().completeTask(task.workspaceId, task.id, command('complete', task.version))),
+      end(
+        task,
+        'completed',
+        client().completeTask(task.workspaceId, task.id, command('complete', task.version))
+      ),
     reopen: async (task: TaskSummary) => {
       const target = taskReopenTarget(task)
       if (!target) throw new Error('This task can’t be reopened.')
@@ -373,7 +406,11 @@ export function createRemoteTaskActions(
      * Resolves `stopped: false` when a turn may still be running.
      */
     async cancel(task: TaskSummary): Promise<Readonly<{ stopped: boolean }>> {
-      await settled(client().cancelTask(task.workspaceId, task.id, command('cancel', task.version)))
+      await end(
+        task,
+        'cancelled',
+        client().cancelTask(task.workspaceId, task.id, command('cancel', task.version))
+      )
       const channelId = task.conversation.channelId
       if (!channelId || task.lifecycleState !== 'in_progress') return { stopped: true }
       const latest = async () =>

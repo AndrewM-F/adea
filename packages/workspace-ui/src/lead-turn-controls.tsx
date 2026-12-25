@@ -18,6 +18,7 @@ import {
   untrack,
 } from 'solid-js'
 import { useMachineNamedEvents } from './approval-machine-name'
+import { keepFocus } from './keep-focus'
 import { useLeadApprovalAuthority } from './lead-approval-authority'
 import {
   LeadApprovalDecision,
@@ -660,6 +661,14 @@ export function LeadTurnControls(props: {
     },
     { key: `lead-turn-failure:${props.workspaceId}`, tone: 'error' }
   )
+  // Every action disables itself while it runs and leaves once the turn moves on (Start, Try again,
+  // Confirm payer): the card's next action takes the focus.
+  const [card, setCard] = createSignal<HTMLElement>()
+  createEffect(card, (element) =>
+    element
+      ? keepFocus(element, () => element.querySelector<HTMLElement>('button:not(:disabled)'))
+      : undefined
+  )
   const label = () => (view().requiresNewAdmission ? 'Blocked' : presentation().label)
   const tone = (): LeadTurnTone => (view().requiresNewAdmission ? 'bad' : presentation().tone)
   // One line of copy per state: the controller's own notice first, then the turn's.
@@ -754,6 +763,7 @@ export function LeadTurnControls(props: {
   })
   return (
     <section
+      ref={setCard}
       aria-label="Workspace lead turn"
       class={cn(
         '@container mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-card py-2 ps-3.5 pe-2 text-sm',

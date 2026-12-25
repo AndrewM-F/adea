@@ -9,6 +9,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -73,6 +74,43 @@ describe('removing a remote-only project', () => {
       const restored = join(w.root, 'restored')
       git(w.root, ['clone', '-q', '-b', 'adea/kept', w.saved, restored])
       expect(git(restored, ['rev-parse', 'HEAD']).stdout.trim()).toBe(sha)
+    } finally {
+      w.done()
+    }
+  })
+
+  test('saves a commit that only a tag made here names', async () => {
+    const w = await world()
+    try {
+      const work = join(w.root, 'work')
+      git(w.clone, ['worktree', 'add', '-q', '-b', 'adea/tagged', work])
+      git(work, ['commit', '-q', '--allow-empty', '-m', 'only copy'])
+      git(work, ['tag', 'v-local'])
+      const sha = git(work, ['rev-parse', 'HEAD']).stdout.trim()
+      git(w.clone, ['worktree', 'remove', work])
+      await w.unbind()
+      expect(git(w.root, ['bundle', 'list-heads', w.saved]).stdout).toContain(sha)
+    } finally {
+      w.done()
+    }
+  })
+
+  test('saves every stash, not only the last one', async () => {
+    const w = await world()
+    try {
+      const work = join(w.root, 'work')
+      git(w.clone, ['worktree', 'add', '-q', '-b', 'adea/stashed', work])
+      for (const text of ['first', 'second']) {
+        writeFileSync(join(work, 'README.md'), `${text}\n`)
+        git(work, ['stash', 'push', '-q', '-m', text])
+      }
+      const older = git(work, ['rev-parse', 'stash@{1}']).stdout.trim()
+      expect(older).toMatch(/^[0-9a-f]{40}$/)
+      git(w.clone, ['worktree', 'remove', '--force', work])
+      await w.unbind()
+      const restored = join(w.root, 'restored.git')
+      git(w.root, ['clone', '-q', '--mirror', w.saved, restored])
+      expect(git(restored, ['show', `${older}:README.md`]).stdout).toBe('first\n')
     } finally {
       w.done()
     }

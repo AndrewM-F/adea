@@ -7,7 +7,11 @@ import { keptData, useWorkspaceBootstrapQuery } from '@adea-ai/data'
 import { useWorkspaceState } from '@adea-ai/state'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import { createBrowserSettingsProvider } from '@adea-ai/workspace-ui/preferences'
-import { signOutAccountStorage } from '@adea-ai/workspace-ui/account-storage'
+import {
+  signOutAccountStorage,
+  watchAccountLeavesElsewhere,
+} from '@adea-ai/workspace-ui/account-storage'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { createWebVoiceClient } from '@adea-ai/app-framework/voice'
 import { clearOctyAccount } from '../lib/clear-octy-account'
 import { isDesktopRuntime } from '../lib/desktop-bridge'
@@ -38,7 +42,7 @@ const browserVoice =
 const DesktopWorkspaceEntry = desktopComponents
   ? lazyComponent(
       () => import('./desktop-workspace-entry').then((module) => module.DesktopWorkspaceEntry),
-      { loading: () => <WorkspaceEntryLoading /> }
+      { loading: () => <WorkspaceEntryLoading />, essential: true }
     )
   : undefined
 
@@ -98,6 +102,13 @@ function WebNavigationEntry(props: {
   const accountAuthenticated = () => Boolean(principal() && !principal()!.temporary)
   const accountLabel = () =>
     accountAuthenticated() ? (principal()?.displayName ?? 'Account') : 'Not signed in'
+  // Signed out in another tab: this one opens again as whoever is signed in now, or nobody.
+  onSettled(() =>
+    watchAccountLeavesElsewhere(
+      () => (accountAuthenticated() ? principal()?.userId : undefined),
+      () => window.location.assign('/')
+    )
+  )
   // Dictation and read aloud in the browser: on-device recognition and the platform's voices.
   const settings = createBrowserSettingsProvider()
   const voice = browserVoice ? createWebVoiceClient() : undefined
@@ -111,8 +122,17 @@ function WebNavigationEntry(props: {
     account: {
       onSignIn: () => window.location.assign('/auth/sign-in?returnTo=%2F'),
       onSignOut: async () => {
-        const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
-        await createAuthClientAdapter().signOut()
+        try {
+          const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
+          await createAuthClientAdapter().signOut()
+        } catch {
+          // The sign-in is the server's to end: until it does, this browser is still signed in.
+          notifyError("Couldn't sign out", {
+            key: 'sign-out',
+            description: 'Check your connection and try again.',
+          })
+          return
+        }
         await clearOctyAccount()
         signOutAccountStorage()
         window.location.assign('/')

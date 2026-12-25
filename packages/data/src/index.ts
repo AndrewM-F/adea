@@ -265,11 +265,6 @@ type ArtifactListCache = Readonly<{
 const shownArtifacts = new WeakMap<QueryClient, Set<readonly string[]>>()
 
 export const artifactQueryOptions = {
-  detail: (client: AgentHqApiClient, workspaceId?: string, artifactId?: string) => ({
-    queryKey: artifactQueryKeys.detail(workspaceId ?? '', artifactId ?? ''),
-    queryFn: () => client.getArtifact(workspaceId!, artifactId!),
-    enabled: Boolean(workspaceId && artifactId),
-  }),
   list: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: artifactQueryKeys.list(workspaceId ?? ''),
     // Keep the server's cursor separate from any named rows resolved for transcript attachments.
@@ -1987,6 +1982,20 @@ function artifactBackfillReadsFor(queryClient: QueryClient, client: AgentHqApiCl
   let workspaces = clients.get(client)
   if (!workspaces) clients.set(client, (workspaces = new Map()))
   return workspaces
+}
+
+/** One conversation by id, for a link to one the list of active conversations does not hold. */
+export function useChannelQuery(
+  client: AgentHqApiClient,
+  workspaceId: MaybeAccessor<string | undefined>,
+  channelId: MaybeAccessor<string | undefined>
+) {
+  return useQuery(() => ({
+    ...channelQueryOptions.detail(client, resolveAccessor(workspaceId), resolveAccessor(channelId)),
+    // A conversation that is gone stays gone: say so at once instead of asking three more times.
+    retry: (failures: number, error: unknown) =>
+      failures < 3 && (error as { status?: unknown } | null)?.status !== 404,
+  }))
 }
 
 /**

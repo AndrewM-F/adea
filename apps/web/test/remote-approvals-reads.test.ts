@@ -15,6 +15,11 @@ const requested = {
 } as unknown as RuntimeEvent
 const other = { kind: 'message.delta', payload: {} } as unknown as RuntimeEvent
 
+type Member = { userId: string; role: string }
+const members = mock(async (_workspace: string): Promise<{ members: Member[] }> => ({
+  members: [{ userId: 'usr_me', role: 'owner' }],
+}))
+
 /** How many pages of events come before the request. */
 let pagesBefore = 0
 const channels = mock(async (_workspace: string) => [
@@ -30,6 +35,7 @@ const client = {
   ],
   listChannels: channels,
   getChannelLeadTurns: turns,
+  listWorkspaceMembers: members,
   getLeadTurnStatus: async () => ({ leadTurn: { state: 'awaiting_input' } }),
   leadTurnEvents: () => ({
     events: async (afterSeq: number) => ({
@@ -39,7 +45,10 @@ const client = {
     }),
   }),
 }
-void mock.module('../src/lib/remote-client', () => ({ remoteClient: () => client }))
+void mock.module('../src/lib/remote-client', () => ({
+  remoteClient: () => client,
+  remoteUserId: async () => 'usr_me',
+}))
 void mock.module('../src/lib/remote-relay', () => ({
   connectRemoteWorkspace: async () => 'connected',
 }))
@@ -47,10 +56,12 @@ const { loadRemoteApprovals } = await import('../src/lib/remote-approvals')
 
 const allTurns = turns.getMockImplementation()!
 const allChannels = channels.getMockImplementation()!
+const allMembers = members.getMockImplementation()!
 beforeEach(() => {
   pagesBefore = 0
   turns.mockImplementation(allTurns)
   channels.mockImplementation(allChannels)
+  members.mockImplementation(allMembers)
 })
 
 describe('reading what waits for approval', () => {
@@ -81,5 +92,26 @@ describe('reading what waits for approval', () => {
       throw refusal(404)
     })
     expect((await loadRemoteApprovals()).approvals).toEqual([])
+  })
+  test('only what this person decides waits on them: in another’s workspace its owner does', async () => {
+    members.mockImplementation(async (workspace) => ({
+      members:
+        workspace === 'wsp_2'
+          ? [
+              { userId: 'usr_boss', role: 'owner' },
+              { userId: 'usr_me', role: 'admin' },
+            ]
+          : [{ userId: 'usr_me', role: 'owner' }],
+    }))
+    const { approvals, workspaces } = await loadRemoteApprovals()
+    expect(approvals.map(({ workspaceId }) => workspaceId)).toEqual(['wsp_1'])
+    expect(workspaces).toHaveLength(2)
+  })
+
+  test('members that cannot be read hide no request', async () => {
+    members.mockImplementation(async () => {
+      throw refusal(503)
+    })
+    expect((await loadRemoteApprovals()).approvals).toHaveLength(2)
   })
 })

@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   cortanaManifestDigest,
@@ -723,6 +723,37 @@ describe('installing, running and removing the add-on', () => {
     expect(readFileSync(join(dataDir, 'adea', 'baseline.json'), 'utf8')).toBe('{}')
     expect(cortana.availability()).toBe('not_installed')
     expect(cortana.access('ws-1')).toBeUndefined()
+  })
+
+  test('reinstalling a damaged add-on sets its old files aside, and a refused release puts them back', async () => {
+    const release = fakeRelease()
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, release.key)
+    const request = { ...release, approvedPermissions: ALL_PERMISSIONS }
+    cortana.install(request)
+    // Only damage is replaced this way: a working memory never moves.
+    expect(await cortana.reinstall(request)).toEqual({ ok: false, code: 'not_damaged' })
+    const root = join(dataDir, 'addons', 'cortana')
+    writeFileSync(join(root, 'store', 'memory.db'), 'remembered')
+    writeFileSync(join(root, 'install.json'), '{')
+    expect(cortana.availability()).toBe('corrupt')
+
+    expect(await cortana.reinstall({ ...request, approvedPermissions: [] })).toEqual({
+      ok: false,
+      code: 'permissions_not_approved',
+    })
+    expect(readdirSync(join(dataDir, 'addons'))).toEqual(['cortana'])
+    expect(readFileSync(join(root, 'store', 'memory.db'), 'utf8')).toBe('remembered')
+
+    const again = await cortana.reinstall(request)
+    if (!again.ok) throw new Error(again.code)
+    expect(dirname(again.value.keptAt)).toBe(join(dataDir, 'addons'))
+    expect(readFileSync(join(again.value.keptAt, 'store', 'memory.db'), 'utf8')).toBe('remembered')
+    expect(existsSync(join(root, 'store', 'memory.db'))).toBe(false)
+    expect(cortana.availability()).toBe('installed')
+    // Removing the new one leaves the old memory alone.
+    expect((await cortana.uninstall()).ok).toBe(true)
+    expect(existsSync(join(again.value.keptAt, 'store', 'memory.db'))).toBe(true)
   })
 
   test('a failed export stops the removal; declining removes without one', async () => {
@@ -1654,6 +1685,7 @@ describe('the App Library commands', () => {
     for (const command of [
       'cortana_add_on_review',
       'cortana_add_on_install',
+      'cortana_add_on_reinstall',
       'cortana_add_on_mapping',
       'cortana_add_on_activate',
       'cortana_add_on_deactivate',

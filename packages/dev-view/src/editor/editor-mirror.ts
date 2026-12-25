@@ -263,6 +263,7 @@ const indentFolding = foldService.of((state, lineStart) =>
 )
 
 const wrapCompartment = new Compartment()
+const fontCompartment = new Compartment()
 const lineNumbersCompartment = new Compartment()
 const activeLineCompartment = new Compartment()
 const languageCompartment = new Compartment()
@@ -360,10 +361,20 @@ export const EDITOR_CHROME_SPEC = {
     height: '4px',
     backgroundColor: 'var(--destructive)',
   },
+  // The catalogue holds each syntax colour to 4.5:1 on the bare canvas and no more, so a line or a
+  // match is marked by its edge: any fill under the text takes comments and matches below that.
   '& .cm-activeLine': {
-    backgroundColor: 'color-mix(in srgb, var(--muted) 55%, transparent)',
+    backgroundColor: 'transparent',
+    boxShadow:
+      'inset 0 1px var(--editor-border, var(--border)), inset 0 -1px var(--editor-border, var(--border))',
   },
-  '& .cm-selectionMatch': { backgroundColor: 'var(--editor-search-match)' },
+  '& .cm-selectionMatch, & .cm-searchMatch': {
+    backgroundColor: 'transparent',
+    outlineWidth: '1px',
+    outlineStyle: 'solid',
+    outlineColor: 'var(--editor-search-match)',
+  },
+  '& .cm-searchMatch-selected': { backgroundColor: 'transparent', outlineWidth: '2px' },
   '& .cm-peer-caret': {
     position: 'relative',
     borderInlineStart: '2px solid var(--primary)',
@@ -406,7 +417,9 @@ export const EDITOR_CHROME_SPEC = {
   },
   '& .cm-panels-top': { borderBottom: '1px solid var(--border)' },
   '& .cm-panels-bottom': { borderTop: '1px solid var(--border)' },
-  '& .cm-button': {
+  // The base theme lays a light grey gradient over the colour, at rest and pressed.
+  '& .cm-button, & .cm-button:active': {
+    backgroundImage: 'none',
     backgroundColor: 'var(--secondary)',
     color: 'var(--secondary-foreground)',
     border: '1px solid var(--border)',
@@ -418,9 +431,15 @@ export const EDITOR_CHROME_SPEC = {
     border: '1px solid var(--border)',
     borderRadius: '0.35rem',
   },
+  '& .cm-textfield::placeholder': { color: 'var(--muted-foreground)', opacity: '1' },
 } satisfies Record<string, unknown>
 
 const editorChromeTheme = EditorView.theme(EDITOR_CHROME_SPEC)
+/**
+ * Switched on or off to lay the lines out again: CodeMirror measures its text for a new theme and
+ * redraws the gutters for a new padding. The bottom one (4px by default) shows nowhere.
+ */
+const relayoutTheme = EditorView.theme({ '.cm-content': { paddingBottom: '5px' } })
 const editorSyntaxHighlighting = syntaxHighlighting(
   HighlightStyle.define(EDITOR_HIGHLIGHT_SPECS),
   // Still a fallback: a later language compartment can override per grammar.
@@ -546,6 +565,7 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
       languageCompartment.of([]),
       editableCompartment.of(EditorView.editable.of(options.editable)),
       wrapCompartment.of(options.lineWrapping ? EditorView.lineWrapping : []),
+      fontCompartment.of([]),
       reportBlur,
       saveKeymap,
       keymap.of([
@@ -567,6 +587,25 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
   const view = new EditorView({ state, parent: options.parent })
   // Hover focus (Settings > Input) hands the keys to the editor when the pointer reaches its pane.
   view.contentDOM.setAttribute('data-pane-focus-target', '')
+  // CodeMirror does not notice a new Code font: the line numbers, caret and selection kept the old
+  // line height. Appearance writes the font on the document root.
+  const fontOf = () => {
+    const { fontFamily, fontSize } = getComputedStyle(view.contentDOM)
+    return `${fontSize} ${fontFamily}`
+  }
+  let font = fontOf()
+  let relaid = false
+  const fontObserver = new MutationObserver(() => {
+    const next = fontOf()
+    if (next === font) return
+    font = next
+    relaid = !relaid
+    view.dispatch({ effects: fontCompartment.reconfigure(relaid ? relayoutTheme : []) })
+  })
+  fontObserver.observe(view.dom.ownerDocument.documentElement, {
+    attributes: true,
+    attributeFilter: ['style', 'data-font-settings', 'data-code-font'],
+  })
   let destroyed = false
   if (options.filename) {
     // A grammar that fails to load leaves the file readable as plain text.
@@ -652,6 +691,7 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
     },
     destroy: () => {
       destroyed = true
+      fontObserver.disconnect()
       remember()
       view.destroy()
     },

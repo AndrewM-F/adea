@@ -54,3 +54,15 @@ test('focus the person moved meanwhile stays where they put it', async () => {
   await frame()
   expect(document.activeElement?.id).toBe('next')
 })
+
+test('work started while focus was already lost hands it to the fallback', async () => {
+  byId('dialog').focus()
+  const setBusy = keepFocusWhile(
+    () => undefined,
+    () => byId('next')
+  )
+  setBusy(true)
+  setBusy(false)
+  await frame()
+  expect(document.activeElement?.id).toBe('next')
+})

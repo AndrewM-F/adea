@@ -1,6 +1,7 @@
 import type { UserPrincipalRef } from '@adea-ai/types'
 import { quietHoursActive } from '@adea-ai/types/notification-preferences'
 import {
+  changePushPreferences,
   defaultPushPreferences,
   isPushDecision,
   normalizePushPreferences,
@@ -15,8 +16,9 @@ import {
   type PushNoticeLink,
   type PushPlatform,
   type PushPreferences,
+  type PushPreferencesChange,
 } from '@adea-ai/types/push'
-import { and, desc, eq, gt, inArray, isNull, lt, ne, notInArray, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNull, lt, ne, notInArray, notLike, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { classifyWorkspaceEventsForUser } from './event-visibility'
@@ -37,6 +39,8 @@ const PUSH_PENDING_MS = 60 * 60_000
 const PUSH_PENDING_LIMIT = 5
 /** A notice is kept this long after it expires, so the same fact seen late still sends nothing. */
 const PUSH_NOTICE_KEEP_MS = 7 * 24 * 60 * 60_000
+/** A fact that comes back sooner than this is the same one, read out of order. */
+const PUSH_AGAIN_MS = 5_000
 
 export type PushAddress = Readonly<{
   platform: PushPlatform
@@ -72,6 +76,8 @@ export function registerPushDevice(
     Readonly<{
       deviceId?: string
       preferences?: PushPreferences
+      /** Changes the stored choices, so another page's stay; without any, `preferences`. */
+      change?: PushPreferencesChange
       /** The sign-in asking, whose end also ends this registration. */
       sessionId: string | null
       timeZone: string
@@ -83,7 +89,7 @@ export function registerPushDevice(
       .select({ id: users.id })
       .from(users)
       .where(and(eq(users.id, principal.userId), isNull(users.disabledAt)))
-      .for('update')
+      .for('no key update')
     if (!user) return null
     const owned = await transaction
       .select()
@@ -100,13 +106,15 @@ export function registerPushDevice(
           previous ? ne(pushDevices.id, previous.id) : undefined
         )
       )
+    const stored = previous && normalizePushPreferences(previous.preferences)
+    const preferences =
+      (input.change ? (stored ?? input.preferences) : (input.preferences ?? stored)) ??
+      defaultPushPreferences
     const values = {
       platform: input.platform,
       address: input.address,
       channel: input.channel,
-      preferences:
-        input.preferences ??
-        (previous ? normalizePushPreferences(previous.preferences) : defaultPushPreferences),
+      preferences: input.change ? changePushPreferences(preferences, input.change) : preferences,
       sessionId: input.sessionId,
       timeZone: input.timeZone,
       lastSeenAt: now,
@@ -193,11 +201,29 @@ export async function forgetPushAddresses(
   )
 }
 
+/**
+ * Leaves what a busy push service did not take for each device's next summary. A decision is no
+ * update: a summary sent later would not say that something waits.
+ */
+export async function holdPushes(
+  database: AgentHqDatabase,
+  busy: readonly Pick<PushDelivery, 'address' | 'kind'>[]
+): Promise<void> {
+  const addresses = busy.flatMap(({ address, kind }) => (isPushDecision(kind) ? [] : [address]))
+  if (!addresses.length) return
+  await database
+    .update(pushDevices)
+    .set({ held: sql`${pushDevices.held} + 1` })
+    .where(inArray(pushDevices.address, addresses))
+}
+
 export type PushNoticeInput = Readonly<{
   userId: string
   kind: PushNoticeKind
   /** The stable name of the fact: the same key never sends twice. */
   eventKey: string
+  /** The name of this occurrence, for a fact that can come back after it was settled. */
+  again?: string
   link: PushNoticeLink
 }>
 
@@ -238,7 +264,7 @@ const counted = (device: DeviceRow, now: Date) =>
 
 /**
  * Records one fact for one person and says which of their devices to send it to. Nothing is written
- * when they have no device, are no longer in the workspace, or were told already. A person with no
+ * when they have no device, may not see what it is about, or were told already. A person with no
  * device costs one indexed read.
  */
 export async function recordPushNotice(
@@ -257,6 +283,7 @@ export async function recordPushNotice(
     .where(live)
     .limit(1)
   if (!any) return []
+  if (!(await stillVisible(database, input.userId, input.link, now))) return []
   return database.transaction(async (transaction) => {
     if (input.link.workspaceId) {
       const [member] = await transaction
@@ -270,9 +297,19 @@ export async function recordPushNotice(
         )
       if (!member) return []
     }
-    const notice = await insertNotice(transaction, input, now)
+    const notice =
+      (await insertNotice(transaction, input, now)) ??
+      (input.again && (await cameBack(transaction, input, now))
+        ? await insertNotice(transaction, { ...input, eventKey: input.again }, now)
+        : undefined)
     if (!notice) return []
-    const devices = await transaction.select().from(pushDevices).where(live).for('update')
+    // In id order, as every run takes them, so two facts at once never wait for each other.
+    const devices = await transaction
+      .select()
+      .from(pushDevices)
+      .where(live)
+      .orderBy(pushDevices.id)
+      .for('update')
     const deliveries: PushDelivery[] = []
     for (const device of devices) {
       const decision = decide(device, input.kind, now)
@@ -286,6 +323,32 @@ export async function recordPushNotice(
     }
     return deliveries
   })
+}
+
+/** Whether the fact was last told about long enough ago to have been settled since. */
+async function cameBack(
+  transaction: AgentHqTransaction,
+  { userId, eventKey }: PushNoticeInput,
+  now: Date
+): Promise<boolean> {
+  // One at a time: a page that read the same wait at this moment may know it by another name.
+  await transaction
+    .select({ id: pushNotices.id })
+    .from(pushNotices)
+    .where(and(eq(pushNotices.userId, userId), eq(pushNotices.eventKey, eventKey)))
+    .for('update')
+  const [recent] = await transaction
+    .select({ id: pushNotices.id })
+    .from(pushNotices)
+    .where(
+      and(
+        eq(pushNotices.userId, userId),
+        gt(pushNotices.createdAt, new Date(now.getTime() - PUSH_AGAIN_MS)),
+        sql`starts_with(${pushNotices.eventKey}, ${eventKey})`
+      )
+    )
+    .limit(1)
+  return !recent
 }
 
 async function insertNotice(
@@ -315,6 +378,8 @@ async function insertNotice(
 export type LeadTurnPushFact = Readonly<{
   kind: PushNoticeKind
   eventKey: string
+  /** As in `PushNoticeInput`. */
+  again?: string
   /** The job of the turn it is about; its Task is then what the notice opens. */
   delegationId?: string
 }>
@@ -345,20 +410,22 @@ export async function leadTurnPushTargets(
           and(eq(tasks.workspaceId, workspaceId), inArray(tasks.leadDelegationId, delegations))
         )
     : []
-  return facts.map(({ kind, eventKey, delegationId }) => {
+  return facts.map(({ kind, eventKey, again, delegationId }) => {
     const taskId = jobs.find((job) => delegationId && job.delegationId === delegationId)?.id
     return {
       userId: turn.userId,
       kind,
       eventKey,
+      ...(again ? { again } : {}),
       link: { workspaceId, channelId: turn.channelId, ...(taskId ? { taskId } : {}) },
     }
   })
 }
 
 /**
- * One summary for each device whose held notices may go out now: quiet hours are over and its
- * window has room. Locked rows are another run's, so overlapping runs send one summary.
+ * One summary for each device whose held notices may go out now: quiet hours are over, its window
+ * has room, and something it still wants is still there to see. Locked rows are another run's, so
+ * overlapping runs send one summary.
  */
 export async function takeHeldPushSummaries(
   database: AgentHqDatabase,
@@ -375,23 +442,89 @@ export async function takeHeldPushSummaries(
   }
 }
 
-function takeHeldPage(
+/** Whether an update this device asked for, of those a summary stands for, may still be seen. */
+async function hasUpdateToSummarize(
+  database: AgentHqDatabase,
+  device: DeviceRow,
+  now: Date
+): Promise<boolean> {
+  const preferences = normalizePushPreferences(device.preferences)
+  const updates = await database
+    .selectDistinct({
+      kind: pushNotices.kind,
+      workspaceId: pushNotices.workspaceId,
+      channelId: pushNotices.channelId,
+      taskId: pushNotices.taskId,
+    })
+    .from(pushNotices)
+    .where(
+      and(
+        eq(pushNotices.userId, device.userId),
+        gt(pushNotices.expiresAt, now),
+        // A device's own summary is not an update; one a computer reported is.
+        notLike(pushNotices.eventKey, 'summary:%')
+      )
+    )
+  for (const { kind, workspaceId, channelId, taskId } of updates) {
+    if (isPushDecision(kind) || !pushPreferenceAllows(preferences, kind)) continue
+    const link = {
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(channelId ? { channelId } : {}),
+      ...(taskId ? { taskId } : {}),
+    }
+    if (await stillVisible(database, device.userId, link, now)) return true
+  }
+  return false
+}
+
+async function takeHeldPage(
   database: AgentHqDatabase,
   now: Date,
   limit: number,
   after: string | undefined
 ): Promise<Readonly<{ deliveries: readonly PushDelivery[]; last: string | undefined }>> {
+  // Read before the rows are locked: what a person may see is decided in a transaction of its own.
+  const seen = await database
+    .select()
+    .from(pushDevices)
+    .where(and(gt(pushDevices.held, 0), after ? gt(pushDevices.id, after) : undefined))
+    .orderBy(pushDevices.id)
+    .limit(limit)
+  if (!seen.length) return { deliveries: [], last: undefined }
+  const settled = new Map<string, number>()
+  for (const device of seen)
+    if (
+      decide(device, 'summary', now) === 'send_counted' &&
+      !(await hasUpdateToSummarize(database, device, now))
+    )
+      settled.set(device.id, device.held)
   return database.transaction(async (transaction) => {
     const waiting = await transaction
       .select()
       .from(pushDevices)
-      .where(and(gt(pushDevices.held, 0), after ? gt(pushDevices.id, after) : undefined))
+      .where(
+        and(
+          gt(pushDevices.held, 0),
+          inArray(
+            pushDevices.id,
+            seen.map(({ id }) => id)
+          )
+        )
+      )
       .orderBy(pushDevices.id)
-      .limit(limit)
       .for('update', { skipLocked: true })
     const deliveries: PushDelivery[] = []
     for (const device of waiting) {
       if (decide(device, 'summary', now) !== 'send_counted') continue
+      if (settled.has(device.id)) {
+        // One more was held since that was read: the next run looks again.
+        if (settled.get(device.id) === device.held)
+          await transaction
+            .update(pushDevices)
+            .set({ held: 0 })
+            .where(eq(pushDevices.id, device.id))
+        continue
+      }
       const notice = await insertNotice(
         transaction,
         {
@@ -409,7 +542,7 @@ function takeHeldPage(
         .where(eq(pushDevices.id, device.id))
       deliveries.push(deliveryTo(device, notice, 'summary'))
     }
-    return { deliveries, last: waiting.at(-1)?.id }
+    return { deliveries, last: seen.at(-1)?.id }
   })
 }
 
@@ -442,21 +575,23 @@ const linkOf = (row: NoticeRow): PushNoticeLink => ({
  * Whether the person may still see what the notice is about, decided now by the same rules as the
  * workspace event stream: a membership, project or conversation lost since then hides it.
  */
-async function stillVisible(database: AgentHqDatabase, row: NoticeRow): Promise<boolean> {
-  if (!row.workspaceId) return true
-  const deliveries = await classifyWorkspaceEventsForUser(database, row.workspaceId, row.userId, [
+async function stillVisible(
+  database: AgentHqDatabase,
+  userId: string,
+  { workspaceId, channelId, taskId }: PushNoticeLink,
+  occurredAt: Date
+): Promise<boolean> {
+  if (!workspaceId) return true
+  const deliveries = await classifyWorkspaceEventsForUser(database, workspaceId, userId, [
     {
       actor: null,
-      aggregateId: row.channelId ?? row.taskId ?? row.workspaceId,
-      aggregateType: row.channelId ? 'channel' : row.taskId ? 'task' : 'workspace',
+      aggregateId: channelId ?? taskId ?? workspaceId,
+      aggregateType: channelId ? 'channel' : taskId ? 'task' : 'workspace',
       correlationId: null,
-      eventId: row.id,
+      eventId: channelId ?? taskId ?? workspaceId,
       eventType: 'push.notice',
-      occurredAt: row.createdAt,
-      payload: {
-        ...(row.channelId ? { channelId: row.channelId } : {}),
-        ...(row.taskId ? { taskId: row.taskId } : {}),
-      },
+      occurredAt,
+      payload: { ...(channelId ? { channelId } : {}), ...(taskId ? { taskId } : {}) },
       schemaVersion: 1,
       workspaceSequence: 1,
     },
@@ -492,17 +627,21 @@ export async function pendingPushNotices(
     .orderBy(desc(pushNotices.createdAt))
     .limit(PUSH_PENDING_LIMIT * 2)
   const notices: PushNotice[] = []
+  let summarized = false
   for (const row of rows) {
     if (notices.length === PUSH_PENDING_LIMIT) break
+    // This device's summary stands for the ordinary updates before it.
+    if (summarized && !isPushDecision(row.kind)) continue
     if (!pushPreferenceAllows(device.preferences, row.kind)) continue
     if (quiet && !isPushDecision(row.kind)) continue
-    if (!(await stillVisible(database, row))) continue
+    if (!(await stillVisible(database, row.userId, linkOf(row), row.createdAt))) continue
     notices.push({
       id: row.id,
       kind: row.kind,
       createdAt: row.createdAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),
     })
+    summarized ||= row.eventKey.startsWith(`summary:${device.id}:`)
   }
   return notices
 }
@@ -523,7 +662,8 @@ export async function openPushNotice(
     .select()
     .from(pushNotices)
     .where(and(eq(pushNotices.id, noticeId), eq(pushNotices.userId, principal.userId)))
-  if (!row || !(await stillVisible(database, row))) return { state: 'unavailable' }
+  if (!row || !(await stillVisible(database, row.userId, linkOf(row), row.createdAt)))
+    return { state: 'unavailable' }
   return {
     state: row.expiresAt > now ? 'open' : 'expired',
     kind: row.kind,

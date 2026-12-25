@@ -381,8 +381,9 @@ describe('channel list and create (channels.ts)', () => {
     )
     expect(r.status).toBe(201)
     const call = calls.find((c) => c.name === 'createGroupChannelFromSelection')
-    const minted = (call?.args[3] as { channelId?: unknown } | undefined)?.channelId
-    expect(typeof minted).toBe('string')
+    // Its id then follows from the idempotency key, so a request sent again finds the same group.
+    expect(call?.args[3]).toMatchObject({ idempotencyKey: 'key-1' })
+    expect(call?.args[3]).not.toHaveProperty('channelId')
   })
 
   test('POST refuses malformed input with 400 and writes nothing', async () => {

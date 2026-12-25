@@ -64,6 +64,8 @@ import type {
   MutationPlan,
   Scope,
   SearchMatch,
+  SearchPage,
+  SearchPartialReason,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
 import { defaultOpenArgv } from '../../default-open'
@@ -565,7 +567,7 @@ async function runRipgrep(input: {
   managedSource: boolean
   matchCap: number
   observedAt: string
-}): Promise<SearchMatch[]> {
+}): Promise<{ matches: SearchMatch[]; partial?: SearchPartialReason }> {
   const args = [
     '--json',
     '--no-config',
@@ -643,7 +645,7 @@ async function runRipgrep(input: {
           } catch {
             // Already exiting.
           }
-          return matches
+          return { matches, partial: 'file_limit' }
         }
         matchedFiles.add(relativeFile)
         if (matches.length >= Math.min(input.matchCap, SEARCH_MATCH_CAP)) {
@@ -652,7 +654,10 @@ async function runRipgrep(input: {
           } catch {
             // Already exiting.
           }
-          return matches
+          // A lower cap is the page's own look-ahead, which its cursor already reports.
+          return matches.length >= SEARCH_MATCH_CAP
+            ? { matches, partial: 'match_limit' }
+            : { matches }
         }
         const lineText = event.data.lines?.text ?? ''
         const preview = lineText.replace(/\r?\n$/, '').slice(0, SEARCH_PREVIEW_MAX)
@@ -665,7 +670,7 @@ async function runRipgrep(input: {
           } catch {
             // Already exiting.
           }
-          return matches
+          return { matches, partial: 'output_limit' }
         }
         const toCharacter = characterOffsets(lineText)
         // Only ranges the preview shows: a minified line can hold a hundred thousand.
@@ -695,14 +700,14 @@ async function runRipgrep(input: {
   } finally {
     clearTimeout(timer)
   }
-  if (matches.length > 0) return matches
+  if (matches.length > 0) return timedOut ? { matches, partial: 'time_limit' } : { matches }
   // Nothing found is only an answer when ripgrep finished looking.
   if (timedOut)
     throw devError('timeout', 'the search took too long; narrow it to fewer files or text', true)
   await complaints
   if (/regex parse error|error parsing regex|compiled regex exceeds/i.test(complaint))
     throw devError('invalid_state', 'not a valid search pattern; put \\ before ( [ { . * + ? | \\')
-  return matches
+  return { matches }
 }
 
 /** How long a failed probe is trusted before the next search re-checks (an install lands). */
@@ -1424,6 +1429,8 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       if (taken && !recased)
         throw devError('path_collision', `destination already exists: ${toRelative}`)
       if (recased || source?.isDirectory()) {
+        if (!recased && containsPath(fromAbsolute, toAbsolute))
+          throw devError('invalid_state', 'destination sits inside the source directory')
         // A folder cannot be hard-linked. Renaming one onto a file or a folder with anything in it
         // fails, so nothing is lost to a destination that appeared since the check above.
         renameSync(fromAbsolute, toAbsolute)
@@ -1960,7 +1967,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       // cursor. The cap remains global; hitting it is an intentional partial
       // result rather than an unbounded search.
       const matchCap = Math.min(start + limit + 1, SEARCH_MATCH_CAP)
-      const matches = await runRipgrep({
+      const { matches, partial } = await runRipgrep({
         rgPath,
         canonicalRoot,
         rootIdentity,
@@ -1992,9 +1999,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         }
       }
       const hasMore = resolved.length > start + limit
-      const page: DevRuntimePage<SearchMatch> = {
+      const page: SearchPage = {
         items: resolved.slice(start, start + limit),
         ...(hasMore ? { nextCursor: searchCursor(start + limit) } : {}),
+        ...(partial ? { partial } : {}),
         observedAt: nowIso(now),
       }
       return page

@@ -18,6 +18,9 @@ import {
   registerControlLinksRuntime,
   sshTargetAccess,
 } from '../shell/src/dev-runtime/machines/control-register'
+import { registerMachinesRuntime } from '../shell/src/dev-runtime/machines/register'
+import type { MachineRoots } from '../shell/src/herdr-core/machine-roots'
+import type { Machines } from '../shell/src/herdr-core/machines'
 import {
   ASK_AGAIN_AFTER_MS,
   controllerLabel,
@@ -174,7 +177,10 @@ describe('control grant store', () => {
     expect(grants.findOn('key:spk_new', 'ssh:build')).toBeUndefined()
   })
 
-  test('the app and adea serve changing it at once lose no revocation', async () => {
+  test.each([
+    ['revocation', 'store.revoke(grant.id)'],
+    ['refusal', "process.env.HALF === '0' ? store.revoke(grant.id) : store.deny(grant)"],
+  ])('the app and adea serve changing it at once lose no %s', async (_, change) => {
     const grants = store()
     for (let index = 0; index < 40; index += 1) grants.grant({ ...peer, peerId: `key:${index}` })
     // Two processes, each revoking its own half once both are up. The pause lets the other in: a
@@ -187,7 +193,7 @@ describe('control grant store', () => {
         console.log('ready')
         for await (const _ of console) break
         for (const grant of mine) {
-          store.revoke(grant.id)
+          ${change}
           await Bun.sleep(5)
         }`
     const children = ['0', '1'].map((half) =>
@@ -205,6 +211,40 @@ describe('control grant store', () => {
     expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0])
     expect(grants.list().filter((grant) => grant.revokedAt === undefined)).toEqual([])
     expect(readdirSync(dirname(grants.path))).toEqual([basename(grants.path)])
+  })
+
+  test('a revocation made while a session is being denied is never undone', async () => {
+    const grants = store()
+    for (let index = 0; index < 40; index += 1) grants.grant({ ...peer, peerId: `key:${index}` })
+    // The app denies sessions while `adea serve` revokes. Each lets go of the store between two
+    // changes: on a slow disk a loop without a pause can keep the other waiting past its limit.
+    const source = join(import.meta.dir, '../shell/src/pi-device/control-grants.ts')
+    const change = `
+        const { createControlGrantStore } = await import(${JSON.stringify(source)})
+        const store = createControlGrantStore({ path: ${JSON.stringify(grants.path)} })
+        const mine = store.list()
+        console.log('ready')
+        for await (const _ of console) break
+        for (const [index, grant] of mine.entries()) {
+          if (process.env.DENY) store.deny({ ...${JSON.stringify(peer)}, peerId: 'denied:' + index })
+          else store.revoke(grant.id)
+          await Bun.sleep(5)
+        }`
+    const children = ['', 'yes'].map((deny) =>
+      Bun.spawn([process.execPath, '-e', change], {
+        env: { ...process.env, DENY: deny },
+        stdin: 'pipe',
+        stdout: 'pipe',
+      })
+    )
+    await Promise.all(children.map((child) => child.stdout.getReader().read()))
+    for (const child of children) {
+      child.stdin.write('go\n')
+      void child.stdin.end()
+    }
+    expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0])
+    expect(grants.list().filter((grant) => grant.revokedAt === undefined)).toEqual([])
+    expect(grants.list().filter((grant) => grant.peerId.startsWith('denied:'))).toHaveLength(40)
   })
 
   test('a file that does not parse is refused, never replaced', () => {
@@ -658,19 +698,33 @@ describe('grants on SSH machines, as the window manages them', () => {
     const own = createControlGrantStore({ path: controlGrantsPath(dir), now })
     const sources = [{ store: own, revoke: async (grant: ControlGrant) => own.revoke(grant.id) }]
     const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
-    registerControlLinksRuntime({
-      authority: {
-        registerCommandProvider: (operation, handler) => {
-          providers.set(operation, handler as (command: DevCommand) => Promise<unknown>)
-        },
+    const authority: Parameters<typeof registerControlLinksRuntime>[0]['authority'] = {
+      registerCommandProvider: (operation, handler) => {
+        providers.set(operation, handler as (command: DevCommand) => Promise<unknown>)
       },
+    }
+    const sshMachines = ['build']
+    registerControlLinksRuntime({
+      authority,
       scope,
       grants: sources,
-      sshMachines: async () => ['build'],
+      sshMachines: async () => sshMachines,
+    })
+    registerMachinesRuntime({
+      authority,
+      scope,
+      machines: {
+        list: async () => sshMachines.map((name) => ({ name })),
+        remove: async (name: string) => {
+          sshMachines.splice(sshMachines.indexOf(name), 1)
+        },
+      } as unknown as Machines,
+      roots: { roots: () => [] } as unknown as MachineRoots,
+      grants: own,
     })
     const call = (operation: string, body: Record<string, unknown>) =>
       providers.get(operation)!({ scope, body } as DevCommand) as Promise<any>
-    return { own, sources, call }
+    return { own, sources, call, sshMachines }
   }
 
   test('gives, narrows and revokes a controller’s access to one SSH machine', async () => {
@@ -730,5 +784,19 @@ describe('grants on SSH machines, as the window manages them', () => {
     // Approved again (a revocation another process made, then a new approval): no reach.
     own.grant({ ...peer, peerId: 'device:mac' })
     expect(sshTargetAccess(sources, 'device:mac', 'ssh:build')).toBeUndefined()
+  })
+
+  test('removing an SSH machine ends the access others had to it', async () => {
+    const { own, sources, call, sshMachines } = links()
+    const mac = own.grant({ ...peer, peerId: 'device:mac' })
+    await call('dev.machine.grantSet', { grantId: mac.id, target: 'ssh:build', access: 'full' })
+    await call('dev.machine.remove', { name: 'build' })
+    expect(sshMachines).toEqual([])
+    // Another host added later under the same name starts with no reach.
+    sshMachines.push('build')
+    expect(sshTargetAccess(sources, 'device:mac', 'ssh:build')).toBeUndefined()
+    expect((await call('dev.machine.grantList', { target: 'ssh:build' })).items).toEqual([])
+    // It still controls this machine.
+    expect(own.find('device:mac', peer.workspaceId)?.revokedAt).toBeUndefined()
   })
 })

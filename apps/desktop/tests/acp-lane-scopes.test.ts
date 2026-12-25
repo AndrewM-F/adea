@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { AuthorityAudit } from '../shell/src/dev-runtime/audit'
 import type { DevScope } from '../shell/src/dev-runtime/authority'
 import {
   ACP_HARNESS_NOT_RUNNING_AT_START,
@@ -74,4 +75,46 @@ test("connecting in one workspace keeps another workspace's live connection for 
   ])
   expect(after.first.list().map((entry) => entry.id)).toEqual([left.id])
   expect(after.second.list().map((entry) => entry.id)).toEqual([other.id])
+})
+
+test('answering a question is audited by its request, never by what was asked or said', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-acp-audit-'))
+  folders.push(dataDir)
+  const audited: Parameters<AuthorityAudit['append']>[0][] = []
+  let settled = true
+  const lane = createAcpLane({
+    dataDir,
+    scope: FIRST,
+    driver: { ...driver, answerQuestion: () => ({ ok: settled }) },
+    audit: { append: (entry: (typeof audited)[number]) => audited.push(entry) } as never,
+  })
+  const connection = await connect(lane, 'session-first')
+  audited.length = 0
+  const answer = {
+    acpConnectionId: connection.id,
+    expectedGeneration: connection.generation,
+    runtimeSessionId: 'session-first',
+    requestId: 'question:1',
+  }
+  expect(
+    lane.answerQuestion({ ...answer, answers: [{ questionId: 'q0', text: 'The secret one' }] })
+  ).toEqual({ ok: true })
+  expect(lane.answerQuestion(answer)).toEqual({ ok: true })
+  // Nothing was settled, so there is nothing to record.
+  settled = false
+  expect(lane.answerQuestion(answer)).toMatchObject({ code: 'already_completed' })
+  expect(audited).toEqual([
+    {
+      action: 'harness.acp.question_answered',
+      subjectId: connection.id,
+      outcome: 'granted',
+      detail: { requestId: 'question:1', outcome: 'answered' },
+    },
+    {
+      action: 'harness.acp.question_answered',
+      subjectId: connection.id,
+      outcome: 'denied',
+      detail: { requestId: 'question:1', outcome: 'unanswered' },
+    },
+  ])
 })

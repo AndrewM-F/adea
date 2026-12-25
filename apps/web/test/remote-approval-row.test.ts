@@ -70,3 +70,20 @@ test('a refused answer can be given again', async () => {
   await settle()
   expect(answer).toHaveBeenCalledTimes(2)
 })
+
+test('a request answered on another device goes, and takes no answer here', async () => {
+  answer.mockClear()
+  answer.mockImplementationOnce(async () => {
+    throw Object.assign(new Error('Refused'), { code: 'PI_APPROVAL_NOT_PENDING' })
+  })
+  const decided = mock(() => undefined)
+  mount(decided)
+  button('Approve').click()
+  await settle()
+  // The list is read again at once, not with the next poll, up to a minute later.
+  expect(decided).toHaveBeenCalledTimes(1)
+  expect(button('Approve').disabled).toBe(true)
+  button('Deny').click()
+  await settle()
+  expect(answer).toHaveBeenCalledTimes(1)
+})

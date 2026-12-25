@@ -28,6 +28,14 @@ const OUTCOME_UNKNOWN: ReadonlySet<string> = new Set([
   'RELAY_LEAD_RESPONSE_INVALID',
 ])
 
+/** A refusal given before the machine was asked: it says nothing of a send that went before it. */
+const machineNotAsked = (code: string | undefined) =>
+  !code ||
+  code.startsWith('RELAY_') ||
+  code === 'RATE_LIMITED' ||
+  code === 'MACHINE_NOT_CONNECTED' ||
+  code === 'local_agent_unavailable'
+
 /**
  * Steers a person's follow-up into the running lead turn of their chat (#386), as Pi does with a
  * message typed while it works: the run takes it at its next step, in the chat's own session, and
@@ -37,15 +45,21 @@ const OUTCOME_UNKNOWN: ReadonlySet<string> = new Set([
  * idempotency key, so a retried send steers the same follow-up, and one the machine already took
  * reads as taken rather than going again as a turn of its own.
  *
- * A lost answer is asked for once more with the same request id. If that is lost too, it rejects:
- * the run may have the message, so it must not also go as a turn of its own. The caller keeps the
- * draft, and sends it again with the same key and the same turn.
+ * A lost answer is asked for once more with the same request id. If the machine does not settle that
+ * one either (lost again, offline, too busy), it rejects: the run may have the message, so it must
+ * not also go as a turn of its own. The caller keeps the draft, and sends it again with the same key
+ * and the same turn, as `unsure`.
  */
 export async function steerLeadFollowUp(
   client: Pick<AgentHqApiClient, 'messageLeadTurn'>,
   workspaceId: string,
   shown: ApiLeadTurnStatus | null | undefined,
-  submission: Readonly<{ bodyText: string; idempotencyKey: string; artifactIds: readonly string[] }>
+  submission: Readonly<{
+    bodyText: string
+    idempotencyKey: string
+    artifactIds: readonly string[]
+  }>,
+  unsure = false
 ): Promise<boolean> {
   const turn = steerableLeadTurn(shown)
   const text = submission.bodyText.trim()
@@ -58,7 +72,7 @@ export async function steerLeadFollowUp(
     requestId: await leadMessageRequestIdFor(submission.idempotencyKey),
     text,
   }
-  const send = () =>
+  const send = (mayHaveIt: boolean) =>
     client.messageLeadTurn(workspaceId, request).then(
       ({ outcome }) => outcome === 'delivered' || outcome === 'already_delivered',
       (error: unknown) => {
@@ -68,10 +82,11 @@ export async function steerLeadFollowUp(
         if (code === 'PI_LEAD_COMMAND_CONFLICT') return true
         // A TypeError is the desktop bridge's own call cut off, which says nothing of the machine.
         if (error instanceof TypeError) throw error
+        if (mayHaveIt && machineNotAsked(code)) throw error
         return false
       }
     )
-  return send().catch(send)
+  return send(unsure).catch(() => send(true))
 }
 
 /** The machine refused the answer itself, so the message goes on as a turn of its own. */

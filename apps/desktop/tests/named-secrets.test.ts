@@ -47,6 +47,19 @@ describe('secrets kept by name', () => {
     expect(asked).toEqual(['get'])
   })
 
+  test('a secret behind a locked keyring is found once the keyring is unlocked', () => {
+    let clock = 0
+    let locked = true
+    const store = createNamedSecretStore(
+      () => ({ ok: true, value: locked ? null : 'fake' }),
+      () => clock
+    )
+    expect(store.get(SERVICE, NAME)).toBeUndefined()
+    locked = false
+    clock += 60_000
+    expect(store.get(SERVICE, NAME)?.toString()).toBe('fake')
+  })
+
   test('a refusal, or a write that didn’t stay, is an error', () => {
     const refusing = createNamedSecretStore(() => ({ ok: false }))
     expect(() => refusing.get(SERVICE, NAME)).toThrow('refused to get')
@@ -110,6 +123,46 @@ test.skipIf(!realKeyring)(
           expect(readFileSync(join(entry.parentPath, entry.name)).includes('fake-real-value')).toBe(
             false
           )
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  },
+  30_000
+)
+
+test.skipIf(!realKeyring || !Bun.which('gdbus'))(
+  'a secret behind a locked keyring is never reported removed',
+  () => {
+    const home = mkdtempSync(join(tmpdir(), 'adea-keyring-'))
+    const runtimeDir = join(home, 'run')
+    mkdirSync(runtimeDir, { mode: 0o700 })
+    const code = `
+      const { createNamedSecretStore } = await import('${join(import.meta.dir, '../shell/src/bun/named-secrets.ts')}')
+      const store = createNamedSecretStore()
+      store.delete('${SERVICE}', 'never-kept')
+      store.set('${SERVICE}', '${NAME}', Buffer.from('fake-real-value'))
+      Bun.spawnSync(['gdbus', 'call', '--session', '-d', 'org.freedesktop.secrets',
+        '-o', '/org/freedesktop/secrets', '-m', 'org.freedesktop.Secret.Service.Lock',
+        "['/org/freedesktop/secrets/collection/login']"])
+      try { store.delete('${SERVICE}', '${NAME}'); console.log('removed') }
+      catch (error) { console.log(error.message) }`
+    const script = [
+      'eval "$(printf test | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"',
+      '"$1" -e "$2"',
+    ].join(' && ')
+    const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = process.env
+    try {
+      const run = Bun.spawnSync(
+        ['dbus-run-session', '--', 'bash', '-c', script, 'test', process.execPath, code],
+        {
+          env: { ...env, HOME: home, XDG_DATA_HOME: home, XDG_RUNTIME_DIR: runtimeDir },
+          stderr: 'pipe',
+        }
+      )
+      expect([run.stdout.toString(), run.exitCode]).toEqual([
+        'the OS credential store refused to delete\n',
+        0,
+      ])
     } finally {
       rmSync(home, { recursive: true, force: true })
     }

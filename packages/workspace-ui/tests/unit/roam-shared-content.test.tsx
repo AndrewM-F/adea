@@ -94,8 +94,10 @@ test('a board lists its items, and an editor adds, erases and undoes', async () 
   words.value = 'Next'
   words.dispatchEvent(new Event('input', { bubbles: true }))
   await promisesSettled()
-  words.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  button('Add')!.focus()
+  button('Add')!.click()
   await promisesSettled()
+  expect(document.activeElement).toBe(words)
   expect(fake.made('canvas.add')).toMatchObject([{ items: [{ body: { text: 'Next' } }] }])
 })
 
@@ -166,9 +168,13 @@ test('a widget runs only when asked, and a newer version waits to be run', async
   await promisesSettled()
   expect(document.querySelector('iframe')).toBeNull()
   expect(fake.made('widgets.page')).toEqual([])
+  button('Run widget')!.focus()
   button('Run widget')!.click()
   await promisesSettled()
   const frame = document.querySelector('iframe')!
+  // The button is gone: the keyboard goes on from the widget that took its place.
+  expect(document.activeElement!.contains(frame)).toBe(true)
+  expect(document.activeElement).not.toBe(document.body)
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
   expect(fake.made('widgets.page')).toMatchObject([{ version: 1 }])
 
@@ -236,8 +242,11 @@ test('previews open private, and one made public elsewhere can be taken back', a
   await type('70000')
   expect(button('Open private preview')!.disabled).toBe(true)
   await type('5173')
-  port.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  button('Open private preview')!.focus()
+  button('Open private preview')!.click()
   await promisesSettled()
+  // The button is off again, and the keyboard is back where a port is typed.
+  expect(document.activeElement).toBe(port)
   expect(fake.made('ports.open')).toEqual([
     { workspace: 'w', ports: 'p', machine: 'm', port: 5173 },
   ])

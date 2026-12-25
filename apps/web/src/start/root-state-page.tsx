@@ -7,6 +7,8 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
  * the inline link action — instead of bare unstyled document flow. */
 export function RootStatePage(props: {
   focusOnShow?: boolean
+  /** Runs once when the browser is back online, for a page that only the lost connection caused. */
+  onReconnect?: () => void
   eyebrow: string
   title: string
   detail: string
@@ -15,6 +17,10 @@ export function RootStatePage(props: {
   let title: HTMLHeadingElement | undefined
   onSettled(() => {
     if (props.focusOnShow) title?.focus()
+    const reconnect = props.onReconnect
+    if (!reconnect) return
+    window.addEventListener('online', reconnect, { once: true })
+    return () => window.removeEventListener('online', reconnect)
   })
   return (
     <main class="auth-shell">

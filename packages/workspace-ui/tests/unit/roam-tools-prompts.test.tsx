@@ -186,6 +186,15 @@ describe('MCP servers', () => {
   })
 })
 
+test('a removed server leaves the keyboard in the list', async () => {
+  const { roam, watches } = connection({}, { 'mcp.watch': { servers: [SERVER] } })
+  await mount(() => <RoamMcpSettings roam={roam} />)
+  document.querySelector<HTMLElement>('[data-roam-mcp] button')!.focus()
+  watches[0]!.handlers.onEvent({ servers: [] })
+  await settle()
+  expect(document.activeElement).not.toBe(document.body)
+})
+
 describe('adding a server', () => {
   test('an address needs no approval', async () => {
     const { roam, sent } = connection()
@@ -367,7 +376,7 @@ describe('instructions and files', () => {
   }
 
   test('keeps the order the agents get and changes only what is set here', async () => {
-    const { roam, sent } = connection({}, { 'prompts.watch': PROMPTS })
+    const { roam, sent, watches } = connection({}, { 'prompts.watch': PROMPTS })
     await mount(() => <RoamPromptsSettings roam={roam} />)
     const rows = [...document.querySelectorAll('[data-roam-instructions]')]
     expect(rows.map((row) => row.getAttribute('data-roam-instructions'))).toEqual(['i0', 'i1'])
@@ -383,6 +392,11 @@ describe('instructions and files', () => {
       ['prompts.setEnabled', { instructions: 'i0', enabled: false }],
       ['prompts.setFiles', { files: 'skills', switches: { project: true } }],
     ])
+    button('Remove Code')!.focus()
+    watches[0]!.handlers.onEvent({ ...PROMPTS, instructions: PROMPTS.instructions.slice(0, 1) })
+    await settle()
+    expect(button('Remove Code')).toBeUndefined()
+    expect(document.activeElement).not.toBe(document.body)
   })
   test('a save someone else overtook keeps the text and says so', async () => {
     const { roam, sent } = connection({

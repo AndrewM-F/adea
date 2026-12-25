@@ -39,6 +39,7 @@ import {
   type CommentDraft,
   type RoamDocumentsConnection,
 } from './documents-model'
+import { typeOn } from './keep-place'
 import { roamTyped } from './left'
 
 /** How often a moving cursor is told to the others. */
@@ -446,8 +447,15 @@ function CommentPanel(props: {
     props.onAdd(text)
     props.onSay('')
   }
+  let panel: HTMLElement | undefined
   return (
-    <div class="flex max-h-1/2 min-h-0 flex-col gap-2 border-t p-3" data-roam-document-comments="">
+    <div
+      ref={(element) => {
+        panel = element
+      }}
+      class="flex max-h-1/2 min-h-0 flex-col gap-2 border-t p-3"
+      data-roam-document-comments=""
+    >
       <Show when={props.drafts.length > 0}>
         <ul class="m-0 flex min-h-0 list-none flex-col gap-2 overflow-y-auto p-0">
           <For each={props.drafts} keyed={(draft) => draft.id}>
@@ -502,7 +510,10 @@ function CommentPanel(props: {
           variant="ghost"
           size="sm"
           disabled={!props.said.trim() || sending() || full()}
-          onClick={add}
+          onClick={() => {
+            add()
+            typeOn(panel)
+          }}
         >
           Add another
         </Button>

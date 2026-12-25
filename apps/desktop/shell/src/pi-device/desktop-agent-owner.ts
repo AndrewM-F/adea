@@ -70,6 +70,7 @@ const ROAM_QUALIFICATION_COMMANDS = new Set([
   'desktop_dev_runtime_status',
   'desktop_identity_scope',
   'desktop_identity_startup_scope',
+  'desktop_notice_open_take',
   'desktop_preferences_snapshot',
   'desktop_prompt_link_take',
   'desktop_startup_marks',

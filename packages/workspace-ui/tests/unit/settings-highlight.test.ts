@@ -78,6 +78,63 @@ describe('marking a setting', () => {
     await until(() => target.dataset.settingHighlighted === 'true', 'the opened page row')
   })
 
+  test('a row pushed out of view or drawn anew while its page loads is brought back', async () => {
+    document.body.innerHTML = page('account', row('Default editor'))
+    const panel = document.querySelector('[role="tabpanel"]')!
+    const first = document.querySelector<HTMLElement>('[data-slot="settings-row"]')!
+    let scrolls = 0
+    first.scrollIntoView = () => void scrolls++
+    const stop = highlightSetting('Default editor', 'account')
+    panel.insertAdjacentHTML('afterbegin', row('Loaded late'))
+    await until(() => scrolls === 2, 'the row to be brought back')
+    panel.innerHTML = row('Default editor')
+    const second = document.querySelector<HTMLElement>('[data-slot="settings-row"]')!
+    second.scrollIntoView = () => undefined
+    await until(() => second.dataset.settingHighlighted === 'true', 'the new row to be marked')
+    stop()
+  })
+
+  test('a row drawn anew keeps the keyboard focus it was given', async () => {
+    const control = row('Default editor').replace('</div>', '</div><button>Change</button>')
+    document.body.innerHTML = page('account', control)
+    const stop = highlightSetting('Default editor', 'account', { focus: true })
+    const first = document.activeElement
+    expect(first?.textContent).toBe('Change')
+    document.querySelector('[role="tabpanel"]')!.innerHTML = control
+    await until(
+      () => document.activeElement !== first && document.activeElement?.textContent === 'Change',
+      'the new control to be focused'
+    )
+    stop()
+  })
+
+  test('a section taller than the page is brought to its heading', () => {
+    document.body.innerHTML = page('account', '<section><h2>Usage limits</h2></section>')
+    let brought = ''
+    for (const name of ['section', 'h2'])
+      document.querySelector<HTMLElement>(name)!.scrollIntoView = () => void (brought = name)
+    highlightSetting('Usage limits', 'account')()
+    expect(brought).toBe('h2')
+  })
+
+  test('once the person scrolls, the row is left where they put it', async () => {
+    document.body.innerHTML = page('account', row('Default editor'))
+    let scrolls = 0
+    document.querySelector<HTMLElement>('[data-slot="settings-row"]')!.scrollIntoView = () =>
+      void scrolls++
+    highlightSetting('Default editor', 'account')
+    window.dispatchEvent(new Event('wheel'))
+    // The observer that follows this change proves the earlier one would have been delivered.
+    const control = highlightSetting('Later', 'agents')
+    document.body.insertAdjacentHTML('beforeend', page('agents', row('Later')))
+    await until(
+      () => document.querySelectorAll('[data-setting-highlighted]').length === 2,
+      'the control row to be marked'
+    )
+    control()
+    expect(scrolls).toBe(1)
+  })
+
   test('the mark lasts a moment and then goes', () => {
     jest.useFakeTimers()
     document.body.innerHTML = page('account', row('Open at login'))

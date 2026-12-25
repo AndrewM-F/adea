@@ -396,7 +396,7 @@ describe('comparison evidence and actions', () => {
 })
 
 describe('finished candidates and clean up', () => {
-  test('a candidate waiting at its prompt has finished; one asking for approval is waiting', async () => {
+  test('a candidate waiting at its prompt has finished; one its agent holds waits for the person', async () => {
     const { deps, setRunState } = setup()
     const preview = plan()
     if (!preview.ok) throw new Error('plan')
@@ -406,7 +406,8 @@ describe('finished candidates and clean up', () => {
     const evidence = await readComparisonEvidence(deps, record)
     expect(evidence.map((item) => item.statusLabel)).toEqual([
       'Finished',
-      'Waiting for approval',
+      // An approval or the agent's own question: the run is `awaiting_approval` for both.
+      'Waiting for you',
       'Working',
     ])
     expect(evidence[0]!.model).toBe('Sonnet')

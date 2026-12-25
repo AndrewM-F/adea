@@ -134,6 +134,8 @@ test.describe('several conversations with one Agent', () => {
       await expect(
         conversations.getByRole('button', { name: `Topic Research Agent · ${topic}`, exact: true })
       ).toBeVisible()
+      // Listed first, then opened: leaving for Agents before that would be answered by the opening.
+      await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
     }
     // The two topics stay two conversations, each listed under its own name.
     await expect(

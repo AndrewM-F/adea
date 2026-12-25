@@ -1,9 +1,10 @@
 // Octy without a network (adea#432): what is kept, for whom, how it is sealed, and that nothing kept
 // ever stands in for the server's own answer, an approval or another machine.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { IDBFactory } from 'fake-indexeddb'
 import { ApiClientError } from '@adea-ai/api-client'
 
+import { keepPagesForOffline } from '../src/lib/offline/account'
 import { readSignedIn } from '../src/lib/offline/session'
 import { openDatabase } from '../src/lib/offline/database'
 import { createOfflineFetch, keptReadPath } from '../src/lib/offline/fetch'
@@ -487,4 +488,63 @@ test('a message that arrived unacknowledged is recognised, not sent twice', asyn
   expect(alreadyArrived(conflict('Message idempotency conflict'))).toBe(true)
   expect(alreadyArrived(conflict('Message thread conflict'))).toBe(false)
   expect(alreadyArrived(new TypeError('Failed to fetch'))).toBe(false)
+})
+
+const set = (values: object) => {
+  for (const [name, value] of Object.entries(values))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+}
+
+// A page's file that does not load is announced like this, and the router then loads the page on
+// screen again unless the announcement is stopped.
+const reloads = () => globalThis.dispatchEvent(new Event('vite:preloadError', { cancelable: true }))
+
+test('keeps the first page’s files once the worker is in charge, never at the cost of the page', async () => {
+  // As a browser does it: `ready` answers while the worker still starts, and a fetch passes a worker
+  // by until it takes the page over.
+  let controller: object | null = null
+  const passed: string[] = []
+  const container = Object.assign(new EventTarget(), {
+    ready: Promise.resolve({}),
+    get controller() {
+      return controller
+    },
+  })
+  const file = 'https://octy.test/start-assets/index-abc.js'
+  const outside = {
+    navigator: globalThis.navigator,
+    location: globalThis.location,
+    caches: globalThis.caches,
+    fetch: globalThis.fetch,
+  }
+  const entries = spyOn(performance, 'getEntriesByType').mockReturnValue([
+    { name: file },
+  ] as unknown as PerformanceEntryList)
+  set({
+    navigator: { serviceWorker: container },
+    location: { origin: 'https://octy.test' },
+    caches: { open: async () => ({ put: async () => undefined }) },
+    fetch: async (name: string) => {
+      if (controller) passed.push(name)
+      return new Response('')
+    },
+  })
+  let reloaded: boolean | undefined
+  try {
+    const keeping = keepPagesForOffline(async () => {
+      reloaded = reloads()
+    })
+    await new Promise((resolve) => setTimeout(resolve))
+    controller = {}
+    container.dispatchEvent(new Event('controllerchange'))
+    await keeping
+    expect(passed).toEqual([file, '/home'])
+    // Losing the connection while pages are fetched ahead costs nothing on screen; a page the person
+    // opens themselves still recovers from a new release.
+    expect(reloaded).toBe(false)
+    expect(reloads()).toBe(true)
+  } finally {
+    set(outside)
+    entries.mockRestore()
+  }
 })

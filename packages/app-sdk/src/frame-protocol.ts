@@ -3,7 +3,8 @@
  * third-party app does not run in Adea's page: the shell serves each of its views as a document
  * of its own, in an `<iframe sandbox="allow-scripts allow-forms">` with no `allow-same-origin`,
  * so the frame has an opaque origin and no way into Adea's DOM, cookies, storage or bridge. Its
- * Content-Security-Policy lets it reach only the hosts its `network:` grants name.
+ * Content-Security-Policy lets it reach only the hosts its `network:` grants name, and the page
+ * that holds it (frame-holder.ts) keeps it from navigating anywhere else.
  *
  * The frame talks to the window over one `MessagePort` the window hands it at boot. The window
  * answers calls with the app's `AppHost`, which checks every operation against the permissions the
@@ -94,6 +95,9 @@ export type FrameRequest = Readonly<{
 /** `localStorage` keys an app's frame set, or removed (null). Its other frames have keys too. */
 export type FrameStorageChanges = Readonly<Record<string, string | null>>
 
+/** What the shell keeps under one key of an app's storage (all its `localStorage`), as JSON bytes. */
+export const FRAME_LOCAL_STORAGE_LIMIT = 512 * 1024
+
 export type FrameResponse = Readonly<{
   status: number
   statusText: string
@@ -159,6 +163,9 @@ export const FRAME_CALL_NAMES: readonly FrameCallName[] = Object.freeze([
   'saveFile',
 ])
 
+/** A link the system may open for an app: web or mail (the shell checks it again). */
+export const isOpenableLink = (href: string): boolean => /^(?:https?:\/\/|mailto:)/i.test(href)
+
 /** The largest download a frame can hand the window, in bytes. */
 export const FRAME_SAVE_FILE_LIMIT = 64 * 1024 * 1024
 
@@ -208,10 +215,14 @@ export type FrameToWindow =
   | Readonly<{ type: 'ready' }>
   | Readonly<{ type: 'call'; id: number; name: FrameCallName; args: readonly unknown[] }>
   | Readonly<{ type: 'described'; descriptor: AppDescriptor }>
+  /** A command started; it takes as long as it needs until `done` or `failed`. */
+  | Readonly<{ type: 'running' }>
   | Readonly<{ type: 'done' }>
   | Readonly<{ type: 'failed'; message: string }>
   /** `editable`: the key was pressed in a text field, where some shortcuts leave it alone. */
   | Readonly<{ type: 'key'; key: FrameKey; editable: boolean }>
+  /** How tall the content of a widget or Settings page is now, in CSS pixels. */
+  | Readonly<{ type: 'height'; height: number }>
   /** The person pressed somewhere in the frame. */
   | Readonly<{ type: 'press' }>
 
@@ -220,6 +231,8 @@ export type WindowToFrame =
   | Readonly<{ type: 'reply'; id: number; ok: false; message: string }>
   | Readonly<{ type: 'state'; state: FrameState }>
   | Readonly<{ type: 'theme'; theme: FrameTheme }>
+  /** Another frame of the app changed the `localStorage` they share. */
+  | Readonly<{ type: 'storage'; changes: FrameStorageChanges }>
 
 const ID = /^[a-z][a-z0-9]*(-[a-z0-9]+){0,8}$/
 

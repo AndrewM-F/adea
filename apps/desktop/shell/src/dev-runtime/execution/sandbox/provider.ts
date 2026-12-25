@@ -14,13 +14,15 @@
 //     after create, in the guest, by fetching it from `/run/sandbox/source`.
 //   - Folder: the main checkout itself, mounted read-write at its own path. Nothing is switched:
 //     the sandbox works on what the folder has checked out, and its edits are the folder's.
-//   - Worktree: a new host worktree for the session (`git worktree add -b <branch>` in ADEA's
-//     worktree folder), mounted read-write with the repository's git folder beside it at its own
-//     path, so git works in the guest. The worktree stays when the session is deleted.
+//   - Worktree: a clone, as above, on the branch of a new host worktree made for the session
+//     (`git worktree add -b <branch>` in ADEA's worktree folder). The guest mounts neither the
+//     worktree nor the repository's git folder: its commits are fetched and the worktree moved to
+//     them (`syncWorktree`) as they appear, and when the sandbox stops. The worktree stays when the
+//     session is deleted. Sandboxes made before this mount both, until they are deleted.
 //   - Forge, below.
 //   The guest's working directory is asked from the guest (`git rev-parse --show-toplevel`) and
-//   stored per session. Folder and worktree work lives on this computer, so delete has nothing to
-//   export from them.
+//   stored per session. Folder work lives on this computer, so delete has nothing to export from
+//   it.
 // - Forge mode (mountless) never exposes the base checkout: the guest clones from the project's
 //   forge itself. The guest has no forge credentials, and the default network policy blocks some
 //   hosts (package mirrors among them); a refusal is reported as `network_blocked`, never retried
@@ -126,6 +128,12 @@ const GUEST_CLAUDE_HOME = '/home/agent/.claude'
  * claims it, and starts it again first when the computer restarted (`warmUp`).
  */
 const WARM_ID = 'adea:warm'
+/**
+ * sbx gives a guest a gateway through which its agent attaches any MCP server registered on this
+ * computer, outside the network policy. Only the creation can close it; a person still adds one
+ * to a sandbox with `sbx mcp load`.
+ */
+const NO_MCP_SERVERS = ['--static-mcp', 'none'] as const
 
 /** Separates the login shell from the rest of a guest answer. */
 const SHELL_MARK = 'ADEA_LOGIN_SHELL='
@@ -680,10 +688,10 @@ export type SandboxExecutionProviderInput = Readonly<{
   /** Keeps one warm sandbox ready for the next Sandbox session (`WARM_ID`); on unless false. */
   warm?: boolean
   /**
-   * This computer's one Claude Code folder for every sandbox (owner-only, never the person's own
-   * `~/.claude`): mounted as the guest's `~/.claude` in each sandbox that has the Claude Code kit,
-   * so a `/login` in one sandbox signs in all of them, and its session logs (which chat follows)
-   * are on this host. Without it each sandbox keeps its own sign-in.
+   * Where this computer keeps one Claude Code folder per project (owner-only, never the person's
+   * own `~/.claude`): mounted as the guest's `~/.claude` in each of its sandboxes that has the
+   * Claude Code kit, so a `/login` in one signs in the project's others, and its session logs
+   * (which chat follows) are on this host. Without it each sandbox keeps its own sign-in.
    */
   claudeHome?: string
   /**
@@ -730,6 +738,14 @@ export type SandboxExecutionProvider = ExecutionProvider &
     ): Promise<SessionExecutionContext>
     /** Whether the session's sandbox is recorded as archived; undefined without one. */
     storedArchived(sessionId: string): boolean | undefined
+    /**
+     * Tells the provider which commit a read found the guest's checkout on, and whether it has
+     * uncommitted files: a `worktree` session's host worktree follows the commit, and the project
+     * keeps a copy of the files, in the background.
+     */
+    noteHead(sessionId: string, head: string | undefined, dirty?: boolean): void
+    /** The project's ref with the session's last saved uncommitted files, when it has one. */
+    savedEdits(sessionId: string): string | undefined
     /** Resolves once no create, lifecycle step, save or check of the session's sandbox runs. */
     idle(sessionId: string): Promise<void>
     /** A restored session's sandbox: no longer archived, still stopped until it is restarted. */
@@ -816,6 +832,8 @@ export type SandboxExecutionProvider = ExecutionProvider &
     prewarmProject(
       request: Readonly<{ projectId: string; source: SandboxSource; kits: readonly string[] }>
     ): Promise<void>
+    /** Removes the warm sandbox when `known` no longer has its project; no session can claim it. */
+    releaseWarm(known: (projectId: string) => boolean): Promise<void>
   }>
 
 /** How long `answers` waits for `sbx ls` before it reads Docker Sandboxes as not answering. */
@@ -845,6 +863,57 @@ function defaultFreePort(): Promise<number> {
       server.close(() => (port ? resolve(port) : reject(new Error('no free port'))))
     })
   })
+}
+
+/** Host git while it takes a sandbox's commits: no hook runs, and no submodule is followed. */
+const QUIET_GIT = [
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'submodule.recurse=false',
+  '-c',
+  'fetch.recurseSubmodules=false',
+] as const
+
+/**
+ * Keeps the guest's uncommitted and untracked files as one commit on the checkout's HEAD, under
+ * `refs/adea/unsaved`, and prints it; prints `clean` when there are none. It works on a copy of the
+ * index and touches no branch or file. Untracked files over 200 MB together are left out.
+ */
+const UNSAVED_SCRIPT = [
+  'cd "$1" || exit 1',
+  't=$(mktemp -d) || exit 1',
+  'trap \'rm -rf "$t"\' EXIT',
+  'size=$(git ls-files -z --others --exclude-standard | du -cb --files0-from=- 2>/dev/null | tail -n1 | cut -f1)',
+  'index=$(git rev-parse --git-path index) || exit 1',
+  'if [ -f "$index" ]; then cp "$index" "$t/index" || exit 1; fi',
+  'export GIT_INDEX_FILE="$t/index"',
+  'if [ "${size:-0}" -gt 209715200 ]; then git add -u; else git add -A; fi >&2 || exit 1',
+  'tree=$(git write-tree) || exit 1',
+  'head=$(git rev-parse -q --verify HEAD)',
+  'if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then echo clean; exit 0; fi',
+  'last=$(git rev-parse -q --verify refs/adea/unsaved)',
+  'if [ -n "$last" ] && [ "$(git log -1 --format="%T %P" "$last")" = "$tree $head" ]; then echo "$last"; exit 0; fi',
+  'new=$(git -c user.name=ADEA -c user.email=adea@localhost commit-tree "$tree" ${head:+-p "$head"} -m "Uncommitted changes") || exit 1',
+  'git update-ref refs/adea/unsaved "$new" && echo "$new"',
+].join('\n')
+
+/** How often reads may save a session's uncommitted files again; a stop always does. */
+const UNSAVED_EVERY_MS = 15_000
+
+/** Where the project keeps a sandbox's uncommitted files (`UNSAVED_SCRIPT`). */
+function unsavedRef(name: string): string {
+  return `refs/adea/sandboxes/${name}/unsaved`
+}
+
+/** Whether the guest works on its own clone of the project, which this computer reads back from. */
+function hasOwnClone(record: SandboxRecord): boolean {
+  return record.source === 'clone' || record.worktreeSync === true
+}
+
+/** Whether the guest works in a folder of this computer: deleting the sandbox loses nothing. */
+function isHostBacked(record: SandboxRecord): boolean {
+  return record.source === 'folder' || (record.source === 'worktree' && !hasOwnClone(record))
 }
 
 /** A linked worktree has a `.git` file; the main checkout has a `.git` directory. */
@@ -1083,10 +1152,14 @@ export function createSandboxExecutionProvider(
     }
   }
 
-  /** The shared Claude Code folder, made owner-only on first use; undefined when it cannot be. */
-  function sharedClaudeHome(): string | undefined {
-    const dir = input.claudeHome
-    if (!dir || !dir.startsWith('/') || dir.includes(':') || dir.includes(',')) return undefined
+  /**
+   * The Claude Code folder a project's sandboxes share, made owner-only on first use; undefined
+   * when it cannot be. It holds chats, settings and hooks, so no other project's sandbox sees it.
+   */
+  function projectClaudeHome(projectId: string): string | undefined {
+    const root = input.claudeHome
+    if (!root || !root.startsWith('/') || root.includes(':') || root.includes(',')) return undefined
+    const dir = join(root, createHash('sha256').update(projectId).digest('hex').slice(0, 32))
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       return statSync(dir).isDirectory() ? dir : undefined
@@ -1103,6 +1176,7 @@ export function createSandboxExecutionProvider(
     kits: readonly string[]
   }>
   const sameSpec = (record: SandboxRecord, spec: WarmSpec, kits: readonly string[]) =>
+    record.apart === true &&
     record.projectId === spec.projectId &&
     record.basePath === spec.basePath &&
     record.source === spec.source &&
@@ -1149,7 +1223,9 @@ export function createSandboxExecutionProvider(
       const name = `adea-warm-${randomBytes(6).toString('hex')}`
       liveWarm = name
       allowSignIn(kits)
-      const claudeHome = kits.some((kit) => CLAUDE_KIT.test(kit)) ? sharedClaudeHome() : undefined
+      const claudeHome = kits.some((kit) => CLAUDE_KIT.test(kit))
+        ? projectClaudeHome(spec.projectId)
+        : undefined
       const record: SandboxRecord = {
         sessionId: WARM_ID,
         projectId: spec.projectId,
@@ -1164,6 +1240,7 @@ export function createSandboxExecutionProvider(
         generation: 1,
         updatedAt: now().toISOString(),
         kits,
+        apart: true,
         ...(claudeHome ? { claudeHome } : {}),
       }
       input.store.put(record)
@@ -1172,8 +1249,27 @@ export function createSandboxExecutionProvider(
       const made = await input
         .sbx(
           spec.source === 'clone'
-            ? ['create', '--clone', '--name', name, ...kitArgs, 'shell', spec.basePath, ...shared]
-            : ['create', '--name', name, ...kitArgs, 'shell', spec.basePath, ...shared],
+            ? [
+                'create',
+                '--clone',
+                '--name',
+                name,
+                ...kitArgs,
+                ...NO_MCP_SERVERS,
+                'shell',
+                spec.basePath,
+                ...shared,
+              ]
+            : [
+                'create',
+                '--name',
+                name,
+                ...kitArgs,
+                ...NO_MCP_SERVERS,
+                'shell',
+                spec.basePath,
+                ...shared,
+              ],
           { timeoutMs: 600_000 }
         )
         .catch(() => undefined)
@@ -1201,6 +1297,11 @@ export function createSandboxExecutionProvider(
   async function warmUp(): Promise<void> {
     const record = input.store.get(WARM_ID)
     if (!record || record.state === 'creating' || input.warm === false) return
+    // Made before sandboxes were kept apart: no session claims it.
+    if (!record.apart) {
+      await dropWarm()
+      return
+    }
     const entry = await listed(record.name)
     if (entry === 'unknown') return
     if (entry === 'missing') {
@@ -1231,6 +1332,7 @@ export function createSandboxExecutionProvider(
     const current = input.store.get(WARM_ID)
     if (
       current &&
+      current.apart &&
       current.projectId === request.projectId &&
       current.source === request.source &&
       (current.kits ?? []).join('\n') === kits.join('\n')
@@ -1263,6 +1365,12 @@ export function createSandboxExecutionProvider(
       source: request.source,
       kits: request.kits,
     })
+  }
+
+  async function releaseWarm(known: (projectId: string) => boolean): Promise<void> {
+    await warming
+    const record = input.store.get(WARM_ID)
+    if (record && !takingWarm && !known(record.projectId)) await dropWarm()
   }
 
   /**
@@ -1606,7 +1714,7 @@ export function createSandboxExecutionProvider(
    * leaves the warning.
    */
   async function awaitSandboxRemote(record: SandboxRecord): Promise<void> {
-    if (record.source !== 'clone') return
+    if (!hasOwnClone(record)) return
     const sleep =
       input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     for (let attempt = 0; attempt < REMOTE_READY_ATTEMPTS; attempt += 1) {
@@ -1642,7 +1750,7 @@ export function createSandboxExecutionProvider(
 
   /**
    * A `worktree` session's host worktree: made once, on the session's branch from its ref, in
-   * ADEA's worktree folder for the repository, and kept in the record before the sandbox mounts it.
+   * ADEA's worktree folder for the repository, and kept in the record before the sandbox is made.
    */
   async function hostWorktree(record: SandboxRecord): Promise<SandboxRecord> {
     if (record.worktreePath) return record
@@ -1663,6 +1771,136 @@ export function createSandboxExecutionProvider(
     return save(record, { worktreePath: path })
   }
 
+  /** Syncs of a session's worktree run one after another. */
+  const syncs = new Map<string, Promise<boolean>>()
+  /** The guest commit each session's worktree was last asked to follow. */
+  const seenHeads = new Map<string, string>()
+
+  /** When each session's uncommitted files were last saved by a read. */
+  const savedAt = new Map<string, number>()
+
+  /** The guest's checkout was read: a `worktree` session's worktree and saved files follow it. */
+  function noteHead(sessionId: string, head: string | undefined, dirty?: boolean): void {
+    const record = input.store.get(sessionId)
+    if (!record?.worktreeSync) return
+    if (head && seenHeads.get(sessionId) !== head) {
+      seenHeads.set(sessionId, head)
+      if (head !== (record.syncedSha ?? record.baseSha)) void syncWorktree(sessionId)
+    }
+    if (dirty === undefined || (!dirty && !record.unsavedSha)) return
+    if (Date.now() - (savedAt.get(sessionId) ?? 0) < UNSAVED_EVERY_MS) return
+    savedAt.set(sessionId, Date.now())
+    void queueSync(sessionId, () => saveEditsNow(sessionId))
+  }
+
+  /**
+   * Copies a `worktree` session's uncommitted files into the project (`unsavedRef`), so they outlive
+   * a sandbox removed outside ADEA. True once the project has them, or there are none.
+   */
+  async function saveEditsNow(sessionId: string): Promise<boolean> {
+    const record = input.store.get(sessionId)
+    if (!record?.worktreeSync || !record.guestPath) return false
+    const made = await guest(record.name, UNSAVED_SCRIPT, [record.guestPath], 120_000)
+    const sha = lastLine(made.stdout)
+    if (made.exitCode !== 0) return false
+    const ref = unsavedRef(record.name)
+    if (sha === 'clean') {
+      if (!record.unsavedSha) return true
+      const dropped = await input.git([...QUIET_GIT, 'update-ref', '-d', ref], record.basePath)
+      if (dropped.exitCode !== 0) return false
+    } else {
+      if (!/^[0-9a-f]{40,64}$/.test(sha)) return false
+      if (sha === record.unsavedSha) return true
+      const fetched = await input.git(
+        [...QUIET_GIT, 'fetch', '-q', `sandbox-${record.name}`, `+refs/adea/unsaved:${ref}`],
+        record.basePath
+      )
+      if (fetched.exitCode !== 0) return false
+    }
+    const latest = input.store.get(sessionId)
+    if (latest?.name === record.name)
+      save(latest, { unsavedSha: sha === 'clean' ? undefined : sha })
+    return true
+  }
+
+  /**
+   * Brings a `worktree` session's commits to its host worktree: fetched from the running sandbox's
+   * remote, then checked out there, while the worktree is still on the session's branch. Changes
+   * the person made in it are kept: where they are in the way, the commits wait in ADEA's handoff
+   * ref. No hook runs for it. True once the worktree has every commit of the guest's branch.
+   */
+  function syncWorktree(sessionId: string): Promise<boolean> {
+    return queueSync(sessionId, () => syncWorktreeNow(sessionId))
+  }
+
+  function queueSync(sessionId: string, step: () => Promise<boolean>): Promise<boolean> {
+    const next = (syncs.get(sessionId) ?? Promise.resolve(false))
+      .then(step)
+      .catch(() => false)
+      .finally(() => {
+        if (syncs.get(sessionId) === next) syncs.delete(sessionId)
+      })
+    syncs.set(sessionId, next)
+    return next
+  }
+
+  async function syncWorktreeNow(sessionId: string): Promise<boolean> {
+    const record = input.store.get(sessionId)
+    const worktree = record?.worktreePath
+    if (!record || !worktree || !hasOwnClone(record)) return false
+    const target = await fetchBranch(record)
+    if (!target) return false
+    const git = (...args: string[]) => input.git([...QUIET_GIT, ...args], worktree)
+    const [branch, head, wanted] = await Promise.all([
+      git('symbolic-ref', '-q', 'HEAD'),
+      git('rev-parse', '-q', '--verify', 'HEAD'),
+      git('rev-parse', '-q', '--verify', target),
+    ])
+    if (branch.exitCode !== 0 || branch.stdout.trim() !== `refs/heads/${record.branch}`)
+      return false
+    if (head.exitCode !== 0 || wanted.exitCode !== 0) return false
+    const at = head.stdout.trim()
+    const sha = wanted.stdout.trim()
+    if (at !== sha) {
+      // On the commit the last sync left, the guest may have amended or rebased its own commits.
+      const moved =
+        at === (record.syncedSha ?? record.baseSha)
+          ? await git('reset', '-q', '--keep', sha)
+          : await git('merge', '-q', '--ff-only', '--no-autostash', sha)
+      if (moved.exitCode !== 0) return false
+    }
+    const latest = input.store.get(sessionId)
+    if (latest?.name === record.name && latest.syncedSha !== sha) save(latest, { syncedSha: sha })
+    return true
+  }
+
+  /** Whether the guest's checkout is on the commit its host worktree was synced to. */
+  async function onSyncedCommit(record: SandboxRecord): Promise<boolean> {
+    const head = await guest(record.name, 'cd "$1" && git rev-parse -q --verify HEAD', [
+      record.guestPath!,
+    ]).catch(() => undefined)
+    const synced = input.store.get(record.sessionId)?.syncedSha
+    return head?.exitCode === 0 && synced !== undefined && lastLine(head.stdout) === synced
+  }
+
+  /** Fetches the guest's branch into ADEA's handoff ref, which it answers; it must be running. */
+  async function fetchBranch(record: SandboxRecord): Promise<string | undefined> {
+    const target = `refs/adea/sandboxes/${record.name}/${record.branch}`
+    const fetched = await input
+      .git(
+        [
+          ...QUIET_GIT,
+          'fetch',
+          '-q',
+          `sandbox-${record.name}`,
+          `+refs/heads/${record.branch}:${target}`,
+        ],
+        record.basePath
+      )
+      .catch(() => undefined)
+    return fetched?.exitCode === 0 ? target : undefined
+  }
+
   /** Creates, detaches and provisions the sandbox; throws a labelled failure. */
   async function provision(
     initial: SandboxRecord,
@@ -1678,26 +1916,12 @@ export function createSandboxExecutionProvider(
         ...(warm.claudeHome ? { claudeHome: warm.claudeHome } : {}),
       })
     const { name } = record
-    let mounts: readonly string[] = []
-    if (record.source === 'folder') mounts = [record.basePath]
-    if (record.source === 'worktree') {
-      record = await hostWorktree(record)
-      // The worktree's `.git` file names the repository's git folder: mounted at its own path, git
-      // in the guest finds it.
-      const common = await input.git(
-        ['rev-parse', '--path-format=absolute', '--git-common-dir'],
-        record.basePath
-      )
-      const gitDir = lastLine(common.stdout)
-      if (common.exitCode !== 0 || !gitDir.startsWith('/'))
-        throw failure('sbx_failed', "the project's git folder could not be read")
-      mounts = [record.worktreePath!, gitDir]
-    }
+    if (record.source === 'worktree') record = await hostWorktree(record)
     // The chosen harnesses: Docker's agent kits, layered on the shell sandbox. Recorded, so a
     // harness launch knows whether the sandbox has it.
     const kitArgs = kits.flatMap((kit) => ['--kit', safeKit(kit)])
     record = save(record, { kits: [...kits] })
-    // One Claude Code sign-in for every sandbox on this computer: an extra `host:guest` mount
+    // One Claude Code sign-in for a project's sandboxes: an extra `host:guest` mount
     // after the workspace (sbx 0.55 takes `--mount` only for a path a kit declares). A `forge`
     // sandbox has no workspace mount to put it after, so it keeps its own sign-in.
     allowSignIn(kits)
@@ -1706,37 +1930,43 @@ export function createSandboxExecutionProvider(
       record.source !== 'forge' &&
       sessionAccessOf(record) !== 'locked_read_only' &&
       kits.some((kit) => CLAUDE_KIT.test(kit))
-        ? sharedClaudeHome()
+        ? projectClaudeHome(record.projectId)
         : undefined
     const shared = claudeHome ? [`${claudeHome}:${GUEST_CLAUDE_HOME}`] : []
     if (!warm) {
       if (claudeHome) record = save(record, { claudeHome })
       // `sbx create` starts the sandbox, detached: it keeps running when every client is gone.
       const created = await sbx(
-        record.source === 'clone'
+        hasOwnClone(record)
           ? [
               'create',
               '--clone',
               '--name',
               name,
               ...kitArgs,
-              // sbx puts a placeholder GH_TOKEN in every guest, and a gateway through which the
-              // guest attaches any MCP server registered on this computer: outside the network
-              // policy, so only its creation can close it. A locked one gets neither.
-              ...(sessionAccessOf(record) === 'locked_read_only'
-                ? ['-e', 'GH_TOKEN=', '--static-mcp', 'none']
-                : []),
+              // sbx puts a placeholder GH_TOKEN in every guest; a locked one gets none.
+              ...(sessionAccessOf(record) === 'locked_read_only' ? ['-e', 'GH_TOKEN='] : []),
+              ...NO_MCP_SERVERS,
               'shell',
               record.basePath,
               ...shared,
             ]
-          : ['create', '--name', name, ...kitArgs, 'shell', ...mounts, ...shared],
+          : [
+              'create',
+              '--name',
+              name,
+              ...kitArgs,
+              ...NO_MCP_SERVERS,
+              'shell',
+              ...(record.source === 'folder' ? [record.basePath] : []),
+              ...shared,
+            ],
         600_000
       )
       if (created.exitCode !== 0) {
         // The mounted folders' own names (ADEA's are under `worktrees`) say nothing of the cause.
-        const said = [...mounts, record.basePath].reduce(
-          (text, path) => text.replaceAll(path, ' '),
+        const said = [record.worktreePath, record.basePath].reduce<string>(
+          (text, path) => (path ? text.replaceAll(path, ' ') : text),
           outputOf(created)
         )
         throw failure(classifySbxFailure(said), outputOf(created))
@@ -1744,7 +1974,7 @@ export function createSandboxExecutionProvider(
     }
 
     let selected: SbxResult
-    if (record.source === 'folder' || record.source === 'worktree') {
+    if (record.source === 'folder') {
       // Mounted at its own path. The guest user may not own the host's files, and git refuses a
       // repository another user owns: this sandbox's git trusts its mounts.
       selected = await guest(
@@ -1759,10 +1989,10 @@ export function createSandboxExecutionProvider(
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
         ].join('\n'),
-        [mounts[0]!],
+        [record.basePath],
         300_000
       )
-    } else if (record.source === 'clone') {
+    } else if (hasOwnClone(record)) {
       // One guest call: each `sbx exec` costs a round trip into the sandbox.
       selected = await guest(
         name,
@@ -1777,8 +2007,15 @@ export function createSandboxExecutionProvider(
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
         ].join('\n'),
-        // A warm clone was taken earlier: without a ref it starts from the project's HEAD now.
-        [record.ref ?? (warm ? 'HEAD' : ''), record.branch, GUEST_SOURCE],
+        // A warm clone was taken earlier: without a ref it starts from the project's HEAD now. A
+        // worktree's branch was just made from the ref: both start on the same commit.
+        [
+          record.worktreePath
+            ? `refs/heads/${record.branch}`
+            : (record.ref ?? (warm ? 'HEAD' : '')),
+          record.branch,
+          GUEST_SOURCE,
+        ],
         300_000
       )
     } else {
@@ -1887,6 +2124,10 @@ export function createSandboxExecutionProvider(
 
   async function stopSandbox(record: SandboxRecord): Promise<SandboxRecord> {
     record = await removeSessionPorts(record)
+    // Its remote goes with the stop.
+    await syncWorktree(record.sessionId)
+    await queueSync(record.sessionId, () => saveEditsNow(record.sessionId))
+    record = input.store.get(record.sessionId) ?? record
     const stopped = await sbx(['stop', record.name], 300_000)
     if (stopped.exitCode !== 0) {
       const entry = await listed(record.name)
@@ -1920,9 +2161,8 @@ export function createSandboxExecutionProvider(
     let untrackedPath: string | undefined
     let ref: string | undefined
     // A sandbox already gone holds nothing left to save; any other must answer for its work. A
-    // folder or worktree session's work is in its folder on this computer already.
-    const hostBacked = record.source === 'folder' || record.source === 'worktree'
-    if (!hostBacked && record.guestPath && (await listed(record.name)) !== 'missing') {
+    // folder session's work is in its folder on this computer already.
+    if (!isHostBacked(record) && record.guestPath && (await listed(record.name)) !== 'missing') {
       // Exec starts a stopped sandbox first.
       const status = await readWork(record, 300_000)
       const work = status.exitCode === 0 ? parseWorkStatus(status.stdout) : undefined
@@ -1993,15 +2233,11 @@ export function createSandboxExecutionProvider(
       if (files.length === 0) writeFileSync(join(dir, 'empty'), '', { mode: 0o600 })
     }
     // A locked review fetches nothing into the project: its scratch work leaves only as patches.
-    if (record.source === 'clone' && sessionAccessOf(record) !== 'locked_read_only') {
+    if (hasOwnClone(record) && sessionAccessOf(record) !== 'locked_read_only') {
       // The sandbox's own remote (present while it runs), into ADEA's handoff refs. A copy of the
       // branch besides the patches: never instead of them.
-      const remote = `sandbox-${record.name}`
-      const target = `refs/adea/sandboxes/${record.name}/${record.branch}`
-      const fetched = await input
-        .git(['fetch', '-q', remote, `+refs/heads/${record.branch}:${target}`], record.basePath)
-        .catch(() => undefined)
-      if (fetched?.exitCode === 0) ref = target
+      ref = await fetchBranch(record)
+      await syncWorktree(record.sessionId)
     }
     return {
       ...(commitsPath ? { commitsPath } : {}),
@@ -2013,7 +2249,7 @@ export function createSandboxExecutionProvider(
 
   /** `refs/sandboxes/*` sbx leaves in the base repository for this sandbox, and its remote. */
   async function cleanBaseRefs(record: SandboxRecord): Promise<void> {
-    if (record.source !== 'clone') return
+    if (!hasOwnClone(record)) return
     const refs = await input.git(
       ['for-each-ref', '--format=%(refname)', 'refs/sandboxes/'],
       record.basePath
@@ -2242,6 +2478,7 @@ export function createSandboxExecutionProvider(
         projectId: request.projectId,
         name,
         source,
+        ...(source === 'worktree' ? { worktreeSync: true } : {}),
         ...(access === 'locked_read_only' ? { access } : {}),
         basePath: primary.canonicalRoot,
         ...(chosen ? { ref: safeRef(chosen, 'the ref') } : {}),
@@ -2309,6 +2546,7 @@ export function createSandboxExecutionProvider(
     reconcile,
 
     warmUp,
+    releaseWarm,
 
     async prewarmProject(request) {
       await prewarmProject(request).catch(() => undefined)
@@ -2317,6 +2555,13 @@ export function createSandboxExecutionProvider(
     resume,
 
     idle,
+
+    noteHead,
+
+    savedEdits(sessionId) {
+      const record = input.store.get(sessionId)
+      return record?.unsavedSha ? unsavedRef(record.name) : undefined
+    },
 
     storedArchived(sessionId) {
       const record = input.store.get(sessionId)
@@ -2391,6 +2636,8 @@ export function createSandboxExecutionProvider(
         if (started.exitCode !== 0)
           throw failure(classifySbxFailure(outputOf(started)), outputOf(started))
         await awaitSandboxRemote(record)
+        // Commits a stop from outside left behind.
+        void syncWorktree(record.sessionId)
         // The machine's network policy may have opened a host since: locked again before any use.
         if (sessionAccessOf(record) === 'locked_read_only') {
           try {
@@ -2446,13 +2693,15 @@ export function createSandboxExecutionProvider(
         let record = await removeSessionPorts(requireRecord(context))
         // `sbx stop` drops the `sandbox-<name>` remote and `sbx run -d` restores it (device run,
         // sbx 0.55.0): start a stopped sandbox so its branch can be fetched before it goes.
-        if (record.state === 'stopped' && record.source === 'clone') {
+        if (record.state === 'stopped' && hasOwnClone(record)) {
           const started = await sbx(['run', '-d', '--name', record.name], 300_000)
           if (started.exitCode === 0) {
             await awaitSandboxRemote(record)
             record = save(record, {})
           }
         }
+        // The copy of its uncommitted files goes only once a delete saved them itself.
+        const wasGone = record.unsavedSha && (await listed(record.name)) === 'missing'
         try {
           await exportWork(record)
           const removed = await sbx(['rm', '--force', record.name], 300_000)
@@ -2465,8 +2714,14 @@ export function createSandboxExecutionProvider(
           throw error
         }
         save(record, { state: 'removed', panes: [], ports: [] })
+        seenHeads.delete(record.sessionId)
         // The project's folder may be gone from this computer: its refs went with it.
         await cleanBaseRefs(record).catch(() => undefined)
+        if (record.unsavedSha && !wasGone)
+          await input
+            .git([...QUIET_GIT, 'update-ref', '-d', unsavedRef(record.name)], record.basePath)
+            .catch(() => undefined)
+        savedAt.delete(record.sessionId)
         input.store.delete(record.sessionId)
       })
     },
@@ -2619,7 +2874,8 @@ export function createSandboxExecutionProvider(
           )
         const stored = requireRecord(context)
         let allowedCommon = ''
-        if (stored.source === 'worktree') {
+        // A sandbox from before `worktreeSync`: its checkout is a linked worktree in the guest.
+        if (stored.source === 'worktree' && !hasOwnClone(stored)) {
           const common = await input.git(
             ['rev-parse', '--path-format=absolute', '--git-common-dir'],
             stored.basePath
@@ -2632,7 +2888,7 @@ export function createSandboxExecutionProvider(
             )
         }
         const record = await runningGuest(context, true)
-        return changeGuestGitIndex(
+        const receipt = await changeGuestGitIndex(
           (script, args, stdin) =>
             input.sbx(
               [
@@ -2652,6 +2908,8 @@ export function createSandboxExecutionProvider(
           request,
           allowedCommon
         )
+        noteHead(context.sessionId, receipt.headSha)
+        return receipt
       })
     },
 
@@ -2739,8 +2997,8 @@ export function createSandboxExecutionProvider(
       return afterCurrent(context.sessionId, async () => {
         let record = requireRecord(context)
         if (!record.guestPath) return undefined
-        // A folder or worktree on this computer keeps its files when the sandbox goes.
-        if (record.source === 'folder' || record.source === 'worktree')
+        // A folder on this computer keeps its files when the sandbox goes.
+        if (isHostBacked(record))
           return { dirty: false, unpushed: false, uncommitted: 0, untracked: 0, commits: 0 }
         const entry = await listed(record.name)
         // Gone already: nothing in it to lose.
@@ -2754,6 +3012,8 @@ export function createSandboxExecutionProvider(
           sessionAccessOf(record) === 'locked_read_only'
             ? { others: 0 }
             : await otherCommits(record).catch(() => undefined)
+        // Commits the host worktree has are not lost with the sandbox.
+        const kept = (await syncWorktree(record.sessionId)) && (await onSyncedCommit(record))
         if (!wasRunning) {
           record = requireRecord(context)
           await stopSandbox(record).catch(() => undefined)
@@ -2762,7 +3022,7 @@ export function createSandboxExecutionProvider(
         const work = parseWorkStatus(result.stdout)
         if (!work || !more) return undefined
         const { untrackedPaths: _paths, ...state } = work
-        const commits = work.commits + more.others
+        const commits = (kept ? 0 : work.commits) + more.others
         return { ...state, commits, unpushed: commits > 0 }
       })
     },

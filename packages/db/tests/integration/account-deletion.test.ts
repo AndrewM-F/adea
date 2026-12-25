@@ -10,7 +10,7 @@ import {
   handleAuthRequest,
   type AccountDeletionHook,
 } from '@adea-ai/auth/server'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import {
   accountDeletionRefusal,
@@ -40,12 +40,18 @@ import {
   workspaceMemberships,
   workspaces,
 } from '../../src/schema'
-import { createWorkspaceInvitation } from '../../src/workspace-invitations'
+import {
+  acceptWorkspaceInvitation,
+  createWorkspaceInvitation,
+} from '../../src/workspace-invitations'
 import {
   addWorkspaceMembership,
   createWorkspaceWithOwner,
   ensureBootstrapWorkspaces,
   findWorkspaceMembership,
+  lockWorkspaceMembership,
+  removeWorkspaceMembership,
+  updateWorkspace,
 } from '../../src/workspaces'
 
 const connectionUrl = process.env.DATABASE_URL
@@ -277,6 +283,260 @@ describe.skipIf(!connectionUrl)('account deletion', () => {
       alreadyDeleted: true,
       membershipsRemoved: 0,
     })
+  })
+
+  /** A team of someone else's that `leaving` administers. */
+  async function teamOf(label: string) {
+    const leaving = await person(`${label}-leaving`)
+    const staying = await person(`${label}-staying`)
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      owner: staying.principal,
+      name: 'Team',
+      idempotencyKey: crypto.randomUUID(),
+    })
+    await addWorkspaceMembership(connection.db, workspace.id, leaving.principal, 'admin')
+    return { leaving, staying, workspace }
+  }
+
+  const invite = (
+    database: DatabaseConnection['db'],
+    workspaceId: string,
+    principal: Awaited<ReturnType<typeof person>>['principal']
+  ) =>
+    createWorkspaceInvitation(database, workspaceId, principal, {
+      email: `guest-${crypto.randomUUID()}@example.test`,
+      role: 'member',
+    })
+
+  const pendingInvitations = (workspaceId: string) =>
+    connection.db
+      .select({ invitedByUserId: workspaceInvitations.invitedByUserId })
+      .from(workspaceInvitations)
+      .where(
+        and(
+          eq(workspaceInvitations.workspaceId, workspaceId),
+          isNull(workspaceInvitations.revokedAt)
+        )
+      )
+
+  /** Runs `first`, then `finish` once `second` has started and settles or waits, in one transaction. */
+  async function overlapping<A, B>(
+    first: (transaction: DatabaseConnection['db']) => Promise<A>,
+    second: () => Promise<B>,
+    finish: (transaction: DatabaseConnection['db']) => Promise<unknown> = async () => undefined
+  ) {
+    const ready = Promise.withResolvers<number>()
+    const release = Promise.withResolvers<void>()
+    const held = connection.db.transaction(async (transaction) => {
+      const database = transaction as unknown as DatabaseConnection['db']
+      const value = await first(database)
+      const [row] = await transaction.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
+      ready.resolve(Number(row!.pid))
+      await release.promise
+      await finish(database)
+      return value
+    })
+    held.catch(ready.reject)
+    let settled = false
+    try {
+      const pid = await ready.promise
+      const pending = Promise.allSettled([second()]).then(([result]) => {
+        settled = true
+        return result
+      })
+      const waited = await waitsFor(pid, () => settled)
+      release.resolve()
+      await held
+      return { result: await pending, waited }
+    } finally {
+      release.resolve()
+      await held.catch(() => undefined)
+    }
+  }
+
+  /** Whether a backend waits for `pid`, by PostgreSQL's own wait graph; false once `done`. */
+  async function waitsFor(pid: number, done: () => boolean) {
+    for (let attempt = 0; attempt < 400 && !done(); attempt += 1) {
+      const [row] = await connection.db.execute<{ waiting: boolean }>(sql`
+        select exists (
+          select 1 from pg_stat_activity
+          where datname = current_database() and ${pid} = any(pg_blocking_pids(pid))
+        ) as waiting
+      `)
+      if (row?.waiting) return true
+      await Bun.sleep(10)
+    }
+    return false
+  }
+
+  test('leaving a workspace revokes the invitations and machines the person had there, and no others', async () => {
+    const { leaving, staying, workspace } = await teamOf('removal')
+    const other = await teamOf('removal-other')
+    await addWorkspaceMembership(connection.db, other.workspace.id, leaving.principal, 'admin')
+    const sent = await invite(connection.db, workspace.id, leaving.principal)
+    await invite(connection.db, workspace.id, staying.principal)
+    await invite(connection.db, other.workspace.id, leaving.principal)
+    const here = await pair(connection.db, workspace.id, leaving.principal.userId, 'removal-here')
+    const kept = [
+      await pair(connection.db, workspace.id, staying.principal.userId, 'removal-staying'),
+      await pair(connection.db, other.workspace.id, leaving.principal.userId, 'removal-elsewhere'),
+    ]
+    const open = await createRuntimeNodeChallenge(connection.db, {
+      createdByUserId: leaving.principal.userId,
+      kind: 'local_device',
+      nonce: crypto.randomUUID().replaceAll('-', ''),
+      purpose: 'pair',
+      runtimeNodeId: null,
+      workspaceId: workspace.id,
+    })
+
+    expect(await removeWorkspaceMembership(connection.db, workspace.id, leaving.principal)).toBe(
+      true
+    )
+
+    expect(await pendingInvitations(workspace.id)).toEqual([
+      { invitedByUserId: staying.principal.userId },
+    ])
+    expect(await pendingInvitations(other.workspace.id)).toHaveLength(1)
+    expect(await readRuntimeNodeServiceTrust(connection.db, here.signingKeyId)).toBeNull()
+    for (const machine of kept)
+      expect(await readRuntimeNodeServiceTrust(connection.db, machine.signingKeyId)).not.toBeNull()
+    expect(
+      await connection.db
+        .select({ id: runtimeNodeChallenges.id })
+        .from(runtimeNodeChallenges)
+        .where(eq(runtimeNodeChallenges.id, open.challengeId))
+    ).toEqual([])
+    const events = await listWorkspaceEventsAfter(connection.db, workspace.id, 0)
+    expect(events.find((event) => event.eventType === 'runtime_node.revoked')?.payload).toEqual({
+      actorUserId: leaving.principal.userId,
+      reason: 'membership removed',
+      runtimeNodeId: here.node.id,
+    })
+    expect(
+      events.find((event) => event.eventType === 'workspace.invitation_revoked')?.payload
+    ).toEqual({ actorUserId: leaving.principal.userId, invitationId: sent.invitation.id })
+  })
+
+  test('an invitation or a pairing in flight is revoked by the removal that waits for it', async () => {
+    const { leaving, workspace } = await teamOf('removal-waits')
+    const invited = await overlapping(
+      (transaction) => invite(transaction, workspace.id, leaving.principal),
+      () => removeWorkspaceMembership(connection.db, workspace.id, leaving.principal)
+    )
+    expect(invited).toEqual({ result: { status: 'fulfilled', value: true }, waited: true })
+    expect(await pendingInvitations(workspace.id)).toEqual([])
+
+    await addWorkspaceMembership(connection.db, workspace.id, leaving.principal, 'admin')
+    const challenge = await createRuntimeNodeChallenge(connection.db, {
+      createdByUserId: leaving.principal.userId,
+      kind: 'local_device',
+      nonce: crypto.randomUUID().replaceAll('-', ''),
+      purpose: 'pair',
+      runtimeNodeId: null,
+      workspaceId: workspace.id,
+    })
+    const paired = await overlapping(
+      (transaction) =>
+        registerRuntimeNode(transaction, {
+          challengeId: challenge.challengeId,
+          displayName: 'In flight',
+          keys: [
+            { algorithm: 'ed25519', publicKey: fakeKey('in-flight-sign'), role: 'signing' },
+            {
+              algorithm: 'x25519',
+              publicKey: fakeKey('in-flight-enc'),
+              role: 'command_encryption',
+            },
+          ],
+          kind: 'local_device',
+          ownerUserId: leaving.principal.userId,
+          platform: 'macOS 26.0 arm64',
+          softwareVersion: '0.115.0',
+          workspaceId: workspace.id,
+        }),
+      () => removeWorkspaceMembership(connection.db, workspace.id, leaving.principal)
+    )
+    expect(paired).toEqual({ result: { status: 'fulfilled', value: true }, waited: true })
+    expect(
+      await connection.db
+        .select({ pairingState: runtimeNodes.pairingState })
+        .from(runtimeNodes)
+        .where(eq(runtimeNodes.workspaceId, workspace.id))
+    ).toEqual([{ pairingState: 'revoked' }])
+  })
+
+  test('an invitation that starts while its sender leaves is refused', async () => {
+    const { leaving, workspace } = await teamOf('removal-first')
+    const { result, waited } = await overlapping(
+      (transaction) => removeWorkspaceMembership(transaction, workspace.id, leaving.principal),
+      () => invite(connection.db, workspace.id, leaving.principal)
+    )
+    expect(waited).toBe(true)
+    expect(result).toMatchObject({ status: 'rejected' })
+    expect(await pendingInvitations(workspace.id)).toEqual([])
+  })
+
+  test('an invitation that starts while its sender deletes the account is refused', async () => {
+    const { leaving, workspace } = await teamOf('deletion-first')
+    const { result, waited } = await overlapping(
+      (transaction) => deleteAccountForAuthIdentity(transaction, leaving.identity),
+      () => invite(connection.db, workspace.id, leaving.principal)
+    )
+    expect(waited).toBe(true)
+    expect(result).toMatchObject({ status: 'rejected' })
+    expect(await pendingInvitations(workspace.id)).toEqual([])
+  })
+
+  test('an invitation accepted while its reader deletes the account is refused', async () => {
+    const { leaving, staying, workspace } = await teamOf('accept-late')
+    await removeWorkspaceMembership(connection.db, workspace.id, leaving.principal)
+    const email = `leaving-${crypto.randomUUID()}@example.test`
+    const { token } = await createWorkspaceInvitation(
+      connection.db,
+      workspace.id,
+      staying.principal,
+      { email, role: 'member' }
+    )
+    const { result, waited } = await overlapping(
+      (transaction) => deleteAccountForAuthIdentity(transaction, leaving.identity),
+      () => acceptWorkspaceInvitation(connection.db, leaving.principal, { email, token })
+    )
+    expect(waited).toBe(true)
+    expect(result).toMatchObject({ status: 'rejected' })
+    expect(
+      await connection.db
+        .select({ id: workspaceMemberships.id })
+        .from(workspaceMemberships)
+        .where(
+          and(
+            eq(workspaceMemberships.workspaceId, workspace.id),
+            eq(workspaceMemberships.userId, leaving.principal.userId)
+          )
+        )
+    ).toEqual([])
+  })
+
+  test('a removal finishes while a rename by the same person waits for it', async () => {
+    const { leaving, workspace } = await teamOf('removal-rename')
+    await pair(connection.db, workspace.id, leaving.principal.userId, 'removal-rename')
+    // The rename holds the workspace row and waits for the membership; the removal then appends
+    // its events to that workspace.
+    const { result, waited } = await overlapping(
+      (transaction) =>
+        transaction.transaction((inner) =>
+          lockWorkspaceMembership(inner, workspace.id, leaving.principal.userId, 'revoke')
+        ),
+      () =>
+        updateWorkspace(connection.db, workspace.id, leaving.principal, {
+          expectedVersion: workspace.version,
+          update: { name: 'Renamed' },
+        }),
+      (transaction) => removeWorkspaceMembership(transaction, workspace.id, leaving.principal)
+    )
+    expect(waited).toBe(true)
+    expect(result).toMatchObject({ reason: { message: 'Workspace unavailable' } })
+    expect(await findWorkspaceMembership(connection.db, workspace.id, leaving.principal)).toBeNull()
   })
 
   test('refuses, and changes nothing, while the account owns another workspace', async () => {

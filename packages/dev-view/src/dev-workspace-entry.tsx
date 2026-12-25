@@ -44,13 +44,13 @@ import {
   createMemo,
   flush,
   getOwner,
-  lazy,
   onCleanup,
   onSettled,
   runWithOwner,
   untrack,
   type Accessor,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
 import {
@@ -107,7 +107,7 @@ import { chooseSplitPlacement } from './layout/placement'
 import type { DevPaneActionHandlers } from './layout/layout-view'
 import type { RunningPane } from './layout/close-running-panes'
 import { AgentPaneSurface } from './layout/agent-pane-surface'
-import { paneTerminalInput, typeInClickedPane } from './layout/pane-keyboard'
+import { focusPaneFrame, paneTerminalInput, typeInClickedPane } from './layout/pane-keyboard'
 import { agentTerminalMarks, paneAgentSurface, paneAgentTerminal } from './layout/pane-agents'
 import type { EndedPaneAgent } from './terminal/toolbar-menus'
 import type { LayoutStorage } from './layout/storage'
@@ -166,8 +166,9 @@ import {
   sameTerminalLeafView,
 } from './terminal/terminal-leaf-view'
 import {
+  createSelectionNotices,
   resolveDevSelection,
-  selectionRecoveryNotice,
+  requestedProjectRemoved,
   selectableDevProjects,
   sameDevSelection,
   type DevSelection,
@@ -243,6 +244,7 @@ import { Toolbar } from '@adea-ai/ui/components/ui/toolbar'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
+import { loadTerminals, RuntimeTerminalPane } from './terminal/lazy-terminal-pane'
 import { onIdleSessionsSlept } from './sleep/sleep-preference'
 
 // Keep the sidebar and runtime controls independent of the central split
@@ -250,18 +252,24 @@ import { onIdleSessionsSlept } from './sleep/sleep-preference'
 const DevLayoutView = lazy(() =>
   import('./layout/layout-view').then((module) => ({ default: module.DevLayoutView }))
 )
-const DevNameDialog = lazy(() =>
-  import('./sidebar/dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
+const DevNameDialog = lazy(
+  () => import('./sidebar/dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog })),
+  { dismiss: (props) => props.onClose() }
 )
 // Shown only when this computer's keyring cannot be used (Linux), so its copy loads then (adea#364).
-const SessionWakeNotice = lazy(() =>
-  import('./sleep/session-wake-notice').then((module) => ({ default: module.SessionWakeNotice }))
+const SessionWakeNotice = lazy(
+  () =>
+    import('./sleep/session-wake-notice').then((module) => ({ default: module.SessionWakeNotice })),
+  { quiet: true }
 )
-const CloseRunningPanes = lazy(() =>
-  import('./sidebar/dev-nav-dialogs').then((module) => ({ default: module.CloseRunningPanes }))
+const CloseRunningPanes = lazy(
+  () =>
+    import('./sidebar/dev-nav-dialogs').then((module) => ({ default: module.CloseRunningPanes })),
+  { dismiss: (props) => props.onCancel() }
 )
-const KeyringNotice = lazy(() =>
-  import('./keyring-notice').then((module) => ({ default: module.KeyringNotice }))
+const KeyringNotice = lazy(
+  () => import('./keyring-notice').then((module) => ({ default: module.KeyringNotice })),
+  { quiet: true }
 )
 // Moving focus or a divider by direction, and evening panes out, load on the first such shortcut.
 const directionalLayout = () => import('./layout/directional')
@@ -447,6 +455,8 @@ export type DevHarnessTerminalLaunch =
       message: string
       /** Nothing to launch: no harness is installed on this machine, so a shell opens instead. */
       noHarness?: true
+      /** The person's harness is installed, but only they can start it (its sign-in), so a shell opens. */
+      unstarted?: Readonly<{ name: string; signedOut: boolean }>
       /** The session's folder was refused (replaced, access removed, missing): no shell opens. */
       folderRefused?: true
       /** The harness asked for is not one the host starts (its sign-in unverified): it is typed. */
@@ -546,8 +556,9 @@ const SourceControlPane = lazy(() =>
 const EditorDeck = lazy(() =>
   import('./editor/editor-deck').then((module) => ({ default: module.EditorDeck }))
 )
-const PeerFileEditor = lazy(() =>
-  import('./editor/editor-deck').then((module) => ({ default: module.CodeEditor }))
+const PeerFileEditor = lazy(
+  () => import('./editor/editor-deck').then((module) => ({ default: module.CodeEditor })),
+  { dismiss: (props) => props.onClose?.() }
 )
 const LocationFilesPane = lazy(() =>
   import('./locations/folder-panel').then((module) => ({ default: module.LocationFilesPane }))
@@ -578,13 +589,7 @@ const LocationTerminalPane = lazy(() =>
     default: module.LocationTerminalPane,
   }))
 )
-const RuntimeTerminalPane = lazy(() =>
-  import('./terminal/runtime-terminal-pane').then((module) => ({
-    default: module.RuntimeTerminalPane,
-  }))
-)
 
-const loadTerminals = () => import('./terminal/runtime-terminal-pane')
 const loadSessionRunTerminal = () => import('./terminal/session-run-terminal')
 
 /** The pane's close button, which the close's ask points at; else the pane itself. */
@@ -615,7 +620,7 @@ function focusPaneElement(leafId: string, options: { typing?: boolean | 'file' }
         : undefined)
     input?.focus()
     // Also when the editor cannot take them: it is still loading, or its preview is shown.
-    if (!input || input !== document.activeElement) target?.focus()
+    if (target && (!input || input !== document.activeElement)) focusPaneFrame(target)
   })
 }
 
@@ -1549,16 +1554,24 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   createEffect(selectedSession, () => {
     setTerminalCloseOutcome(undefined)
   })
+  const selectionNotice = createSelectionNotices()
+  /** The projects this window has shown, so one that goes away reads as removed, not as a bad link. */
+  const shownProjects = new Set<string>()
+  const requestRemoved = () =>
+    requestedProjectRemoved(selection(), requestedProjectId(), shownProjects)
   createEffect(
     () => ({
-      // A defaulting mount (no requested IDs) is silent; recovery notices apply
-      // only when a stored or deep-linked selection actually failed to resolve.
-      hadRequest: Boolean(requestedProjectId() || requestedSessionId()),
+      // A project removed here is not a link that failed, so nothing is asked for.
+      requested: requestRemoved()
+        ? {}
+        : {
+            requestedProjectId: requestedProjectId(),
+            requestedSessionId: requestedSessionId(),
+          },
       result: selection(),
     }),
-    ({ hadRequest, result }) => {
-      if (result.status !== 'recovered' || !hadRequest) return
-      const notice = selectionRecoveryNotice(result.reason)
+    ({ requested, result }) => {
+      const notice = selectionNotice(requested, result)
       if (!notice) return
       // Latch the visible notice before the reporting effect below records
       // the corrected selection, so the banner cannot unmount in the same
@@ -1582,7 +1595,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   createEffect(
     () => {
       const result = selection()
-      if (result.status === 'empty') return undefined
+      // The last project was removed: the store and the address stop asking for it.
+      if (result.status === 'empty')
+        return requestRemoved() ? { projectId: '', sessionId: null } : undefined
       // A project_empty recovery keeps the requested session record — the
       // selection did not move to a live session.
       const sessionId = result.runtimeSessionId || requestedSessionId() || null
@@ -1591,11 +1606,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     (resolved) => {
       if (!resolved) return
       const { projectId, sessionId } = resolved
+      if (projectId) shownProjects.add(projectId)
       // The store is compared as last written, not tracked: this effect is its writer. A fresh
       // snapshot for each test, since a new project clears the session in the same tick.
       const store = workspaceStore.getState()
       if (workspaceStore.snapshot().selectedDevProjectId !== projectId)
-        store.setSelectedDevProjectId(projectId)
+        store.setSelectedDevProjectId(projectId || null)
       if (sessionId && workspaceStore.snapshot().selectedRuntimeSessionId !== sessionId)
         store.setSelectedRuntimeSessionId(sessionId)
       props.onSelectionChange?.({ projectId, sessionId })
@@ -2057,6 +2073,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             notifyInfo('No harness is installed. Opening a shell.', {
               key: 'dev-new-terminal',
               description: 'Install one from the terminal menu.',
+            })
+          } else if (result.unstarted) {
+            const { name, signedOut } = result.unstarted
+            const text = signedOut
+              ? `${name} isn’t signed in. Opening a shell.`
+              : `${name} can’t be started for you. Opening a shell.`
+            setAnnouncement(text)
+            notifyInfo(text, {
+              key: 'dev-new-terminal',
+              description: `Start it from the terminal menu${signedOut ? ' to sign in' : ''}.`,
             })
           } else if (result.folderRefused) {
             // A shell would be refused for the same folder: say why once, and open nothing.
@@ -2981,7 +3007,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     props.onSelectionChange?.({ projectId, sessionId })
   }
   let openAddProjectPanel: ((machine?: string) => void) | undefined
-  /** Registered by the sidebar: ⌘⇧N opens its New worktree popover (no-op with worktrees off). */
+  /** Registered by the sidebar: ⌘⇧N opens its New worktree popover, with worktrees off too. */
   let openNewWorktree: (() => void) | undefined
   /** Registered by the sidebar: the selected worktree's Project actions palette (adea#396). */
   let openProjectActions: (() => void) | undefined
@@ -3881,6 +3907,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         'dev-workspace--right-full': !props.utilityHostOwnedByShell && rightFullWidth(),
       })}
     >
+      <h1 class="visually-hidden">Dev view</h1>
       {/* In the shell's top bar the session tabs take the row the view's actions used to fill;
           direct hosts keep them above the center panes. */}
       <Show
@@ -3969,7 +3996,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       runtimeSessionId={
                         browseCheckoutId() ? undefined : selectedSession() || undefined
                       }
-                      projectSelected={!fixtureMode() && Boolean(selectedProject())}
                       sessionToolLabel={(tool) => {
                         if (browseCheckoutId() || fixtureMode()) return undefined
                         const result = sessionTool(tool)
@@ -3981,6 +4007,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       guestPath={browseCheckoutId() ? undefined : sandboxGuestPath()}
                       guestPending={!browseCheckoutId() && sandboxGuestPending()}
                       sessionWorktreeId={filesWorktreeId()}
+                      projectSelected={Boolean(selectedProject()) && !fixtureMode()}
                       location={browseCheckoutId() ? undefined : selectedLocation()}
                       scope={activeScope()}
                       openPath={openEditorPathFor(filesWorktreeId())}

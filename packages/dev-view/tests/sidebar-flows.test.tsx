@@ -545,6 +545,25 @@ describe('a dialog closed while its work is still running', () => {
       expect(titles).toEqual(refused ? ['The title could not be kept.'] : [])
     })
 
+  test('the New worktree shortcut opens its popover with worktrees off, ready to type', async () => {
+    let shortcut: (() => void) | undefined
+    const view = mount({
+      answers: { 'dev.gitbutler.status': () => ({ ...WORKTREES_ON, worktrees: false }) },
+      props: { registerNewWorktree: (open: () => void) => (shortcut = open) },
+    })
+    const row = () => view.container.querySelector('[data-slot="dev-new-worktree-row"]')
+    await settle()
+    expect(row()).toBeNull()
+    shortcut!()
+    await settle()
+    const name = popoverForm()?.querySelector('input')
+    expect(name).toBeTruthy()
+    expect(document.activeElement).toBe(name!)
+    await escape()
+    expect(popoverForm()).toBeNull()
+    expect(row()).toBeNull()
+  })
+
   test('the New worktree popover keeps what was typed after it was opened again', async () => {
     let finish: (() => void) | undefined
     const view = mount({
@@ -880,6 +899,41 @@ test('each reason a worktree cannot be deleted is said on its own', async () => 
   await settle()
   const said = [...document.querySelectorAll('[data-dev-confirm-blockers]')]
   expect(said.map((line) => line.textContent?.trim())).toEqual(reasons)
+})
+
+const savedGroup = (body: Body) => ({ pinned: false, order: 0, members: [], ...body, version: 1 })
+test("a session tab's menu adds its session to a group", async () => {
+  let groups = [savedGroup({ id: 'grp-1', name: 'Release' })]
+  const view = mount({
+    tabs: true,
+    worktrees: [primary('wt-main', 'repo-1'), managed('wt-1', 'one')],
+    sessions: [session('ses-1', 'wt-1', 'One')],
+    selected: 'ses-1',
+    answers: {
+      'dev.gitbutler.status': () => WORKTREES_ON,
+      'dev.sessionGroup.list': () => ({ items: groups }),
+      'dev.sessionGroup.put': (body) => {
+        groups = [savedGroup({ ...body, id: 'grp-1' })]
+        return groups[0]
+      },
+    },
+  })
+  await settle()
+  const openGroups = async () => {
+    view.tabsMount
+      .querySelector('[data-dev-session-tab="wt-1"]')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await settle()
+    await press(menuItem('Add to group'))
+  }
+  await openGroups()
+  await press(menuItem('Release'))
+  expect(groups[0]).toMatchObject({ name: 'Release', members: [{ runtimeSessionId: 'ses-1' }] })
+  await openGroups()
+  // The group it is in now is no longer offered; a new one is made as from the row.
+  expect(menuItem('Release')).toBeUndefined()
+  await press(menuItem('New group…'))
+  expect(form()?.textContent).toContain('Group name')
 })
 
 test("a task folder's worktrees are listed as soon as they are made", async () => {

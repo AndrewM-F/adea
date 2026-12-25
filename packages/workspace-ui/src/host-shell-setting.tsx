@@ -4,13 +4,11 @@
 // fact of the host, so the machine's Execution page shows it too.
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import {
-  listShellProfiles,
   resolveDefaultShellProfileId,
   setDefaultShellProfile,
   toolbarPreferences,
   updateToolbarPreferences,
 } from '@adea-ai/dev-view/terminal-preferences'
-import type { ShellProfile } from '@adea-ai/types/dev-runtime'
 import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -21,24 +19,14 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Check, ChevronDown } from '@lucide/solid'
-import { createSignal, For, onSettled, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
+
+import { createShellProfiles } from './shell-profiles'
 
 const LOGIN_SHELL = ''
 
 export function HostShellSetting(props: { runtime?: DevRuntimeService }) {
-  const [profiles, setProfiles] = createSignal<readonly ShellProfile[] | undefined>()
-  onSettled(() => {
-    const runtime = props.runtime
-    const scope = runtime?.preferenceScope?.()
-    if (!runtime || !scope) {
-      setProfiles([])
-      return
-    }
-    void listShellProfiles({ execute: (command) => runtime.execute(command), scope }).then(
-      setProfiles,
-      () => setProfiles([])
-    )
-  })
+  const profiles = createShellProfiles(() => props.runtime)
   const loginShell = () => profiles()?.find((profile) => profile.login)
   const choices = () => [
     {

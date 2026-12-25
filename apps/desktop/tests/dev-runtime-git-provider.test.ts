@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -872,6 +873,27 @@ describe('local git provider', () => {
     )
     expect(stale.ok).toBe(false)
     if (!stale.ok) expect(stale.error.code).toBe('stale_generation')
+  })
+
+  test('a moved project folder is named as missing, not as a missing git', async () => {
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const target = { kind: 'worktree', id: WORKTREE_ID, generation: 2 } as const
+    renameSync(repoPath, `${repoPath}-moved`)
+    try {
+      for (const command of [
+        makeCommand('dev.git.status', { worktreeId: WORKTREE_ID, limit: 10 }, target),
+        makeCommand('dev.git.history', { worktreeId: WORKTREE_ID, limit: 10 }, target),
+      ]) {
+        const reply = await execute(channel, authority, command)
+        expect(reply.ok ? undefined : reply.error).toMatchObject({
+          code: 'not_found',
+          message: `Project folder is missing: ${repoPath}`,
+        })
+      }
+    } finally {
+      renameSync(`${repoPath}-moved`, repoPath)
+    }
   })
 
   test('hunk staging is a plan/commit pair that applies one hunk of a multi-hunk file', async () => {

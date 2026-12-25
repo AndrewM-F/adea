@@ -10,7 +10,11 @@
 // - A sandbox stopped under the session (a Docker Sandboxes restart) reads as stopped with a
 //   `restart` action; restart starts the same sandbox again.
 // - Files, search and Source control reads go to the guest through the guest bridge.
-import type { DevError, FileWriteResult } from '../../../../../../../packages/types/src/dev-runtime'
+import type {
+  DevError,
+  FileWriteResult,
+  GitStatus,
+} from '../../../../../../../packages/types/src/dev-runtime'
 import {
   ExecutionError,
   type SessionAccess,
@@ -65,6 +69,8 @@ export type SandboxSessionsInput = Readonly<{
    * without one, the project of the newest session) when Sandbox is its default, else undefined.
    */
   sandboxDefaultProject?: (projectId?: string) => string | undefined
+  /** Whether this computer still has the project. */
+  hasProject?: (projectId: string) => boolean
   platform?: NodeJS.Platform
   /** Milliseconds now (tests). */
   now?: () => number
@@ -93,6 +99,8 @@ export type SandboxSessions = Readonly<{
    * effort: called at start, after a preferences save and when a project's mode changes.
    */
   prewarm(projectId?: string): void
+  /** Removes a warm sandbox left for a project this computer no longer has. Never throws. */
+  releaseWarm(): Promise<void>
   /** Resolves once the session's sandbox is made or failed (tests, and a terminal asked early). */
   settled(sessionId: string): Promise<void>
   status(sessionId: string): Promise<SandboxSessionReport>
@@ -335,6 +343,17 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
         state: 'failed',
         failure: { code: 'sandbox_missing', message: 'The session sandbox is gone.' },
       })
+    if (context.state === 'failed') {
+      const saved = input.provider.savedEdits(sessionId)
+      const detail = saved ? await input.provider.status(context).catch(() => undefined) : undefined
+      if (detail?.state === 'missing')
+        return report(sessionId, context, {
+          failure: {
+            code: 'sandbox_missing',
+            message: `The session's sandbox was removed outside ADEA. Its last saved uncommitted files are in the project: git show ${saved}`,
+          },
+        })
+    }
     if (context.state !== 'stopped') return report(sessionId, context)
     const detail = await input.provider.status(context).catch(() => undefined)
     return report(sessionId, context, {
@@ -416,6 +435,11 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
           kits: input.kits?.() ?? [],
         })
         .catch(() => undefined)
+    },
+
+    async releaseWarm() {
+      const known = input.hasProject
+      if (known) await input.provider.releaseWarm(known).catch(() => undefined)
     },
 
     followArchive,
@@ -535,6 +559,10 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
             'stale_generation',
             'The sandbox changed during the read. Refresh the session.'
           )
+        if (request.operation === 'dev.git.status') {
+          const { headSha, entries } = value as GitStatus
+          input.provider.noteHead(sessionId, headSha, entries.length > 0)
+        }
         return { operation: request.operation, value }
       } catch (error) {
         throw sandboxDevError(error)

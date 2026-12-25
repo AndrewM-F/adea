@@ -22,10 +22,9 @@ test('plugin loading reports progress outside busy decorative placeholders', asy
   expect(await status.evaluate((node) => node.closest('[aria-busy="true"]'))).toBeNull()
   await expect(loadingSurface).toHaveCount(1)
   await page.evaluate(() => window.pluginsLoadingHarness.complete())
-  await expect(status).toHaveText('0 plugins')
+  await expect(status).toHaveText('1 plugin')
   expect(await element!.evaluate((node) => node.isConnected)).toBe(true)
   await expect(loadingSurface).toHaveCount(0)
-  await expect(dialog.getByText('No matching plugins')).toBeVisible()
   const filter = dialog.getByRole('button', { name: 'Filter', exact: true })
   await filter.click()
   await expect(page.getByRole('menu')).toBeVisible()
@@ -37,6 +36,7 @@ test('plugin loading reports progress outside busy decorative placeholders', asy
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(filter).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.getByText('No matching plugins')).toBeVisible()
   await filter.click()
   await expect(page.getByRole('menuitemradio', { name: 'Skills', exact: true })).toHaveAttribute(
     'aria-checked',

@@ -322,7 +322,8 @@ export interface DesktopSessionVault {
 export interface DesktopSessionBroker {
   exchange(input: DesktopSessionExchangeInput): Promise<DesktopSession>
   logout(session: DesktopSession): Promise<void>
-  refresh(session: DesktopSession): Promise<DesktopSession>
+  /** `refused`: Adea has just refused this credential, so an earlier answer is not reused. */
+  refresh(session: DesktopSession, refused?: boolean): Promise<DesktopSession>
   revoke(session: DesktopSession): Promise<void>
 }
 
@@ -494,6 +495,23 @@ export function createDesktopSessionManager({
     return { ended, status: 'unauthenticated' as const }
   }
 
+  async function refreshSaved(
+    stored: DesktopSession,
+    refused = false
+  ): Promise<DesktopSessionState> {
+    try {
+      const session = await broker.refresh(stored, refused)
+      await persistSession(session)
+      return { session, status: 'authenticated' as const }
+    } catch (error) {
+      // Only Adea's own definitive refusal signs out. A timeout, a 5xx (a Worker over its CPU
+      // limit), a proxy's page or any other surprise keeps the session for the next try.
+      if (error instanceof DesktopSessionRefusalError && endsDesktopSession(error.reason))
+        return forget(error.reason)
+      return { reason: 'network_unavailable' as const, status: 'offline' as const }
+    }
+  }
+
   async function persistSession(session: DesktopSession) {
     await vault.save(session).catch(() => undefined)
   }
@@ -532,17 +550,30 @@ export function createDesktopSessionManager({
         const stored = decodeDesktopSession(value)
         if (!stored) return forget('stored_invalid')
         if (Date.parse(stored.expiresAt) <= Date.now()) return forget('local_expiry')
+        return refreshSaved(stored)
+      })
+    },
+    /**
+     * Checks a sign-in while the app is open, after Adea refused one of its requests. A credential
+     * the vault has since replaced (another window refreshed it, or signed in again) is the answer
+     * as it is; the refused one is refreshed, and forgotten only when Adea refuses that for good.
+     * An empty vault with a refused credential is a sign-in that has already ended.
+     */
+    recheck(refused: DesktopSession): Promise<DesktopSessionState> {
+      return serialize(async () => {
+        let value: unknown
         try {
-          const session = await broker.refresh(stored)
-          await persistSession(session)
-          return { session, status: 'authenticated' as const }
-        } catch (error) {
-          // Only Adea's own definitive refusal signs out. A timeout, a 5xx (a Worker over its CPU
-          // limit), a proxy's page or any other surprise keeps the session for the next try.
-          if (error instanceof DesktopSessionRefusalError && endsDesktopSession(error.reason))
-            return forget(error.reason)
-          return { reason: 'network_unavailable' as const, status: 'offline' as const }
+          value = await loadVaultForStartup()
+        } catch {
+          return { reason: 'vault_unavailable' as const, status: 'offline' as const }
         }
+        if (value === vaultLoadTimedOut)
+          return { reason: 'vault_unavailable' as const, status: 'offline' as const }
+        const stored = decodeDesktopSession(value)
+        if (!stored) return { ended: 'refused' as const, status: 'unauthenticated' as const }
+        if (stored.sessionId !== refused.sessionId || stored.credential !== refused.credential)
+          return { session: stored, status: 'authenticated' as const }
+        return refreshSaved(stored, true)
       })
     },
     revoke(): Promise<void> {

@@ -4,7 +4,7 @@
 // (Linux) it replaces the CEF helpers with the framework's build that exposes
 // Electrobun's bridges to the main frame only, and from the framework release that
 // carries it, it does the same for the macOS WKWebView and Windows WebView2 native
-// wrappers (verify-release-payload.mjs refuses the stock ones). Adea then drops CEF's
+// wrappers (verify-release-payload.ts refuses the stock ones). Adea then drops CEF's
 // non-English locale packs (prune-cef-locales.ts; nothing to do without CEF), on Linux its symbol
 // tables and second copies of its data files (slim-cef.ts), and on macOS adds its privacy usage
 // descriptions to the app's Info.plist (privacy-usage-descriptions.ts). It also stops Electrobun's

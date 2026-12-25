@@ -35,6 +35,7 @@ export function AgentView() {
             deepLink={entry()?.deepLink}
             onBootstrapFallbackChange={entry()?.onBootstrapFallbackChange}
             onConsumeDeepLink={entry()?.onConsumeDeepLink}
+            onConversationShown={entry()?.onConversationShown}
             onOpenTaskBoard={openTaskBoard()}
             onOpenProject={entry()?.onOpenProject}
             onOpenSettingsSection={entry()?.onOpenSettingsSection}

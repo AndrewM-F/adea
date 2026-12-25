@@ -27,7 +27,10 @@ type Family = 'claude-code' | 'pi' | 'opencode' | 'codex' | 'gemini'
 const PROFILE_A = '00000000-0000-4000-8000-0000000000a1'
 const PROFILE_B = '00000000-0000-4000-8000-0000000000b2'
 
-function fixture(family: Family, options: { acp?: boolean; profiles?: boolean } = {}) {
+function fixture(
+  family: Family,
+  options: { acp?: boolean; profiles?: boolean; sandbox?: boolean } = {}
+) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-handoff-'))
   dirs.push(dataDir)
   const scope: Scope = {
@@ -116,6 +119,7 @@ function fixture(family: Family, options: { acp?: boolean; profiles?: boolean } 
       session = next
     },
     resolveWorktreeRoot: () => dataDir,
+    ...(options.sandbox ? { sandboxHarnessView: () => null } : {}),
     isolateNativeConfig: async (request) => {
       probes.push(request.env)
       return { ok: true, args: [], env: {} }
@@ -258,6 +262,19 @@ describe('launch under a provider account', () => {
       await refusal(signedOut.launch({ attachTerminal: true, providerProfileId: PROFILE_B }))
     ).toMatchObject({ code: 'auth_required' })
     expect(signedOut.terminals).toHaveLength(0)
+  })
+
+  test('a Sandbox session refuses a picked account: its harness signs in inside the guest', async () => {
+    const { launch, terminals } = fixture('claude-code', { sandbox: true })
+    await expect(
+      launch({ attachTerminal: true, providerProfileId: PROFILE_A })
+    ).rejects.toMatchObject({
+      code: 'capability_unavailable',
+      message: expect.stringContaining('System sign-in'),
+    })
+    expect(terminals).toHaveLength(0)
+    await launch({ attachTerminal: true })
+    expect(terminals).toHaveLength(1)
   })
 
   test("a key in the person's environment never stands in for the picked account", async () => {

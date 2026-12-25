@@ -10,12 +10,13 @@ import {
   createMemo,
   createSignal,
   flush,
-  lazy,
   Loading,
+  onCleanup,
   onSettled,
   Show,
   untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type ComponentProps } from '@solidjs/web'
 import {
   keptData,
@@ -23,13 +24,13 @@ import {
   useChannelActivityQuery,
   usePrefetchChannelMessages,
   useSettleTask,
+  useChannelQuery,
   useTaskQuery,
 } from '@adea-ai/data'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
 import { focusDropped } from './keep-focus'
-import { OpenArtifact } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
 import { channelReadsUnread } from './conversation-read-state'
 import { createMachineConnection } from './machine-connection'
@@ -44,23 +45,24 @@ import {
 } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { octyDefaultPayer } from './octy-payer'
-import { createTaskAgentRunner, type TaskPayerRequest } from './task-agent-runner'
-import { publishTaskRunNotes } from './task-run-notes'
+import { startWhenIdle, whileLoaded } from './load-when-idle'
+import type { TaskPayerRequest } from './task-agent-runner'
+import { publishTaskRunNotes, publishTaskWaitingNotes, taskRunNote } from './task-run-notes'
+import { taskWaitingNotes } from './task-waiting'
 import { agentMemoryService } from './agent-memory-service'
 import {
   agentModelProfilesService,
   createAgentWithModelProfile,
 } from './agent-model-profiles-service'
-import { createOctyProactiveRunner } from './octy-proactive-runner'
-import { startExternalAgentCarrier, watchWaitingLinks } from './external-agent-carrier'
 import { externalAgentService } from './external-agent-labels'
 import { setTaskReviewRequired, taskReviewRequired } from './task-review-preference'
 import { TaskBoardSurface } from './task-board-surface'
+import { channelLinkGone } from './channel-link'
 import { nextUnlistedTask, unlistedTaskFailure, type UnlistedTask } from './unlisted-task'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { agentChatChannel, conversationStranded } from './agent-view-surface'
-import { changeAttachments, keepAttachments, keptOpenings } from './composer-keep'
+import { changeAttachments, keepAttachments, keptHost, keptOpenings } from './composer-keep'
 import {
   agentViewConversations,
   DEFAULT_DIRECT_TITLE,
@@ -75,6 +77,7 @@ import {
 } from './new-conversation-model'
 import type { RoamAgentOps } from './roam/areas'
 import type { RoamChatHost, RoamChatOps } from './roam/chat-host'
+import { RoamPane } from './roam/pane-surface'
 import { createReplacedChats } from './roam/replaced-chats'
 import { RoamRouteProvider, type RoamRoute } from './roam/route'
 import { createRoamHost, openRoamSession, type RoamOpened } from './roam/session-host'
@@ -122,28 +125,34 @@ function AgentRoster(props: ComponentProps<typeof LazyAgentRoster>) {
 const SyncedSurface = lazy(() =>
   import('./synced-surface').then((module) => ({ default: module.SyncedSurface }))
 )
-const RoamPane = lazy(() =>
-  import('./roam/roam-pane').then((module) => ({ default: module.RoamPane }))
-)
 const RoamShellLink = lazy(() =>
   import('./roam/shell-link').then((module) => ({ default: module.RoamShellLink }))
 )
 const RoamSessionList = lazy(() =>
   import('./roam/session-list').then((module) => ({ default: module.RoamSessionList }))
 )
-const ConversationDetailsDialog = lazy(() =>
-  import('./conversation-details').then((module) => ({
-    default: module.ConversationDetailsDialog,
-  }))
+// An Artifact opens over the pane from search or a message.
+const OpenArtifact = lazy(() =>
+  import('./artifact-detail').then((module) => ({ default: module.OpenArtifact }))
+)
+const ConversationDetailsDialog = lazy(
+  () =>
+    import('./conversation-details').then((module) => ({
+      default: module.ConversationDetailsDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 // The payer gate for a task Octy is about to start loads when one first asks.
-const TaskPayerDialog = lazy(() =>
-  import('./task-payer-dialog').then((module) => ({ default: module.TaskPayerDialog }))
+const TaskPayerDialog = lazy(
+  () => import('./task-payer-dialog').then((module) => ({ default: module.TaskPayerDialog })),
+  { dismiss: (props) => props.onAnswer(false) }
 )
-const WorkspaceSearchDialog = lazy(() =>
-  import('./workspace-utility-dialogs').then((module) => ({
-    default: module.WorkspaceSearchDialog,
-  }))
+const WorkspaceSearchDialog = lazy(
+  () =>
+    import('./workspace-utility-dialogs').then((module) => ({
+      default: module.WorkspaceSearchDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 
 type DialogId = 'conversation-search' | 'details' | 'search' | null
@@ -176,6 +185,7 @@ const clearStartedDraft = (created: boolean, start: NewConversationStart) => {
     start.submission.bodyText
   )
   if (nextDraft !== undefined) store.setDraft(NEW_CONVERSATION_DRAFT, nextDraft)
+  if (created) keptHost.set(undefined)
 }
 
 export function ConventionalWorkspaceShell(props: {
@@ -202,6 +212,8 @@ export function ConventionalWorkspaceShell(props: {
   onOpenSettingsSection?: (section: string) => boolean
   /** Called after a deep link applies — the host removes its params. */
   onConsumeDeepLink?: () => void
+  /** Told which conversation is on screen, or none when it is left, covered or closed. */
+  onConversationShown?: (channelId: string | undefined) => void
   /**
    * Reports whether this shell renders its bootstrap fallback (skeleton or
    * error) instead of the workspace with its contextual sidebar. Hosts with a
@@ -227,9 +239,13 @@ export function ConventionalWorkspaceShell(props: {
   const active = useViewActive()
   const controller = useWorkspaceController(services()?.client)
   // On the desktop, this machine's lead takes the board's queued tasks (task-agent-runner.ts).
+  // Octy runs for owners and admins only, so a member's machine takes none: each try would be
+  // refused after opening one more empty conversation.
   const taskRunnerEnabled = () =>
-    services()?.app?.platform === 'desktop' && Boolean(services()?.client)
-  // Review before Done is the runner's to apply, so the board offers it only beside the runner.
+    services()?.app?.platform === 'desktop' &&
+    Boolean(services()?.client) &&
+    !controller.activeWorkspace?.tasksReadOnly
+  // Review before Completed is the runner's to apply, so the board offers it only beside the runner.
   const taskReview = { required: taskReviewRequired, onChange: setTaskReviewRequired }
   const boardReview = createMemo(() => (taskRunnerEnabled() ? taskReview : undefined))
   // A task Octy is about to start waits on the same payer gate as a chat turn: one request at a
@@ -246,74 +262,96 @@ export function ConventionalWorkspaceShell(props: {
       if (pending && pending.request.workspaceId !== workspaceId) pending.answer(false)
     }
   )
-  const taskRunner = createTaskAgentRunner({
-    client: services()?.client ?? createApiClient(),
-    enabled: taskRunnerEnabled,
-    workspaceId: () => controller.workspaceId,
-    tasks: () => controller.tasks,
-    lead: () => controller.agents.find((agent) => agent.isWorkspaceLead),
-    review: taskReviewRequired,
-    takesLeadTurns: (channelId) => {
-      const channel = controller.channels.find(({ id }) => id === channelId)
-      return channel && channel.kind === 'direct_agent'
-    },
-    conversationSequence: (channelId) =>
-      controller.readState.find((entry) => entry.channelId === channelId)?.latestTopLevelSequence,
-    userId: () => sessionIdentity(),
-    refresh: controller.refreshTasks,
-    settle: settleTask,
-    onConversation: controller.refreshChannels,
-    onNotes: publishTaskRunNotes,
-    // The task's turn asks for the workspace's lead model and payer, as a chat turn on "Default".
-    modelSelections: async (workspaceId, key) => {
-      const client = services()?.client
-      if (!client) return undefined
-      const { createLeadModelRequestResolver } = await import('./lead-chat')
-      return createLeadModelRequestResolver(client).resolve(workspaceId, key, {}, () => true)
-    },
-    payer: octyDefaultPayer,
-    confirmPayer: (request) =>
-      new Promise<boolean>((resolve) => {
-        setPayerRequest({
-          request,
-          answer: (confirmed) => {
-            setPayerRequest(undefined)
-            resolve(confirmed)
-          },
-        })
-      }),
-    // Kanban cards queued for Octy are unattended starts: they wait while its background work is
-    // paused (adea#442).
-    backgroundHold: () => {
-      const automations = services()?.automations
-      if (!automations?.background) return undefined
-      return (workspaceId, lead) =>
-        automations.background?.(workspaceId, { id: lead.id, lead: true }) ??
-        Promise.reject(new Error('automations_unsupported'))
-    },
-  })
-  // Octy's morning brief and check-ins (adea#446): built-in automations on this machine's host,
-  // whose finished runs post in Octy's own conversation while its background work is on.
+  createEffect(
+    () =>
+      taskWaitingNotes(
+        controller.tasks ?? [],
+        controller.agents.find((agent) => agent.isWorkspaceLead)?.id,
+        controller.activeWorkspace?.tasksReadOnly
+          ? 'owner_or_admin'
+          : taskRunnerEnabled()
+            ? 'here'
+            : 'own_computer'
+      ),
+    publishTaskWaitingNotes
+  )
+  onCleanup(() => publishTaskWaitingNotes(new Map()))
   const leadAgent = () => controller.agents.find((agent) => agent.isWorkspaceLead)
-  createOctyProactiveRunner({
-    client: services()?.client ?? createApiClient(),
-    automations: () => services()?.automations,
-    enabled: taskRunnerEnabled,
-    workspaceId: () => controller.workspaceId,
-    lead: leadAgent,
-    channelId: () => {
-      const lead = leadAgent()
-      return lead
-        ? controller.navigation().directAgentChannels.find((channel) => channel.agentId === lead.id)
-            ?.id
-        : undefined
-    },
-    backgroundHold: () => {
-      const automations = services()?.automations
-      if (!automations?.background) return undefined
-      return (workspaceId, lead) =>
-        automations.background?.(workspaceId, { id: lead.id, lead: true }) ??
-        Promise.reject(new Error('automations_unsupported'))
+  startWhenIdle({
+    wanted: () => taskRunnerEnabled() && Boolean(controller.workspaceId),
+    load: () => import('./unattended-work'),
+    start: ({ createOctyProactiveRunner, createTaskAgentRunner }) => {
+      createTaskAgentRunner({
+        client: services()?.client ?? createApiClient(),
+        enabled: taskRunnerEnabled,
+        workspaceId: () => controller.workspaceId,
+        tasks: () => controller.tasks,
+        lead: () => controller.agents.find((agent) => agent.isWorkspaceLead),
+        review: taskReviewRequired,
+        takesLeadTurns: (channelId) => {
+          const channel = controller.channels.find(({ id }) => id === channelId)
+          return channel && channel.kind === 'direct_agent'
+        },
+        conversationSequence: (channelId) =>
+          controller.readState.find((entry) => entry.channelId === channelId)
+            ?.latestTopLevelSequence,
+        userId: () => sessionIdentity(),
+        refresh: controller.refreshTasks,
+        settle: settleTask,
+        onConversation: controller.refreshChannels,
+        onNotes: publishTaskRunNotes,
+        // The task's turn asks for the workspace's lead model and payer, as a chat turn on "Default".
+        modelSelections: async (workspaceId, key) => {
+          const client = services()?.client
+          if (!client) return undefined
+          const { createLeadModelRequestResolver } = await import('./lead-chat')
+          return createLeadModelRequestResolver(client).resolve(workspaceId, key, {}, () => true)
+        },
+        payer: octyDefaultPayer,
+        confirmPayer: (request) =>
+          new Promise<boolean>((resolve) => {
+            setPayerRequest({
+              request,
+              answer: (confirmed) => {
+                setPayerRequest(undefined)
+                resolve(confirmed)
+              },
+            })
+          }),
+        // Kanban cards queued for Octy are unattended starts: they wait while its background work is
+        // paused (adea#442).
+        backgroundHold: () => {
+          const automations = services()?.automations
+          if (!automations?.background) return undefined
+          return (workspaceId, lead) =>
+            automations.background?.(workspaceId, { id: lead.id, lead: true }) ??
+            Promise.reject(new Error('automations_unsupported'))
+        },
+      })
+      // Octy's morning brief and check-ins (adea#446): built-in automations on this machine's host,
+      // whose finished runs post in Octy's own conversation while its background work is on.
+      createOctyProactiveRunner({
+        client: services()?.client ?? createApiClient(),
+        automations: () => services()?.automations,
+        enabled: taskRunnerEnabled,
+        workspaceId: () => controller.workspaceId,
+        lead: leadAgent,
+        channelId: () => {
+          const lead = leadAgent()
+          return lead
+            ? controller
+                .navigation()
+                .directAgentChannels.find((channel) => channel.agentId === lead.id)?.id
+            : undefined
+        },
+        backgroundHold: () => {
+          const automations = services()?.automations
+          if (!automations?.background) return undefined
+          return (workspaceId, lead) =>
+            automations.background?.(workspaceId, { id: lead.id, lead: true }) ??
+            Promise.reject(new Error('automations_unsupported'))
+        },
+      })
     },
   })
   const prefetchChannelMessages = usePrefetchChannelMessages(
@@ -519,19 +557,23 @@ export function ConventionalWorkspaceShell(props: {
     ([client, workspaceId]) => {
       if (!workspaceId || client.hasLocalAgent(workspaceId)) return
       if (!client.canLinkExternalAgents(workspaceId)) return
-      return startExternalAgentCarrier({
-        client,
-        workspaceId,
-        channels: () => untrack(() => controller.channels),
-        agents: () => untrack(() => controller.agents),
-        latestSequence: (channelId) =>
-          untrack(
-            () =>
-              controller.readState.find((entry) => entry.channelId === channelId)
-                ?.latestTopLevelSequence
-          ),
-        activity: () => untrack(() => messageActivity.dataUpdatedAt),
-      })
+      return whileLoaded(
+        () => import('./external-agent-carrier'),
+        ({ startExternalAgentCarrier }) =>
+          startExternalAgentCarrier({
+            client,
+            workspaceId,
+            channels: () => untrack(() => controller.channels),
+            agents: () => untrack(() => controller.agents),
+            latestSequence: (channelId) =>
+              untrack(
+                () =>
+                  controller.readState.find((entry) => entry.channelId === channelId)
+                    ?.latestTopLevelSequence
+              ),
+            activity: () => untrack(() => messageActivity.dataUpdatedAt),
+          })
+      )
     }
   )
 
@@ -546,12 +588,16 @@ export function ConventionalWorkspaceShell(props: {
       ] as const,
     ([client, workspaceId, waiting]) => {
       if (!workspaceId || !waiting || !client.canLinkExternalAgents(workspaceId)) return
-      return watchWaitingLinks({
-        client,
-        workspaceId,
-        agentIds: waiting.split(' '),
-        onAnswered: () => void controller.refreshAgents(),
-      })
+      return whileLoaded(
+        () => import('./external-agent-carrier'),
+        ({ watchWaitingLinks }) =>
+          watchWaitingLinks({
+            client,
+            workspaceId,
+            agentIds: waiting.split(' '),
+            onAnswered: () => void controller.refreshAgents(),
+          })
+      )
     }
   )
 
@@ -660,6 +706,13 @@ export function ConventionalWorkspaceShell(props: {
     !roamHost.opened()
       ? controller.selectedChannel
       : undefined
+  createEffect(
+    () => (active() ? shownConversation()?.id : undefined),
+    (channelId) => {
+      props.onConversationShown?.(channelId)
+    }
+  )
+  onCleanup(() => props.onConversationShown?.(undefined))
   // Deleted conversations stay in the list through their Undo: nothing here offers one as open.
   const [deletingIds, setDeletingIds] = createSignal<ReadonlySet<string>>(new Set())
   const notDeleted = (channels: readonly ChannelSummary[]) =>
@@ -738,7 +791,7 @@ export function ConventionalWorkspaceShell(props: {
     // Another paired machine may run Octy; its chats stay with it.
     if (!octyRunsHere(workspaceId)) return false
     const { createChatHost } = await import('./roam/chat-host')
-    chatHost ??= createChatHost()
+    chatHost ??= createChatHost(undefined, keptHost)
     const started = await chatHost.start(
       workspaceId,
       roam as unknown as RoamConnection<RoamChatOps>,
@@ -962,6 +1015,18 @@ export function ConventionalWorkspaceShell(props: {
     if (!task || task.lifecycleState === 'archived') return tasks
     return tasks.some(({ id }) => id === task.id) ? tasks : [task, ...tasks]
   })
+  // The list holds the active conversations: a link to any other is read by itself, once the list
+  // is in, to tell one that is gone from one the list has yet to show.
+  const unlistedChannelRead = useChannelQuery(
+    services()?.client ?? createApiClient(),
+    () => controller.workspaceId,
+    () => {
+      const query: WorkspaceDeepLink = active() ? deepLinkQuery() : {}
+      if (!query.channel || !controller.channelsLoaded) return undefined
+      if (query.workspace && query.workspace !== controller.workspaceId) return undefined
+      return controller.channels.some(({ id }) => id === query.channel) ? undefined : query.channel
+    }
+  )
   const consumeDeepLink = () => {
     if (props.onConsumeDeepLink) {
       props.onConsumeDeepLink()
@@ -989,13 +1054,26 @@ export function ConventionalWorkspaceShell(props: {
                   lifecycleState: readTask()?.lifecycleState,
                 })
               : undefined,
+            channelGone: channelLinkGone({
+              error: unlistedChannelRead.error,
+              lifecycleState: keptData(unlistedChannelRead)?.channel.lifecycleState,
+            }),
             // Which chats Roam replaced shows only once the agents are read.
             waiting: replaced.on() && !replaced.known(),
           }
         : undefined,
     (input) => {
       if (!input) return
-      const { query, workspaceId, channels, channelsLoaded, tasks, taskFailure, waiting } = input
+      const {
+        query,
+        workspaceId,
+        channels,
+        channelsLoaded,
+        channelGone,
+        tasks,
+        taskFailure,
+        waiting,
+      } = input
       // A link to another workspace the member belongs to (an accepted
       // invitation opens `/?workspace=<id>`) switches to it first; an unknown id
       // is ignored by selectWorkspace.
@@ -1022,6 +1100,8 @@ export function ConventionalWorkspaceShell(props: {
       } else if (taskId && tasks.some(({ id }) => id === taskId)) {
         workspaceStore.getState().setSelectedTaskId(taskId)
         setSurface('tasks')
+      } else if (channelId && !taskId && channelGone) {
+        notifyError('This conversation is no longer available', { key: 'channel-link' })
       } else if (taskId && !channelId && taskFailure) {
         notifyError(taskFailure, { key: 'task-link' })
       } else return
@@ -1139,7 +1219,7 @@ export function ConventionalWorkspaceShell(props: {
       privateContent={services()?.privateContent}
       projects={controller.projects}
       review={boardReview()}
-      runNote={taskRunner.note}
+      runNote={taskRunNote}
       selectedTaskId={selectedTaskId()}
       tasks={boardTasks()}
       tasksReadOnly={controller.activeWorkspace?.tasksReadOnly}
@@ -1251,6 +1331,9 @@ export function ConventionalWorkspaceShell(props: {
                           <SyncedSurface
                             library={desktopSynced() ?? syncedLibrary(controller.workspaceId!)}
                             machines={machineSelection(controller.workspaceId!)?.machines ?? []}
+                            {...(props.services?.account?.authenticated === false
+                              ? { onSignIn: props.services.account.onSignIn }
+                              : {})}
                           />
                         </Loading>
                       </Show>
@@ -1606,19 +1689,17 @@ export function ConventionalWorkspaceShell(props: {
                       data-kept-hidden={chatShown() ? undefined : ''}
                     >
                       <Show when={roamHost.opened()} fallback={chatPane()}>
-                        <Loading fallback={<LoadingBar label="Opening the conversation" />}>
-                          <RoamRouteProvider value={() => props.roamRoute}>
-                            <RoamPane
-                              host={roamHost}
-                              onBack={() =>
-                                // Nothing behind it but the same chat.
-                                selectedReplaced() ? setSurface('agents') : roamHost.open(undefined)
-                              }
-                              client={controller.client}
-                              workspaceId={controller.workspaceId!}
-                            />
-                          </RoamRouteProvider>
-                        </Loading>
+                        <RoamRouteProvider value={() => props.roamRoute}>
+                          <RoamPane
+                            host={roamHost}
+                            onBack={() =>
+                              // Nothing behind it but the same chat.
+                              selectedReplaced() ? setSurface('agents') : roamHost.open(undefined)
+                            }
+                            client={controller.client}
+                            workspaceId={controller.workspaceId!}
+                          />
+                        </RoamRouteProvider>
                       </Show>
                     </div>
                   </Show>
@@ -1634,18 +1715,20 @@ export function ConventionalWorkspaceShell(props: {
               }
             >
               {(artifactId) => (
-                <OpenArtifact
-                  artifactId={artifactId()}
-                  artifacts={controller.artifacts}
-                  client={controller.client}
-                  workspaceId={controller.workspaceId!}
-                  dismiss={() => setSelectedArtifactId(null)}
-                  openTask={(taskId) => {
-                    workspaceStore.getState().setSelectedTaskId(taskId)
-                    setSurface('tasks')
-                    setSelectedArtifactId(null)
-                  }}
-                />
+                <Loading fallback={<LoadingBar label="Opening Artifact" />}>
+                  <OpenArtifact
+                    artifactId={artifactId()}
+                    artifacts={controller.artifacts}
+                    client={controller.client}
+                    workspaceId={controller.workspaceId!}
+                    dismiss={() => setSelectedArtifactId(null)}
+                    openTask={(taskId) => {
+                      workspaceStore.getState().setSelectedTaskId(taskId)
+                      setSurface('tasks')
+                      setSelectedArtifactId(null)
+                    }}
+                  />
+                </Loading>
               )}
             </Show>
           </Show>

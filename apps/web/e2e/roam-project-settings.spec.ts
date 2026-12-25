@@ -26,7 +26,7 @@ for (const [name, viewport] of [
     await page.locator('select[aria-label="Settings for"]').selectOption('shop')
     const commands = page.getByRole('switch', { name: 'Coding tools: Run commands' })
     await expect(commands).toBeDisabled()
-    await page.getByRole('button', { name: 'Change here', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Change here: Coding tools', exact: true }).click()
     await expect(commands).toBeEnabled()
 
     const width = await page.evaluate(() => document.documentElement.scrollWidth)

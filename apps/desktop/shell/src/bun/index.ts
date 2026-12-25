@@ -47,13 +47,23 @@ import {
   resolveCloudOrigin,
   shellRouteIdleTimeoutSeconds,
 } from '../cloud-proxy'
-import { appWindowIdOf, createAppWindows, type AppWindowFrame } from '../app-windows'
+import {
+  appWindowIdOf,
+  createAppWindows,
+  mainWindowFrame,
+  type AppWindowFrame,
+} from '../app-windows'
 import { createPickerRunner, createWindowCaptureHost } from '../window-capture'
-import { electrobunDisplays, electrobunGlobalShortcuts } from '../app-window-native'
+import {
+  bringWindowForward,
+  electrobunDisplays,
+  electrobunGlobalShortcuts,
+} from '../app-window-native'
 import { createWindowEventRate, electrobunWindowEventTimer } from '../window-event-rate'
-import { createMacPermissionService } from '../desktop-permissions'
+import { createHostCommandRunner, createMacPermissionService } from '../desktop-permissions'
 import { envPath } from '../env-path'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
+import { quitOnHangup } from '../hangup-signal'
 import { installStandardApplicationMenu, menuActionHandler, menuVariantFrom } from '../native-menu'
 import { createShellLog } from '../shell-log'
 import {
@@ -69,6 +79,7 @@ import {
 import { ADEA_REPOSITORY, createCommandSurface, type BridgeResult } from '../commands'
 import { createDesktopUpdater, createUpdater } from '@adea-ai/app-framework/desktop-updater'
 import { migrateRetiredUpdateChannel } from '../update-channel-migration'
+import { settleUpdateLaunch } from '../update-launch'
 import { guardPiRuntimeUpdates, releaseFeedPiRuntime } from '../update-pi-runtime-guard'
 import { readPiStoreRuntime } from '../pi-device/pi-store-runtime'
 import { readPackagedVersion } from '@adea-ai/app-framework/app-bundle'
@@ -155,13 +166,18 @@ import {
   createHarnessRunNotificationPublisher,
   type RunNotificationPublisher,
 } from '../notifications/harness-run-notifications'
+import {
+  createDesktopNotices,
+  createNoticeOpens,
+  DESKTOP_NOTICE_OPEN_EVENT,
+} from '../notifications/desktop-notices'
+import { announceAgentUpdate, createHeldWaits, heldRun } from '../notifications/held-waits'
 import { requestNativeAskpassNotification } from '../notifications/askpass-notifications'
 import { installForegroundNotificationPresenter } from '../mac-permissions-native'
 import {
   chimesWithoutNotification,
   createCompletionSoundPlayer,
   deliverRunNotification,
-  observedKinds,
 } from '../notifications/completion-sound'
 import {
   readNotificationPreferences,
@@ -247,9 +263,9 @@ import { createAppCoreHost } from '../herdr-core'
 import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
 import {
-  appLauncherPath,
   installShellExit,
-  processCommand,
+  type QuitEvents,
+  stopAppLauncher,
   stopDesktopOwnedProcesses,
 } from '../shell-exit'
 import {
@@ -295,6 +311,8 @@ import {
   loadPackagedRoamRelease,
   packagedRoamQualificationRequested,
 } from '../pi-device/roam-packaged-release'
+import { dataFolderPage, dataFolderProblem } from '../data-folder'
+import { askToRetryPort } from '../port-busy'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { createStdioAcpDriver } from '../dev-runtime/harness/acp-stdio-driver'
 import {
@@ -356,12 +374,7 @@ if (developerHandoff) {
         ? `desktop shell: started without its dev server; handed the launch to ${developerHandoff}`
         : `desktop shell: started without its dev server and ${developerHandoff} is not installed; run \`bun run desktop:live:install --main\` in the checkout`
   )
-  // Electrobun's native launcher does not exit with the shell; left running it keeps this bundle's
-  // Dock icon up with no window behind it.
-  if (process.ppid > 1 && processCommand(process.ppid) === appLauncherPath(process.execPath))
-    try {
-      process.kill(process.ppid, 'SIGTERM')
-    } catch {}
+  stopAppLauncher(process.execPath, process.ppid)
   process.exit(opened.exitCode === 0 ? 0 : 1)
 }
 // The window's first document and handshake requests, as the client reaches them.
@@ -374,6 +387,41 @@ function startupRequest(pathname: string): void {
     tracedRequests.add(phase)
     startupMark(phase)
   }
+}
+
+// A named profile (ADEA_PROFILE, desktop-profile.ts) refuses to start on the default data directory.
+assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
+// ADEA_DATA_DIR, else the platform's per-user data directory (desktop-profile.ts), the same
+// formula the browser engine uses for lane profiles.
+const DATA_DIR = desktopDataDir()
+// Console plus `<data dir>/logs/shell.log`: a packaged app's stdout is /dev/null (#267).
+const shellLog = createShellLog(DATA_DIR)
+// The packaged `adea://auth/callback` deep link (docs/specs/desktop-auth.md
+// "The callback"): the scheme is registered declaratively in
+// electrobun.config.ts and Electrobun delivers the OS URL through `open-url`.
+// Subscribe at the top of the entry — before the boot's awaits — so a callback
+// that lands during start-up is buffered rather than dropped; the receiver is
+// attached below once the command surface and gateway exist.
+// Linux has no open-url event: its URLs arrive from the registered handler through the instance
+// socket (url-scheme.ts), or as a launch argument, and join the same channel.
+const linuxOpenUrls = createOpenUrlSource()
+const authCallbackChannel = roamQualificationRequested
+  ? undefined
+  : createDesktopAuthCallbackChannel(withOpenUrlSource(app, linuxOpenUrls))
+// Before anything else reads the app tree: an update may be replacing it (update-launch.ts).
+if (
+  !roamQualificationRequested &&
+  (await settleUpdateLaunch({
+    entryDirectory: import.meta.dir,
+    stateDirectory: join(DATA_DIR, 'desktop-state'),
+    log: (line) => shellLog(`desktop shell: ${line}`),
+  })) === 'exit'
+) {
+  stopAppLauncher(process.execPath, process.ppid)
+  process.exit(0)
+  // Electrobun's `process.exit` asks the native side to quit and returns: no window, server or
+  // service below may open while it does.
+  await new Promise<never>(() => {})
 }
 
 // The client is copied into the bundle (`electrobun.config.ts` build.copy), so
@@ -390,11 +438,6 @@ const CLIENT_DEV_ORIGIN = resolveClientDevOrigin(
   process.env.ADEA_CLIENT_DEV_URL,
   isReleaseDesktopBuild(CLIENT_ROOT)
 )
-// A named profile (ADEA_PROFILE, desktop-profile.ts) refuses to start on the default data directory.
-assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
-// ADEA_DATA_DIR, else the platform's per-user data directory (desktop-profile.ts), the same
-// formula the browser engine uses for lane profiles.
-const DATA_DIR = desktopDataDir()
 if (roamQualificationRequested) {
   assertFreshRoamQualificationProfile(ACTIVE_DESKTOP_PROFILE, DATA_DIR, defaultDesktopDataDir())
   if (process.env.ADEA_CLIENT_ROOT || process.env.ADEA_CLIENT_DEV_URL)
@@ -417,11 +460,10 @@ if (roamQualificationRequested && !roamQualification)
 // This nonshipping shell must not start legacy local services (including Herdr and app sidecars).
 // The ordinary Dev View and the existing client-only preference retain their normal meaning.
 const clientOnly = requestedClientOnly || agentOwner === 'roam'
-// Console plus `<data dir>/logs/shell.log`: a packaged app's stdout is /dev/null (#267).
-const shellLog = createShellLog(DATA_DIR)
 shellLog(`desktop shell: agent owner ${agentOwner}`)
 // A Dock or Finder launch has launchd's bare PATH; add the login shell's so installed harnesses and
-// the runtimes they need (node, bun, python) are found. Discovery waits for it before scanning.
+// the runtimes they need (node, bun, python) are found. Discovery waits for it
+// before scanning, and apps' sidecars before they start.
 const loginShellPathImport =
   agentOwner === 'roam' ? Promise.resolve() : importLoginShellPath(process.env)
 const PORT = Number(process.env.ADEA_SHELL_PORT ?? installerQualificationPort() ?? 4789)
@@ -452,18 +494,6 @@ if (agentOwner === 'roam' && !nativeAcceptanceProfile)
   throw new Error('Roam qualification requires an isolated native browser profile')
 const SHELL_ORIGIN = `http://127.0.0.1:${PORT}`
 
-// The packaged `adea://auth/callback` deep link (docs/specs/desktop-auth.md
-// "The callback"): the scheme is registered declaratively in
-// electrobun.config.ts and Electrobun delivers the OS URL through `open-url`.
-// Subscribe at the top of the entry — before the boot's awaits — so a callback
-// that lands during start-up is buffered rather than dropped; the receiver is
-// attached below once the command surface and gateway exist.
-// Linux has no open-url event: its URLs arrive from the registered handler through the instance
-// socket (url-scheme.ts), or as a launch argument, and join the same channel.
-const linuxOpenUrls = createOpenUrlSource()
-const authCallbackChannel = roamQualificationRequested
-  ? undefined
-  : createDesktopAuthCallbackChannel(withOpenUrlSource(app, linuxOpenUrls))
 // macOS delivers the standard key equivalents (copy, paste, quit, hide) through
 // the application menu; without one the window has none of them.
 installStandardApplicationMenu({
@@ -485,7 +515,7 @@ installStandardApplicationMenu({
 let desktopShellWindow: BrowserWindow | undefined
 function presentDesktopShellWindow(): void {
   try {
-    desktopShellWindow?.activate()
+    if (desktopShellWindow) bringWindowForward(desktopShellWindow)
   } catch {
     /* the window may already be gone; the queued handoff still stands */
   }
@@ -516,6 +546,10 @@ const bootClient = createBootClient({
 // Electrobun activates a BrowserWindow by default. Focus events keep this
 // presentation signal current without polling or querying the OS.
 let desktopWindowFocused = true
+// Waits not seen while ADEA was in front, told once it is left.
+const heldWaits = createHeldWaits({ windowFocused: () => desktopWindowFocused })
+/** The Agent conversation each window shows, by window id. */
+const conversationsOnScreen = new Map<string, string>()
 // The ADEA window used last: `main` or a pop-out's id (app-windows.ts). A window capture goes there.
 let lastFocusedAppWindow = 'main'
 // Set once the Pi device manager exists; the window can be focused before it does.
@@ -541,10 +575,19 @@ if (instanceSocket && (await activateRunningInstance(instanceSocket, undefined, 
   process.exit(0)
 }
 
+// A full disk or a folder this account may not write stops every store below. The window says so
+// (data-folder.ts), and the boot goes on once it is put right.
+let folderProblem = dataFolderProblem(DATA_DIR)
+
 // The post-update relaunch can race the old bundle's socket release, so the
 // bind is retried for a bounded window instead of dying inside the launcher.
 let server: ReturnType<typeof Bun.serve> | undefined
-for (let attempt = 0; attempt < 30 && !server; attempt++) {
+for (let attempt = 0; !server; attempt++) {
+  if (attempt === 30) {
+    shellLog(`desktop shell: could not bind http://127.0.0.1:${PORT}`)
+    if (!(await askToRetryPort(PORT, (box) => Utils.showMessageBox(box)))) process.exit(1)
+    attempt = 0
+  }
   if (attempt > 0) {
     await new Promise((resolve) => setTimeout(resolve, 1_000))
   }
@@ -555,6 +598,10 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
       async fetch(request, bunServer) {
         const url = new URL(request.url)
         startupRequest(url.pathname)
+        if (folderProblem)
+          return request.headers.get('sec-fetch-dest') === 'document'
+            ? dataFolderPage(folderProblem)
+            : new Response(null, { status: 503 })
         try {
           // The server and window start before the rest of the boot (see bootReady). The client's
           // built files need none of it; every route below needs the composed shell.
@@ -661,11 +708,6 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
     // The port was still held; the loop retries.
   }
 }
-if (!server) {
-  console.error(`desktop shell: could not bind http://127.0.0.1:${PORT}`)
-  process.exit(1)
-}
-
 startupMark('server-bound')
 // Window Opacity layers the page on Windows: WebView2 must create its view without a background.
 if (desktopRendererFor(process.platform) === 'native') prepareSeeThroughWebView(process.platform)
@@ -702,6 +744,7 @@ const nativeWindow = constructPartitionedWindow({
         url: `http://127.0.0.1:${PORT}/`,
         platform: process.platform,
         renderer: desktopRendererFor(process.platform),
+        frame: mainWindowFrame(electrobunDisplays(electrobunBun)),
       }),
       ...nativeWindowProfileOptions(nativeAcceptanceProfile),
       ...rendererStorageCarryOverWindowOptions({
@@ -760,6 +803,7 @@ nativeWindow.on('focus', () => {
 })
 nativeWindow.on('blur', () => {
   desktopWindowFocused = false
+  heldWaits.windowLeft()
   windowOpacity.setFocused(false)
   windowEventRate.setFocused(false)
 })
@@ -767,10 +811,18 @@ nativeWindow.on('blur', () => {
 desktopShellWindow = nativeWindow
 // The main window closing ends the app's windows: pop-outs close too and reopen at the next start.
 nativeWindow.on('close', () => {
+  if (folderProblem) process.exit(0)
   if (agentOwner === 'roam') requestQualificationQuit()
   appWindows.closeAllForQuit()
 })
 startupMark('window-created')
+if (folderProblem) {
+  shellLog(`desktop shell: waiting for the data folder (${folderProblem.kind})`)
+  while (folderProblem) {
+    await Bun.sleep(2_000)
+    folderProblem = dataFolderProblem(DATA_DIR)
+  }
+}
 // The developer app's launcher keeps its progress window up until this line reaches its log.
 if (process.env.ADEA_CLIENT_DEV_URL) console.error(DEVELOPER_WINDOW_UP_LINE)
 // This shell owns the port now: later launches show this window instead of starting again.
@@ -1146,9 +1198,9 @@ async function createShippingUpdater() {
       // version dialog still checks when it is opened.
       checkWhenIdle: idleUpdateCheckAllowed(),
       quit: () => Utils.quit(),
-      log: (line) => console.error(`desktop shell: ${line}`),
+      log: (line) => shellLog(`desktop shell: ${line}`),
     }).catch((error: unknown) => {
-      console.error(`desktop shell: updates unavailable: ${String(error)}`)
+      shellLog(`desktop shell: updates unavailable: ${String(error)}`)
       return createUpdater({
         appName: releaseConfig.appName,
         repository: ADEA_REPOSITORY,
@@ -1162,7 +1214,7 @@ async function createShippingUpdater() {
       targetRuntime: releaseFeedPiRuntime(
         `${releaseConfig.releaseFeed.base}${releaseConfig.releaseFeed.app}/`
       ),
-      log: (line) => console.error(`desktop shell: ${line}`),
+      log: (line) => shellLog(`desktop shell: ${line}`),
     }
   )
 }
@@ -1231,8 +1283,28 @@ const activityLedger = new Proxy({} as ActivityLedger, {
     return Reflect.get(activityLedgerOpened, key, activityLedgerOpened)
   },
 })
+// A click on a system notice opens the session or conversation it is about, held until the page
+// takes it. On Linux `notify-send` runs for as long as its notice is up, for an hour at most.
+const noticeOpens = createNoticeOpens({
+  announce: () => gateway.publish(DESKTOP_NOTICE_OPEN_EVENT, null),
+  present: () => presentDesktopShellWindow(),
+  current: (target) => {
+    if (target.kind === 'machines') return true
+    if (!activityScopes().includes(target.scopeKey)) return false
+    if (target.kind === 'conversation') return true
+    const session = host?.projectSession?.getSession(target.runtimeSessionId)
+    return session !== undefined && !session.archived
+  },
+})
+const noticeCommands = new Set<Readonly<{ kill(): void }>>()
+const desktopNotices = createDesktopNotices({
+  platform: process.platform,
+  api: Utils,
+  run: createHostCommandRunner({ timeoutMs: 60 * 60_000, running: noticeCommands }),
+  open: (target) => noticeOpens.open(target),
+})
 const nativeActivity = createNativeActivityDestination({
-  api: () => Utils,
+  api: () => desktopNotices,
   settings: () => readNotificationPreferences(DATA_DIR),
   playCompletion: (sound) => completionSoundPlayer.play(sound),
   permission: async () => (await notificationPermission.status()).state,
@@ -1260,36 +1332,40 @@ function signedInCloud() {
   }
 }
 const phoneActivity = createPhoneActivityDestination({
+  session: () => loadDesktopSession()?.sessionId,
   cloud: () => {
     const cloud = signedInCloud()
     return cloud && ((path, body) => cloud('POST', path, body))
   },
 })
+/** The accounts and workspaces this shell serves now. */
+function activityScopes(): readonly string[] {
+  const scopes = [runtimeScopeKey(identity.currentScope())]
+  try {
+    if (localAgent) scopes.push(localActivityScopeKey(localAgent.localWorkspaceId()))
+  } catch {
+    // The device identity is not readable yet: only the runtime scope is served.
+  }
+  return scopes
+}
 const activityDelivery = createActivityDelivery({
   ledger: activityLedger,
   destinations: () => [nativeActivity, phoneActivity],
   preferences: () => readNotificationPreferenceValues(DATA_DIR),
-  scopes: () => {
-    const scopes = [runtimeScopeKey(identity.currentScope())]
-    try {
-      if (localAgent) scopes.push(localActivityScopeKey(localAgent.localWorkspaceId()))
-    } catch {
-      // The device identity is not readable yet: only the runtime scope is served.
-    }
-    return scopes
-  },
+  scopes: activityScopes,
   // A conversation run was already checked against what is on screen; an agent's task or turn is
-  // in front whenever ADEA is, where its message in the conversation already tells the person.
+  // in front whenever ADEA is, where its message in the conversation already tells the person. A
+  // question of a conversation that is not on screen is held before it comes here (held-waits.ts).
   foreground: (event) => event.source !== 'run' && desktopWindowFocused,
   attended: () => desktopWindowFocused,
 })
-// Quiet hours end and the coalescing window passes on the clock: look once a minute, and read the
-// OS permission every few minutes. Settled records older than 30 days are forgotten daily.
+// Quiet hours end and the coalescing window passes on the clock: look once a minute, and at the
+// OS permission too. Settled records older than 30 days are forgotten daily.
 const ACTIVITY_RETENTION_MS = 30 * 24 * 60 * 60_000
 let activityTicks = 0
 setInterval(() => {
   try {
-    if (activityTicks % 5 === 0) void nativeActivity.refresh()
+    void nativeActivity.minute()
     if (activityTicks % 1440 === 0) activityLedger.prune(Date.now() - ACTIVITY_RETENTION_MS)
     activityTicks++
     activityDelivery.flush()
@@ -1303,6 +1379,7 @@ setInterval(() => {
 const deviceSyncSettings = createDeviceSyncSettings({
   stateDir: join(DATA_DIR, 'desktop-state'),
   running: () => piDevice?.deviceSync(),
+  signedIn: () => loadDesktopSession() !== null,
   reconcile: () => piDevice?.reconcile() ?? Promise.resolve('disabled' as const),
   pickFolder,
 })
@@ -1326,6 +1403,7 @@ const appPackages = createAppPackagesHost({
   vault: credentialStore,
   secretService: APP_SECRETS_SERVICE,
   adeaVersion: APP_VERSION,
+  envReady: loginShellPathImport,
   resolveProjectRoot: (projectId) => {
     try {
       return host?.roots?.validate({ scope: identity.currentScope(), bookmarkId: projectId })
@@ -1503,7 +1581,13 @@ function createLegacyLocalAgent() {
     externalAgentCloud: signedInCloud,
     ...(externalAgentSecrets ? { externalAgentSecrets } : {}),
     log: shellLog,
-    activity: (event) => void activityDelivery.deliver(event),
+    activity: (event, waiting) =>
+      announceAgentUpdate(event, waiting, {
+        held: heldWaits,
+        windowFocused: () => desktopWindowFocused,
+        conversationOnScreen: () => conversationsOnScreen.get(lastFocusedAppWindow),
+        deliver: (update) => activityDelivery.deliver(update),
+      }),
     conversationChanged: (channelId) =>
       gateway.publish(LOCAL_CONVERSATION_CHANGED_EVENT, { channelId }),
   })
@@ -1579,6 +1663,7 @@ const appWindows = createAppWindows({
     )
     if (lastFocusedAppWindow === id) lastFocusedAppWindow = 'main'
     presentedRuntimeSession.set(undefined, id)
+    conversationsOnScreen.delete(id)
   },
   construct: ({ id, url, title, frame }) => {
     const window = constructPartitionedWindow({
@@ -1609,6 +1694,7 @@ const appWindows = createAppWindows({
     })
     window.on('blur', () => {
       desktopWindowFocused = false
+      heldWaits.windowLeft()
       windowOpacity.setFocused(false)
       windowEventRate.setFocused(false)
     })
@@ -1647,7 +1733,7 @@ const macPermissions = createMacPermissionService({})
 // notification does. An answer the row reads applies to the next update.
 const notificationPermission = createNotificationPermission({
   macPermissions,
-  api: Utils,
+  api: desktopNotices,
   sound: () => readNotificationPreferences(DATA_DIR).sound,
   presentInForeground: () => installForegroundNotificationPresenter(),
   onState: (state) => nativeActivity.permissionRead(state),
@@ -1727,6 +1813,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   // Lines worth keeping after the fact, such as why a sign-in did not finish.
   log: shellLog,
   promptLinks: agentOwner === 'roam' ? undefined : { take: () => promptLinkInbox.take() },
+  noticeOpens,
   macPermissions,
   appWindows,
   windowCapture,
@@ -1777,7 +1864,16 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   appPackages: agentOwner === 'roam' ? undefined : appPackages,
   updates,
   cloudOrigin: agentOwner === 'roam' ? undefined : CLOUD_ORIGIN,
-  onChatPresentation: (candidate, windowId) => presentedRuntimeSession.set(candidate, windowId),
+  onChatPresentation: (candidate, windowId) => {
+    presentedRuntimeSession.set(candidate, windowId)
+    if (candidate) heldWaits.seen(candidate)
+  },
+  onConversationPresentation: (channelId, windowId) => {
+    if (channelId) {
+      conversationsOnScreen.set(windowId, channelId)
+      heldWaits.seen(channelId)
+    } else conversationsOnScreen.delete(windowId)
+  },
   memory: memoryStore,
   authorizedWorkspaceId: () => identity.currentScope().workspaceId,
   authorizedAccountId: () => identity.currentScope().accountId,
@@ -2068,16 +2164,28 @@ function composeHost(scope = identity.currentScope()): {
   notifications: RunNotificationPublisher
 } {
   let composedHost: Partial<DevRuntimeHost> | undefined
+  const scopeKey = runtimeScopeKey(scope)
   const notifications = createHarnessRunNotificationPublisher({
-    readRuns: () => composedHost?.harness?.history.list() ?? [],
+    readRuns: () => composedHost?.harness?.presentedRuns() ?? [],
     focusedSessionId: () => presentedRuntimeSession.current(lastFocusedAppWindow),
     windowFocused: () => desktopWindowFocused,
-    enabledKinds: () => observedKinds(readNotificationPreferences(DATA_DIR)),
+    hold: (intent) =>
+      heldWaits.hold(
+        intent.runtimeSessionId,
+        heldRun(intent, {
+          scopeKey,
+          // The host in use when ADEA is left: this one may have been replaced by then.
+          current: () => ({
+            runs: host?.harness?.presentedRuns(),
+            scopeKey: runtimeScopeKey(identity.currentScope()),
+          }),
+          deliver: (event) => activityDelivery.deliver(event),
+        })
+      ),
+    release: (sessionId) => heldWaits.seen(sessionId),
     request: (intent) => {
       const settings = readNotificationPreferences(DATA_DIR)
-      const outcomes = activityDelivery.deliver(
-        harnessRunActivityEvent(intent, runtimeScopeKey(scope))
-      )
+      const outcomes = activityDelivery.deliver(harnessRunActivityEvent(intent, scopeKey))
       // With Turn finished off, or ADEA muted by the system, the completion chime still plays;
       // quiet hours and replays keep it silent too.
       const { quietHours } = readNotificationPreferenceValues(DATA_DIR)
@@ -2121,6 +2229,7 @@ function composeHost(scope = identity.currentScope()): {
         identity,
         ccusageShippedDir: shippedCcusageDir(import.meta.dir),
         appMcpServers: (cwd) => appPackages.mcpServers(cwd),
+        appProjectsReleased: (ids) => appPackages.releaseProjects(ids),
         // A new session's harness opens on the session, not on its folder trust prompt.
         trustHarnessFolders: true,
         providerProfileEnv: (profileId, family) => providerProfiles.launchEnv(profileId, family),
@@ -2130,7 +2239,7 @@ function composeHost(scope = identity.currentScope()): {
           windowFocused: () => desktopWindowFocused,
           enabled: () => readNotificationPreferences(DATA_DIR).enabledKinds.has('awaiting_input'),
           request: () =>
-            void requestNativeAskpassNotification(Utils, {
+            void requestNativeAskpassNotification(desktopNotices, {
               sound: readNotificationPreferences(DATA_DIR).sound,
             }),
         },
@@ -2573,8 +2682,9 @@ onUserSessionWritten = (write) => {
   if (piDevice) void piDevice.reconcile()
   if (write.change === 'cleared') void roamOwner?.apply()
 }
-// A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
-// the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
+// A quit by signal (logout, Activity Monitor, `kill`) reaches the packaged shell as `before-quit`:
+// Electrobun hears SIGINT and SIGTERM natively, and `quitOnHangup` passes SIGHUP on. The signal
+// handlers of shell-exit.ts run only where the shell is not in Electrobun's worker.
 let devControlUiBridge: DevControlUiBridge | undefined
 let devControlServer: DevControlServer | undefined
 /** Developer app only: exit so `desktop:live` starts a new shell (or the whole app) again. */
@@ -2698,6 +2808,10 @@ const exitShell = installShellExit({
       () => windowCapture.dispose(),
       // Its `gsettings monitor` child would outlive the shell.
       () => systemTheme.dispose(),
+      // So would the player of a long completion sound.
+      () => completionSoundPlayer.stop(),
+      // And every `notify-send` whose notice is still up.
+      ...[...noticeCommands].map((command) => () => command.kill()),
       // An agent this quit ends is not an agent the person stopped: its step is handed back.
       () => automationStepWorker?.stop(),
       // A quitting shell stops answering later launches first, so an update's relaunch waits for
@@ -2739,9 +2853,12 @@ const exitShell = installShellExit({
   },
   execPath: process.execPath,
   parentPid: () => process.ppid,
+  // The app sidecars that haven't stopped yet.
+  stopNow: () => void appPackages.terminateOnExit(true).catch(() => undefined),
+  // The framework's types leave Electrobun's own emitter out.
+  app: (electrobunBun as unknown as { default: { events: QuitEvents } }).default.events,
 })
-// A way out that can't wait ends the app sidecars that haven't stopped yet.
-process.on('exit', () => void appPackages.terminateOnExit(true).catch(() => undefined))
+quitOnHangup()
 if (agentOwner === 'roam') {
   // Defer the canonical signal exit path until after the window callback returns.
   // This does not claim cancellation of every native menu quit path.

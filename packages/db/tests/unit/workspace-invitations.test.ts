@@ -180,7 +180,9 @@ describe('createWorkspaceInvitation', () => {
     const created = invitation()
     const database = fakeDatabase(
       [
+        [{ disabledAt: null }],
         [{ id: WORKSPACE_ID }],
+        [{ role: 'owner', sortOrder: 0 }],
         [{ role: 'owner' }],
         [],
         [created],
@@ -245,7 +247,14 @@ describe('createWorkspaceInvitation', () => {
 
   test('a failed invitation insert rejects the transaction before publishing an event', async () => {
     const database = fakeDatabase(
-      [[{ id: WORKSPACE_ID }], [{ role: 'owner' }], [], []],
+      [
+        [{ disabledAt: null }],
+        [{ id: WORKSPACE_ID }],
+        [{ role: 'owner', sortOrder: 0 }],
+        [{ role: 'owner' }],
+        [],
+        [],
+      ],
       [
         { kind: 'update', table: 'workspace_invitations' },
         { kind: 'insert', table: 'workspace_invitations' },
@@ -499,6 +508,7 @@ describe('acceptWorkspaceInvitation', () => {
     const database = fakeDatabase(
       [
         [{ workspaceId: WORKSPACE_ID }],
+        [{ disabledAt: null }],
         [{ deletedAt: null, id: WORKSPACE_ID }],
         [pending],
         [{ id: 'membership-1' }],
@@ -535,6 +545,7 @@ describe('acceptWorkspaceInvitation', () => {
   test('replaying the same token is idempotent for the same account', async () => {
     const database = fakeDatabase([
       [{ workspaceId: WORKSPACE_ID }],
+      [{ disabledAt: null }],
       [{ deletedAt: null, id: WORKSPACE_ID }],
       [invitation({ acceptedAt: NOW, acceptedByUserId: USER_ID })],
     ])
@@ -554,6 +565,7 @@ describe('acceptWorkspaceInvitation', () => {
       acceptWorkspaceInvitation(
         fakeDatabase([
           [{ workspaceId: WORKSPACE_ID }],
+          [{ disabledAt: null }],
           [{ deletedAt: null, id: WORKSPACE_ID }],
           [invitation({ acceptedAt: NOW, acceptedByUserId: 'other' })],
         ]),
@@ -571,6 +583,7 @@ describe('acceptWorkspaceInvitation', () => {
         acceptWorkspaceInvitation(
           fakeDatabase([
             [{ workspaceId: WORKSPACE_ID }],
+            [{ disabledAt: null }],
             [{ deletedAt: null, id: WORKSPACE_ID }],
             [row],
           ]),
@@ -585,6 +598,7 @@ describe('acceptWorkspaceInvitation', () => {
       acceptWorkspaceInvitation(
         fakeDatabase([
           [{ workspaceId: WORKSPACE_ID }],
+          [{ disabledAt: null }],
           [{ deletedAt: NOW, id: WORKSPACE_ID }],
           [invitation()],
         ]),

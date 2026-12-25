@@ -245,6 +245,7 @@ export function PromptTemplatesSettings() {
               <SettingsRow
                 label={row.item().title}
                 description={promptPreview(row.item().prompt)}
+                class="wrap-anywhere"
                 data-prompt-template-row={row.key}
               >
                 <span class="flex items-center gap-1">

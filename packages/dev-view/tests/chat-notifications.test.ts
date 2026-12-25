@@ -46,6 +46,15 @@ function notificationTitle(displayName: string): string | undefined {
   })[0]?.title
 }
 
+/** The kinds told when a run goes from `before` to `current`. */
+const told = (current: object, before: object) =>
+  deriveChatNotifications({
+    currentRuns: [{ ...run('awaiting_input'), ...current }],
+    previousRuns: [{ ...run('working', 1), ...before }],
+    sessions: [session],
+    windowFocused: false,
+  }).map(({ kind }) => kind)
+
 describe('deriveChatNotifications', () => {
   test('emits only canonical state transitions with redacted generic bodies', () => {
     const notifications = deriveChatNotifications({
@@ -142,6 +151,16 @@ describe('deriveChatNotifications', () => {
     expect(deriveChatNotifications({ ...input, enabledKinds: new Set(['completed']) })).toEqual([])
     expect(deriveChatNotifications({ ...input, enabledKinds: new Set(['failed']) })).toHaveLength(1)
     expect(deriveChatNotifications({ ...input, enabledKinds: new Set() })).toEqual([])
+  })
+
+  test('a finished turn is told as finished, an open question as a question', () => {
+    expect(told({}, {})).toEqual(['awaiting_input'])
+    expect(told({ turn: 'finished' }, {})).toEqual(['completed'])
+    // The person stopped it, or only started it.
+    expect(told({ turn: 'stopped' }, {})).toEqual([])
+    expect(told({ turn: 'finished' }, { state: 'starting' })).toEqual([])
+    // The program of a session whose turn was told already ends.
+    expect(told({ state: 'completed' }, { state: 'awaiting_input', turn: 'finished' })).toEqual([])
   })
 
   test('publishes through an injected sink without retaining notification state', () => {

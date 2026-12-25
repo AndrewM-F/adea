@@ -51,6 +51,8 @@ type IncludeCopyCandidate = Readonly<{
   secretLike: boolean
 }>
 
+type IncludeCopyExclusion = Readonly<{ relativePath: string; reason: 'tracked' | 'not_approved' }>
+
 export type IncludeCopyPlan = Readonly<{
   sourceRoot: string
   /** Source identity was added after the initial contract; absent legacy plans
@@ -59,9 +61,10 @@ export type IncludeCopyPlan = Readonly<{
   destinationRoot: string
   destinationRootIdentity: FileIdentityValue
   items: ReadonlyArray<IncludeCopyCandidate>
-  /** Candidates the plan refuses to copy, with the reason (tracked-content
-   *  protection). Every candidate is reported; nothing is skipped silently. */
-  excluded: ReadonlyArray<Readonly<{ relativePath: string; reason: 'tracked' }>>
+  /** Candidates the plan does not copy, with the reason (tracked-content
+   *  protection, or a secret-like file the person did not approve). Every
+   *  candidate is reported; nothing is skipped silently. */
+  excluded: ReadonlyArray<IncludeCopyExclusion>
   totalBytes: number
   /** Secret-like approvals bound into this plan (item-relative paths). */
   approvedSecretLike: ReadonlyArray<string>
@@ -71,7 +74,7 @@ export type IncludeCopyPlan = Readonly<{
 
 export type IncludeCopyResult = Readonly<{
   copied: ReadonlyArray<string>
-  excluded: ReadonlyArray<Readonly<{ relativePath: string; reason: string }>>
+  excluded: ReadonlyArray<IncludeCopyExclusion>
   totalBytes: number
 }>
 
@@ -129,18 +132,79 @@ async function listTrackedFiles(root: string): Promise<ReadonlySet<string>> {
   return new Set(splitNulList(result.stdout))
 }
 
-/** Build the include-copy plan for one fresh worktree. Fails closed on any
- *  candidate the spec refuses; nothing has been copied when this returns. */
+async function listTreeFiles(root: string, sha: string): Promise<ReadonlySet<string>> {
+  const result = await runGit(['ls-tree', '-r', '--name-only', '-z', sha], { cwd: root })
+  if (result.exitCode !== 0)
+    throw new WorktreeError('invalid_state', 'the base commit could not be read')
+  return new Set(splitNulList(result.stdout))
+}
+
+/** What a refusal asks the person for: its parameters are the secret-like paths, by index. */
+const CHOOSE_SECRET_FILES = 'choose_secret_files'
+
+function secretFilesRefusal(paths: readonly string[]): WorktreeError {
+  const named = paths.slice(0, 5).join(', ')
+  const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
+  return new WorktreeError(
+    'unauthorized',
+    `${WORKTREE_INCLUDE_FILE_NAME} lists files that may hold secrets: ${named}${more}. ` +
+      'Use New worktree on the computer that holds the repository to choose which to copy, or remove them from the file.',
+    {
+      action: CHOOSE_SECRET_FILES,
+      parameters: Object.fromEntries(paths.map((path, index) => [String(index), path])),
+    }
+  )
+}
+
 /** Settings › Source control › "Copy into new worktrees": copied when present and untracked. */
 const ENV_COPY_FILES = ['.env', '.env.local'] as const
 
-export async function planIncludeCopy(input: {
+type IncludeCopyRequest = {
   sourceRoot: string
-  destinationRoot: string
+  /** The secret-like files the person chose to copy; the others are left out. Absent, nobody was
+   *  asked yet, and a secret-like candidate refuses the whole copy. */
   approvals?: ReadonlyArray<string>
   /** Also copy `.env` and `.env.local` (the user turned the setting on, which approves them). */
   copyEnvFiles?: boolean
-}): Promise<IncludeCopyPlan | { ran: false }> {
+}
+
+/** Every check of the plan, before the worktree exists: what `baseSha` holds is what its checkout
+ *  will track. A refusal here has made nothing. */
+export async function checkIncludeCopy(
+  input: IncludeCopyRequest & { baseSha: string }
+): Promise<void> {
+  await selectIncludes(input, () => listTreeFiles(input.sourceRoot, input.baseSha))
+}
+
+/** Build the include-copy plan for one fresh worktree. Fails closed on any
+ *  candidate the spec refuses; nothing has been copied when this returns. */
+export async function planIncludeCopy(
+  input: IncludeCopyRequest & { destinationRoot: string }
+): Promise<IncludeCopyPlan | { ran: false }> {
+  const selection = await selectIncludes(input, () => listTrackedFiles(input.destinationRoot))
+  if (!selection) return { ran: false }
+  const fields: Omit<IncludeCopyPlan, 'digest' | 'createdAt'> = {
+    sourceRoot: input.sourceRoot,
+    destinationRoot: input.destinationRoot,
+    destinationRootIdentity: identityOfPath(input.destinationRoot),
+    ...selection,
+  }
+  return {
+    ...fields,
+    digest: createHash('sha256').update(digestFields(fields)).digest('hex'),
+    createdAt: nowIso(),
+  }
+}
+
+type IncludeSelection = Pick<
+  IncludeCopyPlan,
+  'sourceRootIdentity' | 'items' | 'excluded' | 'totalBytes' | 'approvedSecretLike'
+>
+
+async function selectIncludes(
+  input: IncludeCopyRequest,
+  listTracked: () => Promise<ReadonlySet<string>>
+): Promise<IncludeSelection | undefined> {
   const contents = await readIncludePatterns(input.sourceRoot)
   const patterns = contents !== null && hasActivePattern(contents)
   const envFiles = input.copyEnvFiles
@@ -148,23 +212,21 @@ export async function planIncludeCopy(input: {
         lstatSync(join(input.sourceRoot, name), { throwIfNoEntry: false })?.isFile()
       )
     : []
-  if (!patterns && envFiles.length === 0) {
-    return { ran: false }
-  }
+  if (!patterns && envFiles.length === 0) return undefined
 
   const [included, destinationTracked] = await Promise.all([
     patterns ? listIgnoredByInclude(input.sourceRoot) : Promise.resolve([] as string[]),
-    listTrackedFiles(input.destinationRoot),
+    listTracked(),
   ])
   const envUntracked = envFiles.filter((name) => !destinationTracked.has(name))
   const candidates = [...new Set([...included, ...envUntracked])]
 
-  const destinationRootIdentity = identityOfPath(input.destinationRoot)
   const realSourceRoot = realpathSync(input.sourceRoot)
   const sourceRootIdentity = identityOfPath(realSourceRoot)
   const approved = new Set([...(input.approvals ?? []), ...envUntracked])
   const items: IncludeCopyCandidate[] = []
-  const excluded: Array<{ relativePath: string; reason: 'tracked' }> = []
+  const excluded: IncludeCopyExclusion[] = []
+  const unapproved: string[] = []
 
   for (const relativePath of candidates) {
     if (relativePath.length === 0) continue
@@ -205,11 +267,16 @@ export async function planIncludeCopy(input: {
       continue
     }
 
-    if (items.length >= INCLUDE_COPY_MAX_FILES) {
+    if (items.length + unapproved.length >= INCLUDE_COPY_MAX_FILES) {
       throw new WorktreeError(
         'limit_exceeded',
         `include copy exceeds ${INCLUDE_COPY_MAX_FILES} files`
       )
+    }
+    const secretLike = isSecretLikePath(relativePath)
+    if (secretLike && !approved.has(relativePath)) {
+      unapproved.push(relativePath)
+      continue
     }
     if (sourceStat.size > INCLUDE_COPY_MAX_FILE_BYTES) {
       throw new WorktreeError(
@@ -222,7 +289,7 @@ export async function planIncludeCopy(input: {
       relativePath,
       sizeBytes: sourceStat.size,
       sourceIdentity: identityOfPath(absoluteSource),
-      secretLike: isSecretLikePath(relativePath),
+      secretLike,
     })
   }
 
@@ -235,12 +302,9 @@ export async function planIncludeCopy(input: {
   }
 
   const secretItems = items.filter((item) => item.secretLike).map((item) => item.relativePath)
-  const unapprovedSecret = secretItems.find((path) => !approved.has(path))
-  if (unapprovedSecret) {
-    throw new WorktreeError(
-      'unauthorized',
-      `a secret-like include entry requires explicit item-level approval: ${unapprovedSecret}`
-    )
+  if (unapproved.length > 0) {
+    if (!input.approvals) throw secretFilesRefusal(unapproved)
+    for (const relativePath of unapproved) excluded.push({ relativePath, reason: 'not_approved' })
   }
   const unknownApproval = [...approved].find((entry) => !secretItems.includes(entry))
   if (unknownApproval) {
@@ -250,21 +314,7 @@ export async function planIncludeCopy(input: {
     )
   }
 
-  const fields: Omit<IncludeCopyPlan, 'digest' | 'createdAt'> = {
-    sourceRoot: input.sourceRoot,
-    sourceRootIdentity,
-    destinationRoot: input.destinationRoot,
-    destinationRootIdentity,
-    items,
-    excluded,
-    totalBytes,
-    approvedSecretLike: secretItems,
-  }
-  return {
-    ...fields,
-    digest: createHash('sha256').update(digestFields(fields)).digest('hex'),
-    createdAt: nowIso(),
-  }
+  return { sourceRootIdentity, items, excluded, totalBytes, approvedSecretLike: secretItems }
 }
 
 /** Apply a plan. Every copy revalidates source identity, destination absence,

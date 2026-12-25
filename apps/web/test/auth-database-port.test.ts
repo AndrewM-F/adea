@@ -45,11 +45,13 @@ describe('AuthDatabase port', () => {
 describe('auth connection readers', () => {
   test('only the port module imports auth-database.ts', async () => {
     const { readFileSync } = await import('node:fs')
-    const { join } = await import('node:path')
+    const { dirname, join } = await import('node:path')
     const src = join(import.meta.dir, '../src')
     const readers: string[] = []
     for (const path of new Bun.Glob('**/*.ts').scanSync(src)) {
-      if (/from '(\.\.?\/)+auth-database'/.test(readFileSync(join(src, path), 'utf8')))
+      const from = /from '((?:\.\.?\/)+auth-database)'/.exec(readFileSync(join(src, path), 'utf8'))
+      // The port has the same file name as the helper: a neighbour imports the port.
+      if (from && join(dirname(path), from[1]!) !== 'server/effect/auth-database')
         readers.push(path)
     }
     expect(readers.toSorted()).toEqual(['server/effect/auth-database.ts'])

@@ -435,6 +435,24 @@ test('BrowserPane sizes the lane from the free-size bar and hands the pane back 
   })
 })
 
+test('BrowserPane keeps the left edge of a page zoomed wider than the pane', async ({ page }) => {
+  const pane = await mountBrowserPane(page)
+  await page.setViewportSize({ width: 430, height: 860 })
+  await freeSize(pane)
+  // This fixture streams no frame, so the page a 200% zoom draws stands in for one.
+  const edges = await pane.locator('.dev-browser__viewport').evaluate((viewport) => {
+    const frame = document.createElement('div')
+    frame.className = 'dev-browser__page'
+    frame.style.cssText = '--page-width: 2880px; --page-height: 1800px'
+    viewport.setAttribute('data-zoomed', '')
+    viewport.replaceChildren(frame)
+    viewport.scrollLeft = 0
+    const drawn = frame.getBoundingClientRect()
+    return { left: drawn.left - viewport.getBoundingClientRect().left, width: drawn.width }
+  })
+  expect(edges).toEqual({ left: 0, width: 2880 })
+})
+
 test('BrowserPane gives a lane picked while free size is on the same size', async ({ page }) => {
   const pane = await mountBrowserPane(page, '?lanes=multiple')
   const log = viewportCommandLog(page)
@@ -549,6 +567,32 @@ test('DevicesPane shows host-reported capability guidance and omits unapplied pr
       .commands.filter((command) => command.operation === 'dev.device.capabilities')
   )
   expect(capabilities).toHaveLength(1)
+})
+
+/** Where the text of each node starts, not its box. */
+function textLefts(nodes: Element[]): number[] {
+  return nodes.map((node) => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    return Math.round(range.getBoundingClientRect().left)
+  })
+}
+
+test('DevicesPane starts its hints and its button in line with their headings', async ({
+  page,
+}) => {
+  const pane = await mountDevicesPane(page)
+  await expect(pane).toContainText('Xcode Simulator tools are unavailable.')
+  const list = pane.locator('.dev-devices__list')
+  const headings = await list.locator(':scope > [data-slot="text"]').evaluateAll(textLefts)
+  const hints = await list.locator(':scope > .dev-terminal-muted').evaluateAll(textLefts)
+  const button = await list
+    .getByRole('button')
+    .first()
+    .evaluate((node) => Math.round(node.getBoundingClientRect().left))
+  expect(headings.length).toBeGreaterThan(1)
+  expect(hints.length).toBeGreaterThan(1)
+  expect(new Set([...headings, ...hints, button]).size).toBe(1)
 })
 
 test('DevicesPane distinguishes installed toolchains with no devices from missing toolchains', async ({
@@ -994,6 +1038,24 @@ test('BrowserPane can annotate a visible frame while the lane is agent-owned', a
     kind: 'browser_lane',
     id: 'browser-pane-fixture-lane',
     generation: 7,
+  })
+})
+
+test('BrowserPane shows the whole annotate form while free size is on', async ({ page }) => {
+  const pane = await mountBrowserPane(page)
+  await page.setViewportSize({ width: 430, height: 860 })
+  await freeSize(pane)
+  // A real lane's page brings its own height along; this fixture streams no frame.
+  await pane.locator('.dev-browser__viewport').evaluate((viewport) => {
+    const frame = document.createElement('div')
+    frame.className = 'dev-browser__page'
+    frame.style.cssText = '--page-width: 1440px; --page-height: 900px'
+    viewport.replaceChildren(frame)
+  })
+  await pickBrowserMenuItem(pane, 'More browser actions', 'Annotate frame')
+  const annotate = pane.getByRole('region', { name: 'Annotate frame' })
+  await expect(annotate.getByRole('button', { name: 'Submit annotation' })).toBeInViewport({
+    ratio: 1,
   })
 })
 

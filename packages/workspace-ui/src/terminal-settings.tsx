@@ -1,7 +1,6 @@
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import {
-  listShellProfiles,
   resolveDefaultShellProfileId,
   setDefaultShellProfile,
   setTerminalAppearance,
@@ -12,7 +11,6 @@ import {
   type TerminalCursorStyle,
   type TerminalView,
 } from '@adea-ai/dev-view/terminal-preferences'
-import type { ShellProfile } from '@adea-ai/types/dev-runtime'
 import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
@@ -27,8 +25,9 @@ import {
   SquareTerminal,
   TextCursor,
 } from '@lucide/solid'
-import { createSignal, For, onSettled, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 
+import { createShellProfiles } from './shell-profiles'
 import { TerminalToolbarChips } from './terminal-toolbar-chips'
 
 const LOGIN_SHELL = ''
@@ -70,26 +69,13 @@ const LINE_HEIGHTS = [1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6]
  * The terminal's rows in Appearance › Terminal, after the theme and the Terminal font: the shell
  * new terminals start, the view, line height, cursor, block style and the bottom toolbar.
  *
- * Every choice is saved on this device and reaches the open terminals at once: they read the
- * same preference signal, so the panel shows the change beside it as it is made.
+ * Every choice is saved on this device. All but the shell and the view reach the open terminals at
+ * once: they read the same preference signal, so the panel shows the change beside it as it is made.
  */
 export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
-  const [profiles, setProfiles] = createSignal<readonly ShellProfile[] | undefined>()
+  const profiles = createShellProfiles(() => props.runtime)
   const preferences = toolbarPreferences
   const appearance = () => preferences().appearance
-
-  onSettled(() => {
-    const runtime = props.runtime
-    const scope = runtime?.preferenceScope?.()
-    if (!runtime || !scope) {
-      setProfiles([])
-      return
-    }
-    void listShellProfiles({ execute: (command) => runtime.execute(command), scope }).then(
-      setProfiles,
-      () => setProfiles([])
-    )
-  })
 
   const loginShell = () => profiles()?.find((profile) => profile.login)
   const savedShell = () =>
@@ -124,7 +110,11 @@ export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
           />
         </AppearanceSettingsRow>
       </Show>
-      <AppearanceSettingsRow title="Terminal view" icon={<LayoutPanelTop />}>
+      <AppearanceSettingsRow
+        title="Terminal view"
+        icon={<LayoutPanelTop />}
+        description="For new terminals. Open ones keep theirs."
+      >
         <ChoiceGroup
           aria-label="Terminal view"
           value={preferences().view}

@@ -109,7 +109,6 @@ export function SignInForm(props: {
   // the user has explicitly left behind.
   onCleanup(() => {
     isMounted = false
-    window.removeEventListener('pageshow', returned)
     operationVersion += 1
   })
 
@@ -149,6 +148,8 @@ export function SignInForm(props: {
     setInteractiveReady(true)
     window.addEventListener('pageshow', returned)
     loadAuthClient().catch(() => undefined)
+    // Removed here: the server drops the form without a window.
+    return () => window.removeEventListener('pageshow', returned)
   })
 
   async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {

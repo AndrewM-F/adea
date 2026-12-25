@@ -61,7 +61,7 @@ import { leadTurnCanCancel, leadTurnEnded } from './lead-turn-state'
 import {
   answerLeadTurnQuestion,
   LeadTurnTranscript,
-  type LeadTurnTranscriptProps,
+  type LeadQuestionAnswerInput,
 } from './lead-turn-transcript'
 import {
   followedTaskTurn,
@@ -399,7 +399,7 @@ export function TaskOverviewDetail(props: {
       steps().find((s) => s.status === 'current')
     )?.id
 
-  const answerQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (...input) =>
+  const answerQuestion = (...input: LeadQuestionAnswerInput) =>
     answerLeadTurnQuestion(props.client, props.workspaceId, turn(), ...input)
   // A turn that ran out of time leaves its question open in the events; no machine takes an answer.
   const onAnswerQuestion = () => (leadTurnEnded(turn()) ? undefined : answerQuestion)
@@ -430,7 +430,14 @@ export function TaskOverviewDetail(props: {
       if (answering) return
       answering = true
       try {
-        await answerQuestion(typed.question.requestId, typed.answers, typed.question)
+        await answerLeadTurnQuestion(
+          props.client,
+          props.workspaceId,
+          turn(),
+          typed.question.requestId,
+          typed.answers,
+          typed.question
+        )
         props.onDraft('')
         if (!closed) void refresh()
       } catch (error) {
@@ -1120,17 +1127,13 @@ function TaskStepRow(props: { step: TaskStep; children?: JSX.Element }) {
           {props.step.title}
         </span>
         {/* The ring says where a step stands by shape and colour alone. */}
-        <Show
-          when={props.step.status === 'waiting'}
-          fallback={
-            <span class="sr-only" data-task-step-status="">
-              {STEP_STATUS_LABELS[props.step.status]}
-            </span>
-          }
-        >
-          <Show when={props.step.title !== WAITING_ON_YOU_STEP}>
-            <span class="text-sm text-warning">waiting on you</span>
-          </Show>
+        <Show when={props.step.status !== 'waiting'}>
+          <span class="sr-only" data-task-step-status="">
+            {STEP_STATUS_LABELS[props.step.status]}
+          </span>
+        </Show>
+        <Show when={props.step.status === 'waiting' && props.step.id !== WAITING_ON_YOU_STEP}>
+          <span class="text-sm text-warning">waiting on you</span>
         </Show>
         <Show when={props.step.detail}>{(detail) => <StepDetail text={detail()} />}</Show>
         {props.children}

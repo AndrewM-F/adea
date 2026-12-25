@@ -11,3 +11,11 @@ export function workspaceSurface(state: { home: boolean; library: boolean }): Wo
   if (state.home) return 'home'
   return 'workspace'
 }
+
+/**
+ * Whether the top bar names what the open view shows (its conversation). Home, the App Library and
+ * the designers cover that view, so they show no title of it.
+ */
+export function topBarNamesView(state: { surface: WorkspaceSurface; designer: boolean }): boolean {
+  return state.surface === 'workspace' && !state.designer
+}

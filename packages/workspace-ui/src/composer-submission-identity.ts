@@ -42,3 +42,12 @@ export function createComposerSubmissionIdentity(
     },
   }
 }
+
+/**
+ * The server has a message under this key: an earlier send arrived and its answer did not. After a
+ * restart the text is sealed anew, so the server cannot answer with that message and refuses it.
+ */
+export function alreadyPosted(error: unknown): boolean {
+  const { status, message } = (error ?? {}) as { status?: unknown; message?: unknown }
+  return status === 409 && message === 'Message idempotency conflict'
+}

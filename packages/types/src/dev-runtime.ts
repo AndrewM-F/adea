@@ -208,6 +208,7 @@ import {
   decodeSandboxSessionReport,
   isSandboxGuestOperation,
 } from './sandbox-session'
+import { validateRuntimeQuestionAnswer } from './dev-runtime-interactions'
 import { decodeDesignCanvas, decodeDesignConnection, decodeDesignState } from './dev-runtime-design'
 export * from './dev-runtime-design'
 export * from './dev-runtime-gitbutler'
@@ -316,6 +317,7 @@ export type {
 export {
   decodeRuntimeInteractionPayload,
   HARNESS_APPROVAL_ANSWER_COMMAND,
+  HARNESS_QUESTION_ANSWER_COMMAND,
   runtimeInteractionKinds,
   validateRuntimeQuestionAnswers,
 } from './dev-runtime-interactions'
@@ -1456,6 +1458,8 @@ export type RepoInspection = Readonly<{
   headRef?: string
   headSha?: string
   dirty: boolean
+  /** A plain folder inside a Git repository: that repository's root folder. */
+  insideGitRoot?: string
   observedAt: string
 }>
 
@@ -1735,6 +1739,12 @@ export type HarnessRun = Readonly<{
    * (`dev.session.answerHarnessApproval`).
    */
   pendingApprovals?: readonly HarnessPendingApproval[]
+  /**
+   * What the harness asks the person and waits on, when it asked a question
+   * (`dev.session.answerHarnessQuestion`). Projected like `pendingApprovals`; the question itself,
+   * with its choices, is the session's `question.requested` event.
+   */
+  pendingQuestion?: Readonly<{ prompt: string; requestedAt: string }>
   /**
    * The harness can reopen this run's conversation in a new terminal: its installation resumes
    * conversations and the run recorded an id that harness takes. Projected by `dev.harness.runs`
@@ -2329,6 +2339,17 @@ export type DevRuntimePage<T> = Readonly<{
   nextCursor?: string
   observedAt: string
 }>
+
+/** The host limit that stopped a file search before it had read the whole worktree. */
+export const SEARCH_PARTIAL_REASONS = [
+  'match_limit',
+  'file_limit',
+  'output_limit',
+  'time_limit',
+] as const
+export type SearchPartialReason = (typeof SEARCH_PARTIAL_REASONS)[number]
+/** Matches of a file search; `partial` is set when a host limit stopped it early. */
+export type SearchPage = DevRuntimePage<SearchMatch> & Readonly<{ partial?: SearchPartialReason }>
 
 // ─── Browser and device lanes (#422) ────────────────────────────────────────
 //
@@ -3375,6 +3396,15 @@ function folderPathValue(value: unknown, path: string): string {
   return text
 }
 
+/** `Page<SearchMatch>` plus the limit that stopped the search, when one did. */
+function decodeSearchPage(value: unknown, path: string): SearchPage {
+  const item = record(value, path)
+  const { partial, ...page } = item
+  if (partial !== undefined) literal(partial, SEARCH_PARTIAL_REASONS, `${path}.partial`)
+  decodeDevRuntimePage((entry, at) => namedType('SearchMatch', entry, at), page, path)
+  return value as SearchPage
+}
+
 /** `Page<BrowserDiagnostic>` plus the ring's optional `epoch` (adea#366). */
 function decodeBrowserDiagnosticsPage(value: unknown, path: string): BrowserDiagnosticsPage {
   const item = record(value, path)
@@ -3403,6 +3433,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     integerValue(item.expectedGeneration, `${path}.expectedGeneration`, 0)
     return value
   }
+  if (name === 'RuntimeQuestionAnswer') return validateRuntimeQuestionAnswer(value, path)
   if (name === 'ChatAttachmentUpload') return decodeChatAttachmentUpload(value, path)
   if (
     name === 'FileIdentity' ||
@@ -5236,12 +5267,19 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'providerProfileId',
         'diagnostics',
         'pendingApprovals',
+        'pendingQuestion',
         'reopensInTerminal',
       ],
       path
     )
     if (item.reopensInTerminal !== undefined && item.reopensInTerminal !== true)
       fail(`${path}.reopensInTerminal`, 'expected true')
+    if (item.pendingQuestion !== undefined) {
+      const question = record(item.pendingQuestion, `${path}.pendingQuestion`)
+      exactKeys(question, ['prompt', 'requestedAt'], [], `${path}.pendingQuestion`)
+      stringValue(question.prompt, `${path}.pendingQuestion.prompt`, 1, 4096)
+      timestamp(question.requestedAt, `${path}.pendingQuestion.requestedAt`)
+    }
     if (item.pendingApprovals !== undefined) {
       if (!Array.isArray(item.pendingApprovals) || item.pendingApprovals.length > 8)
         fail(`${path}.pendingApprovals`, 'expected at most 8 pending approvals')
@@ -6729,12 +6767,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.files.rename': (value) => namedType('FileEntry', value, 'reply.value'),
   'dev.files.delete': (value) => namedType('FileMutationResult', value, 'reply.value'),
   'dev.files.copy': (value) => namedType('FileEntry', value, 'reply.value'),
-  'dev.files.search': (value) =>
-    decodeDevRuntimePage(
-      (item, path) => namedType('SearchMatch', item, path),
-      value,
-      'reply.value'
-    ),
+  'dev.files.search': (value) => decodeSearchPage(value, 'reply.value'),
   'dev.files.find': (value) =>
     decodeDevRuntimePage(
       (item, path) => namedType('WorkspacePath', item, path),
@@ -7200,6 +7233,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
     decodeDevRuntimePage((item, path) => namedType('HarnessRun', item, path), value, 'reply.value'),
   'dev.session.cancelHarness': (value) => decodeHarnessRun(value),
   'dev.session.answerHarnessApproval': (value) => decodeHarnessRun(value),
+  'dev.session.answerHarnessQuestion': (value) => decodeHarnessRun(value),
   'dev.session.launchHarness': (value) => decodeHarnessRun(value),
   'dev.session.resumeHarness': (value) => decodeHarnessRun(value),
   // Session sleep (adea#394): the session as it went to sleep, and the run that woke it.

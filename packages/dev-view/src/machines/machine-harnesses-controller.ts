@@ -1,5 +1,5 @@
 /*
- * Settings › Machines › Agents (#332, #337): the harnesses on one machine, chosen by its stable
+ * Settings › Machines › Harnesses (#332, #337): the harnesses on one machine, chosen by its stable
  * host id, with rescan, install and update on that machine. Onboarding (#334) reuses it.
  *
  * Every read and write is a Dev command in the selected machine's own scope. For this computer

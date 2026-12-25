@@ -25,7 +25,7 @@ import {
 import { setProjectVisibility } from '../../src/project-sharing'
 import { archiveProjectChannels, restoreProjectChannels } from '../../src/project-state-policy'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
-import { overlappingWrites } from '../fixtures/database-waits'
+import { overlappingWrites, waitsOnLock } from '../fixtures/database-waits'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -607,5 +607,40 @@ describe.skipIf(!connectionUrl)('project persistence and isolation', () => {
     // Membership and project scope (2), the locking read, one update, the event (3) and the
     // read back: no more than 8 statements for 12 projects.
     expect(tally.statements).toBeLessThanOrEqual(8)
+  })
+
+  test('two reorders at once take the projects in the same order, never deadlocking', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `project-reorder-locks-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: 'project-reorder-locks',
+      name: 'Reorder HQ',
+      owner: owner.principal,
+    })
+    // Stored from the highest id down, so the stored order is the reverse of the id order.
+    const ids = Array.from({ length: 6 }, () => crypto.randomUUID()).toSorted()
+    for (const id of ids.toReversed())
+      await createProject(connection.db, workspace.id, owner.principal, {
+        iconKey: 'garden',
+        id,
+        name: 'Project',
+      })
+    let reordering: Promise<unknown> | undefined
+    await connection.db.transaction(async (holder) => {
+      await holder.select().from(projects).where(eq(projects.id, ids[0]!)).for('update')
+      reordering = reorderProjects(connection.db, workspace.id, owner.principal, ids)
+      expect(await waitsOnLock(connection.db, reordering, 'the reorder')).toBe(true)
+      // Waiting for the first id, it holds none of the later ones.
+      const free = await holder
+        .select({ id: projects.id })
+        .from(projects)
+        .where(eq(projects.workspaceId, workspace.id))
+        .orderBy(projects.id)
+        .for('update', { skipLocked: true })
+      expect(free.map(({ id }) => id)).toEqual(ids)
+    })
+    await reordering
   })
 })

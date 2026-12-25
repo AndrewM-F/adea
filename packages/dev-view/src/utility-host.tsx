@@ -12,7 +12,8 @@ import {
   SideRailSection,
 } from '@adea-ai/ui/components/layout/side-rail'
 import { Maximize2, Minimize2, RotateCcw, X } from '@lucide/solid'
-import { For, Show, Loading, createEffect, createMemo, lazy, onCleanup } from 'solid-js'
+import { For, Show, Loading, createEffect, createMemo, onCleanup } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { createShownResource } from './shown-resource'
 import { createDevUtilityFenceSource, isDevUtilityContextChanged } from './utility-context'

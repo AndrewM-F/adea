@@ -134,6 +134,8 @@ export type ChatTranscriptProps = Readonly<{
   running?: boolean
   /** The host knows a response is outstanding (the runtime is paused on it). */
   awaitingApproval?: boolean
+  /** The CLI asks a question on its own screen, which the host shows under the transcript. */
+  askedOnScreen?: boolean
   onResolveApproval?: (
     event: RuntimeEvent,
     resolution: 'approved' | 'denied'
@@ -141,13 +143,14 @@ export type ChatTranscriptProps = Readonly<{
   onResolveQuestion?: (event: RuntimeEvent, answer: string) => void | Promise<void>
   /**
    * Answers a structured question its host marked answerable. `question` is the request's payload
-   * as the event carried it, for the host to check the answers against. Rejecting with a message
+   * as the event carried it, for the host to check the answers against; `event` is that event. Rejecting with a message
    * shows it under the question; only the stream's `question.resolved` settles it.
    */
   onAnswerQuestion?: (
     requestId: string,
     answers: readonly RuntimeQuestionAnswer[],
-    question: RuntimeQuestionRequest
+    question: RuntimeQuestionRequest,
+    event: RuntimeEvent
   ) => void | Promise<void>
   /**
    * Restores the conversation to a checkpoint the host marked restorable. Absent, no checkpoint
@@ -497,6 +500,8 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   // so assistive technology would hold it back until the turn ends, which waits for the answer.
   const waitingRequest = createMemo(
     () => {
+      if (props.askedOnScreen)
+        return { id: 'screen', question: true, words: 'Waiting for your answer' }
       const request = projection()
         .turns.at(-1)
         ?.entries.findLast(
@@ -1563,6 +1568,15 @@ function runtimeAnswers(
     if (question.choice) {
       const known = new Set(question.choice.options.map((option) => option.id))
       const optionIds = (answer?.optionIds ?? []).filter((id) => known.has(id))
+      // The person's own words: instead of the one choice, or beside the several ticked.
+      const own = question.choice.allowText ? (answer?.text.trim() ?? '') : ''
+      if (own) {
+        const ticked = question.choice.multiple
+          ? question.choice.options.filter((option) => optionIds.includes(option.id))
+          : []
+        const text = [...ticked.map((option) => option.label), own].join(', ')
+        return { questionId: question.id, text }
+      }
       return optionIds.length > 0
         ? { questionId: question.id, optionIds }
         : { questionId: question.id, skipped: true }
@@ -1604,7 +1618,13 @@ function QuestionEntry(props: {
         prompt: question.prompt,
         optional: !question.required,
         ...(question.choice
-          ? { options: question.choice.options, multiple: question.choice.multiple }
+          ? {
+              options: question.choice.options,
+              multiple: question.choice.multiple,
+              ...(question.choice.allowText
+                ? { allowText: true, textLabel: 'Or write your own answer' }
+                : {}),
+            }
           : {}),
       }))
     },
@@ -1658,7 +1678,8 @@ function QuestionEntry(props: {
         interaction.requestId,
         answers,
         // The gate decoded this payload into the interaction the entry was drawn from.
-        event.payload as RuntimeQuestionRequest
+        event.payload as RuntimeQuestionRequest,
+        event
       )
       // The host has the answer; the form stays closed until the stream settles the question.
       setSent(true)

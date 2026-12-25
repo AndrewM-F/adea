@@ -690,6 +690,30 @@ describe('real Herdr Core', () => {
     host.close()
   }, 60_000)
 
+  test('replies stay readable while events split a character between frames', async () => {
+    const host = createCoreHost({ open: () => openSession(scratch) })
+    hosts.push(host)
+    await host.ready
+    const connection = host.connection()
+    const created = await connection.request<CoreTerminal>('terminal.run', {
+      argv: ['sleep', '30'],
+      name: 'wide-case',
+    })
+    // Events of 27 KB of three-byte characters: Core cuts them into frames without regard to text.
+    for (let round = 0; round < 20; round += 1)
+      await Promise.all(
+        Array.from({ length: 12 }, (_, index) =>
+          connection.request('terminal.label', {
+            terminal: created.address,
+            labels: { [`wide${index}`]: 'x'.repeat(index % 3) + '漢'.repeat(9_000) },
+          })
+        )
+      )
+    expect(connection.isClosed()).toBe(false)
+    await connection.request('terminal.kill', { terminal: created.address })
+    host.close()
+  }, 30_000)
+
   test('terminals outlive the connection and the host reconnects with a fresh mirror', async () => {
     const host = createCoreHost({ open: () => openSession(scratch), backoffMs: () => 50 })
     hosts.push(host)

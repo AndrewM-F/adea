@@ -1,6 +1,7 @@
 import type { MacPermissionsPageService } from '@adea-ai/dev-view/permissions'
 import { ApplicationSettings } from '@adea-ai/app-framework/app-settings'
-import { Show, createSignal, lazy, Loading, type Accessor } from 'solid-js'
+import { Show, createSignal, Loading, type Accessor } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 
 import { DeviceSyncSettings } from './device-sync-settings'

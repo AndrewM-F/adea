@@ -147,9 +147,10 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Client-only mode', ['remote only', 'turn off local', 'this computer']],
     ['Native session inventory', ['session metadata', 'capture']],
     ['Who can control this computer?', ['access', 'remote control', 'approval']],
-    ['This app', ['approve', 'remote access', 'browser']],
-    ['Relay approval', ['relay', 'approve', 'browser']],
-    ["This browser's code", ['approval code', 'relay']],
+    ['This app', ['approve', 'remote access', 'browser'], { on: 'account' }],
+    ['Relay approval', ['relay', 'approve', 'browser'], { on: 'account' }],
+    ["This browser's code", ['approval code', 'relay'], { on: 'account' }],
+    ['Phones and other machines', ['adea connect', 'sign in', 'pair a phone'], { on: 'device' }],
   ],
   'machine-execution': [
     [
@@ -220,7 +221,11 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Continue when the limit resets', ['after a usage limit', 'resume', 'quota']],
   ],
   'machine-octy': [
-    ['Runs on', ['octy machine', 'host machine', 'always on', 'which machine', 'durable agents']],
+    [
+      'Runs on',
+      ['octy machine', 'host machine', 'always on', 'which machine', 'durable agents'],
+      { on: 'account' },
+    ],
     ['Machines', ['octy access', 'grant', 'permissions', 'who can control', 'ssh', 'view', 'full']],
     ['Run Octy on this computer', ['pi host', 'turn off octy']],
     ['Default payer', ['who pays', 'billing']],
@@ -413,7 +418,6 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   'privacy-data': [
     ['On this computer', ['private', 'local']],
     ['Local/private content', ['encryption', 'private messages', 'local content']],
-    ['Private notification previews', ['preview', 'message text', 'notification privacy']],
   ],
   'device-sync': [
     ['Sync this computer', ['sync', 'cloud', 'backup']],
@@ -422,7 +426,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Files in the synced folder', ['what syncs']],
     ['Session history', ['what syncs', 'conversations', 'threads']],
     ['Artifacts', ['what syncs', 'documents', 'images', 'outputs']],
-    ['Storage', ['space', 'disk', 'used']],
+    ['Storage', ['space', 'disk', 'used'], { on: 'account' }],
     ['Sync a folder', ['folder sync', 'add folder']],
     ['Folders', ['folder sync', 'git', 'files', 'machines', 'project', 'branch']],
   ],

@@ -48,7 +48,12 @@ async function connector(write: () => Promise<void>) {
         })
       const result =
         method === 'getMe'
-          ? { is_bot: true, id: 123456789, username: 'octy_bot', can_join_groups: false }
+          ? {
+              is_bot: true,
+              id: Number(/bot(\d+):/.exec(String(input))![1]),
+              username: 'octy_bot',
+              can_join_groups: false,
+            }
           : { url: '' }
       return Response.json({ ok: true, result })
     }) as typeof fetch,
@@ -84,4 +89,39 @@ test('the same bot cannot be linked twice while the keyring is still answering',
   const linked = await first
   expect(messaging.list('agent-octy').map((row) => row.id)).toEqual([linked.id])
   expect(items.get(MESSAGING_TOKENS_ACCOUNT)).toContain(linked.id)
+})
+
+test('removing an agent stops every bot it has, also when the keyring refuses to drop a token', async () => {
+  let refuse = false
+  const { messaging, store } = await connector(async () => {
+    if (refuse) throw new Error('Cannot create an item in a locked collection')
+  })
+  await messaging.connect('agent-octy', TOKEN, () => true)
+  store.insertMessagingChannelBinding({
+    id: 'binding-slack',
+    provider: 'slack',
+    workspaceId: 'workspace-1',
+    agentId: 'agent-octy',
+    account: { id: 'U1', name: 'octy' },
+    teamId: 'T1',
+    teamName: 'Team',
+    conversationId: null,
+    senderId: null,
+    read: true,
+    post: true,
+    pairingDigest: null,
+    createdAt: 1,
+    revision: 0,
+    cursor: null,
+    provedAt: null,
+  })
+  // One refused write, and the store takes nothing more until the app starts again.
+  refuse = true
+  await expect(
+    messaging.connect('agent-other', TOKEN.replace('123456789', '987654321'), () => true)
+  ).rejects.toMatchObject({ code: 'credential_store_unavailable' })
+  expect(messaging.list('agent-octy')).toHaveLength(2)
+
+  expect(() => messaging.revokeAgent('agent-octy')).toThrow()
+  expect(messaging.list('agent-octy')).toEqual([])
 })

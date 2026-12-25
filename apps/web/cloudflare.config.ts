@@ -193,7 +193,8 @@ export function productionEnv() {
     // desktop lane is separate: `DESKTOP_AUTH_TRUSTED_ORIGINS`, or its fixed loopback shell origin.
     AUTH_TRUSTED_ORIGINS: bindings.text('https://octy.ink,https://adea.dev'),
     // The Pi device relay (src/server/pi-device-relay.ts), production only: it routes lead calls
-    // to the user's own machine and stores nothing. Mirrored in wrangler.jsonc.
+    // to the user's own machine and never opens them; wrangler.jsonc, which this mirrors, lists what
+    // it stores.
     PI_DEVICE_RELAY: bindings.durableObject({ worker: 'octy-web', exportName: 'PiDeviceRelay' }),
     // Better Auth's scrypt (src/server/password-hasher.ts), production only: on Workers Free a
     // password hash exceeds the request's 10 ms CPU limit. Stores nothing. Mirrored in wrangler.jsonc.

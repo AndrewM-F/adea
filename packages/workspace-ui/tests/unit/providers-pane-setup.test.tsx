@@ -184,6 +184,21 @@ test('a sign-in abandoned in the browser can be started again, and only the last
   expect(signIns()[1]!.querySelector('[data-slot="spinner"]')).not.toBeNull()
 })
 
+test('a harness installed while the page is open can be signed in to', async () => {
+  let installed: unknown[] = []
+  const connections = {
+    load: async () => ({ connections: { availableHarnesses: installed } }),
+  } as unknown as Parameters<typeof ProvidersPane>[0]['connections']
+  mount(downClient([]), false, connections)
+  await until(() => Boolean(buttonNamed('Add provider')), 'the Add provider button')
+  await promisesSettled()
+  installed = [harness('claude-code', 'Claude Code')]
+  buttonNamed('Add provider')!.click()
+  await until(() => Boolean(buttonNamed('Sign in')), 'the dialog')
+  buttonNamed('Sign in')!.click()
+  await until(() => signIns().length === 1, 'the Claude Code sign-in')
+})
+
 test('with the Pi host down, a failed setup says so, and Set up models survives a reload', async () => {
   // The key's setup failed earlier (the app was reloaded since); the model list cannot be read.
   markProviderSetupPending(WORKSPACE, KEY.credentialId, true)

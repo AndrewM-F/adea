@@ -3,9 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { startCpuBound } from '../../../packages/types/tests/support/cpu-time'
 import { decodeRuntimeEventHistoryPage } from '../../../packages/types/src/dev-runtime-history'
 import { createSessionEventLog } from '../shell/src/dev-runtime/harness/events'
-import { transcriptPromptText } from '../shell/src/dev-runtime/harness/transcript-content'
+import {
+  filteredTranscriptText,
+  transcriptPromptText,
+} from '../shell/src/dev-runtime/harness/transcript-content'
 import { readSessionEventRecords, writeSessionEventRecords } from './support/session-event-journal'
 
 const scope = { accountId: 'account-a', workspaceId: 'workspace-a', runtimeNodeId: 'node-a' }
@@ -217,6 +221,18 @@ describe('authorized transcript history storage', () => {
       textTruncated: false,
     })
   })
+  test('long lines of hyphenated text are filtered in time that grows with their length', () => {
+    // Regression: every hyphen started the key-name search over again, so one event holding a list
+    // of ids or a base64url blob on one line stopped the app for seconds.
+    const ids = 'a81bc81b-dead-4e5d-abff-90865d1e13b1-'.repeat(8_000)
+    const stop = startCpuBound()
+    expect(filteredTranscriptText(ids)).toBe(ids)
+    expect(stop()).toBeLessThan(1_000)
+    expect(filteredTranscriptText('run --my-token=abc -x-api-key: "d e" --a--secret=f')).toBe(
+      'run --[secret redacted] -[secret redacted] --[secret redacted]'
+    )
+  })
+
   test('walks backward in bounded pages, returns ascending events, and replays across restart', () => {
     const { log, append, dataDir } = fixture()
     append(9)

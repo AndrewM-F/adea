@@ -5,7 +5,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { createSignal, flush, For, Match, onSettled, Show, Switch } from 'solid-js'
 
 import {
   addOnPermissionCopy,
@@ -46,6 +46,10 @@ function cortanaAddOnFailureCopy(code: string): string {
       return "Files don't match the signed release. Reinstall."
     case 'start_failed':
       return "Cortana didn't start. Nothing changed. Try again."
+    case 'set_aside_failed':
+      return "Cortana's old files couldn't be moved aside. Nothing changed."
+    case 'reinstall_failed':
+      return "Cortana couldn't be installed again. Its files are back where they were."
     case 'update_not_newer':
       return 'Cortana is up to date.'
     case 'update_rolled_back':
@@ -118,8 +122,40 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
   }
   onSettled(() => void refresh())
 
+  let card: HTMLElement | undefined
+  const openStep = () => card?.querySelector<HTMLElement>('[data-step][tabindex]')
+  /**
+   * Every step takes the last one's place and its buttons rest while it works, so keyboard focus
+   * goes to a step that opened, else back to the pressed button, else to the card's first button.
+   */
+  const follow = () => {
+    const pressed = document.activeElement
+    if (!(pressed instanceof HTMLElement) || !card?.contains(pressed)) return () => {}
+    const before = openStep()
+    return () => {
+      flush()
+      const active = document.activeElement
+      if (active && active !== document.body && active !== pressed) return
+      const opened = openStep()
+      const target =
+        opened && opened !== before
+          ? opened
+          : pressed.isConnected && !pressed.matches(':disabled')
+            ? pressed
+            : card?.querySelector<HTMLElement>('button:not(:disabled):not([aria-disabled="true"])')
+      target?.focus()
+    }
+  }
+  /** Opens or leaves a step that asks the add-on nothing. */
+  const step = (change: () => void) => {
+    const land = follow()
+    change()
+    land()
+  }
+
   async function run(action: () => Promise<void>) {
     if (busy()) return
+    const land = follow()
     setBusy(true)
     setFailure(undefined)
     setNotice(undefined)
@@ -130,6 +166,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
     } finally {
       setBusy(false)
       await refresh()
+      land()
     }
   }
 
@@ -145,6 +182,20 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
     run(async () => {
       setConsent(undefined)
       await props.service.install(release, release.requestedPermissions)
+    })
+  /** The release the owner is reading before it replaces the damaged files. */
+  const [repair, setRepair] = createSignal<CortanaAddOnRelease>()
+  const reviewRepair = () =>
+    run(async () => {
+      setRepair(await props.service.review())
+    })
+  const reinstall = (release: CortanaAddOnRelease) =>
+    run(async () => {
+      const { keptAt } = await props.service.reinstall(release, release.requestedPermissions)
+      setRepair(undefined)
+      setNotice(
+        `Cortana ${release.version} was installed. Its old files and memory are in ${keptAt}.`
+      )
     })
   const checkForUpdate = () =>
     run(async () => {
@@ -191,6 +242,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
 
   return (
     <section
+      ref={(element) => (card = element)}
       aria-labelledby="cortana-add-on-title"
       class="flex max-w-4xl flex-col gap-3"
       data-add-on="cortana"
@@ -233,7 +285,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
       <Switch>
         <Match when={consent()} keyed>
           {(release) => (
-            <div class="flex flex-col gap-2" data-step="consent">
+            <div class="flex flex-col gap-2 rounded-md" data-step="consent" tabindex={-1}>
               <Text variant="label">Cortana {release.version} will be able to:</Text>
               <ul class="list-disc ps-5" aria-label="Cortana permissions">
                 <For each={release.requestedPermissions}>
@@ -252,7 +304,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                   size="sm"
                   variant="ghost"
                   disabled={busy()}
-                  onClick={() => setConsent(undefined)}
+                  onClick={() => step(() => setConsent(undefined))}
                 >
                   Cancel
                 </Button>
@@ -262,7 +314,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
         </Match>
         <Match when={upgrade()} keyed>
           {(release) => (
-            <div class="flex flex-col gap-2" data-step="update">
+            <div class="flex flex-col gap-2 rounded-md" data-step="update" tabindex={-1}>
               <Text variant="label">
                 Update Cortana
                 <Show when={state()?.version}>{(current) => <> from {current()}</>}</Show> to{' '}
@@ -287,7 +339,41 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                   size="sm"
                   variant="ghost"
                   disabled={busy()}
-                  onClick={() => setUpgrade(undefined)}
+                  onClick={() => step(() => setUpgrade(undefined))}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+        </Match>
+        <Match when={repair()} keyed>
+          {(release) => (
+            <div class="flex flex-col gap-2" data-step="reinstall">
+              <Text variant="label">Reinstall Cortana {release.version}</Text>
+              <Text variant="caption">
+                Starts with an empty memory. The old files and memory move to a dated folder on this
+                computer, and nothing is deleted.
+              </Text>
+              <Text variant="caption">Cortana {release.version} will be able to:</Text>
+              <ul class="list-disc ps-5" aria-label="Cortana permissions">
+                <For each={release.requestedPermissions}>
+                  {(permission) => (
+                    <li>
+                      <Text variant="caption">{addOnPermissionCopy[permission] ?? permission}</Text>
+                    </li>
+                  )}
+                </For>
+              </ul>
+              <div class="flex gap-2">
+                <Button size="sm" disabled={busy()} onClick={() => void reinstall(release)}>
+                  Allow and reinstall
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy()}
+                  onClick={() => setRepair(undefined)}
                 >
                   Cancel
                 </Button>
@@ -297,7 +383,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
         </Match>
         <Match when={removal()} keyed>
           {({ folder }) => (
-            <div class="flex flex-col gap-2" data-step="uninstall">
+            <div class="flex flex-col gap-2 rounded-md" data-step="uninstall" tabindex={-1}>
               <Show
                 when={availability() !== 'corrupt'}
                 fallback={
@@ -339,7 +425,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                   size="sm"
                   variant="ghost"
                   disabled={busy()}
-                  onClick={() => setRemoval(undefined)}
+                  onClick={() => step(() => setRemoval(undefined))}
                 >
                   Cancel
                 </Button>
@@ -395,7 +481,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                         size="sm"
                         variant="ghost"
                         disabled={busy()}
-                        onClick={() => setRemoval({ folder: null })}
+                        onClick={() => step(() => setRemoval({ folder: null }))}
                       >
                         Uninstall
                       </Button>
@@ -425,7 +511,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                   size="sm"
                   variant="ghost"
                   disabled={busy()}
-                  onClick={() => setRemoval({ folder: null })}
+                  onClick={() => step(() => setRemoval({ folder: null }))}
                 >
                   Uninstall
                 </Button>
@@ -433,15 +519,23 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
             </Show>
             <Show when={availability() === 'corrupt'}>
               <Text variant="caption">
-                Its files on this computer can't be read. Uninstall it, then install it again.
-                Uninstalling deletes its memory.
+                Its files on this computer can't be read. Reinstalling keeps the old ones in a
+                folder; uninstalling deletes them.
               </Text>
               <div class="flex flex-wrap gap-2">
                 <Button
                   size="sm"
+                  variant="outline"
+                  disabled={busy() || !state()?.releaseKeyPublished}
+                  onClick={() => void reviewRepair()}
+                >
+                  Reinstall
+                </Button>
+                <Button
+                  size="sm"
                   variant="ghost"
                   disabled={busy()}
-                  onClick={() => setRemoval({ folder: null })}
+                  onClick={() => step(() => setRemoval({ folder: null }))}
                 >
                   Uninstall
                 </Button>

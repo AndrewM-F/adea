@@ -9,18 +9,22 @@ import {
   readPushDevice,
   registerPushDevice,
   removePushDevice,
+  removeSessionPushDevices,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { pushNoticeDestination } from '../../lib/push/notice-destination'
+import { accountSessionEnded } from '../auth-service'
 import { readBoundedJsonEffect } from '../bounded-request-body'
 import { provideRequestDatabase } from '../database'
 import { desktopTrustedOrigins, trustedDesktopWorkspaceRequest } from '../desktop-workspace'
 import { isPushId, PUSH_BODY_LIMIT, pushActivityInput, pushDeviceInput } from '../push/input'
-import { notifyPeople } from '../push/notify'
+import { notifyOnceRecorded } from '../push/notify'
 import { pushKeys, pushPlatformsOf } from '../push/send'
 import { workspaceJsonResponse } from '../workspace-response'
 import { accountPrincipal, guard, type AccountProgram } from './account'
+import { readAuthConnectionString } from './auth-database'
+import { settledStep } from './boundary'
 import { RequestDatabase } from './database'
 import {
   WorkspaceRouteForbidden,
@@ -67,7 +71,8 @@ export function pushRegisterProgram(request: Request): AccountProgram {
       const read = yield* readBoundedJsonEffect(request, PUSH_BODY_LIMIT)
       const input = read.ok ? pushDeviceInput(read.value) : undefined
       if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      const keys = pushKeys((yield* RuntimeConfig).environment)
+      const { environment } = yield* RuntimeConfig
+      const keys = pushKeys(environment)
       if (!keys[input.platform]) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const database = yield* RequestDatabase
       const device = yield* database.use((db) =>
@@ -77,6 +82,15 @@ export function pushRegisterProgram(request: Request): AccountProgram {
         })
       )
       if (!device) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+      // A sign-out drops the devices it finds: one that ran before this row was there missed it.
+      // Only a clear answer that the sign-in is over drops this one.
+      const ended = yield* settledStep(() =>
+        accountSessionEnded(request, environment, readAuthConnectionString(environment))
+      )
+      if (ended) {
+        yield* database.use((db) => removeSessionPushDevices(db, sessionId))
+        return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+      }
       return workspaceJsonResponse({ device }, resolution, request, PRIVATE)
     })
   )
@@ -165,9 +179,8 @@ export function pushActivityProgram(request: Request): AccountProgram {
       // Nothing is written while no push service has its keys.
       if (!pushPlatformsOf(pushKeys(environment)).length)
         return workspaceJsonResponse({ sent: 0 }, resolution, request, PRIVATE)
-      const database = yield* RequestDatabase
-      const sent = yield* database.use((db) =>
-        notifyPeople(db, [{ ...input, userId: resolution.principal.userId }])
+      const sent = yield* settledStep(() =>
+        notifyOnceRecorded([{ ...input, userId: resolution.principal.userId }])
       )
       return workspaceJsonResponse({ sent }, resolution, request, PRIVATE)
     })

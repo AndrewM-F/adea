@@ -21,6 +21,22 @@ describe('external link handoff', () => {
     expect(isExternalOpenableUrl('')).toBe(false)
   })
 
+  test('opens a mail link, unless it asks for more than a message', () => {
+    expect(isExternalOpenableUrl('mailto:ada@example.com')).toBe(true)
+    expect(isExternalOpenableUrl('mailto:ada@example.com?Subject=Hi&body=Hello%20there')).toBe(true)
+    expect(isExternalOpenableUrl('mailto:ada@example.com?attach=/etc/passwd')).toBe(false)
+  })
+
+  test('refuses a mail link that could add a header or an argument for the mail program', () => {
+    expect(isExternalOpenableUrl('mailto:ada@example.com?body=One%0D%0ATwo')).toBe(true)
+    expect(
+      isExternalOpenableUrl('mailto:ada@example.com?subject=Hi%0D%0ABcc:eve@evil.example')
+    ).toBe(false)
+    expect(isExternalOpenableUrl('mailto:ada@example.com%0ABcc:eve@evil.example')).toBe(false)
+    expect(isExternalOpenableUrl('mailto:ada@example.com?body=a%00b')).toBe(false)
+    expect(isExternalOpenableUrl('mailto:ada@example.com" /attach "/etc/passwd')).toBe(false)
+  })
+
   test('hands the system browser the parsed link, not the text it was asked with', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-external-open-'))
     const opened: string[] = []

@@ -8,7 +8,7 @@
 // or content, only the folder the person chose (home shortened to `~`), the engine's state, a
 // conflict count and the workspace's storage use.
 import { childEnvPath, windowsSystemEnv } from './env-path'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, sep } from 'node:path'
 
@@ -23,6 +23,7 @@ import {
   type PiSyncStatus,
   type PiSyncUsage,
 } from './pi-device/sync/surface'
+import { isPathInside } from './path-contains'
 
 export type DeviceSyncSetting = Readonly<{ enabled: boolean; root?: string }>
 
@@ -57,7 +58,7 @@ const SYNCED_BRIDGE_MAX_BYTES = 64 * 1000 * 1000
 
 /** What `device_sync_synced_refresh` answers: the log's items, or why this machine cannot read it. */
 export type DeviceSyncedRefreshReply =
-  | Readonly<{ available: false; reason: 'off' | 'starting' }>
+  | Readonly<{ available: false; reason: 'off' | 'signed_out' | 'starting' }>
   | Readonly<{ available: true; snapshot: SyncedSnapshot }>
 
 /** How long a storage reading is reused: it is a signed network call, and the panel polls. */
@@ -110,6 +111,15 @@ export function displaySyncFolder(root: string, home = homedir()): string {
         .split(sep)
         .join('/')}`
     : root
+}
+
+/** The folder behind any link; one that cannot be read keeps its name. */
+function realFolder(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
 }
 
 /** How long the opener may run before it counts as having opened the folder. */
@@ -176,6 +186,8 @@ export function createDeviceSyncSettings(
     defaultRoot?: string
     /** The running engine and its folder, while one runs (pi-device manager). */
     running: () => Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
+    /** Whether an account is signed in; sync only ever starts with one. Absent, assumed. */
+    signedIn?: () => boolean
     /** Brings the engine in line with the saved choice (the pi-device manager's reconcile). */
     reconcile: () => Promise<unknown>
     /** The native folder picker; absent, `device_sync_choose_folder` is refused. */
@@ -258,6 +270,16 @@ export function createDeviceSyncSettings(
       if (!options.pickFolder) throw new Error('folder_picker_unavailable')
       const [picked] = await options.pickFolder({ startingFolder: root() })
       if (typeof picked !== 'string' || !isAbsolute(picked)) return status()
+      // The home folder (or one above it) would send every private file on this computer to the
+      // other machines, and ADEA's own state changes with every round, so that one never settles.
+      const folder = realFolder(picked)
+      const state = realFolder(options.stateDir)
+      if (
+        isPathInside(folder, realFolder(options.home ?? homedir())) ||
+        isPathInside(folder, state) ||
+        isPathInside(state, folder)
+      )
+        throw new Error('device_sync_folder_refused')
       return save({ root: picked })
     },
     device_sync_reveal: () => {
@@ -270,7 +292,11 @@ export function createDeviceSyncSettings(
     device_sync_synced_refresh: async (): Promise<DeviceSyncedRefreshReply> => {
       if (!setting().enabled) return { available: false, reason: 'off' }
       const library = options.running()?.handle.synced?.()
-      if (!library) return { available: false, reason: 'starting' }
+      if (!library)
+        return {
+          available: false,
+          reason: options.signedIn?.() === false ? 'signed_out' : 'starting',
+        }
       return { available: true, snapshot: await library.refresh() }
     },
     device_sync_synced_open: async (args) => {

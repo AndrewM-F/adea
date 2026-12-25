@@ -3,7 +3,8 @@ import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { settingsPageContributions, type SettingsPageContribution } from '@adea-ai/app-sdk/registry'
-import { lazy, Show } from 'solid-js'
+import { Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { Dynamic, type JSX } from '@solidjs/web'
 
 import {

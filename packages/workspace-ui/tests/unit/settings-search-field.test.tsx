@@ -97,6 +97,21 @@ describe('Settings search field', () => {
     expect(input.value).toBe('')
   })
 
+  test('keys that belong to an input method neither pick a result nor clear the field', () => {
+    const { type, picked, input } = mount()
+    type('notify')
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      for (const name of ['Enter', 'Escape']) {
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init })
+        )
+        flush()
+      }
+    }
+    expect(picked).toEqual([])
+    expect(input.value).toBe('notify')
+  })
+
   test('a click picks a result', () => {
     const { type, rows, picked } = mount()
     type('vscode')

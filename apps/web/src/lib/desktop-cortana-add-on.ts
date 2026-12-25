@@ -36,6 +36,12 @@ export const desktopCortanaAddOn: CortanaAddOnLibraryService = Object.freeze({
   update: async (release: CortanaAddOnRelease, approvedPermissions: readonly string[]) => {
     await invoke('cortana_add_on_update', { tag: release.tag, approvedPermissions })
   },
+  // Only for a damaged add-on: the shell moves its old files, memory included, to `keptAt`.
+  reinstall: (release: CortanaAddOnRelease, approvedPermissions: readonly string[]) =>
+    invoke<{ keptAt: string }>('cortana_add_on_reinstall', {
+      tag: release.tag,
+      approvedPermissions,
+    }),
   mapping: () => invoke<CortanaAddOnMapping>('cortana_add_on_mapping'),
   // Only the project crosses the bridge: the shell binds it to this window's workspace.
   activate: async (projectId: string) => {

@@ -24,6 +24,10 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import {
@@ -34,9 +38,10 @@ import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@adea-ai/ui/components/ui/hover-card'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
-import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
+import type { NavMenuChoice, NavMenuItem } from '@adea-ai/workspace-nav/adapters'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
+import { NavMenuItems } from '@adea-ai/workspace-nav/nav-row-menu'
 import { AppWindow, Moon, Pencil, Plus, Sun, Trash2, X } from '@lucide/solid'
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -118,6 +123,10 @@ export type DevSessionTabsProps = Readonly<{
   onSleep?: (id: string) => void
   /** Wakes a sleeping session (its menu's Wake). */
   onWake?: (id: string) => void
+  /** Add to group, as the session's row offers it; none for a tab with no one session. */
+  groupItems?: (id: string) => readonly NavMenuItem[]
+  /** A group picked in Add to group (its choice's value). */
+  onAddToGroup?: (id: string, choice: string | undefined) => void
   /** Shows the session in a native window of its own; absent where the host cannot (adea#404). */
   onOpenInNewWindow?: (id: string) => void
   /** Absent while no session can start (no runtime, or the project has no repository). */
@@ -277,6 +286,13 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                 setHushed(true)
                 setHoverOpen(false)
               }
+              // Two sessions of the same agent share a label: their buttons also say which tab.
+              const actionName = () => {
+                const { id, label } = tab()
+                return props.tabs.some((other) => other.id !== id && other.label === label)
+                  ? `${label}, tab ${props.tabs.findIndex((other) => other.id === id) + 1}`
+                  : label
+              }
               const deleteWorktree = () => props.onDeleteWorktree?.(tab().id)
               // The pointer on the tab's close or delete button: that button's own tooltip says
               // what it does, and the tab's hover card stays shut, never laid over it (Andrew,
@@ -418,6 +434,15 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                             </ContextMenuItem>
                           )}
                         </Show>
+                        <NavMenuItems
+                          items={props.groupItems?.(tab().id) ?? []}
+                          onSelect={(_, choice) => props.onAddToGroup?.(tab().id, choice)}
+                          Item={ContextMenuItem}
+                          Separator={ContextMenuSeparator}
+                          Sub={ContextMenuSub}
+                          SubTrigger={ContextMenuSubTrigger}
+                          SubContent={ContextMenuSubContent}
+                        />
                         <Show when={!tab().closed && props.onOpenInNewWindow}>
                           {(open) => (
                             <ContextMenuItem
@@ -463,7 +488,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                           size="icon-xs"
                           tooltip="Close session"
                           tooltipShortcut={shortcutTooltip('dev.close-session')}
-                          aria-label={`Close ${tab().label}`}
+                          aria-label={`Close ${actionName()}`}
                           data-dev-session-tab-close={tab().id}
                           onPointerEnter={enterAction}
                           onPointerLeave={leaveAction}
@@ -478,7 +503,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                         variant="ghost"
                         size="icon-xs"
                         tooltip="Delete worktree"
-                        aria-label={`Delete ${tab().label}`}
+                        aria-label={`Delete ${actionName()}`}
                         data-dev-session-tab-close={tab().id}
                         data-dev-session-tab-delete-worktree={tab().id}
                         onPointerEnter={enterAction}

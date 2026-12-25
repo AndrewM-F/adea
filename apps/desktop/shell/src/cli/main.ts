@@ -156,6 +156,7 @@ const COMMAND_SHAPES: Readonly<
   status: { flags: ['json'], words: 0 },
   sessions: { words: 2 },
   provider: { words: 2 },
+  model: { words: 2 },
   run: { flags: ['model'], words: Number.POSITIVE_INFINITY },
   service: { flags: ['port', 'name', 'listen', 'lines', 'dev-runtime'], words: 1 },
   update: { flags: ['check', 'channel'], words: 0 },
@@ -762,7 +763,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             io.out(`Pairing code: ${issued.code}`)
             io.out(`Addresses:    ${issued.routes.join(', ')}`)
             io.out(
-              `Valid until ${issued.expiresAt}, for one session. In ADEA, choose Add machine, then Pair, and paste:`
+              `Valid until ${issued.expiresAt}, for one session. In ADEA, choose Add machine, then Direct pair, and paste:`
             )
             io.out(formatDirectPairInvite({ code: issued.code, addresses: issued.routes }))
             return 0

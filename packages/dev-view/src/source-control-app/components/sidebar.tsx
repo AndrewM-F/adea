@@ -208,7 +208,7 @@ function ProjectRow(props: {
           {(value) => (
             <span
               class="dev-scm-count"
-              aria-label={`${value()} open ${termsFor(props.row.provider).nouns}`}
+              aria-label={`${value()} open ${termsFor(props.row.provider)[value() === '1' ? 'noun' : 'nouns']}`}
             >
               {value()}
             </span>
@@ -221,7 +221,7 @@ function ProjectRow(props: {
 
 /** The Connect account menu: the two providers ADEA reviews pull and merge
  *  requests on, then git-only hosts whose clone and push credentials live in
- *  Settings › Connections. */
+ *  Settings › Overrides. */
 const GIT_ONLY_HOSTS: readonly { id: GitHostId; name: string }[] = [
   { id: 'bitbucket', name: 'Bitbucket' },
   { id: 'codeberg', name: 'Codeberg' },
@@ -269,7 +269,7 @@ function ConnectMenu(props: {
               <For each={GIT_ONLY_HOSTS}>
                 {(host) => (
                   <DropdownMenuItem
-                    title="Clone and push credentials, in Settings › Connections"
+                    title="Clone and push credentials, in Settings › Overrides"
                     onSelect={() => open()()}
                   >
                     <GitHostMark host={host.id} class="size-4" />
@@ -291,7 +291,7 @@ export function SourceControlSidebar(props: {
   open: boolean
   onOpenChange(open: boolean): void
   onConnect(provider: ScmProvider): void
-  /** Opens Settings › Connections; absent, the git-only hosts are not listed. */
+  /** Opens Settings › Overrides; absent, the git-only hosts are not listed. */
   onGitHosting?: () => void
 }): JSX.Element {
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())

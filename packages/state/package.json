@@ -18,6 +18,12 @@
       "development": "./src/async-resource.ts",
       "import": "./dist/async-resource.js"
     },
+    "./device-time-zone": {
+      "types": "./dist/device-time-zone.d.ts",
+      "solid": "./src/device-time-zone.ts",
+      "development": "./src/device-time-zone.ts",
+      "import": "./dist/device-time-zone.js"
+    },
     "./persisted-storage": {
       "types": "./dist/persisted-storage.d.ts",
       "solid": "./src/persisted-storage.ts",

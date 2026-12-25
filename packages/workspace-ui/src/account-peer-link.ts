@@ -8,6 +8,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { PeerDevAnswer } from '@adea-ai/types/peer-dev-answer'
 import type { PeerDevRequest } from '@adea-ai/types/peer-dev'
 
+import { createLazyModule } from './lazy-module'
 import type { SelfRelaySessionService } from './platform'
 
 /** One of the workspace's machines, as the relay sees it now. */
@@ -46,14 +47,12 @@ export function publishAccountPeerLink(
     links.delete(workspaceId)
     return
   }
-  let created: Promise<AccountPeerLink> | undefined
-  const link = () =>
-    (created ??= import('./machine-relay').then(
-      async ({ createAccountPeerLink, registerOwnSession }) => {
-        if (service) await registerOwnSession({ client, workspaceId, service })
-        return createAccountPeerLink({ client, workspaceId })
-      }
-    ))
+  const { load: link } = createLazyModule<AccountPeerLink>(() =>
+    import('./machine-relay').then(async ({ createAccountPeerLink, registerOwnSession }) => {
+      if (service) await registerOwnSession({ client, workspaceId, service })
+      return createAccountPeerLink({ client, workspaceId })
+    })
+  )
   links.set(workspaceId, {
     machines: async () => (await link()).machines(),
     send: async (machineId, request) => (await link()).send(machineId, request),

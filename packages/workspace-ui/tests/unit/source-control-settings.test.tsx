@@ -19,7 +19,7 @@ import type { SourceControlGitButler } from '../../src/source-control-settings'
 
 GlobalRegistrator.register()
 
-const { recordedTitles } = await import('./toast-recorder')
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
@@ -33,6 +33,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   jest.useRealTimers()
+  clearRecordedToasts()
 })
 
 const disposers: Array<() => void> = []
@@ -355,6 +356,9 @@ describe('source control settings', () => {
         (cap) => cap.textContent
       )
     ).toEqual(platformModifierKey() === '⌘' ? ['⌘', '⇧', 'N'] : ['⇧', 'Alt', 'N'])
+    const chord = worktree.container.querySelector('[data-slot="kbd-group"]')!
+    expect(chord.closest('[aria-hidden="true"]')).toBeNull()
+    expect(chord.getAttribute('aria-label')).toEndWith(' N')
     expect(text(worktree.container)).toContain('.env, .env.local and .worktreeinclude')
     expect(toggle(worktree.container, 'Copy into new worktrees')?.checked).toBe(true)
     toggle(worktree.container, 'Copy into new worktrees')!.click()
@@ -483,6 +487,19 @@ describe('source control settings', () => {
     await jest.advanceTimersByTimeAsync(30)
     expect(writes).toEqual([])
     expect(calls.some((call) => call.startsWith('authorize:'))).toBe(false)
+  })
+
+  // A Linux desktop with no file chooser: Choose folder… did nothing, with no other way in.
+  test('a picker that cannot open shows the path field', async () => {
+    const { gitbutler } = fakeGitButler(missingState)
+    const { container, writes } = folderSetting(gitbutler, async () => {
+      throw new Error('folder_picker_unavailable')
+    })
+    pick(locationSelect(container), 'choose')
+    await jest.advanceTimersByTimeAsync(30)
+    flush()
+    expect(container.querySelector('input[aria-label="Worktree folder"]')).not.toBeNull()
+    expect(writes).toEqual([])
   })
 
   test('a folder typed into the path field is authorized and saved on Enter', async () => {

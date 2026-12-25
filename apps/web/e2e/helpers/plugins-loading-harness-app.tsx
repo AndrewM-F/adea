@@ -11,7 +11,23 @@ const provider: WorkspacePluginsProvider = {
   list: () => pending,
   requestInstall: async () => [],
 }
-window.pluginsLoadingHarness = { complete: () => complete([]) }
+const connector: WorkspacePlugin = {
+  auth: 'workspace',
+  category: 'Productivity',
+  capabilities: [],
+  description: 'Synthetic catalog entry for browser verification.',
+  iconKey: 'missing',
+  id: 'plugin:catalog-fixture:entry',
+  kind: 'connector',
+  name: 'Catalog fixture',
+  ownership: 'public',
+  publisher: 'Synthetic fixture',
+  source: 'catalog-fixture',
+  surfaces: ['mcp'],
+  installed: false,
+  installationStatus: 'available',
+}
+window.pluginsLoadingHarness = { complete: () => complete([connector]) }
 render(
   () => <PluginsDialog open onClose={() => {}} provider={provider} />,
   document.querySelector('#harness-root')!

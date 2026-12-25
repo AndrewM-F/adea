@@ -11,6 +11,8 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import type { JSX } from '@solidjs/web'
 import { createSignal, Show } from 'solid-js'
 
+import { typeOn } from './keep-place'
+
 const keyOf = (candidate: RoamCandidate) => `${candidate.kind}/${candidate.id}`
 const textOf = (candidate: RoamCandidate) =>
   candidate.kind === 'group' ? `${candidate.name} (group)` : candidate.name
@@ -33,11 +35,19 @@ export function CandidatePicker(props: {
     const who = candidate()
     if (who)
       void props.onAdd(who).then((added) => {
-        if (added) setChosen(undefined)
+        if (!added) return
+        setChosen(undefined)
+        typeOn(form)
       })
   }
+  let form: HTMLElement | undefined
   return (
-    <div class="flex w-full flex-wrap items-center gap-2">
+    <div
+      ref={(element) => {
+        form = element
+      }}
+      class="flex w-full flex-wrap items-center gap-2"
+    >
       <Combobox<RoamCandidate>
         class="min-w-40 flex-1"
         options={[...props.candidates]}

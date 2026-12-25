@@ -6,7 +6,7 @@
  * grants name. It reaches Adea only through the port the window hands it (App SDK
  * frame-protocol.ts), whose every call the window answers with the app's grant-checked host.
  */
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 
 import type { AppPermissionGrant } from './manifest'
 import { LOCAL_SOURCE_ID } from './sources'
@@ -14,8 +14,17 @@ import { LOCAL_SOURCE_ID } from './sources'
 /** How an installed app's views run: in the window, or in a sandboxed frame. */
 export type AppRuntime = 'page' | 'frame'
 
-/** The served path of an app's frame document, beside its package files. */
-export const FRAME_DOCUMENT = '__frame'
+const FRAME_SECRET = randomBytes(32)
+
+/**
+ * The served path of an app's frame document, beside its package files. It ends in a key for
+ * this app and run, which only the window is told: the page that holds the frame has an opaque
+ * origin, so `frame-ancestors` can't name it, and another app that framed this document could
+ * run its own code under this app's grants.
+ */
+export function framePath(id: string): string {
+  return `__frame/${createHmac('sha256', FRAME_SECRET).update(id).digest('hex')}`
+}
 
 const FRAME_BOOT_MESSAGE = 'adea-app-frame-boot'
 
@@ -68,7 +77,6 @@ function framePolicy(
     'form-action': ["'none'"],
     'base-uri': ["'none'"],
     'object-src': ["'none'"],
-    'frame-ancestors': [input.origin],
   }
   return Object.entries(directives)
     .map(([name, sources]) => `${name} ${sources.join(' ')}`)
@@ -121,7 +129,7 @@ addEventListener('message', function boot(event) {
     port.postMessage({ type: 'failed', message: String(error && error.message || error) }))
 })`
   return `<!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">

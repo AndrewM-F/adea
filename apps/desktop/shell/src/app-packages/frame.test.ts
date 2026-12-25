@@ -21,3 +21,8 @@ test("ADEA's colours have the names Tailwind gives them, for the app's own style
   ])
     expect(theme).toContain(`--color-${name}:var(--${name})`)
 })
+
+test('a screen reader is told the language of ADEA’s own words in the frame', async () => {
+  const page = await frameResponse({ origin: 'http://127.0.0.1:1', base: '/', grants: [] }).text()
+  expect(page).toContain('<html lang="en">')
+})

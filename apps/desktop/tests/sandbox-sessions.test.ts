@@ -202,6 +202,8 @@ describe('create and start', () => {
       '--clone',
       '--name',
       sandboxName('session-1'),
+      '--static-mcp',
+      'none',
       'shell',
       base,
     ])
@@ -215,6 +217,20 @@ describe('create and start', () => {
     })
     await expect(sessions.terminalLaunch('session-1', 't-1', [])).rejects.toMatchObject({
       code: 'invalid_state',
+    })
+  })
+
+  test('a sandbox removed outside ADEA says where its last uncommitted files are', async () => {
+    const { sessions, provider, sbx } = await started()
+    sbx.sandboxes.clear()
+    expect((await sessions.status('session-1')).failure).toBeUndefined()
+    provider.savedEdits = () => 'refs/adea/sandboxes/adea-x/unsaved'
+    expect(decodeSandboxSessionReport(await sessions.status('session-1'))).toMatchObject({
+      state: 'failed',
+      failure: {
+        code: 'sandbox_missing',
+        message: expect.stringContaining('git show refs/adea/sandboxes/adea-x/unsaved'),
+      },
     })
   })
 

@@ -147,6 +147,8 @@ export type FirstRunLaunchContext = Readonly<{
    * it (`<provider>/<model>` for Pi). Absent, the harness's own default model runs.
    */
   modelId?: string
+  /** The harness runs on its own model: the workspace's default is not named for it. */
+  harnessDefaultModel?: boolean
 }>
 
 /** Ready when discovery lists any harness on this device (one needing sign-in says so at launch). */

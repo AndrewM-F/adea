@@ -6,6 +6,7 @@
  * panel, and a status bar. Everything reaches GitHub through the Dev Runtime
  * channel; the UI never talks to a provider directly.
  */
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { workspaceStore, useWorkspaceState } from '@adea-ai/state'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -103,7 +104,7 @@ export type SourceControlAppProps = Readonly<{
   now?: () => number
   /** Cloud project names keyed by project id; the register stores none. */
   projectNames?: DevProjectNames
-  /** Opens Settings › Connections, where git-only hosts get credentials. */
+  /** Opens Settings › Overrides, where git-only hosts get credentials. */
   onOpenGitHosting?: () => void
 }>
 
@@ -153,8 +154,15 @@ function contextTerms(state: SourceControlState): ChangeTerms {
   return state.terms()
 }
 
+/** The results open while the person types, so focus stays in the field. The content part takes
+ *  this, but its type leaves it out. An `onOpenAutoFocus` that prevents would focus the field again
+ *  and select its text, and the next key would replace it. */
+const leaveFocus: object = { initialFocus: 'none' }
+
 function TopBarSearch(props: { state: SourceControlState; actions: AppActions }): JSX.Element {
   const [query, setQuery] = createSignal('')
+  /** A press outside the results puts them away and keeps what was typed. */
+  const [away, setAway] = createSignal(false)
   const matches = createMemo(() => {
     const needle = searchNeedle(query())
     if (!searchable(query())) return []
@@ -162,8 +170,8 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
       .everyOpen()
       .filter(
         ({ pr }) =>
-          pr.title.toLowerCase().includes(needle) ||
-          pr.headRef.toLowerCase().includes(needle) ||
+          foldSearchText(pr.title).includes(needle) ||
+          foldSearchText(pr.headRef).includes(needle) ||
           String(pr.number) === needle ||
           pr.headSha.startsWith(needle)
       )
@@ -180,7 +188,12 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
     else buttons[Math.min(next, buttons.length - 1)]?.focus()
   }
   return (
-    <Popover open={matches().length > 0} placement="bottom-start" gutter={4}>
+    <Popover
+      open={!away() && matches().length > 0}
+      onOpenChange={(open) => setAway(!open)}
+      placement="bottom-start"
+      gutter={4}
+    >
       <PopoverAnchor>
         <InputGroup class="w-full min-w-0" data-scm-search="">
           <InputGroupAddon>
@@ -193,9 +206,18 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
             aria-keyshortcuts={searchShortcutKeyshortcuts}
             ref={(element) => (field = element)}
             value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)}
+            onInput={(event) => {
+              setAway(false)
+              setQuery(event.currentTarget.value)
+            }}
+            onClick={() => setAway(false)}
             onKeyDown={(event) => {
-              if (event.key === 'ArrowDown' && matches().length > 0) {
+              if (
+                event.key === 'ArrowDown' &&
+                !event.isComposing &&
+                !away() &&
+                matches().length > 0
+              ) {
                 event.preventDefault()
                 step(1)
               }
@@ -225,12 +247,7 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
             : 'No results'
           : plural(matches().length, 'result')}
       </p>
-      <PopoverContent
-        hideArrow
-        aria-label="Search results"
-        // The results open while a person types: the field keeps the keys.
-        onOpenAutoFocus={(event: Event) => event.preventDefault()}
-      >
+      <PopoverContent hideArrow aria-label="Search results" {...leaveFocus}>
         <div
           class="dev-scm-picker"
           ref={(element) => (results = element)}
@@ -505,6 +522,21 @@ function ConnectedApp(
     const current = route()
     if (current.view === 'pr') return state.projectFor(current.repoId)
     return selectedProject()
+  }
+  /** The status bar's count of open requests. Nothing when no read is on its way: the provider is
+   *  not connected, or the read failed and the list says so. */
+  const openRequests = () => {
+    const project = statusProject()
+    if (!project || project.remote) return undefined
+    const terms = termsFor(project.provider)
+    const count = project.openCount
+    if (count !== undefined)
+      return `${count}${project.openCountMore ? '+' : ''} open ${count === 1 ? terms.noun : terms.nouns}`
+    const coming =
+      !project.local &&
+      !state.pulls().has(project.repoId) &&
+      ['loading', 'connected'].includes(state.account(project.provider).status)
+    return coming ? `Loading ${terms.nouns}` : undefined
   }
   const statusPr = () => {
     const current = route()
@@ -790,14 +822,10 @@ function ConnectedApp(
             </>
           )}
         </Show>
-        <Show when={!statusPr() && !statusProject()?.remote && statusProject()}>
-          {(project) => (
+        <Show when={!statusPr() && openRequests()}>
+          {(text) => (
             <StatusBarItem class="min-w-0 shrink">
-              <span class="dev-scm-truncate">
-                {project().openCount === undefined
-                  ? `Loading ${termsFor(project().provider).nouns}`
-                  : `${project().openCount}${project().openCountMore ? '+' : ''} open ${termsFor(project().provider).nouns}`}
-              </span>
+              <span class="dev-scm-truncate">{text()}</span>
             </StatusBarItem>
           )}
         </Show>

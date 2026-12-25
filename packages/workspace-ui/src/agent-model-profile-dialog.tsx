@@ -1,6 +1,7 @@
 // Create, edit or delete a named model and effort profile for a signed-in workspace's Agents
 // (adea#437). A profile names a model on the workspace's machine and an optional effort; Agents
 // that pick it run their next turns with it, unless the person picks another model in the chat.
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { ApiAgentModelProfile, ApiAgentModelProfileInput } from '@adea-ai/api-client'
 import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
 import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
@@ -144,7 +145,10 @@ export function AgentModelProfileDialog(props: {
   const [effort, setEffort] = createSignal<ApiModelThinkingLevel | ''>(
     untrack(() => props.profile?.thinkingLevel ?? '')
   )
-  const [busy, setBusy] = createSignal(false)
+  const [busy, setBusySignal] = createSignal(false)
+  let nameField: HTMLElement | undefined
+  // A save or delete that failed gives focus back, the confirmation that asked for it being gone.
+  const setBusy = keepFocusWhile(setBusySignal, () => nameField)
   const [failure, setFailure] = createSignal<string>()
   createNoticeToast(() => failure(), { key: 'agent-model-profile-error' })
   let alive = true
@@ -286,6 +290,7 @@ export function AgentModelProfileDialog(props: {
       <div class="flex min-w-0 flex-col gap-4">
         <FormField label="Name">
           <Input
+            ref={(element) => (nameField = element)}
             maxlength={40}
             value={name()}
             placeholder="Fast and cheap"

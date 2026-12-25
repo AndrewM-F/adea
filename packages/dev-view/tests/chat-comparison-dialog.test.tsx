@@ -19,6 +19,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   jest.useRealTimers()
+  // A dialog is drawn outside its test's own host.
+  document.body.innerHTML = ''
 })
 
 afterAll(() => GlobalRegistrator.unregister())
@@ -336,6 +338,10 @@ test('the table follows candidates on their way without Refresh', async () => {
     state = 'awaiting_input'
     for (let tick = 0; tick < 50 && !firstRow().includes('Finished'); tick += 1) await pause(100)
     expect(firstRow()).toContain('Finished')
+    // Also for someone who cannot see the row change.
+    expect(
+      document.querySelector('[data-comparison-view] > [role="status"]')?.textContent
+    ).toContain('Candidate 1, Claude Code: Finished')
   } finally {
     dispose()
     host.remove()
@@ -464,4 +470,62 @@ test('a picker that shows a model its row never took starts that model', async (
   expect(created).toHaveLength(2)
   expect(created[0]).toMatchObject({ harnessInstallationId: 'pi-1', harnessDefaultModel: true })
   expect(created[1]).toMatchObject({ harnessInstallationId: 'claude-1', modelId: 'haiku' })
+})
+
+const stopButton = () => document.querySelector<HTMLButtonElement>('[data-comparison-stop="0"]')
+
+test('the table read again keeps the focus, and Stop hands it to its candidate', async () => {
+  const { journal, runtime, model } = setup()
+  let state: HarnessRun['state'] = 'running'
+  let reads = 0
+  const running = {
+    ...model,
+    runs: async (id: string) => {
+      reads += 1
+      const [run] = await model.runs(id)
+      return [{ ...run!, state }]
+    },
+    cancel: async () => {
+      state = 'cancelled'
+      return conversation('session-0')
+    },
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ComparisonDialog
+        conversation={conversation('session-src') as never}
+        initialBrief=""
+        model={running as never}
+        runtime={runtime as never}
+        choices={async () => ({ agentProfile: { id: 'profile-1', version: 1 }, harnesses: [] })}
+        journal={journal}
+        onOpen={() => {}}
+        onClose={() => {}}
+      />
+    ),
+    host
+  )
+  try {
+    await flush()
+    button('Open')!.click()
+    await flush(20)
+    const pressed = stopButton()!
+    pressed.focus()
+    const before = reads
+    // The table reads a working candidate again every three seconds.
+    await pause(3_000)
+    await flush(20)
+    expect(reads).toBeGreaterThan(before)
+    expect(document.activeElement === pressed).toBe(true)
+
+    pressed.click()
+    await flush(20)
+    expect(stopButton()).toBeNull()
+    expect(document.activeElement?.closest('[data-comparison-row="0"]')).not.toBeNull()
+  } finally {
+    dispose()
+    host.remove()
+  }
 })

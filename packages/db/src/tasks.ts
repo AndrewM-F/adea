@@ -1030,7 +1030,29 @@ export async function reopenTasksForChannelMessage(
     // Every row is locked before the first event, in one order, so no other task write deadlocks.
     .orderBy(asc(tasks.id))
     .for('no key update')
+  if (!candidates.length) return
+  const scope = await requireTaskAccessScope(
+    transaction,
+    workspaceId,
+    principal,
+    'Task unavailable'
+  )
+  // A task the sender cannot see is left as it is. It must not refuse their message.
+  const visible = await transaction
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(
+      and(
+        inArray(
+          tasks.id,
+          candidates.map(({ id }) => id)
+        ),
+        visibleTaskRowCondition(scope)
+      )
+    )
+  const visibleIds = new Set(visible.map(({ id }) => id))
   for (const candidate of candidates) {
+    if (!visibleIds.has(candidate.id)) continue
     try {
       await runMutation(
         transaction,
@@ -1044,12 +1066,6 @@ export async function reopenTasksForChannelMessage(
           requestId: randomUUID(),
         },
         async () => {
-          const scope = await requireTaskAccessScope(
-            transaction,
-            workspaceId,
-            principal,
-            'Task unavailable'
-          )
           const row = await requireTask(transaction, candidate.id, scope)
           if (row.lifecycleState !== 'in_review' || row.version !== candidate.version)
             throw new Error('Task version conflict')
@@ -1301,7 +1317,8 @@ function leadJobChange(
  * Every job the workspace lead spins off is a Task (one per delegation). The first observation
  * records it on the conversation that asked for it; later ones move it along the board as the job
  * runs. A task the person already finished, cancelled or archived keeps its place: only the job's
- * own state is updated there. Returns how many tasks changed.
+ * own state is updated there. Returns how many tasks changed, and the jobs (by delegation) that just
+ * started to wait for the person.
  */
 export async function recordLeadJobTasks(
   database: AgentHqDatabase,
@@ -1309,11 +1326,12 @@ export async function recordLeadJobTasks(
   principal: UserPrincipalRef,
   intentId: string,
   jobs: readonly LeadJobObservation[]
-): Promise<number> {
+): Promise<Readonly<{ changed: number; waiting: ReadonlySet<string> }>> {
   const observed = jobs.filter(
     (job) => TASK_LEAD_JOB_DELEGATION.test(job.delegationId) && TASK_LEAD_JOB_STATES.has(job.state)
   )
-  if (observed.length === 0) return 0
+  const waiting = new Set<string>()
+  if (observed.length === 0) return { changed: 0, waiting }
   const recorded = (reader: AgentHqDatabase | AgentHqTransaction) =>
     reader
       .select()
@@ -1337,7 +1355,7 @@ export async function recordLeadJobTasks(
       return row !== undefined && leadJobChange(row, job) === null
     })
   )
-    return 0
+    return { changed: 0, waiting }
   return database.transaction(async (transaction) => {
     await requireMembership(transaction, workspaceId, principal)
     const [turn] = await transaction
@@ -1400,6 +1418,7 @@ export async function recordLeadJobTasks(
         if (!task) continue
         created.delete(job.delegationId)
         events.push({ eventType: 'task.created', taskId: task.id, version: task.version })
+        if (job.state === 'awaiting_input') waiting.add(job.delegationId)
         continue
       }
       const change = leadJobChange(row, job)
@@ -1419,12 +1438,14 @@ export async function recordLeadJobTasks(
         })
         .where(and(eq(tasks.id, row.id), eq(tasks.version, row.version)))
         .returning({ id: tasks.id, version: tasks.version })
-      if (updated)
-        events.push({
-          eventType: move ? (`task.${target}` as WorkspaceEventType) : 'task.updated',
-          taskId: updated.id,
-          version: updated.version,
-        })
+      if (!updated) continue
+      events.push({
+        eventType: move ? (`task.${target}` as WorkspaceEventType) : 'task.updated',
+        taskId: updated.id,
+        version: updated.version,
+      })
+      if (job.state === 'awaiting_input' && row.leadJobState !== job.state)
+        waiting.add(job.delegationId)
     }
     await appendWorkspaceEvents(
       transaction,
@@ -1442,6 +1463,6 @@ export async function recordLeadJobTasks(
         workspaceId,
       }))
     )
-    return events.length
+    return { changed: events.length, waiting }
   })
 }

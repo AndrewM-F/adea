@@ -7,11 +7,14 @@ import {
   writeRailPreferences,
   normalizeRailPreferences,
 } from '../../src/rail-preferences'
+import { defineApp, fullWidth } from '@adea-ai/app-sdk/define'
+import { registerApps, unregisterApp } from '@adea-ai/app-sdk/registry'
 import {
   allWorkspaceApps,
   appsTurnedOffByReset,
   enabledWorkspaceApps,
   enableInstalledApp,
+  railWorkspaceApps,
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
   reorderWorkspaceAppsRelativeTo,
@@ -114,4 +117,30 @@ test('Reset Navigation names every app it turns off, and only those', () => {
   preferences = setWorkspaceAppEnabled(preferences, 'agent', false)
   expect(appsTurnedOffByReset(preferences)).toEqual(['kanban'])
   expect(appsTurnedOffByReset(defaultRailPreferences)).toEqual([])
+})
+
+test('an app with only Home cards is on or off but never a view: no rail button, no blank page', () => {
+  const id = 'dev.example.card'
+  registerApps(
+    [
+      defineApp({
+        id,
+        name: 'Card',
+        description: 'Only a Home card.',
+        icon: () => null,
+        surface: 'dev',
+        layout: fullWidth,
+        widgets: [{ id: 'today', title: 'Today', icon: () => null, body: async () => () => null }],
+      }),
+    ],
+    'installed'
+  )
+  try {
+    const on = setWorkspaceAppEnabled(defaultRailPreferences, id, true)
+    expect(ids(on)).toEqual(['agent', 'dev', id])
+    expect(railWorkspaceApps(on).map((app) => app.id)).toEqual(['agent', 'dev'])
+    expect(resolveWorkspaceApp(on, id)?.id).toBe('agent')
+  } finally {
+    unregisterApp(id)
+  }
 })

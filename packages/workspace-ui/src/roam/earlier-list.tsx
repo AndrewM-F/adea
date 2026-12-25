@@ -110,11 +110,14 @@ export function EarlierConversationsList(props: {
                 <SidebarNavLabel>Show more</SidebarNavLabel>
               </SidebarNavItem>
             </Show>
-            <Show when={found().length === 0}>
-              <p class="px-2 py-1 text-xs text-muted-foreground">
-                {all().length === 0 ? 'None on this computer' : 'Nothing found'}
-              </p>
-            </Show>
+            {/* Always there, so that a search which finds nothing says so. */}
+            <div role="status" class="empty:sr-only">
+              <Show when={found().length === 0}>
+                <p class="px-2 py-1 text-xs text-muted-foreground">
+                  {all().length === 0 ? 'None on this computer' : 'Nothing found'}
+                </p>
+              </Show>
+            </div>
           </>
         )}
       </Show>

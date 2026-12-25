@@ -186,6 +186,27 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     expect(requests).toContain('/releases/channels/daily.json')
   })
 
+  test('a plain install takes the Daily until the first Stable exists', async () => {
+    releases = [release('v0.112.0')]
+    latest = 'v0.0.0'
+    daily = 'v0.112.0'
+    try {
+      const { code, output } = await install({})
+      expect(code, output).toBe(0)
+      expect(output).toContain('There is no Stable release yet, so this installs the newest Daily.')
+      expect(output).toContain('Installed Adea Desktop v0.112.0')
+      expect(requests).not.toContain('/releases/index.json')
+      // Stable asked for by name is never swapped for the Daily.
+      const asked = await install({ ADEA_CHANNEL: 'stable' })
+      expect(asked.code).toBe(1)
+      expect(asked.output).toContain('there is no Stable release yet')
+      expect(asked.output).not.toContain('Installed')
+      expect(requests).not.toContain('/releases/channels/daily.json')
+    } finally {
+      latest = 'v0.111.0'
+    }
+  })
+
   test('says when a channel has no release yet', async () => {
     releases = []
     const { code, output } = await install({})
@@ -520,6 +541,10 @@ describe('install.ps1', () => {
     // A missing channel pointer names the ledger's newest build, as install.sh does (adea#345).
     expect(source).toContain('"$releaseUrl/index.json"')
     expect(source).toContain('the newest published build is $($newest.tag)')
+    // Without a channel choice, the Daily fills in until the first Stable, as in install.sh.
+    expect(source).toContain('if (-not $release -and -not $env:ADEA_CHANNEL)')
+    expect(source).toContain('"$releaseUrl/channels/daily.json"')
+    expect(source).toContain('There is no Stable release yet, so this installs the newest Daily.')
     expect(source).toContain("'^[0-9a-f]{64}$'")
     expect(source).not.toContain('api.github.com')
     expect(source).not.toContain('/releases/download')

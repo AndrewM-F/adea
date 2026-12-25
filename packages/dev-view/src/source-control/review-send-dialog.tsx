@@ -8,6 +8,7 @@ import { type JSX } from '@solidjs/web'
 import { FileText, Send } from '@lucide/solid'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 
 import type { ComposedReview, ReviewTarget } from './review-notes-model'
@@ -73,9 +74,14 @@ export function ReviewSendDialog(props: {
                   {`${composed().excerptsDropped} ${composed().excerptsDropped === 1 ? 'excerpt was' : 'excerpts were'} left out so the message fits.`}
                 </p>
               </Show>
-              <pre class="dev-sc__review-preview" aria-label="Review message">
-                {composed().text}
-              </pre>
+              <ScrollArea
+                orientation="both"
+                class="max-h-80"
+                role="region"
+                aria-label="Review message"
+              >
+                <pre class="dev-sc__review-preview">{composed().text}</pre>
+              </ScrollArea>
             </>
           )}
         </Show>

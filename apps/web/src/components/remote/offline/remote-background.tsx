@@ -91,16 +91,16 @@ export function RemoteBackground() {
 
   /** What the worker asked Home to open: a notification, or a page with no document of its own. */
   function followStart() {
-    const search = new URLSearchParams(window.location.search)
+    const { origin, search: asked } = window.location
+    const search = new URLSearchParams(asked)
     const notice = search.get('notice')
     const page = search.get('open')
     if (window.location.pathname !== '/home' || (!notice && !page)) return
-    void navigate({ href: '/home', replace: true })
+    const path = page && !notice ? deepLinkPath(new URL(page, origin).href, origin) : null
+    // Replaced once: a push right after a replace leaves the asking address behind it, and Back
+    // would open the page again.
+    void navigate({ href: path ?? '/home', replace: true })
     if (notice) void followNotice(notice)
-    else if (page) {
-      const path = deepLinkPath(new URL(page, window.location.origin).href, window.location.origin)
-      if (path) go(path)
-    }
   }
 
   createEffect(

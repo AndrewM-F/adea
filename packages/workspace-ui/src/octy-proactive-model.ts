@@ -152,8 +152,8 @@ const text = (value: unknown): string | undefined =>
 /**
  * What one finished built-in run posts, in order: nothing for a run that did not succeed (a quiet
  * check-in, a brief with nothing connected, a failure); the brief; or one check-in message and at
- * most one suggested task. The keys make each post once per occurrence: the brief per local day,
- * the check-in per run, the suggestion per source item.
+ * most one suggested task. The keys make each post once per occurrence: the scheduled brief per
+ * local day, a brief the person ran, and a check-in, per run, the suggestion per source item.
  */
 export function deliveriesOfRun(
   automation: Pick<Automation, 'builtInKind'>,
@@ -165,12 +165,9 @@ export function deliveriesOfRun(
     const output = run.steps?.find((step) => step.stepId === 'brief')?.output
     const brief = text(output?.brief)
     if (output?.connected !== true || !brief) return []
-    return [
-      {
-        ref: { kind: 'brief', key: localDay(run.scheduledFor ?? run.createdAt, timeZone) },
-        text: brief,
-      },
-    ]
+    const day = localDay(run.scheduledFor ?? run.createdAt, timeZone)
+    const key = run.trigger === 'manual' ? `${day}:${run.runId}` : day
+    return [{ ref: { kind: 'brief', key }, text: brief }]
   }
   const check = run.steps?.find((step) => step.kind === 'check')
   const output = run.steps?.find((step) => step.stepId === 'check-in')?.output

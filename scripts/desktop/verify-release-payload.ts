@@ -14,7 +14,10 @@ import { fileURLToPath } from 'node:url'
 import { zstdDecompressSync } from 'node:zlib'
 import { tarEnv } from '@adea-ai/app-framework/desktop-build'
 import * as frameworkDesktopHook from '@adea-ai/app-framework/desktop-build-hook'
-import { verifyArchivedVoiceHelpers } from '@adea-ai/app-framework/voice-build'
+import {
+  verifyAppVoiceHelpers,
+  verifyArchivedVoiceHelpers,
+} from '@adea-ai/app-framework/voice-build'
 import { Effect } from 'effect'
 
 import { machoCodeDigest } from '../../apps/desktop/scripts/macho-code-digest.ts'
@@ -63,7 +66,7 @@ export const PLATFORM_RENDERER = Object.freeze({
 // (shell/scripts/secure-windows-build.ts) swaps them for the main-frame-only
 // build before signing; this gate refuses an archive that still ships the stock
 // bytes. The digests are the framework's pins (`stockHelperSha256` in
-// @adea-ai/app-framework/dist/native/cef-helper.js; a test keeps them equal).
+// @adea-ai/app-framework/dist/native/cef-helper-policy.js; a test keeps them equal).
 export const STOCK_CEF_HELPER_SHA256: Readonly<Record<string, string>> = Object.freeze({
   'linux-x64': 'e12d251e2aef2ebc950507075a51239726b4dcd807af4812b4ea762a69ef7ccd',
   'linux-arm64': 'c7c10536a9c23229bd063856acdf64680a726dd307242c1486840a5f1c47c679',
@@ -407,6 +410,52 @@ function assertPinnedVoiceHelpersEffect(
   })
 }
 
+/**
+ * The same gate for a Linux or Windows archive, whose layout the framework's archive check does not
+ * read: the packaged helpers are extracted and compared with the lock, and each one starts on a
+ * matching machine. A platform the lock pins no helper for must ship none.
+ */
+function assertPinnedPortableVoiceHelpersEffect(
+  archive: string,
+  entries: readonly string[],
+  resources: string,
+  platform: Exclude<ReleasePlatform, MacReleasePlatform>,
+  options: PayloadOptions
+): Effect.Effect<number, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const appRoot = options.voiceAppRoot ?? desktopRoot
+    const lock = yield* hostSync(
+      () =>
+        JSON.parse(readFileSync(join(appRoot, 'voice-helpers.lock.json'), 'utf8')) as {
+          helpers: Record<string, Record<string, unknown>>
+        }
+    )
+    const pinned = Object.values(lock.helpers).some((targets) => targets[platform])
+    const prefix = `${resources}/app/voice-helpers/`
+    const members = entries.filter((entry) => {
+      const path = entry.replace(/^\.\//, '')
+      return path.startsWith(prefix) && !path.endsWith('/')
+    })
+    if (!pinned) {
+      if (members.length)
+        return yield* fail(
+          `The app archive has Voice helpers the lock does not pin for ${platform}`
+        )
+      return 0
+    }
+    if (!members.length)
+      return yield* fail('The app archive is missing the Voice helpers (voice-helpers)')
+    const scratch = yield* hostSync(() => mkdtempSync(join(tmpdir(), 'adea-voice-helpers-')))
+    return yield* Effect.gen(function* () {
+      yield* tarTextEffect(['-xf', archive, '-C', scratch, ...members])
+      yield* hostSync(() =>
+        verifyAppVoiceHelpers({ appRoot, dir: join(scratch, prefix), target: platform })
+      )
+      return members.length
+    }).pipe(Effect.ensuring(Effect.sync(() => rmSync(scratch, { recursive: true, force: true }))))
+  })
+}
+
 /** What the contents gate proved about one archive. */
 export type PayloadContents = {
   files: number
@@ -494,7 +543,13 @@ function verifyReleasePayloadEffect(
     const voiceHelpers =
       platform === 'macos-arm64' || platform === 'macos-x64'
         ? yield* assertPinnedVoiceHelpersEffect(archive, entries, resources, platform, options)
-        : 0
+        : yield* assertPinnedPortableVoiceHelpersEffect(
+            archive,
+            entries,
+            resources,
+            platform,
+            options
+          )
     const singleInstance = yield* assertSingleInstanceLauncherEffect(
       platform,
       archive,

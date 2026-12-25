@@ -14,6 +14,8 @@ import {
   deviceLaunchChoice,
   preferredInstallation,
   readLaunchFacts,
+  withLaunchableModels,
+  readUnstartableHarness,
   rememberedLaunchFacts,
   type LaunchSelection,
 } from './dev-launch-decision'
@@ -127,23 +129,25 @@ export async function launchDefaultHarnessTerminal(
   const { runtime, target, signal } = input
   if (signal?.aborted) return TOO_LONG
   // Facts read moments ago (a prepare as the session started, or the last launch) are used as
-  // they are and read again behind the launch; only a first launch waits for them.
+  // they are and read again behind the launch; only a first launch waits for them, or one after a
+  // read that found no harness to start: the person may have just installed or signed in to one.
   const prepared = {
     client: input.client,
     runtime,
     workspaceId: input.workspaceId,
     scope: target.scope,
   }
-  const known = rememberedLaunchFacts(target.scope, input.workspaceId)
+  const remembered = rememberedLaunchFacts(target.scope, input.workspaceId)
+  const known = remembered && remembered.installations.length > 0 ? remembered : undefined
   if (known) void prepareDefaultHarnessTerminal(prepared)
   const facts = known ?? (await beforeAbort(readFacts(prepared), signal))
   if (facts === aborted) return TOO_LONG
-  const remembered = input.selection ?? launchSelectionMemory().last
+  const selection = input.selection ?? launchSelectionMemory().last
   const wanted = input.harness ?? preferredInstallation(facts.installations)?.family
   const choice = deviceLaunchChoice(
-    facts.installations,
-    wanted !== undefined && remembered.harnessId === wanted
-      ? remembered
+    withLaunchableModels(facts.installations, true),
+    wanted !== undefined && selection.harnessId === wanted
+      ? selection
       : wanted !== undefined
         ? { harnessId: wanted }
         : {}
@@ -154,8 +158,16 @@ export async function launchDefaultHarnessTerminal(
       message: `${input.harness} cannot start on this machine`,
       notLaunchable: true,
     }
-  if (!choice)
-    return { ok: false, message: 'no harness is installed on this machine', noHarness: true }
+  if (!choice) {
+    const unstarted = await beforeAbort(
+      readUnstartableHarness(runtime, target.scope).catch(() => undefined),
+      signal
+    )
+    if (unstarted === aborted) return TOO_LONG
+    return unstarted
+      ? { ok: false, message: `${unstarted.name} cannot start on this machine`, unstarted }
+      : { ok: false, message: 'no harness is installed on this machine', noHarness: true }
+  }
   // A harness asked for by name starts as itself or not at all, never as another one.
   if (input.harness !== undefined && choice.installation.family !== input.harness)
     return {
@@ -209,9 +221,19 @@ export async function launchDefaultHarnessTerminal(
   )
   if (!launched.ok) {
     const message = refusal(launched, `${choice.installation.name} did not start`)
-    return folderRefusal(launched)
-      ? { ok: false, message, folderRefused: true }
-      : { ok: false, message }
+    if (folderRefusal(launched)) return { ok: false, message, folderRefused: true }
+    // The runtime runs an unchecked install to launch it; one that failed that check is broken.
+    const unstarted = await readUnstartableHarness(
+      runtime,
+      target.scope,
+      choice.installation.id
+    ).catch(() => undefined)
+    if (!unstarted) return { ok: false, message }
+    return {
+      ok: false,
+      message: `${unstarted.name} cannot start on this machine`,
+      ...(input.harness !== undefined ? { notLaunchable: true as const } : { unstarted }),
+    }
   }
   const terminalId = (launched.value as { terminalId?: unknown }).terminalId
   return typeof terminalId === 'string' && terminalId !== ''

@@ -346,6 +346,18 @@ describe('the runner', () => {
     expect(posted).toHaveLength(3)
   })
 
+  test('what finished while Octy was closed is posted oldest first', async () => {
+    const morning = { ...actionableCheckIn(false), runId: 'uwr_morning' }
+    const noon = { ...actionableCheckIn(false), runId: 'uwr_noon' }
+    // The host lists the newest run first.
+    const { posted, pass } = harness({ hold: running, runs: { uwf_checks: [noon, morning] } })
+    await pass()
+    expect(posted.map((post) => post.input.idempotencyKey)).toEqual([
+      'octy-check_in:uwr_morning',
+      'octy-check_in:uwr_noon',
+    ])
+  })
+
   test('two computers with their own hosts post one brief for the same morning', async () => {
     // Each computer runs the brief on its own host, so the run ids and the words differ.
     const taken = new Set<string>()
@@ -372,6 +384,26 @@ describe('the runner', () => {
     await first.pass()
     const posts = [...first.posted, ...second.posted]
     expect(posts.map((post) => post.input.idempotencyKey)).toEqual(['octy-brief:2026-12-19'])
+  })
+
+  test('a brief the person runs again the same day is posted too', async () => {
+    const again = briefRun({
+      runId: 'uwr_again',
+      trigger: 'manual',
+      createdAt: '2026-12-19T13:00:00.000Z',
+      scheduledFor: undefined,
+    })
+    const { posted, pass } = harness({
+      hold: running,
+      taken: new Set(),
+      runs: { uwf_brief: [again, briefRun()] },
+    })
+    await pass()
+    await pass()
+    expect(posted.map((post) => post.input.idempotencyKey).toSorted()).toEqual([
+      'octy-brief:2026-12-19',
+      'octy-brief:2026-12-19:uwr_again',
+    ])
   })
 
   test('proposes the built-ins the host is missing, by name', async () => {

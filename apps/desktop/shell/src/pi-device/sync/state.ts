@@ -50,6 +50,8 @@ export type SyncedItem = {
   deletedAt?: string
   /** A checkpoint-deleted local file still awaiting its durable removal. */
   pendingCheckpointDelete?: boolean
+  /** The log deleted the item and the next step removes its file; set before the file goes. */
+  removing?: boolean
 }
 
 export type PiSyncState = {

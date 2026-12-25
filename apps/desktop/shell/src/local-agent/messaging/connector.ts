@@ -11,7 +11,7 @@ import type {
   TelegramBinding,
 } from './contract'
 import { createDiscordTransport } from './discord'
-import { type GatewayMessage, runChannelBinding } from './gateway'
+import { type GatewayMessage, reachedActivity, runChannelBinding } from './gateway'
 import { createSlackTransport } from './slack'
 import { createTelegramTransport, type PrivateMessage, TelegramError } from './telegram'
 
@@ -335,6 +335,10 @@ export function createMessagingConnector(options: ConnectorOptions) {
         pending = undefined
         const updates = await api.poll(offset, signal)
         signal.throwIfAborted()
+        const current = binding(id)
+        const reached =
+          current && reachedActivity(store.messagingActivity(id), current, current.chatId !== null)
+        if (reached) activity(id, reached)
         for (const update of updates) {
           if (offset !== undefined && update.id < offset) continue
           if (update.message && !(await handle(id, api, update.message, signal))) {
@@ -645,11 +649,13 @@ export function createMessagingConnector(options: ConnectorOptions) {
       if (next) launch(next)
     },
     revokeAgent(agentId: string) {
-      for (const row of [...list(), ...channelList()].filter((item) => item.agentId === agentId)) {
+      const rows = [...list(), ...channelList()].filter((item) => item.agentId === agentId)
+      // Every bot stops before any token is dropped: the credential store may refuse that.
+      for (const row of rows) {
         store.removeMessagingBinding(row.id)
         stop(row.id)
-        secrets.delete(row.id)
       }
+      for (const row of rows) secrets.delete(row.id)
     },
     revoke(agentId: string, id: string) {
       const row = binding(id) ?? channelBinding(id)

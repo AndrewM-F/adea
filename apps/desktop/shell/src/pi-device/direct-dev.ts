@@ -34,6 +34,7 @@ import {
   PEER_DEV_MAX_ENVELOPE,
   PEER_DEV_REQUEST_PATH,
   directPeerUsesHarnessTimeout,
+  isPeerDevRead,
   parsePeerDevRequest,
   peerAccessAllows,
   peerDevTier,
@@ -260,12 +261,23 @@ export function createDirectDevHandler(
     const held = inFlight.get(peerId) ?? 0
     if (held >= PEER_DEV_IN_FLIGHT_PER_PEER) return refused(429, 'RATE_LIMITED')
     inFlight.set(peerId, held + 1)
+    // Once the host has a change, a failure here says nothing about whether it ran.
+    const lost = (code: string): DirectDevAnswer =>
+      isPeerDevRead(request.operation)
+        ? refused(503, code)
+        : {
+            status: 502,
+            body: {
+              code: 'RELAY_OUTCOME_UNKNOWN',
+              message: 'It may have run: check the session on that machine first.',
+            },
+          }
     let answer: DirectDevAnswer
     try {
       if (directPeerUsesHarnessTimeout(request)) extendHarnessDeadline?.()
       answer = await input.host(request, caller)
     } catch {
-      answer = refused(503, 'PEER_DEV_HOST_OFFLINE')
+      answer = lost('PEER_DEV_HOST_OFFLINE')
     } finally {
       const left = (inFlight.get(peerId) ?? 1) - 1
       if (left === 0) inFlight.delete(peerId)
@@ -279,10 +291,10 @@ export function createDirectDevHandler(
       if (!current || (current.revokedAt && Date.parse(current.revokedAt) <= now().getTime()))
         return refused(403, 'RELAY_SENDER_REVOKED')
     } catch {
-      return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
+      return lost('RELAY_KEYRING_UNAVAILABLE')
     }
     const own = keyring.entries.find((entry) => entry.senderKeyId === signing.keyId)
-    if (!own) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
+    if (!own) return lost('RELAY_KEYRING_UNAVAILABLE')
     const seal = (value: DirectDevAnswer) => {
       const at = now()
       return sealAuthenticatedRelayResult({

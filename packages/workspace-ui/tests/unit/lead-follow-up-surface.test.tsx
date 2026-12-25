@@ -277,6 +277,22 @@ test('a follow-up whose answer was lost keeps its draft, and sent again is not r
   expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])
 })
 
+test('a follow-up whose answer was lost asks its run again after the conversation was left', async () => {
+  const [opened, setOpened] = createSignal(true)
+  const host = await sendWhileRunning('lost', 0, opened)
+  expect(host.posted).toEqual([])
+  host.recover()
+  setOpened(false)
+  await settle()
+  setOpened(true)
+  await wait(50)
+  await send()
+  await until(() => host.posted.length > 0, 'the post')
+  expect(host.steered).toHaveLength(3)
+  expect(host.steered[2]).toEqual(host.steered[0])
+  expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])
+})
+
 test('a finished turn whose answer is not in the chat yet is read again', async () => {
   const host = await sendWhileRunning('delivered')
   host.finishUnsaved()

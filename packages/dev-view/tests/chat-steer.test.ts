@@ -375,7 +375,7 @@ describe('steer words', () => {
     ).toBe('Steer: runs right after this turn')
     expect(
       steerOfferText(snapshot({ capability: { mode: 'unsupported', reason: 'awaiting_approval' } }))
-    ).toBe('Answer the permission request first.')
+    ).toBe('Answer the agent first.')
     expect(steerOfferText(undefined)).toBe('Steer is unavailable on this host.')
   })
 

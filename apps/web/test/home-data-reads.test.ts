@@ -1,7 +1,7 @@
 // Home's reads laid over what is shown: a source that could not be read keeps what it had.
 import { describe, expect, test } from 'bun:test'
 import type { HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
-import { mergeHomeDev, readAgentProposals } from '../src/lib/home-data'
+import { homeData, mergeHomeDev, readAgentProposals } from '../src/lib/home-data'
 
 const dev: HomeDevSnapshot = {
   running: [{ id: 's1', title: 'Usage store refactor', status: 'Working' }],
@@ -28,6 +28,26 @@ describe('reading the sessions again', () => {
       expect(kept.pullRequests).toBe(dev.pullRequests)
       expect(kept.targets.get('s2')).toEqual(dev.targets.get('s2')!)
     }
+  })
+
+  test('pull requests that could not be read keep the ones shown', () => {
+    const unread: HomeDevSnapshot = { pullRequests: { state: 'unread' }, targets: new Map() }
+    const shown: HomeDevSnapshot = {
+      pullRequests: { state: 'connected', rows: [{ id: 'gl:a!1', title: 'Fix' }] },
+      targets: new Map(),
+    }
+    expect(mergeHomeDev(shown, unread, false).pullRequests).toBe(shown.pullRequests)
+    expect(homeData({ dev: unread }).pullRequestsUnavailable).toBe(true)
+    // One forge never answered; the others did, and have none open any more.
+    const merged: HomeDevSnapshot = {
+      pullRequests: { state: 'unread', othersRead: true },
+      targets: new Map(),
+    }
+    expect(homeData({ dev: mergeHomeDev(shown, merged, false) })).toMatchObject({
+      pullRequests: undefined,
+      pullRequestsUnavailable: true,
+    })
+    expect(homeData({ dev: shown }).pullRequestsUnavailable).toBeUndefined()
   })
 
   test('a read that found nothing waiting clears Needs you', () => {

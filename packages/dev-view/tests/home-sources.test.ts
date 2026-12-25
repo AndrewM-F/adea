@@ -407,6 +407,22 @@ describe('running and recent sessions', () => {
     expect(
       homeAttentionItems([{ ...asking, state: 'working', pendingApprovals: undefined }], catalog)
     ).toEqual([])
+    // A question is asked in its own words and opens its session; there is nothing to approve.
+    const [question] = homeAttentionItems(
+      [
+        {
+          ...asking,
+          pendingApprovals: undefined,
+          pendingQuestion: { prompt: 'Which\ntarget?', requestedAt: '2026-12-25T10:00:00.000Z' },
+        },
+      ],
+      catalog
+    )
+    expect(question).toMatchObject({
+      need: 'Reply',
+      title: expect.stringMatching(/ asks: Which target\?$/),
+    })
+    expect(question).not.toHaveProperty('approval')
   })
 
   test('a Needs you answer goes to the host as the request it names', async () => {
@@ -457,6 +473,18 @@ describe('running and recent sessions', () => {
     await expect(
       answerHomeHarnessApproval(runtime, { ...item, approval: undefined }, 'denied')
     ).rejects.toThrow('This approval cannot be answered here.')
+    // A refusal keeps its code: it says whether the request still waits.
+    const refusing = {
+      ...runtime,
+      execute: async () => ({
+        ok: false,
+        error: { code: 'already_completed', message: 'expired', retryable: false },
+      }),
+    } as unknown as typeof runtime
+    await expect(answerHomeHarnessApproval(refusing, item, 'denied')).rejects.toMatchObject({
+      code: 'already_completed',
+      message: 'expired',
+    })
   })
 })
 
@@ -493,6 +521,7 @@ describe('pull requests', () => {
           id: 'gl:adea/ui!12',
           number: 12,
           title: 'Tokens',
+          url: 'https://gitlab.com/adea/ui/-/merge_requests/12',
           author: { login: 'someone' } as never,
           requestedReviewers: [{ kind: 'user', login: 'AndrewMF' }] as never,
           checks: { state: 'pending', passing: 1, failing: 0, running: 2, skipped: 0, total: 3 },
@@ -506,7 +535,7 @@ describe('pull requests', () => {
         id: 'gl:adea/ui!12',
         title: 'Tokens',
         reference: '!12',
-        status: 'Review requested · 2 running',
+        status: 'Review requested · Checks running',
         tone: 'warning',
         review: true,
       },
@@ -547,6 +576,37 @@ describe('pull requests', () => {
   test('a repository checked out twice lists each of its pull requests once', () => {
     const rows = homePullRequestRows([pr({ repoId: 'r1' }), pr({ repoId: 'r2' })], viewers)
     expect(rows.map((row) => row.id)).toEqual(['gl:adea/adea!228'])
+  })
+
+  test('a checkout from before the repository was renamed does not list them again', () => {
+    const rows = homePullRequestRows([pr({ id: 'gl:adea/old!228' }), pr({})], viewers)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.detail).toBeUndefined()
+  })
+
+  test('the same number in two repositories names the repository', () => {
+    const rows = homePullRequestRows(
+      [
+        pr({}),
+        pr({ id: 'gl:adea/ui!228', url: 'https://gitlab.com/adea/ui/-/merge_requests/228' }),
+        pr({
+          id: 'gl:adea/ui!229',
+          number: 229,
+          url: 'https://gitlab.com/adea/ui/-/merge_requests/229',
+        }),
+      ],
+      viewers
+    )
+    expect(rows.map((row) => row.detail)).toEqual(['adea', 'ui', undefined])
+    // A fork has the repository's own name: whose it is tells them apart.
+    const fork = pr({
+      id: 'gl:me/adea!228',
+      url: 'https://gitlab.com/me/adea/-/merge_requests/228',
+    })
+    expect(homePullRequestRows([pr({}), fork], viewers).map((row) => row.detail)).toEqual([
+      'adea/adea',
+      'me/adea',
+    ])
   })
 })
 
@@ -596,7 +656,7 @@ const forgeRepos = [
   { id: 'r-gh', canonicalRoot: '/b', remote: { provider: 'github' } },
 ]
 const mine = (id: string) =>
-  pr({ id, number: Number(/\d+$/.exec(id)![0]), author: { login: 'andrewmf' } as never })
+  pr({ id, number: Number(/\d+$/.exec(id)![0]), url: id, author: { login: 'andrewmf' } as never })
 const rowIds = (snapshot: Awaited<ReturnType<typeof readHomeDevSources>>) =>
   snapshot.pullRequests?.state === 'connected'
     ? snapshot.pullRequests.rows.map((row) => row.id)
@@ -621,6 +681,77 @@ describe('reading the sources', () => {
       'archived',
       's1',
     ])
+  })
+
+  // Without either list a removed session's wait, or a working agent's, would count as waiting.
+  test('what waits is unread when the sessions or the terminals could not be read', async () => {
+    const read = async (sessions: Reply, terminals: Reply) => {
+      const { attention } = await readHomeDevSources(
+        fakeRuntime({
+          'dev.harness.runs': () =>
+            items([
+              { ...run('s1', 'awaiting_input'), terminalId: 't1' },
+              run('archived', 'awaiting_input'),
+            ]),
+          'dev.session.list': () => sessions,
+          'dev.terminal.list': () => terminals,
+        }),
+        { now: NOW, attentionOnly: true }
+      )
+      return attention?.map((item) => item.runtimeSessionId)
+    }
+    const sessions = items(catalog.sessions)
+    const working = items([
+      { id: 't1', runtimeSessionId: 's1', state: 'running', agentStatus: { state: 'working' } },
+    ])
+    expect(await read(sessions, working)).toEqual([])
+    expect(await read(failed('not_ready'), working)).toBeUndefined()
+    expect(await read(sessions, failed('not_ready'))).toBeUndefined()
+  })
+
+  test('sessions that could not be read are said to have failed; a host without them has none', async () => {
+    const read = await readHomeDevSources(
+      fakeRuntime({ 'dev.harness.runs': () => failed('not_ready') }),
+      { now: NOW }
+    )
+    expect(read.sessionsFailed).toBe(true)
+    expect(read.running).toBeUndefined()
+    // Without the terminals what runs is known, and what waits is not.
+    const partly = await readHomeDevSources(
+      fakeRuntime({ 'dev.terminal.list': () => failed('not_ready') }),
+      { now: NOW }
+    )
+    expect(partly).toMatchObject({ sessionsFailed: true, running: [] })
+    expect(partly.attention).toBeUndefined()
+    expect((await readHomeDevSources(fakeRuntime({}), { now: NOW })).sessionsFailed).toBeUndefined()
+    const none = { ...fakeRuntime({}), state: () => ({ status: 'unavailable' }) } as never
+    expect((await readHomeDevSources(none, { now: NOW })).sessionsFailed).toBeUndefined()
+  })
+
+  test('a host that runs no sessions or no terminals has none, not unread ones', async () => {
+    const none = failed('capability_unavailable')
+    // A desktop app that only controls other machines.
+    const clientOnly = await readHomeDevSources(
+      fakeRuntime({
+        'dev.harness.runs': () => none,
+        'dev.session.list': () => none,
+        'dev.terminal.list': () => none,
+        'dev.repo.list': () => none,
+      }),
+      { now: NOW }
+    )
+    expect(clientOnly.sessionsFailed).toBeUndefined()
+    expect(clientOnly).toMatchObject({ running: [], recent: [], attention: [] })
+    expect(clientOnly.pullRequests).toBeUndefined()
+    const { attention } = await readHomeDevSources(
+      fakeRuntime({
+        'dev.harness.runs': () => items([run('s1', 'awaiting_approval')]),
+        'dev.session.list': () => items(catalog.sessions),
+        'dev.terminal.list': () => none,
+      }),
+      { now: NOW }
+    )
+    expect(attention?.map((item) => item.runtimeSessionId)).toEqual(['s1'])
   })
 
   // Dev view's sidebar reports the waits, and it is unmounted while another view is open.
@@ -659,6 +790,48 @@ describe('reading the sources', () => {
     expect(needsYouSeen('s1')).toBe(true)
     closeAgain()
     resetNeedsYou()
+  })
+
+  test('a forge that has never answered is unread, neither signed out nor without pull requests', async () => {
+    let account: Reply = failed('remote_unavailable')
+    let summaries: Reply = failed('rate_limited')
+    let repos: Reply = items(forgeRepos.slice(0, 1))
+    const runtime = fakeRuntime({
+      'dev.repo.list': () => repos,
+      'dev.gitlab.account': () => account,
+      'dev.gitlab.pullRequestSummaries': () => summaries,
+    })
+    const read = async () => rowIds(await readHomeDevSources(runtime, { now: NOW }))
+    expect(await read()).toBe('unread')
+    account = { ok: true, value: { login: 'andrewmf' } }
+    expect(await read()).toBe('unread')
+    // A repository the person may not read has none for them.
+    summaries = failed('not_found')
+    expect(await read()).toEqual([])
+    summaries = items([mine('gl:a/a!1')])
+    expect(await read()).toEqual(['gl:a/a!1'])
+    repos = failed('not_ready')
+    expect(await read()).toBe('unread')
+    account = failed('unauthenticated')
+    repos = items(forgeRepos.slice(0, 1))
+    expect(await read()).toBe('disconnected')
+  })
+
+  test('a merged pull request leaves although another forge never answered', async () => {
+    let open = [mine('gh:b/b#2')]
+    const runtime = fakeRuntime({
+      'dev.repo.list': () => items(forgeRepos),
+      'dev.gitlab.account': () => failed('remote_unavailable'),
+      'dev.github.account': () => ({ ok: true, value: { login: 'andrewmf' } }),
+      'dev.github.pullRequestSummaries': () => items(open),
+    })
+    expect(rowIds(await readHomeDevSources(runtime, { now: NOW }))).toEqual(['gh:b/b#2'])
+    open = []
+    // Not "none open", and no reason to keep the ones shown.
+    expect((await readHomeDevSources(runtime, { now: NOW })).pullRequests).toEqual({
+      state: 'unread',
+      othersRead: true,
+    })
   })
 
   test('pull requests past the first page are found', async () => {

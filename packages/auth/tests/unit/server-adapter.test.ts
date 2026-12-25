@@ -10,6 +10,7 @@ const {
   createAuthServerAdapter,
   createBetterAuthService,
   deliveryFailureResponse,
+  hasSessionEnded,
   handleAuthRequest,
 } = await import('../../src/server')
 
@@ -44,6 +45,34 @@ describe('the auth adapter over a shared service', () => {
     })
     expect(cleaned).toHaveLength(1)
     await cleaned[0]!()
+  })
+})
+
+const headers = async (secret: string) => {
+  const token = 't'.repeat(32)
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  )
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(token))
+  const signed = `${token}.${Buffer.from(signature).toString('base64')}`
+  return new Headers({ cookie: `better-auth.session_token=${encodeURIComponent(signed)}` })
+}
+
+describe('whether a session has ended', () => {
+  test('a store that cannot answer has not said so; a cookie this service never signed has', async () => {
+    const service = createBetterAuthService(environment)
+    try {
+      expect(await hasSessionEnded(service.auth, await headers(environment.AUTH_SECRET))).toBe(
+        false
+      )
+      expect(await hasSessionEnded(service.auth, await headers('another secret'))).toBe(true)
+    } finally {
+      await service.close()
+    }
   })
 })
 

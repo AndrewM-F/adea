@@ -14,6 +14,7 @@ import { Archive, Plus } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Loading, Show, untrack } from 'solid-js'
 
 import { ROAM_LIST_SECTIONS, type RoamListSection } from './areas'
+import { keepFocus } from './keep-place'
 import type { RoamHost, RoamOpened } from './session-host'
 import { RoamArchivedDialog, RoamSessionMenu } from './session-row-menu'
 import { ROAM_NEEDS_YOU } from './session-words'
@@ -92,6 +93,7 @@ export function RoamSessionList(props: {
   return (
     <>
       <SidebarNavSection
+        ref={keepFocus}
         label="Pi Roam"
         headingAs="h2"
         role="region"
@@ -168,6 +170,7 @@ export function RoamSessionList(props: {
       <For each={sections()}>
         {(section) => (
           <SidebarNavSection
+            ref={keepFocus}
             label={section.title}
             headingAs="h2"
             role="region"

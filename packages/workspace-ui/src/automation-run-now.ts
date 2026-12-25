@@ -1,5 +1,6 @@
 /*
- * Run now for an automation (Settings › Octy › Automations and the Agent view's Automations tab).
+ * Run now for an automation (Settings › Machines › Octy › Automations and the Agent view's
+ * Automations tab).
  *
  * Before this, Run now on Octy's Morning brief went Queued → Running and stayed Running for 25+
  * minutes (Dec 21 walk): its agent step waits for this computer's step worker, which runs only once
@@ -12,6 +13,7 @@
  *      them, then Start (the same Confirm payer and Start a task or chat turn shows);
  *   3. is followed to its end: it finishes or fails with a toast, and a run whose agent step still
  *      waits for a worker after a while, or that outlives the deadline, is cancelled and says so.
+ *      Time spent waiting for the person's approval does not count towards that deadline.
  */
 import type {
   Automation,
@@ -20,13 +22,13 @@ import type {
   AutomationStepWorker,
   AutomationsService,
 } from './platform'
-import { runFailureText } from './automations-model'
+import { runFailureText, waitingApproval } from './automations-model'
 
 /** How often a started run is read while it is followed. */
 export const AUTOMATION_RUN_POLL_MS = 5_000
 /** An agent step still waiting for a worker this long after the run started fails the run. */
 export const AUTOMATION_RUN_WAIT_LIMIT_MS = 3 * 60_000
-/** The longest a run started with Run now is followed before it is cancelled. */
+/** The longest a run started with Run now works before it is cancelled; waiting for an approval is not counted. */
 export const AUTOMATION_RUN_DEADLINE_MS = 20 * 60_000
 
 const TERMINAL: ReadonlySet<AutomationRun['state']> = new Set([
@@ -50,7 +52,7 @@ export function automationRunBlockedCopy(
   if (automation.builtInKind === 'morning-brief' && !worker?.briefSources)
     return 'Nothing ran. No apps are connected for the brief to read.'
   if (!automationHasAgentSteps(automation) || worker?.enabled) return undefined
-  return 'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Octy › Automations.'
+  return 'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Machines › Octy › Automations.'
 }
 
 /** What the person confirms before a run with agent steps starts. */
@@ -112,11 +114,14 @@ export async function runAutomationNow(options: {
   )
   options.started?.(run)
   const startedAt = now()
+  let workingSince = startedAt
   while (!TERMINAL.has(run.state)) {
     if (!live()) return { kind: 'gone' }
+    // An approval has its own time limit, if any: the person may take as long as it allows.
+    if (waitingApproval(run)) workingSince = now()
     const waited = waitingSince(run)
     const stuck =
-      now() - startedAt >= AUTOMATION_RUN_DEADLINE_MS ||
+      now() - workingSince >= AUTOMATION_RUN_DEADLINE_MS ||
       (waited !== undefined && now() - Math.max(waited, startedAt) >= AUTOMATION_RUN_WAIT_LIMIT_MS)
     if (stuck) {
       // Nothing is left running unseen: the run is stopped, and the toast says it did not finish.

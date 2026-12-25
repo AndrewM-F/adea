@@ -366,6 +366,13 @@ export async function createSecretsKeychainPort(options: {
       // empty value, so the stale item is left and reported.
       persist(async () => {
         if (!secrets.delete) throw new Error('keyring delete is unavailable')
+        // A locked Linux keyring reads as empty and refuses writes: an entry stored earlier that is
+        // not there any more is only behind the lock while a write is refused.
+        if (values.has(account) && (await secrets.get({ service, name: account })) === null) {
+          const check = { service, name: `${account}.unlock-check` }
+          await secrets.set({ ...check, value: 'unlocked' })
+          await secrets.delete(check)
+        }
         await secrets.delete({ service, name: account })
         await confirm(account, null)
         values.delete(account)

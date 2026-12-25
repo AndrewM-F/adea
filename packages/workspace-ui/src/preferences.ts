@@ -60,10 +60,6 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
       typeof candidate.dictationLocale === 'string'
         ? candidate.dictationLocale.trim().slice(0, 35)
         : '',
-    privateNotificationPreviews:
-      typeof candidate.privateNotificationPreviews === 'boolean'
-        ? candidate.privateNotificationPreviews
-        : false,
     windowOpacity: isWindowOpacityChoice(candidate.windowOpacity)
       ? candidate.windowOpacity
       : 'system',
@@ -90,6 +86,18 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
       : DEFAULT_SANDBOX_HARNESSES,
     version: 1,
   })
+}
+
+/** A change on top of stored preferences. An agent's own choices leave the other agents' alone. */
+export function changeWorkspacePreferences(
+  stored: WorkspacePreferences,
+  change: Partial<WorkspacePreferences>
+): WorkspacePreferences {
+  return {
+    ...stored,
+    ...change,
+    agentNotifications: { ...stored.agentNotifications, ...change.agentNotifications },
+  }
 }
 
 export function createBrowserSettingsProvider(
@@ -125,7 +133,7 @@ export function createBrowserSettingsProvider(
     // On top of what is saved now, so a choice made in another window since stays.
     async update(patch) {
       const saved = parsed()
-      return write({ ...normalizeWorkspacePreferences(saved), ...patch }, saved)
+      return write(changeWorkspacePreferences(normalizeWorkspacePreferences(saved), patch), saved)
     },
   })
 }

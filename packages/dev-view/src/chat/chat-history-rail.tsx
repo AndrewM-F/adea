@@ -206,13 +206,14 @@ export function ChatHistoryRail(props: {
         )}
       >
         <ol class="pointer-events-auto m-0 flex max-h-full list-none flex-col p-0">
-          <For each={props.items()}>
+          {/* Keyed: a reply being written changes its line, and a new line would drop the focus on it. */}
+          <For each={props.items()} keyed={(item) => item.key}>
             {(item, index) => {
-              const isCurrent = () => current() === item.key
+              const isCurrent = () => current() === item().key
               const label = () =>
-                `${item.kind === 'checkpoint' ? 'Jump to checkpoint' : 'Jump to message'} ${
+                `${item().kind === 'checkpoint' ? 'Jump to checkpoint' : 'Jump to message'} ${
                   index() + 1
-                } of ${props.items().length}: ${preview(item.text) ?? ''}`.trim()
+                } of ${props.items().length}: ${preview(item().text) ?? ''}`.trim()
               return (
                 <li class="flex min-h-0 shrink">
                   {/* Mounted on the line's first hover or focus: a closed preview is not in the page. */}
@@ -222,10 +223,10 @@ export function ChatHistoryRail(props: {
                     content={
                       <span class="flex flex-col items-start gap-1 wrap-anywhere">
                         <span class="text-xs text-muted-foreground">
-                          {item.kind === 'checkpoint' ? 'Checkpoint' : 'You'}
+                          {item().kind === 'checkpoint' ? 'Checkpoint' : 'You'}
                         </span>
-                        <span class="line-clamp-3 font-medium">{preview(item.text) ?? '…'}</span>
-                        <Show when={preview(item.reply)}>
+                        <span class="line-clamp-3 font-medium">{preview(item().text) ?? '…'}</span>
+                        <Show when={preview(item().reply)}>
                           {(reply) => (
                             <span class="line-clamp-2 text-xs text-muted-foreground">
                               {reply()}
@@ -242,20 +243,20 @@ export function ChatHistoryRail(props: {
                         size="2xs"
                         ref={(element: HTMLButtonElement) => {
                           tip.ref(element)
-                          buttons.set(item.key, element)
+                          buttons.set(item().key, element)
                         }}
                         aria-label={label()}
                         aria-describedby={tip.describedBy()}
                         aria-current={isCurrent() ? 'location' : undefined}
-                        tabindex={tabStop() === item.key ? 0 : -1}
-                        data-chat-history-line={item.kind}
+                        tabindex={tabStop() === item().key ? 0 : -1}
+                        data-chat-history-line={item().kind}
                         data-current={isCurrent() ? '' : undefined}
                         class="group/line h-3 min-h-1 w-7 shrink justify-start"
                         onPointerEnter={tip.onPointerEnter}
-                        onClick={() => jump(item)}
+                        onClick={() => jump(item())}
                         onFocus={(event) => {
                           tip.onFocus(event)
-                          setFocusKey(item.key)
+                          setFocusKey(item().key)
                         }}
                         onKeyDown={(event) => move(event, index())}
                       >
@@ -263,7 +264,9 @@ export function ChatHistoryRail(props: {
                           aria-hidden="true"
                           class={cn(
                             'block h-0.5 rounded-full transition-all duration-150 motion-reduce:transition-none',
-                            item.kind === 'checkpoint' ? 'bg-primary/60' : 'bg-muted-foreground/40',
+                            item().kind === 'checkpoint'
+                              ? 'bg-primary/80'
+                              : 'bg-muted-foreground/75',
                             isCurrent()
                               ? 'w-5 bg-foreground'
                               : 'w-3 group-hover/line:w-5 group-hover/line:bg-foreground/70 group-focus-visible/line:w-5'

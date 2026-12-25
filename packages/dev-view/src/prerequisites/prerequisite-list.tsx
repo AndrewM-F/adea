@@ -15,7 +15,7 @@ import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import type { PrerequisiteId, PrerequisiteMode } from '@adea-ai/types/dev-runtime'
-import { For, Show, untrack } from 'solid-js'
+import { createEffect, For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { PrerequisiteFleet } from './fleet'
@@ -65,8 +65,31 @@ export function PrerequisiteList(props: PrerequisiteListProps): JSX.Element {
     }
     props.onAction(row.id, action)
   }
+  // Install gives way to Cancel, and Cancel goes once it is done: the keys that were on the button
+  // stay in its row, or in the list when the row has nothing left to do.
+  let list: HTMLDivElement | undefined
+  let focused: HTMLElement | undefined
+  createEffect(
+    () => props.rows,
+    () => {
+      const active = document.activeElement
+      if (!focused || focused.isConnected || (active && active !== document.body)) return
+      const row = list?.querySelector(`[data-prerequisite="${focused.dataset['row']}"]`)
+      const next = (row?.querySelector('button') ?? list?.querySelector('button')) || undefined
+      next?.focus()
+    }
+  )
   return (
-    <div class="flex min-w-0 flex-col gap-2" data-prerequisite-list>
+    <div
+      ref={(element) => (list = element)}
+      class="flex min-w-0 flex-col gap-2"
+      data-prerequisite-list
+      onFocusIn={(event) => (focused = event.target as HTMLElement)}
+      onFocusOut={(event) => {
+        // Moving on is a choice; being taken out of the page is not.
+        if (event.relatedTarget) focused = undefined
+      }}
+    >
       <Show when={props.readOnlyReason}>
         {(reason) => (
           <p class="text-sm text-muted-foreground" role="note">
@@ -127,6 +150,7 @@ export function PrerequisiteList(props: PrerequisiteListProps): JSX.Element {
                         disabled={props.readOnlyReason !== undefined}
                         aria-label={`${PREREQUISITE_ACTION_LABELS[action]}: ${row().label}`}
                         data-prerequisite-action={action}
+                        data-row={row().id}
                         onClick={() => run(row(), action)}
                       >
                         {PREREQUISITE_ACTION_LABELS[action]}

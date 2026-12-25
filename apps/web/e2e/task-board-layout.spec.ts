@@ -97,6 +97,16 @@ test('long names and titles stay inside the task panel', async ({ page }) => {
   const project = panel.getByRole('combobox', { name: 'Project' })
   const agent = panel.getByRole('combobox', { name: 'Agent' })
   await expect(project).toBeVisible()
+  // The panel slides in: boxes read during the slide belong to different moments.
+  await panel.evaluate((element) =>
+    Promise.allSettled(
+      element
+        .getAnimations({ subtree: true })
+        .flatMap((animation) =>
+          animation.effect?.getComputedTiming().iterations === Infinity ? [] : animation.finished
+        )
+    )
+  )
   const [projectBox, agentBox, panelBox, title] = await Promise.all([
     project.boundingBox(),
     agent.boundingBox(),

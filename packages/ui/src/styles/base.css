@@ -33,6 +33,14 @@
   pointer-events: none !important;
 }
 
+/* A sidebar row drawn as a `<button>` takes the browser's centred text; its label starts where a
+   linked row's does. In the base layer, so a row's own utilities still win. */
+@layer base {
+  [data-slot='sidebar-nav-item'] {
+    text-align: start;
+  }
+}
+
 /* A popper mounts at the viewport's top-left corner and moves to its anchor once floating-ui
    has measured, which writes the `transform`. A menu opened from a right-click (or any popper
    whose first measure is slow) showed for a frame or more up there: a second, stray menu.

@@ -33,6 +33,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Ellipsis } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { createRoamValue } from './live-value'
 import { mcpErrorCopy, serverAbout, serverState } from './mcp-model'
 import { McpServerDialog, type EditedMcpServer } from './mcp-server-dialog'
@@ -74,6 +75,7 @@ export function RoamMcpSettings(props: { roam: RoamConnection<RoamMcpOps> }) {
   return (
     <>
       <SettingsSection
+        ref={keepFocus}
         title="MCP servers"
         help="Outside tools that agents in this workspace can use. An address or a program is only used once you add it here."
         action={

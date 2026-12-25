@@ -42,7 +42,7 @@ import { Readable } from 'node:stream'
 import { writeFileDurably } from '../durable-file'
 import { isRecord } from '../is-record'
 import { archiveUrl, downloadableUrl, type CatalogEntry, type CatalogRevocation } from './catalog'
-import { downloadToFile, type SourceAuth, type SourceFetchOptions } from './fetch'
+import { downloadToFile, SourceFetchError, type SourceAuth, type SourceFetchOptions } from './fetch'
 import {
   APP_MANIFEST_FILE,
   type AppManifest,
@@ -53,7 +53,7 @@ import {
   isSemver,
   parseAppManifest,
 } from './manifest'
-import { unpackTarGz } from './tar'
+import { UnpackError, unpackTarGz } from './tar'
 import { THIRD_PARTY_SOURCE_ID, thirdPartyReleaseRepository } from './third-party-origin'
 
 export type InstalledFile = Readonly<{ sha256: string; bytes: number }>
@@ -108,13 +108,15 @@ type StateFile = {
     Readonly<{ digest: string; revoked: readonly CatalogRevocation[] }>
   >
   catalogChecks?: Record<string, { checkedAt: number; config: string }>
-  revokedRemovals?: { id: string; reason: string; removedByAdea?: true }[]
+  revokedRemovals?: { id: string; name?: string; reason: string; removedByAdea?: true }[]
   /** Default apps the user removed; never reinstalled by themselves. */
   removedDefaults: string[]
 }
 
 export type InstallRefusal =
   | 'download_failed'
+  | 'download_stalled'
+  | 'cancelled'
   | 'archive_mismatch'
   | 'author_changed'
   | 'archive_invalid'
@@ -126,6 +128,7 @@ export type InstallRefusal =
   | 'folder_invalid'
   | 'staged_expired'
   | 'disk_full'
+  | 'too_large'
 
 export class InstallError extends Error {
   constructor(
@@ -142,9 +145,19 @@ export function isDiskFull(error: unknown): boolean {
   return code === 'ENOSPC' || code === 'EDQUOT'
 }
 
-/** `code`, unless the step failed for lack of disk space, which says nothing about the package. */
+/** `code`, unless the step failed for a reason of its own that says nothing about the package. */
 function refusalFor(code: InstallRefusal, error: unknown): InstallError {
+  if (error instanceof SourceFetchError && error.code === 'stalled')
+    return new InstallError('download_stalled')
+  if (error instanceof SourceFetchError && error.code === 'cancelled')
+    return new InstallError('cancelled')
   return new InstallError(isDiskFull(error) ? 'disk_full' : code, (error as Error).message)
+}
+
+/** Whether a download or an unpack stopped because it passed its size limit. */
+function isTooLarge(error: unknown): boolean {
+  const code = error instanceof SourceFetchError || error instanceof UnpackError ? error.code : ''
+  return code === 'too_large' || code === 'archive_too_large'
 }
 
 function sha256(data: Uint8Array): string {
@@ -319,6 +332,8 @@ export function createAppInstaller(
     now?: () => Date
     /** Upper bound on files per package. */
     maxFiles?: number
+    /** How long a download may bring nothing in before it is given up. */
+    stalledMs?: number
   }>
 ) {
   const stateFile = join(options.root, 'installed.json')
@@ -329,8 +344,11 @@ export function createAppInstaller(
   // Changes in identity or metadata invalidate a cached hash, even when size and mtime match.
   const verifiedStamp = new Map<string, string>()
   const hashBuffer = Buffer.allocUnsafe(64 * 1024)
+  /** Saved records this ADEA can't use: written back as they are, and their packages stay. */
+  let unusable: Record<string, unknown> = {}
 
   function readState(): StateFile {
+    unusable = {}
     if (!existsSync(stateFile))
       return { schemaVersion: 1, apps: {}, sequences: {}, removedDefaults: [] }
     const text = readFileSync(stateFile, 'utf8')
@@ -348,6 +366,7 @@ export function createAppInstaller(
           isInstalledRecord(entry[0], entry[1])
         )
       )
+      unusable = Object.fromEntries(Object.entries(apps).filter(([id]) => !(id in state.apps)))
       if (!isRecord(raw.sequences)) state.sequences = {}
       if (!Array.isArray(raw.removedDefaults)) state.removedDefaults = []
       return state
@@ -359,7 +378,8 @@ export function createAppInstaller(
   }
 
   function writeState(state: StateFile): void {
-    writeFileDurably(stateFile, `${JSON.stringify(state, null, 2)}\n`)
+    const saved = { ...state, apps: { ...unusable, ...state.apps } }
+    writeFileDurably(stateFile, `${JSON.stringify(saved, null, 2)}\n`)
   }
 
   function packageDir(id: string, version: string): string {
@@ -374,8 +394,11 @@ export function createAppInstaller(
     // Package folders no record points at are leftovers of an interrupted update.
     const state = readState()
     if (!existsSync(packagesRoot)) return
+    // After a damaged list, an app's package may be the only copy of it left.
+    const listLost = existsSync(`${stateFile}.damaged`)
     for (const id of safeList(packagesRoot)) {
       const app = state.apps[id]
+      if (!app && (listLost || id in unusable)) continue
       const parent = join(packagesRoot, id)
       const versions = safeList(parent)
       if (
@@ -484,7 +507,7 @@ export function createAppInstaller(
 
   /** Downloads and unpacks a package archive from a link, for the owner to review. */
   async function stageLink(
-    input: Readonly<{ url: string; onProgress?: (bytes: number) => void }>
+    input: Readonly<{ url: string; signal?: AbortSignal; onProgress?: (bytes: number) => void }>
   ): Promise<StagedPackage> {
     pruneStaged()
     let url: string
@@ -503,10 +526,12 @@ export function createAppInstaller(
           fetch: options.fetch,
           timeoutMs: 15 * 60 * 1000,
           maxBytes: MAX_LINK_ARCHIVE_BYTES,
+          stalledMs: options.stalledMs,
+          signal: input.signal,
           onProgress: input.onProgress,
         })
       } catch (error) {
-        throw refusalFor('download_failed', error)
+        throw refusalFor(isTooLarge(error) ? 'too_large' : 'download_failed', error)
       }
       const unpacked = join(work, 'package')
       try {
@@ -515,7 +540,7 @@ export function createAppInstaller(
           maxFiles: Math.min(options.maxFiles ?? MAX_LOOSE_FILES, MAX_LOOSE_FILES),
         })
       } catch (error) {
-        throw refusalFor('archive_invalid', error)
+        throw refusalFor(isTooLarge(error) ? 'too_large' : 'archive_invalid', error)
       }
       rmSync(archive, { force: true })
       return keepStaged(work, unpacked, { from: 'link', at: url }, downloaded)
@@ -610,6 +635,8 @@ export function createAppInstaller(
       auth: SourceAuth | null
       grants: readonly AppPermissionGrant[]
       onProgress?: (bytes: number, total: number) => void
+      /** Cancels the install until its files are put in place. */
+      signal?: AbortSignal
       beforeCommit?: () => void | Promise<void>
     }>
   ): Promise<InstalledApp> {
@@ -645,10 +672,13 @@ export function createAppInstaller(
       try {
         downloaded = await downloadToFile(url, archive, {
           ...fetchOptions,
+          stalledMs: options.stalledMs,
+          signal: input.signal,
           onProgress: (bytes) => input.onProgress?.(bytes, entry.bytes),
         })
       } catch (error) {
-        throw refusalFor('download_failed', error)
+        // Past the size its catalog gives, it isn't that archive.
+        throw refusalFor(isTooLarge(error) ? 'archive_mismatch' : 'download_failed', error)
       }
       if (downloaded.bytes !== entry.bytes || downloaded.sha256 !== entry.sha256)
         throw new InstallError('archive_mismatch')
@@ -692,6 +722,7 @@ export function createAppInstaller(
         files: hashTree(unpacked, paths),
       })
 
+      if (input.signal?.aborted) throw new InstallError('cancelled')
       await input.beforeCommit?.()
       commit(unpacked, record)
       return record
@@ -857,7 +888,7 @@ export function createAppInstaller(
         keepData: boolean
         wasDefault?: boolean
         revoke?: boolean
-        revocation?: { reason: string; removedByAdea?: true }
+        revocation?: { name?: string; reason: string; removedByAdea?: true }
       }>
     ): void {
       if (!isAppId(id)) return
@@ -888,7 +919,11 @@ export function createAppInstaller(
       try {
         writeState(state)
       } catch (error) {
-        if (discarding) renameSync(discarded, data)
+        if (discarding) {
+          // A sidecar that saved as it stopped made the folder again; the app's data goes back.
+          rmSync(data, { recursive: true, force: true })
+          renameSync(discarded, data)
+        }
         throw error
       }
       if (discarding) removeLeftover(discarded)

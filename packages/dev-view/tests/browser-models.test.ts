@@ -105,6 +105,17 @@ describe('ports menu merge (t3code ports)', () => {
     })
   })
 
+  test("a server of this session opens in the lane shown, a sandbox's stays inert", () => {
+    const lane = { id: 'lane-active', generation: 4 }
+    const [row] = mergeServers({ scanner: [scannerServer(5173)], configuredUrls: [] })
+    expect(buildPortNavigationRequest(row, [lane], lane)?.body).toEqual({
+      browserLaneId: 'lane-active',
+      expectedGeneration: 4,
+      url: 'http://localhost:5173/',
+    })
+    expect(buildPortNavigationRequest({ ...row, host: 'sandbox-1' }, [lane], lane)).toBeNull()
+  })
+
   test('port preview stays inert without its bound lane or proven ownership', () => {
     const row = mergeServers({ scanner: [scannerServer(5173)], configuredUrls: [] })[0]
     expect(buildPortNavigationRequest(row, [], undefined)).toBeNull()

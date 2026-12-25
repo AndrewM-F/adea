@@ -1,5 +1,5 @@
 /*
- * The harnesses on one machine (#332), as Settings › Machines › Agents and onboarding show them.
+ * The harnesses on one machine (#332), as Settings › Machines › Harnesses and onboarding show them.
  *
  * Everything is keyed by the machine's stable host id (`FolderHostId`: `local`, `direct:<id>`,
  * `device:<runtimeNodeId>`, `ssh:<name>`), never by a label. The host inventory is what discovery

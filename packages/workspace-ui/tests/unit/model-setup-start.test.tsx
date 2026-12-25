@@ -100,8 +100,12 @@ describe('Start Pi host', () => {
     await until(() => startButton(host)?.disabled === false, 'the button to be usable again')
 
     clearRecordedToasts()
+    startButton(host)!.focus()
     startButton(host)!.click()
+    // A browser takes focus from a button once it is disabled.
+    startButton(host)!.blur()
     await until(() => recordedToasts.length > 0, 'the retry toast')
+    await until(() => document.activeElement === startButton(host), 'focus back on the button')
     expect(starts).toEqual(['wsp_1', 'wsp_1'])
     expect(recordedToasts).toEqual(expected)
   })

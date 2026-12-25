@@ -32,6 +32,7 @@
  * segment, a repository by its name. Without a workspace service (or when it
  * cannot be reached) the project is added on this device under a client id.
  */
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { DevCommand, DevOperation, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -300,6 +301,8 @@ export function ProjectPicker(props: ProjectPickerProps) {
   let createdProjectId: string | undefined
 
   let input: HTMLInputElement | undefined
+  // The field is disabled while a source is added; a failed add gives the keyboard back to it.
+  const holdBusy = keepFocusWhile(setBusy, () => input)
   /** Replace the query from code and keep the caret at its end, as T3 does across browse steps. */
   const replaceQuery = (next: string) => {
     setQuery(next)
@@ -482,7 +485,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
       props.onClose()
       return
     }
-    setBusy(projectName)
+    holdBusy(projectName)
     setError('')
     let projectId = props.project?.id ?? createdProjectId
     let created = false
@@ -502,8 +505,9 @@ export function ProjectPicker(props: ProjectPickerProps) {
     const reply = await bind(boundId).catch(() =>
       unavailable('dev.project.import', 'The runtime answered with something unexpected.')
     )
-    setBusy(undefined)
-    if (!reply.ok) {
+    if (reply.ok) setBusy(undefined)
+    else {
+      holdBusy(undefined)
       // A created project stays, without code; the picker stays open for another source.
       if (created && projectId) props.onCreated?.(projectId)
       setError(`Could not add ${projectName}: ${reply.error.message}`)
@@ -771,6 +775,36 @@ export function ProjectPicker(props: ProjectPickerProps) {
     if (name) return { role: 'status' as const, text: `Adding ${name}`, busy: true }
     if (error()) return { role: 'alert' as const, text: error(), busy: false }
     return undefined
+  }
+
+  /** Why the list has nothing to pick, in words. Work in progress and errors have their own line. */
+  const note = (): string | undefined => {
+    if (status()) return undefined
+    const typed = query().trim()
+    if (isBrowsing()) {
+      const listing = browseListing()
+      return listing?.status === 'failed' ? listing.message : undefined
+    }
+    const shown = view()
+    if (shown === 'sources')
+      return typed !== '' &&
+        !typedRemote() &&
+        sources().length === 0 &&
+        matchingFolders().length === 0 &&
+        matchingDiscovered().length === 0
+        ? `Nothing matches “${typed}”. Type a path like ~/projects/app.`
+        : undefined
+    if (shown === 'url')
+      return typed !== '' && !typedRemote()
+        ? 'Paste an https or ssh Git URL from any host, or owner/repo for GitHub.'
+        : undefined
+    if (!isForgeView(shown)) return undefined
+    const found = repositories()
+    if (found?.status === 'failed') return found.message
+    if (found?.status !== 'ready' || matchingRepositories().length > 0) return undefined
+    return typed === ''
+      ? `This ${FORGES[shown].name} account has no repositories to clone.`
+      : `No repository matches “${typed}”.`
   }
 
   const highlightedIsBrowseRow = () =>
@@ -1057,6 +1091,10 @@ export function ProjectPicker(props: ProjectPickerProps) {
         </Show>
       </CommandList>
 
+      {/* Always here, so a screen reader is already listening when a note is written into it. */}
+      <div role="status">
+        <Show when={note()}>{(text) => <CommandStatus>{text()}</CommandStatus>}</Show>
+      </div>
       <Show
         when={status()}
         fallback={
@@ -1066,52 +1104,12 @@ export function ProjectPicker(props: ProjectPickerProps) {
                 <Spinner size="sm" label="Loading folders" />
               </CommandStatus>
             </Show>
-            <Show when={isBrowsing() && browseListing()?.status === 'failed'}>
-              <CommandStatus role="status">
-                {(browseListing() as { message: string }).message}
-              </CommandStatus>
-            </Show>
-            <Show
-              when={
-                view() === 'sources' &&
-                !isBrowsing() &&
-                query().trim() !== '' &&
-                !typedRemote() &&
-                sources().length === 0 &&
-                matchingFolders().length === 0 &&
-                matchingDiscovered().length === 0
-              }
-            >
-              <CommandStatus role="status">
-                Nothing matches “{query().trim()}”. Type a path like ~/projects/app.
-              </CommandStatus>
-            </Show>
             <Show when={isForgeView(view())}>
               <Show when={repositories()?.status === 'loading'}>
                 <CommandStatus>
                   <Spinner size="sm" label="Loading your repositories" />
                 </CommandStatus>
               </Show>
-              {/* The list's own empty state: a failed read has nothing else to show here. */}
-              <Show when={repositories()?.status === 'failed'}>
-                <CommandStatus data-repositories-failed>
-                  {(repositories() as { message: string }).message}
-                </CommandStatus>
-              </Show>
-              <Show
-                when={repositories()?.status === 'ready' && matchingRepositories().length === 0}
-              >
-                <CommandStatus role="status">
-                  {query().trim() === ''
-                    ? `This ${FORGES[view() as HostedForge].name} account has no repositories to clone.`
-                    : `No repository matches “${query().trim()}”.`}
-                </CommandStatus>
-              </Show>
-            </Show>
-            <Show when={view() === 'url' && query().trim() !== '' && !typedRemote()}>
-              <CommandStatus role="status">
-                Paste an https or ssh Git URL from any host, or owner/repo for GitHub.
-              </CommandStatus>
             </Show>
           </>
         }

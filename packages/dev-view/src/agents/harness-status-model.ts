@@ -16,6 +16,7 @@ import type {
   RuntimeConnectionInventorySnapshot,
 } from '@adea-ai/types/dev-runtime'
 import { harnessInstallChecked } from '@adea-ai/types/machine-harness'
+import { shownRunState } from '../resources/activity-model'
 
 /** How often an open pane reads the runs again: nothing tells it when an agent ends by itself. */
 export const HARNESS_RUNS_POLL_MS = 5_000
@@ -91,7 +92,7 @@ export function deriveHarnessStatus(
       terminalFallback: false,
     }
   }
-  const base = STATE_LABELS[run.state]
+  const base = STATE_LABELS[shownRunState(run)]
   const liveConnection = connections.find(
     (connection) =>
       connection.runtimeSessionId === run.runtimeSessionId && connection.state === 'ready'

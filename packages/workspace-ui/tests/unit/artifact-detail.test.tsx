@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { ArtifactSummary } from '@adea-ai/types'
 
@@ -13,6 +13,8 @@ const { artifactQueryKeys } = await import('@adea-ai/data')
 const { ArtifactDetail, OpenArtifact } = await import('../../src/artifact-detail')
 
 let dispose: (() => void) | undefined
+// The log is shared by every file in the process, so another file's toasts may still be in it.
+beforeEach(() => clearRecordedToasts())
 afterEach(() => {
   dispose?.()
   dispose = undefined

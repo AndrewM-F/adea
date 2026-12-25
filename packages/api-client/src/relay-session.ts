@@ -48,6 +48,8 @@ export type RelaySessionRecord = Readonly<{
 export interface RelaySessionStore {
   load(): Promise<RelaySessionRecord | undefined>
   save(record: RelaySessionRecord): Promise<void>
+  /** Keeps a first record, or answers the one another tab kept meanwhile. */
+  create?(record: RelaySessionRecord): Promise<RelaySessionRecord>
 }
 
 export type RelaySessionApprovalState =
@@ -163,6 +165,7 @@ export function createRelaySession(options: {
     const stored = await options.store.load()
     if (stored) return stored
     const created = await freshRecord()
+    if (options.store.create) return options.store.create(created)
     await options.store.save(created)
     return created
   }
@@ -651,20 +654,38 @@ export function indexedDbRelaySessionStore(
     const database = await open()
     try {
       return await new Promise<T>((resolve, reject) => {
-        const request = use(database.transaction('sessions', mode).objectStore('sessions'))
-        request.addEventListener('success', () => resolve(request.result as T))
-        request.addEventListener('error', () => reject(request.error))
+        const transaction = database.transaction('sessions', mode)
+        const request = use(transaction.objectStore('sessions'))
+        // A write is kept once its transaction completes: a full disk refuses it after the request
+        // succeeded.
+        transaction.addEventListener('complete', () => resolve(request.result as T))
+        transaction.addEventListener('abort', () => reject(transaction.error ?? request.error))
       })
     } finally {
       database.close()
     }
   }
+  const load = async () =>
+    openStoredRelaySession(
+      workspaceId,
+      await run<unknown>('readonly', (store) => store.get(workspaceId))
+    )
   return {
-    load: async () =>
-      openStoredRelaySession(
-        workspaceId,
-        await run<unknown>('readonly', (store) => store.get(workspaceId))
-      ),
+    load,
+    create: async (record) => {
+      const stored = await sealStoredRelaySession(workspaceId, record)
+      try {
+        await run('readwrite', (store) => store.add(stored, workspaceId))
+        return record
+      } catch (error) {
+        if ((error as DOMException | null)?.name !== 'ConstraintError') throw error
+      }
+      const kept = await load()
+      if (kept) return kept
+      // What is there cannot be opened, so it is of no use to any tab.
+      await run('readwrite', (store) => store.put(stored, workspaceId))
+      return record
+    },
     save: async (record) => {
       const stored = await sealStoredRelaySession(workspaceId, record)
       await run('readwrite', (store) => store.put(stored, workspaceId))

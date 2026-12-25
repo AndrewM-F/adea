@@ -21,12 +21,31 @@ export function createHomeAnswers(): Readonly<{
     answered,
     send(itemId, answer, onFailed) {
       setAnswered((ids) => new Set([...ids, itemId]))
-      answer.catch((error: unknown) => {
-        if (onFailed(error) !== 'over')
+      answer.catch(async (error: unknown) => {
+        if ((await onFailed(error)) !== 'over')
           setAnswered((ids) => new Set([...ids].filter((id) => id !== itemId)))
       })
     },
   }
+}
+
+/** The refusals that say an agent's request itself is gone: answered, expired or its run ended. */
+const HARNESS_REQUEST_OVER: ReadonlySet<unknown> = new Set([
+  'already_completed',
+  'not_found',
+  'stale_generation',
+  'identity_mismatch',
+])
+
+/** `send`'s `onFailed` for an agent's request: says why, and whether it still waits. */
+export function harnessAnswerFailed(
+  error: unknown,
+  notify: (message: string) => void
+): 'over' | undefined {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined
+  const over = HARNESS_REQUEST_OVER.has(code)
+  notify(over ? 'This request is no longer waiting.' : 'Your answer could not be sent. Try again.')
+  return over ? 'over' : undefined
 }
 
 /**

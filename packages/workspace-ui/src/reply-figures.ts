@@ -90,7 +90,7 @@ function settledStatsBody(body: string): string | undefined {
   return JSON.stringify(Array.isArray(parsed) ? items : { ...record, items })
 }
 
-const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/
+const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,}(?!~))[ \t]*(?![ \t])([^\s`]*)(?:\s[^`]*)?$/
 
 /**
  * The reply with each `stats` value that is only a progress word shown as "Not checked". A reply

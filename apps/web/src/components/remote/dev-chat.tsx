@@ -230,16 +230,20 @@ function Composer(props: {
     change((version) =>
       deliverRemoteFollowUp(props.workspaceId, props.machine, props.session, version)
     )
+  let field: HTMLElement | undefined
   const send = async () => {
     const written = text()
     const message = written.trim()
     if (!message || tooLong()) return
+    // The button goes off with the empty field, and must not take the keyboard's place with it.
+    const byKeyboard = document.activeElement?.matches(':focus-visible') === true
     const queued = await change((version) =>
       queueRemoteFollowUp(props.workspaceId, props.machine, props.session, version, message)
     )
     if (!queued) return
     // Words written since stay: they are the next message.
     if (text() === written) props.onDraft('')
+    if (alive && byKeyboard) field?.focus()
     // The person pressed Send: the message goes now when the agent can take it, else it waits.
     if (queued.delivery === 'ready' && queued.items.length === 1) await deliver()
     props.onSent()
@@ -336,6 +340,9 @@ function Composer(props: {
           }}
         >
           <Textarea
+            ref={(element) => {
+              field = element
+            }}
             name="remote-follow-up"
             aria-label="Message"
             class="max-h-40 min-h-0 flex-1"

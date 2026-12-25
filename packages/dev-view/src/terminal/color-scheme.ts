@@ -158,6 +158,12 @@ function luminance({ r, g, b }: Rgb): number {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
+/** WCAG contrast between two opaque colours: 1 is none. */
+export function contrast(a: Rgb, b: Rgb): number {
+  const [high, low] = [luminance(a) + 0.05, luminance(b) + 0.05].toSorted((x, y) => y - x)
+  return high! / low!
+}
+
 /**
  * Dark or light for a background: the one that text of either extreme reads better on. Black text
  * on it has more contrast than white text exactly when its relative luminance is above ~0.179.

@@ -993,6 +993,8 @@ export type ShellIntegration = Readonly<{
    * that never saw its first report (an app restart) knows the shell is wrapped.
    */
   launched?(terminalId: string): boolean
+  /** The prompt mode a launched terminal's shell was started in. */
+  promptMode?(terminalId: string): PromptMode
 }>
 
 /** ADEA's bash wrapper as a sandbox guest installs it (`ShellIntegration.guestBash`). */
@@ -1054,11 +1056,17 @@ export function createShellIntegration(
   const keyFor = (terminalId: string) =>
     createHmac('sha256', secret).update(`adea.terminal:${terminalId}`).digest('hex').slice(0, 32)
   const keyPath = (terminalId: string) => join(keysDir, terminalId.replace(/[^0-9a-f-]/gi, ''))
+  /** Beside the key of a terminal that keeps its own prompt; the next app process reads it. */
+  const shellViewPath = (terminalId: string) => `${keyPath(terminalId)}.shell`
+  const writeKey = (terminalId: string, promptMode: PromptMode) => {
+    writeOwnerOnly(keyPath(terminalId), `${keyFor(terminalId)}\n`)
+    if (promptMode === 'shell') writeOwnerOnly(shellViewPath(terminalId), '')
+  }
 
   return {
     keyFor,
     guestBash({ terminalId, promptMode }) {
-      writeOwnerOnly(keyPath(terminalId), `${keyFor(terminalId)}\n`)
+      writeKey(terminalId, promptMode)
       return {
         version,
         init: BASH_INIT,
@@ -1069,14 +1077,18 @@ export function createShellIntegration(
     },
     forget(terminalId) {
       rmSync(keyPath(terminalId), { force: true })
+      rmSync(shellViewPath(terminalId), { force: true })
     },
     launched(terminalId) {
       return existsSync(keyPath(terminalId))
     },
+    promptMode(terminalId) {
+      return existsSync(shellViewPath(terminalId)) ? 'shell' : 'adea'
+    },
     prune(held) {
       const fresh = Date.now() - KEY_PRUNE_GRACE_MS
       for (const name of readdirSync(keysDir)) {
-        if (held.has(name)) continue
+        if (held.has(name.replace(/\.shell$/, ''))) continue
         const path = join(keysDir, name)
         try {
           if (statSync(path).mtimeMs < fresh) rmSync(path, { force: true })
@@ -1087,10 +1099,9 @@ export function createShellIntegration(
     },
     launch({ terminalId, shellPath, kind, promptMode, env = {} }) {
       if (!integratedShell(kind)) return null
-      const path = keyPath(terminalId)
-      writeOwnerOnly(path, `${keyFor(terminalId)}\n`)
+      writeKey(terminalId, promptMode)
       const common = {
-        ADEA_SHELL_KEY_FILE: path,
+        ADEA_SHELL_KEY_FILE: keyPath(terminalId),
         ADEA_PROMPT_MODE: promptMode,
         ADEA_SHELL_HELPERS: dir,
         ADEA_SHELL_CACHE: cacheDir,

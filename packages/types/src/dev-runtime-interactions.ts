@@ -26,16 +26,24 @@ export type RuntimeResponseEligibility =
  * and the workspace owner decides its governed effects there, verified by the machine. A local
  * harness's permission request (ACP `session/request_permission`) is answered on this machine
  * through `dev.session.answerHarnessApproval`, which the desktop host validates and maps onto
- * the harness's own options. */
+ * the harness's own options; its questions are answered through
+ * `dev.session.answerHarnessQuestion`. */
 const runtimeResponseCommands = [
   'pi-durable.lead.question-answer',
   'pi-durable.lead.approval-answer',
   'dev.harness.approval-answer',
+  'dev.harness.question-answer',
 ] as const
 type RuntimeResponseCommand = (typeof runtimeResponseCommands)[number]
 /** The response command a local harness approval names. */
 export const HARNESS_APPROVAL_ANSWER_COMMAND = 'dev.harness.approval-answer' as const
-/** The response commands an approval may name; a question names only the lead's. */
+/** The response command a local harness question names. */
+export const HARNESS_QUESTION_ANSWER_COMMAND = 'dev.harness.question-answer' as const
+const questionResponseCommands: readonly RuntimeResponseCommand[] = [
+  'pi-durable.lead.question-answer',
+  HARNESS_QUESTION_ANSWER_COMMAND,
+]
+/** The response commands an approval may name. */
 const approvalResponseCommands: readonly RuntimeResponseCommand[] = [
   'pi-durable.lead.approval-answer',
   HARNESS_APPROVAL_ANSWER_COMMAND,
@@ -48,6 +56,8 @@ export type RuntimeQuestion = Readonly<{ id: string; prompt: string; required: b
         kind: 'choice'
         multiple: boolean
         options: readonly RuntimeQuestionOption[]
+        /** The person may write their own answer instead of choosing. */
+        allowText?: true
       }>
   )
 export type RuntimeQuestionAnswer = Readonly<{ questionId: string }> &
@@ -141,7 +151,7 @@ function validateQuestion(value: unknown, path: string): void {
       'kind',
       ...(item.kind === 'choice' ? ['multiple', 'options'] : []),
     ],
-    [],
+    item.kind === 'choice' ? ['allowText'] : [],
     path
   )
   id(item.id, `${path}.id`)
@@ -149,6 +159,7 @@ function validateQuestion(value: unknown, path: string): void {
   if (typeof item.required !== 'boolean') fail(`${path}.required`, 'expected boolean')
   if (item.kind === 'text') return
   if (typeof item.multiple !== 'boolean') fail(`${path}.multiple`, 'expected boolean')
+  if (item.allowText !== undefined) literal(item.allowText, [true], `${path}.allowText`)
   const optionIds = new Set<string>()
   boundedArray(item.options, `${path}.options`, 1, 32).forEach((entry, index) => {
     const optionPath = `${path}.options[${index}]`
@@ -303,7 +314,7 @@ export function decodeRuntimeInteractionPayload(
       // Each request kind has its own response command.
       literal(
         eligibility.command,
-        question ? ['pi-durable.lead.question-answer'] : approvalResponseCommands,
+        question ? questionResponseCommands : approvalResponseCommands,
         'interaction.eligibility.command'
       )
       if (answerableApproval && !/^sha256:[a-f0-9]{64}$/.test(String(item.effectDigest)))
@@ -355,20 +366,27 @@ function validateAnswers(value: unknown): void {
   const questionIds = new Set<string>()
   boundedArray(value, 'interaction.answers', 0, 32).forEach((entry, index) => {
     const path = `interaction.answers[${index}]`
-    const answer = record(entry, path)
-    const fields = ['text', 'optionIds', 'skipped'].filter((key) => key in answer)
-    if (fields.length !== 1) fail(path, 'expected exactly one answer form')
-    exactKeys(answer, ['questionId', fields[0]!], [], path)
-    unique(id(answer.questionId, `${path}.questionId`), questionIds, path)
-    if ('text' in answer) stringValue(answer.text, `${path}.text`, 1, 65_536)
-    if ('skipped' in answer) literal(answer.skipped, [true], `${path}.skipped`)
-    if ('optionIds' in answer) {
-      const optionIds = new Set<string>()
-      boundedArray(answer.optionIds, `${path}.optionIds`, 1, 32).forEach((optionId) => {
-        unique(id(optionId, `${path}.optionIds`), optionIds, `${path}.optionIds`)
-      })
-    }
+    const answer = validateRuntimeQuestionAnswer(entry, path)
+    unique(answer.questionId, questionIds, path)
   })
+}
+
+/** One answer's own shape; whether it answers its question is the retained request's to say. */
+export function validateRuntimeQuestionAnswer(entry: unknown, path: string): RuntimeQuestionAnswer {
+  const answer = record(entry, path)
+  const fields = ['text', 'optionIds', 'skipped'].filter((key) => key in answer)
+  if (fields.length !== 1) fail(path, 'expected exactly one answer form')
+  exactKeys(answer, ['questionId', fields[0]!], [], path)
+  id(answer.questionId, `${path}.questionId`)
+  if ('text' in answer) stringValue(answer.text, `${path}.text`, 1, 65_536)
+  if ('skipped' in answer) literal(answer.skipped, [true], `${path}.skipped`)
+  if ('optionIds' in answer) {
+    const optionIds = new Set<string>()
+    boundedArray(answer.optionIds, `${path}.optionIds`, 1, 32).forEach((optionId) => {
+      unique(id(optionId, `${path}.optionIds`), optionIds, `${path}.optionIds`)
+    })
+  }
+  return answer as RuntimeQuestionAnswer
 }
 
 /** Validates answers against the exact retained request, not a renderer's copy. */
@@ -389,7 +407,7 @@ export function validateRuntimeQuestionAnswers(request: unknown, outcome: unknow
       if (question.required) fail('interaction.answers', 'required question is unanswered')
     } else if (question.kind === 'text') {
       if (!('text' in answer)) fail('interaction.answers', 'expected text answer')
-    } else {
+    } else if (!('text' in answer && question.allowText)) {
       if (!('optionIds' in answer)) fail('interaction.answers', 'expected choice answer')
       if (!question.multiple && answer.optionIds.length !== 1)
         fail('interaction.answers', 'expected single choice')

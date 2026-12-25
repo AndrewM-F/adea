@@ -293,7 +293,7 @@ function LeadChildJobsBlock(props: {
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={`Open job in Dev: ${row().role}`}
+                          aria-label={`Open in Dev: ${row().role}`}
                           onClick={() => props.onOpenSession?.(runtimeSessionId())}
                         >
                           Open in Dev

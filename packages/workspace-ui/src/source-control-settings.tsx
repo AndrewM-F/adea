@@ -398,7 +398,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
               description="Creates a worktree and starts a session."
             >
               {/* The chord as the person has it bound, with the platform's modifier. */}
-              <KbdGroup aria-hidden="true">
+              <KbdGroup role="img" aria-label={newWorktreeKeys().join(' ')}>
                 <For each={newWorktreeKeys()}>{(key) => <Kbd>{key}</Kbd>}</For>
               </KbdGroup>
             </SettingsRow>
@@ -513,7 +513,14 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
       setTyping(true)
       return
     }
-    const picked = await props.pickFolder().catch(() => null)
+    let picked: string | null
+    try {
+      picked = await props.pickFolder()
+    } catch {
+      // No picker could open (a Linux desktop without a file chooser).
+      if (!disposed) setTyping(true)
+      return
+    }
     if (picked && !disposed) await useFolder(picked)
   }
   const options = () => [

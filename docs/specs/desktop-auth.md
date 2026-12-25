@@ -273,7 +273,9 @@ The Linux and Windows keyring store only holds the slots it opens at boot (the v
 device seed), and a workspace is only known once the machine pairs, so there the pin is a file under
 `<dataDir>/components/pi-relay/`, one per workspace, sealed with AES-256-GCM under a key derived
 from the device seed in the keyring (`deriveRelayPinKey`). Secrets an owner gives installed apps are
-also named later, but stay in the OS store: `bun/named-secrets.ts` reads and writes each by name. The seal binds each file to its slot: a
+also named later, but stay in the OS store: `bun/named-secrets.ts` reads and writes each by name. A
+locked keyring reads as empty, so "no such secret" is believed for 30 seconds only, and removing one
+it does not find is refused while the keyring refuses writes. The seal binds each file to its slot: a
 file edited, copied from another workspace or sealed on another machine does not open. A pin the
 store cannot read is `relay_pin_unreadable` and one it does not keep is `relay_pin_not_saved`;
 neither is reported as a changed key, and neither pins whatever Adea presents. Both leave the
@@ -554,7 +556,10 @@ value. A read-back that throws or disagrees, and a boot read that fails for an
 unknown reason, is read again three times within a second; no write or delete is
 repeated. A write or delete failure, or a read-back that still disagrees, makes
 the port unavailable until it is reinitialized; a keyring that cannot be read at
-boot also fails closed. An uncertain read never clears a credential. A legacy
+boot also fails closed. An uncertain read never clears a credential. A keyring
+that locked meanwhile reads as empty: a clear that no longer finds what it is
+clearing first proves the keyring takes a write, and fails when it does not, so a
+sign-out never reports a sign-in gone that is only behind the lock. A legacy
 credential file is retired only after its replacement has been verified in the
 keyring.
 
@@ -590,6 +595,13 @@ keyring.
   malformed or past its end date. Every other answer keeps it and is retried: a 5xx (a Worker
   over its CPU limit answers 503), a 400, 403 or 404 from a proxy, a gateway's page, a body that
   is not a session, an `untrusted_origin` refusal, or a vault that did not answer.
+- The sign-in is also checked while the app is open (`apps/web/src/lib/desktop-live-session.ts`):
+  every client reads the newest credential, and a request Adea refuses with a JSON 401 asks the
+  vault first. A credential another window rotated is taken up and the request sent once more,
+  without reopening the workspace; otherwise the session is refreshed, skipping the ten-minute
+  reuse. A refusal for good clears it and says so once: the open workspace and what is typed in it
+  stay until the person signs in again. A check that could not finish keeps the session, answers
+  the request with a 503 (`sign_in_unchecked`), and is not repeated for 30 seconds.
 - Each clear writes its reason to the shell log (`the sign-in was cleared (<reason>)`). A clear
   the person did not ask for shows a toast saying why, with Sign in.
 - A refresh whose answer was lost (the rotation was stored, then the Worker stopped or the
@@ -598,7 +610,9 @@ keyring.
   gets the same answer and nothing rotates. After that window, or once the new credential has
   itself been refreshed, the retired one is refused as `superseded`.
 - Sign-out clears the saved sign-in first, then asks Adea to end the session and waits at most five
-  seconds for the answer, so an unreachable service never holds it up.
+  seconds for the answer, so an unreachable service never holds it up. The window then selects
+  the device-local scope (`desktop_identity_use_device_local`): keeping the scope, as a start does,
+  would leave Home on the workspace of the account that just left.
 - Resetting the account password ends every desktop session of the account and its unused
   authorization codes, together with the web sessions. Each desktop is refused as `revoked`.
 - Sign-out and user-session revocation do **not** delete or revoke the separate

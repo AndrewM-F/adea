@@ -19,6 +19,13 @@ import type { HomeDevAttention, HomeDevSnapshot } from '@adea-ai/dev-view/home-s
 export type { HomeDevSnapshot }
 
 let homeSources: Promise<typeof import('@adea-ai/dev-view/home-sources')> | undefined
+/** The Dev-side sources' module. One that did not load is not kept: the next read loads it again. */
+const loadHomeSources = () =>
+  (homeSources ??= import('@adea-ai/dev-view/home-sources').catch((error: unknown) => {
+    homeSources = undefined
+    throw error
+  }))
+
 /**
  * Reads the Dev-side Home sources. The Dev package loads lazily, on Home's
  * first read: the workspace navigation keeps Dev View behind its dynamic
@@ -34,12 +41,14 @@ export async function readHomeDev(
     projectName?: (projectId: string) => string | undefined
   } = {}
 ): Promise<HomeDevSnapshot | undefined> {
-  homeSources ??= import('@adea-ai/dev-view/home-sources')
+  const sources = loadHomeSources()
+  // Awaited below: a failure while the runtime starts is not an unhandled one.
+  sources.catch(() => undefined)
   // Home can open before the shell has said whose data this is. A read then finds nothing, which
   // Home would show as nothing running until the next poll.
   await runtime.ready?.catch(() => undefined)
   if (options.cancelled?.()) return undefined
-  return (await homeSources).readHomeDevSources(runtime, options)
+  return (await sources).readHomeDevSources(runtime, options)
 }
 
 /** Answers a harness permission request from Needs you, through the same lazy Dev package. */
@@ -48,8 +57,7 @@ export async function answerHomeDevApproval(
   item: HomeDevAttention,
   decision: 'approved' | 'denied'
 ): Promise<void> {
-  homeSources ??= import('@adea-ai/dev-view/home-sources')
-  return (await homeSources).answerHomeHarnessApproval(runtime, item, decision)
+  return (await loadHomeSources()).answerHomeHarnessApproval(runtime, item, decision)
 }
 import type { HomeApproval, HomeData, HomeRow, HomeUsage } from '@adea-ai/workspace-ui/home-view'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
@@ -365,11 +373,16 @@ export function mergeHomeDev(
 ): HomeDevSnapshot {
   if (!shown) return read
   const rows = attentionOnly ? shown : read
+  const pullRequests =
+    rows.pullRequests?.state === 'unread' && !rows.pullRequests.othersRead
+      ? undefined
+      : rows.pullRequests
   return {
     running: rows.running ?? shown.running,
     recent: rows.recent ?? shown.recent,
     attention: read.attention ?? shown.attention,
-    pullRequests: rows.pullRequests ?? shown.pullRequests,
+    pullRequests: pullRequests ?? shown.pullRequests ?? rows.pullRequests,
+    ...(read.sessionsFailed ? { sessionsFailed: true } : {}),
     targets: new Map([...shown.targets, ...read.targets]),
   }
 }
@@ -382,11 +395,18 @@ export function homeData(sources: {
   /** What the person's own Agents proposed to remember about them (adea#440). */
   agentMemories?: readonly HomeAgentMemoryProposal[]
   tasks?: readonly TaskSummary[]
+  /** The last read of the tasks failed. */
+  tasksFailed?: boolean
   taskNote?: TaskNote
   lead?: readonly HomeLeadWait[]
+  /** The lead approvals have not been read, and the last try failed. */
+  leadFailed?: boolean
   spend?: SpendAlertNotice
-  /** The subscriptions' plan usage (desktop); undefined where the host cannot read it. */
-  limits?: readonly UsageLimitAccount[]
+  /**
+   * The subscriptions' plan usage (desktop); undefined where the host cannot read it, `failed` when
+   * its first read did not succeed.
+   */
+  limits?: readonly UsageLimitAccount[] | 'failed'
   now?: number
   /**
    * Whether the person already saw a session's wait in Dev view (focused its agent pane). Such a
@@ -398,7 +418,12 @@ export function homeData(sources: {
   answered?: ReadonlySet<string>
 }): HomeData {
   const cap = spendCapUsage(sources.spend)
-  const usage = [...limitUsage(sources.limits, sources.now), ...(cap ? [cap] : [])]
+  const accounts = sources.limits === 'failed' ? undefined : sources.limits
+  const usage = [...limitUsage(accounts, sources.now), ...(cap ? [cap] : [])]
+  // A connected subscription with no figures: its own read failed, or its sign-in ran out.
+  const usageUnread =
+    sources.limits === 'failed' ||
+    accounts?.some(({ connected, state }) => connected && state !== 'off' && state !== 'missing')
   const dev = sources.dev
   // A harness permission request is answered in place; other sessions open where they wait.
   const attention: HomeApproval[] = (dev?.attention ?? [])
@@ -421,11 +446,18 @@ export function homeData(sources: {
       ...agentMemoryProposalItems(sources.agentMemories ?? []),
       ...attention,
     ].filter((item) => sources.answered?.has(item.id) !== true),
+    ...(sources.leadFailed || (dev?.sessionsFailed && !dev.attention)
+      ? { needsYouUnavailable: true }
+      : {}),
     running: dev?.running,
     recent: dev?.recent,
+    ...(dev?.sessionsFailed && !dev.running ? { sessionsUnavailable: true } : {}),
     pullRequests: dev?.pullRequests?.state === 'connected' ? dev.pullRequests.rows : undefined,
+    ...(sources.tasksFailed && !sources.tasks ? { tasksUnavailable: true } : {}),
     pullRequestsDisconnected: dev?.pullRequests?.state === 'disconnected',
+    ...(dev?.pullRequests?.state === 'unread' ? { pullRequestsUnavailable: true } : {}),
     usage: usage.length > 0 ? usage : undefined,
+    ...(usage.length === 0 && usageUnread ? { usageUnavailable: true } : {}),
     tasks: sources.tasks
       ? openTaskRows(
           sources.tasks,
@@ -436,11 +468,18 @@ export function homeData(sources: {
   }
 }
 
+const waitingSince = ({ since }: HomeApproval) => Date.parse(since ?? '') || 0
+
+/** Needs you's order, by the age it draws; items of one age keep the order they came in. */
+export function newestFirst(items: readonly HomeApproval[]): HomeApproval[] {
+  return items.toSorted((a, b) => waitingSince(b) - waitingSince(a))
+}
+
 /**
  * Stamps each Needs you item with when it started waiting: its own time when the source has one
  * (a relay request), otherwise when this window first saw it, kept in `firstSeen` across reads.
  * Items that are gone are forgotten, so one that comes back later counts from then; one that is
- * off the list because it was `answered` keeps its time, for when the answer fails.
+ * off the list because it was `answered` keeps its time, for when the answer fails. Newest first.
  */
 export function stampNeedsYou(
   items: readonly HomeApproval[],
@@ -450,7 +489,7 @@ export function stampNeedsYou(
 ): HomeApproval[] {
   const live = new Set(items.map((item) => item.id))
   for (const id of firstSeen.keys()) if (!live.has(id) && !answered?.has(id)) firstSeen.delete(id)
-  return items.map((item) => {
+  const stamped = items.map((item) => {
     if (item.since) return item
     let since = firstSeen.get(item.id)
     if (!since) {
@@ -459,6 +498,7 @@ export function stampNeedsYou(
     }
     return { ...item, since }
   })
+  return newestFirst(stamped)
 }
 
 /** What an inline answer on Needs you does, or undefined for items that only open. */

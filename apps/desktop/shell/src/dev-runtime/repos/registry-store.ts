@@ -122,33 +122,46 @@ export function createRepoRegistryStore(dataDir: string) {
   return Object.freeze({ load, save, find, upsert, remove })
 }
 
+/** The host an SSH remote belongs to: GitHub and GitLab also serve SSH on port 443 under a second
+ *  name, and an SSH port says nothing about the host. */
+function hostOverSsh(hostname: string): string {
+  const host = hostname.toLowerCase()
+  if (host === 'ssh.github.com') return 'github.com'
+  return host === 'altssh.gitlab.com' ? 'gitlab.com' : host
+}
+
 /** Remote URLs are redacted before any DTO: embedded user-info is removed
  *  while full nested namespace paths are preserved. SCP-like remotes
  *  (`git@host:owner/repo.git`) are parsed structurally, never with a shell;
  *  an unparseable remote redacts to an `unknown` host rather than guessing. */
 export function redactRemoteUrl(remote: string): RedactedRemote {
   const trimmed = remote.trim()
-  const scpLike = /^([^@\s]+)@([^@\s:]+):(.+)$/.exec(trimmed)
+  // A URL first: `ssh://git@host:22/owner/repo` would read as scp-like, its port as the path.
+  const scpLike = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? null
+    : /^(?:[^@\s/]+@)?([^@\s:/\\]{2,}):(.+)$/.exec(trimmed)
+  const pathOf = (path: string) => path.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')
   let host: string
   let ownerPath: string
   let displayUrl: string
   if (scpLike) {
-    host = (scpLike[2] ?? '').toLowerCase()
-    ownerPath = (scpLike[3] ?? '').replace(/\.git$/, '')
-    displayUrl = `${scpLike[2] ?? ''}:${ownerPath}`
+    host = hostOverSsh(scpLike[1] ?? '')
+    ownerPath = pathOf(scpLike[2] ?? '')
+    displayUrl = `${host}:${ownerPath}`
   } else {
     try {
       const parsed = new URL(trimmed)
-      host = parsed.host !== '' ? parsed.host.toLowerCase() : 'unknown'
-      ownerPath = parsed.pathname.replace(/^\//, '').replace(/\.git$/, '')
-      displayUrl = `${parsed.protocol}//${parsed.host}${parsed.pathname}`.replace(/\.git$/, '')
+      const ssh = parsed.protocol === 'ssh:' || parsed.protocol === 'git+ssh:'
+      host = (ssh ? hostOverSsh(parsed.hostname) : parsed.host.toLowerCase()) || 'unknown'
+      ownerPath = pathOf(parsed.pathname)
+      displayUrl = `${parsed.protocol}//${host === 'unknown' ? '' : host}/${ownerPath}`
     } catch {
       host = 'unknown'
       ownerPath = ''
       displayUrl = ''
     }
   }
-  // The provider is read from the host name alone: `ssh://git@gitlab.com:22/…` is GitLab too.
+  // The provider is read from the host name alone: `https://gitlab.com:443/…` is GitLab too.
   const hostname = host.replace(/:\d+$/, '')
   const provider =
     hostname === 'github.com' || hostname.endsWith('.github.com')

@@ -2,7 +2,8 @@ import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createEffect, createSignal, lazy, Loading, Show } from 'solid-js'
+import { createEffect, createSignal, Loading, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 // The same lazy entry the 1:1 lead conversation uses, so a group adds no second copy of the controls.
 const LeadTurnControls = lazy(() =>
@@ -24,6 +25,8 @@ export function GroupLeadTurnRun(props: {
   intentId: string
   /** This view just asked for the turn: its preparation starts at once, as in a 1:1 conversation. */
   sent: boolean
+  /** When the turn was asked: one asked long ago waits for the person and does not read as preparing. */
+  askedAt?: string
   agentLabel: string
   onTimelineChange: () => void
 }) {
@@ -58,9 +61,11 @@ export function GroupLeadTurnRun(props: {
     }
   )
   const receipt = () => read().turn
+  // The controls size by their container, so in a message bubble, which fits its content, they would
+  // be only as wide as the message's own words. The turn therefore asks for a width of its own.
   return (
     <section
-      class="flex flex-col gap-1"
+      class="flex w-96 max-w-full flex-col gap-1"
       aria-label={`Your turn for ${props.agentLabel}`}
       data-group-lead-turn={props.intentId}
     >
@@ -90,6 +95,7 @@ export function GroupLeadTurnRun(props: {
               audienceEpoch={props.audienceEpoch}
               receipt={turn}
               sent={props.sent}
+              sentAt={() => props.askedAt}
               onTimelineChange={props.onTimelineChange}
             />
           </Loading>

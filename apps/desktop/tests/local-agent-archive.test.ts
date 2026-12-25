@@ -3,6 +3,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { constants, Database } from 'bun:sqlite'
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,6 +11,8 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  truncateSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -141,6 +144,14 @@ function likeMacos(): Disposable {
     } as never),
   ]
   return { [Symbol.dispose]: () => spies.forEach((spy) => spy.mockRestore()) }
+}
+
+/** The same device with its last copy and without its store, which no earlier writer can reach. */
+function storeLost({ dataDir, credentialStore }: Machine): Machine {
+  const on = { ...machine(), credentialStore }
+  const folder = join('local-agent', 'archive')
+  cpSync(join(dataDir, folder), join(on.dataDir, folder), { recursive: true })
+  return on
 }
 
 const texts = (body: any) => body.value.messages.map((each: any) => [each.id, each.text])
@@ -307,6 +318,7 @@ describe('old conversations on this machine', () => {
     const on = machine()
     const { store } = await converse(on)
     store.close()
+    settle(on)
     // SQLite finishes the file only once the last statement is collected. Later, that would count
     // as a change of the store, and a new copy would replace the one changed below.
     Bun.gc(true)
@@ -325,6 +337,145 @@ describe('old conversations on this machine', () => {
       status: 503,
       body: { code: 'archive_unavailable' },
     })
+  })
+
+  test('are copied again after a restart when the copy was damaged', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    settle(on)
+    await read(archiveOf(on), '/channels')
+    const folder = join(on.dataDir, 'local-agent', 'archive')
+    const copies = () => readdirSync(folder).filter((name) => name.endsWith('.sqlite'))
+    const [made] = copies()
+    // Cut off, as after a power loss, with a record that still names it.
+    chmodSync(join(folder, made!), 0o600)
+    truncateSync(join(folder, made!), 5_000)
+    expect(texts((await read(archiveOf(on), '/channels/chat/messages')).body)).toHaveLength(4)
+    expect(copies()).toHaveLength(1)
+    expect(copies()).not.toEqual([made!])
+  })
+
+  test('stay readable after a restart when the store can no longer be copied', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    settle(on)
+    await read(archiveOf(on), '/channels')
+    writeFileSync(localAgentStorePath(on.dataDir), 'not a database any more')
+    expect(texts((await read(archiveOf(on), '/channels/chat/messages')).body)).toHaveLength(4)
+  })
+
+  test('beside a damaged part of the store stay readable with no earlier copy', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    settle(on)
+    const path = localAgentStorePath(on.dataDir)
+    const db = new Database(path)
+    const { page } = db
+      .query("SELECT rootpage AS page FROM sqlite_master WHERE name = 'external_agent_deliveries'")
+      .get() as { page: number }
+    const { page_size: size } = db.query('PRAGMA page_size').get() as { page_size: number }
+    db.close()
+    const bytes = readFileSync(path)
+    bytes.fill(0xff, (page - 1) * size, page * size)
+    writeFileSync(path, bytes)
+    const archive = archiveOf(on)
+    expect((await read(archive, '/channels')).body.value).toHaveLength(2)
+    expect(texts((await read(archive, '/channels/chat/messages')).body)).toHaveLength(4)
+  })
+
+  test('stay when the store is lost and an empty one, or none, is in its place', async () => {
+    const on = machine()
+    const { store, channel } = await converse(on)
+    store.insertAgent({
+      id: 'agent',
+      name: 'Release helper',
+      roleSummary: null,
+      lifecycleState: 'active',
+      revision: 1,
+      createdAt: STAMP,
+      updatedAt: STAMP,
+      idempotencyKey: 'first',
+    } as never)
+    store.insertProjectChannel(
+      channel('hidden', { idempotencyKey: 'messaging:bot', kind: 'project' }) as never,
+      { scope, projectId: 'project', primary: false }
+    )
+    store.close()
+    await read(archiveOf(on), '/channels')
+    const old = (await read(archiveOf(on), '/channels/chat/messages')).body
+    const lost = storeLost(on)
+    const path = localAgentStorePath(lost.dataDir)
+    const archive = archiveOf(lost)
+    const listed = async (from = archiveOf(lost)) =>
+      (await read(from, '/channels')).body.value.map((each: any) => each.id).toSorted()
+
+    expect(await listed()).toEqual(['chat', 'done'])
+    expect(await listed(archive)).toEqual(['chat', 'done'])
+    openLocalAgentStore(path).close()
+    expect(await listed()).toEqual(['chat', 'done'])
+    // What is written from then on is there too, and nothing that was hidden shows.
+    const later = openLocalAgentStore(path)
+    later.insertChannel(channel('new', { idempotencyKey: 'messaging:bot' }) as never)
+    later.insertChannel(channel('mine') as never)
+    later.close()
+    for (let again = 0; again < 2; again += 1) {
+      expect(await listed(archive)).toEqual(['chat', 'done', 'mine'])
+      expect((await read(archive, '/channels/chat/messages')).body).toEqual(old)
+      const more = openLocalAgentStore(path)
+      more.insertChannel(
+        channel(`later-${again}`, { idempotencyKey: `messaging:${again}` }) as never
+      )
+      more.close()
+    }
+  })
+
+  test('keep what an older store put back does not have, in order beside what came since', async () => {
+    const on = machine()
+    const { store, message } = await converse(on)
+    settle(on)
+    const backup = readFileSync(localAgentStorePath(on.dataDir))
+    message('after', { idempotencyKey: 'once' })
+    message('last', {})
+    store.deleteMessage('note', 1, STAMP)
+    store.close()
+    await read(archiveOf(on), '/channels')
+    const lost = storeLost(on)
+    const path = localAgentStorePath(lost.dataDir)
+    writeFileSync(path, backup)
+    const put = openLocalAgentStore(path)
+    const { id: _, ...since } = put.message('note')!
+    put.appendMessage({ ...since, id: 'since', bodySealed: null, idempotencyKey: 'once' } as never)
+    put.close()
+    for (let again = 0; again < 2; again += 1) {
+      const { messages } = (await read(archiveOf(lost), '/channels/chat/messages')).body.value
+      expect(messages.map((each: any) => each.id)).toEqual([
+        'ask',
+        'reply',
+        'restored',
+        'note',
+        'since',
+        'after',
+        'last',
+      ])
+    }
+  })
+
+  test('leave nothing behind of a copy that was interrupted', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    settle(on)
+    const folder = join(on.dataDir, 'local-agent', 'archive')
+    mkdirSync(folder, { recursive: true })
+    const id = '00000000-0000-4000-8000-000000000000'
+    const left = ['.sqlite', '.sqlite-wal', '.sqlite-shm', '.sqlite-journal']
+    for (const end of left) writeFileSync(join(folder, `conversations-${id}${end}`), 'x')
+    writeFileSync(join(folder, `archive-${id}.json`), '{}')
+    await read(archiveOf(on), '/channels')
+    expect(readdirSync(folder).filter((name) => name.includes(id))).toEqual([])
   })
 
   test('show a message that does not open without hiding the others', async () => {
@@ -349,6 +500,43 @@ describe('old conversations on this machine', () => {
       'note',
       null,
     ])
+  })
+
+  test('show the others on the page of a message that is damaged in any part', async () => {
+    const on = machine()
+    const { store, message } = await converse(on)
+    const damage: Record<string, string> = {
+      cut: 'body_sealed = \'{"workspaceId":\'',
+      shape: 'body_sealed = \'{"v":99}\'',
+      // The seal of another message must not show its text here.
+      swapped: "body_sealed = (SELECT body_sealed FROM messages WHERE id = 'note')",
+      status: `body_status = '{"kind":"other"}'`,
+      sender: "sender = 'nobody'",
+      stranger: `sender = '{"kind":"later"}'`,
+      mentions: `mentions = '[{"kind":"later"}]'`,
+      list: "mentions = 'x'",
+      both: "deleted = 1, body_sealed = (SELECT body_sealed FROM messages WHERE id = 'note')",
+    }
+    for (const id of Object.keys(damage)) message(id, {})
+    store.close()
+    const db = new Database(localAgentStorePath(on.dataDir))
+    for (const [id, set] of Object.entries(damage))
+      db.query(`UPDATE messages SET ${set} WHERE id = ?`).run(id)
+    db.close()
+    const archive = archiveOf(on)
+    const page = await read(archive, '/channels/chat/messages')
+    expect(page.status).toBe(200)
+    expect(texts(page.body)).toEqual([
+      ['ask', 'What is new?'],
+      ['reply', 'Nothing yet.'],
+      ['restored', 'From a backup.'],
+      ['note', 'A note.'],
+      ...Object.keys(damage).map((id) => [id, null]),
+    ])
+    expect((await read(archive, '/channels/chat/archive-export')).body.value.messages).toHaveLength(
+      13
+    )
+    expect((await read(archive, '/messages/sender')).status).toBe(200)
   })
 
   test('hide project conversations of anyone but their owner, and close with the workspace', async () => {

@@ -2,7 +2,7 @@
 // refuses before it reads the database, and that no answer names more than the caller may know. The
 // principal, the database and the @adea-ai/db queries are controlled here; the queries themselves
 // are proven in packages/db/tests/integration/push.test.ts.
-import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test'
 import { Effect } from 'effect'
 import { exportJWK, generateKeyPair } from 'jose'
 
@@ -22,10 +22,15 @@ const address = 'https://fcm.googleapis.com/fcm/send/abc'
 
 const fixtures = {
   principal: true,
+  sessionEnded: false,
   sessionId: 'session-one' as string | undefined,
   device: { id: deviceId, platform: 'web' } as unknown,
   notices: [] as unknown,
   opened: { state: 'unavailable' } as unknown,
+  deliveries: [] as unknown,
+  recording: () => {},
+  /** What happens elsewhere while a device registers. */
+  registered: () => {},
   calls: [] as [string, ...unknown[]][],
 }
 const record =
@@ -50,6 +55,9 @@ mock.module(
         : null,
   }))
 )
+mock.module('../../src/server/auth-service', () => ({
+  accountSessionEnded: async () => fixtures.sessionEnded,
+}))
 mock.module('../../src/server/database', () => ({
   applicationDatabase: () => ({}),
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
@@ -62,13 +70,27 @@ const actualDatabase = await import('@adea-ai/db')
 mock.module('@adea-ai/db', () => ({
   ...actualDatabase,
   readPushDevice: record('read', () => fixtures.device),
-  registerPushDevice: record('register', () => fixtures.device),
+  registerPushDevice: record('register', () => {
+    fixtures.registered()
+    return fixtures.device
+  }),
+  removeSessionPushDevices: record('remove-session', () => undefined),
   removePushDevice: record('remove', () => undefined),
   pendingPushNotices: record('pending', () => fixtures.notices),
   openPushNotice: record('open', () => fixtures.opened),
-  recordPushNotice: record('record', () => []),
+  recordPushNotice: record('record', () => {
+    fixtures.recording()
+    return fixtures.deliveries
+  }),
+  holdPushes: record('hold', () => undefined),
   forgetPushAddresses: record('forget', () => undefined),
 }))
+
+/** The work the Worker keeps alive after its answer. */
+const kept: Promise<unknown>[] = []
+const { captureWaitUntil } = await import('../../src/server/background-task')
+captureWaitUntil((work) => void kept.push(work))
+afterAll(() => captureWaitUntil(undefined))
 
 type Handler = (context: { request: Request; params?: unknown }) => Promise<Response>
 const routes: Record<string, Record<string, Handler>> = {}
@@ -101,11 +123,15 @@ beforeAll(async () => {
 
 afterEach(() => {
   fixtures.principal = true
+  fixtures.sessionEnded = false
   fixtures.sessionId = 'session-one'
   fixtures.device = { id: deviceId, platform: 'web' }
   fixtures.notices = []
   fixtures.opened = { state: 'unavailable' }
+  fixtures.registered = () => {}
+  fixtures.recording = () => {}
   fixtures.calls.length = 0
+  kept.length = 0
   for (const [name, value] of Object.entries(saved))
     if (value === undefined) delete process.env[name]
     else process.env[name] = value
@@ -191,6 +217,27 @@ describe('notification routes', () => {
     expect(fixtures.calls[0]?.[2]).toMatchObject({ sessionId: 'session-one' })
   })
 
+  test('keep no registration of a sign-in that ended while it was made', async () => {
+    process.env.PUSH_VAPID_KEY = webKey
+    fixtures.registered = () => {
+      fixtures.principal = false
+      fixtures.sessionEnded = true
+    }
+    expect((await register({ platform: 'web', address })).status).toBe(401)
+    expect(fixtures.calls.map(([name]) => name)).toEqual(['register', 'remove-session'])
+    expect(fixtures.calls[1]?.[1]).toBe('session-one')
+  })
+
+  test('keep the registration when nobody can say whether its sign-in still stands', async () => {
+    process.env.PUSH_VAPID_KEY = webKey
+    // A failed read of the sign-in names nobody, as a sign-in that ended does.
+    fixtures.registered = () => {
+      fixtures.principal = false
+    }
+    expect((await register({ platform: 'web', address })).status).toBe(200)
+    expect(fixtures.calls.map(([name]) => name)).toEqual(['register'])
+  })
+
   test('tell a device that was removed to stop', async () => {
     fixtures.notices = null
     const response = await call('pending', 'GET', { params: { deviceId } })
@@ -225,5 +272,56 @@ describe('notification routes', () => {
       'record',
       { kind: 'completed', eventKey: `desktop:${body.eventKey}`, link: {}, userId: 'user-one' },
     ])
+  })
+
+  test('answer the desktop app before a slow service has, and go on without the request', async () => {
+    process.env.PUSH_VAPID_KEY = webKey
+    const push = { deviceId, platform: 'web', address, channel: null, noticeId, kind: 'completed' }
+    fixtures.deliveries = [push]
+    const service = Promise.withResolvers<Response>()
+    const sending = spyOn(globalThis, 'fetch').mockImplementation((() => service.promise) as never)
+    try {
+      const body = { kind: 'completed', eventKey: 'a'.repeat(43) }
+      const answer = call('activity', 'POST', { body, headers: desktop })
+      expect(await Promise.race([answer.then(({ status }) => status), Bun.sleep(500)])).toBe(200)
+      expect(fixtures.calls.map(([name]) => name)).toEqual(['record'])
+      service.resolve(new Response(null, { status: 503, headers: { 'retry-after': '3600' } }))
+      await Promise.all(kept)
+      expect(fixtures.calls.at(-1)).toEqual(['hold', [push]])
+    } finally {
+      service.resolve(new Response())
+      sending.mockRestore()
+      fixtures.deliveries = []
+    }
+  })
+
+  test('say so when the activity could not be recorded, so the desktop app asks again', async () => {
+    process.env.PUSH_VAPID_KEY = webKey
+    fixtures.recording = () => {
+      throw new Error('unavailable')
+    }
+    const body = { kind: 'completed', eventKey: 'a'.repeat(43) }
+    await expect(call('activity', 'POST', { body, headers: desktop })).rejects.toThrow(
+      'unavailable'
+    )
+  })
+
+  test('leave an update its busy service did not take for the next summary', async () => {
+    process.env.PUSH_VAPID_KEY = webKey
+    const push = { deviceId, platform: 'web', address, channel: null, noticeId, kind: 'completed' }
+    fixtures.deliveries = [push]
+    const sending = spyOn(globalThis, 'fetch').mockImplementation(
+      (async () => new Response(null, { status: 429, headers: { 'retry-after': '3600' } })) as never
+    )
+    try {
+      const body = { kind: 'completed', eventKey: 'a'.repeat(43) }
+      const response = await call('activity', 'POST', { body, headers: desktop })
+      expect(response.status).toBe(200)
+      await Promise.all(kept)
+      expect(fixtures.calls.at(-1)).toEqual(['hold', [push]])
+    } finally {
+      sending.mockRestore()
+      fixtures.deliveries = []
+    }
   })
 })

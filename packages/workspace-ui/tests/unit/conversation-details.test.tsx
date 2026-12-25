@@ -61,5 +61,8 @@ test('the details dialog groups people, details and a copyable id under the agen
   expect(dialog.textContent).toContain(detailsTimestamp(channel.createdAt)!)
   expect(dialog.textContent).toContain('chn_details')
   expect(document.querySelector('[aria-label="Copy conversation ID"]')).not.toBeNull()
+  // Every details list holds only name and value pairs, or a screen reader loses the list.
+  const parts = [...dialog.querySelectorAll('dl > div > *')].map(({ tagName }) => tagName)
+  expect([...new Set(parts)].toSorted()).toEqual(['DD', 'DT'])
   expect(detailsTimestamp('not a date')).toBeUndefined()
 })

@@ -18,12 +18,15 @@ const preview = {
   role: 'member',
   workspaceName: 'Acme',
 }
+const unauthenticated = () => Response.json({ code: 'unauthenticated' }, { status: 401 })
 const refused = () => Response.json({ code: 'workspace_unavailable' }, { status: 404 })
 
+let signedIn: object | null = null
 let dispose: (() => void) | undefined
 let answers: Record<'preview' | 'accept', () => Response>
 const fetched = spyOn(globalThis, 'fetch').mockImplementation((async (input: RequestInfo | URL) => {
   const url = String(input instanceof Request ? input.url : input)
+  if (url.endsWith('/api/auth/get-session')) return Response.json(signedIn)
   return answers[url.endsWith('/accept') ? 'accept' : 'preview']()
 }) as typeof fetch)
 
@@ -32,6 +35,7 @@ afterEach(() => {
   dispose = undefined
   document.body.replaceChildren()
   sessionStorage.clear()
+  signedIn = null
 })
 afterAll(async () => {
   fetched.mockRestore()
@@ -115,4 +119,18 @@ test('each answer gives focus to the title that replaced the page', async () => 
   again.click()
   await heading('This invitation can’t be used')
   expect(document.activeElement).toBe(document.querySelector('h1'))
+})
+
+test('an account without access is told so, not sent to sign in as itself again', async () => {
+  await open({ preview: unauthenticated })
+  await heading('Sign in to join')
+  dispose?.()
+  document.body.replaceChildren()
+
+  signedIn = { user: { id: 'person' }, session: { id: 'session' } }
+  await open({ preview: unauthenticated })
+  await heading('ADEA is in early access')
+  // The link is kept for the account the person signs in with next.
+  expect(document.querySelector('a')?.getAttribute('href')).toBe('/auth/sign-in?returnTo=%2Finvite')
+  expect(sessionStorage.length).toBe(1)
 })

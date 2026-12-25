@@ -1,10 +1,11 @@
 // The Add machine sheet: the four ways in, the direction step, SSH hosts with Add and Add all,
 // tailnet machines by their short name, a pairing code, and a machine's nickname and kind. The DOM is registered
 // before Solid loads because its browser build decides what it is when it is imported.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type {
+  AskpassPrompt,
   Machine,
   MachineRoot,
   NearbyMachines,
@@ -14,8 +15,11 @@ import type {
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
+const { toast } = await import('@adea-ai/ui/components/ui/toast')
 const { MachinesPane } = await import('../src/machines/machines-pane')
 type MachineDraft = import('../src/machines/machines-controller').MachineDraft
+type AddStep = import('../src/machines/machines-controller').AddStep
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -208,6 +212,33 @@ test('a typed host connects with its nickname and kind', async () => {
       direction: 'this-controls-it',
     },
   ])
+  done()
+})
+
+test('a typed host stays until it is added, and a port that cannot be says so', async () => {
+  const started: MachineDraft[] = []
+  const failed = spyOn(toast, 'error').mockImplementation(() => 1)
+  const { done } = renderPane({ onStartAdd: (draft) => started.push(draft) })
+  await openMethod('SSH')
+  const form = document.body.querySelector<HTMLFormElement>('form[aria-label="Type a host"]')!
+  const host = form.querySelector<HTMLInputElement>('input[name="host"]')!
+  const type = (value: string) => {
+    host.value = value
+    host.dispatchEvent(new Event('input', { bubbles: true }))
+    form.requestSubmit()
+  }
+  type('ops@build.lan:99999')
+  await settle()
+  expect(started).toEqual([])
+  expect(failed.mock.calls.map(([title]) => title)).toEqual([
+    'Check the host and the port (1 to 65535).',
+  ])
+  failed.mockRestore()
+  // The connect may still fail: what was typed is there to try again.
+  type('ops@build.lan')
+  await settle()
+  expect(started).toHaveLength(1)
+  expect(host.value).toBe('ops@build.lan')
   done()
 })
 
@@ -538,6 +569,12 @@ test('an SSH host behind a jump host says so', async () => {
   done()
 })
 
+/** The page has settled and focus has moved where the change sent it. */
+const drawn = async () => {
+  await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+}
+
 /** Presses a control as the keyboard does: it has focus first, and focus may move once drawn. */
 const press = async (control: HTMLElement) => {
   control.focus()
@@ -552,6 +589,7 @@ test('Allow a folder and Edit take focus and give it back, and a folder’s butt
     machines: [{ name: 'devbox', hostname: '10.0.0.4', state: 'connected' } as Machine],
     roots: [{ id: 'r1', machine: 'devbox', label: 'adea', path: '/home/dev/adea' } as MachineRoot],
     onDescribe: noop,
+    gitStatus: () => 'main, clean',
   })
   const named = (name: string) => container.querySelector<HTMLElement>(`[aria-label="${name}"]`)!
   const cancel = (form: string) =>
@@ -560,6 +598,8 @@ test('Allow a folder and Edit take focus and give it back, and a folder’s butt
     )!
   expect(named('Git status of adea')).not.toBeNull()
   expect(named('Stop allowing adea')).not.toBeNull()
+  // What Git status found replaces the folder's path on the row, so it is said too.
+  expect(container.querySelector('li [role="status"]')?.textContent).toBe('main, clean')
 
   await press(named('Allow a folder on devbox'))
   expect(document.activeElement).toBe(named('Folder on devbox'))
@@ -572,5 +612,116 @@ test('Allow a folder and Edit take focus and give it back, and a folder’s butt
   expect(edit().getAttribute('aria-expanded')).toBe('true')
   await press(cancel('Edit devbox'))
   expect(document.activeElement).toBe(edit())
+  done()
+})
+
+test('the name typed for a nearby machine stays while the network is read again', async () => {
+  // Nearby is read every 3 seconds while it is on screen, each read with objects of its own.
+  const [nearby, setNearby] = createSignal(structuredClone(NEARBY))
+  const { done } = renderPane({
+    onPair: noop,
+    get nearby() {
+      return nearby()
+    },
+    watchNearby: () => noop,
+    onPairNearby: noop,
+  })
+  await openMethod('Direct pair')
+  clickButton('Continue')
+  await settle()
+  document.body.querySelector<HTMLButtonElement>('[aria-label="Pair studio"]')!.click()
+  await settle()
+  const name = 'form[aria-label="Pair studio"] input[name="name"]'
+  const typing = document.body.querySelector<HTMLInputElement>(name)!
+  typing.focus()
+  typing.value = 'my-stu'
+  setNearby(structuredClone(NEARBY))
+  await settle()
+  expect(document.body.querySelector<HTMLInputElement>(name)!.value).toBe('my-stu')
+  expect(document.activeElement === typing).toBe(true)
+  done()
+})
+
+test('a host key to confirm and a password to type take the focus their request left behind', async () => {
+  const [add, setAdd] = createSignal<AddStep>({ step: 'idle' })
+  const [prompts, setPrompts] = createSignal<readonly AskpassPrompt[]>([])
+  const { container, done } = renderPane({
+    get add() {
+      return add()
+    },
+    get prompts() {
+      return prompts()
+    },
+    onAnswerPrompt: noop,
+  })
+  setAdd({
+    step: 'confirm',
+    draft: { name: 'devbox', host: 'devbox' },
+    offers: [{ keyType: 'ssh-ed25519', fingerprint: 'SHA256:abc' }],
+  } as unknown as AddStep)
+  await drawn()
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Confirm host key')
+  expect(
+    document.getElementById(document.activeElement!.getAttribute('aria-describedby')!)?.textContent
+  ).toContain('Trust one only if its fingerprint matches')
+
+  setAdd({ step: 'idle' })
+  setPrompts([
+    { id: 'p1', machine: 'devbox', kind: 'password', prompt: 'dev@devbox password:' },
+  ] as unknown as AskpassPrompt[])
+  await drawn()
+  expect(document.activeElement).toBe(container.querySelector('input[name="secret"]'))
+  done()
+})
+
+const devbox = (state: Machine['state']) =>
+  ({ name: 'devbox', hostname: '10.0.0.4', state }) as Machine
+for (const variant of ['settings', undefined] as const) {
+  test(`a new reading of the machines keeps what is typed in a row (${variant ?? 'sheet'})`, async () => {
+    const [machines, setMachines] = createSignal([devbox('connected')])
+    const { container, done } = renderPane({
+      ...(variant ? { variant } : {}),
+      get machines() {
+        return machines()
+      },
+      roots: [
+        { id: 'r1', machine: 'devbox', label: 'adea', path: '/home/dev/adea' } as MachineRoot,
+      ],
+      onDescribe: noop,
+    })
+    await press(container.querySelector<HTMLElement>('button[aria-label="Edit devbox"]')!)
+    const nickname = container.querySelector<HTMLInputElement>('input[name="nickname"]')!
+    nickname.focus()
+    nickname.value = 'Build b'
+    const folder = container.querySelector('button[aria-label="Git status of adea"]')
+    setMachines([devbox('unreachable')])
+    await settle()
+    expect(container.textContent).toContain(variant ? 'Offline' : 'Unreachable')
+    expect(container.querySelector('input[name="nickname"]')).toBe(nickname)
+    expect(nickname.value).toBe('Build b')
+    expect(document.activeElement).toBe(nickname)
+    expect(container.querySelector('button[aria-label="Git status of adea"]')).toBe(folder)
+    done()
+  })
+}
+
+const question = () => ({ id: 'q1', kind: 'password', machine: 'devbox', prompt: 'Password:' })
+test('reading the open questions again keeps the password being typed', async () => {
+  const [prompts, setPrompts] = createSignal([question()])
+  const { container, done } = renderPane({
+    get prompts() {
+      return prompts() as never
+    },
+    onAnswerPrompt: noop,
+  })
+  await drawn()
+  const secret = container.querySelector<HTMLInputElement>('input[name="secret"]')!
+  secret.focus()
+  secret.value = 'hunt'
+  setPrompts([question()])
+  await drawn()
+  expect(container.querySelector('input[name="secret"]')).toBe(secret)
+  expect(secret.value).toBe('hunt')
+  expect(document.activeElement).toBe(secret)
   done()
 })

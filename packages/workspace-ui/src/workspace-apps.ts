@@ -156,6 +156,20 @@ export function enabledWorkspaceApps(preferences: RailPreferencesV1): readonly W
   )
 }
 
+/**
+ * Whether an app has a view to open: its own, or the one it is a mode of. One that only adds Home
+ * cards, Settings pages or slots has none, so it is on or off but never in the rail.
+ */
+export function opensView(app: WorkspaceApp): boolean {
+  const { main, modeOf } = app.definition
+  return Boolean(main ?? (modeOf && findWorkspaceApp(modeOf.app)?.definition.main))
+}
+
+/** The rail's views in order: the enabled apps that open one. */
+export function railWorkspaceApps(preferences: RailPreferencesV1): readonly WorkspaceApp[] {
+  return enabledWorkspaceApps(preferences).filter(opensView)
+}
+
 export function setWorkspaceAppEnabled(
   preferences: RailPreferencesV1,
   id: string,
@@ -192,12 +206,21 @@ export function resolveWorkspaceApp(
   preferences: RailPreferencesV1,
   requested: string
 ): WorkspaceApp | undefined {
-  const enabled = enabledWorkspaceApps(preferences)
+  const enabled = railWorkspaceApps(preferences)
   return (
     enabled.find((app) => app.id === requested) ??
     enabled.find((app) => app.id === 'agent') ??
     enabled.find((app) => app.id === 'dev')
   )
+}
+
+/** Whether `next` would put another app in place of the one `shown` opens for this request. */
+export function replacesOpenApp(
+  shown: RailPreferencesV1,
+  next: RailPreferencesV1,
+  requested: string
+): boolean {
+  return resolveWorkspaceApp(next, requested)?.id !== resolveWorkspaceApp(shown, requested)?.id
 }
 
 /**

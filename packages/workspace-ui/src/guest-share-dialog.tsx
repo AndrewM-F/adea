@@ -46,6 +46,7 @@ import {
   revokeGuestShare,
   shareableMessages,
 } from './guest-share-model'
+import { deviceDateFormat } from './device-date-format'
 
 const LIFETIMES: readonly Readonly<{ value: GuestShareLifetime; label: string }>[] = [
   { value: '1h', label: '1 hour' },
@@ -66,8 +67,8 @@ const REFUSALS: Readonly<Record<GuestShareRefusal, string>> = {
   disabled: 'Guest links are turned off in this workspace.',
 }
 
-const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-const at = (iso: string) => when.format(new Date(iso))
+const when = deviceDateFormat('date-time', { dateStyle: 'medium', timeStyle: 'short' })
+const at = (iso: string) => when().format(new Date(iso))
 
 export type GuestShareDialogProps = {
   client: Pick<AgentHqApiClient, 'relayJson'>
@@ -265,13 +266,14 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
             <FormField label="Your name, as the guest sees it">
               <Input
                 name="guest-share-shared-by"
+                autocomplete="name"
                 maxlength={120}
                 value={sharedBy()}
                 placeholder="For example: Sam"
                 onInput={(event) => setSharedBy(event.currentTarget.value)}
               />
             </FormField>
-            <div class="flex flex-col gap-2">
+            <div class="flex flex-col gap-2" role="group" aria-label="Messages to show">
               <Text variant="label">Messages to show</Text>
               <div class="flex max-h-64 flex-col gap-2 overflow-y-auto">
                 <For each={shareable()}>
@@ -351,7 +353,13 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
               Copy the link now. ADEA can’t show it again: the relay keeps only a scrambled copy it
               can’t read.
             </Text>
-            <Input readonly aria-label="Guest link" value={link()} />
+            <Input
+              // Shown once, and only here: the person who made it is taken to it.
+              ref={(element) => queueMicrotask(() => element.focus())}
+              readonly
+              aria-label="Guest link"
+              value={link()}
+            />
             <Text tone="muted">
               The guest opens it with a click, and it then works in that browser only. Revoke it any
               time from Guest links. What the guest already read or copied can’t be taken back.

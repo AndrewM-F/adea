@@ -1,4 +1,5 @@
 import type { HomeWidgetId, HomeWidgetPlacement } from '@adea-ai/workspace-ui/home-settings'
+import { storeHome } from '@adea-ai/workspace-ui/home-storage'
 
 /**
  * Octy Home's layout (adea#424): which widgets show, in what order and how wide. A phone and a wide
@@ -166,11 +167,11 @@ export function parseRemoteHomeLayout(value: unknown): RemoteHomeLayout | undefi
   return layout
 }
 
-const STORAGE_KEY = 'octy:home-layout:v1'
+export const REMOTE_HOME_LAYOUT_KEY = 'octy:home-layout:v1'
 
 function readStored(): Record<string, unknown> {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
+    const stored: unknown = JSON.parse(localStorage.getItem(REMOTE_HOME_LAYOUT_KEY) ?? 'null')
     return typeof stored === 'object' && stored !== null && !Array.isArray(stored)
       ? (stored as Record<string, unknown>)
       : {}
@@ -186,9 +187,10 @@ export function readRemoteHomeLayout(form: RemoteHomeForm): RemoteHomeLayout {
 
 /** Keeps one form's layout and leaves the other's alone. */
 export function writeRemoteHomeLayout(form: RemoteHomeForm, layout: RemoteHomeLayout): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...readStored(), [form]: layout }))
-  } catch {
-    // The layout still holds until the page closes.
-  }
+  storeHome(() =>
+    localStorage.setItem(
+      REMOTE_HOME_LAYOUT_KEY,
+      JSON.stringify({ ...readStored(), [form]: layout })
+    )
+  )
 }

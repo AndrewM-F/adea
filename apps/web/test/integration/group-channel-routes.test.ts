@@ -38,6 +38,7 @@ import {
   workspaceMemberships,
   type DatabaseConnection,
   type UserPrincipalRef,
+  workspaceEvents,
 } from '@adea-ai/db'
 
 import { ciphertextOf, sealedBody, sealedMessage, textOf } from '../fixtures/sealed-body'
@@ -886,6 +887,34 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
     expect(await storedAudienceGrants(channelId, f.member.userId)).toHaveLength(1)
   })
 
+  test('the same create request that names no group id replays to the same group', async () => {
+    const f = await fixture()
+    const idempotencyKey = `group:${randomUUID()}`
+    const send = async (as = idempotencyKey) => {
+      const response = await call(
+        channelsRoute,
+        'POST',
+        `/api/v1/workspaces/${f.workspace.id}/channels`,
+        { workspaceId: f.workspace.id },
+        {
+          as: f.owner,
+          idempotencyKey: as,
+          body: {
+            kind: 'group',
+            title: 'Lost answer',
+            selection: { agents: [], humans: [f.member.userId] },
+          },
+        }
+      )
+      expect(response.status).toBe(201)
+      return ((await response.json()) as { channel: { id: string } }).channel.id
+    }
+    const first = await send()
+    expect(await send()).toBe(first)
+    expect(await storedAudienceGrants(first, f.member.userId)).toHaveLength(1)
+    expect(await send(`group:${randomUUID()}`)).not.toBe(first)
+  })
+
   test('a selection naming someone who is not a workspace member is refused with zero writes', async () => {
     const f = await fixture()
     const channelId = randomUUID()
@@ -954,6 +983,46 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
     expect(after).toEqual(before)
     expect(await storedAudienceGrants(channelId, f.plain.userId)).toHaveLength(1)
     expect(await readTexts(f, channelId, f.plain)).toEqual([])
+  })
+
+  test('someone added to a group hears of it on the live feed, and a removal is logged too', async () => {
+    const f = await fixture()
+    const { channelId } = await createGroup(f, { audience: [f.member] })
+    const updates = () =>
+      connection.db
+        .select({ payload: workspaceEvents.payload })
+        .from(workspaceEvents)
+        .where(
+          and(
+            eq(workspaceEvents.workspaceId, f.workspace.id),
+            eq(workspaceEvents.eventType, 'channel.updated'),
+            eq(workspaceEvents.aggregateId, channelId)
+          )
+        )
+        .orderBy(workspaceEvents.workspaceSequence)
+    const added = await replaceRoster(f, channelId, await versionOf(channelId), [
+      f.owner,
+      f.member,
+      f.plain,
+    ])
+    expect(added.status).toBe(200)
+    expect(await updates()).toEqual([
+      {
+        payload: {
+          actorUserId: f.owner.userId,
+          channelId,
+          previousVisibility: 'participants',
+          version: await versionOf(channelId),
+          visibility: 'participants',
+        },
+      },
+    ])
+    // A refused roster logs nothing.
+    expect((await replaceRoster(f, channelId, 1, [f.owner])).status).toBe(409)
+    expect(await updates()).toHaveLength(1)
+    const removed = await replaceRoster(f, channelId, await versionOf(channelId), [f.owner])
+    expect(removed.status).toBe(200)
+    expect(await updates()).toHaveLength(2)
   })
 
   test('after a revoke, a stale or current roster that keeps the member is refused, and readmission is remove then add', async () => {

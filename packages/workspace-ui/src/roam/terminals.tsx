@@ -42,13 +42,13 @@ import {
   createSignal,
   flush,
   For,
-  lazy,
   Loading,
   Match,
   Show,
   Switch,
   untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { keepFocus } from './keep-place'
 import { roamActionFailed, roamProblem } from './roam-problem'

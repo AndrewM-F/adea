@@ -75,6 +75,8 @@ type WorktreeOperationDto = Readonly<{
   baseNotUpdatedFrom?: string
   /** The project's `.adea` is a link, so the worktree went to ADEA's own folder instead. */
   projectFolderLinked?: true
+  /** Secret-like `.worktreeinclude` files the person did not choose, so they were not copied. */
+  secretFilesLeftOut?: readonly string[]
 }>
 
 type RegistrarInput = {
@@ -143,12 +145,17 @@ const KNOWN_CODES: ReadonlySet<string> = new Set([
 ])
 
 function mapWorktreeError(error: unknown): unknown {
-  const candidate = error as { code?: unknown; message?: unknown }
+  const candidate = error as {
+    code?: unknown
+    message?: unknown
+    remediation?: DevError['remediation']
+  }
   if (candidate && typeof candidate.code === 'string' && typeof candidate.message === 'string') {
     const code = KNOWN_CODES.has(candidate.code)
       ? (candidate.code as DevError['code'])
       : 'invalid_state'
-    return devError(code, candidate.message, code === 'timeout' || code === 'lock_timeout')
+    const mapped = devError(code, candidate.message, code === 'timeout' || code === 'lock_timeout')
+    return candidate.remediation ? { ...mapped, remediation: candidate.remediation } : mapped
   }
   return error instanceof Error ? error : devError('invalid_state', 'worktree operation failed')
 }
@@ -340,6 +347,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
       step,
       state: result.worktree.lifecycle === 'ready' ? 'completed' : 'running',
       ...(result.baseNotUpdated ? { baseNotUpdatedFrom: result.baseNotUpdated.remote } : {}),
+      ...(result.includeCopy?.leftOut ? { secretFilesLeftOut: result.includeCopy.leftOut } : {}),
     }
   }
 
@@ -390,6 +398,9 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
           ? { destinationName: body.destinationName as string }
           : {}),
         worktreeBaseDir: baseDir,
+        ...(body.includeApprovals !== undefined
+          ? { includeApprovals: body.includeApprovals as readonly string[] }
+          : {}),
         idempotencyKey: command.idempotencyKey,
         ...(input.copyEnvFiles?.() ? { copyEnvFiles: true } : {}),
       })

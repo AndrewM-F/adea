@@ -329,6 +329,8 @@ export class AgentHqApiClient {
     string,
     Readonly<{ text: string; sealed: Promise<SealedSend> }>
   >()
+  /** The id of each project create that failed without a definite answer, by what it asked for. */
+  private readonly unansweredProjects = new Map<string, string>()
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '/api').replace(/\/+$/, '')
@@ -1410,18 +1412,37 @@ export class AgentHqApiClient {
     )
   }
 
+  /**
+   * Creates a project under the id given, or one chosen here. When no answer says what became of a
+   * create, the same one asked again uses the same id, so a project that was saved after all is
+   * returned and not made a second time.
+   */
   async createProject(
     workspaceId: string,
     input: ApiProjectCreateInput
   ): Promise<ApiProjectResponse> {
-    return this.request<ApiProjectResponse>(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`,
-      {
-        body: JSON.stringify(input),
-        headers: { 'Content-Type': 'application/json' },
-        method: 'POST',
-      }
-    )
+    const what = `${workspaceId} ${JSON.stringify(input)}`
+    const id = input.id ?? this.unansweredProjects.get(what) ?? crypto.randomUUID()
+    this.unansweredProjects.delete(what)
+    try {
+      return await this.request<ApiProjectResponse>(
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`,
+        {
+          body: JSON.stringify({ ...input, id }),
+          headers: { 'Content-Type': 'application/json' },
+          method: 'POST',
+        }
+      )
+    } catch (error) {
+      const refused =
+        error instanceof ApiClientError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429
+      if (!refused) this.unansweredProjects.set(what, id)
+      throw error
+    }
   }
 
   async updateProject(
@@ -2319,12 +2340,6 @@ export class AgentHqApiClient {
     return page.artifacts
   }
 
-  async getArtifact(workspaceId: string, artifactId: string): Promise<ApiArtifactResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts/${encodeURIComponent(artifactId)}`
-    )
-  }
-
   async createArtifact(
     workspaceId: string,
     input: ApiArtifactCreateInput
@@ -2334,33 +2349,6 @@ export class AgentHqApiClient {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
     })
-  }
-
-  async setArtifactAvailability(
-    workspaceId: string,
-    artifactId: string,
-    availability: ArtifactSummary['availability'],
-    expectedVersion: number
-  ): Promise<ApiArtifactResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts/${encodeURIComponent(artifactId)}`,
-      {
-        body: JSON.stringify({ availability }),
-        headers: { 'Content-Type': 'application/json', 'If-Match': String(expectedVersion) },
-        method: 'PATCH',
-      }
-    )
-  }
-
-  async deleteArtifact(
-    workspaceId: string,
-    artifactId: string,
-    expectedVersion: number
-  ): Promise<ApiArtifactResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts/${encodeURIComponent(artifactId)}`,
-      { headers: { 'If-Match': String(expectedVersion) }, method: 'DELETE' }
-    )
   }
 
   /** The whole channel list in one answer, as older servers serve it. Prefer `listChannelsPage`. */

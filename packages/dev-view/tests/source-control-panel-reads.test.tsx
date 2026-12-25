@@ -13,7 +13,8 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
 const { ChecksView } = await import('../src/source-control-app/components/checks')
-const { NewPullRequestDialog } = await import('../src/source-control-app/components/dialogs')
+const { NewPullRequestDialog, ProvidersDialog } =
+  await import('../src/source-control-app/components/dialogs')
 const { ProjectInbox } = await import('../src/source-control-app/components/inbox')
 const { Picker } = await import('../src/source-control-app/components/picker')
 const { promisesSettled, until } = await import('./until')
@@ -146,7 +147,7 @@ test("choosing another check's log never suspends the view", async () => {
   expect(document.querySelector('[aria-label="Loading the log"]')).not.toBeNull()
   await until(() => shows('error: failed in b'), "job b's failure lines")
   expect(logReads).toEqual(['a', 'b'])
-  expect(button('View log for job b')!.getAttribute('aria-pressed')).toBe('true')
+  expect(button('Log below for job b')!.getAttribute('aria-pressed')).toBe('true')
   expect(document.body.textContent).not.toContain('error: failed in a')
   expect(view.counter.fallbacks).toBe(0)
   expect(view.kept()).toBe(true)
@@ -216,6 +217,74 @@ test('a check waiting for an action and a stale one count as failing, as the rol
       />
     ),
     '2 failing, 1 passing'
+  )
+})
+
+test('re-running failed jobs keeps the keyboard in the checks', async () => {
+  const job = {
+    ...check('a'),
+    detailsUrl: 'https://github.com/acme/widgets/actions/runs/11/job/1',
+  }
+  let jobs = [job]
+  const rerun = Promise.withResolvers<void>()
+  const client = {
+    checks: () => later(jobs),
+    checkLog: () => later({ text: 'error: failed in a', truncated: false }),
+    rerunFailedJobs: () => rerun.promise,
+  }
+  await mount(
+    () => (
+      <ChecksView
+        pr={{ ...pull(7), id: 'gh:acme/widgets#7' } as never}
+        commits={[]}
+        client={client as never}
+        capabilities={{ checkLogs: true, rerunFailedJobs: true } as never}
+        now={Date.parse(NOW)}
+        actions={{ notify: () => 0 } as never}
+      />
+    ),
+    'error: failed in a'
+  )
+  // A finished log is not news: as a live log it was read aloud line by line, over everything.
+  expect(document.querySelector('[role="log"]')).toBeNull()
+  // The macOS app and Safari scroll it by key only when it can take focus.
+  expect(document.querySelector<HTMLElement>('[aria-label="Log lines"]')!.tabIndex).toBe(0)
+
+  button('Re-run failed jobs')!.focus()
+  button('Re-run failed jobs')!.click()
+  jobs = [{ ...job, status: 'in_progress' }]
+  rerun.resolve()
+  await until(() => button('Re-run failed jobs') === undefined, 'the jobs to run again')
+  await until(() => document.activeElement?.tagName === 'H2', 'focus on the summary')
+  expect(document.activeElement!.textContent).toContain('1 running')
+})
+
+test('copying the sign-in command says so', async () => {
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async () => undefined },
+  })
+  const signedOut = { status: 'disconnected', reason: 'Not signed in' }
+  await mount(
+    () => (
+      <ProvidersDialog
+        open
+        accounts={{ github: signedOut, gitlab: signedOut } as never}
+        settledAccounts={{ github: signedOut, gitlab: signedOut } as never}
+        projectCounts={{ github: 0, gitlab: 0 }}
+        onCheck={() => {}}
+        onClose={() => {}}
+      />
+    ),
+    'Not signed in'
+  )
+  button('Copy gh auth login')!.click()
+  await until(
+    () =>
+      [...document.querySelectorAll('[role="status"]')].some(
+        (status) => status.textContent === 'Command copied.'
+      ),
+    'the copy to be said'
   )
 })
 

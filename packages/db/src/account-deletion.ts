@@ -10,17 +10,15 @@ import {
   pushDevices,
   pushNotices,
   runtimeNodeChallenges,
-  runtimeNodes,
   agentMemory,
   userProfiles,
   users,
-  workspaceInvitations,
   workspaceMemberships,
   workspaces,
 } from './schema'
 import { revokeOwnerExternalAgentConnections } from './external-agents'
 import { revokeOwnerGuestShares } from './guest-share-revocation'
-import { appendWorkspaceEvent } from './transactions'
+import { revokeMemberGrants } from './member-revocation'
 import { lockWorkspaceMembership } from './workspaces'
 
 /**
@@ -199,24 +197,14 @@ export async function deleteAccountForAuthIdentity(
     // Agents that live with a provider: the keys and tokens the provider holds stop working.
     await revokeOwnerExternalAgentConnections(transaction, userId)
 
-    // Machines the account paired: revoked, so relay, Pi service trust and sync end now.
-    const machines = await transaction
-      .update(runtimeNodes)
-      .set({
-        pairingState: 'revoked',
-        revokedAt: now,
-        revocationReason: 'account deleted',
-        updatedAt: now,
-      })
-      .where(and(eq(runtimeNodes.ownerUserId, userId), isNull(runtimeNodes.revokedAt)))
-      .returning({ id: runtimeNodes.id, workspaceId: runtimeNodes.workspaceId })
-    for (const machine of machines)
-      await appendWorkspaceEvent(transaction, {
-        eventType: 'runtime_node.revoked',
-        payload: { actorUserId: userId, reason: 'account deleted', runtimeNodeId: machine.id },
-        workspaceId: machine.workspaceId,
-      })
-    // Pairing challenges the account opened and nobody consumed can no longer pair anything.
+    // Machines the account paired, so relay, Pi service trust and sync end now, and the pending
+    // invitations it sent.
+    const { invitationsRevoked, machinesRevoked } = await revokeMemberGrants(transaction, {
+      now,
+      reason: 'account deleted',
+      userId,
+    })
+    // Every other challenge the account opened and nobody consumed goes too.
     await transaction
       .delete(runtimeNodeChallenges)
       .where(
@@ -234,18 +222,6 @@ export async function deleteAccountForAuthIdentity(
     await transaction
       .delete(desktopAuthorizationCodes)
       .where(eq(desktopAuthorizationCodes.userId, userId))
-
-    const invitations = await transaction
-      .update(workspaceInvitations)
-      .set({ revokedAt: now, updatedAt: now })
-      .where(
-        and(
-          eq(workspaceInvitations.invitedByUserId, userId),
-          isNull(workspaceInvitations.acceptedAt),
-          isNull(workspaceInvitations.revokedAt)
-        )
-      )
-      .returning({ id: workspaceInvitations.id })
 
     await transaction
       .update(authIdentities)
@@ -267,9 +243,9 @@ export async function deleteAccountForAuthIdentity(
       userFound: true,
       alreadyDeleted: false,
       membershipsRemoved: removed.length,
-      machinesRevoked: machines.length,
+      machinesRevoked,
       desktopSessionsEnded: sessions.length,
-      invitationsRevoked: invitations.length,
+      invitationsRevoked,
       personalWorkspaceClosed: personal.length > 0,
     }
   })

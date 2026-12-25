@@ -1,11 +1,14 @@
 // Network reads for app sources. A source's token is sent only to the source's own origin: redirects
 // are followed by hand, and a hop to another origin (a registry handing off to object storage, say)
 // goes without it. Every read has a byte ceiling and a timeout, and archive bodies are hashed as
-// they stream to disk.
+// they stream to disk; a download that stops coming in is given up.
 import { createHash } from 'node:crypto'
 import { closeSync, openSync, writeSync } from 'node:fs'
 
 import { downloadableUrl } from './catalog'
+
+/** A download that brought nothing in for this long is given up. */
+const STALLED_MS = 30_000
 
 export type SourceAuth = Readonly<{ header: string; value: string }>
 
@@ -16,6 +19,8 @@ export type SourceFetchOptions = Readonly<{
   authOrigin?: string
   timeoutMs: number
   maxBytes: number
+  /** Ends the read when aborted. */
+  signal?: AbortSignal
 }>
 
 export class SourceFetchError extends Error {
@@ -26,7 +31,9 @@ export class SourceFetchError extends Error {
       | 'forbidden'
       | 'too_large'
       | 'http_error'
-      | 'redirect_loop',
+      | 'redirect_loop'
+      | 'stalled'
+      | 'cancelled',
     readonly status?: number
   ) {
     super(status === undefined ? code : `${code} (${status})`)
@@ -36,7 +43,8 @@ export class SourceFetchError extends Error {
 async function request(url: string, options: SourceFetchOptions): Promise<Response> {
   const fetcher = options.fetch ?? fetch
   let current = new URL(downloadableUrl(new URL(url)))
-  const signal = AbortSignal.timeout(options.timeoutMs)
+  const timeout = AbortSignal.timeout(options.timeoutMs)
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
   for (let hop = 0; hop < 6; hop++) {
     const headers: Record<string, string> = {}
     if (options.auth && options.authOrigin && current.origin === options.authOrigin)
@@ -106,19 +114,47 @@ export async function fetchJson(url: string, options: SourceFetchOptions): Promi
 
 /**
  * Streams an archive to `path` (created exclusively), returning its size and SHA-256. Stops as
- * soon as the body passes `maxBytes`.
+ * soon as the body passes `maxBytes`, when nothing came in for `stalledMs`, or on `signal`.
  */
 export async function downloadToFile(
   url: string,
   path: string,
-  options: SourceFetchOptions & Readonly<{ onProgress?: (bytes: number) => void }>
+  options: SourceFetchOptions &
+    Readonly<{ stalledMs?: number; onProgress?: (bytes: number) => void }>
 ): Promise<Readonly<{ bytes: number; sha256: string }>> {
-  const response = await request(url, options)
-  const hash = createHash('sha256')
-  const fd = openSync(path, 'wx', 0o600)
-  let total = 0
+  const stop = new AbortController()
+  const { promise: stopped, reject } = Promise.withResolvers<never>()
+  stopped.catch(() => undefined)
+  const giveUp = (code: 'stalled' | 'cancelled') => {
+    const error = new SourceFetchError(code)
+    reject(error)
+    stop.abort(error)
+  }
+  const cancel = () => giveUp('cancelled')
+  if (options.signal?.aborted) cancel()
+  options.signal?.addEventListener('abort', cancel, { once: true })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const alive = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => giveUp('stalled'), options.stalledMs ?? STALLED_MS)
+  }
+  let fd: number | undefined
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
-    for await (const chunk of response.body ?? []) {
+    alive()
+    const response = await Promise.race([
+      stopped,
+      request(url, { ...options, signal: stop.signal }),
+    ])
+    const hash = createHash('sha256')
+    fd = openSync(path, 'wx', 0o600)
+    let total = 0
+    reader = response.body?.getReader()
+    for (;;) {
+      if (!reader) break
+      alive()
+      const { done, value: chunk } = await Promise.race([stopped, reader.read()])
+      if (done) break
       total += chunk.byteLength
       if (total > options.maxBytes) throw new SourceFetchError('too_large')
       hash.update(chunk)
@@ -127,8 +163,13 @@ export async function downloadToFile(
         written += writeSync(fd, chunk, written, chunk.byteLength - written)
       options.onProgress?.(total)
     }
+    return { bytes: total, sha256: hash.digest('hex') }
+  } catch (error) {
+    void reader?.cancel().catch(() => undefined)
+    throw error
   } finally {
-    closeSync(fd)
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', cancel)
+    if (fd !== undefined) closeSync(fd)
   }
-  return { bytes: total, sha256: hash.digest('hex') }
 }

@@ -10,8 +10,12 @@
  * The axis and label room come from the labels as drawn: two hidden probes in the tick font hold
  * the widest value and period label, so "$1,000" or a larger UI font widens the axis and deepens
  * the label band instead of clipping (the font follows the Appearance UI size and Cmd +/-).
+ *
+ * The pointer reads one period's total from its bar's title. The keyboard reads the same through a
+ * slider over the plot: the arrow keys move along the periods and the total shows above the bars.
  */
-import { For, createMemo, createSignal, onSettled } from 'solid-js'
+import { Slider } from '@adea-ai/ui/components/ui/slider'
+import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
 
 export type StackedSeries = Readonly<{ label: string; data: readonly number[]; color: string }>
 
@@ -115,6 +119,20 @@ export function StackedBars(props: {
     barLayout(props.labels.length, width(), axis(), Math.ceil(labelText().width) || 36)
   )
 
+  // The period the keyboard reads, counted from the newest so a longer range keeps its place.
+  const [focused, setFocused] = createSignal(false)
+  const [back, setBack] = createSignal(0)
+  const last = () => Math.max(0, props.labels.length - 1)
+  const current = () => Math.max(0, last() - back())
+  const reading = (index: number) =>
+    `${props.labels[index] ?? ''}: ${props.format(totals()[index] ?? 0)}`
+  const readoutX = () => layout().x(current()) + layout().bar / 2
+  // Text by an edge of the plot runs inward, so none of it is cut off.
+  const readoutAnchor = () => {
+    const place = (readoutX() - axis()) / Math.max(1, width() - axis())
+    return place < 0.25 ? 'start' : place > 0.75 ? 'end' : 'middle'
+  }
+
   return (
     <figure class="dev-usage__figure">
       <div class="dev-usage__plot" ref={setHost}>
@@ -197,7 +215,39 @@ export function StackedBars(props: {
               )
             }}
           </For>
+          <Show when={focused()}>
+            <line
+              class="dev-usage__cursor-line"
+              x1={readoutX()}
+              x2={readoutX()}
+              y1={top()}
+              y2={plot()}
+            />
+            <text
+              class="dev-usage__readout"
+              x={readoutX()}
+              y={2}
+              dominant-baseline="hanging"
+              text-anchor={readoutAnchor()}
+            >
+              {reading(current())}
+            </text>
+          </Show>
         </svg>
+        <div
+          class="dev-usage__cursor"
+          onFocusIn={() => setFocused(true)}
+          onFocusOut={() => setFocused(false)}
+        >
+          <Slider
+            aria-label="Period on the chart"
+            minValue={0}
+            maxValue={last()}
+            value={[current()]}
+            format={(index: number) => reading(index)}
+            onChange={([index]) => setBack(last() - (index ?? last()))}
+          />
+        </div>
       </div>
       {/* The bars' numbers: the picture gives a period's total only to the pointer. */}
       <div class="sr-only">

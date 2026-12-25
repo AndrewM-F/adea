@@ -10,6 +10,7 @@ import type { TaskSummary } from '@adea-ai/types'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
 const { TaskBoard } = await import('../../src/task-board')
 
 const mounted: (() => void)[] = []
@@ -42,14 +43,10 @@ function task(id: string, lifecycleState: TaskSummary['lifecycleState']): TaskSu
   } as TaskSummary
 }
 
-test('a run note shows only on a task the runner holds', async () => {
-  const states: TaskSummary['lifecycleState'][] = [
-    'created',
-    'queued',
-    'in_progress',
-    'in_review',
-    'completed',
-  ]
+type RunNote = NonNullable<Parameters<typeof TaskBoard>[0]['runNote']>
+const blocked = { tone: 'blocked', text: 'Octy couldn’t start. Retrying shortly.' } as const
+
+function mountBoard(tasks: readonly TaskSummary[], runNote: RunNote) {
   const root = document.createElement('div')
   document.body.append(root)
   mounted.push(
@@ -72,17 +69,52 @@ test('a run note shows only on a task the runner holds', async () => {
           onStart={noop}
           onUpdate={noop}
           projects={[]}
-          runNote={() => ({ tone: 'blocked', text: 'Octy couldn’t start. Retrying shortly.' })}
+          runNote={runNote}
           selectedTaskId={null}
-          tasks={states.map((state) => task(state, state))}
+          tasks={tasks}
         />
       ),
       root
     )
+  )
+  return root
+}
+
+test('a run note shows only on a task the runner holds', async () => {
+  const states: TaskSummary['lifecycleState'][] = [
+    'created',
+    'queued',
+    'in_progress',
+    'in_review',
+    'completed',
+  ]
+  const root = mountBoard(
+    states.map((state) => task(state, state)),
+    () => blocked
   )
   await settle()
   const noted = [...root.querySelectorAll('article')]
     .filter((card) => card.querySelector('.conventional-kanban-card__run'))
     .map((card) => card.querySelector('[data-slot="board-card-trigger"]')?.textContent)
   expect(noted).toEqual(['Task queued', 'Task in_progress'])
+})
+
+test('a new run note is said once, with its task, by a region that was there before it', async () => {
+  const [noted, setNoted] = createSignal<string | null>(null)
+  const root = mountBoard([task('a', 'queued'), task('b', 'queued')], (id) =>
+    id === noted() ? blocked : undefined
+  )
+  await settle()
+  const news = root.querySelector('[data-board-run-news][role="status"]')!
+  expect(news.textContent).toBe('')
+
+  setNoted('b')
+  await settle()
+  expect(news.isConnected).toBe(true)
+  expect(news.textContent).toBe('Task b: Octy couldn’t start. Retrying shortly.')
+  expect(root.querySelectorAll('article [role="status"]')).toHaveLength(0)
+
+  setNoted(null)
+  await settle()
+  expect(news.textContent).toBe('')
 })

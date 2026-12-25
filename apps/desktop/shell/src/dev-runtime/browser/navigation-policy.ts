@@ -24,6 +24,16 @@ export type AdeaOwnedService = Readonly<{
 
 const ALLOWED_SCHEMES = new Set(['http:', 'https:'])
 const URL_MAX_LENGTH = 4096
+/** Where a proven service answers. Another loopback address of the same port may be another program. */
+function isServiceHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]'
+  )
+}
+
 const DNS_REBINDING_RECHECK = new Set(['localhost'])
 
 function ipv4ToInt(address: string): number | null {
@@ -185,13 +195,11 @@ export function evaluateNavigation(input: NavigationPolicyInput): NavigationDeci
   if (anyMetadata) return blocked('ssrf_blocked', 'target resolves to a cloud metadata address')
   if (port === 80 || port === 443)
     return blocked('ssrf_blocked', 'loopback web ports are never ADEA-owned services')
-  const owned = input.ownedServices.some(
-    (service) =>
-      service.port === port &&
-      (service.host === hostname || isLoopbackHostname(service.host)) &&
-      isLoopbackHostname(service.host)
-  )
-  if (!owned) return blocked('ssrf_blocked', 'loopback target is not a proven ADEA-owned service')
+  const owned =
+    isServiceHostname(hostname) &&
+    input.ownedServices.some((service) => service.port === port && isLoopbackHostname(service.host))
+  if (!owned)
+    return blocked('ssrf_blocked', 'only servers running in this session’s terminals open here')
   return allowed(parsed)
 }
 

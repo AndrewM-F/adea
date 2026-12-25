@@ -175,9 +175,7 @@ test('a manager sees access dates, shares earlier messages, and revokes access f
   await expect(dialog(page).locator('[data-group-revoke-notice]')).toContainText(
     'Jobs they already started keep running'
   )
-  await participants(page)
-    .getByRole('button', { name: 'Confirm revoking access for Alex · Member' })
-    .click()
+  await participants(page).getByRole('button', { name: 'Revoke now: Alex · Member' }).click()
   await expect(
     toasts(page).getByText('Alex · Member no longer has access.', { exact: true })
   ).toBeVisible()
@@ -200,6 +198,33 @@ test('a manager sees access dates, shares earlier messages, and revokes access f
   ])
   expect(JSON.stringify(grants)).not.toMatch(/grantId|revision|issuedAt/)
   expect(await dialog(page).innerText()).not.toContain(EARLIER_SECRET)
+})
+
+test('the keyboard keeps its place through a member menu and a revoke', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: 'Open group access' }).click()
+  const options = participants(page).getByRole('button', { name: 'Options for Alex · Member' })
+  const choose = async (item: string) => {
+    await options.press('Enter')
+    await page.getByRole('menuitem', { name: item, exact: true }).press('Enter')
+  }
+  await expect(options).toBeVisible()
+  await choose('Remove from group')
+  await expect(options).toBeFocused()
+  await choose('Keep in group')
+  await expect(options).toBeFocused()
+
+  const revoke = participants(page).getByRole('button', { name: 'Revoke now: Alex · Member' })
+  await choose('Revoke access')
+  await expect(revoke).toBeFocused()
+  await participants(page).getByRole('button', { name: 'Cancel' }).press('Enter')
+  await expect(options).toBeFocused()
+  await choose('Revoke access')
+  await revoke.press('Enter')
+  await expect(
+    participants(page).locator(`[data-roster-key="user:${ids.alexMember}"]`)
+  ).toContainText('access revoked')
+  await expect(options).toBeFocused()
 })
 
 test('adding and removing saves against the version seen, naming everyone who stays', async ({

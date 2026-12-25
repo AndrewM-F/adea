@@ -528,3 +528,59 @@ test('resolving a thread re-reads a merge request that GitLab blocks', async () 
   await until(() => view.host.textContent!.includes('Every requirement is met'), 'the merge')
   view.close()
 })
+
+// In a narrow window the details lie over the pull request, and the header's button and the
+// panel's own take turns: each press removed the button that was pressed.
+test('the details button keeps the keyboard when the panel covers it', async () => {
+  const RealObserver = globalThis.ResizeObserver
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!
+  globalThis.ResizeObserver = class {
+    constructor(private readonly measure: () => void) {}
+    observe() {
+      queueMicrotask(this.measure)
+    }
+    unobserve() {}
+    disconnect() {}
+  } as never
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get: () => 300,
+  })
+  const client = { summary: async () => summaryAt('sha-1'), timeline: async () => [] }
+  const state = stateFor(client)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <PullRequestDetail
+        pullRequestId="gh:acme/widgets#7"
+        repoId="repo-1"
+        tab="conversation"
+        revision={0}
+        state={state as never}
+        actions={{ notify: () => {} } as never}
+        onTab={() => {}}
+      />
+    ),
+    host
+  )
+  const toggle = (name: string) => host.querySelector<HTMLElement>(`[aria-label="${name}"]`)
+  try {
+    await until(() => toggle('Show details panel') !== null, 'the pull request')
+    await promisesSettled()
+    toggle('Show details panel')!.focus()
+    toggle('Show details panel')!.click()
+    await until(() => toggle('Hide details panel') !== null, 'the details')
+    await promisesSettled()
+    expect(host.querySelector('[data-overlay]')).not.toBeNull()
+    expect(document.activeElement === toggle('Hide details panel')).toBe(true)
+    toggle('Hide details panel')!.click()
+    await promisesSettled()
+    expect(document.activeElement === toggle('Show details panel')).toBe(true)
+  } finally {
+    dispose()
+    host.remove()
+    globalThis.ResizeObserver = RealObserver
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', width)
+  }
+})

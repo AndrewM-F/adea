@@ -47,6 +47,11 @@ const DESKTOP_SESSION_INVENTORY_TIMEOUT_MS = 15_000
 const DESKTOP_NATIVE_SESSION_INVENTORY_RECORD_BOUND = 1_000
 const DESKTOP_NATIVE_SESSION_INVENTORY_CAPTURE_TIMEOUT_MS = 30_000
 
+const typingLost = (message: string) =>
+  void import('@adea-ai/ui/components/ui/toast').then(({ toast }) =>
+    toast.error(`That may not have been typed: ${message}`)
+  )
+
 /** The structural slice of the injected bridge this module touches. Declared
  *  locally, never imported: the boundary test pins that this module does not
  *  depend on the desktop-bridge module — the injected `window.__adeaDesktop`
@@ -393,6 +398,7 @@ export function createDesktopDevRuntimeService(
           self: () => boundScope,
           nameSession: sessionNameFor,
           account: () => accountPeerLink(boundScope.workspaceId),
+          onTypingLost: typingLost,
         })
       : undefined
     return createBoundService({
@@ -420,6 +426,7 @@ export function createDesktopDevRuntimeService(
     self: () => shellScope,
     nameSession: sessionNameFor,
     account: () => accountPeerLink(shellScope?.workspaceId),
+    onTypingLost: typingLost,
   })
   const routedStreams = router.streams(streams)
   // The scope projection settles after the first render of any view that reads `state()`, so
@@ -590,8 +597,7 @@ export function createDesktopDevRuntimeService(
           error: {
             code: 'channel_unauthenticated',
             retryable: true,
-            message:
-              error instanceof Error ? error.message : 'authenticated desktop channel failed',
+            message: channelFailureText(error),
             observedAt: new Date().toISOString(),
           },
         }
@@ -645,14 +651,19 @@ function createBoundService(options: {
           error: {
             code: 'channel_unauthenticated',
             retryable: true,
-            message:
-              error instanceof Error ? error.message : 'authenticated desktop channel failed',
+            message: channelFailureText(error),
             observedAt: new Date().toISOString(),
           },
         }
       }
     },
   }
+}
+
+/** Panes show this text, so the browser's own words for a request nobody answered never reach it. */
+function channelFailureText(error: unknown): string {
+  if (error instanceof TypeError) return "Adea isn't answering. Try again."
+  return error instanceof Error ? error.message : 'authenticated desktop channel failed'
 }
 
 function sameScope(left: Scope, right: Scope): boolean {
@@ -920,8 +931,8 @@ export function createDesktopNativeSessionInventorySource(
 }
 
 /**
- * On-demand local diagnostic used only by Workspace details → Connections →
- * Execution hosts. Ownership comes from the service's signed preference scope;
+ * On-demand local diagnostic used only by the workspace's machine list
+ * (runtime-nodes-pane.tsx). Ownership comes from the service's signed preference scope;
  * the UI supplies only its workspace, independently of cloud host registration. The returned
  * section is allowlisted and bounded before it can be downloaded locally.
  */

@@ -33,7 +33,7 @@ const unknownMessages = {
   unavailable: 'No authenticated desktop inventory source is available in this view.',
 } as const
 
-/** A local-only diagnostic action in Workspace details → Connections. */
+/** A local-only diagnostic action in the workspace's machine list (runtime-nodes-pane.tsx). */
 export function NativeSessionInventoryDiagnostic(props: {
   diagnostics?: NativeSessionInventoryDiagnosticService
   workspaceId: string

@@ -4,11 +4,12 @@
  * menus and prompts take (pick an option, confirm, back out), so a question the CLI asks is answered
  * here as well; Show terminal is always there for anything else.
  */
-import { For, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { ArrowDown, ArrowUp, CornerDownLeft, RotateCcw } from '@lucide/solid'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
@@ -32,8 +33,24 @@ export function TuiTranscript(props: {
   onPress?: (key: TuiKey) => void
   onResend?: (turnId: string) => void
 }): JSX.Element {
+  // The reply grows inside a message marked busy, so the log never reads it: say when the CLI starts
+  // and stops, as the structured transcript does. The log itself reads an unsent message.
+  const [announcement, setAnnouncement] = createSignal('')
+  createEffect(
+    () => {
+      const latest = props.turns.at(-1)
+      return { session: props.resetKey, state: latest?.state, unsent: latest?.unsent }
+    },
+    (now, before) => {
+      if (now.session !== before?.session) return void setAnnouncement('')
+      if (now.state === before.state) return
+      if (now.state === 'working') setAnnouncement('Assistant is responding')
+      else setAnnouncement(now.unsent ? '' : 'Response finished')
+    }
+  )
   return (
     <MessageScroller
+      announcement={announcement()}
       data-dev-chat-stream=""
       data-chat-tui=""
       aria-label="Conversation transcript"
@@ -203,9 +220,9 @@ export function TuiPromptPanel(props: {
     <Message role="assistant" label="CLI" data-chat-tui-prompt="">
       <MessageContent>
         {/* The screen scrolls, so the keys that answer it stay in a short pane. */}
-        <div class="min-w-0 overflow-y-auto" data-chat-tui-screen="">
+        <ScrollArea orientation="both" role="group" aria-label="CLI screen" data-chat-tui-screen="">
           <MessageText text={props.screen} />
-        </div>
+        </ScrollArea>
       </MessageContent>
       <MessageFooter>
         <TuiActions>

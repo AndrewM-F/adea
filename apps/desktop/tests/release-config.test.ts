@@ -121,7 +121,7 @@ test('runs the framework build hook that ships main-frame-only bridges (#1834)',
   // desktop-build-hook swaps the CEF helpers (framework >= 0.23.0) and, from the release
   // that carries it, the macOS and Windows native wrappers for main-frame-only builds before
   // signing; release:inspect refuses stock Linux helpers and a stock macOS or Windows wrapper
-  // (scripts/verify-release-payload.mjs).
+  // (scripts/desktop/verify-release-payload.ts).
   expect(shellConfig.scripts.postBuild).toBe('scripts/secure-windows-build.ts')
   const hook = readFileSync(
     resolve(root, 'apps/desktop/shell/scripts/secure-windows-build.ts'),

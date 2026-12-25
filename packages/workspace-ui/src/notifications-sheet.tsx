@@ -26,7 +26,8 @@ import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamInboxOps, RoamRequestSource } from '@adea-ai/types/roam/inbox'
 import { CircleCheck } from '@lucide/solid'
-import { createEffect, createSignal, For, lazy, Loading, Match, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, For, Loading, Match, Show, Switch } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { HarnessTile } from './harness-mark'
 import type { HomeApproval } from './home-view'
 import { createRoamWaiting } from './roam/waiting'
@@ -54,6 +55,8 @@ export type NotificationsSheetProps = {
   onOpenChange(open: boolean): void
   /** The Needs you items, newest first; Home's widget shows the same list. */
   items: readonly HomeApproval[]
+  /** Something behind the items has never been read: an empty list is not "All clear". */
+  unavailable?: boolean
   /** The clock the ages are read against. */
   now?: number
   /** Answers an item in place with one of its choices (Approve, Deny, Save, Reject). */
@@ -105,6 +108,9 @@ function NotificationAvatar(props: { item: HomeApproval }) {
   )
 }
 
+/** One item's row in the list. */
+const ROW = '[data-notification]'
+
 export function NotificationsSheet(props: NotificationsSheetProps) {
   // The ages and the times left move on while the sheet stays open.
   const clock = createTickingClock()
@@ -124,7 +130,19 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
   )
   const requests = createRoamWaiting(() => props.roam)
   const needed = () => pending().length + (requests() ?? 0)
-  const answer = (item: HomeApproval, choiceId: string) => {
+  /** The header while nothing is listed: an empty list is "nothing" only once all of it was read. */
+  const noneNeeded = () => {
+    if (props.unavailable || requests.ended()) return 'Couldn’t load what needs you'
+    return props.roam && requests() === undefined ? 'Checking what needs you' : 'Nothing needs you'
+  }
+  const answer = (item: HomeApproval, choiceId: string, row: Element | null) => {
+    // The focused row is about to go. The next one takes the focus, not its button: Enter held down
+    // must not answer that request too.
+    if (row?.contains(document.activeElement)) {
+      const rows = [...(row.parentElement?.querySelectorAll<HTMLElement>(ROW) ?? [])]
+      const at = rows.indexOf(row as HTMLElement)
+      ;(rows[at + 1] ?? rows[at - 1])?.focus({ preventScroll: true })
+    }
     setAnswered((all) => new Set([...all, item.id]))
     props.onAnswer?.(item.id, choiceId)
   }
@@ -138,16 +156,14 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
         <SheetHeader>
           <SheetTitle>Notifications</SheetTitle>
           <SheetDescription>
-            {needed() === 0
-              ? 'Nothing needs you'
-              : `${needed()} ${needed() === 1 ? 'needs' : 'need'} you`}
+            {needed() === 0 ? noneNeeded() : `${needed()} ${needed() === 1 ? 'needs' : 'need'} you`}
           </SheetDescription>
         </SheetHeader>
         <SheetBody>
           <Show
             when={pending().length}
             fallback={
-              <Show when={!props.roam}>
+              <Show when={!props.roam && !props.unavailable}>
                 <p
                   class="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground [&_svg]:size-4"
                   data-notifications-empty=""
@@ -165,6 +181,7 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
                   <ItemGroupEntry
                     variant="outline"
                     data-notification={item().id}
+                    tabindex={-1}
                     media={<NotificationAvatar item={item()} />}
                   >
                     <div class="flex min-w-0 items-start gap-2">
@@ -208,7 +225,7 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
                             onClick={(event) => {
                               // A double click's second press lands on the row that moved up.
                               if (event.detail > 1) return
-                              answer(item(), choice().id)
+                              answer(item(), choice().id, event.currentTarget.closest(ROW))
                             }}
                           >
                             <span class="truncate" title={choice().label}>

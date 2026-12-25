@@ -34,7 +34,7 @@ import {
 import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
-import { createFocusKeeper, focusStart } from '../../focus-return'
+import { createFocusKeeper, focusReturn, focusStart } from '../../focus-return'
 import { errorText } from '../client'
 import { prRef, repoPathOf } from '../model/format'
 import { mergeDock, preferredMethod } from '../model/merge-dock'
@@ -221,7 +221,12 @@ function OnePullRequest(props: PullRequestDetailProps): JSX.Element {
     narrow() ? overlayOpen() : props.state.preferences().details[props.tab]
   const setDetailsOpen = (open: boolean) => {
     if (narrow()) {
+      // Over the pull request, the header's button and the panel's own take turns.
+      const moveOver = focusReturn(() =>
+        body()?.querySelector<HTMLElement>('[data-details-toggle]')
+      )
       setOverlayOpen(open)
+      moveOver()
       return
     }
     props.state.setPreferences((current) => ({
@@ -234,7 +239,7 @@ function OnePullRequest(props: PullRequestDetailProps): JSX.Element {
   const focusKeeper = createFocusKeeper(() => focusStart(body()?.querySelector<HTMLElement>('h1')))
   createEffect(
     () => [busy(), pr()?.state, pr()?.draft, dock()?.merge.kind, dock()?.branch.canUpdate],
-    () => focusKeeper.settle(),
+    ([running]) => focusKeeper.settle(running !== undefined),
     { defer: true }
   )
   // The pull request on screen, for what an action returns: by then none can be
@@ -299,6 +304,7 @@ function OnePullRequest(props: PullRequestDetailProps): JSX.Element {
       tooltip={detailsOpen() ? 'Hide details panel' : 'Show details panel'}
       aria-label={detailsOpen() ? 'Hide details panel' : 'Show details panel'}
       aria-pressed={detailsOpen() ? 'true' : 'false'}
+      data-details-toggle=""
       onClick={() => setDetailsOpen(!detailsOpen())}
     >
       <Show when={detailsOpen()} fallback={<PanelRightOpen aria-hidden="true" />}>
@@ -566,7 +572,7 @@ function OnePullRequest(props: PullRequestDetailProps): JSX.Element {
                 props.state.setPreferences((prefs) => ({ ...prefs, deleteBranch }))
               }
               onUpdated={absorb}
-              {...(narrow() ? { onClose: () => setOverlayOpen(false) } : {})}
+              {...(narrow() ? { onClose: () => setDetailsOpen(false) } : {})}
             />
           </Show>
           <AlertDialog open={confirmClose()} onOpenChange={setConfirmClose}>

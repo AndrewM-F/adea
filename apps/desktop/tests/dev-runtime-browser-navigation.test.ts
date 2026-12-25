@@ -34,7 +34,9 @@ type DnsAnswers = Map<string, LaneHostAddress[]>
 
 const PUBLIC = [{ address: '93.184.216.34', family: 4 as const }]
 
-function harness(dns: DnsAnswers, engine?: LaneEngine) {
+type SessionServices = NonNullable<Parameters<typeof createBrowserProviders>[0]['sessionServices']>
+
+function harness(dns: DnsAnswers, engine?: LaneEngine, sessionServices?: SessionServices) {
   const lanes = createBrowserLaneRegistry()
   const diagnosticsMap = new Map<string, LaneDiagnostics>()
   const runtime = createBrowserProviders({
@@ -48,6 +50,7 @@ function harness(dns: DnsAnswers, engine?: LaneEngine) {
       },
     },
     ...(engine ? { engine } : {}),
+    ...(sessionServices ? { sessionServices } : {}),
   })
   return {
     lanes,
@@ -735,5 +738,79 @@ describe('lane lifecycle transitions', () => {
     // Nothing mutated: the lane is still untouched in provisioning.
     expect(h.lanes.get(lane.id).state).toBe('provisioning')
     expect(h.lanes.get(lane.id).generation).toBe(lane.generation)
+  })
+})
+
+describe("a session's own servers", () => {
+  const LOOPBACK = [{ address: '127.0.0.1', family: 4 as const }]
+  const open = async (
+    services: SessionServices,
+    url: string,
+    redirects: RedirectTable = {},
+    dns: DnsAnswers = new Map([
+      ['localhost', LOOPBACK],
+      ['127.0.0.1', LOOPBACK],
+      ['a.test', PUBLIC],
+      ['local.test', LOOPBACK],
+    ])
+  ) => {
+    const fake = gateFollowingEngine({ redirects })
+    const h = harness(dns, fake.engine, services)
+    const lane = await makeLane(h.providers)
+    return h.providers['dev.browser.navigate']!(
+      command('dev.browser.navigate', {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        url,
+      })
+    )
+  }
+  const own: SessionServices = async (runtimeSessionId) =>
+    runtimeSessionId === sessionId
+      ? [{ host: '127.0.0.1', port: 3000, ownerId: 'terminal-1', runtimeSessionId }]
+      : []
+  const refused = { code: 'ssrf_blocked' }
+
+  test('open in its lanes, and any other local port stays refused', async () => {
+    for (const url of ['http://localhost:3000/', 'http://127.0.0.1:3000/a', 'http://[::1]:3000/'])
+      expect(await open(own, url)).toMatchObject({ finalUrl: url })
+    await expect(open(own, 'http://localhost:3001/')).rejects.toMatchObject(refused)
+  })
+
+  test("another session's server, and a look that fails, stay refused", async () => {
+    const other: SessionServices = async (id) => (id === sessionId ? [] : own(sessionId))
+    await expect(open(other, 'http://localhost:3000/')).rejects.toMatchObject(refused)
+    const failing: SessionServices = async () => {
+      throw new Error('ps is missing')
+    }
+    await expect(open(failing, 'http://localhost:3000/')).rejects.toMatchObject(refused)
+  })
+
+  test('another address of the port, a private one and a public name for this machine stay refused', async () => {
+    for (const url of [
+      'http://127.0.0.2:3000/',
+      'http://[fd00::1]:3000/',
+      'http://192.168.1.5:3000/',
+      'http://local.test:3000/',
+    ])
+      await expect(open(own, url)).rejects.toMatchObject({
+        code: expect.stringMatching(/blocked/),
+      })
+  })
+
+  test('a redirect follows the same rule, and a public page asks for no look at the processes', async () => {
+    let looks = 0
+    const counted: SessionServices = (id) => {
+      looks += 1
+      return own(id)
+    }
+    await open(counted, 'https://a.test/')
+    expect(looks).toBe(0)
+    await expect(
+      open(own, 'https://a.test/', { 'https://a.test/': 'http://localhost:3001/' })
+    ).rejects.toMatchObject(refused)
+    expect(
+      await open(own, 'https://a.test/', { 'https://a.test/': 'http://localhost:3000/' })
+    ).toMatchObject({ finalUrl: 'http://localhost:3000/' })
   })
 })

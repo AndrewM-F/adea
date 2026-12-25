@@ -10,8 +10,9 @@ import { ConversationAvatar } from './conversation-avatar'
 import { CURRENT_USER_ID, peopleForConversation } from './conversation-people'
 import { machineNickname } from './machine-picker'
 import { machineSelection } from './machine-selection'
+import { deviceDateFormat } from './device-date-format'
 
-const dateFormatter = new Intl.DateTimeFormat(undefined, {
+const dateFormatter = deviceDateFormat('date-time', {
   dateStyle: 'medium',
   timeStyle: 'short',
 })
@@ -25,7 +26,7 @@ const KIND_LABELS: Readonly<Record<ChannelSummary['kind'], string>> = {
 /** "Oct 31, 2026, 12:00 PM", or nothing for a timestamp that does not parse. */
 export function detailsTimestamp(value: string): string | undefined {
   const time = Date.parse(value)
-  return Number.isFinite(time) ? dateFormatter.format(new Date(time)) : undefined
+  return Number.isFinite(time) ? dateFormatter().format(new Date(time)) : undefined
 }
 
 /**
@@ -117,10 +118,12 @@ export function ConversationDetailsDialog(props: {
         <DetailPanelSection title="ID">
           <div class="flex min-w-0 items-center justify-between gap-2 text-sm">
             <dt class="visually-hidden">Conversation ID</dt>
-            <dd class="text-muted-foreground min-w-0 truncate font-mono text-xs">
-              {props.channel.id}
+            <dd class="flex min-w-0 flex-1 items-center justify-between gap-2">
+              <span class="text-muted-foreground min-w-0 truncate font-mono text-xs">
+                {props.channel.id}
+              </span>
+              <MessageCopyAction text={() => props.channel.id} label="Copy conversation ID" />
             </dd>
-            <MessageCopyAction text={() => props.channel.id} label="Copy conversation ID" />
           </div>
         </DetailPanelSection>
       </div>

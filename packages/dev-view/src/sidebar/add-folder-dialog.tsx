@@ -9,6 +9,7 @@ import '@adea-ai/app-ui/dev-view.css'
  * arrive as callbacks.
  */
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -58,10 +59,15 @@ export function AddFolderDialog(props: {
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'add-folder' })
   const [busy, setBusy] = createSignal(false)
+  const holdBusy = keepFocusWhile(setBusy)
   const land = createOutcome((failure) => {
+    if (failure) {
+      setError(failure)
+      holdBusy(false)
+      return
+    }
     setBusy(false)
-    if (failure) setError(failure)
-    else props.onClose()
+    props.onClose()
   })
   const pathId = `add-folder-path-${createUniqueId()}`
   const machineId = `add-folder-machine-${createUniqueId()}`
@@ -69,11 +75,11 @@ export function AddFolderDialog(props: {
 
   const run = (action: () => Promise<string | undefined | 'cancelled'>) => {
     if (busy()) return
-    setBusy(true)
+    holdBusy(true)
     setError(undefined)
     void action().then(
       (failure) => {
-        if (failure === 'cancelled') setBusy(false)
+        if (failure === 'cancelled') holdBusy(false)
         else land(failure)
       },
       () => land('The folder could not be added.')
@@ -188,7 +194,9 @@ export function AddFolderDialog(props: {
           </Show>
           <div class="flex flex-col gap-2">
             <Label for={pathId}>
-              <span class="truncate">Or a path on {chosen()?.title ?? 'the machine'}</span>
+              <span class="truncate leading-tight">
+                Or a path on {chosen()?.title ?? 'the machine'}
+              </span>
             </Label>
             {/* The shared path field: typing inside an approved folder lists the folders there;
                 any other path is approved on the machine when it is added. One field per machine: it

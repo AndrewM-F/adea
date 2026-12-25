@@ -288,6 +288,11 @@ export function FileSourceControlSlot(props: {
           manageEntries={props.manageFileEntries}
           splitEditor={props.splitEditor}
           sessionScoped={sessionScoped()}
+          projectWithoutCheckout={
+            props.projectSelected === true &&
+            props.runtimeSessionId === undefined &&
+            props.sessionWorktreeId === undefined
+          }
           worktreeId={props.sessionWorktreeId}
           openPath={props.openPath}
           followFolder={props.followFolder}
@@ -330,8 +335,11 @@ export function FileSourceControlSlot(props: {
   }
   // Files / Source control sits under Projects in the sidebar, with the switch along its foot. The
   // sidebar's divider sizes it; the bar along its head minimizes it to the sidebar's foot.
+  // A named group, not a landmark: the pane inside is the region of the same name, and two of them
+  // read alike in a screen reader's landmark list.
   return (
-    <section
+    <div
+      role="group"
       id="dev-utility-panel-left"
       aria-label={visibleItem()?.title ?? 'Files'}
       class="dev-sidebar-files"
@@ -373,18 +381,18 @@ export function FileSourceControlSlot(props: {
               variant="ghost"
               size="sm"
               class="min-w-0 flex-1"
-              aria-label="Source control"
+              aria-label="Git (source control)"
               title="Git (source control)"
               aria-pressed={props.visiblePane?.pane === 'source_control' ? 'true' : 'false'}
               onClick={() => props.onShow('source_control')}
             >
               <GitBranch aria-hidden="true" />
-              {/* "Git" fits the narrowest sidebar; the accessible name stays "Source control". */}
+              {/* "Git" fits the narrowest sidebar; the accessible name says both. */}
               <span class="dev-utility__selector-label">Git</span>
             </Button>
           </div>
         </Show>
       </div>
-    </section>
+    </div>
   )
 }

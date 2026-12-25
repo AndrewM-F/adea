@@ -39,6 +39,7 @@
 // another tool's sign-in. Only a key or cookie pasted into that profile is used. The Adea (Dev)
 // developer app keeps its own data directory but is the developer's own app on their own machine,
 // so it reads them like the default install (`readsHostSignIns` in desktop-profile.ts).
+import { createHash } from 'node:crypto'
 import { writeFileDurably } from './durable-file'
 import { envPath, joinPathList, withPath } from './env-path'
 import { readJsonStateForUpdate } from './json-state-file'
@@ -1041,6 +1042,27 @@ export async function runProviderCli(
   }
 }
 
+/** How long a tool's output may still arrive once the tool itself has ended. */
+const OUTPUT_GRACE_MS = 500
+
+/**
+ * A stream's text, read until it closes or `ended` is over. A helper the tool left running inherits
+ * the stream and may hold it open for hours.
+ */
+async function textUntil(
+  stream: ReadableStream<Uint8Array>,
+  ended: Promise<unknown>
+): Promise<string> {
+  const reader = stream.getReader()
+  void ended.then(() => reader.cancel().catch(() => undefined))
+  const chunks: Uint8Array[] = []
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return Buffer.concat(chunks).toString('utf8')
+    chunks.push(value)
+  }
+}
+
 async function defaultRunCliOutput(
   argv: readonly string[],
   timeoutMs: number
@@ -1054,13 +1076,15 @@ async function defaultRunCliOutput(
       stdout: 'pipe',
       stderr: 'pipe',
       timeout: timeoutMs,
+      killSignal: 'SIGKILL',
       env: withTelemetryOptOut(
         withPath(process.env, joinPathList([dirname(program), envPath(process.env)]))
       ),
     })
+    const ended = proc.exited.then(() => Bun.sleep(OUTPUT_GRACE_MS))
     const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      textUntil(proc.stdout, ended),
+      textUntil(proc.stderr, ended),
       proc.exited,
     ])
     return { code, stdout, stderr }
@@ -1740,7 +1764,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   function fetchProvider(provider: UsageLimitProvider): Promise<Cached> {
     const running = inFlight.get(provider)
     if (running) return running
-    const { accountKey } = identityFields(provider)
+    const accountKey = signedInKey(provider)
     const job: Promise<Cached> = readers[provider]()
       .catch((error): Reading => ({
         state: 'error',
@@ -1752,10 +1776,13 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       }))
       .then((reading) => {
         // The last good windows stay beside a failed read, and a failing provider backs off.
-        const kept = cache.get(provider)
+        const cached = cache.get(provider)
+        const kept = cached && sameAccount(cached, accountKey) ? cached : undefined
+        // While signed out they still belong to the account they were read for.
+        const key = accountKey ?? (reading.state === 'ok' ? undefined : kept?.accountKey)
         const entry = {
-          ...nextCached(kept && sameAccount(kept, accountKey) ? kept : undefined, reading, now()),
-          ...(accountKey ? { accountKey } : {}),
+          ...nextCached(kept, reading, now()),
+          ...(key ? { accountKey: key } : {}),
           ...(accountSince.has(provider) ? { accountSince: accountSince.get(provider) } : {}),
         }
         // A read a new key or sign-in replaced is not kept.
@@ -1804,7 +1831,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         const identity = identityFields(provider)
         let entry = cache.get(provider)
         // Signed in to another account since: the old one's figures are not this one's.
-        if (entry && !sameAccount(entry, identity.accountKey)) {
+        if (entry && !sameAccount(entry, signedInKey(provider))) {
           entry = undefined
           accountSince.set(provider, now())
           cache.delete(provider)
@@ -1857,6 +1884,20 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
             ? join(env.CLAUDE_CONFIG_DIR, '.claude.json')
             : join(home, '.claude.json')
         )
+  }
+  /** The account a provider's cached figures belong to. Cursor's is only ever kept as a digest. */
+  function signedInKey(provider: UsageLimitProvider): string | undefined {
+    if (provider !== 'cursor') return identityFields(provider).accountKey
+    const pasted = storedKey('cursor')
+    const token =
+      pasted ?? (hostSignIns ? sqliteItem(cursorDb(), 'cursorAuth/accessToken') : undefined)
+    const user = token && cursorUser(token.trim())
+    return user
+      ? createHash('sha256')
+          .update(`adea.provider-account.v1\ncursor\n\n${user}`)
+          .digest('hex')
+          .slice(0, 32)
+      : undefined
   }
   function identityFields(
     provider: UsageLimitProvider
@@ -2091,10 +2132,13 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       else input.keys.delete(provider)
       await input.keys.flushed?.()
     }
-    updateStored((stored) => ({
-      ...stored,
-      connected: { ...stored.connected, [provider]: connected },
-    }))
+    updateStored((stored) => {
+      const choices = { ...stored.connected, [provider]: connected }
+      // On with a pasted key is no consent to read the tool's own sign-in: once the key is removed
+      // the row waits for Connect again.
+      if (key !== undefined && !key?.trim() && connected) delete choices[provider]
+      return { ...stored, connected: choices }
+    })
     cache.delete(provider)
     // A read still running holds the old key.
     inFlight.delete(provider)
@@ -2198,8 +2242,18 @@ function resetPassed(windows: readonly UsageLimitWindow[], now: number): UsageLi
 
 /** `<userId>%3A%3A<token>`: the cookie cursor.com sets, rebuilt from the app's access token. */
 function sessionCookie(token: string): string | undefined {
-  const sub = decodeJwt(token)?.sub
-  if (typeof sub !== 'string') return undefined
-  const user = sub.split('|').pop()
+  const user = tokenUser(token)
   return user ? `${user}%3A%3A${token}` : undefined
+}
+
+function tokenUser(token: string): string | undefined {
+  const sub = decodeJwt(token)?.sub
+  return typeof sub === 'string' ? sub.split('|').pop() || undefined : undefined
+}
+
+/** The user id in a Cursor access token or in a pasted session cookie. */
+function cursorUser(value: string): string | undefined {
+  const cookie = value.replace(/^WorkosCursorSessionToken=/, '').trim()
+  const [user, token] = cookie.split(/%3A%3A|::/)
+  return token === undefined ? tokenUser(cookie) : user || undefined
 }

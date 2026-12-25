@@ -1,8 +1,10 @@
 /**
  * What an app can ask of Adea. The shell gives every app view an `AppHost` through context; apps
  * read it with the hooks below and never import the shell. Installed apps get the same host, with
- * host operations checked against the permissions the user approved. Installed modules share the
- * page with Adea and sidecars run as the desktop user. Host grants do not isolate their code.
+ * host operations checked against the permissions the user approved. Modules from Adea's catalog,
+ * from local folders and with full access share Adea's page, where host grants do not isolate their
+ * code. Every other module runs in a sandboxed frame, and its sidecar in an OS sandbox where the
+ * computer has one.
  *
  * Services are a typed bag the shell fills (`AppServices`). A package that owns a service declares
  * it by augmenting the interface, e.g. dev-view adds `devRuntime`:

@@ -73,6 +73,7 @@ import { desktopDefaultTerminalService } from '../lib/desktop-default-terminal'
 import { createDesktopVoice } from '../lib/desktop-voice'
 import { createVoiceDictation } from '@adea-ai/workspace-ui/voice-dictation'
 import { migrateLegacyDictationPreferences } from '../lib/app-voice'
+import { followOtherWindowSettings } from '../lib/other-window-settings'
 import {
   desktopAppIconService,
   desktopCompletionSoundService,
@@ -88,16 +89,19 @@ import {
 // Appearance › Window Opacity fades the whole native window; this module is desktop-only, so
 // registering here never offers the row on the web lane.
 registerDesktopWindowOpacity()
+import { desktopNoticeOpens } from '../lib/desktop-notice-opens'
 import { desktopRuntime } from '../lib/desktop-runtime'
 import { createDesktopSignInWait, desktopSignInRefusalMessage } from '../lib/desktop-sign-in-wait'
 import { desktopSignInFailure, desktopSignInFailureNote } from '../lib/desktop-sign-in-failure'
 import { desktopSessionEndedMessage } from '../lib/desktop-session-ended'
 import {
   DESKTOP_SIGN_IN_LINK_MESSAGE,
+  desktopSignInStartFailureMessage,
   startDesktopBrowserSignIn,
 } from '../lib/desktop-sign-in-start'
 import { DESKTOP_SIGN_IN_LINK_TITLE, DesktopSignInLinkNotice } from './desktop-sign-in-link-notice'
 import { Toaster, toast, type ToastOptions } from '@adea-ai/ui/components/ui/toast'
+import { AppearanceWindowSync } from './appearance-window-sync'
 import { SystemThemeSync } from './system-theme-sync'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import {
@@ -109,9 +113,11 @@ import {
   createStartupRestoreHandoff,
   openRestoredWithRetry,
   openSignedInWorkspace,
+  showDesktopWorkspace,
   waitForReconnect,
   watchStartupWorkspaceActivity,
   transitionDesktopWorkspaceIdentity,
+  withListedWorkspaces,
   loadTemporaryWorkspaceCredential,
   type DesktopWorkspaceBootstrap,
 } from '../lib/desktop-workspace-session'
@@ -122,6 +128,7 @@ import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-
 import type { DevSessionChatHost } from './dev-session-chat'
 import type { AgentSessionSelection } from './agent-session-dev-view'
 import type { RemoteChildSelection } from './remote-child-dev-view'
+import { createAnswerFocus } from '../lib/pending-focus'
 import { agentSessionScope, linkedAgentSessionId } from '../lib/agent-session-read'
 import type { DesktopChatModelHost } from '../lib/desktop-chat-host'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
@@ -170,16 +177,19 @@ const DevFirstRun = lazyComponent(() =>
 const DevOnboardingEntry = lazyComponent(() =>
   import('./dev-onboarding-entry').then((module) => module.DevOnboardingEntry)
 )
-const AgentSessionDevView = lazyComponent(() =>
-  import('./agent-session-dev-view').then((module) => module.AgentSessionDevView)
+const AgentSessionDevView = lazyComponent(
+  () => import('./agent-session-dev-view').then((module) => module.AgentSessionDevView),
+  { dismiss: (props) => props.onClose() }
 )
-const RemoteChildDevView = lazyComponent(() =>
-  import('./remote-child-dev-view').then((module) => module.RemoteChildDevView)
+const RemoteChildDevView = lazyComponent(
+  () => import('./remote-child-dev-view').then((module) => module.RemoteChildDevView),
+  { dismiss: (props) => props.onClose() }
 )
 
 // Follows the person's Pi Roam preferences; loaded only where this device serves a Roam.
-const RoamPreferenceSync = lazyComponent(() =>
-  import('./roam-preference-sync').then((module) => module.RoamPreferenceSync)
+const RoamPreferenceSync = lazyComponent(
+  () => import('./roam-preference-sync').then((module) => module.RoamPreferenceSync),
+  { quiet: true }
 )
 
 // Not Solid `lazy()`: nothing above it has a Suspense boundary, so suspending
@@ -190,10 +200,12 @@ const WorkspaceEmpty = lazyComponent(
 )
 const prefetchDevSessionChat = () => void DevSessionChat.preload()
 // Settings from the start surface: loaded when the person first opens it, never with the entry.
-const StartSurfaceSettings = lazyComponent(() =>
-  import('@adea-ai/workspace-ui/start-surface-settings').then(
-    (module) => module.StartSurfaceSettings
-  )
+const StartSurfaceSettings = lazyComponent(
+  () =>
+    import('@adea-ai/workspace-ui/start-surface-settings').then(
+      (module) => module.StartSurfaceSettings
+    ),
+  { dismiss: (props) => props.onClose() }
 )
 
 startupMark('entry-loaded')
@@ -230,6 +242,11 @@ export function DesktopWorkspaceEntry(props: {
   const [signInIssue, setSignInIssue] = createSignal<{ message: string } | undefined>()
   const [workspaceState, setWorkspaceState] = createSignal<DesktopWorkspaceBootstrap | null>(null)
   const [session, setSession] = createSignal<DesktopSession | undefined>()
+  const liveSession = (held: DesktopSession | undefined) => held && runtime.liveSession(held)
+  // The sign-in Adea ended while this window was open. Its workspace stays on screen, with what
+  // is typed in it, until the person signs in again.
+  const [endedSessionId, setEndedSessionId] = createSignal<string | undefined>()
+  const sessionEnded = () => Boolean(session() && session()?.sessionId === endedSessionId())
   const [pendingRestoredSession, setPendingRestoredSession] = createSignal<DesktopSession>()
   const [nativeInventoryAuthorizationContext, setNativeInventoryAuthorizationContext] =
     createSignal<string | undefined>()
@@ -280,7 +297,7 @@ export function DesktopWorkspaceEntry(props: {
   const [pendingCleanup, setPendingCleanup] = createSignal<readonly PendingWorkspaceCleanup[]>([])
   const [cleanupBusy, setCleanupBusy] = createSignal(false)
   const deletion = desktopWorkspaceDeletion({
-    credential: () => devScopeCredential(session(), temporaryCredential),
+    credential: () => devScopeCredential(liveSession(session()), temporaryCredential),
     pending: setPendingCleanup,
   })
   async function retryCleanup() {
@@ -303,6 +320,9 @@ export function DesktopWorkspaceEntry(props: {
   }
   const workspaceRequestGuard = createWorkspaceRequestGuard()
   let authCallbackObserved = false
+  // Counts sign-ins started and callbacks taken, so a start still waiting for the browser to open
+  // stops when its own callback, or a newer sign-in, got there first.
+  let signInStart = 0
   // A browser sign-in that is refused or never answered ends on its own and re-enables Sign in
   // with the reason (#267).
   const signInWait = createDesktopSignInWait<AppStatus>({
@@ -320,7 +340,7 @@ export function DesktopWorkspaceEntry(props: {
   // credential (ADR 0011). Dev mounts per workspace and re-reads its scope
   // after the selection settles.
   const devScope = createDesktopDevScopeSelector({
-    credential: () => devScopeCredential(session(), temporaryCredential),
+    credential: () => devScopeCredential(liveSession(session()), temporaryCredential),
   })
   // The Home that lives only on this device keeps the look the person gave it on the device.
   const localized = <T extends WorkspaceSummary>(workspaces: readonly T[]): readonly T[] =>
@@ -352,6 +372,19 @@ export function DesktopWorkspaceEntry(props: {
       .catch(() => undefined)
   })
 
+  const showWorkspace = (next: DesktopWorkspaceBootstrap) =>
+    showDesktopWorkspace({
+      current: workspaceState(),
+      shownWorkspaceId: activeWorkspace()?.id ?? null,
+      next,
+      takeDown: () => {
+        setWorkspaceState(null)
+        flush()
+      },
+      switchWorkspace: (id) => workspaceStore.getState().switchWorkspace(id),
+      show: setWorkspaceState,
+    })
+
   // The cloud could not be reached: open the shell's device-local Home so every local feature
   // (terminal, projects, source control) works with no account and no network. Absent only when
   // the shell itself cannot answer.
@@ -359,13 +392,16 @@ export function DesktopWorkspaceEntry(props: {
     activeSession: DesktopSession | undefined,
     storedTemporaryCredential: string | null,
     requestIsCurrent: () => boolean,
-    startup = false
+    startup = false,
+    // Startup keeps the scope the shell already holds. A sign-out does not: that scope is the
+    // workspace of the account that just left.
+    preserveCurrentScope = startup
   ): Promise<boolean> => {
     try {
       if (!requestIsCurrent()) return true
       const local = await prepareDeviceLocalWorkspace({
         selector: devScope,
-        preserveCurrentScope: startup,
+        preserveCurrentScope,
         requestIsCurrent,
         authorizeWorkspace: (workspaceId) => localContentAuthority.authorizeWorkspace(workspaceId),
         storedTemporaryCredential,
@@ -374,8 +410,7 @@ export function DesktopWorkspaceEntry(props: {
       if (!local) return false
       startupMark('local-scope-ready')
       temporaryCredential = local.temporaryCredential
-      workspaceStore.getState().switchWorkspace(local.workspace.id)
-      setWorkspaceState(local)
+      showWorkspace(local)
       setNativeInventoryAuthorizationContext(
         JSON.stringify([activeSession?.sessionId ?? null, null])
       )
@@ -391,7 +426,12 @@ export function DesktopWorkspaceEntry(props: {
   // cloud workspace cannot open, the local workspace comes back as it was at startup, never as an
   // offline state the person did not ask for.
   const retainedCreate = createRetainedCommands(() => crypto.randomUUID())
-  const openWorkspace = async (activeSession?: DesktopSession, keepLocalOnFailure = false) => {
+  // `leaveAccount`: a sign-out. It opens this computer's own Home, not the account's workspace.
+  const openWorkspace = async (
+    activeSession?: DesktopSession,
+    keepLocalOnFailure = false,
+    leaveAccount = false
+  ) => {
     setPendingRestoredSession(undefined)
     const requestIsCurrent = workspaceRequestGuard.begin()
     // Drop captured output and abort an old read before changing app identity.
@@ -425,7 +465,13 @@ export function DesktopWorkspaceEntry(props: {
     // guest provisioning nor the legacy guest vault is on the launch critical path.
     if (
       !activeSession &&
-      (await openDeviceLocalWorkspace(undefined, storedTemporaryCredential, requestIsCurrent, true))
+      (await openDeviceLocalWorkspace(
+        undefined,
+        storedTemporaryCredential,
+        requestIsCurrent,
+        true,
+        !leaveAccount
+      ))
     )
       return
     try {
@@ -456,14 +502,13 @@ export function DesktopWorkspaceEntry(props: {
       if (nextWorkspace.workspace)
         await devScope.select(
           nextWorkspace.workspace.id,
-          devScopeCredential(activeSession, nextWorkspace.temporaryCredential)
+          devScopeCredential(liveSession(activeSession), nextWorkspace.temporaryCredential)
         )
       if (!requestIsCurrent()) return
       // The scene is a router fact; WorkspaceNavigation reconciles the URL to
       // this workspace's scene once it mounts with the summary.
-      workspaceStore.getState().switchWorkspace(nextWorkspace.workspace?.id ?? null)
       temporaryCredential = nextWorkspace.temporaryCredential
-      setWorkspaceState(nextWorkspace)
+      showWorkspace(nextWorkspace)
       setNativeInventoryAuthorizationContext(
         JSON.stringify([activeSession?.sessionId ?? null, nextWorkspace.userId ?? null])
       )
@@ -508,6 +553,7 @@ export function DesktopWorkspaceEntry(props: {
     const cleanup = () => {
       disposed = true
       stopWatchingLocalActivity()
+      stopListening()
       unlisten?.()
       unlistenSettings?.()
       unlistenPromptLink?.()
@@ -546,7 +592,33 @@ export function DesktopWorkspaceEntry(props: {
           : handoff.openRestored(restored),
     })
 
+    const stopListening = runtime.onSessionChange({
+      ended: (ended, reason) => {
+        if (disposed || session()?.sessionId !== ended.sessionId) return
+        const sentence = desktopSessionEndedMessage(reason)
+        if (!sentence) return
+        setEndedSessionId(ended.sessionId)
+        setSignInIssue({ message: sentence })
+      },
+      replaced: (replacement) => {
+        if (disposed || !session()) return
+        setSignInIssue(undefined)
+        setPendingRestoredSession(replacement)
+      },
+    })
+
+    // From the shell's announcement until the sign-in succeeded or failed.
+    let takingCallback = 0
     async function receiveCallback() {
+      takingCallback += 1
+      try {
+        await takeCallback()
+      } finally {
+        takingCallback -= 1
+      }
+    }
+
+    async function takeCallback() {
       let callbackUrl: string | null
       try {
         callbackUrl = await invoke<string | null>('desktop_auth_take_callback').catch(() => null)
@@ -555,6 +627,7 @@ export function DesktopWorkspaceEntry(props: {
       }
       if (!callbackUrl || disposed) return
       signInWait.settle()
+      signInStart += 1
       setSignInLink(undefined)
       authCallbackObserved = true
       workspaceRequestGuard.invalidate()
@@ -594,6 +667,9 @@ export function DesktopWorkspaceEntry(props: {
         setStatus('failed')
         setMessage(failure.message)
         setSignInIssue({ message: failure.message })
+        // The callback that started ADEA stopped the local start: finish it, since nothing on this
+        // computer needs the sign-in.
+        if (!workspaceState() && !disposed) await openWorkspace()
       }
     }
 
@@ -639,6 +715,10 @@ export function DesktopWorkspaceEntry(props: {
     // abandon, so the refusal is said on its own.
     void listen<{ reason?: string } | null>('desktop-auth-callback-refused', (event) => {
       const reason = event?.payload?.reason
+      // A used link (Open ADEA pressed twice, or an old tab) says nothing about a sign-in under
+      // way, and a signed-in window needs no new one.
+      if (reason === 'replay' && (status() === 'waiting' || takingCallback)) return
+      if ((reason === 'replay' || reason === 'no-pending-attempt') && session()) return
       if (!signInWait.refuse(reason))
         setSignInIssue({ message: desktopSignInRefusalMessage(reason) })
     }).then((dispose) => {
@@ -659,12 +739,24 @@ export function DesktopWorkspaceEntry(props: {
   // Stable identity: every reactive reader must get the same client for a
   // given session/workspace — creating one per call means each accessor read
   // allocates a fresh client and breaks reference equality for consumers.
+  // Opening the same workspace with the same sign-in again (Try again) keeps it too: a view that
+  // stays mounted holds the routes registered on it, and its requests went to Adea without them.
+  let clientFor: { session: DesktopSession | undefined; identity: string } | undefined
   const client = createMemo(() => {
     const state = workspaceState()
+    const current = session()
     if (!state) return clientRef
+    const identity = JSON.stringify([
+      state.temporaryCredential,
+      state.userId,
+      state.deviceLocal === true,
+    ])
+    if (clientRef && clientFor?.session === current && clientFor?.identity === identity)
+      return clientRef
     const nextClient = deletion.attach(
-      runtime.createClient(session(), state.temporaryCredential ?? undefined)
+      runtime.createClient(current, state.temporaryCredential ?? undefined)
     )
+    clientFor = { session: current, identity }
     clientRef = nextClient
     return nextClient
   })
@@ -672,6 +764,7 @@ export function DesktopWorkspaceEntry(props: {
   async function beginSignIn() {
     // Signing in again while waiting starts a fresh attempt and keeps the status to go back to.
     const previous = signInWait.previous() ?? status()
+    const start = ++signInStart
     signInWait.settle()
     setSignInLink(undefined)
     setSignInIssue(undefined)
@@ -683,6 +776,8 @@ export function DesktopWorkspaceEntry(props: {
         runtime.authorizationUrl(nextAttempt),
         (command, args) => invoke(command, args)
       )
+      // Some openers run for as long as the browser does, so the callback can come back first.
+      if (start !== signInStart) return
       setStatus('waiting')
       if (started.opened) {
         setMessage(
@@ -694,10 +789,14 @@ export function DesktopWorkspaceEntry(props: {
         setMessage('Your browser didn’t open. Copy the sign-in link and open it in your browser.')
       }
       signInWait.start(previous)
-    } catch {
+    } catch (error) {
+      if (start !== signInStart) return
       await runtime.cancelAuthorization().catch(() => undefined)
-      setStatus(workspaceState()?.temporary ? 'guest' : 'failed')
-      setMessage('Couldn’t open sign-in. Nothing changed.')
+      const sentence = desktopSignInStartFailureMessage(error)
+      setStatus(previous)
+      setMessage(sentence)
+      // An open workspace hides the start surface's sentence, so a toast says it too.
+      setSignInIssue({ message: sentence })
     }
   }
 
@@ -705,7 +804,7 @@ export function DesktopWorkspaceEntry(props: {
     setUpdatesOpen(false)
     await runtime.sessionManager.signOut().catch(() => undefined)
     signOutAccountStorage()
-    await openWorkspace()
+    await openWorkspace(undefined, false, true)
   }
 
   /**
@@ -717,11 +816,14 @@ export function DesktopWorkspaceEntry(props: {
     const cleared = await runtime.sessionManager
       .forgetEndedSession(ended.sessionId)
       .catch(() => false)
-    if (!cleared || session()?.sessionId !== ended.sessionId) return false
+    // A check that finds the sign-in gone may already have forgotten it (`onSessionChange`).
+    if (!cleared && endedSessionId() !== ended.sessionId) return false
+    if (session()?.sessionId !== ended.sessionId) return false
+    setSignInIssue(undefined)
     setUpdatesOpen(false)
     setAccountGoneNotice(true)
     signOutAccountStorage()
-    await openWorkspace()
+    await openWorkspace(undefined, false, true)
     return true
   }
 
@@ -826,6 +928,7 @@ export function DesktopWorkspaceEntry(props: {
 
   return (
     <>
+      <AppearanceWindowSync />
       <SystemThemeSync />
       {/* The workspace shell mounts the toast region; before a workspace opens (start surface,
           first workspace) this one shows the same toasts, so there is never a second region. */}
@@ -905,6 +1008,7 @@ export function DesktopWorkspaceEntry(props: {
                 nativeInventoryContext={nativeInventoryContext}
                 onBeginSignIn={beginSignIn}
                 signInIssue={signInIssue()?.message}
+                sessionEnded={sessionEnded()}
                 onSignOut={signOut}
                 onSessionEnded={signOutEndedSession}
                 onUpdatesOpenChange={setUpdatesOpen}
@@ -919,17 +1023,12 @@ export function DesktopWorkspaceEntry(props: {
                       : { ...current, workspaces: [...current.workspaces, opening] }
                   )
                 }
+                onWorkspacesListed={(listed) =>
+                  setWorkspaceState((current) => current && withListedWorkspaces(current, listed))
+                }
                 onWorkspaceDeleted={(result) =>
                   setWorkspaceState(
-                    (current) =>
-                      current && {
-                        ...current,
-                        workspace:
-                          result.workspaces.find((candidate) => candidate.isPersonal) ??
-                          result.workspaces[0] ??
-                          null,
-                        workspaces: result.workspaces,
-                      }
+                    (current) => current && withListedWorkspaces(current, result.workspaces)
                   )
                 }
               />
@@ -945,6 +1044,8 @@ function DesktopWorkspace(props: {
   accountLabel?: string
   activeWorkspace: WorkspaceSummary
   onWorkspaceDeleted: (result: ApiWorkspaceDeleteResponse) => void
+  /** The member's workspaces as just read: one archived, left or renamed is followed here. */
+  onWorkspacesListed: (workspaces: readonly WorkspaceSummary[]) => void
   /** Adds a workspace created or shared since this app opened, before the switch to it. */
   onOpenWorkspace: (workspace: WorkspaceSummary) => void
   appVersion: string
@@ -971,6 +1072,8 @@ function DesktopWorkspace(props: {
   onBeginSignIn: () => Promise<void>
   /** Why the last sign-in did not finish, for Settings › Account. */
   signInIssue?: string | undefined
+  /** Adea ended the sign-in while its workspace was open: the account asks to sign in again. */
+  sessionEnded: boolean
   onSignOut: () => Promise<void>
   /** Signs out of a session the cloud no longer resolves, only while it is still this app's. */
   onSessionEnded: (ended: DesktopSession) => Promise<boolean>
@@ -1228,6 +1331,7 @@ function DesktopWorkspace(props: {
   // run here and stay disabled, with the reason, when nothing can.
   const voice = createDesktopVoice()
   onSettled(() => void migrateLegacyDictationPreferences(voice, desktopSettingsProvider))
+  onSettled(() => followOtherWindowSettings(voice))
   // Installed apps load from this machine's app store (no network); each verifies before it's served.
   // Shift held while ADEA opens turns safe mode on for this start, before or after they load.
   onSettled(() => {
@@ -1308,7 +1412,8 @@ function DesktopWorkspace(props: {
     client: props.client,
     connections,
     devRuntime,
-    pickFolder: () => pickDesktopFolder(),
+    // Settings shows its path field when no picker can open.
+    pickFolder: () => pickDesktopFolder({ orThrow: true }),
     deviceSync: desktopDeviceSyncService,
     nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics(),
     memory: desktopMemoryService,
@@ -1334,6 +1439,7 @@ function DesktopWorkspace(props: {
     // Settings › Machines › Octy reads this computer's models when no machine is connected.
     thisMachineModels: desktopThisMachineModels,
     spendAlert: desktopSpendAlert,
+    noticeOpens: desktopNoticeOpens,
     cortanaMemoryProposals: cortanaMemoryProposals(),
     cortanaAddOn: desktopCortanaAddOn,
     appPackages,
@@ -1354,7 +1460,10 @@ function DesktopWorkspace(props: {
           authenticated: signedIn(),
           busy: props.busy,
           label: accountLabel(),
-          ...(props.signInIssue && !signedIn() ? { issue: props.signInIssue } : {}),
+          ...(props.signInIssue && (!signedIn() || props.sessionEnded)
+            ? { issue: props.signInIssue }
+            : {}),
+          ended: props.sessionEnded,
           onOpenUpdates: () => props.onUpdatesOpenChange(true),
           onSignIn: () => void props.onBeginSignIn(),
           onSignOut: () => void props.onSignOut(),
@@ -1497,6 +1606,7 @@ function DesktopWorkspace(props: {
           }
         }}
         onOpenWorkspace={props.onOpenWorkspace}
+        onWorkspacesListed={props.onWorkspacesListed}
         onAuthorizeWorkspace={async (workspaceId) => {
           if (!isCurrentSelectionAuthority(mountedAuthority)) return
           await localContentAuthority.authorizeWorkspace(workspaceId)
@@ -1539,6 +1649,10 @@ export function DesktopStartSurface(props: {
   startupMark('start-surface')
   const busyLabel = () =>
     typeof props.message === 'string' ? 'Opening your workspace' : props.message.busy
+  // Trying again takes the button away, and the card that comes back says why it did not open.
+  const messageRef = createAnswerFocus(() =>
+    props.busy || typeof props.message !== 'string' ? undefined : props.message
+  )
   return (
     <Show
       when={!props.busy}
@@ -1559,7 +1673,7 @@ export function DesktopStartSurface(props: {
           </Heading>
           <p class="auth-introduction">No account needed. Sign in later to sync devices.</p>
 
-          <p class="auth-status" role="status" aria-live="polite">
+          <p class="auth-status" role="status" aria-live="polite" tabindex={-1} ref={messageRef}>
             {typeof props.message === 'string' ? props.message : props.message.busy}
           </p>
 

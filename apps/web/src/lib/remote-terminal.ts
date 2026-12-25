@@ -171,7 +171,8 @@ export function openRemoteTerminal(input: {
     for (const bytes of terminalInputChunks(text))
       writes = writes.then(async () => {
         // After one unconfirmed write the rest of what was queued would land out of place.
-        if (closed || !writable) return
+        // Leaving the page takes nothing back: what was typed before still goes.
+        if (!writable) return
         try {
           const receipt = (await input.send({
             v: 1,
@@ -182,7 +183,7 @@ export function openRemoteTerminal(input: {
             throw new Error('The machine did not confirm all of that input.')
         } catch (error) {
           writable = false
-          if (!closed) input.onWriteFailed(messageOf(error))
+          input.onWriteFailed(messageOf(error))
         }
       })
   }

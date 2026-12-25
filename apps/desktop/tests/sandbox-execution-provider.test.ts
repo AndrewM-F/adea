@@ -6,6 +6,7 @@
 // real-device runs belong to #336.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -142,6 +143,9 @@ function provider(
   return { made, sbx, gitHost, store, base, linked, handoffDir }
 }
 
+/** Every create closes sbx's gateway to the MCP servers registered on this computer. */
+const NO_MCP = ['--static-mcp', 'none']
+
 const request = (basePath: string, extra: Record<string, unknown> = {}) => ({
   sessionId: 'session-1',
   projectId,
@@ -220,7 +224,7 @@ describe('create and select the ref', () => {
       // The guest's login shell names its panes, never the host's shell (#336 Q11).
       resource: { kind: 'sandbox', sandboxId: name, name, guestPath: base, shell: 'bash' },
     })
-    expect(sbx.calls[0]).toEqual(['create', '--clone', '--name', name, 'shell', base])
+    expect(sbx.calls[0]).toEqual(['create', '--clone', '--name', name, ...NO_MCP, 'shell', base])
     // Create starts it: no `sbx run -d` follows.
     expect(sbx.calls.some((call) => call[0] === 'run')).toBe(false)
     // One guest call finds the clone, selects the ref and names the login shell.
@@ -311,7 +315,7 @@ describe('create and select the ref', () => {
   test('mountless mode clones from the forge over https; a refusal is a state, not a fallback', async () => {
     const { made, sbx, base } = provider()
     const context = await made.prepare(request(base, { source: 'forge' }))
-    expect(sbx.calls[0]).toEqual(['create', '--name', sandboxName('session-1'), 'shell'])
+    expect(sbx.calls[0]).toEqual(['create', '--name', sandboxName('session-1'), ...NO_MCP, 'shell'])
     expect(sbx.guestScripts.find((entry) => entry.script.includes('git clone'))!.args[0]).toBe(
       'https://gitlab.example/team/app.git'
     )
@@ -341,7 +345,7 @@ describe('a warm sandbox for the next session', () => {
     const warm = creates(sbx.calls)[1]!
     expect(warm.slice(0, 3)).toEqual(['create', '--clone', '--name'])
     expect(warm[3]).toMatch(/^adea-warm-[0-9a-f]{12}$/)
-    expect(warm.slice(4)).toEqual(['--kit', kits[0], '--kit', kits[1], 'shell', base])
+    expect(warm.slice(4)).toEqual(['--kit', kits[0], '--kit', kits[1], ...NO_MCP, 'shell', base])
     const before = sbx.calls.length
     const second = await made.prepare(request(base, { sessionId: 'session-2', kits }))
     // Claimed: checked as listed and running, then one guest call; no create before it.
@@ -374,7 +378,15 @@ describe('a warm sandbox for the next session', () => {
     await made.prewarmProject({ projectId, source: 'clone', kits })
     const warm = creates(sbx.calls)
     expect(warm).toHaveLength(1)
-    expect(warm[0]!.slice(4)).toEqual(['--kit', kits[0], '--kit', kits[1], 'shell', base])
+    expect(warm[0]!.slice(4)).toEqual([
+      '--kit',
+      kits[0],
+      '--kit',
+      kits[1],
+      ...NO_MCP,
+      'shell',
+      base,
+    ])
     expect(store.get('adea:warm')?.projectId).toBe(projectId)
     // Asked again (each preferences save): nothing, not even a Docker Sandboxes check.
     const before = sbx.calls.length
@@ -383,6 +395,17 @@ describe('a warm sandbox for the next session', () => {
     // And the first session claims it instead of a create.
     const first = await made.prepare(request(base, { kits }))
     expect(first.resource).toMatchObject({ name: warm[0]![3] })
+  })
+
+  test('the one kept for a project that was removed goes with it', async () => {
+    const { made, sbx, store } = provider({ warm: true })
+    await made.prewarmProject({ projectId, source: 'clone', kits })
+    const name = store.get('adea:warm')!.name
+    await made.releaseWarm(() => true)
+    expect(sbx.sandboxes.has(name)).toBe(true)
+    await made.releaseWarm((id) => id !== projectId)
+    expect(sbx.sandboxes.has(name)).toBe(false)
+    expect(store.get('adea:warm')).toBeUndefined()
   })
 
   test('no warm sandbox ahead when Docker Sandboxes is not ready, or for an unknown project', async () => {
@@ -438,6 +461,23 @@ describe('a warm sandbox for the next session', () => {
     expect(store.get('adea:warm')).toBeUndefined()
   })
 
+  test('a warm sandbox made before sandboxes were kept apart is never claimed', async () => {
+    const { made, sbx, store, base } = provider({ warm: true })
+    await made.prewarmProject({ projectId, source: 'clone', kits })
+    const { apart: _, ...older } = store.get('adea:warm')!
+    store.put(older)
+    const first = await made.prepare(request(base, { kits }))
+    expect(first.resource).not.toMatchObject({ name: older.name })
+    await settle()
+    expect(sbx.sandboxes.has(older.name)).toBe(false)
+    // Nor started again with the app.
+    const { apart: __, ...again } = store.get('adea:warm')!
+    store.put(again)
+    await made.warmUp()
+    expect(store.get('adea:warm')).toBeUndefined()
+    expect(sbx.sandboxes.has(again.name)).toBe(false)
+  })
+
   test('a stopped warm sandbox is started again: by warmUp, or when claimed', async () => {
     const { made, sbx, store, base } = provider({ warm: true })
     await made.prepare(request(base, { kits }))
@@ -489,6 +529,7 @@ describe('every way the code gets in', () => {
       kits[0],
       '--kit',
       kits[1],
+      ...NO_MCP,
       'shell',
       base,
     ])
@@ -520,10 +561,13 @@ describe('every way the code gets in', () => {
     expect(readFileSync(credentialsFile, 'utf8')).toContain('  openai:\n')
   })
 
-  test('every Claude Code sandbox with a workspace mounts one shared ~/.claude, owner-only', async () => {
+  test('the Claude Code sandboxes of one project share a ~/.claude, owner-only', async () => {
     const probe = repo()
-    const claudeHome = join(probe.base, '..', 'sandbox-claude')
-    const { made, sbx, base } = provider({ claudeHome })
+    const root = join(probe.base, '..', 'sandbox-claude')
+    const { made, sbx, store, base } = provider({ claudeHome: root })
+    const folderOf = (id: string) =>
+      join(root, createHash('sha256').update(id).digest('hex').slice(0, 32))
+    const claudeHome = folderOf(projectId)
     const claude = 'docker.io/sbx/claude-mixin:latest'
     const context = await made.prepare(request(base, { kits: [claude] }))
     const name = sandboxName('session-1')
@@ -534,6 +578,7 @@ describe('every way the code gets in', () => {
       name,
       '--kit',
       claude,
+      ...NO_MCP,
       'shell',
       base,
       `${claudeHome}:/home/agent/.claude`,
@@ -541,11 +586,19 @@ describe('every way the code gets in', () => {
     expect(statSync(claudeHome).mode & 0o777).toBe(0o700)
     // Chat follows Claude Code through the shared folder, by the guest's own folder.
     expect(made.harnessView(context.sessionId)).toEqual({ guestPath: base, claudeHome })
+    // Another project's sandbox gets another folder: its agent can't read or change this one.
+    await made.prepare(
+      request(base, { sessionId: 'session-4', projectId: '../other', kits: [claude] })
+    )
+    expect(store.get('session-4')?.claudeHome).toBe(folderOf('../other'))
+    expect(sbx.calls.findLast((call) => call[0] === 'create')?.at(-1)).toBe(
+      `${folderOf('../other')}:/home/agent/.claude`
+    )
     // A forge sandbox has no workspace mount to put the shared folder after: it keeps its own.
     await made.prepare(request(base, { sessionId: 'session-2', source: 'forge', kits: [claude] }))
     expect(
       sbx.calls.find((call) => call[0] === 'create' && call[2] === sandboxName('session-2'))
-    ).toEqual(['create', '--name', sandboxName('session-2'), '--kit', claude, 'shell'])
+    ).toEqual(['create', '--name', sandboxName('session-2'), '--kit', claude, ...NO_MCP, 'shell'])
     expect(made.harnessView('session-2')).toEqual({ guestPath: '/home/agent/workspace/workspace' })
     // Without the Claude Code kit nothing is mounted, and chat has no shared folder to read.
     await made.prepare(
@@ -560,6 +613,7 @@ describe('every way the code gets in', () => {
       sandboxName('session-3'),
       '--kit',
       'docker.io/sbx/codex-mixin:latest',
+      ...NO_MCP,
       'shell',
       base,
     ])
@@ -570,14 +624,21 @@ describe('every way the code gets in', () => {
   test('folder mounts the project folder read-write and switches nothing in it', async () => {
     const { made, sbx, gitHost, base } = provider()
     const context = await made.prepare(request(base, { source: 'folder' }))
-    expect(sbx.calls[0]).toEqual(['create', '--name', sandboxName('session-1'), 'shell', base])
+    expect(sbx.calls[0]).toEqual([
+      'create',
+      '--name',
+      sandboxName('session-1'),
+      ...NO_MCP,
+      'shell',
+      base,
+    ])
     expect(context.resource).toMatchObject({ guestPath: base })
     // No branch is made or checked out: the folder keeps what it has.
     expect(sbx.guestScripts.some((entry) => entry.script.includes('checkout'))).toBe(false)
     expect(gitHost.calls.some((call) => call[1] === 'worktree')).toBe(false)
   })
 
-  test("worktree makes a host worktree and mounts it with the repository's git folder", async () => {
+  test('worktree makes a host worktree and works on a clone, on the same branch', async () => {
     const { base } = repo()
     const sbx = fakeSbx({ guestTop: base })
     const gitHost = hostGit()
@@ -607,12 +668,15 @@ describe('every way the code gets in', () => {
       path,
       'main',
     ])
-    expect(sbx.calls[0]).toEqual(['create', '--name', name, 'shell', path, `${base}/.git`])
-    expect(context.resource).toMatchObject({ guestPath: path })
-    expect(store.get('session-1')?.worktreePath).toBe(path)
-    // Its work is on this computer: delete exports nothing from the guest.
+    expect(sbx.calls[0]).toEqual(['create', '--clone', '--name', name, ...NO_MCP, 'shell', base])
+    const select = sbx.guestScripts.find((entry) => entry.script.includes('git fetch -q "$3"'))!
+    expect(select.args).toEqual([`refs/heads/adea/${name}`, `adea/${name}`, '/run/sandbox/source'])
+    expect(context.resource).toMatchObject({ guestPath: base })
+    expect(store.get('session-1')).toMatchObject({ worktreePath: path, worktreeSync: true })
+    // The guest's files are its own: delete saves them like a clone's.
+    sbx.sandboxes.get(name)!.dirty = true
     await made.remove(context)
-    expect(sbx.guestScripts.some((entry) => entry.script.includes('format-patch'))).toBe(false)
+    expect(sbx.guestScripts.some((entry) => entry.script.includes('format-patch'))).toBe(true)
   })
 
   test('a worktree sandbox that fails to start takes its new worktree with it', async () => {
@@ -755,6 +819,226 @@ describe('every way the code gets in', () => {
       providerCode: 'sbx_failed',
       message: expect.stringContaining("This project's .adea folder is a link."),
     })
+  })
+})
+
+describe('a worktree sandbox keeps its host worktree on its commits', () => {
+  /** A `worktree` session over real git: the guest is a clone beside the project. */
+  async function session() {
+    const guest = scratchDir('adea-sbx-guest-')
+    const worktreeBase = scratchDir('adea-sbx-worktrees-')
+    const name = sandboxName('session-1')
+    const branch = `adea/${name}`
+    const project = { base: '' }
+    const run = (args: string[], cwd: string) => {
+      const child = Bun.spawnSync(args, { cwd })
+      return {
+        exitCode: child.exitCode,
+        stdout: child.stdout.toString(),
+        stderr: child.stderr.toString(),
+      }
+    }
+    const setup = provider({
+      worktreeBase,
+      git: async (args, cwd) => run(['git', ...args], cwd),
+      wrap: (fake) => async (args, options) => {
+        const result = await fake(args, options)
+        const script = args[args.indexOf('-c') + 1] ?? ''
+        if (args[0] === 'create') {
+          git(guest, ['clone', '-q', project.base, '.'])
+          git(guest, ['checkout', '-q', branch])
+          git(project.base, ['remote', 'add', `sandbox-${name}`, guest])
+        }
+        if (args[0] !== 'exec') return result
+        if (script.includes('git fetch -q "$3"')) {
+          const sha = git(guest, ['rev-parse', 'HEAD']).stdout.trim()
+          return { ...result, stdout: `ADEA_LOGIN_SHELL=/bin/bash\n${sha}\n${guest}\n` }
+        }
+        return /\bgit (?!rev-parse --show-toplevel)/.test(script)
+          ? run(['sh', '-c', ...args.slice(args.indexOf('-c') + 1)], guest)
+          : result
+      },
+    })
+    project.base = setup.base
+    const context = await setup.made.prepare(request(setup.base, { source: 'worktree' }))
+    const root = join(worktreeBase, name)
+    const commit = (text: string, ...flags: string[]) => {
+      writeFileSync(join(guest, 'README'), text)
+      git(guest, ['commit', '-qam', text.trim(), ...flags])
+      return git(guest, ['rev-parse', 'HEAD']).stdout.trim()
+    }
+    const head = () => git(root, ['rev-parse', 'HEAD']).stdout.trim()
+    const readme = () => readFileSync(join(root, 'README'), 'utf8')
+    /** Settles once the worktree is on `sha`. */
+    const reaches = async (sha: string) => {
+      for (let tries = 0; tries < 200 && head() !== sha; tries += 1) await Bun.sleep(10)
+      expect(head()).toBe(sha)
+    }
+    return { ...setup, context, guest, root, name, branch, commit, head, readme, reaches }
+  }
+
+  test('a commit a read finds, and an amended one after it, reach the worktree', async () => {
+    const { made, commit, reaches, readme } = await session()
+    const first = commit('one\n')
+    made.noteHead('session-1', first)
+    await reaches(first)
+    expect(readme()).toBe('one\n')
+    const amended = commit('two\n', '--amend')
+    made.noteHead('session-1', amended)
+    await reaches(amended)
+    expect(readme()).toBe('two\n')
+  })
+
+  test('commits no read found reach it when the sandbox stops', async () => {
+    const { made, context, store, commit, head } = await session()
+    const sha = commit('one\n')
+    await made.archive(context)
+    expect(head()).toBe(sha)
+    expect(store.get('session-1')?.syncedSha).toBe(sha)
+  })
+
+  test("the person's own changes, commits and branch in the worktree are kept", async () => {
+    const edited = await session()
+    writeFileSync(join(edited.root, 'README'), 'mine\n')
+    const before = edited.head()
+    const waiting = edited.commit('one\n')
+    const stopped = await edited.made.archive(edited.context)
+    expect(stopped.state).toBe('archived')
+    expect(edited.head()).toBe(before)
+    expect(edited.readme()).toBe('mine\n')
+    // The commits wait in the project under ADEA's own ref.
+    const ref = `refs/adea/sandboxes/${edited.name}/${edited.branch}`
+    expect(git(edited.base, ['rev-parse', ref]).stdout.trim()).toBe(waiting)
+
+    const committed = await session()
+    writeFileSync(join(committed.root, 'mine.txt'), 'mine\n')
+    git(committed.root, ['add', 'mine.txt'])
+    git(committed.root, ['commit', '-qm', 'mine'])
+    const mine = committed.head()
+    committed.commit('one\n')
+    await committed.made.archive(committed.context)
+    expect(committed.head()).toBe(mine)
+
+    const moved = await session()
+    git(moved.root, ['checkout', '-q', '-b', 'elsewhere'])
+    const there = moved.head()
+    moved.commit('one\n')
+    await moved.made.archive(moved.context)
+    expect(moved.head()).toBe(there)
+  })
+
+  test("the project's hooks do not run for a sync", async () => {
+    const { made, context, base, commit, head } = await session()
+    const ran = join(base, '..', 'hook-ran')
+    for (const hook of ['post-checkout', 'post-merge', 'reference-transaction']) {
+      const file = join(base, '.git', 'hooks', hook)
+      mkdirSync(join(base, '.git', 'hooks'), { recursive: true })
+      writeFileSync(file, `#!/bin/sh\ntouch '${ran}'\n`)
+      chmodSync(file, 0o755)
+    }
+    const sha = commit('one\n')
+    await made.archive(context)
+    expect(head()).toBe(sha)
+    expect(existsSync(ran)).toBe(false)
+  })
+
+  test('a delete counts and saves what the worktree does not have', async () => {
+    const { made, context, guest, root, commit, head, handoffDir, name } = await session()
+    const sha = commit('one\n')
+    writeFileSync(join(guest, 'README'), 'unsaved\n')
+    writeFileSync(join(guest, 'notes.md'), 'notes\n')
+    expect(await made.workBeforeDelete(context)).toMatchObject({
+      uncommitted: 1,
+      untracked: 1,
+      commits: 0,
+    })
+    expect(head()).toBe(sha)
+    await made.remove(context)
+    const saved = (file: string) => readFileSync(join(handoffDir, name, file))
+    expect(saved('changes.diff').toString()).toContain('+unsaved')
+    expect(saved('untracked.txt').toString()).toContain('notes.md')
+    // The worktree stays, on the session's last commit.
+    expect(existsSync(join(root, 'README'))).toBe(true)
+    expect(head()).toBe(sha)
+  })
+
+  test('commits the worktree could not take are counted before a delete', async () => {
+    const { made, context, root, commit } = await session()
+    writeFileSync(join(root, 'README'), 'mine\n')
+    commit('one\n')
+    expect(await made.workBeforeDelete(context)).toMatchObject({ commits: 1, unpushed: true })
+  })
+
+  /** The project's copy of the guest's uncommitted files, once it has one. */
+  async function savedCopy(base: string, name: string, path: string) {
+    const ref = `refs/adea/sandboxes/${name}/unsaved`
+    for (let tries = 0; tries < 200; tries += 1) {
+      if (git(base, ['rev-parse', '-q', '--verify', ref]).stdout.trim()) break
+      await Bun.sleep(10)
+    }
+    return git(base, ['show', `${ref}:${path}`]).stdout
+  }
+
+  test('uncommitted files a read finds are copied to the project, the guest untouched', async () => {
+    const { made, base, guest, name, head } = await session()
+    writeFileSync(join(guest, 'README'), 'staged\n')
+    git(guest, ['add', 'README'])
+    writeFileSync(join(guest, 'README'), 'edited\n')
+    writeFileSync(join(guest, 'notes.md'), 'notes\n')
+    const before = git(guest, ['status', '--porcelain']).stdout
+    made.noteHead('session-1', head(), true)
+    expect(await savedCopy(base, name, 'README')).toBe('edited\n')
+    expect(await savedCopy(base, name, 'notes.md')).toBe('notes\n')
+    expect(git(guest, ['status', '--porcelain']).stdout).toBe(before)
+    expect(git(guest, ['branch', '--list']).stdout.trim().split('\n')).toHaveLength(2)
+    await made.idle('session-1')
+    expect(made.savedEdits('session-1')).toBe(`refs/adea/sandboxes/${name}/unsaved`)
+  })
+
+  test('uncommitted files outlive a sandbox removed outside ADEA, and its delete', async () => {
+    const { made, context, base, guest, name, sbx } = await session()
+    writeFileSync(join(guest, 'notes.md'), 'notes\n')
+    await made.stop(context)
+    sbx.sandboxes.delete(name)
+    rmSync(guest, { recursive: true, force: true })
+    expect((await made.resume(context)).state).toBe('failed')
+    await made.remove(context)
+    expect(await savedCopy(base, name, 'notes.md')).toBe('notes\n')
+  })
+
+  test('the copy goes once the files are committed, or a delete saved them itself', async () => {
+    const ref = (name: string) => `refs/adea/sandboxes/${name}/unsaved`
+    const committed = await session()
+    writeFileSync(join(committed.guest, 'README'), 'one\n')
+    await committed.made.stop(committed.context)
+    expect(await savedCopy(committed.base, committed.name, 'README')).toBe('one\n')
+    const context = await committed.made.restart((await committed.made.resume(committed.context))!)
+    git(committed.guest, ['commit', '-qam', 'one'])
+    await committed.made.stop(context)
+    expect(git(committed.base, ['rev-parse', '-q', '--verify', ref(committed.name)]).code).not.toBe(
+      0
+    )
+
+    const deleted = await session()
+    writeFileSync(join(deleted.guest, 'README'), 'one\n')
+    const stopped = await deleted.made.stop(deleted.context)
+    await deleted.made.remove(stopped)
+    expect(readFileSync(join(deleted.handoffDir, deleted.name, 'changes.diff'), 'utf8')).toContain(
+      '+one'
+    )
+    expect(git(deleted.base, ['rev-parse', '-q', '--verify', ref(deleted.name)]).code).not.toBe(0)
+  })
+
+  test('a sandbox made before, with its worktree mounted, is left as it was', async () => {
+    const { made, context, store, commit, head, sbx } = await session()
+    const { worktreeSync: _sync, ...before } = store.get('session-1')!
+    store.put(before)
+    const at = head()
+    made.noteHead('session-1', commit('one\n'))
+    expect(await made.workBeforeDelete(context)).toMatchObject({ commits: 0, uncommitted: 0 })
+    await made.remove(context)
+    expect(head()).toBe(at)
+    expect(sbx.guestScripts.some((entry) => entry.script.includes('format-patch'))).toBe(false)
   })
 })
 
@@ -1001,8 +1285,8 @@ describe('lifecycle through applySessionLifecycle', () => {
     expect(done.plan.state).toBe('ready')
     expect(readFileSync(join(handoffDir, name, 'commits.patch'), 'utf8')).toContain('[PATCH] s1')
     expect(existsSync(join(handoffDir, name, 'changes.diff'))).toBe(true)
-    const fetch = gitHost.calls.find((call) => call[1] === 'fetch')!
-    expect(fetch).toEqual([
+    const fetch = gitHost.calls.find((call) => call.includes('fetch'))!
+    expect([fetch[0], ...fetch.slice(fetch.indexOf('fetch'))]).toEqual([
       base,
       'fetch',
       '-q',

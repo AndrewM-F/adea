@@ -33,10 +33,6 @@ export type DevWorkspaceNavHostOptions = Readonly<{
   onShareProject?: (project: ProjectSummary) => void
 }>
 
-function requestId(): string {
-  return globalThis.crypto.randomUUID()
-}
-
 /**
  * The cloud side of the Dev sidebar (ADR 0011): the active workspace's project
  * list and task lifecycles plus the cloud project mutations. Switching and
@@ -105,10 +101,9 @@ export function createDevWorkspaceNavHost(
     onCreateProject: async (name, createOptions) => {
       // A client id makes a replayed create idempotent and is the id the
       // local repository binding is keyed by; the picker mints it so the
-      // binding does not wait for this create.
-      const id = createOptions?.id ?? requestId()
+      // binding does not wait for this create. Without one the API client mints it.
       const result = await createProject.mutateAsync({
-        id,
+        ...(createOptions?.id ? { id: createOptions.id } : {}),
         name,
         iconKey: NEW_PROJECT_ICON_KEY,
         sourceKind: createOptions?.sourceKind ?? 'none',

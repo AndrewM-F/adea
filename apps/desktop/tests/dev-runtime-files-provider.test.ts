@@ -7,6 +7,7 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -928,6 +929,44 @@ describe('files/search provider', () => {
     expect(traversal.ok).toBe(false)
   })
 
+  test('a folder is renamed with its contents, never over another entry or into itself', async () => {
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const root = fixtureRoot()
+    mkdirSync(join(root, 'old-folder', 'inner'), { recursive: true })
+    writeFileSync(join(root, 'old-folder', 'inner', 'kept.txt'), 'kept\n')
+    mkdirSync(join(root, 'empty-folder'))
+    const stats = lstatSync(join(root, 'old-folder'), { bigint: true })
+    const rename = (to: string) =>
+      execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.files.rename',
+          {
+            worktreeId: WORKTREE_ID,
+            from: wsPath('old-folder'),
+            to: wsPath(to),
+            expectedIdentity: { mtimeNs: String(stats.mtimeNs), size: String(stats.size) },
+            failIfExists: true,
+          },
+          filesResource()
+        )
+      )
+
+    const collision = await rename('empty-folder')
+    expect(collision.ok).toBe(false)
+    if (!collision.ok) expect(collision.error.code).toBe('path_collision')
+    const intoItself = await rename('old-folder/inner/moved')
+    expect(intoItself.ok).toBe(false)
+    if (!intoItself.ok) expect(intoItself.error.code).toBe('invalid_state')
+
+    const renamed = await rename('new-folder')
+    expect(renamed).toMatchObject({ ok: true, value: { kind: 'directory' } })
+    expect(existsSync(join(root, 'old-folder'))).toBe(false)
+    expect(readFileSync(join(root, 'new-folder', 'inner', 'kept.txt'), 'utf8')).toBe('kept\n')
+  })
+
   test('create/rename/delete are fail-if-exists and CAS-guarded', async () => {
     const { authority } = runtime()
     const channel = handshakeChannel(authority)
@@ -1185,6 +1224,38 @@ describe('files/search provider', () => {
     )
     expect(degraded.ok).toBe(false)
     if (!degraded.ok) expect(degraded.error.code).toBe('capability_unavailable')
+  })
+
+  test('a search stopped by its output limit says so', async () => {
+    // Previews of 600 long lines are more than one reply may carry.
+    writeFileSync(join(fixtureRoot(), 'long.txt'), `longneedle${'x'.repeat(2_000)}\n`.repeat(600))
+    writeFileSync(join(fixtureRoot(), 'small.txt'), 'smallneedle\n')
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const search = (query: string) =>
+      execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.files.search',
+          { worktreeId: WORKTREE_ID, query, limit: 1_000 },
+          filesResource()
+        )
+      )
+    const cut = await search('longneedle')
+    if (!Bun.which('rg')) {
+      expect(cut.ok).toBe(false)
+      if (!cut.ok) expect(cut.error.code).toBe('capability_unavailable')
+      return
+    }
+    expect(cut).toMatchObject({ ok: true, value: { partial: 'output_limit' } })
+    if (cut.ok) expect(cut.value.items.length).toBeGreaterThan(400)
+    const whole = await search('smallneedle')
+    expect(whole.ok).toBe(true)
+    if (whole.ok) {
+      expect(whole.value.items).toHaveLength(1)
+      expect(whole.value).not.toHaveProperty('partial')
+    }
   })
 
   test('stale generation, wrong resource kind, foreign scope, and missing context fail closed', async () => {

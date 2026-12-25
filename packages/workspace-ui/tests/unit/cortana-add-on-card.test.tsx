@@ -64,6 +64,11 @@ function fakeService(initial: State, overrides: Partial<Service> = {}) {
       calls.push(['update', release.tag, approved])
       state = { ...state, version: release.version }
     },
+    reinstall: async (release, approved) => {
+      calls.push(['reinstall', release.tag, approved])
+      state = { ...state, availability: 'installed', version: release.version }
+      return { keptAt: '/data/addons/cortana-old-20261225T050000Z' }
+    },
     mapping: async () => ({ projectId: mapped, suggestedProjectId: 'default' }),
     activate: async (projectId) => {
       calls.push(['activate', projectId])
@@ -264,7 +269,21 @@ test('the owner can uninstall without an export; a failed export removes nothing
   expect(text()).toContain('Installed')
 })
 
-test('damaged files can only be removed, without an export', async () => {
+test('damaged files can be reinstalled after a question that says the old memory is kept', async () => {
+  const { service, calls } = fakeService({ availability: 'corrupt', releaseKeyPublished: true })
+  await mount(service)
+  button('Reinstall')!.click()
+  await settle()
+  expect(calls).toEqual([['review']])
+  expect(text()).toContain('nothing is deleted')
+  button('Allow and reinstall')!.click()
+  await settle()
+  expect(calls).toEqual([['review'], ['reinstall', 'v1.2.3', PERMISSIONS]])
+  expect(lastToast('success')).toContain('/data/addons/cortana-old-20261225T050000Z')
+  expect(text()).toContain('Installed')
+})
+
+test('damaged files can be removed, without an export', async () => {
   const { service, calls } = fakeService({ availability: 'corrupt', releaseKeyPublished: true })
   await mount(service)
   expect(text()).toContain('Damaged')
@@ -393,4 +412,29 @@ test('the App Library lists Cortana under Add-ons only where the host offers it'
   await settle()
   expect(document.querySelector('#workspace-app-library-add-ons')?.textContent).toBe('Add-ons')
   expect(document.querySelector('[data-add-on="cortana"]')).not.toBeNull()
+})
+
+const press = async (control: HTMLButtonElement) => {
+  control.focus()
+  control.click()
+  await settle()
+}
+const focusedStep = () => document.activeElement?.getAttribute('data-step')
+
+test('each step takes keyboard focus from the one it replaces', async () => {
+  const { service } = fakeService({ availability: 'not_installed', releaseKeyPublished: true })
+  await mount(service)
+  await press(installButton()!)
+  expect(focusedStep()).toBe('consent')
+  await press(button('Cancel')!)
+  expect(document.activeElement).toBe(installButton()!)
+  await press(installButton()!)
+  await press(button('Allow and install')!)
+  expect(document.activeElement).toBe(button('Activate')!)
+  await press(button('Uninstall')!)
+  expect(focusedStep()).toBe('uninstall')
+  await press(button('Choose export folder')!)
+  expect(focusedStep()).toBe('uninstall')
+  await press(button('Export and uninstall')!)
+  expect(document.activeElement).toBe(installButton()!)
 })

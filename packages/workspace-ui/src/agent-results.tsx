@@ -307,7 +307,7 @@ export function AgentResults(props: {
       ? keepFocus(root, () =>
           [
             ...(root?.querySelectorAll<HTMLElement>(
-              '[data-result-key] a, [data-result-key] button:not(:disabled)'
+              '[data-result-key] > :is(a, button):first-child'
             ) ?? []),
           ].at(-1)
         )

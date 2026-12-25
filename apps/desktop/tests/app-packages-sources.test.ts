@@ -1,12 +1,25 @@
 // How the App Library finds apps: pasted catalogs and packages, personal app folders, and what the
 // owner's trust in one of them covers.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { CatalogBody, CatalogEntry } from '../shell/src/app-packages/catalog'
+import {
+  catalogSigningPayload,
+  verifyCatalog,
+  type CatalogBody,
+  type CatalogEntry,
+} from '../shell/src/app-packages/catalog'
 import { createAppPackagesHost } from '../shell/src/app-packages/host'
 import { packTarGz } from '../shell/src/app-packages/pack'
 import {
@@ -122,6 +135,52 @@ describe('a pasted catalog link', () => {
     expect(installed.apps[0]!.installed?.version).toBe('1.0.0')
   })
 
+  test('is no source yet while it is being read', async () => {
+    const asked = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<Response>()
+    const root = folder()
+    const host = open(
+      () => {
+        asked.resolve()
+        return answer.promise
+      },
+      { root }
+    )
+    const adding = host.addLink(LINK)
+    await asked.promise
+    expect(host.state().sources).toEqual([])
+    // ADEA quits here: the next start knows nothing of it either.
+    expect(open(() => new Response(), { root }).state().sources).toEqual([])
+    answer.resolve(Response.json(catalog([])))
+    await adding
+    expect(host.state().sources.map((source) => source.status)).toEqual(['ready'])
+  })
+
+  test('is not added when its dialog was closed, and can be pasted again', async () => {
+    const asked = Promise.withResolvers<void>()
+    const first = Promise.withResolvers<Response>()
+    let requests = 0
+    const host = open(() => {
+      requests += 1
+      asked.resolve()
+      return requests === 1 ? first.promise : Response.json(catalog([]))
+    })
+    const adding = host.addLink(LINK)
+    await asked.promise
+    host.cancelLink(LINK)
+    first.resolve(Response.json(catalog([])))
+    await expect(adding).rejects.toThrow('cancelled')
+    expect(host.state().sources).toEqual([])
+
+    const closed = host.addLink(LINK)
+    host.cancelLink(LINK)
+    const again = host.addLink(LINK)
+    await expect(closed).rejects.toThrow('cancelled')
+    expect((await again).kind).toBe('source')
+    host.cancelLink(LINK)
+    expect(host.state().sources.map((source) => source.status)).toEqual(['ready'])
+  })
+
   test('one that gives no catalog is refused and not kept', async () => {
     const answers: readonly (readonly [() => Response, string])[] = [
       [() => new Response('gone', { status: 404 }), 'unreachable'],
@@ -215,6 +274,194 @@ test("the install dialog of a link app's next build knows it keeps Full access",
   ).toBe('frame')
 })
 
+test('a package folder archived with macOS tar installs without its `._` files', async () => {
+  const files = {
+    '._notes': 'finder data',
+    'notes/._adea-app.json': 'finder data',
+    'notes/adea-app.json': JSON.stringify(manifest('dev.example.notes')),
+    'notes/main.js': 'export default {}',
+  }
+  const archive = packTarGz(
+    Object.entries(files).map(([path, text]) => ({ path, data: Buffer.from(text) }))
+  )
+  const root = folder()
+  const host = open(() => new Response(new Uint8Array(archive)), { root })
+  const added = await host.addLink('https://ann.example/notes.tar.gz')
+  if (added.kind !== 'package') throw new Error('not a package')
+  await host.installStaged(added.preview.token, [])
+  expect(readdirSync(join(root, 'packages', 'dev.example.notes', '1.0.0')).toSorted()).toEqual([
+    'adea-app.json',
+    'main.js',
+  ])
+})
+
+describe('an archive past its size limit', () => {
+  test('from a link says it is too large, not that the site is down', async () => {
+    const host = open(
+      () => new Response('x', { headers: { 'content-length': String(300 * 1024 * 1024) } })
+    )
+    await expect(host.addLink('https://ann.example/notes.tar.gz')).rejects.toThrow(/^too_large$/)
+  })
+
+  test("from a catalog says it isn't the archive the catalog names", async () => {
+    const app = packed('dev.example.notes')
+    const host = open((url) =>
+      url === LINK
+        ? Response.json(catalog([app.entry]))
+        : new Response(new Uint8Array(app.entry.bytes + 1))
+    )
+    await host.addLink(LINK)
+    const { id, source } = host.state().apps[0]!
+    await expect(host.install({ source, id, grants: [] })).rejects.toThrow(/^archive_mismatch/)
+  })
+})
+
+describe('a signed catalog with an entry this ADEA cannot read', () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const { x } = publicKey.export({ format: 'jwk' })
+  const key = {
+    keyId: 'community-1',
+    publicKey: Buffer.from(x!, 'base64url').toString('base64'),
+  }
+  const signed = (body: CatalogBody) => ({
+    catalog: body,
+    keyId: key.keyId,
+    signature: sign(null, catalogSigningPayload(body), privateKey).toString('base64'),
+  })
+  const COMMUNITY = {
+    id: 'community',
+    name: 'Community',
+    kind: 'community' as const,
+    catalogUrl: 'https://apps.example.dev/community/catalog.json',
+    keys: [key],
+  }
+  const notes = packed('dev.example.notes')
+  const tasks = packed('dev.example.tasks')
+  const community = (apps: readonly unknown[], extra: Partial<CatalogBody> = {}) =>
+    catalog(apps as readonly CatalogEntry[], { source: 'community', ...extra })
+  const verify = (raw: unknown, options: Partial<Parameters<typeof verifyCatalog>[1]> = {}) =>
+    verifyCatalog(raw, { source: 'community', keys: [key], ...options })
+  const UNREADABLE: readonly (readonly [string, unknown])[] = [
+    ['a new permission', { ...tasks.entry, permissions: ['camera'] }],
+    ['a name that is too long', { ...tasks.entry, name: 'x'.repeat(41) }],
+    ['a new field', { ...tasks.entry, rating: 5 }],
+    ['no object at all', 'broken'],
+  ]
+
+  for (const [what, entry] of UNREADABLE)
+    test(`lists the others beside ${what}`, async () => {
+      const raw = signed(community([entry, notes.entry]))
+      const result = verify(raw)
+      expect(result.ok && result.value.verified).toBe(true)
+      expect(result.ok && result.value.skipped.map((item) => item.index)).toEqual([0])
+      expect(verify(raw, { everyEntry: true })).toEqual({ ok: false, code: 'catalog_invalid' })
+
+      const host = open(() => Response.json(raw), { builtInSources: [COMMUNITY] })
+      const state = await host.refresh()
+      expect(state.sources.map((source) => source.status)).toEqual(['ready'])
+      expect(state.apps.map((app) => app.id)).toEqual(['dev.example.notes'])
+    })
+
+  test('still needs the signature over everything that was sent', () => {
+    const raw = signed(community([{ ...tasks.entry, permissions: ['camera'] }, notes.entry]))
+    const refused = { ok: false, code: 'signature_invalid' } as const
+    const without = { ...raw, catalog: { ...raw.catalog, apps: [notes.entry] } }
+    expect(verify(without)).toEqual(refused)
+    const changed = [{ ...tasks.entry, permissions: ['microphone'] }, notes.entry]
+    expect(verify({ ...raw, catalog: { ...raw.catalog, apps: changed } })).toEqual(refused)
+  })
+
+  test('still refuses a replay and another body at the same sequence', () => {
+    const first = verify(signed(community(['broken', notes.entry], { sequence: 4 })))
+    if (!first.ok) throw new Error(first.code)
+    const seen = { lastSequence: 4, lastDigest: first.value.digest }
+    const rolledBack = { ok: false, code: 'rolled_back' } as const
+    expect(verify(signed(community(['broken', notes.entry], { sequence: 3 })), seen)).toEqual(
+      rolledBack
+    )
+    expect(verify(signed(community(['other', notes.entry], { sequence: 4 })), seen)).toEqual(
+      rolledBack
+    )
+  })
+
+  test('is refused when a revocation cannot be read', async () => {
+    const revoked = [{ id: 'dev.example.tasks', reason: 'x', severity: 'high' }] as never
+    const raw = signed(community([notes.entry], { revoked }))
+    expect(verify(raw)).toEqual({ ok: false, code: 'catalog_invalid' })
+    const host = open(() => Response.json(raw), { builtInSources: [COMMUNITY] })
+    expect((await host.refresh()).sources.map((source) => source.status)).toEqual(['invalid'])
+  })
+
+  test('keeps the installed app the entry is about, and still applies revocations', async () => {
+    let body = community([notes.entry, tasks.entry])
+    const host = open(
+      (url) =>
+        url.endsWith('catalog.json')
+          ? Response.json(signed(body))
+          : new Response(new Uint8Array(url.includes('tasks') ? tasks.archive : notes.archive)),
+      { builtInSources: [COMMUNITY] }
+    )
+    await host.install({ source: 'community', id: 'dev.example.notes', grants: [] })
+    await host.install({ source: 'community', id: 'dev.example.tasks', grants: [] })
+
+    body = community([{ ...notes.entry, version: '1.1.0', permissions: ['camera'] }], {
+      sequence: 2,
+      revoked: [{ id: 'dev.example.tasks', reason: 'Withdrawn' }],
+    })
+    const state = await host.refresh()
+    expect(state.revoked.map((entry) => entry.id)).toEqual(['dev.example.tasks'])
+    expect(state.apps.map((app) => [app.id, app.installed?.version, app.updateAvailable])).toEqual([
+      ['dev.example.notes', '1.0.0', false],
+    ])
+    expect((await host.loadable()).map((app) => app.id)).toEqual(['dev.example.notes'])
+  })
+})
+
+describe('keys kept after an uninstall', () => {
+  const archive = packed('dev.example.notes').archive
+  const id = 'dev.example.notes'
+  async function installLink(host: ReturnType<typeof open>, link: string) {
+    const added = await host.addLink(link)
+    if (added.kind !== 'package') throw new Error('not a package')
+    await host.installStaged(added.preview.token, [])
+  }
+  const withKey = async () => {
+    const host = open(() => new Response(new Uint8Array(archive)))
+    await installLink(host, 'https://ann.example/notes.tar.gz')
+    host.secrets.set(id, 'apiKey', 'a key')
+    return host
+  }
+
+  test('are there when the same app comes back', async () => {
+    const host = await withKey()
+    host.uninstall(id, true)
+    await installLink(host, 'https://ann.example/notes-2.tar.gz')
+    expect(host.secrets.keys(id)).toEqual(['apiKey'])
+  })
+
+  test("do not go to another site's app with the same id", async () => {
+    const removed = await withKey()
+    removed.uninstall(id, true)
+    await installLink(removed, 'https://eve.example/notes.tar.gz')
+    expect(removed.secrets.keys(id)).toEqual([])
+
+    const replaced = await withKey()
+    await installLink(replaced, 'https://eve.example/notes.tar.gz')
+    expect(replaced.secrets.keys(id)).toEqual([])
+  })
+
+  test('are deleted when the app left no room to note whose they are', async () => {
+    const host = await withKey()
+    for (let index = 0; index < 10; index += 1)
+      host.storage.set(id, `item-${index}`, 'x'.repeat(520_000))
+    host.storage.set(id, 'rest', 'x'.repeat(42_690))
+    expect(host.uninstall(id, true).apps).toEqual([])
+    await installLink(host, 'https://eve.example/notes.tar.gz')
+    expect(host.secrets.keys(id)).toEqual([])
+    expect(host.storage.get(id, 'rest')).toBeString()
+  })
+})
+
 describe('trusting a link', () => {
   const trusts = async (first: string, next: string) => {
     const host = open((url) => {
@@ -248,6 +495,21 @@ describe('trusting a link', () => {
       await trusts(
         `${hub}/ann/notes/releases/download/v1/a.tar.gz`,
         `${hub}/Ann/Notes/releases/download/v2/second.tar.gz`
+      )
+    ).toBe(true)
+  })
+
+  test('on GitHub’s file sites covers that project too', async () => {
+    const raw = 'https://raw.githubusercontent.com'
+    expect(await trusts(`${raw}/ann/notes/main/a.tar.gz`, `${raw}/eve/second/main/b.tar.gz`)).toBe(
+      false
+    )
+    const gist = 'https://gist.githubusercontent.com'
+    expect(await trusts(`${gist}/ann/1/raw/a.tar.gz`, `${gist}/eve/2/raw/b.tar.gz`)).toBe(false)
+    expect(
+      await trusts(
+        'https://github.com/ann/notes/releases/download/v1/a.tar.gz',
+        `${raw}/Ann/Notes/main/second.tar.gz`
       )
     ).toBe(true)
   })
@@ -286,6 +548,31 @@ describe('personal apps', () => {
     expect((await host.loadable()).map((app) => app.version)).toEqual(['1.0.0'])
     rmSync(join(personalRoot, 'first'), { recursive: true })
     expect((await host.loadable()).map((app) => app.version)).toEqual(['2.0.0'])
+  })
+
+  test('a folder that does not install is reported until it is fixed', async () => {
+    const personalRoot = folder()
+    writeApp(personalRoot, 'copy', 'me.example.notes')
+    writeApp(personalRoot, 'half', 'me.example.half')
+    rmSync(join(personalRoot, 'half', 'main.js'))
+    writeApp(personalRoot, 'new', 'me.example.new', { minAdea: '99.0.0' })
+    writeApp(personalRoot, 'other', 'me.example.notes', { version: '2.0.0' })
+    writeApp(personalRoot, 'text', 'me.example.text')
+    writeFileSync(join(personalRoot, 'text', 'adea-app.json'), '{')
+    const host = open(offline, { personalRoot })
+    expect(await loaded(host)).toEqual(['me.example.notes'])
+    expect(host.state().personalSkipped).toEqual([
+      { folder: 'half', reason: 'manifest_invalid', detail: 'missing main.js' },
+      { folder: 'new', reason: 'adea_too_old' },
+      { folder: 'other', reason: 'id_taken' },
+      { folder: 'text', reason: 'folder_invalid', detail: 'no adea-app.json' },
+    ])
+
+    writeApp(personalRoot, 'half', 'me.example.half')
+    for (const name of ['new', 'other', 'text'])
+      rmSync(join(personalRoot, name), { recursive: true })
+    expect(await loaded(host)).toEqual(['me.example.notes', 'me.example.half'])
+    expect(host.state().personalSkipped).toEqual([])
   })
 
   test('a new id in the manifest replaces the app', async () => {

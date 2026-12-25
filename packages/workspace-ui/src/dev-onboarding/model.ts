@@ -283,7 +283,7 @@ export type DiscoveryTip = Readonly<{
 const TIPS: Partial<Record<DevOnboardingStage, Omit<DiscoveryTip, 'stage'>>> = {
   machines: { title: 'Add a machine', where: 'Settings › Machines' },
   execution: { title: 'Choose how sessions run', where: 'Settings › Machines › Execution' },
-  agents: { title: 'Install an agent', where: 'Settings › Machines › Agents' },
+  agents: { title: 'Install an agent', where: 'Settings › Machines › Harnesses' },
   personalize: { title: 'Make ADEA yours', where: 'Appearance' },
 }
 

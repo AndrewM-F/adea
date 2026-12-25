@@ -403,6 +403,16 @@ describe('Slack through the shared gateway', () => {
     expect(slack.posts).toEqual([])
     expect(h.connector.list('agent-octy')).toEqual([])
   })
+
+  test('a bot waiting for its code stops reading as offline once Slack answers again', async () => {
+    const network = sockets()
+    const { store, connector, pairing } = await pairSlack(slackFake(), network)
+    connector.stopAll()
+    store.saveMessagingActivity(pairing.id, 'offline')
+    connector.start()
+    await until(() => store.messagingActivity(pairing.id) !== 'offline').catch(() => undefined)
+    expect(store.messagingActivity(pairing.id)).toBe('waiting_for_pairing')
+  })
 })
 
 // ---- Discord fake ------------------------------------------------------------------------------

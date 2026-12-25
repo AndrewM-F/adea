@@ -14,6 +14,7 @@ const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterP
   await import('@tanstack/solid-router')
 const remoteReview = await import('../src/lib/remote-dev-review')
 const { DevChat } = await import('../src/components/remote/dev-chat')
+const { createRemoteDraft } = await import('../src/lib/remote-draft')
 const { NewSessionPage } = await import('../src/components/remote/machines/new-session-page')
 const { RemoteShell } = await import('../src/components/remote/remote-shell')
 
@@ -87,18 +88,21 @@ async function mount(id = `session-${++sessions}`) {
   readsQueue()
   const host = document.createElement('div')
   document.body.append(host)
-  dispose = render(
-    () => (
+  // The session's page holds the draft, so the conversation can leave the screen and come back.
+  dispose = render(() => {
+    const [draft, setDraft] = createRemoteDraft(() => id)
+    return (
       <DevChat
         workspaceId="w1"
         machine={{ machineId: 'm1', name: 'Studio' }}
         session={{ id, generation: 1 } as RemoteDevSession}
         canControl
+        draft={draft()}
+        onDraft={setDraft}
         onOpenTerminal={() => undefined}
       />
-    ),
-    host
-  )
+    )
+  }, host)
   await settle()
   const field = await waitFor(followUpField, 'the message field did not show')
   const type = (text: string) => typeInto(field, text)

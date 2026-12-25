@@ -877,6 +877,12 @@ function oauthStore(memory: ReturnType<typeof memoryStore>) {
   return store
 }
 
+/** The buttons of the key's own form, in order: the browser presses the first for Enter. */
+const ownButtons = (page: string) =>
+  [...page.matchAll(/<button[^>]*>/g)]
+    .filter(([tag]) => !tag.includes(' form='))
+    .map(([tag]) => /value="(\w+)"/.exec(tag)?.[1])
+
 const form = (path: string, values: Record<string, string>) =>
   new Request(`https://adea.test${path}`, {
     method: 'POST',
@@ -968,7 +974,11 @@ test('a connector signs in with OAuth: discovery, registration, the key page, PK
   )
   expect(pageResponse.status).toBe(200)
   expect(pageResponse.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
-  expect(await pageResponse.text()).toContain('Connection key')
+  const consent = await pageResponse.text()
+  expect(consent).toContain('Connection key')
+  // Enter in the key presses its form's first button, which must be Connect; Cancel is another
+  // form's, and needs no key.
+  expect(ownButtons(consent)).toEqual(['allow'])
   // An unregistered return address is shown, never redirected to.
   const elsewhere = await externalAgentAuthorizeResponse(
     new Request(
@@ -988,6 +998,9 @@ test('a connector signs in with OAuth: discovery, registration, the key page, PK
     oauth
   )
   expect(wrongKey.status).toBe(400)
+  expect(await wrongKey.text()).toMatch(
+    /<input name="connection_key"[^>]* autofocus aria-invalid="true" aria-describedby="key-error">.*id="key-error">That key does not match/s
+  )
   const denied = await externalAgentAuthorizeResponse(
     form('/api/oauth/external-agents/authorize', {
       ...Object.fromEntries(query),

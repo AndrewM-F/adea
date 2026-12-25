@@ -1,4 +1,4 @@
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Label } from '@adea-ai/ui/components/ui/label'
@@ -7,9 +7,20 @@ import {
   describeWorkspaceCreationContext,
   type WorkspaceCreationContext,
 } from '@adea-ai/workspace-nav/workspace-nav'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, onCleanup, Show } from 'solid-js'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+
+/** Closes this dialog only: one closed while its work ran must not close the next one opened. */
+function closeWhileOpen(close: () => void) {
+  let open = true
+  onCleanup(() => {
+    open = false
+  })
+  return () => {
+    if (open) close()
+  }
+}
 
 /**
  * A new workspace needs only a name; its icon and colour are customised from
@@ -26,8 +37,7 @@ export function CreateWorkspaceDialog(props: {
   open: boolean
 }) {
   const [name, setName] = createSignal('')
-  const [error, setError] = createSignal<string | null>(null)
-  createNoticeToast(error, { key: 'create-workspace-error' })
+  const close = closeWhileOpen(() => props.onClose())
   return (
     <ModalDialog
       modal={false}
@@ -63,11 +73,15 @@ export function CreateWorkspaceDialog(props: {
             event.preventDefault()
             const value = name().trim()
             if (value === '' || props.busy) return
-            setError(null)
+            dismissNotice('create-workspace-error')
             void props
               .onCreate(value)
-              .then(() => props.onClose())
-              .catch(() => setError('Workspace could not be created. Try again.'))
+              .then(close)
+              .catch(() =>
+                notifyError('Workspace could not be created. Try again.', {
+                  key: 'create-workspace-error',
+                })
+              )
           }}
         >
           <div class="flex flex-col gap-2">
@@ -101,8 +115,7 @@ export function RenameConversationDialog(props: {
   onSave: (title: string) => Promise<void>
   open: boolean
 }) {
-  const [error, setError] = createSignal<string | null>(null)
-  createNoticeToast(error, { key: 'rename-conversation-error' })
+  const close = closeWhileOpen(() => props.onClose())
   return (
     <ModalDialog
       modal={false}
@@ -117,11 +130,15 @@ export function RenameConversationDialog(props: {
         onSubmit={(event) => {
           event.preventDefault()
           const title = String(new FormData(event.currentTarget).get('title') ?? '')
-          setError(null)
+          dismissNotice('rename-conversation-error')
           void props
             .onSave(title)
-            .then(() => props.onClose())
-            .catch(() => setError('Conversation could not be renamed.'))
+            .then(close)
+            .catch(() =>
+              notifyError('Conversation could not be renamed.', {
+                key: 'rename-conversation-error',
+              })
+            )
         }}
       >
         <div class="flex flex-col gap-2">

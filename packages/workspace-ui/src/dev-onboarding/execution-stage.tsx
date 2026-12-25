@@ -41,7 +41,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, flush, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { canContinueWith, type HostReadiness } from './model'
@@ -218,6 +218,16 @@ export function ExecutionStage(props: {
         return `${plan.installs.map((id) => PREREQUISITE_LABELS[id]).join(', ')} on ${title}`
       })
       .join('; ')
+  let installButton: HTMLButtonElement | undefined
+  let continueButton: HTMLButtonElement | undefined
+  // A button is disabled while it works, which takes focus off it. Once it is done focus goes back
+  // to it, or on to Continue when nothing is left to install, unless the person moved on.
+  const returnFocus = (to: HTMLButtonElement | undefined) => {
+    flush()
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    ;(to?.isConnected ? to : continueButton)?.focus()
+  }
   const installAll = async () => {
     if (installing()) return
     setInstalling(true)
@@ -225,6 +235,7 @@ export function ExecutionStage(props: {
       setOutcomes(await props.fleet.apply(plans()))
     } finally {
       setInstalling(false)
+      returnFocus(installButton)
     }
   }
   const failedOn = (id: string) =>
@@ -293,6 +304,7 @@ export function ExecutionStage(props: {
     setSaving(false)
     setErrors(failures)
     if (Object.keys(failures).length < props.targets.length) props.onDone()
+    else returnFocus(continueButton)
   }
 
   const modeOptions = (id: string) =>
@@ -385,6 +397,7 @@ export function ExecutionStage(props: {
       <Show when={plans().length > 0}>
         <div class="flex flex-wrap items-center gap-3" data-onboarding-install-all>
           <Button
+            ref={(element) => (installButton = element)}
             type="button"
             variant="outline"
             size="sm"
@@ -406,6 +419,7 @@ export function ExecutionStage(props: {
         onSkip={props.onSkip}
         primary="Continue"
         busy={saving()}
+        primaryRef={(element) => (continueButton = element)}
         disabled={!canContinueWith(allReadiness())}
         note={canContinueWith(allReadiness()) ? undefined : 'Get one machine ready, or skip.'}
         onPrimary={() => void save()}

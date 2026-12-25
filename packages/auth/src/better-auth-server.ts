@@ -266,26 +266,23 @@ function createServerApi(auth: BetterAuthInstance, context: AuthRequestContext) 
   }
 }
 
+const headersOnly = (headers: Headers): AuthRequestContext => ({
+  getCookies: () => headers.get('cookie') ?? '',
+  getHeader: (name) => headers.get(name),
+  getOrigin: () => headers.get('origin') ?? '',
+  // A caller that only hands over request headers has nowhere to put the
+  // response cookies; the context adapter is the supported way to persist
+  // them.
+  setCookie: () => undefined,
+})
+
 export function createBetterAuthServerAdapter(
   auth: BetterAuthInstance,
   headers: Headers
 ): AuthAdapter {
-  return createAuthAdapter(
-    createBetterAuthDriver(
-      createServerApi(auth, {
-        getCookies: () => headers.get('cookie') ?? '',
-        getHeader: (name) => headers.get(name),
-        getOrigin: () => headers.get('origin') ?? '',
-        // A caller that only hands over request headers has nowhere to put the
-        // response cookies; the context adapter is the supported way to persist
-        // them.
-        setCookie: () => undefined,
-      })
-    ),
-    {
-      provider: 'better-auth',
-    }
-  )
+  return createAuthAdapter(createBetterAuthDriver(createServerApi(auth, headersOnly(headers))), {
+    provider: 'better-auth',
+  })
 }
 
 export function createBetterAuthContextAdapter(
@@ -304,6 +301,21 @@ export function createBetterAuthContextAdapter(
     signOut: async () => (await apiFor()).signOut(),
   })
   return createAuthAdapter(driver, { provider: 'better-auth' })
+}
+
+/**
+ * Whether the store says the caller's session is over. The adapters read a store that could not
+ * answer as signed out; here that is no answer, so nothing is ended for it.
+ */
+export async function hasSessionEnded(
+  auth: BetterAuthInstance,
+  headers: Headers
+): Promise<boolean> {
+  const { data, error } = await createServerApi(auth, headersOnly(headers)).getSession({
+    disableCookieCache: true,
+    disableRefresh: true,
+  })
+  return !error && !data
 }
 
 export type BetterAuthServerOptions = BetterAuthOptionSources

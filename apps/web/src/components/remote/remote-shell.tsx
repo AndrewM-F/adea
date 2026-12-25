@@ -1,5 +1,6 @@
 import { useLocation, useNavigate } from '@tanstack/solid-router'
 import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
+import { followDeviceTimeZone } from '@adea-ai/state/device-time-zone'
 import { type JSX } from '@solidjs/web'
 import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
 
@@ -17,7 +18,11 @@ import { Toaster } from '@adea-ai/ui/components/ui/toast'
 
 import lazyComponent from '../lazy-component'
 import { createAsyncResource } from '@adea-ai/state/async-resource'
-import { desktopPromptLinkUrl, watchPromptLinks } from '../../lib/prompt-link-host'
+import {
+  closePromptLinkReview,
+  desktopPromptLinkUrl,
+  watchPromptLinks,
+} from '../../lib/prompt-link-host'
 import { loadRemoteConversations } from '../../lib/remote-chat'
 import {
   conversationAt,
@@ -52,7 +57,7 @@ const PromptLinkReview = lazyComponent(
     import('@adea-ai/workspace-ui/prompt-link-review').then(
       ({ PromptLinkReview: Review }) => Review
     ),
-  { ssr: false }
+  { ssr: false, dismiss: (props) => props.onClose() }
 )
 
 const CONVERSATIONS_REFRESH_MS = 60_000
@@ -92,6 +97,7 @@ export function RemoteShell(props: { children: JSX.Element }) {
   const [drawerOpen, setDrawerOpen] = createSignal(false)
   const [keyboardOpen, setKeyboardOpen] = createSignal(false)
   onSettled(() => watchVisibleViewport(setKeyboardOpen))
+  onSettled(followDeviceTimeZone)
   const [marked, setMarked] = createSignal<Partial<Record<RemoteDestinationId, boolean>>>({})
   const tasksWaiting = useTasksWaiting()
   // A waiting task marks both the page it is on and Home, which lists it.
@@ -183,7 +189,10 @@ export function RemoteShell(props: { children: JSX.Element }) {
                   if (url) window.location.assign(url)
                 })
               }
-              onClose={() => setPromptLink(undefined)}
+              onClose={() => {
+                closePromptLinkReview()
+                setPromptLink(undefined)
+              }}
             />
           )}
         </Show>

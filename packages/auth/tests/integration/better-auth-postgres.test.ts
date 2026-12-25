@@ -4,6 +4,7 @@ import { Pool } from 'pg'
 
 import {
   createBetterAuthServerAdapter,
+  hasSessionEnded,
   handleBetterAuthRequest,
 } from '../../src/better-auth-server'
 import { createBetterAuthService } from '../../src/server'
@@ -114,6 +115,7 @@ describe.skipIf(!databaseUrl)('self-hosted Better Auth service (PostgreSQL)', ()
     )
     expect(persisted.rows[0]?.count).toBe(1)
 
+    expect(await hasSessionEnded(service!.auth, headers)).toBe(false)
     // The same cookie over a database that cannot be reached: not known, never "signed out".
     const unreachable = createBetterAuthService(
       {
@@ -132,6 +134,7 @@ describe.skipIf(!databaseUrl)('self-hosted Better Auth service (PostgreSQL)', ()
 
     await adapter.revokeSession(session!.session.id)
     expect(await adapter.refreshSession()).toBeNull()
+    expect(await hasSessionEnded(service!.auth, headers)).toBe(true)
 
     const afterRevoke = await adminPool!.query<{ count: number }>(
       `SELECT count(*)::int AS count

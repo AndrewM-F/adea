@@ -125,3 +125,24 @@ test('Escape closes the mention menu, and only that, until another mention is st
   view.type('x @Res')
   await until(() => suggestion() !== undefined, 'the menu for the next mention')
 })
+
+test('typing @ finds an Agent whose name has an accent', async () => {
+  const root = document.body.appendChild(document.createElement('div'))
+  dispose = render(
+    () => (
+      <MessageComposer
+        agents={[{ id: 'agent-2', name: 'Zoé' } as AgentSummary]}
+        artifacts={[]}
+        channelId="channel-1"
+        draft="Ask @zoe"
+        onDraftChange={() => undefined}
+        onSubmit={async () => undefined}
+      />
+    ),
+    root
+  )
+  await until(
+    () => [...root.querySelectorAll('[role="option"]')].some((row) => row.textContent === 'Zoé'),
+    'the suggested Agent'
+  )
+})

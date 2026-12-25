@@ -97,6 +97,15 @@ bundled by `electrobun.config.ts`) and quits; the helper swaps the staged tree i
 after the app exits and relaunches it. On the next start the shell reports what
 the helper did and cleans up after it.
 
+A launch settles an update in progress before it reads anything else from its app tree
+(`apps/desktop/shell/src/update-launch.ts`, the framework's `settlePackagedUpdateLaunch`).
+While a live helper owns the swap it waits up to a minute. It recovers the launch gate a killed
+helper left, verified against `Resources/app/release-config.json`. If the swap replaced the tree
+this process came from, it starts the installed app and exits. On Windows a launch during the
+swap exits at once instead: its own files would stop the swap, and the helper starts the app.
+Whatever fails there is logged and the app still starts. The updater's log, with the cause of each
+failed check or install, goes to `<dataDir>/logs/shell.log`; a packaged app's stderr is discarded.
+
 On Windows the shell waits for the previous WebView2 profile lock to release before
 creating its window. If the initial ten-second wait expires, it gives the old
 process another fifty seconds. A profile still held after that interval opens

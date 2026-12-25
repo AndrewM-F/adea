@@ -1,7 +1,7 @@
 // Who can control this computer and who can use an SSH machine, when this computer cannot read or
 // change the grants. The DOM is registered before Solid loads because its browser build decides what
 // it is when it is imported.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { DevCommand, DevReply, MachineControlGrant } from '@adea-ai/types/dev-runtime'
 
@@ -11,6 +11,7 @@ import { until } from './until'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { toast } = await import('@adea-ai/ui/components/ui/toast')
 const { Loading } = await import('solid-js')
 const { ControlLinksSection, SshMachineGrantsSection } =
   await import('../src/machines/control-links')
@@ -117,7 +118,7 @@ test('Revoke tries every way a machine connects, and shows what is left', async 
     if (command.operation === 'dev.machine.grantRevoke') {
       if (id === 'serve') throw refusal('invalid_state')
       live.delete(id!)
-      return {}
+      return grant(id!, { revokedAt: '2026-12-21T00:00:00.000Z' })
     }
     return { items: command.operation === 'dev.machine.grantList' ? [...live.values()] : [] }
   })
@@ -128,4 +129,28 @@ test('Revoke tries every way a machine connects, and shows what is left', async 
   await until(() => !live.has('app'), 'the account grant revoked')
   await until(() => !row()!.textContent!.includes('Through your account'), 'the row read again')
   expect(row()!.textContent).toContain('Paired directly')
+})
+
+test('a Revoke that Adea Server has not applied yet says so', async () => {
+  const failed = spyOn(toast, 'error').mockImplementation(() => 1)
+  const container = mount('here', (command) =>
+    // The shell waits a few seconds for the server, then answers with the grant as it still is.
+    command.operation === 'dev.machine.grantRevoke'
+      ? grant('serve', { via: 'direct' })
+      : {
+          items:
+            command.operation === 'dev.machine.grantList'
+              ? [grant('serve', { via: 'direct' })]
+              : [],
+        }
+  )
+  const revoke = () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Revoke omarchy"]')
+  await until(() => revoke() !== null, 'the machine')
+  revoke()!.click()
+  await until(() => failed.mock.calls.length > 0, 'the message')
+  expect(failed.mock.calls[0]![0]).toBe(
+    "Adea Server hasn't revoked that access yet. Check that it is running."
+  )
+  failed.mockRestore()
 })

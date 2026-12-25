@@ -45,6 +45,7 @@ const button = (label: string) =>
   [...document.querySelectorAll('button')].find(
     (each) => (each.getAttribute('aria-label') ?? each.textContent)?.trim() === label
   )
+const focused = () => document.activeElement
 const text = () => document.body.textContent ?? ''
 
 /** A Roam connection in memory: one watch, and the calls it was asked for. */
@@ -218,11 +219,14 @@ describe('setting up on Home', () => {
     const on = await setup(fresh)
     expect(stepNow()).toBe('provider')
     expect(on.asked('setup.reach').at(-1)?.input).toEqual({ step: 'provider' })
+    button('Connect')!.focus()
     button('Connect')!.click()
     expect(on.connects()).toBe(1)
 
     await on.emit({ providers: [provider] })
     expect(stepNow()).toBe('model')
+    // The control of a finished step is gone; the keyboard goes on from that step.
+    expect(document.querySelector('[data-setup-step="provider"]')!.contains(focused())).toBe(true)
     expect(on.asked('setup.models')).toHaveLength(1)
     // Nothing is chosen for the person.
     expect(on.asked('setup.setModel')).toHaveLength(0)
@@ -323,6 +327,13 @@ describe('setting up on Home', () => {
       title: 'The conversation did not start',
       description: 'Choose a model first.',
     })
+  })
+
+  test('says who chooses the model when it is not this person, and still offers Skip', async () => {
+    await setup({ ...fresh, providers: [provider], modelEditable: false })
+    expect(stepNow()).toBe('model')
+    expect(text()).toContain('Waiting for an owner')
+    expect(button('Skip for now')).toBeDefined()
   })
 
   test('has no tour and no choice of model for a guest', async () => {
@@ -716,6 +727,7 @@ describe('earlier conversations', () => {
       ),
     ])
     await show(() => <EarlierConversation archive={reader} conversationId="c1" />)
+    button('120 replies')!.focus()
     button('120 replies')!.click()
     await settle()
     const more = button('Load more replies')!
@@ -724,6 +736,12 @@ describe('earlier conversations', () => {
     await settle()
     const shown = document.querySelector('aside')!.textContent!
     expect(shown.split('Reply 120.')).toHaveLength(2)
+
+    button('Close thread')!.focus()
+    button('Close thread')!.click()
+    await settle()
+    expect(document.querySelector('aside')).toBeNull()
+    expect(focused()).toBe(button('120 replies')!)
   })
 
   test('say that a message is sealed instead of showing it empty', async () => {

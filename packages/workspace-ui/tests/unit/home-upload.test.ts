@@ -266,6 +266,22 @@ describe('the stored upload', () => {
     expect(await (await readHomeUpload())?.text()).toBe('before')
   })
 
+  test('a write tells the other windows once it is kept', async () => {
+    replaceGlobal('indexedDB', database(false))
+    const other = new BroadcastChannel('adea-home-upload')
+    const seen = new Promise<string | undefined>((resolve) =>
+      other.addEventListener('message', async () => resolve(await (await readHomeUpload())?.text()))
+    )
+    try {
+      await writeHomeUpload(new Blob(['new']))
+      expect(await Promise.race([seen, new Promise((end) => setTimeout(end, 500, 'untold'))])).toBe(
+        'new'
+      )
+    } finally {
+      other.close()
+    }
+  })
+
   test('a write resolves once it is kept', async () => {
     replaceGlobal('indexedDB', database(false))
     await writeHomeUpload(new Blob(['x']))

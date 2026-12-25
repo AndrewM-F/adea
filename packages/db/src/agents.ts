@@ -273,7 +273,7 @@ export async function ensureWorkspaceLead(
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
-      .for('update')
+      .for('no key update')
     if (!workspace) throw new Error('Agent unavailable')
     await requireProfileManager(transaction, workspaceId, principal)
     const [existing] = await transaction

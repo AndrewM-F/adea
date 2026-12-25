@@ -6,11 +6,20 @@ import {
   harnessEffortLevels,
   isHarnessEffort,
   offeredEffortLevels,
+  takesTerminalModel,
 } from '../src/harness-launch-options.ts'
 
 const model = (...levels: string[]) => ({ capabilities: levels.map((l) => `effort:${l}`) })
 
 describe('harness launch options', () => {
+  test('names the families whose terminal takes a model', () => {
+    for (const family of ['claude-code', 'codex', 'pi', 'opencode', 'gemini'])
+      expect([family, takesTerminalModel(family)]).toEqual([family, true])
+    for (const family of ['goose', 'kiro', 'hermes', 'antigravity', 'devin', 'qwen', undefined])
+      expect([family, takesTerminalModel(family)]).toEqual([family, false])
+    expect(takesTerminalModel('constructor')).toBe(false)
+  })
+
   test('offers each family only the levels its CLI takes', () => {
     expect(harnessEffortLevels('claude-code')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(harnessEffortLevels('codex')).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])

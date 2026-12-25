@@ -23,8 +23,8 @@ for (const view of ['agent', 'dev'] as const) {
     await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
     const palette = await openPalette(page)
 
-    await palette.getByRole('combobox').fill('private notification')
-    const option = palette.getByRole('option', { name: /Private notification previews/ })
+    await palette.getByRole('combobox').fill('private content')
+    const option = palette.getByRole('option', { name: /Local\/private content/ })
     await expect(option).toBeVisible()
     await expect(option).toContainText('Settings · Privacy & data')
     await option.click()
@@ -33,7 +33,7 @@ for (const view of ['agent', 'dev'] as const) {
     await expect(settings).toBeVisible()
     await expect(page).toHaveURL(/#settings\/privacy-data$/)
     const row = settings.locator('[data-slot="settings-row"]', {
-      hasText: 'Private notification previews',
+      hasText: 'Local/private content',
     })
     await expect(row).toBeVisible()
     await expect(row).toHaveAttribute('data-setting-highlighted', 'true')

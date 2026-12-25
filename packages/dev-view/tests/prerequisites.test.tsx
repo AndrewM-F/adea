@@ -622,4 +622,24 @@ describe('PrerequisiteList', () => {
     dispose()
     host.remove()
   })
+
+  test('pressing Install passes the focus to the Cancel that takes its place', () => {
+    const idle = prerequisiteRows(report([status('git', {})]), 'worktree')
+    const [rows, setRows] = createSignal(idle)
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(
+      () => <PrerequisiteList rows={rows()} onAction={() => setRows(rowsAt(0))} />,
+      host
+    )
+    flush()
+    const install = host.querySelector<HTMLElement>('[data-prerequisite-action="install"]')!
+    install.focus()
+    install.click()
+    flush()
+    expect(install.isConnected).toBe(false)
+    expect(document.activeElement?.getAttribute('data-prerequisite-action')).toBe('cancel')
+    dispose()
+    host.remove()
+  })
 })

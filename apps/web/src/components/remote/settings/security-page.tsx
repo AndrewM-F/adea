@@ -55,7 +55,9 @@ export function SecurityPage() {
           <Match when={signIns.latest}>
             {(list) => (
               <ItemGroup listLabel="Signed in">
-                <For each={list()}>{(entry) => <SignInRow entry={entry} onDone={refetch} />}</For>
+                <For each={list()} keyed={(entry) => entry.id}>
+                  {(entry) => <SignInRow entry={entry()} onDone={refetch} />}
+                </For>
               </ItemGroup>
             )}
           </Match>

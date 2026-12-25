@@ -5,6 +5,7 @@
  * credits ccusage. Scans are slow on a busy machine (tens of seconds), so the view shows a real
  * scanning state and the host caches results.
  */
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import type { UsageAppState, UsageReport } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Stat } from '@adea-ai/ui/components/composites/stat'
@@ -177,9 +178,7 @@ export function UsageApp(props: UsageAppProps) {
 }
 
 function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
-  const storage =
-    props.storage ??
-    (typeof localStorage === 'undefined' ? undefined : (localStorage as UsageStorage))
+  const storage = props.storage ?? browserStorage()
   // A view left open moves on with the clock: "Updated" ages, and midnight starts a new day.
   const [tick, setTick] = createSignal(0)
   const now = () => {
@@ -743,7 +742,7 @@ const reportErrorText = (error: unknown) =>
   String((error as Error)?.message).includes('digest')
     ? 'ccusage failed verification. Toggle Usage to reinstall.'
     : error instanceof UsageClientError && error.code === 'timeout'
-      ? 'Timed out. Try a shorter range.'
+      ? 'Timed out. Try again.'
       : ((error as Error)?.message ?? 'Usage could not run.')
 
 function ReportError(props: { error: unknown; onRetry(): void }) {
@@ -1265,9 +1264,9 @@ function BlocksList(props: { report: UsageReport; showCost: boolean; now: Date }
                 <StatusChip tone="info" label="Active" />
               </div>
               <p class="dev-usage__big">
-                {props.showCost
-                  ? formatCost(block().costMicros)
-                  : formatTokens(block().totalTokens)}
+                <Show when={props.showCost} fallback={formatTokens(block().totalTokens)}>
+                  <Cost micros={block().costMicros} />
+                </Show>
                 <Show when={block().projection && props.showCost}>
                   <span class="dev-usage__muted dev-usage__small">
                     {' '}

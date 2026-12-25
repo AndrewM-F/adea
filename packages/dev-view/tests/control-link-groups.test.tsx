@@ -6,7 +6,8 @@ import type { MachineControlGrant } from '@adea-ai/types/dev-runtime'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { ControlLinksPane, grantGroupDescription, grantsByMachine } =
+const { createSignal, flush } = await import('solid-js')
+const { ControlLinksPane, SshMachineGrantsPane, grantGroupDescription, grantsByMachine } =
   await import('../src/machines/control-links')
 
 afterAll(async () => {
@@ -64,6 +65,35 @@ test('one row per machine, and its Revoke revokes every way it connects', () => 
     expect(rows[0]!.textContent).toContain('Can run work')
     root.querySelector<HTMLButtonElement>('button[aria-label="Revoke omarchy"]')!.click()
     expect(revoked).toEqual([['a', 'b']])
+  } finally {
+    dispose()
+    root.remove()
+  }
+})
+
+test('a new reading of who can use an SSH machine keeps each row and its focus', () => {
+  const [controllers, setControllers] = createSignal([grant('a', {})])
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <SshMachineGrantsPane
+        machine="Build box"
+        controllers={controllers()}
+        accessOf={() => 'view'}
+        busy={false}
+        onSetAccess={() => undefined}
+      />
+    ),
+    root
+  )
+  try {
+    const select = root.querySelector<HTMLSelectElement>('select[aria-label="Access for omarchy"]')!
+    select.focus()
+    setControllers([grant('a', { access: 'full' })])
+    flush()
+    expect(document.activeElement).toBe(select)
+    expect(root.textContent).toContain('omarchy')
   } finally {
     dispose()
     root.remove()

@@ -37,12 +37,46 @@ function ignoreRepeatedPresses(list: HTMLElement) {
   )
 }
 
+/**
+ * The row a request was settled from is about to go, and its focus with it. The row beside it takes
+ * the focus, not a button in it: a key held down must not settle that request too.
+ */
+function rowFocus() {
+  let list: HTMLElement | null = null
+  /** By row: several answers can be on their way at once. */
+  const besides = new WeakMap<Element, Element | null>()
+  return {
+    /** Notes the neighbour of the row being pressed, while both are still in the list. */
+    note(element: HTMLElement) {
+      list = element
+      element.addEventListener(
+        'click',
+        (event) => {
+          const row = event.target instanceof Element ? event.target.closest('li') : null
+          if (row) besides.set(row, row.nextElementSibling ?? row.previousElementSibling)
+        },
+        { capture: true }
+      )
+    },
+    move(row: HTMLElement) {
+      const beside = besides.get(row)
+      const active = document.activeElement
+      // The person may have gone elsewhere while the answer was on its way.
+      const stayed =
+        !active || active === document.body || row.contains(active) || active.contains(list)
+      if (stayed && beside instanceof HTMLElement && beside.isConnected)
+        beside.focus({ preventScroll: true })
+    },
+  }
+}
+
 /** Every request in this workspace the person can see: what waits, and how the rest ended. */
 export function RoamRequestInbox(props: {
   roam: RoamConnection<RoamInboxOps>
   now?: number
   onOpen?(from: RoamRequestSource): void
 }) {
+  const focus = rowFocus()
   const [section, setSection] = createSignal<RoamRequestSection>('waiting')
   const [loaded, setLoaded] = createSignal<Loaded>()
   const [loadingMore, setLoadingMore] = createSignal(false)
@@ -152,19 +186,31 @@ export function RoamRequestInbox(props: {
             </ItemEmpty>
           }
         >
-          <ul ref={ignoreRepeatedPresses} class="flex flex-col gap-2">
+          <ul
+            ref={(list) => {
+              ignoreRepeatedPresses(list)
+              focus.note(list)
+            }}
+            class="flex flex-col gap-2"
+          >
             <For each={rows()}>
-              {(row) => (
-                <li>
-                  <RoamRequestCard
-                    roam={props.roam}
-                    request={row.item()}
-                    now={props.now}
-                    onOpen={props.onOpen}
-                    onSettled={() => void read(props.roam, section())}
-                  />
-                </li>
-              )}
+              {(row) => {
+                let entry!: HTMLLIElement
+                return (
+                  <li ref={(element) => (entry = element)} tabindex={-1}>
+                    <RoamRequestCard
+                      roam={props.roam}
+                      request={row.item()}
+                      now={props.now}
+                      onOpen={props.onOpen}
+                      onSettled={() => {
+                        focus.move(entry)
+                        void read(props.roam, section())
+                      }}
+                    />
+                  </li>
+                )
+              }}
             </For>
           </ul>
         </Show>

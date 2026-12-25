@@ -24,7 +24,7 @@ const ATTRIBUTABLE_MIN_CHARS = 4
 
 /** The text a line is hashed as: no line ending, no trailing whitespace. */
 export function attributionLineText(line: string): string {
-  return line.replace(/\s+$/u, '')
+  return line.trimEnd()
 }
 
 /** A line distinctive enough to attribute: at least four non-space characters

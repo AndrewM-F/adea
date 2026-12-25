@@ -121,6 +121,8 @@ test('the owner archives an optional workspace, finds it in the archived list, a
   await openArchiveHarness(page)
   await archiveButton(page).click()
   await expect(page.getByText('Archive Settings harness?', { exact: true })).toBeVisible()
+  // The question took the pressed button's place, so keyboard focus is on its safe answer.
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
   await archiveButton(page).click()
   await expect(archivedToast(page)).toBeVisible()
   await expect(reopenRow(page, 'Settings harness')).toBeVisible()
@@ -241,6 +243,8 @@ test('an archived project is restored only after an explicit confirmation at the
 test('cancelling the restore confirmation sends nothing', async ({ page }) => {
   await openArchiveHarness(page, { 'data-archived-projects': '' })
   await restoreButton(page, 'Mobile').click()
+  await expect(page.getByRole('group', { name: 'Restore Mobile?' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(page.getByRole('list', { name: 'Restore consequences' })).toHaveCount(0)
   await expect(restoreButton(page, 'Mobile')).toBeVisible()

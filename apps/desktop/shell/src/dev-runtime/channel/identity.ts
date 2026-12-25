@@ -546,7 +546,7 @@ function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
     }
   }
   let existing: LocalIdentityRecord | undefined
-  let damaged: unknown
+  let damaged = false
   try {
     existing = store.load().records[0]
     if (existing && !scopeOf(existing)) {
@@ -563,7 +563,7 @@ function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
     }
     // A file that cannot be read may be whole.
     if (code !== 'corrupt_state') throw error
-    damaged = error
+    damaged = true
   }
   const copy = readCopy()
   if (existing) {
@@ -578,7 +578,9 @@ function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
     if (!copy) keep(copyStore, recovered)
     return recovered.scope
   }
-  if (damaged) throw damaged
+  // Nothing says which identity it was. The damaged file is kept, and nothing sealed for the old
+  // identity opens under the new one.
+  if (damaged) console.error('[dev-runtime] the device identity is damaged; a new one is made')
   const record: LocalIdentityRecord = {
     scope: {
       accountId: randomUUID(),

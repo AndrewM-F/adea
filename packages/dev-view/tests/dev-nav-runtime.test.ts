@@ -28,6 +28,7 @@ import {
   listDevWorktrees,
   readDevDiffSummaries,
 } from '../src/sidebar/dev-nav-runtime'
+import { sleepCandidateFor } from '../src/sleep/sleep-planner'
 
 const scope: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -108,6 +109,45 @@ describe('Dev sidebar runtime reads', () => {
     expect(await listDevWorktrees(service, scope)).toBeUndefined()
     expect(await listDevHarnessRuns(service, scope)).toBeUndefined()
     expect(await readDevDiffSummaries(service, scope, ['wt'])).toBeUndefined()
+  })
+
+  test('a run held by a question alone waits for a reply, not an approval', async () => {
+    const pendingQuestion = { prompt: 'Which one?', requestedAt: '2026-09-19T11:59:00Z' }
+    const service = runtime(() => ({
+      items: [
+        { runtimeSessionId: 's', state: 'awaiting_approval', pendingQuestion },
+        {
+          runtimeSessionId: 't',
+          state: 'awaiting_approval',
+          pendingQuestion,
+          pendingApprovals: [{ requestId: 'r' }],
+        },
+      ],
+    }))
+    expect((await listDevHarnessRuns(service, scope))?.map((run) => run.state)).toEqual([
+      'awaiting_input',
+      'awaiting_approval',
+    ])
+  })
+
+  test('an agent held by its own question is not offered Sleep', async () => {
+    const service = runtime(() => ({
+      items: [
+        {
+          id: 'run',
+          version: 3,
+          terminalId: 'term',
+          runtimeSessionId: 's',
+          state: 'awaiting_approval',
+          reopensInTerminal: true,
+          pendingQuestion: { prompt: 'Which one?', requestedAt: '2026-09-19T11:59:00Z' },
+        },
+      ],
+    }))
+    const runs = (await listDevHarnessRuns(service, scope))!
+    expect(sleepCandidateFor({ id: 's', state: 'active', hasActivity: true }, runs)).toEqual({
+      reason: 'The agent is waiting for your answer.',
+    })
   })
 
   test('harness runs keep only the fields leaf status and sleep read', async () => {

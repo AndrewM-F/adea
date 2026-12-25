@@ -120,11 +120,18 @@ describe('Full access', () => {
     expect(fullAccess()).toBe(false)
   })
 
-  test('leaves the app its frames until the window loads apps again', async () => {
-    const { host, installLink } = probeHost({ 'https://one.example/probe.tar.gz': archive })
+  test('leaves the app its frames until the window loads apps again, which it is told to', async () => {
+    const changed: unknown[] = []
+    const { host, installLink } = probeHost(
+      { 'https://one.example/probe.tar.gz': archive },
+      { publish: (_event, detail) => void changed.push(detail) }
+    )
     await installLink('https://one.example/probe.tar.gz')
+    const address = (await host.loadable())[0]!.frame!
+    changed.length = 0
     host.setFullAccess(ID, true)
-    const frame = host.serve(`/__apps/${ID}/1.0.0/__frame`, 'http://127.0.0.1:4000')
+    expect(changed).toEqual([{ ids: [ID] }])
+    const frame = host.serve(address, 'http://127.0.0.1:4000')
     expect(frame.status).toBe(200)
     expect((await host.loadable())[0]?.runtime).toBe('page')
   })
@@ -149,6 +156,7 @@ describe('Full access', () => {
     publish(2, [next.entry], [{ id: ID, version: '1.0.0', reason: 'unsafe' }])
     await host.refresh()
     expect(host.state().apps.find((app) => app.id === ID)?.installed).toBeUndefined()
+    expect(host.state().revoked).toEqual([{ id: ID, name: 'Probe', reason: 'unsafe' }])
     await host.install({ source: 'team', id: ID, grants: [] })
     expect(fullAccess()).toBe(false)
   })

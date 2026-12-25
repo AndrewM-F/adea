@@ -12,6 +12,7 @@ const { render } = await import('@solidjs/web')
 const { PermissionsPane } = await import('../src/permissions/permissions-pane')
 const { macPermissionIds } = await import('@adea-ai/types/desktop-permissions')
 const { pause } = await import('./until')
+const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 
 // Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
 beforeEach(() => {
@@ -43,6 +44,17 @@ const service: Service = {
     }
   },
   openSettings: async () => ({ opened: true }) as never,
+}
+
+const refuse = async () => {
+  throw new Error('no opener')
+}
+
+// The pane's own live region is hidden from sight, so it does not count.
+const toasts = () => {
+  const page = document.body.cloneNode(true) as HTMLElement
+  page.querySelector('.dev-permissions')?.remove()
+  return page.textContent ?? ''
 }
 
 describe('Permissions pane', () => {
@@ -102,10 +114,17 @@ describe('Permissions pane', () => {
       [
         ...(container.querySelector(`[data-permission="${id}"]`)?.querySelectorAll('button') ?? []),
       ].find((candidate) => candidate.textContent === label) as HTMLButtonElement | undefined
-    buttonIn('microphone', 'Request')!.click()
+    const request = buttonIn('microphone', 'Request')!
+    // Every row offers the same words, so a button's name says which permission it is for.
+    expect(request.getAttribute('aria-label')).toBe('Request: Microphone')
+    request.focus()
+    request.click()
     for (let tick = 0; tick < 4; tick += 1) await settle()
     expect(asked).toEqual(['microphone'])
     expect(buttonIn('microphone', 'Request')).toBeUndefined()
+    // Request is gone; the keyboard goes on in the row, or at Check again when it offers no more.
+    await pause(40)
+    expect(document.activeElement?.textContent).toBe('Check again')
     expect(container.querySelector('[data-permission="screen_recording"]')?.textContent).toContain(
       'Relaunch to apply'
     )
@@ -162,6 +181,47 @@ describe('Permissions pane', () => {
     expect(
       container.querySelector('[data-permission="notifications"] [data-permission-action]')
     ).toBeNull()
+    dispose()
+  })
+
+  // The failure was only read out to a screen reader: the button seemed to do nothing.
+  test('an action that failed says so on screen', async () => {
+    const denied: Service = {
+      ...service,
+      snapshot: async () => {
+        const next = await service.snapshot()
+        return {
+          ...next,
+          permissions: next.permissions.map((report) => ({ ...report, state: 'denied' as const })),
+        }
+      },
+      openSettings: refuse,
+      relaunch: refuse,
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <>
+          <Toaster />
+          <PermissionsPane service={denied} />
+        </>
+      ),
+      container
+    )
+    for (let tick = 0; tick < 4; tick += 1) await settle()
+    const press = async (kind: string) => {
+      container
+        .querySelector<HTMLButtonElement>(
+          `[data-permission="screen_recording"] [data-permission-action="${kind}"]`
+        )!
+        .click()
+      for (let tick = 0; tick < 4; tick += 1) await settle()
+    }
+    await press('open-settings')
+    expect(toasts()).toContain('Could not open System Settings')
+    await press('relaunch')
+    expect(toasts()).toContain('Could not relaunch ADEA')
     dispose()
   })
 })

@@ -322,12 +322,12 @@ export function OctyMachinesPane(props: {
             }
           />
         </li>
-        <For each={props.view.ssh}>
+        <For each={props.view.ssh} keyed={(row) => row.target}>
           {(row) => (
             <li>
               <HostRow
                 icon={<HostKindIcon kind="server" />}
-                title={row.name}
+                title={row().name}
                 detail={
                   props.view.here.access === 'off'
                     ? 'Needs access to this computer first'
@@ -335,30 +335,30 @@ export function OctyMachinesPane(props: {
                 }
                 actions={
                   <AccessSelect
-                    name={row.name}
-                    value={row.access}
+                    name={row().name}
+                    value={row().access}
                     ceiling={props.view.here.access}
                     disabled={
-                      props.busy || (props.view.here.access === 'off' && row.access === 'off')
+                      props.busy || (props.view.here.access === 'off' && row().access === 'off')
                     }
-                    onChange={(access) => props.onSetSsh(row, access)}
+                    onChange={(access) => props.onSetSsh(row(), access)}
                   />
                 }
               />
             </li>
           )}
         </For>
-        <For each={props.view.peers}>
+        <For each={props.view.peers} keyed={(row) => row.machineId}>
           {(row) => (
             <li>
               <HostRow
                 icon={<HostKindIcon kind="desktop" />}
-                title={row.name}
+                title={row().name}
                 detail="Set on that machine"
                 badges={
                   <StatusChip
-                    label={PEER_CHIP[row.status].label}
-                    tone={PEER_CHIP[row.status].tone}
+                    label={PEER_CHIP[row().status].label}
+                    tone={PEER_CHIP[row().status].tone}
                   />
                 }
               />

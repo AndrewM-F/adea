@@ -319,9 +319,31 @@ describe('registry marketplace catalog', () => {
     const [plugin] = mapRegistryCatalog(catalog, [])
     expect(plugin).toMatchObject({
       agentPluginsStatus: 'partial',
-      installationPolicy: 'available',
+      installationPolicy: 'not-available',
+      installationStatus: 'unavailable',
       packageDigest: `sha256:${'d'.repeat(64)}`,
     })
+  })
+
+  test('a plugin installed from an earlier release keeps its place while it cannot be added', async () => {
+    const fixture = await fixtureArtifacts({
+      agentPlugins: { packageDigest: `sha256:${'d'.repeat(64)}`, status: 'portable' },
+    })
+    const [blocked] = mapRegistryCatalog(fixture.catalog, [])
+    expect(filterWorkspacePlugins([blocked!], 'marketplace', '')).toEqual([])
+    expect(filterWorkspacePlugins([blocked!], 'marketplace', blocked!.name)).toEqual([])
+    const [kept] = mapRegistryCatalog(fixture.catalog, [
+      {
+        canonicalContentDigest: `sha256:${'e'.repeat(64)}`,
+        installationId: 'installation-1',
+        pluginId: blocked!.id,
+        releaseId: `release:${'e'.repeat(64)}`,
+        state: 'installed',
+      },
+    ])
+    expect(kept).toMatchObject({ installed: true, installationId: 'installation-1' })
+    expect(filterWorkspacePlugins([kept!], 'marketplace', '')).toEqual([kept!])
+    expect(filterWorkspacePlugins([kept!], 'yours', '')).toEqual([kept!])
   })
 
   test('loads the registry through the provider and submits the exact release request', async () => {
@@ -406,7 +428,9 @@ describe('registry marketplace catalog', () => {
       getUserId: () => 'user-1',
       requestedHarness: 'codex',
     })
-    await provider.list()
+    const [listed] = await provider.list()
+    // The list says so before anyone presses Add.
+    expect(listed!.installationStatus).toBe('unavailable')
     const refused = await provider.requestInstall('plugin:openai-official:gmail').catch((e) => e)
     expect(refused).toBeInstanceOf(MarketplaceCatalogError)
     expect((refused as MarketplaceCatalogError).state).toBe('unavailable')

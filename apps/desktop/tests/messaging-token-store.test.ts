@@ -116,4 +116,23 @@ describe('messaging tokens in one credential-store item', () => {
     expect(() => tokens.set('binding-b', 'b')).toThrow()
     expect(tokens.get('binding-b')).toBeUndefined()
   })
+
+  test('a refused write forgets only itself, not a token stored while another was settling', async () => {
+    const fail: { set?: Error } = {}
+    const { api, items } = fakeSecrets({}, fail)
+    const tokens = createMessagingTokenStore(await portOver(api))
+    // Two bots linked at once, each waiting for the keyring.
+    tokens.set('binding-a', 'a')
+    const first = tokens.flushed()
+    tokens.set('binding-b', 'b')
+    await Promise.all([first, tokens.flushed()])
+    expect(JSON.parse(items.get(ITEM)!)).toEqual({ 'binding-a': 'a', 'binding-b': 'b' })
+
+    fail.set = new Error('locked')
+    tokens.set('binding-c', 'c')
+    await expect(tokens.flushed()).rejects.toThrow()
+    expect(tokens.get('binding-c')).toBeUndefined()
+    expect(tokens.get('binding-a')).toBe('a')
+    expect(tokens.get('binding-b')).toBe('b')
+  })
 })

@@ -249,6 +249,10 @@ export function ProjectInbox(props: {
     { identity: (source) => `${source.repoId}\n${source.state}` }
   )
 
+  const filtering = () => {
+    const { text, author, reviewer, label, agentsOnly } = filter()
+    return Boolean(text || author || reviewer || label || agentsOnly)
+  }
   const scoped = () => (scope() === 'merged' || scope() === 'closed' ? (history() ?? []) : open())
   const listed = createMemo(() => filterPullRequests(scoped(), filter()))
   const options = createMemo(() => filterOptions(scoped()))
@@ -399,11 +403,7 @@ export function ProjectInbox(props: {
               >
                 <StateMessage
                   title={
-                    filter().text ||
-                    filter().author ||
-                    filter().reviewer ||
-                    filter().label ||
-                    filter().agentsOnly
+                    filtering()
                       ? `No ${terms().nouns} match these filters`
                       : scope() === 'merged'
                         ? `No merged ${terms().nouns}`
@@ -412,7 +412,7 @@ export function ProjectInbox(props: {
                           : `No open ${terms().nouns}`
                   }
                   description={
-                    scope() === 'inbox' || scope() === 'open'
+                    !filtering() && (scope() === 'inbox' || scope() === 'open')
                       ? 'Push a branch and open one to see it here.'
                       : undefined
                   }

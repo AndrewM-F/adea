@@ -195,9 +195,6 @@ test('a link says what it gives, and a refusal is never shown as a retry', () =>
   } as const
   expect(inviteDetail(invite)).toStartWith('Can edit · Joins Crew · One use · Expires ')
   expect(inviteDetail({ ...invite, used: 1 })).toContain(' · Used · ')
-  expect(failureText(new RoamError('refused', 'publication_unavailable'), 'x')).toBe(
-    'Invites aren’t available on Pi Roam yet.'
-  )
   expect(failureText(new RoamError('refused', 'guests_open'), 'make the link')).toContain('confirm')
   expect(failureText(new RoamError('refused', 'machine_in_chat'), 'x')).toContain('of its own')
   expect(failureText(new RoamError('forbidden', 'this_computer_only'), 'x')).toContain('computer')
@@ -224,7 +221,7 @@ test('invites are pointed to, and links made elsewhere can only be taken back', 
   const link = { id: 'i', note: 'Bo', role: 'viewer', uses: 1, used: 0, group: null, expiresAt: 0 }
   await send(people({ share: { invites: [link as never], candidates: [], leaving: [] } }))
   expect(host.textContent).toContain('Invite links')
-  expect(button('Revoke')).toBeTruthy()
+  expect(button('Revoke Bo')).toBeTruthy()
   expect(button('Show link')).toBeUndefined()
 })
 
@@ -232,4 +229,48 @@ test('work that may outlive a removal is said, and a clean stop stays quiet', ()
   expect(stillRunningText({ stopped: 2, left: 0, unseen: false })).toBeUndefined()
   expect(stillRunningText({ stopped: 0, left: 1, unseen: false })).toContain('a chat may still')
   expect(stillRunningText({ stopped: 0, left: 0, unseen: true })).toContain('can’t open')
+})
+
+test('after a group is made the keyboard is back in the field, not on a button that is off', async () => {
+  show(people(), { 'people.makeGroup': () => ({ group: 'g' }) })
+  await settle()
+  const name = document.querySelector<HTMLInputElement>('[aria-label="Name of the new group"]')!
+  const focused: unknown[] = []
+  name.addEventListener('focus', () => focused.push(document.activeElement))
+  name.value = 'Crew'
+  name.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  button('Create')!.focus()
+  button('Create')!.click()
+  await settle()
+  expect(focused).toEqual([name])
+})
+
+test('after someone is added the keyboard is back in the search', async () => {
+  const { made } = show(people(), { 'people.limitRole': () => STOPPED })
+  await settle()
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Add someone"]')!
+  search.focus()
+  search.value = 'Crew'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  document.querySelector<HTMLElement>('[role="option"]')!.click()
+  await settle()
+  button('Add')!.focus()
+  button('Add')!.click()
+  await settle()
+  expect(made.at(-1)?.op).toBe('people.limitRole')
+  expect(document.activeElement).toBe(search)
+})
+
+test('a control taken away leaves the keyboard on what is still there', async () => {
+  const { send } = show()
+  await settle()
+  const link = { id: 'i', note: 'Bo', role: 'viewer', uses: 1, used: 0, group: null, expiresAt: 0 }
+  const share = { invites: [link as never], candidates: [], leaving: [] }
+  await send(people({ share }))
+  button('Revoke Bo')!.focus()
+  await send(people({ share: { ...share, invites: [] } }))
+  expect(button('Revoke Bo')).toBeUndefined()
+  expect(document.activeElement).not.toBe(document.body)
 })

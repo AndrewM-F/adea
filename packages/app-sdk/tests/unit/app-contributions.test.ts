@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { defineApp, fullWidth, type AppDefinition } from '../../src/define'
 import {
   APP_SETTINGS_GROUP,
+  appSettingsPageKey,
   contributionKey,
   registerApps,
   registeredApps,
@@ -120,4 +121,24 @@ test('a registration reads back at once, before Solid flushes', () => {
   registerApps([app()], 'built-in')
   expect(registeredApps().map(({ id }) => id)).toEqual(['notes'])
   resetAppRegistryForTests()
+})
+
+describe("an app's own settings page", () => {
+  test('is the page for its fields, else the first page it gives, else none', () => {
+    const page = { id: 'extra', label: 'Extra', group: 'Apps', icon: Icon, body }
+    const field = { key: 'token', type: 'secret', label: 'Token' } as const
+    resetAppRegistryForTests()
+    registerApps(
+      [
+        app({ id: 'dev.example.both', settings: [field], settingsPages: [page] }),
+        app({ id: 'dev.example.page', settingsPages: [page] }),
+        app({ id: 'dev.example.none' }),
+      ],
+      'installed'
+    )
+    expect(appSettingsPageKey('dev.example.both')).toBe('dev-example-both-settings')
+    expect(appSettingsPageKey('dev.example.page')).toBe('dev-example-page-extra')
+    expect(appSettingsPageKey('dev.example.none')).toBeUndefined()
+    resetAppRegistryForTests()
+  })
 })

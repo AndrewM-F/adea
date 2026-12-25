@@ -155,4 +155,58 @@ describe('Repository registry panel', () => {
     expect(refreshes).toEqual([1, 2])
     dispose()
   })
+
+  test('the keyboard stays in the row through a question and a reload', async () => {
+    const repoId = '00000000-0000-4000-8000-000000000030'
+    const repo = {
+      id: repoId,
+      scope: SCOPE,
+      kind: 'git',
+      lifecycle: 'ready',
+      canonicalRoot: '/code/one',
+      projectIds: [],
+      version: 1,
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <RepoRegistryPanel
+          scope={SCOPE}
+          execute={async (command) => {
+            const listed = command.operation === 'dev.repo.list' ? [repo] : []
+            return {
+              schemaVersion: 1,
+              operation: command.operation,
+              requestId: command.requestId,
+              ok: true,
+              value: command.operation === 'dev.repo.refresh' ? repo : { items: listed },
+            } as DevReply
+          }}
+          announce={() => undefined}
+        />
+      ),
+      container
+    )
+    ;(container.querySelector('button') as HTMLElement).click()
+    const named = (name: string) =>
+      [...container.querySelectorAll('button')].find((button) => button.textContent === name)
+    const press = async (name: string) => {
+      await until(() => named(name) !== undefined && !named(name)!.disabled, name)
+      named(name)!.focus()
+      named(name)!.click()
+    }
+    const holds = (name: string) => () =>
+      named(name) !== undefined && document.activeElement === named(name)
+    await press('Remove…')
+    await until(holds('Keep'), 'Keep to have focus')
+    await press('Keep')
+    await until(holds('Remove…'), 'Remove… to have focus')
+    const before = named('Refresh')
+    await press('Refresh')
+    await until(() => named('Refresh') !== before, 'the row to be read again')
+    await until(holds('Refresh'), 'Refresh to have focus')
+    dispose()
+    container.remove()
+  })
 })

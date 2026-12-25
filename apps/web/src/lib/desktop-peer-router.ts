@@ -146,6 +146,8 @@ export function createPeerRouter(input: {
   nameSession?: (sessionId: string) => string
   /** The relay route to the person's account machines, while the window has one. */
   account?: () => AccountPeerLink | undefined
+  /** Says that keys sent just before their pane closed may not have been typed. */
+  onTypingLost?: (message: string) => void
 }): PeerRouter {
   const now = input.now ?? Date.now
   const sleep = input.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
@@ -571,6 +573,9 @@ export function createPeerRouter(input: {
     }
   }
 
+  /** The writes still on their way to each terminal, so a pane opened again types after them. */
+  const typing = new Map<string, Promise<void>>()
+
   const peerSocket = (
     self: Scope,
     machineId: string,
@@ -583,13 +588,22 @@ export function createPeerRouter(input: {
     const queued: Extract<DevStreamFrame, { type: 'input' }>[] = []
     const terminalId = grant.resource.id
     const generation = grant.resource.generation
+    const typingKey = `${machineId}:${terminalId}:${generation}`
+    let before: Promise<void> | undefined
+    let failed = false
     const close = (code: number, reason: string) => {
       if (!open) return
       open = false
       handlers.onClose(code, reason)
     }
     const fail = (error: DevError) => {
-      if (!open) return
+      // After one unconfirmed write, what is queued would land out of place.
+      failed = true
+      if (!open) {
+        // No pane is left to say it.
+        if (grant.direction === 'write') input.onTypingLost?.(error.message)
+        return
+      }
       handlers.onFrame({ type: 'error', error })
       close(1011, error.message)
     }
@@ -602,8 +616,9 @@ export function createPeerRouter(input: {
 
     // One write at a time, in order. What is typed while one is on its way goes out together as the
     // next, as the local transport does, so fast typing never falls behind one trip per key.
+    // Closing the pane takes nothing back: what was typed before still goes.
     const writeQueued = async () => {
-      writing = true
+      if (before) await before
       while (queued.length > 0) {
         const batch = queued.splice(0, 1)
         let size = batch[0]!.bytes.byteLength
@@ -616,7 +631,7 @@ export function createPeerRouter(input: {
           size += queued[0].bytes.byteLength
           batch.push(queued.shift()!)
         }
-        if (open) await write(joinTypedText(batch.map((frame) => ({ frame }))).bytes)
+        if (!failed) await write(joinTypedText(batch.map((frame) => ({ frame }))).bytes)
         pending -= size
       }
       writing = false
@@ -740,7 +755,13 @@ export function createPeerRouter(input: {
         if (frame.type !== 'input' || grant.direction !== 'write') return
         queued.push({ ...frame, bytes: frame.bytes.slice() })
         pending += frame.bytes.byteLength
-        if (!writing) void writeQueued()
+        if (writing) return
+        writing = true
+        before = typing.get(typingKey)
+        const written = writeQueued().finally(() => {
+          if (typing.get(typingKey) === written) typing.delete(typingKey)
+        })
+        typing.set(typingKey, written)
       },
       close(code: number, reason: string) {
         close(code, reason)

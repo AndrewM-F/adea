@@ -80,6 +80,26 @@ describe('desktop Delete account settings', () => {
     expect(button(container, 'Check account')).toBeDefined()
   })
 
+  test('focus goes from each pressed button to the step that replaced it', async () => {
+    const container = mount()
+    button(container, 'Delete account…')!.focus()
+    button(container, 'Delete account…')!.click()
+    // The browser drops focus from a control as it is disabled; happy-dom leaves it.
+    button(container, 'Delete account…')!.blur()
+    await settle()
+    expect(document.activeElement).toBe(button(container, 'Check account')!)
+
+    button(container, 'Check account')!.click()
+    button(container, 'Check account')!.blur()
+    await settle()
+    expect(document.activeElement).toBe(button(container, 'Check account')!)
+
+    button(container, 'Cancel')!.focus()
+    button(container, 'Cancel')!.click()
+    await settle()
+    expect(document.activeElement).toBe(button(container, 'Delete account…')!)
+  })
+
   test('a failed open changes nothing and says so', async () => {
     openFailure = new Error('untrusted external url')
     const container = mount()

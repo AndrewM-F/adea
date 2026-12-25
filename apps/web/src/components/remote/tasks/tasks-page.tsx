@@ -41,13 +41,20 @@ import {
 } from '../../../lib/remote-tasks'
 import { RemotePage } from '../shell/remote-page'
 import { AddTask } from './add-task'
+import { createListPlace } from './list-place'
 import { useNow } from './conversation-tasks'
 import { TaskFilters, type TaskFilterState } from './task-filters'
 import { TaskPanel } from './task-panel'
 
 const ALL_TASKS: TaskFilterState = { query: DEFAULT_TASK_OVERVIEW_QUERY, scope: {} }
+const useTaskListPlace =
+  createListPlace<
+    Readonly<{ filter: TaskFilterState; importantOpen: boolean; resolvedOpen: boolean }>
+  >()
 /** Below this the sheets come from the bottom edge, in a thumb's reach. */
 const PHONE_QUERY = '(max-width: 767px)'
+/** From here the list stays beside the open task. */
+const BESIDE_QUERY = '(min-width: 1024px)'
 
 const names = (rows: readonly Readonly<{ name: string }>[]) =>
   rows.map(({ name }) => name).join(', ')
@@ -65,11 +72,13 @@ export function TasksPage() {
   const data = () => state().data
 
   // ---- The list ------------------------------------------------------------------------------
-  const [filter, setFilter] = createSignal<TaskFilterState>(ALL_TASKS)
+  const place = useTaskListPlace()
+  const [filter, setFilter] = createSignal<TaskFilterState>(place.view?.filter ?? ALL_TASKS)
   const [filtering, setFiltering] = createSignal(false)
-  const [searching, setSearching] = createSignal(false)
-  const [importantOpen, setImportantOpen] = createSignal(true)
-  const [resolvedOpen, setResolvedOpen] = createSignal(false)
+  const [searching, setSearching] = createSignal(Boolean(place.view?.filter.query.search))
+  const [importantOpen, setImportantOpen] = createSignal(place.view?.importantOpen ?? true)
+  const [resolvedOpen, setResolvedOpen] = createSignal(place.view?.resolvedOpen ?? false)
+  let listPane: HTMLElement | undefined
   let searchInput: HTMLInputElement | undefined
   let searchButton: HTMLElement | undefined
   const scoped = createMemo(() =>
@@ -137,6 +146,16 @@ export function TasksPage() {
       : undefined
   })
   const open = (item: TaskOverviewItem) => void navigate({ to: remoteTaskPath(item.task) })
+  createEffect(
+    () => selected()?.taskId,
+    (id, was) => {
+      if (id || !was) return
+      // The task that had the keyboard is gone; the list goes on from its row.
+      queueMicrotask(() =>
+        listPane?.querySelector<HTMLElement>(`[data-task-row="${CSS.escape(was)}"]`)?.focus()
+      )
+    }
+  )
   /** Paging through tasks stays one step in the history, so Back leads to the list. */
   const turnTo = (item: TaskOverviewItem) =>
     void navigate({ to: remoteTaskPath(item.task), replace: true })
@@ -165,6 +184,11 @@ export function TasksPage() {
           new Set(items.filter(({ status }) => status !== 'resolved').map(({ id }) => id))
         )
     }
+  )
+
+  place.keep(
+    () => data() !== undefined && (!selected() || window.matchMedia(BESIDE_QUERY).matches),
+    () => ({ filter: filter(), importantOpen: importantOpen(), resolvedOpen: resolvedOpen() })
   )
 
   // ---- A row's own menu ----------------------------------------------------------------------
@@ -338,6 +362,7 @@ export function TasksPage() {
           {(tasks) => (
             <div class="flex min-h-0 min-w-0 flex-1">
               <section
+                ref={(element) => (listPane = element)}
                 aria-label="Task list"
                 class={cn(
                   'border-border flex min-h-0 min-w-0 flex-1 flex-col lg:max-w-sm lg:border-e',
@@ -347,7 +372,7 @@ export function TasksPage() {
                 )}
               >
                 {toolbar()}
-                <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+                <div ref={place.ref} class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
                   <TaskOverviewList
                     groups={groups()}
                     now={now()}

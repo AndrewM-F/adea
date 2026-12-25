@@ -15,10 +15,12 @@ import type {
   AppPackageSidecarState,
   AppPackageStorage,
   LoadableAppPackage,
+  StartingApp,
 } from '@adea-ai/workspace-ui/app-packages'
 import type { AppSettingField } from '@adea-ai/app-sdk/settings'
 import type { AppDefinition } from '@adea-ai/app-sdk/define'
 import type { AppDescriptor } from '@adea-ai/app-sdk/frame-protocol'
+import { createSignal } from 'solid-js'
 import { invoke, listen } from './desktop-bridge'
 
 /**
@@ -38,27 +40,93 @@ const loaded = new Map<string, LoadableAppPackage>()
 const unloading = new Map<string, Promise<void>>()
 let sharedExposed: Promise<void> | undefined
 let listening = false
+const changeListeners = new Set<() => void>()
+const [justInstalled, setJustInstalled] = createSignal<readonly string[]>([])
+// How this window's first load of each app goes. Undefined until the shell has said which apps there
+// are; an app that loaded leaves the map, one that didn't stays in it as failed.
+const [firstLoad, setFirstLoad] = createSignal<ReadonlyMap<string, StartingApp>>()
+/** What isn't known yet, for an app the window opened on before the shell answered. */
+const UNLISTED: StartingApp = Object.freeze({})
+
+function startingApp(id: string): StartingApp | undefined {
+  const apps = firstLoad()
+  return apps ? apps.get(id) : UNLISTED
+}
+
+function settle(id: string): void {
+  setFirstLoad((apps) => {
+    const app = apps?.get(id)
+    if (!apps || !app) return apps
+    const next = new Map(apps)
+    if (loaded.has(id)) next.delete(id)
+    else next.set(id, { ...app, failed: true })
+    return next
+  })
+}
+
+/** The first load ended before the shell listed any app: nothing is on its way. */
+const noAppsListed = () => setFirstLoad((apps) => apps ?? new Map<string, StartingApp>())
 
 /**
  * Publishes the modules installed apps share with the shell, once. On demand: a window with no
  * installed apps never loads the shared-module table.
  */
 function exposeShared(): Promise<void> {
-  sharedExposed ??= import('@adea-ai/app-sdk/host-modules').then((module) =>
-    module.exposeHostModules()
-  )
+  sharedExposed ??= import('@adea-ai/app-sdk/host-modules')
+    .then((module) => module.exposeHostModules())
+    .catch((error: unknown) => {
+      // Not kept: the next load of the installed apps asks for the modules again.
+      sharedExposed = undefined
+      throw error
+    })
   return sharedExposed
 }
 
-async function load(): Promise<readonly string[]> {
+/**
+ * Unloads the version an update replaced when the new one didn't load: its files are deleted, so
+ * its views would open and never fill. (A personal app's failed edit keeps the build in memory.)
+ */
+async function dropReplaced(app: LoadableAppPackage): Promise<void> {
+  const current = loaded.get(app.id)
+  if (!current) return
+  if (current.version !== app.version || current.runtime === 'frame' || app.runtime === 'frame')
+    await unload(app.id)
+}
+
+/** Whether what this window registered is how the app runs now: its build, where, a frame's grants. */
+function unchanged(current: LoadableAppPackage | undefined, app: LoadableAppPackage): boolean {
+  // A folder or link install's URLs carry its package hash, so an edit without a new version
+  // reloads.
+  return (
+    current?.version === app.version &&
+    current.url === app.url &&
+    current.runtime === app.runtime &&
+    (app.runtime !== 'frame' || String(current.grants) === String(app.grants))
+  )
+}
+
+let loading: Promise<readonly string[]> = Promise.resolve([])
+
+/** Loads what is installed now. One at a time: an install here and its event ask for it together. */
+function load(): Promise<readonly string[]> {
+  loading = loading.then(loadInstalled, loadInstalled).finally(noAppsListed)
+  return loading
+}
+
+async function loadInstalled(): Promise<readonly string[]> {
   if (!listening) {
     listening = true
-    // Personal apps (~/.adea/apps) install again when their files change; load the new build.
-    void listen('app-packages-changed', () => void load().catch(() => undefined)).catch(
-      () => undefined
-    )
+    // Another window installed, updated or removed an app, or a personal app's files changed.
+    void listen('app-packages-changed', () => {
+      void load()
+        .catch(() => undefined)
+        .then(() => {
+          for (const listener of changeListeners) listener()
+        })
+    }).catch(() => undefined)
   }
   const apps = await invoke<readonly LoadableAppPackage[]>('app_packages_loadable')
+  setFirstLoad((known) => known ?? new Map(apps.map(({ id, name }) => [id, { name }])))
   const appIds = new Set(apps.map((app) => app.id))
   await Promise.all([...loaded.keys()].filter((id) => !appIds.has(id)).map(unload))
   if (apps.length === 0) return [...loaded.keys()]
@@ -68,22 +136,31 @@ async function load(): Promise<readonly string[]> {
       import('@adea-ai/app-sdk/shared-modules'),
       import('@adea-ai/app-sdk/registry'),
     ])
-  for (const app of apps) {
+  // Side by side, so an app that is slow or never answers holds up no other. Each still takes its
+  // place in install order, which decides between two apps that claim the same thing.
+  const registered = new Set<string>()
+  const register = (definition: AppDefinition, app: LoadableAppPackage) => {
+    const later = apps.slice(apps.indexOf(app) + 1).filter(({ id }) => registered.has(id))
+    registerApps([definition], 'installed', { before: later.map(({ id }) => id) })
+    registered.add(app.id)
+    loaded.set(app.id, app)
+  }
+  const loadApp = async (app: LoadableAppPackage): Promise<void> => {
     await unloading.get(app.id)
     const current = loaded.get(app.id)
-    // A folder install's URLs carry its package hash, so an edit without a new version reloads.
-    if (current?.version === app.version && current.url === app.url) {
+    if (unchanged(current, app)) {
       loaded.set(app.id, app)
-      continue
+      return
     }
     if (app.runtime === 'frame') {
       try {
-        registerApps([await framedDefinition(app)], 'installed')
-        loaded.set(app.id, app)
+        register(await framedDefinition(app), app)
+        detachAppStylesheet(app.id)
       } catch (error) {
         console.warn(`[app-packages] ${app.id} did not load`, error)
+        await dropReplaced(app)
       }
-      continue
+      return
     }
     try {
       // The app's own stylesheet goes in first so its first paint is styled; like the module, its
@@ -101,22 +178,27 @@ async function load(): Promise<readonly string[]> {
               settings: app.settings as unknown as readonly AppSettingField[],
             })
           : loadedDefinition
-      registerApps([definition], 'installed')
-      loaded.set(app.id, app)
+      register(definition, app)
     } catch (error) {
       // The version still registered keeps its own stylesheet.
       if (current?.css) await attachAppStylesheet(app.id, current.css).catch(() => undefined)
       else detachAppStylesheet(app.id)
       // One app that fails to load never keeps the others (or the window) from starting.
       console.warn(`[app-packages] ${app.id} did not load`, error)
+      await dropReplaced(app)
     }
   }
+  await Promise.all(apps.map((app) => loadApp(app).finally(() => settle(app.id))))
+  setJustInstalled(apps.filter((app) => app.justInstalled).map((app) => app.id))
   return [...loaded.keys()]
 }
 
 // What a framed app is (its views, widgets, commands), as a hidden frame of it once reported for
 // this version. Kept beside its settings, under a key the app's own storage can't name.
 const DESCRIPTOR_KEY = 'adea:descriptor'
+
+/** The build an app's descriptor belongs to: its version, and the package hash its URL may carry. */
+const buildOf = (app: LoadableAppPackage) => [app.version, ...app.url.split('?').slice(1)].join('?')
 
 async function storedDescriptor(app: LoadableAppPackage): Promise<AppDescriptor | undefined> {
   const stored = await invoke<unknown>('app_packages_storage_get', {
@@ -125,7 +207,7 @@ async function storedDescriptor(app: LoadableAppPackage): Promise<AppDescriptor 
   }).catch(() => undefined)
   if (typeof stored !== 'object' || stored === null) return undefined
   const { version, descriptor } = stored as { version?: unknown; descriptor?: unknown }
-  if (version !== app.version) return undefined
+  if (version !== buildOf(app)) return undefined
   const { checkDescriptor } = await import('@adea-ai/app-sdk/frame-protocol')
   try {
     return checkDescriptor(descriptor, app.id)
@@ -168,7 +250,7 @@ async function framedDefinition(app: LoadableAppPackage): Promise<AppDefinition>
     await invoke('app_packages_storage_set', {
       id: app.id,
       key: DESCRIPTOR_KEY,
-      value: { version: app.version, descriptor },
+      value: { version: buildOf(app), descriptor },
     }).catch(() => undefined)
   }
   return frames.frameAppDefinition(descriptor, source, {
@@ -276,15 +358,25 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
       invoke<AppPackagesState>('app_packages_install', { source, id, grants }),
     update: (id: string, grants?: readonly string[]) =>
       invoke<AppPackagesState>('app_packages_update', { id, ...(grants ? { grants } : {}) }),
+    async cancel(id?: string) {
+      await invoke('app_packages_cancel', id === undefined ? {} : { id })
+    },
+    setGrants: (id: string, grants: readonly string[]) =>
+      invoke<AppPackagesState>('app_packages_set_grants', { id, grants }),
     setFullAccess: (id: string, on: boolean) =>
       invoke<AppPackagesState>('app_packages_set_full_access', { id, on }),
     setSafeMode: (on: boolean, session?: boolean) =>
       invoke<AppPackagesState>('app_packages_set_safe_mode', {
         on,
         ...(session ? { session } : {}),
+      }).catch((error: unknown) => {
+        // At start `load` follows this, so a failure here ends the start too.
+        noAppsListed()
+        throw error
       }),
     setUpWindowsSandbox: () => invoke<AppPackagesState>('app_packages_set_up_windows_sandbox'),
     addLink: (url: string) => invoke<AppPackageLinkResult>('app_packages_add_link', { url }),
+    cancelLink: (url: string) => invoke<void>('app_packages_cancel_link', { url }),
     // The desktop's own folder picker; the shell reads the folder, the window only names it.
     async stageFolder() {
       const path = await pickFolder()
@@ -303,6 +395,12 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
     uninstall: (id: string, keepData: boolean) =>
       invoke<AppPackagesState>('app_packages_uninstall', { id, keepData }),
     load,
+    startingApp,
+    onChanged(listener: () => void) {
+      changeListeners.add(listener)
+      return () => void changeListeners.delete(listener)
+    },
+    justInstalled,
     unload(id: string) {
       void unload(id).catch(() => undefined)
     },

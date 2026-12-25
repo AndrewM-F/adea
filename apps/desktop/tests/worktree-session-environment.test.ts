@@ -2,7 +2,8 @@
 // restored with its session; deleted with it only after its uncommitted and untracked files are in
 // the handoff folder, while its branch and commits stay. Over a real repository and the real
 // worktree service.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import * as fsp from 'node:fs/promises'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -81,6 +82,57 @@ describe('a Worktree session owns its worktree on the archive shelf', () => {
       const local = { id: 'ses-3', worktreeId: worktree.id, executionMode: 'local' as const }
       expect(environment.owned(local)).toBeUndefined()
     } finally {
+      f.cleanup()
+    }
+  })
+
+  test('an edit made while the work was saved keeps the worktree', async () => {
+    const { f, handoffDir, session, sessions, worktree } = await world()
+    try {
+      const file = join(worktree.canonicalRoot, 'notes.md')
+      writeFileSync(file, 'first\n')
+      const environment = createWorktreeSessionEnvironment({
+        scope,
+        worktrees: {
+          ...f.service,
+          planCleanup: (input) => {
+            writeFileSync(file, 'first, and more\n')
+            return f.service.planCleanup(input)
+          },
+        },
+        sessions: () => sessions,
+        handoffDir,
+        git: (args, cwd, options) => runGit(args, { cwd, ...options }),
+      })
+      await expect(environment.remove(session)).rejects.toThrow('changed while they were saved')
+      expect(readFileSync(file, 'utf8')).toBe('first, and more\n')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('the saved work is on the disk before the worktree goes', async () => {
+    const { f, environment, handoffDir, session, worktree } = await world()
+    const flushed: string[] = []
+    const { open } = fsp
+    const spy = spyOn(fsp, 'open').mockImplementation((async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args)
+      const { sync } = handle
+      handle.sync = () => {
+        if (existsSync(worktree.canonicalRoot)) flushed.push(String(args[0]))
+        return sync.call(handle)
+      }
+      return handle
+    }) as typeof open)
+    try {
+      writeFileSync(join(worktree.canonicalRoot, 'README.md'), 'changed\n')
+      writeFileSync(join(worktree.canonicalRoot, 'notes.md'), 'untracked\n')
+      await environment.remove(session)
+      const savedTo = join(handoffDir, worktree.id)
+      expect(flushed).toContain(join(savedTo, 'changes.diff'))
+      expect(flushed).toContain(join(savedTo, 'untracked', 'notes.md'))
+    } finally {
+      spy.mockRestore()
       f.cleanup()
     }
   })

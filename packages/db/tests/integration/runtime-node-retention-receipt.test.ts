@@ -179,6 +179,7 @@ describe.skipIf(!process.env.DATABASE_URL)('node-signed retention cleanup receip
         runtimeNodeId: f.node.id,
       })
       await rotateRuntimeNodeKeys(connection.db, {
+        approvedByFingerprint: f.node.keys.find((key) => key.role === 'signing')!.fingerprint,
         challengeId: challenge.challengeId,
         ownerUserId: f.owner.principal.userId,
         runtimeNodeId: f.node.id,

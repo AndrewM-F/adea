@@ -29,9 +29,10 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { chmod, readdir, rm } from 'node:fs/promises'
-import { extname, isAbsolute, join, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, sep } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
+import { readStateFile } from '../state-file'
 import { isRecord } from '../is-record'
 import { isolatedBunArgs } from '../isolated-bun'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
@@ -47,10 +48,11 @@ import {
   type CatalogRevocation,
 } from './catalog'
 import { fetchBytes, fetchJson, SourceFetchError } from './fetch'
-import { appRuntime, FRAME_DOCUMENT, frameResponse, type AppRuntime } from './frame'
+import { appRuntime, framePath, frameResponse, type AppRuntime } from './frame'
 import {
   createAppInstaller,
   InstallError,
+  type InstallRefusal,
   isDiskFull,
   type InstalledApp,
   type StagedPackage,
@@ -67,6 +69,7 @@ import {
 import { packTarGz } from './pack'
 import {
   folderFingerprint,
+  folderGone,
   personalAppFolders,
   watchPersonalApps,
   writePersonalAppsGuide,
@@ -149,6 +152,8 @@ export type AppLibraryApp = Readonly<{
    */
   publisherTrusted: boolean
   updateAvailable: boolean
+  /** The installed files changed or are missing, so the app doesn't load. */
+  damaged?: true
   /** Set while an install or update downloads. */
   progress?: Readonly<{ bytes: number; total: number }>
 }>
@@ -176,7 +181,21 @@ export type AppLibraryState = Readonly<{
    */
   windowsSandbox?: WindowsSandboxState
   /** Apps a catalog revoked and this machine removed (data kept), with the catalog's reason. */
-  revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
+  revoked: readonly Readonly<{
+    id: string
+    name?: string
+    reason: string
+    removedByAdea?: true
+  }>[]
+  /** Personal app folders as they are now that didn't install (a last good install stays). */
+  personalSkipped: readonly PersonalAppSkip[]
+}>
+
+/** A personal app's folder name and why it didn't install; `detail` names the file or field. */
+export type PersonalAppSkip = Readonly<{
+  folder: string
+  reason: InstallRefusal | 'id_taken' | 'adea_too_old' | 'policy' | 'revoked'
+  detail?: string
 }>
 
 /** A link or folder package staged for the owner's consent (`installStaged` or `discardStaged`). */
@@ -208,6 +227,8 @@ export type LoadableApp = Readonly<{
   icon?: string
   /** Optional monochrome SVG icon used on the siderail. */
   railIcon?: string
+  /** Installed, and no window has turned it on in its rail yet. */
+  justInstalled?: boolean
 }>
 
 export type SidecarState =
@@ -270,8 +291,9 @@ const SIDECAR_ENV_KEEP = [
 ]
 
 /**
- * More names a sidecar keeps for a tool it was granted: where the person keeps that tool's settings
- * and which profile or service they picked. Never a name that holds a secret.
+ * More names a sidecar keeps for a tool it was granted (every one, when it runs without the sandbox
+ * and can read them all): where the person keeps that tool's settings and which profile or service
+ * they picked. Never a name that holds a secret.
  */
 const GRANT_ENV_KEEP: Readonly<Record<string, readonly string[]>> = {
   'config:aws': [
@@ -300,8 +322,12 @@ const REVOCATION_LOAD_TIMEOUT_MS = 3_000
 export const APP_SECRET_SERVICE = 'com.adea.desktop.app-secrets'
 /** The app's storage key that lists the names (never the values) of its stored secrets. */
 const SECRET_INDEX_KEY = 'adea:secrets'
+/** Whose app the stored secrets were given to, written when that app is removed or replaced. */
+const SECRET_AUTHOR_KEY = 'adea:secret-author'
 const SECRET_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
 const SECRET_MAX_BYTES = 16 * 1024
+/** Windows Credential Manager keeps no longer value (`CRED_MAX_CREDENTIAL_BLOB_SIZE`). */
+const WINDOWS_SECRET_MAX_BYTES = 5 * 512
 /** Apps the owner turned off: their sidecars are not started for agents. */
 const APPS_OFF_FILE = 'apps-off.json'
 /** Personal app folders whose app the owner uninstalled, with the fingerprint each had then. */
@@ -357,7 +383,8 @@ function sourceConfig(source: AppSource): string {
 }
 
 function cwdWithin(cwd: string, root: string): boolean {
-  return cwd === root || cwd.startsWith(`${root}${sep}`)
+  // A whole drive (`D:\`) or `/` already ends with the separator.
+  return cwd === root || cwd.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)
 }
 
 /** Deletes a folder, its read-only parts too (Go keeps its module cache read-only). */
@@ -384,13 +411,8 @@ function refusal(error: unknown): never {
 }
 
 function readOffList(path: string): string[] {
-  if (!existsSync(path)) return []
-  try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown
-    return Array.isArray(raw) ? raw.filter(isAppId) : []
-  } catch {
-    return []
-  }
+  const raw = readStateFile(path, [])
+  return Array.isArray(raw) ? raw.filter(isAppId) : []
 }
 
 /** The uninstalled personal app folders (`PERSONAL_REMOVED_FILE`). */
@@ -411,7 +433,7 @@ function readRemovedFolders(path: string): Map<string, string> {
 
 function sidecarEnv(
   base: Readonly<Record<string, string | undefined>>,
-  grants: readonly AppPermissionGrant[]
+  grants: readonly string[]
 ): Record<string, string> {
   const env: Record<string, string> = {}
   const granted = grants.flatMap((grant) => GRANT_ENV_KEEP[grant] ?? [])
@@ -543,6 +565,9 @@ export function createAppPackagesHost(
     now?: () => number
     execPath?: string
     env?: Readonly<Record<string, string | undefined>>
+    /** Settles, soon and either way, once `env` holds the login shell's PATH; sidecars wait for it. */
+    envReady?: Promise<void>
+    platform?: NodeJS.Platform
     spawn?: Spawn
     /** Built-in sources; Adea's own by default. */
     builtInSources?: readonly AppSource[]
@@ -564,7 +589,9 @@ export function createAppPackagesHost(
     personalRoot?: string | null
     /** Started with safe mode (`--safe-mode`): only Adea's own apps load or run. */
     safeMode?: boolean
-    /** Tells the window something changed (`APP_PACKAGES_CHANGED_EVENT`). */
+    /** How long a download may bring nothing in before it is given up (tests shorten it). */
+    stalledMs?: number
+    /** Tells every window something changed (`APP_PACKAGES_CHANGED_EVENT`). */
     publish?: (event: string, payload: unknown) => void
   }>
 ) {
@@ -590,8 +617,16 @@ export function createAppPackagesHost(
     root: options.root,
     fetch: options.fetch,
     now: options.now ? () => new Date(options.now!()) : undefined,
+    stalledMs: options.stalledMs,
   })
-  installer.recover()
+  try {
+    installer.recover()
+  } catch (error) {
+    // ADEA starts without its installed apps rather than not at all; their files stay.
+    console.warn(`[app-packages] installed apps were not read: ${(error as Error).message}`)
+  }
+  const secretMaxBytes =
+    (options.platform ?? process.platform) === 'win32' ? WINDOWS_SECRET_MAX_BYTES : SECRET_MAX_BYTES
   const sources = createAppSourceStore({
     root: options.root,
     builtIn: options.builtInSources ?? builtInAppSources(options.releaseBase),
@@ -603,6 +638,8 @@ export function createAppPackagesHost(
   const secretService = options.secretService ?? APP_SECRET_SERVICE
   const offFile = join(options.root, APPS_OFF_FILE)
   const off = new Set<string>(readOffList(offFile))
+  /** Installed, but no window has put them in its rail yet. */
+  const justInstalled = new Set<string>()
   const trust = createAppTrustStore(options.root)
   const policyPath =
     options.policyPath === undefined
@@ -612,20 +649,37 @@ export function createAppPackagesHost(
   const safeModeFile = join(options.root, SAFE_MODE_FILE)
   let safeModeOn = options.safeMode === true || existsSync(safeModeFile)
   const personalRoot = options.personalRoot ?? null
-  /** Each personal app folder's fingerprint when it was last installed (or found broken). */
+  /** Each personal app folder's fingerprint when it was last installed (or left out). */
   const personalSeen = new Map<string, string>()
+  /** The personal app folders that didn't install, and what the windows were last told of them. */
+  const personalSkips = new Map<string, PersonalAppSkip>()
+  let personalSkipsTold = '[]'
+  /** The reads of the personal apps folder, one after another. */
+  let personalSync: Promise<readonly string[]> = Promise.resolve([])
+  /** Pasted catalogs still being read: each is stored as a source once it gave a catalog. */
+  const addingSources = new Map<string, AppSource>()
   const personalRemovedFile = join(options.root, PERSONAL_REMOVED_FILE)
   /** Folders whose app the owner uninstalled: they install again once their files change. */
   const personalRemoved = readRemovedFolders(personalRemovedFile)
-  const catalogs = new Map<string, Readonly<{ catalog: CatalogBody; verified: boolean }>>()
+  const catalogs = new Map<
+    string,
+    Readonly<{ catalog: CatalogBody; verified: boolean; digest: string }>
+  >()
   const refreshing = new Map<string, Promise<void>>()
   const knownRevocations = new Map<string, readonly CatalogRevocation[]>()
   for (const source of sources.list()) {
-    const checkpoint = installer.catalogCheckpoint(source.id)
-    if (checkpoint.revoked.length > 0) knownRevocations.set(source.id, checkpoint.revoked)
+    try {
+      const { revoked } = installer.catalogCheckpoint(source.id)
+      if (revoked.length > 0) knownRevocations.set(source.id, revoked)
+    } catch {
+      break
+    }
   }
   const statuses = new Map<string, AppSourceStatus>()
   const progress = new Map<string, { bytes: number; total: number }>()
+  /** The running downloads the owner can cancel: installs and updates by app, and pasted links. */
+  const downloads = new Map<string, AbortController>()
+  const linkDownloads = new Set<AbortController>()
   const sidecars = new Map<
     string,
     {
@@ -685,7 +739,11 @@ export function createAppPackagesHost(
     const early = sourceStatus(source)
     if (early === 'not_set_up' || early === 'needs_token') return
     const config = sourceConfig(source)
-    installer.recordCatalogCheck(source.id, config, options.now?.() ?? Date.now())
+    try {
+      installer.recordCatalogCheck(source.id, config, options.now?.() ?? Date.now())
+    } catch {
+      // Not saved (a full disk): the catalog is read again sooner.
+    }
     let raw: unknown
     try {
       raw = await fetchJson(source.catalogUrl, {
@@ -705,7 +763,7 @@ export function createAppPackagesHost(
       )
       return
     }
-    const current = sources.get(source.id)
+    const current = sources.get(source.id) ?? addingSources.get(source.id)
     if (!requestIsCurrent() || current === undefined || sourceConfig(current) !== config) return
     const checkpoint = installer.catalogCheckpoint(source.id)
     const verified = verifyCatalog(raw, {
@@ -721,11 +779,22 @@ export function createAppPackagesHost(
       statuses.set(source.id, 'invalid')
       return
     }
-    const catalog = verified.value.catalog
+    const { catalog, digest, skipped } = verified.value
+    if (skipped.length > 0 && catalogs.get(source.id)?.digest !== digest)
+      console.warn(
+        `[app-packages] ${source.id}: left out ${skipped.length} app(s) this ADEA can't read: ${skipped
+          .slice(0, 20)
+          .map((entry) => `${entry.id ?? `entry ${entry.index}`} ${entry.version ?? ''}`.trim())
+          .join(', ')}`
+      )
     // An unsigned catalog's sequence proves nothing, so it never raises the replay floor.
     if (verified.value.verified) {
-      installer.recordCatalog(source.id, catalog.sequence, verified.value.digest, catalog.revoked)
       knownRevocations.set(source.id, catalog.revoked)
+      try {
+        installer.recordCatalog(source.id, catalog.sequence, digest, catalog.revoked)
+      } catch {
+        // Not saved (a full disk): this session still holds to it, and the next read saves it.
+      }
     }
     catalogs.set(source.id, verified.value)
     statuses.set(source.id, 'ready')
@@ -753,19 +822,37 @@ export function createAppPackagesHost(
     if (joined && statuses.get(source.id) === 'unreachable') await refreshSource(source)
   }
 
+  /** Every window loads what changed; a pop-out would keep views whose files are gone. */
+  function announce(...ids: readonly string[]): void {
+    if (ids.length > 0) options.publish?.(APP_PACKAGES_CHANGED_EVENT, { ids })
+  }
+
   function applyRevocations(): void {
+    const removed: string[] = []
     for (const app of installer.list()) {
       const adea = adeaRevocation(app.id, app.version)
       const revocation = adea ?? sourceRevocation(app.source, app.id, app.version)
       if (!revocation) continue
       stopSidecars(app.id)
-      installer.uninstall(app.id, {
-        keepData: true,
-        revoke: true,
-        revocation: { reason: revocation.reason, ...(adea ? { removedByAdea: true } : {}) },
-      })
-      trust.setFullAccess(app.id, false)
+      noteSecretAuthor(app)
+      try {
+        installer.uninstall(app.id, {
+          keepData: true,
+          revoke: true,
+          revocation: {
+            name: app.manifest.name,
+            reason: revocation.reason,
+            ...(adea ? { removedByAdea: true } : {}),
+          },
+        })
+        trust.setFullAccess(app.id, false)
+        removed.push(app.id)
+      } catch {
+        // Not saved (a full disk): a revoked app never loads, is never served and never starts, so
+        // the others go on; the next check removes it.
+      }
     }
+    announce(...removed)
   }
 
   function adeaSources(): readonly AppSource[] {
@@ -907,69 +994,114 @@ export function createAppPackagesHost(
    * doesn't make a valid package is skipped and its last good install stays. Returns the ids that
    * changed.
    */
-  function syncPersonalApps(): string[] {
+  function syncPersonalApps(): Promise<readonly string[]> {
+    personalSync = personalSync.then(readPersonalApps, readPersonalApps)
+    return personalSync
+  }
+
+  async function readPersonalApps(): Promise<readonly string[]> {
     if (personalRoot === null) return []
     const changed = new Set<string>()
     const folders = personalAppFolders(personalRoot)
     const present = new Set(folders)
     for (const dir of personalSeen.keys()) if (!present.has(dir)) personalSeen.delete(dir)
-    for (const app of installer.list()) {
-      if (!personal(app) || present.has(app.origin!)) continue
-      removePersonal(app.id)
-      changed.add(app.id)
-      // Another folder may hold the same app: the one it was moved to, or a copy.
-      personalSeen.clear()
-    }
+    for (const dir of personalSkips.keys()) if (!present.has(dir)) personalSkips.delete(dir)
+    // Another folder may hold an app whose own is gone: the one it was moved to, or a copy. That
+    // folder takes the app over as it is, with its off switch.
+    if (installer.list().some(lost)) personalSeen.clear()
     for (const dir of folders) {
       const fingerprint = folderFingerprint(dir)
       if (personalSeen.get(dir) === fingerprint) continue
       personalSeen.set(dir, fingerprint)
+      personalSkips.delete(dir)
       if (personalRemoved.get(dir) === fingerprint) continue
       let staged: StagedPackage
       try {
         staged = installer.stageFolder(dir)
-      } catch {
+      } catch (error) {
+        // Not an app yet, or a full disk or a file in use: it is read again next time.
+        personalSeen.delete(dir)
+        skipPersonal(dir, error as Error)
         continue
       }
       const { manifest } = staged
       const mine = installer.get(manifest.id)
-      if (
-        // An app from a catalog, or another personal folder with the same id, keeps its place.
-        (mine &&
-          (mine.source !== LOCAL_SOURCE_ID ||
-            mine.sha256 === staged.sha256 ||
-            (personal(mine) && mine.origin !== dir))) ||
-        !policyAllows(policy, LOCAL_SOURCE_ID, manifest.id) ||
-        adeaRevocation(manifest.id, manifest.version) ||
-        compareSemver(manifest.minAdea, options.adeaVersion) > 0
-      ) {
+      const kept = mine && !lost(mine) ? mine : undefined
+      const installed = kept?.source === LOCAL_SOURCE_ID && kept.sha256 === staged.sha256
+      const refused = installed
+        ? undefined
+        : // An app from a catalog, or another personal folder with the same id, keeps its place.
+          kept && (kept.source !== LOCAL_SOURCE_ID || (personal(kept) && kept.origin !== dir))
+          ? 'id_taken'
+          : !policyAllows(policy, LOCAL_SOURCE_ID, manifest.id)
+            ? 'policy'
+            : adeaRevocation(manifest.id, manifest.version)
+              ? 'revoked'
+              : compareSemver(manifest.minAdea, options.adeaVersion) > 0
+                ? 'adea_too_old'
+                : undefined
+      if (installed || refused) {
         installer.discardStaged(staged.token)
+        if (refused) skipPersonal(dir, refused)
         continue
       }
-      stopSidecars(manifest.id)
+      await endSidecars(manifest.id)
       try {
         installer.commitStaged(staged.token, {
           source: LOCAL_SOURCE_ID,
           grants: manifest.permissions,
         })
-      } catch {
+      } catch (error) {
+        // Not saved (a full disk): the next look tries this build again.
+        personalSeen.delete(dir)
+        skipPersonal(dir, error as Error)
         continue
       }
-      if (!mine) setEnabled(manifest.id, true)
+      dropOthersSecrets(manifest.id)
+      if (!mine)
+        try {
+          setEnabled(manifest.id, true)
+        } catch {
+          // It is installed; it stays off until the owner turns it on.
+        }
       changed.add(manifest.id)
       // The folder holds one app: a new id in its manifest replaces the old one.
       for (const app of installer.list()) {
         if (!personal(app) || app.origin !== dir || app.id === manifest.id) continue
-        removePersonal(app.id)
-        changed.add(app.id)
+        if (removePersonal(app)) changed.add(app.id)
       }
     }
+    for (const app of installer.list()) if (lost(app) && removePersonal(app)) changed.add(app.id)
     return [...changed]
   }
 
-  function removePersonal(id: string): void {
-    stopSidecars(id)
-    installer.uninstall(id, { keepData: true })
+  function personalSkipped(): readonly PersonalAppSkip[] {
+    return [...personalSkips.values()].toSorted((a, b) => (a.folder < b.folder ? -1 : 1))
+  }
+
+  function skipPersonal(dir: string, why: PersonalAppSkip['reason'] | Error): void {
+    const folder = basename(dir)
+    if (why instanceof InstallError) {
+      const detail = why.message.slice(why.code.length + 2)
+      personalSkips.set(dir, { folder, reason: why.code, ...(detail ? { detail } : {}) })
+    } else personalSkips.set(dir, { folder, reason: why instanceof Error ? 'folder_invalid' : why })
+  }
+
+  /** Whether it was removed; one that can't be saved now (a full disk) goes at a later look. */
+  function removePersonal(app: InstalledApp): boolean {
+    stopSidecars(app.id)
+    noteSecretAuthor(app)
+    try {
+      installer.uninstall(app.id, { keepData: true })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** A personal app whose folder the owner removed or renamed. */
+  function lost(app: InstalledApp): boolean {
+    return personal(app) && folderGone(app.origin!)
   }
 
   /**
@@ -984,8 +1116,15 @@ export function createAppPackagesHost(
       // A folder ADEA can't write to still works for apps the owner puts there.
     }
     return watchPersonalApps(personalRoot, () => {
-      const ids = syncPersonalApps()
-      if (ids.length > 0) options.publish?.(APP_PACKAGES_CHANGED_EVENT, { ids })
+      void syncPersonalApps().then(
+        (ids) => {
+          const skips = JSON.stringify(personalSkipped())
+          if (ids.length === 0 && skips === personalSkipsTold) return
+          personalSkipsTold = skips
+          options.publish?.(APP_PACKAGES_CHANGED_EVENT, { ids })
+        },
+        (error) => console.warn('[app-packages] personal apps were not read', error)
+      )
     })
   }
 
@@ -1014,11 +1153,14 @@ export function createAppPackagesHost(
       const path = join(folder, name)
       try {
         writeFileSync(path, archive, { flag: 'wx', mode: 0o644 })
+        writeFileSync(`${path}.sha256`, `${sha256}  ${name}\n`, { mode: 0o644 })
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+        // A full disk leaves the first part of a file under its real name.
+        rmSync(path, { force: true })
+        rmSync(`${path}.sha256`, { force: true })
         throw new Error('export_failed', { cause: error })
       }
-      writeFileSync(`${path}.sha256`, `${sha256}  ${name}\n`, { mode: 0o644 })
       return { archive: path, sha256, bytes: archive.length }
     }
     throw new Error('export_failed')
@@ -1111,15 +1253,17 @@ export function createAppPackagesHost(
       safeMode: { on: safeModeOn, forced: options.safeMode === true },
       ...(windowsSandbox ? { windowsSandbox } : {}),
       revoked: installer.revokedRemovals(),
+      personalSkipped: personalSkipped(),
     }
   }
 
   function installedState(
     app: InstalledApp
-  ): Pick<AppLibraryApp, 'installed' | 'installedPermissions' | 'fullAccess'> {
+  ): Pick<AppLibraryApp, 'installed' | 'installedPermissions' | 'fullAccess' | 'damaged'> {
     return {
       installed: { version: app.version, grants: app.grants },
       installedPermissions: app.manifest.permissions,
+      ...(installer.verify(app.id).ok ? {} : { damaged: true as const }),
       ...(appRuntime(app.source) === 'frame' ? { fullAccess: runtimeOf(app) === 'page' } : {}),
     }
   }
@@ -1175,7 +1319,11 @@ export function createAppPackagesHost(
         throw new Error('app_not_available')
     }
     checkCurrent()
+    // Another window's install of this app: its progress stays its own.
+    if (progress.has(id)) throw new Error('busy')
     progress.set(id, { bytes: 0, total: entry.bytes })
+    const download = new AbortController()
+    downloads.set(id, download)
     try {
       return await installer.install({
         entry,
@@ -1184,6 +1332,7 @@ export function createAppPackagesHost(
         auth: sources.auth(source),
         grants,
         onProgress: (bytes, total) => progress.set(id, { bytes, total }),
+        signal: download.signal,
         beforeCommit: async () => {
           checkCurrent()
           if (!previous) return
@@ -1193,6 +1342,7 @@ export function createAppPackagesHost(
       })
     } finally {
       progress.delete(id)
+      downloads.delete(id)
     }
   }
 
@@ -1210,9 +1360,10 @@ export function createAppPackagesHost(
     if (!entry) throw new Error('app_not_available')
     keepFullAccess(input.id, input.source, entry.url)
     await installFrom(input.source, input.id, input.grants)
+    dropOthersSecrets(input.id)
     recordTrust(input.source, entry.publisher, entry.url)
-    // Installing turns an app on, as the rail does.
-    setEnabled(input.id, true)
+    switchOn(input.id)
+    announce(input.id)
     return state()
   }
 
@@ -1244,6 +1395,7 @@ export function createAppPackagesHost(
       [...current.grants.filter((grant) => entry.permissions.includes(grant)), ...asked],
       current
     )
+    announce(id)
     return state()
   }
 
@@ -1262,7 +1414,8 @@ export function createAppPackagesHost(
     const app = installer.get(id)
     const stopped = stopSidecars(id)
     // Secrets live outside the data folder; "delete data" takes them too. Read before the folder goes.
-    const secretKeys = keepData || !installer.get(id) ? [] : secretNames(id)
+    const secretKeys = keepData || !app ? [] : secretNames(id)
+    if (keepData && app) noteSecretAuthor(app)
     installer.uninstall(id, { keepData })
     if (app?.origin && personal(app)) {
       // The folder is the owner's and stays, so it must not install by itself at the next start.
@@ -1271,18 +1424,53 @@ export function createAppPackagesHost(
       writeFileDurably(personalRemovedFile, JSON.stringify(Object.fromEntries(personalRemoved)))
     }
     trust.setFullAccess(id, false)
+    justInstalled.delete(id)
     if (!keepData) {
-      for (const key of secretKeys) {
-        try {
-          options.vault.delete(secretService, `${id}/${key}`)
-        } catch {
-          // The credential store is unavailable; the entry is unreachable without the app anyway.
-        }
-      }
+      deleteSecrets(id, secretKeys)
       setEnabled(id, true)
       void removeData(id, stopped)
     }
+    announce(id)
     return state()
+  }
+
+  function deleteSecrets(id: string, keys: readonly string[]): void {
+    for (const key of keys) {
+      try {
+        options.vault.delete(secretService, `${id}/${key}`)
+      } catch {
+        // The credential store is unavailable; nothing reads an entry the app doesn't list.
+      }
+    }
+  }
+
+  /** An app that filled its storage, or a full disk, must not keep the app from being removed. */
+  function noteSecretAuthor(app: InstalledApp): void {
+    const keys = secretNames(app.id)
+    if (keys.length === 0) return
+    try {
+      storage.set(app.id, SECRET_AUTHOR_KEY, secretAuthor(app))
+    } catch {
+      deleteSecrets(app.id, keys)
+      try {
+        storage.delete(app.id, SECRET_INDEX_KEY)
+      } catch {
+        // The names stay listed; the keys themselves are gone.
+      }
+    }
+  }
+
+  /**
+   * Kept data waits for the same app to come back. The keys the owner typed for it do too, but an
+   * app from somewhere else that takes its id doesn't get them.
+   */
+  function dropOthersSecrets(id: string): void {
+    const app = installer.get(id)
+    const author = storage.get(id, SECRET_AUTHOR_KEY)
+    if (!app || typeof author !== 'string' || author === secretAuthor(app)) return
+    deleteSecrets(id, secretNames(id))
+    storage.delete(id, SECRET_INDEX_KEY)
+    storage.delete(id, SECRET_AUTHOR_KEY)
   }
 
   /**
@@ -1296,6 +1484,7 @@ export function createAppPackagesHost(
     if (on && !policy.fullAccess) throw new Error('blocked_by_policy')
     trust.setFullAccess(id, on)
     stopSidecars(id)
+    announce(id)
     return state()
   }
 
@@ -1303,6 +1492,7 @@ export function createAppPackagesHost(
     installer.setGrants(id, grants)
     // A sidecar started under wider grants doesn't keep running under narrower ones.
     stopSidecars(id)
+    announce(id)
     return state()
   }
 
@@ -1374,6 +1564,12 @@ export function createAppPackagesHost(
       fail('already_installed')
   }
 
+  /** Cancels an app's running install or update, or without an id the pasted link being read. */
+  function cancel(id?: string): void {
+    if (id !== undefined) downloads.get(id)?.abort()
+    else for (const download of linkDownloads) download.abort()
+  }
+
   /**
    * A link the owner pasted. A `.json` link is a catalog: it is read and, when that works, stays as
    * an unsigned source. Anything else is one package archive (.tar.gz with `adea-app.json` inside): it is
@@ -1392,20 +1588,34 @@ export function createAppPackagesHost(
       if (!source) throw new Error('link_invalid')
       if (policy.sources && !policy.sources.has(source.id)) throw new Error('blocked_by_policy')
       const existing = sources.list().find((item) => item.catalogUrl === source.catalogUrl)
-      if (!existing) sources.add(source, null)
+      if (!existing) addingSources.set(source.id, source)
       await readForOwner(existing ?? source)
       const status = sourceStatus(existing ?? source)
-      if (status !== 'ready') {
+      if (!existing) {
+        if (addingSources.get(source.id) !== source) throw new Error('cancelled')
+        addingSources.delete(source.id)
         // A link that gave no catalog isn't kept: the App Library has no other way to drop it.
-        if (!existing) removeSource(source.id)
-        throw new Error(status === 'invalid' ? 'catalog_unreadable' : status)
+        if (status === 'ready') sources.add(source, null)
+        else forgetCatalog(source.id)
       }
+      if (status !== 'ready') throw new Error(status === 'invalid' ? 'catalog_unreadable' : status)
       return { kind: 'source', state: state() }
     }
     await readAdeaRevocations()
-    const staged = await installer.stageLink({ url: url.toString() }).catch(refusal)
+    const download = new AbortController()
+    linkDownloads.add(download)
+    const staged = await installer
+      .stageLink({ url: url.toString(), signal: download.signal })
+      .catch(refusal)
+      .finally(() => linkDownloads.delete(download))
     checkStaged(staged)
     return { kind: 'package', preview: preview(staged, LINK_SOURCE_ID) }
+  }
+
+  /** The owner closed Install from link: a catalog still being read from `link` isn't added. */
+  function cancelLink(link: string): void {
+    const id = sourceFromCatalogLink(link.trim())?.id
+    if (id !== undefined && addingSources.delete(id)) forgetCatalog(id)
   }
 
   /** A local folder the owner picked (their own app): copied in, checked and staged for consent. */
@@ -1436,13 +1646,17 @@ export function createAppPackagesHost(
     const { id } = staged.manifest
     await endSidecars(id)
     keepFullAccess(id, source, origin)
+    const replaced = installer.get(id)
+    if (replaced) noteSecretAuthor(replaced)
     try {
       installer.commitStaged(token, { source, grants })
     } catch (error) {
       refusal(error)
     }
+    dropOthersSecrets(id)
     recordTrust(source, publisher, origin)
-    setEnabled(id, true)
+    switchOn(id)
+    announce(id)
     return state()
   }
 
@@ -1454,10 +1668,14 @@ export function createAppPackagesHost(
   function removeSource(id: string): AppLibraryState {
     if (installer.list().some((app) => app.source === id)) throw new Error('source_in_use')
     sources.remove(id)
+    forgetCatalog(id)
+    return state()
+  }
+
+  function forgetCatalog(id: string): void {
     refreshing.delete(id)
     catalogs.delete(id)
     statuses.delete(id)
-    return state()
   }
 
   function installedModules(): readonly InstalledApp[] {
@@ -1466,7 +1684,7 @@ export function createAppPackagesHost(
 
   /** Installed module apps whose files still verify, for the window to import. */
   async function loadable(): Promise<readonly LoadableApp[]> {
-    syncPersonalApps()
+    if (personalRoot !== null) await syncPersonalApps()
     await readLoadRevocations(installedModules())
     return installedModules().flatMap((app) => {
       const entry = app.manifest.module?.entry
@@ -1481,9 +1699,11 @@ export function createAppPackagesHost(
       const base = `${APP_ROUTE_PREFIX}${app.id}/${app.version}/`
       const runtime = runtimeOf(app)
       const file = (path: string) => base + path.split('/').map(encodeURIComponent).join('/')
-      // A folder install can change without a new version (personal apps reinstall on every
+      // A folder or link install can change without a new version (personal apps reinstall on every
       // edit): its module and stylesheet URLs carry the package hash so the window imports anew.
-      const revision = app.source === LOCAL_SOURCE_ID ? `?rev=${app.sha256.slice(0, 16)}` : ''
+      const revision = [LOCAL_SOURCE_ID, LINK_SOURCE_ID].includes(app.source)
+        ? `?rev=${app.sha256.slice(0, 16)}`
+        : ''
       return [
         {
           id: app.id,
@@ -1494,9 +1714,10 @@ export function createAppPackagesHost(
           ...(css ? { css: file(css) + revision } : {}),
           base,
           grants: app.grants,
+          ...(justInstalled.has(app.id) ? { justInstalled: true } : {}),
           ...(app.manifest.settings ? { settings: app.manifest.settings } : {}),
           runtime,
-          ...(runtime === 'frame' ? { frame: base + FRAME_DOCUMENT } : {}),
+          ...(runtime === 'frame' ? { frame: base + framePath(app.id) } : {}),
           ...(app.manifest.icon ? { icon: file(app.manifest.icon) } : {}),
           ...(app.manifest.railIcon ? { railIcon: file(app.manifest.railIcon) } : {}),
         },
@@ -1578,7 +1799,7 @@ export function createAppPackagesHost(
 
   /**
    * Answers `/__apps/<id>/<version>/<path>`; any other path or an unverified file is a 404.
-   * `/__apps/<id>/<version>/__frame` is a framed app's frame document, built for `origin` (the
+   * `/__apps/<id>/<version>/__frame/<key>` is a framed app's frame document, built for `origin` (the
    * shell's own), under a policy made from the app's grants.
    */
   function serve(pathname: string, origin?: string): Response {
@@ -1593,7 +1814,7 @@ export function createAppPackagesHost(
     } catch {
       return notFound()
     }
-    const frame = path === FRAME_DOCUMENT
+    const frame = path === framePath(id)
     if (!frame && !isPackagePath(path)) return notFound()
     const app = installer.get(id)
     if (
@@ -1665,7 +1886,7 @@ export function createAppPackagesHost(
       checkSecretKey(id, key)
       if (typeof value !== 'string' || value === '' || value.includes('\0'))
         throw new Error('secret_value_invalid')
-      if (Buffer.byteLength(value) > SECRET_MAX_BYTES) throw new Error('secret_value_too_large')
+      if (Buffer.byteLength(value) > secretMaxBytes) throw new Error('secret_value_too_large')
       const names = secretNames(id)
       if (names.some((name) => name !== key && appSecretEnvName(name) === appSecretEnvName(key)))
         throw new Error('secret_key_invalid')
@@ -1717,6 +1938,7 @@ export function createAppPackagesHost(
   /** Turning an app off in the rail stops its sidecars and keeps it from agents until it's on. */
   function setEnabled(id: string, enabled: boolean): void {
     if (!isAppId(id)) throw new Error('id_invalid')
+    justInstalled.delete(id)
     if (enabled === !off.has(id)) return
     if (enabled) off.delete(id)
     else {
@@ -1727,6 +1949,15 @@ export function createAppPackagesHost(
       mode: 0o600,
       directoryMode: 0o700,
     })
+  }
+
+  /**
+   * Installing turns an app on. The rail is the window's, and the page that asked may be gone by
+   * now, so the app is handed over as just installed until a window says it is on.
+   */
+  function switchOn(id: string): void {
+    setEnabled(id, true)
+    justInstalled.add(id)
   }
 
   /** Installed apps whose app-scoped sidecar offers agents an MCP server, and are on. */
@@ -1767,7 +1998,8 @@ export function createAppPackagesHost(
    */
   async function startSidecar(id: string, project?: string): Promise<SidecarState> {
     const installed = installer.get(id)
-    if (installed?.manifest.sidecar && !off.has(id)) await readLoadRevocations([installed])
+    if (installed?.manifest.sidecar && !off.has(id))
+      await Promise.all([options.envReady, readLoadRevocations([installed])])
     const app = installer.get(id)
     const sidecar = app?.manifest.sidecar
     if (
@@ -1805,8 +2037,12 @@ export function createAppPackagesHost(
       ...(root ? ['--root', root] : []),
     ]
     const dataDir = installer.dataDir(app.id)
+    const sandboxed = runtimeOf(app) === 'frame' && !sidecarRunsUnsandboxed(app.grants)
     const env = withTelemetryOptOut({
-      ...sidecarEnv(options.env ?? process.env, app.grants),
+      ...sidecarEnv(
+        options.env ?? process.env,
+        sandboxed ? app.grants : Object.keys(GRANT_ENV_KEEP)
+      ),
       ...secretEnv(app.id),
       ADEA_APP_ID: app.id,
       ADEA_APP_DATA_DIR: dataDir,
@@ -1843,7 +2079,7 @@ export function createAppPackagesHost(
         confine?: (info: Readonly<Record<string, unknown>>) => Record<string, unknown>
         release?: () => void
       } = { argv, env }
-      if (sandbox?.platform && runtimeOf(app) === 'frame' && !sidecarRunsUnsandboxed(app.grants)) {
+      if (sandbox?.platform && sandboxed) {
         try {
           launch = await sandbox.wrap({
             argv,
@@ -1994,6 +2230,12 @@ export function createAppPackagesHost(
     return state()
   }
 
+  /** The owner removed these projects: their sidecars don't keep running in the folders. */
+  function releaseProjects(ids: readonly string[]): void {
+    for (const { app, project, root } of sidecars.values())
+      if (root !== undefined && project && ids.includes(project)) stopSidecar(app, project)
+  }
+
   /** Stops an app's sidecars, or every one; returns those still on their way out. */
   function stopSidecars(id?: string): readonly SidecarProcess[] {
     const stopped: SidecarProcess[] = []
@@ -2038,6 +2280,8 @@ export function createAppPackagesHost(
       }),
     ])
     clearTimeout(timer)
+    // The app's open view may have asked for one meanwhile, of the version that is going.
+    stopSidecars(id)
   }
 
   return Object.freeze({
@@ -2049,7 +2293,9 @@ export function createAppPackagesHost(
     setGrants,
     addSource,
     removeSource,
+    cancel,
     addLink,
+    cancelLink,
     stageFolder,
     installStaged,
     discardStaged,
@@ -2072,6 +2318,7 @@ export function createAppPackagesHost(
     stopSidecar,
     startMcpSidecars,
     mcpServers,
+    releaseProjects,
     endSidecars,
     /**
      * Stops every sidecar and resolves once each has exited; the shell's quit path waits for it
@@ -2096,6 +2343,13 @@ function trustKey(source: string, publisher: string, origin: string | undefined)
     publisher,
     ...(repository ? { repository } : origin && source === LINK_SOURCE_ID ? { origin } : {}),
   })
+}
+
+/** Who an app's secrets were given to: its catalog, or for a link or a release where it came from. */
+function secretAuthor(app: InstalledApp): string {
+  return app.source === LINK_SOURCE_ID || app.source === THIRD_PARTY_SOURCE_ID
+    ? trustKey(app.source, app.manifest.publisher, app.origin)
+    : app.source
 }
 
 /** Whether a package is another release from the repository the installed app of its id came from. */
@@ -2149,6 +2403,13 @@ export function appPackagesCommands(
       return host.setSafeMode(args.on, args.session === true)
     },
     app_packages_set_up_windows_sandbox: () => host.setUpWindowsSandbox().catch(refusal),
+    app_packages_set_grants: (args) => {
+      try {
+        return host.setGrants(stringArg(args, 'id'), grantsFrom(args?.grants))
+      } catch (error) {
+        return refusal(error)
+      }
+    },
     app_packages_set_full_access: (args) => {
       if (typeof args?.on !== 'boolean') throw new Error('on_invalid')
       try {
@@ -2166,8 +2427,11 @@ export function appPackagesCommands(
         return refusal(error)
       }
     },
+    // Cancels an app's running install or update, or without an id a pasted link being read.
+    app_packages_cancel: (args) => host.cancel(optionalString(args, 'id')),
     // A pasted link: a catalog becomes an unsigned source, a package archive is staged for consent.
     app_packages_add_link: (args) => host.addLink(stringArg(args, 'url')),
+    app_packages_cancel_link: (args) => host.cancelLink(stringArg(args, 'url')),
     // A folder the owner picked with the desktop's folder picker. The window names the path only;
     // the shell reads, copies and hashes the files itself.
     app_packages_stage_folder: (args) => host.stageFolder(stringArg(args, 'path')),

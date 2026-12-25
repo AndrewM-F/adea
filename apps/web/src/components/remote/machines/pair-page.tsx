@@ -111,15 +111,19 @@ export function PairPage(props: { workspaceId?: string | undefined }) {
       if (alive) setBusy(false)
     }
   }
+  /** A link names its workspace, and only one of this account's own can answer. */
+  const pairNamed = (workspaceId: string, workspaceCode: string) => {
+    if (workspaces.latest?.some((entry) => entry.id === workspaceId))
+      void pair(workspaceId, workspaceCode)
+    else setNotice('This account is not in that workspace. Sign in with the account it uses.')
+  }
   // A scanned code names its workspace, so there is nothing left to choose: ask at once.
   createEffect(
     () => ({ list: workspaces.latest, link: opened() }),
     ({ list, link }) => {
       if (!list || link?.state !== 'ok' || !link.workspaceId) return
       setOpened(undefined)
-      if (list.some((entry) => entry.id === link.workspaceId))
-        void pair(link.workspaceId, link.code)
-      else setNotice('This account is not in that workspace. Sign in with the account it uses.')
+      pairNamed(link.workspaceId, link.code)
     }
   )
   onSettled(() => {
@@ -132,7 +136,7 @@ export function PairPage(props: { workspaceId?: string | undefined }) {
     const read = readPairingInput(typed(), window.location.origin)
     if (read.state !== 'ok') return setNotice(REFUSED[read.state])
     const target = read.workspaceId ?? workspace()?.id
-    if (target) void pair(target, read.code)
+    if (target) pairNamed(target, read.code)
   }
   const waiting = () => {
     const now = pairing()

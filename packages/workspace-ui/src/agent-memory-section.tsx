@@ -29,6 +29,7 @@ import { Pencil, Plus, Sparkles, Trash2 } from '@lucide/solid'
 import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
 import { createClientRequestId } from './request-id'
+import { deviceDateFormat } from './device-date-format'
 
 /** The longest fact one Agent keeps, as the store bounds it. */
 export const AGENT_MEMORY_TEXT_MAX = 2_000
@@ -54,19 +55,23 @@ export type AgentMemoryService = Readonly<{
   reset(agentId: string): Promise<AgentMemoryView>
 }>
 
-const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
-const DAY_YEAR = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-})
+const DAY = deviceDateFormat('memory-day', { month: 'short', day: 'numeric' }, 'en-US')
+const DAY_YEAR = deviceDateFormat(
+  'memory-day-year',
+  {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  },
+  'en-US'
+)
 
 /** "today", "Dec 12", or "Dec 12, 2025" for another year. */
 export function memoryDate(iso: string, now = new Date()): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
   if (date.toDateString() === now.toDateString()) return 'today'
-  return (date.getFullYear() === now.getFullYear() ? DAY : DAY_YEAR).format(date)
+  return (date.getFullYear() === now.getFullYear() ? DAY : DAY_YEAR)().format(date)
 }
 
 /**

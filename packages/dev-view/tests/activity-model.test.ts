@@ -34,6 +34,21 @@ function run(overrides: Partial<HarnessRun>): HarnessRun {
 const NOW = Date.parse('2026-09-19T12:00:00Z')
 
 describe('activity rows', () => {
+  test('a run held by a question alone waits for input, not an approval', () => {
+    const held = [{ requestId: 'r' }] as never
+    const asking = run({
+      state: 'awaiting_approval',
+      pendingQuestion: { prompt: 'Which one?', requestedAt: '2026-09-19T11:59:00Z' },
+    })
+    expect(activityRows([asking], NOW)[0]).toMatchObject({
+      state: 'awaiting_input',
+      attention: true,
+    })
+    expect(activityRows([{ ...asking, pendingApprovals: held }], NOW)[0]!.state).toBe(
+      'awaiting_approval'
+    )
+  })
+
   test('attention runs sort first, then running, then terminal', () => {
     const rows = activityRows(
       [

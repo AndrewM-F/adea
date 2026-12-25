@@ -1,5 +1,6 @@
 // What a call's output holds for its line: text, an exit code, web results, a stack trace.
 import { describe, expect, test } from 'bun:test'
+import { startCpuBound } from '../../types/tests/support/cpu-time'
 
 import {
   callExitCode,
@@ -57,6 +58,13 @@ describe('call output', () => {
     expect(looksLikeStack(stack)).toBe(true)
     expect(looksLikeStack('Error: boom')).toBe(false)
     expect(firstLine('\n  Error: boom\nmore')).toBe('Error: boom')
+  })
+
+  test('output with thousands of blank lines is checked for a stack trace at once', () => {
+    const stop = startCpuBound()
+    expect(looksLikeStack(`start${'\n'.repeat(60_000)}end`)).toBe(false)
+    expect(stop()).toBeLessThan(1_000)
+    expect(looksLikeStack('E\n\n  at a (x:1)\n\n  at b (y:2)\n\n\tat c (native)')).toBe(true)
   })
 
   test('reads search results from grep lines, a file list or result objects, and nothing else', () => {

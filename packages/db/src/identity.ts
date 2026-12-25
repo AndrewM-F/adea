@@ -9,14 +9,19 @@ import {
 } from './control-plane-identifiers'
 import { grantAuditCte, grantAudited, type WorkspaceGrantAudit } from './workspace-grant-audit'
 import {
+  addressedAgentTurns,
+  agentMemory,
   authIdentities,
   channelParticipants,
   channelReadStates,
+  groupAddressRequests,
   groupAdmissions,
   groupAudienceGrants,
   groupSharingGrants,
+  leadTurnIntents,
   legacyAudienceQuarantine,
   messageMentions,
+  messages,
   projectMembers,
   temporaryUserSessions,
   threadReadStates,
@@ -201,7 +206,9 @@ export async function resolveTemporaryUserSession(
 }
 
 /**
- * Lock the temporary user behind a credential for claiming. Returns null when `targetUserId`
+ * Lock the temporary user behind a credential for claiming. The person's own writes may be under way
+ * and name the user as their author, so the lock leaves that reference free: held against it, the
+ * claim and the write each wait for the other. Returns null when `targetUserId`
  * already claimed it, and refuses a session that is expired, unknown or claimed by someone else.
  */
 async function lockClaimableTemporaryUser(
@@ -241,7 +248,7 @@ async function lockClaimableTemporaryUser(
       )
     )
     .limit(1)
-    .for('update')
+    .for('no key update')
   if (!temporary) throw new Error('Temporary workspace unavailable')
   return temporary.userId
 }
@@ -301,6 +308,73 @@ async function moveConversationStanding(
         }
     `)
   }
+}
+
+/**
+ * Give the account what the guest wrote and started: messages, the turns they ask for, and what the
+ * agents remember about the person. A turn is checked against its author and its audience, so both
+ * must name the account, or a running turn's answer is refused and its conversation cannot read its
+ * latest turn. A conversation whose guest was quarantined stays as it was.
+ */
+async function moveAuthoredWork(
+  transaction: AgentHqTransaction,
+  temporaryUserId: string,
+  targetUserId: string,
+  workspaceIds: readonly string[]
+): Promise<void> {
+  if (!workspaceIds.length) return
+  const inWorkspaces = sql`moved.workspace_id in (${sql.join(
+    workspaceIds.map((id) => sql`${id}::uuid`),
+    sql`, `
+  )})`
+  const notDenied = sql`not exists (
+    select 1 from ${legacyAudienceQuarantine} as denied
+    where denied.workspace_id = moved.workspace_id
+      and denied.channel_id = moved.channel_id
+      and denied.principal_kind = 'user'
+      and denied.principal_id = ${temporaryUserId}
+  )`
+  for (const { table, author } of [
+    { table: messages, author: 'sender_user_id' },
+    { table: leadTurnIntents, author: 'actor_user_id' },
+    { table: addressedAgentTurns, author: 'addresser_user_id' },
+    { table: groupAddressRequests, author: 'actor_user_id' },
+  ] as const)
+    await transaction.execute(sql`
+      update ${table} as moved
+      set ${sql.identifier(author)} = ${targetUserId}
+      where moved.${sql.identifier(author)} = ${temporaryUserId}
+        and ${inWorkspaces} and ${notDenied}
+    `)
+  // The audience is kept sorted by code unit, and names the account once. Where the account already
+  // took part, the guest's own row stays in the conversation, so that audience is still true.
+  const guestRef = `user:${temporaryUserId}`
+  const accountRef = `user:${targetUserId}`
+  await transaction.execute(sql`
+    update ${leadTurnIntents} as moved
+    set audience = (
+      select jsonb_agg(member.ref order by member.ref collate "C")
+      from (
+        select case when value = ${guestRef} then ${accountRef}::text else value end as ref
+        from jsonb_array_elements_text(moved.audience)
+      ) as member
+    )
+    where moved.audience @> jsonb_build_array(${guestRef}::text)
+      and not moved.audience @> jsonb_build_array(${accountRef}::text)
+      and ${inWorkspaces} and ${notDenied}
+  `)
+  await transaction.execute(sql`
+    update ${agentMemory} as moved
+    set owner_user_id = ${targetUserId}
+    where moved.owner_user_id = ${temporaryUserId}
+      and ${inWorkspaces}
+      and not exists (
+        select 1 from ${agentMemory} as kept
+        where kept.agent_id = moved.agent_id
+          and kept.proposal_key = moved.proposal_key
+          and kept.owner_user_id = ${targetUserId}
+      )
+  `)
 }
 
 /** Move everything a temporary user owns or belongs to into an existing account, then retire it. */
@@ -386,12 +460,9 @@ async function mergeTemporaryUser(
         )
       )
   }
-  await moveConversationStanding(
-    transaction,
-    temporaryUserId,
-    targetUserId,
-    memberships.map(({ workspaceId }) => workspaceId)
-  )
+  const claimedWorkspaceIds = memberships.map(({ workspaceId }) => workspaceId)
+  await moveConversationStanding(transaction, temporaryUserId, targetUserId, claimedWorkspaceIds)
+  await moveAuthoredWork(transaction, temporaryUserId, targetUserId, claimedWorkspaceIds)
 
   await transaction
     .update(temporaryUserSessions)
@@ -434,7 +505,7 @@ export async function claimTemporaryUserSession(
         .select({ id: users.id })
         .from(users)
         .where(eq(users.id, existingIdentity.userId))
-        .for('update')
+        .for('no key update')
     }
 
     const temporaryUserId = await lockClaimableTemporaryUser(
@@ -483,7 +554,7 @@ export async function claimTemporaryUserSessionForUser(
         )
       )
       .limit(1)
-      .for('update')
+      .for('no key update')
     if (!target) throw new Error('Target user unavailable')
 
     const temporaryUserId = await lockClaimableTemporaryUser(

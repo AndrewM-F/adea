@@ -28,12 +28,12 @@ import {
   createMemo,
   createSignal,
   For,
-  lazy,
   Loading,
   onSettled,
   Show,
   type Accessor,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import {
   addressedTurnFailure,
@@ -70,8 +70,10 @@ import { createStandingToast, type StandingToast } from './standing-toast'
 import { createWithdrawnTurnStopper } from './withdrawn-turns'
 
 // The manage dialog loads from the module that holds every group dialog, only once someone opens it.
-const GroupManageDialog = lazy(() =>
-  import('./create-workspace-dialogs').then((module) => ({ default: module.GroupManageDialog }))
+const GroupManageDialog = lazy(
+  () =>
+    import('./create-workspace-dialogs').then((module) => ({ default: module.GroupManageDialog })),
+  { dismiss: (props) => props.onClose() }
 )
 
 const shortId = (id: string) => id.replaceAll('-', '').slice(0, 8)
@@ -929,6 +931,7 @@ function TurnRow(props: {
             audienceEpoch={props.addressing.audienceEpoch()}
             intentId={intentId}
             sent={props.addressing.askedHere(props.turn)}
+            askedAt={props.turn.createdAt}
             agentLabel={agent().label}
             onTimelineChange={props.addressing.refresh}
           />

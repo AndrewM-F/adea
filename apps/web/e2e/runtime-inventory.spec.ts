@@ -167,7 +167,6 @@ for (const [mode, text] of [
     'unavailable',
     'The Control Plane is unavailable for this host. Registration is retained; refresh to try again.',
   ],
-  ['empty-runtime', 'No runtimes were reported for this host.'],
   ['identity-mismatch', 'The host identity changed. Refresh hosts before inspecting runtimes.'],
   ['revoked-on-read', 'Host revoked'],
 ] as const)
@@ -178,6 +177,23 @@ for (const [mode, text] of [
     await expect(page.getByText(text, { exact: true })).toBeVisible()
     expect(await page.content()).not.toContain('sensitive-error-canary')
   })
+
+test('a machine that reported no runtimes shows its own details and no runtimes list', async ({
+  page,
+}) => {
+  await openInventory(page, 'empty-runtime')
+  await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
+  await expect(page.getByRole('heading', { name: 'Laptop', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Runtimes on Laptop', exact: true })).toHaveCount(
+    0
+  )
+  await page
+    .locator('#harness-root')
+    .evaluate((root) => root.setAttribute('data-runtime-inventory', 'inventory'))
+  await page.getByRole('button', { name: 'Refresh runtimes', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Runtimes on Laptop', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Managed Pi', exact: true })).toBeVisible()
+})
 
 test('failed refresh hides prior inventory and does not leak server error text', async ({
   page,

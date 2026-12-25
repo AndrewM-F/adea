@@ -69,6 +69,8 @@ describe('adea CLI artifact', () => {
     const listed = Object.keys(manifest.files)
     expect(listed.filter((path) => !path.startsWith('lib/chunks/')).toSorted()).toEqual(
       [
+        'LICENSE',
+        'NOTICE',
         'bin/adea',
         'lib/adea-desktop-target.json',
         'lib/adea.js',

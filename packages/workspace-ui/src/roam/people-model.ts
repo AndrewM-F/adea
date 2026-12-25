@@ -8,6 +8,7 @@ import type {
   RoamStoppedRuns,
 } from '@adea-ai/types/roam/people'
 import { createEffect, createSignal, type Accessor } from 'solid-js'
+import { deviceDateFormat } from '../device-date-format'
 
 export type RoamPeopleConnection = RoamConnection<RoamPeopleOps>
 
@@ -36,7 +37,7 @@ export function partyDetail(party: RoamPlaceParty, self: string): string {
   return [who, where].filter(Boolean).join(' · ')
 }
 
-const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+const day = deviceDateFormat('day-month', { day: 'numeric', month: 'short' })
 
 export function inviteDetail(invite: RoamInvite): string {
   const uses =
@@ -51,7 +52,7 @@ export function inviteDetail(invite: RoamInvite): string {
     roleLabel(invite.role),
     invite.group ? `Joins ${invite.group.name}` : '',
     uses,
-    `Expires ${day.format(new Date(invite.expiresAt))}`,
+    `Expires ${day().format(new Date(invite.expiresAt))}`,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -61,7 +62,6 @@ export function inviteDetail(invite: RoamInvite): string {
 export function failureText(error: unknown, doing: string): string {
   const code = error instanceof RoamError ? error.code : 'failed'
   const reason = error instanceof RoamError ? error.reason : undefined
-  if (reason === 'publication_unavailable') return 'Invites aren’t available on Pi Roam yet.'
   if (reason === 'own_account_needed')
     return `Couldn’t ${doing}. Invites work only on chats that run on your own provider keys.`
   if (reason === 'this_computer_only')

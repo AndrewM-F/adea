@@ -356,6 +356,43 @@ describe('which queued tasks the runner may take', () => {
     })
     expect(service.turns.get('i1')?.channelId).toBe('topic:task-run:t1')
   })
+
+  test('a task whose conversation was deleted starts in a new one', async () => {
+    const service = adea([makeTask({ id: 't1', conversation: { channelId: 'deleted' } })])
+    const send = service.client.createMessage
+    const window = openWindow(service, {
+      // The channel list never holds a deleted conversation.
+      takesLeadTurns: () => undefined,
+      client: {
+        getChannel: async (_w: string, id: string) => ({
+          channel: { id, lifecycleState: id === 'deleted' ? 'archived' : 'active' },
+        }),
+        createMessage: async (...args: Parameters<typeof send>) => {
+          if (args[1] === 'deleted') throw new ApiClientError('gone', 404, 'not_found')
+          return send(...args)
+        },
+      },
+    })
+    await window.look()
+    expect(service.task('t1')).toMatchObject({
+      conversation: { channelId: 'topic:task-run:t1:deleted' },
+      lifecycleState: 'in_progress',
+    })
+  })
+
+  test('a task whose conversation cannot be read stays with it', async () => {
+    const service = adea([makeTask({ id: 't1', conversation: { channelId: 'someone-elses' } })])
+    const window = openWindow(service, {
+      takesLeadTurns: () => undefined,
+      client: {
+        getChannel: async () => {
+          throw new ApiClientError('Channel unavailable', 404, 'channel_unavailable')
+        },
+      },
+    })
+    await window.look()
+    expect(service.task('t1').conversation.channelId).toBe('someone-elses')
+  })
 })
 
 describe('one task at a time', () => {
@@ -1309,6 +1346,19 @@ describe('a yes starts the words the person was shown', () => {
   })
 })
 
+test('a run is still found after a reload when the kept runs had been damaged', async () => {
+  storage.set('adea.task-runs.v1', '{"w":[{"taskId":"t1"')
+  const service = adea([makeTask({ id: 't1' })])
+  const first = openWindow(service)
+  await first.look()
+  first.close()
+  service.finish('i1')
+  const second = openWindow(service)
+  await second.look()
+  await second.poll()
+  expect(service.task('t1').lifecycleState).toBe('in_review')
+})
+
 const stops = (service: Adea) => service.calls.filter((call) => call.startsWith('stop:'))
 
 describe('a task cancelled while its turn runs', () => {
@@ -1332,6 +1382,33 @@ describe('a task cancelled while its turn runs', () => {
     first.close()
     service.edit('t1', { lifecycleState: 'cancelled' })
     await openWindow(service).look()
+    expect(stops(service)).toEqual(['stop:i1'])
+  })
+
+  test('is stopped once its machine is back, also after a reload', async () => {
+    const service = adea([makeTask({ id: 't1' })])
+    let offline = true
+    const client = {
+      cancelLeadTurn: async (workspaceId: string, intentId: string) => {
+        if (offline) throw new Error('offline')
+        return service.client.cancelLeadTurn(workspaceId, intentId)
+      },
+    }
+    const first = openWindow(service, { client })
+    await first.look()
+    service.edit('t1', { lifecycleState: 'cancelled' })
+    await first.look()
+    await first.poll()
+    first.close()
+    const second = openWindow(service, { client })
+    await second.look()
+    expect(stops(service)).toEqual([])
+    offline = false
+    service.pass(10 * MINUTE)
+    await second.look()
+    expect(stops(service)).toEqual(['stop:i1'])
+    service.pass(10 * MINUTE)
+    await second.look()
     expect(stops(service)).toEqual(['stop:i1'])
   })
 

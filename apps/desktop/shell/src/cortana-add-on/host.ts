@@ -199,6 +199,9 @@ type CortanaAddOnFailure =
   | 'stop_failed'
   | 'export_failed'
   | 'export_destination_invalid'
+  | 'not_damaged'
+  | 'set_aside_failed'
+  | 'reinstall_failed'
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: CortanaAddOnFailure }
 
@@ -643,6 +646,16 @@ export function createCortanaAddOnHost(
     }>
   ): Result<CortanaInstallRecord> {
     if (updating || lifecyclePending > 0) return { ok: false, code: 'update_in_progress' }
+    return installNow(request)
+  }
+
+  function installNow(
+    request: Readonly<{
+      signedManifest: unknown
+      artifactPath: string
+      approvedPermissions: readonly string[]
+    }>
+  ): Result<CortanaInstallRecord> {
     const verified = verifyCortanaArtifact({
       signedManifest: request.signedManifest,
       artifactPath: request.artifactPath,
@@ -1223,6 +1236,38 @@ export function createCortanaAddOnHost(
     }
   }
 
+  /**
+   * Installs the reviewed release over an add-on whose files can't be read. Everything that was
+   * there, memory included, moves as it is to a dated folder beside the add-on; nothing is
+   * deleted. A release that does not install puts the old folder back where it was.
+   */
+  async function reinstall(
+    request: Parameters<typeof install>[0]
+  ): Promise<Result<Readonly<{ version: string; keptAt: string }>>> {
+    if (availability() !== 'corrupt') return { ok: false, code: 'not_damaged' }
+    const stopped = await stopProcess()
+    if (!stopped.ok) return stopped
+    access = new Map()
+    const stamp = timestamp(now()).replace(/[-:]/g, '')
+    let keptAt = `${paths.root}-old-${stamp}`
+    for (let copy = 2; existsSync(keptAt); copy += 1) keptAt = `${paths.root}-old-${stamp}-${copy}`
+    try {
+      renameSync(paths.root, keptAt)
+    } catch {
+      return { ok: false, code: 'set_aside_failed' }
+    }
+    let installed: Result<CortanaInstallRecord>
+    try {
+      installed = installNow(request)
+    } catch {
+      installed = { ok: false, code: 'reinstall_failed' }
+    }
+    if (installed.ok) return { ok: true, value: { version: installed.value.version, keptAt } }
+    rmSync(paths.root, { recursive: true, force: true })
+    renameSync(keptAt, paths.root)
+    return installed
+  }
+
   async function proposalCall(
     workspaceId: string,
     path: string,
@@ -1293,6 +1338,8 @@ export function createCortanaAddOnHost(
     review,
     install,
     update: (request: Parameters<typeof update>[0]) => lifecycleAction(() => update(request)),
+    reinstall: (request: Parameters<typeof reinstall>[0]) =>
+      lifecycleAction(() => reinstall(request)),
     /** The installed release's version; null when nothing readable is installed. */
     installedVersion: (): string | null => {
       const record = readRecord()

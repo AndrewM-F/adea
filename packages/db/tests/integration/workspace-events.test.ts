@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
 
+import { ensureWorkspaceLead } from '../../src/agents'
 import { createArtifact, setArtifactAvailability } from '../../src/artifacts'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import {
@@ -28,10 +29,17 @@ import {
   workspaceEventWindow,
 } from '../../src/event-log'
 import { createTemporaryUserSession } from '../../src/identity'
-import { createProject } from '../../src/projects'
+import { withWorkspaceManagementAuthority } from '../../src/management-workspace-authority'
+import { createProject, updateProject } from '../../src/projects'
 import { workspaceEventDispatches } from '../../src/schema'
-import { appendWorkspaceEvent, inTransaction } from '../../src/transactions'
-import { createWorkspaceWithOwner } from '../../src/workspaces'
+import {
+  appendWorkspaceEvent,
+  inTransaction,
+  lockWorkspaceEventSequence,
+} from '../../src/transactions'
+import { createWorkspaceInvitation } from '../../src/workspace-invitations'
+import { createWorkspaceWithOwner, updateWorkspace } from '../../src/workspaces'
+import { waitsOnLock } from '../fixtures/database-waits'
 import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
@@ -67,6 +75,49 @@ describe.skipIf(!connectionUrl)('durable workspace events', () => {
         workspaceId,
       })
     )
+
+  test('a workspace setting saved while another change is being logged waits for it, never deadlocks', async () => {
+    const { owner, workspace } = await fixture('events-lock-order')
+    const project = await createProject(connection.db, workspace.id, owner.principal, {
+      iconKey: 'box',
+      name: 'Before',
+    })
+    const settings: Record<string, () => Promise<unknown>> = {
+      rename: () =>
+        updateWorkspace(connection.db, workspace.id, owner.principal, {
+          expectedVersion: workspace.version,
+          update: { name: 'Renamed' },
+        }),
+      lead: () => ensureWorkspaceLead(connection.db, workspace.id, owner.principal),
+      invitation: () =>
+        createWorkspaceInvitation(connection.db, workspace.id, owner.principal, {
+          email: 'invited@example.test',
+          role: 'member',
+        }),
+      managed: () =>
+        withWorkspaceManagementAuthority(
+          connection.db,
+          { permission: 'workspace.update', principal: owner.principal, workspaceId: workspace.id },
+          (transaction) =>
+            updateProject(transaction, workspace.id, project.id, owner.principal, { name: 'After' })
+        ),
+    }
+    for (const [name, save] of Object.entries(settings)) {
+      let saving: Promise<unknown> | undefined
+      await connection.db.transaction(async (transaction) => {
+        // Any other writer, between taking its place in the log and writing the event row.
+        await lockWorkspaceEventSequence(transaction, workspace.id)
+        saving = save()
+        expect(await waitsOnLock(connection.db, saving, name)).toBe(true)
+        await appendWorkspaceEvent(transaction, {
+          eventType: 'project.updated',
+          payload: { actorUserId: owner.principal.userId, projectId: project.id },
+          workspaceId: workspace.id,
+        })
+      })
+      await saving
+    }
+  })
 
   test('commits the event, its sequence, and its publication record with the mutation', async () => {
     const { start, workspace } = await fixture('events-atomic')

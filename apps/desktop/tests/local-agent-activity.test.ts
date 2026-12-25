@@ -41,7 +41,7 @@ const refusal = (operation: string, code: string, status = 503, details?: object
     }) as never
   )
 
-function setup() {
+function setup(now?: () => Date) {
   const dir = mkdtempSync(join(tmpdir(), 'local-agent-activity-'))
   dirs.push(dir)
   const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
@@ -80,9 +80,14 @@ function setup() {
   }
   const changed: string[] = []
   const events: ActivityEvent[] = []
+  const waits: (() => boolean)[] = []
   const local = createLocalAgent({
     store,
-    activity: (event) => events.push(event),
+    ...(now ? { now } : {}),
+    activity: (event, waiting) => {
+      events.push(event)
+      waits.push(waiting)
+    },
     conversationChanged: (channelId) => changed.push(channelId),
     scope: () => ({ identity, pairing }),
     host: () => undefined,
@@ -106,7 +111,7 @@ function setup() {
     if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
     return result as { handled: true; status: number; body: any }
   }
-  return { local, store, call, host, delivered, events, changed, pairing }
+  return { local, store, call, host, delivered, events, waits, changed, pairing }
 }
 
 /** A chat with Octy whose turn the store says is running on its host. */
@@ -314,6 +319,35 @@ describe('Octy turn updates', () => {
     // Its host holds no receipt, so the turn can be started again.
     expect(lookups).toBe(1)
     expect(context.store.leadTurn(turn.intentId)?.status.state).toBe('prepared')
+  })
+
+  test('a second question in the same turn is announced, and the same one is not', async () => {
+    let now = Date.now()
+    const context = setup(() => new Date(now))
+    const { turn } = await runningTurn(context)
+    context.host.events = async () => ({ events: [], nextSeq: 0, complete: false })
+    const read = async (state: string, later: number) => {
+      now += later
+      context.host.status = async () => ({
+        data: { state },
+        answer: answerOf('pi-durable.lead.status', 200, { data: { status: { state } } }),
+      })
+      await context.local.invoke('turns', 'status', [
+        turn.intentId,
+        context.store.leadTurn(turn.intentId)!.status,
+      ])
+    }
+    await read('awaiting_input', 1000)
+    expect(context.waits[0]!()).toBe(true)
+    // An answer from before the question, landing after it.
+    await read('running', 100)
+    await read('awaiting_input', 1000)
+    expect(new Set(context.events.map(({ id }) => id)).size).toBe(1)
+    await read('running', 60_000)
+    expect(context.waits[0]!()).toBe(false)
+    await read('awaiting_input', 60_000)
+    await read('awaiting_input', 60_000)
+    expect(new Set(context.events.map(({ id }) => id)).size).toBe(2)
   })
 
   test('a slow read from before the turn finished does not set it running again', async () => {

@@ -978,6 +978,70 @@ describe('project/session authority store', () => {
     }
   })
 
+  test('a damaged session row hides that session only, and stays as it is', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    const open = () =>
+      registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+    const rowOf = (id: string) => {
+      const database = new Database(authorityFile(dataDir))
+      try {
+        return database.query('SELECT payload FROM durable_store_items WHERE id = ?').get(id)
+      } finally {
+        database.close()
+      }
+    }
+    try {
+      seedRuntime(dataDir)
+      const runtime = open()
+      const listed = (from: ProjectSessionRuntime) =>
+        (provider(from, 'dev.session.list')(command({})) as { items: RuntimeSession[] }).items
+      const lost = { ...session, id: '00000000-0000-4000-8000-0000000000f1' }
+      const unknown = { ...session, id: '00000000-0000-4000-8000-0000000000f2' }
+      runtime.upsertSession(lost)
+      runtime.upsertSession(unknown)
+      const database = new Database(authorityFile(dataDir))
+      const damage = database.query('UPDATE durable_store_items SET payload = ? WHERE id = ?')
+      damage.run('{"id":"0000', lost.id)
+      damage.run(JSON.stringify({ ...unknown, lifecycle: 'from_later' }), unknown.id)
+      database.close()
+
+      const reopened = open()
+      expect(listed(reopened).map((entry) => entry.id)).toEqual([session.id])
+      reopened.upsertSession({ ...session, version: session.version + 1 })
+      expect(listed(open())).toHaveLength(1)
+      expect(rowOf(lost.id)).toEqual({ payload: '{"id":"0000' })
+      expect(rowOf(unknown.id)).toEqual({
+        payload: JSON.stringify({ ...unknown, lifecycle: 'from_later' }),
+      })
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a store of a newer version says to update', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      seedRuntime(dataDir)
+      const file = authorityFile(dataDir)
+      const ledgerFile = `${file}.migration.json`
+      const ledger = JSON.parse(readFileSync(ledgerFile, 'utf8')) as object
+      writeFileSync(ledgerFile, JSON.stringify({ ...ledger, schemaVersion: 99 }))
+      expect(() =>
+        registerProjectSessionRuntime({
+          authority: { registerCommandProvider() {} },
+          dataDir,
+          scope,
+        })
+      ).toThrow(/newer version of Adea; update Adea to use it \(unsupported_version\)/)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('a stored record for a foreign scope fails closed instead of rendering for the wrong node', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {

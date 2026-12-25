@@ -111,6 +111,7 @@ function mountShell(
   const writes: string[] = []
   const [board, setBoard] = createSignal(false)
   const views: string[] = []
+  const onScreen: (string | undefined)[] = []
   let refusal: number | undefined
   const answer = (path: string): unknown => {
     if (path.endsWith('/bootstrap'))
@@ -182,6 +183,7 @@ function mountShell(
               services={{ client } as never}
               deepLink={() => ({})}
               onConsumeDeepLink={() => undefined}
+              onConversationShown={(channelId) => onScreen.push(channelId)}
               taskBoardOnly={board()}
               onViewChange={(view) => views.push(view)}
             />
@@ -198,6 +200,7 @@ function mountShell(
       await queryClient.refetchQueries()
       await promisesSettled()
     },
+    onScreen,
     prepared,
     sent,
     showBoard: setBoard,
@@ -269,6 +272,25 @@ test('on the Agents page, mark unread and find leave the conversation underneath
   expect(writes.filter((write) => write.includes('"unread"'))).toEqual([
     '/api/v1/workspaces/w/read-state/channels/first {"action":"unread"}',
   ])
+})
+
+test('the host is told which conversation is on screen, never one underneath another page', async () => {
+  const { onScreen, showBoard } = mountShell()
+  await until(() => workspaceStore.snapshot().selectedChannelId === 'project-main', 'the pick')
+  expect(onScreen.filter(Boolean)).toEqual([])
+  await openConversation('first')
+  expect(onScreen.at(-1)).toBe('first')
+  await openConversation('second')
+  expect(onScreen.at(-1)).toBe('second')
+  showBoard(true)
+  await promisesSettled()
+  expect(onScreen.at(-1)).toBeUndefined()
+  showBoard(false)
+  await promisesSettled()
+  expect(onScreen.at(-1)).toBe('second')
+  dispose?.()
+  dispose = undefined
+  expect(onScreen.at(-1)).toBeUndefined()
 })
 
 test('Escape closes the search palette, and only a later one the thread behind it', async () => {

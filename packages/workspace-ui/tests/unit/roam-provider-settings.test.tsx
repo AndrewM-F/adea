@@ -135,6 +135,7 @@ test('a key saved in Adea is copied only by a press, one provider at a time', as
   expect(on.asked('providers.copyKey')).toEqual([])
   expect(text()).toContain('Saved in ADEA as work')
 
+  button('Copy the Groq key')!.focus()
   button('Copy the Groq key')!.click()
   button('Copy the OpenAI key')!.click()
   await settle()
@@ -145,6 +146,7 @@ test('a key saved in Adea is copied only by a press, one provider at a time', as
   await settle()
   expect(document.querySelector('[data-roam-provider="groq"]')?.textContent).toContain('Connected')
   expect(document.querySelector('[data-roam-saved-key="groq"]')).toBeNull()
+  expect(document.activeElement).not.toBe(document.body)
 })
 
 test('a saved key has the name Roam gives its provider, as in the picker', async () => {

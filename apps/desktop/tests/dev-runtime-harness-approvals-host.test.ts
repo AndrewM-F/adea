@@ -5,7 +5,8 @@
 // request open, records `approval.requested` (answerable through
 // `dev.session.answerHarnessApproval`), shows it on the run (`pendingApprovals`, state
 // `awaiting_approval`), and answers the harness only with the person's decision. Stopping the run
-// expires what is still waiting.
+// expires what is still waiting. A stand-in Claude asks its own question (`AskUserQuestion`) too:
+// here is how a run it holds is told of (harness-questions.test.ts answers one).
 import { describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -27,7 +28,9 @@ import {
 } from '../shell/src/dev-runtime/channel/identity'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost } from '../shell/src/dev-runtime'
+import { createHarnessRunNotificationPublisher } from '../shell/src/notifications/harness-run-notifications'
 import { createStdioAcpDriver } from '../shell/src/dev-runtime/harness/acp-stdio-driver'
+import { createClaudeStreamDriver } from '../shell/src/dev-runtime/harness/claude-stream-driver'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { channelExecutor, commandFor, errorOf, okValue } from './fixtures/dev-runtime-commands'
 
@@ -91,11 +94,47 @@ setInterval(() => {}, 1000)
 `
 }
 
-function seedAcpInstallation(dataDir: string, executable: string): void {
+/**
+ * Asks its own question on every message, and with `also` for a tool beside it, and logs the tool
+ * result's answers it was given.
+ */
+function claudeScript(log: string, also: boolean): string {
+  return `
+const { appendFileSync } = require('node:fs')
+const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n')
+let n = 0
+let buffer = ''
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let i
+  while ((i = buffer.indexOf('\\n')) >= 0) {
+    const m = JSON.parse(buffer.slice(0, i)); buffer = buffer.slice(i + 1)
+    if (m.type === 'user') {
+      send({ type: 'control_request', request_id: 'ask-' + ++n, request: {
+        subtype: 'can_use_tool', tool_name: 'AskUserQuestion', tool_use_id: 'tu' + n,
+        input: { questions: [{ question: 'Which database?', header: 'DB', multiSelect: false,
+          options: [{ label: 'Postgres' }, { label: 'SQLite' }] }] },
+      } })
+      if (${also}) send({ type: 'control_request', request_id: 'use-' + n, request: {
+        subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'tb' + n, input: { command: 'npm test' },
+      } })
+    }
+    else if (m.type === 'control_response') {
+      const { behavior, updatedInput } = m.response.response
+      appendFileSync(${JSON.stringify(log)}, JSON.stringify({ behavior, answers: updatedInput?.answers ?? null }) + '\\n')
+      send({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn' })
+    }
+  }
+})
+setInterval(() => {}, 1000)
+`
+}
+
+function seedAcpInstallation(dataDir: string, executable: string, family: string): void {
   const entry = {
     id: INSTALLATION_ID,
     scope: SCOPE,
-    family: 'opencode',
+    family,
     displayName: 'OpenCode (ACP)',
     driverId: 'local-executable',
     driverVersion: '1',
@@ -130,14 +169,16 @@ function seedAcpInstallation(dataDir: string, executable: string): void {
   )
 }
 
-async function boot() {
+async function boot(asks: 'permission' | 'question' | 'both' = 'permission') {
+  const claude = asks !== 'permission'
+  const told: string[] = []
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-harness-approval-'))
   const root = join(dataDir, 'worktree')
   mkdirSync(root, { recursive: true })
   const script = join(dataDir, 'opencode-acp.js')
   const log = join(dataDir, 'outcomes.jsonl')
-  writeFileSync(script, harnessScript(log))
-  seedAcpInstallation(dataDir, script)
+  writeFileSync(script, claude ? claudeScript(log, asks === 'both') : harnessScript(log))
+  seedAcpInstallation(dataDir, script, claude ? 'claude-code' : 'opencode')
   const stateDir = join(dataDir, 'desktop-state')
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   writeFileSync(join(stateDir, 'device.key'), randomBytes(32), { mode: 0o600 })
@@ -168,7 +209,16 @@ async function boot() {
     shellOrigin: SHELL_ORIGIN,
   })
   await identity.bind({ session: SESSION, claimed: SCOPE })
+  let runs: (() => readonly HarnessRun[]) | undefined
+  const notifications = createHarnessRunNotificationPublisher({
+    readRuns: () => runs?.() ?? [],
+    focusedSessionId: () => undefined,
+    windowFocused: () => false,
+    enabledKinds: () => new Set(['awaiting_approval']),
+    request: ({ kind }) => told.push(kind),
+  })
   const host = createDevRuntimeHost({
+    publish: (event, payload) => notifications.onPublishedEvent(event, payload),
     credentialStore: createInMemoryVaultKeyStore(),
     authority,
     gateway,
@@ -191,10 +241,17 @@ async function boot() {
         lifecycle: 'ready',
       }),
     } as unknown as WorktreeService,
-    acpDriver: createStdioAcpDriver({
-      launchFor: () => ({ argv: [process.execPath, script], env: { PATH: process.env['PATH'] } }),
-    }),
+    acpDriver: claude
+      ? createClaudeStreamDriver({ argvFor: () => [process.execPath, script] })
+      : createStdioAcpDriver({
+          launchFor: () => ({
+            argv: [process.execPath, script],
+            env: { PATH: process.env['PATH'] },
+          }),
+        }),
   })
+  runs = () => host.harness!.presentedRuns()
+  notifications.seed()
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
   const execute: (command: DevCommand) => Promise<DevReply> = channelExecutor(authority)
   const outcomes = () =>
@@ -205,7 +262,7 @@ async function boot() {
           .filter(Boolean)
           .map((line) => JSON.parse(line) as Record<string, unknown>)
       : []
-  return { dataDir, host, execute, outcomes }
+  return { dataDir, host, execute, outcomes, told }
 }
 
 type Booted = Awaited<ReturnType<typeof boot>>
@@ -303,7 +360,9 @@ async function asking({ host, execute }: Booted) {
     )
   ) as unknown as HarnessRun
   await waitFor(async () =>
-    (await runsOf(execute, created.id)).some((entry) => entry.pendingApprovals?.length)
+    (await runsOf(execute, created.id)).some(
+      (entry) => entry.pendingApprovals?.length || entry.pendingQuestion
+    )
   )
   session = await current(execute, created.id)
   const listed = (await runsOf(execute, created.id)).find((entry) => entry.id === run.id)!
@@ -324,7 +383,25 @@ async function asking({ host, execute }: Booted) {
         { resource: resource(session) }
       )
     )
-  return { session, run, listed, answer }
+  const asked = host
+    .harness!.events.read(session.id)
+    .find((event) => event.kind === 'question.requested')
+  const answerQuestion = () =>
+    execute(
+      commandFor(
+        'dev.session.answerHarnessQuestion',
+        SCOPE,
+        {
+          runtimeSessionId: session.id,
+          expectedGeneration: session.generation,
+          harnessRunId: run.id,
+          questionRequestId: (asked!.payload as { requestId: string }).requestId,
+          answers: [{ questionId: 'q0', optionIds: ['o1'] }],
+        },
+        { resource: resource(session) }
+      )
+    )
+  return { session, run, listed, answer, answerQuestion }
 }
 
 describe('a harness asking permission, answered in ADEA', () => {
@@ -416,6 +493,38 @@ describe('a harness asking permission, answered in ADEA', () => {
       expect(expired).toMatchObject({ generation: session.generation, harnessRunId: run.id })
       const refused = errorOf(await answer({}))
       expect(['already_completed', 'stale_generation']).toContain(refused.code)
+    } finally {
+      await teardown(booted)
+    }
+  }, 60_000)
+})
+
+describe("a run held by Claude's own question", () => {
+  test('is told of as waiting for a reply, while its turn stays held', async () => {
+    const booted = await boot('question')
+    try {
+      const { run, listed } = await asking(booted)
+      expect(listed.pendingQuestion).toMatchObject({ prompt: 'Which database?' })
+      expect(listed.state).toBe('awaiting_approval')
+      const presented = booted.host.harness!.presentedRuns()
+      expect(presented.find((entry) => entry.id === run.id)!.state).toBe('awaiting_input')
+    } finally {
+      await teardown(booted)
+    }
+  }, 60_000)
+
+  test('an approval asked beside an open question is told as one', async () => {
+    const booted = await boot('both')
+    const { execute, told } = booted
+    try {
+      const { session, answerQuestion } = await asking(booted)
+      await waitFor(async () =>
+        (await runsOf(execute, session.id)).some((entry) => entry.pendingApprovals?.length)
+      )
+      expect(told).toEqual(['awaiting_approval'])
+      // The question goes, and the approval it stood beside is not told again.
+      okValue(await answerQuestion())
+      expect(told).toEqual(['awaiting_approval'])
     } finally {
       await teardown(booted)
     }

@@ -67,6 +67,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 function mount(events: readonly RuntimeEvent[], withAnswer = true) {
   const answers: Array<{ eventId: string; decision: string }> = []
+  const replies: unknown[] = []
   let release: (() => void) | undefined
   const model = {
     openTranscript: async () => ({
@@ -84,6 +85,9 @@ function mount(events: readonly RuntimeEvent[], withAnswer = true) {
     runState: async () => 'awaiting_approval',
     ...(withAnswer
       ? {
+          answerQuestion: async (question: RuntimeEvent, given: unknown) => {
+            replies.push({ eventId: question.eventId, given })
+          },
           answerApproval: (approval: RuntimeEvent, decision: string) => {
             answers.push({ eventId: approval.eventId, decision })
             return new Promise<void>((resolve) => {
@@ -111,6 +115,7 @@ function mount(events: readonly RuntimeEvent[], withAnswer = true) {
   return {
     host,
     answers,
+    replies,
     release: () => release?.(),
     button,
     inactive,
@@ -214,5 +219,58 @@ test('an accepted answer leaves no second one to give while the outcome is on it
     expect(view.answers).toEqual([{ eventId: 'event-1', decision: 'approved' }])
   } finally {
     view.dispose()
+  }
+})
+
+test('a harness question is answered with a choice, or with words of one\u2019s own', async () => {
+  const question = event(1, 'question.requested', {
+    schemaVersion: 1,
+    requestId: 'acp:c:1:claude:q',
+    eligibility: { eligible: true, command: 'dev.harness.question-answer' },
+    questions: [
+      {
+        id: 'q0',
+        kind: 'choice',
+        prompt: 'Which target?',
+        required: true,
+        multiple: false,
+        allowText: true,
+        options: [
+          { id: 'o0', label: 'Staging' },
+          { id: 'o1', label: 'Production' },
+        ],
+      },
+    ],
+  })
+  for (const own of [false, true]) {
+    const view = mount([question])
+    try {
+      await flush()
+      await flush()
+      expect(view.host.textContent).toContain('Which target?')
+      expect(view.inactive('Submit answer')).toBe(true)
+      ;(view.host.querySelectorAll('[role="radio"]')[1] as HTMLElement).click()
+      await flush()
+      if (own) {
+        const box = view.host.querySelector(
+          '[data-slot="questionnaire"] textarea'
+        ) as HTMLTextAreaElement
+        box.value = 'My laptop'
+        box.dispatchEvent(new Event('input', { bubbles: true }))
+        await flush()
+      }
+      view.button('Submit answer')!.click()
+      await flush()
+      expect(view.replies).toEqual([
+        {
+          eventId: 'event-1',
+          given: [
+            own ? { questionId: 'q0', text: 'My laptop' } : { questionId: 'q0', optionIds: ['o1'] },
+          ],
+        },
+      ])
+    } finally {
+      view.dispose()
+    }
   }
 })

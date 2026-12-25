@@ -332,11 +332,14 @@ export async function reorderProjects(
     // A principal orders the projects they can see. Hidden projects keep their
     // positions: the visible ones are permuted across the slots they already
     // occupy, so a reorder can neither reveal nor displace a hidden project.
+    // Every reorder locks the rows in id order: the update below takes them in whatever order they
+    // are stored, so two at once could each hold a row the other needs.
     const activeProjects = await transaction
       .select()
       .from(projects)
       .where(and(activeProjectFilter(workspaceId), visibleProjectCondition(projects.id, scope)))
-      .orderBy(asc(projects.sortOrder), asc(projects.id))
+      .orderBy(asc(projects.id))
+      .for('no key update')
     if (
       projectIds.length !== activeProjects.length ||
       new Set(projectIds).size !== projectIds.length ||
@@ -345,7 +348,7 @@ export async function reorderProjects(
       throw new Error('Project order conflict')
     }
     const slots = scope.hiddenProjectIds.length
-      ? activeProjects.map((project) => project.sortOrder)
+      ? activeProjects.map((project) => project.sortOrder).toSorted((a, b) => a - b)
       : projectIds.map((_, index) => index)
     // One statement places every project: a client reordering 40 projects used to wait on 40
     // sequential updates inside this transaction.

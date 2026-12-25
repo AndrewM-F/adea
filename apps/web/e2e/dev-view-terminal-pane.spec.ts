@@ -235,7 +235,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       await expect(pane).toHaveAttribute('data-has-selection', 'true')
       expect(await originalTerminal.evaluate((element) => element.isConnected)).toBe(true)
       const afterTerminalFont = await report(page)
-      expect(afterTerminalFont.sockets).toBe(1)
+      expect(afterTerminalFont.sockets).toBe(beforeTerminalFont.sockets)
       expect(afterTerminalFont.resizes.at(-1)?.generation).toBe(beforeTerminalFont.generation)
       expect([
         afterTerminalFont.resizes.at(-1)?.cols,
@@ -263,7 +263,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       await expect(pane.locator('.xterm-rows')).not.toHaveCSS('font-family', /JetBrains Mono/)
       await expectDraft()
       const afterSystemFont = await report(page)
-      expect(afterSystemFont.sockets).toBe(1)
+      expect(afterSystemFont.sockets).toBe(beforeTerminalFont.sockets)
       expect(afterSystemFont.resizes.at(-1)?.generation).toBe(beforeSystemFont.generation)
       expect([
         afterSystemFont.resizes.at(-1)?.cols,

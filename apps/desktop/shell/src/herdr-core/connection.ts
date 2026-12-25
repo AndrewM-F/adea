@@ -164,6 +164,9 @@ export async function connectCore(options: {
   const closeListeners: ((error: Error | undefined) => void)[] = []
   const decodeFrames = createFrameDecoder()
   let eventBuffer = ''
+  // Its own decoder: an event can stop halfway through a character, and a reply decoded in between
+  // must not pick up those bytes.
+  const eventDecoder = new TextDecoder()
   // A frame for a channel Core opened before its attach or subscribe reply arrived. Kept only while
   // such a request is in flight: a frame for a channel nobody is opening (a stream that already
   // ended, an attach that timed out) is dropped instead of piling up for the connection's life.
@@ -227,7 +230,7 @@ export async function connectCore(options: {
     // The event channel is metered like an attach stream: Core sends one window (256 KiB) and then
     // stays silent until it is paid back, so unpaid events stop for the life of the connection.
     sendCredit(channel, bytes.byteLength)
-    eventBuffer += decoder.decode(bytes, { stream: true })
+    eventBuffer += eventDecoder.decode(bytes, { stream: true })
     let start = 0
     for (;;) {
       const newline = eventBuffer.indexOf('\n', start)

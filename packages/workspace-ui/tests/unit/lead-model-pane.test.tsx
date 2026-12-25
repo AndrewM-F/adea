@@ -143,6 +143,22 @@ test('Subtasks read as following the lead while they use the lead’s model', as
   expect(document.querySelector('[data-slot="model-setup-required"]')).toBeNull()
 })
 
+test('Refresh models has focus again once the models are read', async () => {
+  mount(
+    { revision: 1, lead: pick('deepseek-v4.1-flash'), child: pick('deepseek-v4.1-flash') },
+    'active'
+  )
+  await settle()
+  const refresh = document.querySelector<HTMLButtonElement>('[aria-label="Refresh models"]')!
+  refresh.focus()
+  refresh.click()
+  // It is disabled while it reads. A browser takes focus off it then; happy-dom does not.
+  refresh.blur()
+  await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  expect(document.activeElement).toBe(refresh)
+})
+
 test('an explicitly different Subtasks model is shown as itself', async () => {
   mount(
     { revision: 2, lead: pick('deepseek-v4.1-flash'), child: pick('mimo-v2.6-flash') },

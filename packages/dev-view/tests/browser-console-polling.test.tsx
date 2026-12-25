@@ -45,7 +45,7 @@ const until = async (predicate: () => boolean) => {
  * The lane's ring as the host keeps it: ids count up for every row, the oldest rows go first once
  * the ring is full, and a cursor is a position in the rows the ring holds now.
  */
-function hostRing(initial: number, capacity = 2000, named = false) {
+function hostRing(initial: number, capacity = 2000, named = false, level = 'info') {
   let ordinal = 0
   // The ring's epoch (adea#366), sent only by a host that names its ring.
   let ring = 1
@@ -57,7 +57,7 @@ function hostRing(initial: number, capacity = 2000, named = false) {
       ordinal += 1
       entries.push({
         id: `diag-${ordinal}`,
-        level: 'info',
+        level,
         category: 'console',
         message: `${label} ${ordinal}`,
       })
@@ -208,6 +208,18 @@ describe('console tool reads its lane diagnostics while it is shown', () => {
     )
     expect(shown.at(-1)).toContain('row 5')
     expect(shown).toHaveLength(5)
+    dispose()
+  })
+
+  test('an error says so in words, not only in red', async () => {
+    const ring = hostRing(1, 2000, false, 'error')
+    const { runtime } = fakeRuntime(ring)
+    const { container, dispose } = mountPane(runtime)
+    for (let tick = 0; tick < 5; tick += 1) await settle()
+    await openConsole(container)
+    expect(container.querySelector('.dev-browser__diagnostic')?.textContent).toBe(
+      'console errorrow 1'
+    )
     dispose()
   })
 

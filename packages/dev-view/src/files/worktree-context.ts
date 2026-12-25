@@ -141,6 +141,8 @@ export function fileErrorText(reply: unknown): string {
       ? `It holds a link, ${inside}. Links cannot be opened or changed here.`
       : 'This is a link. Links cannot be opened or changed here.'
   }
+  if (code === 'unauthorized_root' && message?.endsWith('is not a real directory'))
+    return 'The folder of these files is gone. It was moved or deleted.'
   if (code === 'file_changed') return 'It changed on disk, so nothing was done.'
   if (!message) return 'Something went wrong. Try again.'
   return message.charAt(0).toUpperCase() + message.slice(1)

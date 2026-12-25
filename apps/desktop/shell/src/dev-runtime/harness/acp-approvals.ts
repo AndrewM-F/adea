@@ -17,6 +17,11 @@
 //   nobody answers within `HARNESS_APPROVAL_TIMEOUT_MS`. Requests live in memory only: one an
 //   earlier app process held is recorded expired when the next start ends its run
 //   (`expireRecorded`). A request that cannot be recorded is refused at once.
+// - A question the harness asks the person (a `question_request` update, adea#504) is held by the
+//   same rules, as `question.requested` naming `dev.harness.question-answer`. Its answers
+//   (`dev.session.answerHarnessQuestion`) are checked against the questions the host recorded, and
+//   only a request held here can be answered, so an answer can never allow a tool or reach another
+//   request. Expired, the harness is told nobody answered.
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
 
@@ -24,11 +29,19 @@ import type {
   DevError,
   DevErrorCode,
   HarnessPendingApproval,
+  HarnessRun,
   HarnessRunState,
   RuntimeEvent,
   RuntimeSession,
 } from '../../../../../../packages/types/src/dev-runtime'
-import { HARNESS_APPROVAL_ANSWER_COMMAND } from '../../../../../../packages/types/src/dev-runtime-interactions'
+import {
+  HARNESS_APPROVAL_ANSWER_COMMAND,
+  HARNESS_QUESTION_ANSWER_COMMAND,
+  validateRuntimeQuestionAnswers,
+  type RuntimeQuestion,
+  type RuntimeQuestionAnswer,
+  type RuntimeQuestionRequest,
+} from '../../../../../../packages/types/src/dev-runtime-interactions'
 import { canonical } from './acp-event-producer'
 import type { AcpLane } from './acp-lane'
 import type { SessionEventLog } from './events'
@@ -181,6 +194,33 @@ function refuse(code: DevErrorCode, message: string): never {
   throw { code, message, retryable: false } satisfies DevError
 }
 
+/** A longer answer is refused, as the lead's own questions refuse it. */
+const MAX_ANSWER_TEXT = 16_384
+
+/** A character with no shape of its own, or one that reorders the text, shows as its code point. */
+const plainWords = (text: string) =>
+  text
+    .toWellFormed()
+    .replace(/\r\n?/g, '\n')
+    .replace(
+      /(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu,
+      (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`
+    )
+
+const shownQuestion = (question: RuntimeQuestion): RuntimeQuestion => {
+  const prompt = plainWords(question.prompt)
+  if (question.kind === 'text') return { ...question, prompt }
+  return {
+    ...question,
+    prompt,
+    options: question.options.map((option) => ({
+      ...option,
+      label: plainWords(option.label),
+      ...(option.description !== undefined ? { description: plainWords(option.description) } : {}),
+    })),
+  }
+}
+
 type Pending = {
   runtimeSessionId: string
   generation: number
@@ -193,7 +233,10 @@ type Pending = {
   requestId: string
   requestEventId: string
   prompt: string
-  effectDigest: string
+  /** The effect a decision must name, or the questions an answer must fit. */
+  asks:
+    | Readonly<{ kind: 'approval'; effectDigest: string }>
+    | Readonly<{ kind: 'question'; request: RuntimeQuestionRequest }>
   requestedAt: string
   timer: ReturnType<typeof setTimeout>
 }
@@ -226,6 +269,22 @@ export type HarnessApprovals = Readonly<{
     connection: Readonly<{ id: string; generation: number }>
     requestId: unknown
   }): void
+  /** Records a held `question_request` update, on the terms of `open`. */
+  ask(input: {
+    session: RuntimeSession
+    harnessRunId: string
+    connection: Readonly<{ id: string; generation: number }>
+    update: unknown
+  }): 'held' | 'refused'
+  /** Answers a held question after validating it; throws the typed refusal otherwise. */
+  answerQuestion(input: {
+    runtimeSessionId: string
+    expectedGeneration: number
+    harnessRunId: string
+    requestId: string
+    answers: readonly RuntimeQuestionAnswer[]
+    actorId: string
+  }): void
   /** Expires every request a run holds (the run ended or is being stopped). */
   expireRun(harnessRunId: string): void
   /** Expires every request a session holds (its generation is about to change). */
@@ -237,15 +296,28 @@ export type HarnessApprovals = Readonly<{
   expireRecorded(input: { session: RuntimeSession; harnessRunId: string }): void
   /** The requests a run holds, oldest first, for `HarnessRun.pendingApprovals`. */
   pendingFor(harnessRunId: string): readonly HarnessPendingApproval[]
+  /** The oldest question a run holds, for `HarnessRun.pendingQuestion`. */
+  questionFor(harnessRunId: string): HarnessRun['pendingQuestion']
+  /** Whether a run holds any request, approval or question. */
+  waiting(harnessRunId: string): boolean
 }>
 
 export function createHarnessApprovals(input: {
   events: Pick<SessionEventLog, 'append' | 'events'>
-  lane: Pick<AcpLane, 'answerPermission'>
+  lane: Pick<AcpLane, 'answerPermission' | 'answerQuestion'>
   resolveSession: (runtimeSessionId: string) => RuntimeSession | undefined
   runState: (harnessRunId: string) => HarnessRunState | undefined
-  /** Told when a run's held requests change, so the host can move the run's state. */
-  onChanged?: (change: Readonly<{ harnessRunId: string; runtimeSessionId: string }>) => void
+  /**
+   * Told when a run's held requests change, so the host can move the run's state. `asked` is what
+   * a run already held by the other kind was just asked first: its state does not change then.
+   */
+  onChanged?: (
+    change: Readonly<{
+      harnessRunId: string
+      runtimeSessionId: string
+      asked?: Pending['asks']['kind']
+    }>
+  ) => void
   now?: () => number
   timeoutMs?: number
 }): HarnessApprovals {
@@ -261,15 +333,14 @@ export function createHarnessApprovals(input: {
     if (settled.size > SETTLED_MEMORY) settled.delete(settled.values().next().value!)
   }
 
-  function tellHarness(entry: Pending, decision: 'allow' | 'reject') {
-    return input.lane.answerPermission({
-      acpConnectionId: entry.acpConnectionId,
-      expectedGeneration: entry.connectionGeneration,
-      runtimeSessionId: entry.runtimeSessionId,
-      requestId: entry.driverRequestId,
-      decision,
-    })
-  }
+  const heldAs = (entry: Pending) => ({
+    acpConnectionId: entry.acpConnectionId,
+    expectedGeneration: entry.connectionGeneration,
+    runtimeSessionId: entry.runtimeSessionId,
+    requestId: entry.driverRequestId,
+  })
+  const tellHarness = (entry: Pending, decision: 'allow' | 'reject') =>
+    input.lane.answerPermission({ ...heldAs(entry), decision })
 
   function settle(entry: Pending): void {
     const key = keyOf(entry.harnessRunId, entry.requestId)
@@ -283,14 +354,15 @@ export function createHarnessApprovals(input: {
     entry: Pick<
       Pending,
       'runtimeSessionId' | 'generation' | 'harnessRunId' | 'requestId' | 'requestEventId'
-    >
+    >,
+    kind: Pending['asks']['kind']
   ): void {
     try {
       input.events.append({
         runtimeSessionId: entry.runtimeSessionId,
         generation: entry.generation,
         harnessRunId: entry.harnessRunId,
-        kind: 'approval.expired',
+        kind: `${kind}.expired`,
         source: 'host',
         confidence: 'authoritative',
         classification: 'workspace_private',
@@ -301,7 +373,7 @@ export function createHarnessApprovals(input: {
           decision: 'expired',
           decidedAt: iso(),
         },
-        sourceEventId: `host:harness-approval:${entry.requestId}:expired`,
+        sourceEventId: `host:harness-${kind}:${entry.requestId}:expired`,
       })
     } catch {
       // The session already moved on (another generation, archived, another run): the request
@@ -314,8 +386,9 @@ export function createHarnessApprovals(input: {
     const key = keyOf(entry.harnessRunId, entry.requestId)
     if (pending.get(key) !== entry) return
     settle(entry)
-    tellHarness(entry, 'reject')
-    recordExpired(entry)
+    if (entry.asks.kind === 'question') input.lane.answerQuestion(heldAs(entry))
+    else tellHarness(entry, 'reject')
+    recordExpired(entry, entry.asks.kind)
     input.onChanged?.({
       harnessRunId: entry.harnessRunId,
       runtimeSessionId: entry.runtimeSessionId,
@@ -378,36 +451,123 @@ export function createHarnessApprovals(input: {
     } catch {
       return refuseToHarness()
     }
-    const entry: Pending = {
-      runtimeSessionId: params.session.id,
-      generation: params.session.generation,
-      harnessRunId: params.harnessRunId,
-      acpConnectionId: connection.id,
-      connectionGeneration: connection.generation,
+    return hold(params, {
       driverRequestId,
       requestId,
       requestEventId,
       prompt,
-      effectDigest,
+      asks: { kind: 'approval', effectDigest },
       requestedAt,
+    })
+  }
+
+  function hold(
+    params: Pick<
+      Parameters<HarnessApprovals['open']>[0],
+      'session' | 'harnessRunId' | 'connection'
+    >,
+    request: Pick<
+      Pending,
+      'driverRequestId' | 'requestId' | 'requestEventId' | 'prompt' | 'asks' | 'requestedAt'
+    >
+  ): 'held' {
+    const entry: Pending = {
+      runtimeSessionId: params.session.id,
+      generation: params.session.generation,
+      harnessRunId: params.harnessRunId,
+      acpConnectionId: params.connection.id,
+      connectionGeneration: params.connection.generation,
+      ...request,
       timer: setTimeout(() => expire(entry), timeoutMs),
     }
     ;(entry.timer as { unref?: () => void }).unref?.()
-    pending.set(key, entry)
-    input.onChanged?.({ harnessRunId: params.harnessRunId, runtimeSessionId: params.session.id })
+    const { kind } = request.asks
+    const held = [...pending.values()]
+      .filter((other) => other.harnessRunId === params.harnessRunId)
+      .map((other) => other.asks.kind)
+    pending.set(keyOf(params.harnessRunId, request.requestId), entry)
+    input.onChanged?.({
+      harnessRunId: params.harnessRunId,
+      runtimeSessionId: params.session.id,
+      ...(held.length > 0 && !held.includes(kind) ? { asked: kind } : {}),
+    })
     return 'held'
   }
 
-  function answer(params: Parameters<HarnessApprovals['answer']>[0]): void {
+  function ask(params: Parameters<HarnessApprovals['ask']>[0]): 'held' | 'refused' {
+    const update = isRecord(params.update) ? params.update : {}
+    const driverRequestId = update['requestId']
+    if (typeof driverRequestId !== 'string') return 'refused'
+    const { connection } = params
+    const requestId = canonicalRequestId(connection, driverRequestId)
+    const key = keyOf(params.harnessRunId, requestId)
+    if (pending.has(key)) return 'held'
+    const refuseToHarness = (): 'refused' => {
+      input.lane.answerQuestion({
+        acpConnectionId: connection.id,
+        expectedGeneration: connection.generation,
+        runtimeSessionId: params.session.id,
+        requestId: driverRequestId,
+      })
+      return 'refused'
+    }
+    if (settled.has(key)) return refuseToHarness()
+    const requestedAt = iso()
+    try {
+      const request: RuntimeQuestionRequest = {
+        schemaVersion: 1,
+        requestId,
+        questions: (update['questions'] as readonly RuntimeQuestion[]).map(shownQuestion),
+        eligibility: { eligible: true, command: HARNESS_QUESTION_ANSWER_COMMAND },
+      }
+      // The log admits only questions within the contract's bounds.
+      const event = input.events.append({
+        runtimeSessionId: params.session.id,
+        generation: params.session.generation,
+        harnessRunId: params.harnessRunId,
+        kind: 'question.requested',
+        source: 'host',
+        confidence: 'authoritative',
+        classification: 'workspace_private',
+        payload: request,
+        sourceEventId: `host:harness-question:${requestId}:requested`,
+        occurredAt: requestedAt,
+      })
+      if (!event) return refuseToHarness()
+      return hold(params, {
+        driverRequestId,
+        requestId,
+        requestEventId: event.eventId,
+        prompt: request.questions[0]!.prompt,
+        asks: { kind: 'question', request },
+        requestedAt,
+      })
+    } catch {
+      return refuseToHarness()
+    }
+  }
+
+  /** The held request an answer names, once everything it depends on still stands. */
+  function admit<Kind extends Pending['asks']['kind']>(
+    params: Readonly<{
+      runtimeSessionId: string
+      expectedGeneration: number
+      harnessRunId: string
+      requestId: string
+    }>,
+    kind: Kind
+  ): { entry: Pending; asks: Extract<Pending['asks'], { kind: Kind }> } {
     const key = keyOf(params.harnessRunId, params.requestId)
     const entry = pending.get(key)
     if (!entry) {
       if (settled.has(key))
-        refuse('already_completed', 'this approval was already answered or has expired')
-      refuse('not_found', 'no harness approval is waiting by that id')
+        refuse('already_completed', `this ${kind} was already answered or has expired`)
+      refuse('not_found', `no harness ${kind} is waiting by that id`)
     }
+    // An answer never settles a permission request, nor a decision a question.
+    if (entry.asks.kind !== kind) refuse('not_found', `no harness ${kind} is waiting by that id`)
     if (entry.runtimeSessionId !== params.runtimeSessionId)
-      refuse('identity_mismatch', 'the approval belongs to another runtime session')
+      refuse('identity_mismatch', `the ${kind} belongs to another runtime session`)
     const session = input.resolveSession(entry.runtimeSessionId)
     if (!session) {
       expire(entry)
@@ -415,7 +575,7 @@ export function createHarnessApprovals(input: {
     }
     if (session.generation !== entry.generation) {
       expire(entry)
-      refuse('stale_generation', 'the session moved on since this approval was asked')
+      refuse('stale_generation', `the session moved on since this ${kind} was asked`)
     }
     if (params.expectedGeneration !== entry.generation)
       refuse('stale_generation', 'runtime session generation conflict')
@@ -429,7 +589,12 @@ export function createHarnessApprovals(input: {
       expire(entry)
       refuse('already_completed', 'the harness run that asked has ended')
     }
-    if (params.effectDigest !== entry.effectDigest)
+    return { entry, asks: entry.asks as Extract<Pending['asks'], { kind: Kind }> }
+  }
+
+  function answer(params: Parameters<HarnessApprovals['answer']>[0]): void {
+    const { entry, asks } = admit(params, 'approval')
+    if (params.effectDigest !== asks.effectDigest)
       refuse('identity_mismatch', 'the answer does not name the request it answers')
     const told = tellHarness(entry, params.decision === 'approved' ? 'allow' : 'reject')
     if (!told.ok) {
@@ -464,6 +629,50 @@ export function createHarnessApprovals(input: {
     }
   }
 
+  function answerQuestion(params: Parameters<HarnessApprovals['answerQuestion']>[0]): void {
+    const { entry, asks } = admit(params, 'question')
+    const outcome = {
+      schemaVersion: 1,
+      requestId: entry.requestId,
+      requestEventId: entry.requestEventId,
+      decision: 'answered',
+      answers: params.answers,
+      actorId: params.actorId,
+      decidedAt: iso(),
+    }
+    // A refused answer leaves the question open for a right one.
+    try {
+      validateRuntimeQuestionAnswers(asks.request, outcome)
+    } catch {
+      refuse('invalid_state', 'the answers do not fit the question')
+    }
+    if (params.answers.some((given) => 'text' in given && given.text.length > MAX_ANSWER_TEXT))
+      refuse('invalid_state', 'an answer is too long')
+    if (!input.lane.answerQuestion({ ...heldAs(entry), answers: params.answers }).ok) {
+      expire(entry)
+      refuse('already_completed', 'the harness is no longer waiting for this answer')
+    }
+    settle(entry)
+    try {
+      input.events.append({
+        runtimeSessionId: entry.runtimeSessionId,
+        generation: entry.generation,
+        harnessRunId: entry.harnessRunId,
+        kind: 'question.resolved',
+        source: 'host',
+        confidence: 'authoritative',
+        classification: 'workspace_private',
+        payload: outcome,
+        sourceEventId: `host:harness-question:${entry.requestId}:resolved`,
+      })
+    } finally {
+      input.onChanged?.({
+        harnessRunId: entry.harnessRunId,
+        runtimeSessionId: entry.runtimeSessionId,
+      })
+    }
+  }
+
   return Object.freeze({
     open,
     answer,
@@ -473,6 +682,8 @@ export function createHarnessApprovals(input: {
       )
       if (entry) expire(entry)
     },
+    ask,
+    answerQuestion,
     expireRun(harnessRunId: string) {
       for (const entry of pending.values()) if (entry.harnessRunId === harnessRunId) expire(entry)
     },
@@ -489,43 +700,64 @@ export function createHarnessApprovals(input: {
             event.generation === session.generation &&
             event.harnessRunId === harnessRunId &&
             event.source === 'host' &&
-            event.kind.startsWith('approval.')
+            (event.kind.startsWith('approval.') || event.kind.startsWith('question.'))
         )
       const payloadOf = (event: RuntimeEvent): Json =>
         isRecord(event.payload) ? event.payload : {}
       const closed = new Set(recorded.map((event) => payloadOf(event)['requestEventId']))
       for (const event of recorded) {
         const { requestId, eligibility } = payloadOf(event)
+        const kind = event.kind === 'question.requested' ? 'question' : 'approval'
         if (
-          event.kind !== 'approval.requested' ||
+          event.kind !== `${kind}.requested` ||
           typeof requestId !== 'string' ||
           !isRecord(eligibility) ||
-          eligibility['command'] !== HARNESS_APPROVAL_ANSWER_COMMAND ||
+          eligibility['command'] !==
+            (kind === 'question'
+              ? HARNESS_QUESTION_ANSWER_COMMAND
+              : HARNESS_APPROVAL_ANSWER_COMMAND) ||
           closed.has(event.eventId) ||
           pending.has(keyOf(harnessRunId, requestId))
         )
           continue
-        recordExpired({
-          runtimeSessionId: session.id,
-          generation: session.generation,
-          harnessRunId,
-          requestId,
-          requestEventId: event.eventId,
-        })
+        recordExpired(
+          {
+            runtimeSessionId: session.id,
+            generation: session.generation,
+            harnessRunId,
+            requestId,
+            requestEventId: event.eventId,
+          },
+          kind
+        )
       }
     },
     pendingFor(harnessRunId: string) {
       return [...pending.values()]
         .filter((entry) => entry.harnessRunId === harnessRunId)
+        .flatMap(({ asks, ...entry }) =>
+          asks.kind === 'approval'
+            ? [
+                {
+                  requestId: entry.requestId,
+                  requestEventId: entry.requestEventId,
+                  generation: entry.generation,
+                  prompt: entry.prompt,
+                  effectDigest: asks.effectDigest,
+                  requestedAt: entry.requestedAt,
+                },
+              ]
+            : []
+        )
         .slice(0, PENDING_LISTED_MAX)
-        .map((entry) => ({
-          requestId: entry.requestId,
-          requestEventId: entry.requestEventId,
-          generation: entry.generation,
-          prompt: entry.prompt,
-          effectDigest: entry.effectDigest,
-          requestedAt: entry.requestedAt,
-        }))
     },
+    questionFor(harnessRunId: string) {
+      const held = [...pending.values()].find(
+        (entry) => entry.harnessRunId === harnessRunId && entry.asks.kind === 'question'
+      )
+      return held && { prompt: held.prompt, requestedAt: held.requestedAt }
+    },
+    waiting: (harnessRunId: string) =>
+      [...pending.values()].some((entry) => entry.harnessRunId === harnessRunId),
   })
 }

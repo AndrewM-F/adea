@@ -91,6 +91,16 @@ export type HomeData = Readonly<{
   tasks?: readonly HomeRow[]
   /** No forge account is connected: Pull requests offers Connect instead of rows. */
   pullRequestsDisconnected?: boolean
+  /** An account is connected (or may be), but no figures were read. */
+  usageUnavailable?: boolean
+  /** The pull requests have never been read: there may be open ones. */
+  pullRequestsUnavailable?: boolean
+  /** The first read of the tasks failed: there may be open ones. */
+  tasksUnavailable?: boolean
+  /** Something behind Needs you has never been read: an empty list is not "All clear". */
+  needsYouUnavailable?: boolean
+  /** The first read of the sessions failed: some may be running. */
+  sessionsUnavailable?: boolean
 }>
 
 /** Where a widget's header link goes; the host maps each to its surface. */
@@ -120,7 +130,15 @@ export function useNow() {
   return now
 }
 
-export const GAUGE_GRID = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' } as const
+/**
+ * Gauges a row, two where the card is too narrow for a balance in each. The widths are in ems of
+ * the row's `@container` (`text-xs`, the balance's size), so they grow with the text.
+ */
+export const GAUGE_GRID = {
+  2: 'grid-cols-2',
+  3: 'grid-cols-2 @min-[21.5em]:grid-cols-3',
+  4: 'grid-cols-2 @min-[29em]:grid-cols-4',
+} as const
 
 const TONE_FILL: Record<HomeTone, string> = {
   accent: 'bg-primary',
@@ -209,6 +227,10 @@ export function UsageBarRow(row: HomeUsage) {
             (row.percentLeft !== undefined ? `${Math.round(row.percentLeft)}%` : '—')}
         </span>
       </span>
+      {/* The tooltip only shows on hover: when it resets is in the row for a screen reader too. */}
+      <Show when={row.resets}>
+        <span class="sr-only">{row.resets}</span>
+      </Show>
       <Show when={row.percentLeft !== undefined}>
         <Progress
           aria-label={`${row.label} left`}
@@ -264,11 +286,14 @@ export function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
           high={24}
           optimum={100}
           label={shortLabel()}
-          aria-valuetext={
+          aria-valuetext={[
             props.usage.balanceLabel
               ? `${props.usage.balanceLabel} left (${value()}%)`
-              : `${value()}% left`
-          }
+              : `${value()}% left`,
+            props.usage.resets,
+          ]
+            .filter(Boolean)
+            .join(', ')}
           title={tooltip()}
           class="my-1.5 w-full"
         />
@@ -445,7 +470,13 @@ export function Rows(props: {
               </Show>
               <span class="min-w-0 truncate font-medium">{row().title}</span>
               <Show when={row().detail}>
-                <span class="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">
+                <span
+                  class={cn(
+                    'truncate text-xs text-muted-foreground',
+                    // Beside a reference it says whose number that is, so a long title gives way.
+                    row().reference ? 'max-w-2/5 shrink-0' : 'min-w-0 flex-1 basis-0'
+                  )}
+                >
                   {row().detail}
                 </span>
               </Show>

@@ -1,3 +1,4 @@
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import { appendArtifactPage, type ArtifactOlderPages } from '@adea-ai/data'
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
 import { Check } from '@lucide/solid'
@@ -278,8 +279,8 @@ export function MessageComposer(props: {
   })
   const mentionSuggestions = createMemo(() => {
     if (openMention() === undefined || mentionClosed()) return []
-    const query = props.draft.slice(openMention()! + 1).toLocaleLowerCase()
-    return props.agents.filter(({ name }) => name.toLocaleLowerCase().includes(query)).slice(0, 5)
+    const query = foldSearchText(props.draft.slice(openMention()! + 1))
+    return props.agents.filter(({ name }) => foldSearchText(name).includes(query)).slice(0, 5)
   })
 
   // Marked as handled, so the thread behind the composer stays open.

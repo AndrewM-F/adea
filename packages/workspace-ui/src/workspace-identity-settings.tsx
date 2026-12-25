@@ -135,7 +135,8 @@ export function WorkspaceIdentitySettings(props: {
           }}
           onBlur={(event) => commitName(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.isComposing) event.currentTarget.blur()
+            // Saves and stays in the field: a blur would drop the keyboard's focus on the page.
+            if (event.key === 'Enter' && !event.isComposing) commitName(event.currentTarget.value)
             if (event.key === 'Escape') {
               // The field itself: blur commits what it holds, before the signal's write lands.
               event.currentTarget.value = savingName ?? props.workspace.name

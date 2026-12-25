@@ -939,12 +939,7 @@ export function createChannelAuthority(options?: {
           clientCredentialId: decodeCredentialId(raw),
         })
       }
-      return refusal({
-        code: 'invalid_state',
-        retryable: false,
-        message: 'command frame was malformed',
-        observedAt: iso(now()),
-      })
+      return refusal({ ...unexpectedFailure(error), observedAt: iso(now()) })
     }
   }
 
@@ -1117,12 +1112,7 @@ export function createChannelAuthority(options?: {
       if (isDevErrorShape(error)) {
         return refusal(wireDevError(error), localOperation(command))
       }
-      return refusal({
-        code: 'invalid_state',
-        retryable: false,
-        message: 'command frame was malformed',
-        observedAt: iso(now()),
-      })
+      return refusal({ ...unexpectedFailure(error), observedAt: iso(now()) })
     }
   }
 
@@ -1456,6 +1446,18 @@ function wireDevError(error: DevError): DevError {
     ...(error.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
     ...(error.observedAt !== undefined ? { observedAt: error.observedAt } : {}),
   }
+}
+
+/** An error with no wire shape: a disk that takes no more says so, the rest is a bad frame. */
+function unexpectedFailure(error: unknown): Pick<DevError, 'code' | 'retryable' | 'message'> {
+  const code = (error as { code?: unknown } | null | undefined)?.code
+  return code === 'ENOSPC' || code === 'EDQUOT' || code === 'SQLITE_FULL'
+    ? {
+        code: 'unavailable',
+        retryable: true,
+        message: 'This could not be saved because the disk is full.',
+      }
+    : { code: 'invalid_state', retryable: false, message: 'command frame was malformed' }
 }
 
 /** Structural guard for provider-thrown DevError values (never a guess). */

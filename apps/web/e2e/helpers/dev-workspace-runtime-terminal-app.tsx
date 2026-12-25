@@ -379,7 +379,7 @@ const runtime: DevRuntimeService = {
             bytes: new TextEncoder().encode(
               // An idle ADEA shell prompt, so the launch menu starts an agent in this pane.
               scenario === 'agent-menu'
-                ? '\u001b]6974;S;zsh;shell\u0007\u001b]6974;A;\u0007'
+                ? '\u001b]6974;S;zsh;adea\u0007\u001b]6974;A;\u0007'
                 : `selected terminal ${grant.resource.id}`
             ),
           })

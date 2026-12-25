@@ -15,7 +15,6 @@ import {
   createCompletionSoundPlayer,
   chimesWithoutNotification,
   deliverRunNotification,
-  observedKinds,
   synthesizeCompletionSound,
   type RunNotificationSettings,
 } from '../shell/src/notifications/completion-sound'
@@ -198,6 +197,30 @@ describe('completion sound player', () => {
       expect(kept).toEqual(['custom.wav'])
     }))
 
+  test.skipIf(process.platform === 'win32')(
+    'a long clip ends when the next one starts and when ADEA quits',
+    () =>
+      withDir(async (dir) => {
+        // A stand-in for the system's player, with a clip that would play for half a minute.
+        const program = join(dir, 'player')
+        writeFileSync(program, '#!/bin/sh\nexec /bin/sleep 30\n', { mode: 0o755 })
+        const player = createCompletionSoundPlayer({
+          dataDir: dir,
+          platform: 'linux',
+          which: (name) => (name === 'pw-play' ? program : null),
+        })
+        const first = player.preview('chime')
+        await Bun.sleep(100)
+        const second = player.preview('bell')
+        // Ended by the next one, not failed: a failure would post a second, audible notification.
+        expect(await Promise.race([first, Bun.sleep(5_000)])).toBe(true)
+        await Bun.sleep(100)
+        player.stop()
+        expect(await Promise.race([second, Bun.sleep(5_000)])).toBe(true)
+      }),
+    15_000
+  )
+
   test('M4A decode failure reports false and never starts the audio player', () =>
     withDir(async (dir) => {
       const source = join(dir, 'broken.m4a')
@@ -220,6 +243,16 @@ describe('completion sound player', () => {
       expect(
         readdirSync(join(dir, 'desktop-state', 'sounds')).some((name) => name.startsWith('decode-'))
       ).toBe(false)
+    }))
+
+  test('files a quit left in the middle of a clip are cleared at the next start', () =>
+    withDir((dir) => {
+      const sounds = join(dir, 'desktop-state', 'sounds')
+      mkdirSync(sounds, { recursive: true })
+      for (const name of ['decode-1.wav', 'incoming-2.mp3', 'custom.m4a', 'custom-name.txt'])
+        writeFileSync(join(sounds, name), 'x')
+      createCompletionSoundPlayer({ dataDir: dir, platform: 'linux' })
+      expect(readdirSync(sounds).toSorted()).toEqual(['custom-name.txt', 'custom.m4a'])
     }))
 
   test('cancelled, unsupported and oversized picks keep the previous choice', () =>
@@ -349,15 +382,6 @@ describe('finished turn delivery', () => {
     })
     await Promise.resolve()
     expect(calls).toEqual(['notify sound=false'])
-  })
-  test('the publisher watches finished turns only while the chime is on', () => {
-    expect([...observedKinds(settings({ enabledKinds: new Set(['failed']) }))].toSorted()).toEqual([
-      'completed',
-      'failed',
-    ])
-    expect([
-      ...observedKinds(settings({ enabledKinds: new Set(['failed']), completionSound: 'off' })),
-    ]).toEqual(['failed'])
   })
 })
 

@@ -9,7 +9,7 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { normalizeEmail as normalizeEmailWithProductionRules } from '@adea-ai/auth/client'
-import { createSignal } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 
 GlobalRegistrator.register()
 
@@ -545,6 +545,32 @@ describe('sign-in form submit', () => {
     expect(toastText()).toBe('Too many attempts. Wait a moment, then try again.')
   })
 
+  test('Send again keeps focus once the link was requested', async () => {
+    const container = mount()
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+    let resolveResend!: () => void
+    const resendGate = new Promise<void>((resolve) => {
+      resolveResend = resolve
+    })
+    resendBehavior = () => resendGate
+
+    const resend = actionButton(container, 'Send again')
+    resend.focus()
+    resend.click()
+    // The browser drops focus from a control as it is disabled; happy-dom leaves it.
+    resend.blur()
+    expect(document.activeElement).toBe(document.body)
+    await settle()
+    resolveResend()
+    await settle()
+
+    expect(document.activeElement).toBe(resend)
+  })
+
   test('a resend is single-flight and its completion cannot overwrite the edit-email flow', async () => {
     const container = mount()
     typeInto(field(container, 'email'), 'Person@Example.test')
@@ -701,4 +727,14 @@ describe('sign-in form submit', () => {
     expect(submitButton(container).disabled).toBe(false)
     expect(field(container, 'email').disabled).toBe(false)
   })
+})
+
+test('a form dropped before it was interactive, as the server drops it, asks nothing of the window', () => {
+  const removed = spyOn(window, 'removeEventListener')
+  createRoot((dispose) => {
+    void (<SignInForm returnTo="/" loadAuthClient={loadFake} />)
+    dispose()
+  })
+  expect(removed.mock.calls.map(([name]) => name)).not.toContain('pageshow')
+  removed.mockRestore()
 })

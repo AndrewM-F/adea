@@ -4,6 +4,7 @@ import { RoamError } from '@adea-ai/types/roam/core'
 import type { RoamProvider } from '@adea-ai/types/roam/providers'
 import { flush } from 'solid-js'
 
+import { keptHost } from '../../src/composer-keep'
 import type { NewConversationStart } from '../../src/new-conversation'
 import {
   octyRunsHere,
@@ -63,6 +64,8 @@ function machine(calls: Record<string, Handler> = {}) {
   const asked = (op: string) => fake.made.filter((each) => each.op === op).map(({ input }) => input)
   return { ...fake, now, asked }
 }
+/** After a restart: only what the browser keeps is there. */
+const newWindow = () => createChatHost(5_000, keptHost)
 /** Nothing was made or sent on Roam, so the chat starts on the Pi host. */
 const untouched = (on: ReturnType<typeof machine>) => {
   expect(on.asked('sessions.create')).toEqual([])
@@ -204,6 +207,49 @@ describe('the host is chosen once', () => {
     expect(on.asked('sessions.create')).toHaveLength(1)
     const [first, second] = on.asked('conversation.send')
     expect(second).toEqual(first)
+  })
+
+  test('after a restart a message whose answer was lost goes to the same session, or stays off Roam', async () => {
+    let lost = true
+    const on = machine({
+      'conversation.send': () => {
+        if (lost) throw new RoamError('unavailable')
+      },
+    })
+    await newWindow()
+      .start('w', on.roam, start())
+      .catch(() => {})
+    lost = false
+    on.now.providers = []
+    expect(await newWindow().start('w', on.roam, start())).toEqual({
+      session: 's1',
+      conversation: '1',
+    })
+    expect(on.asked('sessions.create')).toHaveLength(1)
+    // One that went to the Pi host stays there, also when a key was added since.
+    const other = start({}, { idempotencyKey: 'k2' })
+    expect(await newWindow().start('w', on.roam, other)).toBeUndefined()
+    on.now.providers = [groq]
+    expect(await newWindow().start('w', on.roam, other)).toBeUndefined()
+    expect(on.asked('conversation.send')).toHaveLength(2)
+  })
+
+  test('a session deleted before the message was sent again does not hold the message for good', async () => {
+    let session = 0
+    const on = machine({
+      'sessions.create': () => ({ session: `s${(session += 1)}`, conversation: '1' }),
+      'conversation.send': (input) => {
+        if (input.session === 's1')
+          throw new RoamError(
+            on.asked('conversation.send').length === 1 ? 'unavailable' : 'not_found'
+          )
+      },
+    })
+    const host = newWindow()
+    const send = () => host.start('w', on.roam, start({}, { idempotencyKey: 'k3' }))
+    for (const _ of ['its answer is lost', 'it is deleted'])
+      expect(await send().catch((error: unknown) => error)).toBeInstanceOf(Error)
+    expect(await send()).toEqual({ session: 's2', conversation: '1' })
   })
 
   test('at the spending limit nothing starts on either host, until the limit is raised', async () => {

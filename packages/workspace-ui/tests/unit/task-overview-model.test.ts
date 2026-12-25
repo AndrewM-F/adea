@@ -120,6 +120,10 @@ describe('task overview groups', () => {
     expect(groupTaskOverview(items, { ...query, search: 'TASK REV' }).important[0]!.id).toBe(
       'review'
     )
+    const accented = items.map((item) => ({ ...item, title: item.title.replace('e', 'é') }))
+    expect(groupTaskOverview(accented, { ...query, search: 'task rev' }).important[0]!.id).toBe(
+      'review'
+    )
   })
 })
 
@@ -289,6 +293,9 @@ test("a job's own state decides its status and its line", () => {
     status: 'working',
     update: 'Code reviewer · On it',
   })
+  expect(taskOverviewItem(job('awaiting_input'), { ask: 'Which branch?' }).update).toEndWith(
+    '· Which branch?'
+  )
   expect(taskOverviewItem(job('manual_intervention'))).toMatchObject({
     status: 'needs_input',
     update: 'Code reviewer · Needs a decision',

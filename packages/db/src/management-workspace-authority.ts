@@ -11,6 +11,8 @@ import { workspaceMemberships, workspaces } from './schema'
  * SHARE lock conflicts with both DELETE and non-key role UPDATE. Revocation
  * committed first is observed; authorization locked first holds revocation
  * until the effect commits or rolls back. KEY SHARE would not fence role changes.
+ * The workspace lock is NO KEY UPDATE: every event row references the workspace, so a full UPDATE
+ * lock deadlocks with a writer that already holds the event sequence.
  */
 export function withWorkspaceManagementAuthority<T>(
   database: AgentHqDatabase,
@@ -30,7 +32,9 @@ export function withWorkspaceManagementAuthority<T>(
       })
       .from(workspaces)
       .where(eq(workspaces.id, input.workspaceId))
-      .for('update')
+      // Not FOR UPDATE: whoever revokes this membership holds it and appends events, whose foreign
+      // key reads this row.
+      .for('no key update')
       .limit(1)
     if (
       !workspace ||

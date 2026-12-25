@@ -157,7 +157,11 @@ describe('shared error catalogue', () => {
     const deadlock = new Error('Failed query', {
       cause: Object.assign(new Error('deadlock detected'), { code: '40P01' }),
     })
-    for (const cause of [lost, deadlock]) {
+    // Reads sent together in one transaction: the one after the failed read can report first.
+    const beside = new Error('Failed query', {
+      cause: Object.assign(new Error('current transaction is aborted'), { code: '25P02' }),
+    })
+    for (const cause of [lost, deadlock, beside]) {
       const answer = routeFailureResponse(
         new WorkspaceRouteCommandFailed({ cause, resolution }),
         request,

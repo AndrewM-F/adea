@@ -11,9 +11,15 @@ export type ChatNotification = Readonly<{
   generation: number
 }>
 
+/**
+ * A run as the person is told about it. A run that waits for its next message and one that asks
+ * something are both `awaiting_input`; `turn` says how the last turn ended for the first.
+ */
+export type NotifiedRun = HarnessRun & Readonly<{ turn?: 'finished' | 'stopped' }>
+
 export type ChatNotificationInput = Readonly<{
-  currentRuns: readonly HarnessRun[]
-  previousRuns: readonly HarnessRun[]
+  currentRuns: readonly NotifiedRun[]
+  previousRuns: readonly NotifiedRun[]
   sessions: readonly RuntimeSession[]
   focusedSessionId?: string
   windowFocused: boolean
@@ -83,6 +89,24 @@ function notificationFor(
   }
 }
 
+/** What the person is told of a run that just changed state, if anything. */
+function kindOf(run: NotifiedRun, before: NotifiedRun): ChatNotificationKind | undefined {
+  switch (run.state) {
+    case 'awaiting_input':
+      if (run.turn === undefined) return 'awaiting_input'
+      // A harness that just started waits for its first message; a stopped turn was the person's.
+      return run.turn === 'stopped' || before.state === 'starting' ? undefined : 'completed'
+    case 'completed':
+      // Its last turn was already told as finished; now only its program ended.
+      return before.turn === undefined ? 'completed' : undefined
+    case 'awaiting_approval':
+    case 'failed':
+      return run.state
+    default:
+      return undefined
+  }
+}
+
 /**
  * Derive desktop notification intents from a canonical before/after run
  * snapshot. The caller owns focus and delivery; this function retains no
@@ -97,16 +121,7 @@ export function deriveChatNotifications(input: ChatNotificationInput): readonly 
     const before = previous.get(run.id)
     if (!before || before.state === run.state) continue
     if (run.runtimeSessionId === input.authoritySessionId) continue
-    const kind: ChatNotificationKind | undefined =
-      run.state === 'awaiting_input'
-        ? 'awaiting_input'
-        : run.state === 'awaiting_approval'
-          ? 'awaiting_approval'
-          : run.state === 'completed'
-            ? 'completed'
-            : run.state === 'failed'
-              ? 'failed'
-              : undefined
+    const kind = kindOf(run, before)
     if (kind && (input.enabledKinds === undefined || input.enabledKinds.has(kind)))
       notifications.push(notificationFor(run, sessions.get(run.runtimeSessionId), kind))
   }

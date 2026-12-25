@@ -57,6 +57,8 @@ signing in on the device deletes the previous account's before it can show. Stat
 existed is given to the first account that signs in. Sealed stores that hold only ciphertext and
 writes still on their way to the account (relay sessions, queued relay commands, the synced library
 index) stay through a sign-out for the same account and are deleted when another account signs in.
+An uploaded Home background belongs to the account that added it: it stays on the device, through a
+sign-out too, and is deleted when another account signs in.
 
 ## At startup
 
@@ -233,7 +235,8 @@ and access again. The Adea cloud keeps (`packages/db/src/schema/push.ts`):
 
 While you are signed in, the desktop app tells the Adea cloud that work on that computer needs you
 or ended: only the kind and a hash that stops a second notification, no name, path or text
-(`apps/desktop/shell/src/notifications/phone-activity-destination.ts`).
+(`apps/desktop/shell/src/notifications/phone-activity-destination.ts`). It does so whatever that
+computer's own notification switches and quiet hours say: each phone or browser follows its own.
 
 ## What Octy keeps for when you are offline
 

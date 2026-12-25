@@ -139,6 +139,8 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
       })
     } catch {
       notify('error', 'Couldn’t change it. Try again.', { key: 'octy-pi-host' })
+      // The read this replaced is not coming back, so a chip on Starting would stay there.
+      if (workspaceId === props.workspaceId) void read(workspaceId)
     } finally {
       setBusy(false)
     }
@@ -375,12 +377,23 @@ export function OctySpendCapRow(props: { client: AgentHqApiClient; workspaceId: 
     () => props.workspaceId,
     (workspaceId) => {
       setCapUsd(undefined)
-      void props.client
-        .piHostSwitch(workspaceId)
-        .then((state) => {
-          if (workspaceId === props.workspaceId) setCapUsd(state.spendCapUsd)
-        })
-        .catch(() => undefined)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let left = false
+      const read = () =>
+        void props.client.piHostSwitch(workspaceId).then(
+          (state) => {
+            if (!left) setCapUsd(state.spendCapUsd)
+          },
+          (error: unknown) => {
+            // One that only failed for now is asked again, or the row would stay away.
+            if (!left && !hostSwitchBlock(error)) timer = setTimeout(read, 5_000)
+          }
+        )
+      read()
+      return () => {
+        left = true
+        clearTimeout(timer)
+      }
     }
   )
   const change = async (next: string) => {

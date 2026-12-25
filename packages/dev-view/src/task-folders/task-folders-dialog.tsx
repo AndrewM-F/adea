@@ -16,6 +16,7 @@ import type {
   TaskFolderRemovePlan,
   TaskFolderReview,
 } from '@adea-ai/types/dev-runtime'
+import { focusWhenDrawn, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -115,18 +116,39 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
   }
   onSettled(() => void load())
 
+  // Every action disables the buttons while it runs and can redraw or remove the one that was
+  // pressed. The keyboard's place goes back to that button, or to what the action left in its place.
+  let body: HTMLDivElement | undefined
+  let landing: (() => HTMLElement | null | undefined) | undefined
+  const find = (selector: string) => body?.querySelector<HTMLElement>(selector)
+  const newButton = () => find('[data-dev-task-folder-new]')
+  /** A folder's button after its row was drawn again, else the row's first one. */
+  const folderButton = (folderId: string, action: string) => () => {
+    const row = [...(body?.querySelectorAll<HTMLElement>('[data-dev-task-folder]') ?? [])].find(
+      (item) => item.dataset.devTaskFolder === folderId
+    )
+    return (
+      row?.querySelector<HTMLElement>(`[data-action="${action}"]:not(:disabled)`) ??
+      row?.querySelector<HTMLElement>('button:not(:disabled)') ??
+      newButton()
+    )
+  }
+  const removalQuestion = () => find('[data-dev-task-folder-removal]')
+  const holdBusy = keepFocusWhile(setBusy, () => landing?.())
+
   // Work can outlive the dialog (making worktrees takes a while): its failure is still said.
   const outcome = createOutcome(setError)
   const act = async (work: () => Promise<string | undefined>) => {
     if (busy()) return
-    setBusy(true)
+    landing = undefined
+    holdBusy(true)
     // Cleared first, so the same failure twice toasts twice: a Preview that fails again never
     // looks like it did nothing (adea#401).
     setError(undefined)
     try {
       outcome(await work())
     } finally {
-      setBusy(false)
+      holdBusy(false)
     }
   }
 
@@ -135,6 +157,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       setView('new')
       setPlan(undefined)
       setNotice(undefined)
+      landing = () => find('#dev-task-folder-name')
       if (repos()) return undefined
       const result = await listProjectRepos(props.runtime, props.scope, props.projectId)
       if (!result.ok) {
@@ -168,6 +191,8 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       if (!result.ok) return result.message
       if (asked !== edits) return undefined
       setPlan(result.value)
+      // What Create will make is read before Create is reached.
+      landing = () => find('[data-dev-task-folder-preview]')
       return undefined
     })
 
@@ -179,6 +204,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       changed?.()
       if (!result.ok) {
         setPlan(undefined)
+        landing = () => find('[data-dev-task-folder-submit]')
         return result.message
       }
       setNotice(`${result.value.taskName} is ready: ${result.value.members.length} worktrees.`)
@@ -187,6 +213,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       setPlan(undefined)
       setRepos(undefined)
       setView('list')
+      landing = newButton
       return load()
     })
 
@@ -200,6 +227,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
 
   const archive = (folder: TaskFolder) =>
     act(async () => {
+      landing = folderButton(folder.id, 'review')
       const result = await archiveTaskFolder(props.runtime, props.scope, folder)
       await load()
       if (!result.ok) return result.message
@@ -209,14 +237,21 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
 
   const previewRemoval = (folder: TaskFolder) =>
     act(async () => {
+      const pressed = document.activeElement
       const result = await previewTaskFolderRemoval(props.runtime, props.scope, folder)
       if (!result.ok) return result.message
       setRemoval(result.value)
+      // The question opens above the button that asked it, so the keyboard goes up to it.
+      focusWhenDrawn(removalQuestion)
+      requestAnimationFrame(() => {
+        if (document.activeElement === pressed) removalQuestion()?.focus()
+      })
       return undefined
     })
 
   const remove = (planned: TaskFolderRemovePlan) =>
     act(async () => {
+      landing = folderButton(planned.taskFolderId, 'remove')
       const result = await removeTaskFolder(props.runtime, props.scope, planned)
       changed?.()
       setRemoval(undefined)
@@ -273,6 +308,9 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       <div
         class="conventional-settings-panel relative flex flex-col gap-4"
         data-dev-task-folders=""
+        ref={(element) => {
+          body = element
+        }}
       >
         <Show
           when={view() === 'new'}
@@ -284,7 +322,12 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                   in one folder, so a change that spans repositories is worked on and reviewed as
                   one task.
                 </Text>
-                <Button size="sm" disabled={busy()} onClick={() => void openNew()}>
+                <Button
+                  size="sm"
+                  disabled={busy()}
+                  data-dev-task-folder-new=""
+                  onClick={() => void openNew()}
+                >
                   New task folder
                 </Button>
               </div>
@@ -322,7 +365,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                       return (
                         <li
                           class="flex flex-col gap-3 rounded-lg border p-4"
-                          data-dev-task-folder=""
+                          data-dev-task-folder={folder.id}
                         >
                           <div class="flex flex-wrap items-start gap-3">
                             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -388,6 +431,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                                         size="sm"
                                         variant="outline"
                                         disabled={busy()}
+                                        aria-label={`${armed() === key ? 'Confirm push' : 'Open draft MR/PR'}: ${row.member.relativePath}`}
                                         onClick={() => openRequest(folder, row.member)}
                                       >
                                         {armed() === key ? 'Confirm push' : 'Open draft MR/PR'}
@@ -398,21 +442,25 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                               }}
                             </For>
                           </ul>
-                          <Show when={totals()}>
-                            {(sum) => (
-                              <Text as="p" variant="caption" tone="muted">
-                                {sum().filesChanged === 0
-                                  ? 'No changes in any repository yet.'
-                                  : `+${sum().added} −${sum().removed} across ${sum().filesChanged} files in ${sum().changedMembers} of ${folder.members.length} repositories.`}
-                              </Text>
-                            )}
-                          </Show>
+                          <div role="status" class={totals() ? '' : 'sr-only'}>
+                            <Show when={totals()}>
+                              {(sum) => (
+                                <Text as="p" variant="caption" tone="muted">
+                                  {sum().filesChanged === 0
+                                    ? 'No changes in any repository yet.'
+                                    : `+${sum().added} −${sum().removed} across ${sum().filesChanged} files in ${sum().changedMembers} of ${folder.members.length} repositories.`}
+                                </Text>
+                              )}
+                            </Show>
+                          </div>
                           <Show
                             when={removal()?.taskFolderId === folder.id ? removal() : undefined}
                           >
                             {(planned) => (
                               <section
                                 class="flex flex-col gap-2 rounded-md border p-3"
+                                tabindex={-1}
+                                data-dev-task-folder-removal=""
                                 aria-label={`Remove ${folder.taskName}`}
                               >
                                 <Text as="p">
@@ -454,7 +502,10 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                                         size="sm"
                                         variant="outline"
                                         disabled={busy()}
-                                        onClick={() => setRemoval(undefined)}
+                                        onClick={() => {
+                                          setRemoval(undefined)
+                                          focusWhenDrawn(folderButton(folder.id, 'remove'))
+                                        }}
                                       >
                                         {planned().blocked ? 'Close' : 'Cancel'}
                                       </Button>
@@ -470,6 +521,8 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                                 size="sm"
                                 variant="outline"
                                 disabled={busy()}
+                                data-action="review"
+                                aria-label={`${reviews().has(folder.id) ? 'Refresh review' : 'Review changes'}: ${folder.taskName}`}
                                 onClick={() => void review(folder)}
                               >
                                 {reviews().has(folder.id) ? 'Refresh review' : 'Review changes'}
@@ -480,6 +533,8 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                                 size="sm"
                                 variant="outline"
                                 disabled={busy()}
+                                data-action="archive"
+                                aria-label={`Archive ${folder.taskName}`}
                                 onClick={() => void archive(folder)}
                               >
                                 Archive
@@ -490,6 +545,8 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                                 size="sm"
                                 variant="outline"
                                 disabled={busy()}
+                                data-action="remove"
+                                aria-label={`Remove… ${folder.taskName}`}
                                 onClick={() => void previewRemoval(folder)}
                               >
                                 Remove…
@@ -574,6 +631,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                   <section
                     aria-label="Preview"
                     class="flex flex-col gap-2 rounded-lg border p-4"
+                    tabindex={-1}
                     data-dev-task-folder-preview=""
                   >
                     <Heading as="h3" size="subsection">
@@ -608,6 +666,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                     <Button
                       size="sm"
                       disabled={busy() || problem() !== undefined}
+                      data-dev-task-folder-submit=""
                       onClick={() => void preview()}
                     >
                       Preview
@@ -627,6 +686,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                   onClick={() => {
                     setView('list')
                     setPlan(undefined)
+                    focusWhenDrawn(newButton)
                   }}
                 >
                   Back

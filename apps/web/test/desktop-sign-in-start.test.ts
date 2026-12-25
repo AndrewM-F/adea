@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import {
   DESKTOP_BROWSER_OPEN_FAILED,
+  desktopSignInStartFailureMessage,
   startDesktopBrowserSignIn,
 } from '../src/lib/desktop-sign-in-start'
 
@@ -40,4 +41,15 @@ test('any other refusal still fails the attempt', async () => {
       throw new Error('untrusted authorization url')
     })
   ).rejects.toThrow('untrusted authorization url')
+})
+
+test('a sign-in the keyring cannot keep names the keyring; anything else stays general', () => {
+  expect(
+    desktopSignInStartFailureMessage(
+      new Error('credential store unavailable (unavailable_executable)')
+    )
+  ).toContain('system keyring')
+  expect(desktopSignInStartFailureMessage(new Error('untrusted authorization url'))).toBe(
+    'Couldn’t open sign-in. Nothing changed.'
+  )
 })

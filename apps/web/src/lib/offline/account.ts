@@ -135,6 +135,8 @@ export async function startServiceWorker(): Promise<ServiceWorkerRegistration | 
   }
 }
 
+const ignore = (event: Event) => event.preventDefault()
+
 /**
  * Lets the worker keep the files this page loaded before it was in charge, and this app's main
  * pages, so they open without a network after one visit. Not where the person asked for less data.
@@ -142,17 +144,24 @@ export async function startServiceWorker(): Promise<ServiceWorkerRegistration | 
 export async function keepPagesForOffline(preload: () => Promise<unknown>): Promise<void> {
   if (!('serviceWorker' in navigator) || usesLessData()) return
   await navigator.serviceWorker.ready
+  // Ready comes before the worker takes this page over; what the page asks for until then passes it by.
+  if (!navigator.serviceWorker.controller)
+    await new Promise((resolve) =>
+      navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
+    )
   const loaded = performance
     .getEntriesByType('resource')
     .map(({ name }) => name)
     .filter((name) => new URL(name).pathname.startsWith('/start-assets/'))
   // The browser's own cache answers these; the worker sees them pass and keeps them.
   await Promise.allSettled(loaded.map((name) => fetch(name)))
-  await preload()
-  // Home's document is where every page opens from when its own was never visited.
-  if (!(await caches.match(`${location.origin}/home`)))
-    await caches.open(DOCUMENTS_CACHE).then(async (cache) => {
-      const home = await fetch('/home', { credentials: 'same-origin' })
-      if (home.ok && !home.redirected) await cache.put(`${location.origin}/home`, home)
-    })
+  // Nobody asked for these pages, so one that does not arrive must not make the router load the page
+  // on screen again, as it does for a page that a new release replaced.
+  addEventListener('vite:preloadError', ignore)
+  await preload().finally(() => removeEventListener('vite:preloadError', ignore))
+  // Home's document is where every page opens from when its own was never visited. It is kept anew
+  // each time: the files an old one names make room for newer ones.
+  const home = await fetch('/home', { credentials: 'same-origin' })
+  if (home.ok && !home.redirected)
+    await (await caches.open(DOCUMENTS_CACHE)).put(`${location.origin}/home`, home)
 }

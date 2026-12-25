@@ -18,6 +18,7 @@ afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
   window.localStorage.clear()
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -600,6 +601,15 @@ test('Open conversation at full size shows the conversation beside the sidebar',
   )
 })
 
+const word = (id: string) => row(id)!.querySelector('[data-task-status-word]')!.className
+
+test('the marked task’s status word does not take its low-contrast colour', async () => {
+  const { tasks } = source([task({ id: 'c' }), task({ id: 'other' })])
+  mount({ tasks, channelId: 'c-c' })
+  await until(() => row('c') !== null, 'the list')
+  expect([word('c'), word('other')]).toEqual(['text-foreground', 'text-info'])
+})
+
 test('the conversation open in Agent view marks its task', async () => {
   const { tasks } = source([task({ id: 'a' }), task({ id: 'b', conversation: { channelId: 'c' } })])
   mount({ tasks })
@@ -913,6 +923,47 @@ test('a message queued behind a waiting turn does not hide what the turn asks', 
     .click()
   await until(() => answered.length === 1, 'the approval')
   expect(answered[0]).toMatchObject(['w', { dispatchId: `dispatch_${'b'.repeat(32)}` }])
+})
+
+const waitingTurn = (id: string) => ({
+  channelId: `c-${id}`,
+  intentId: `i-${id}`,
+  messageId: `m-${id}`,
+  dispatchId: `d-${id}`,
+})
+
+test('a waiting task shows what is asked, read from its machine', async () => {
+  const { tasks } = source([task({ id: 'ask' }), task({ id: 'far' })])
+  mount({
+    client: {
+      ...quietClient,
+      getAwaitingLeadTurns: async () => ({ leadTurns: [waitingTurn('ask'), waitingTurn('far')] }),
+      getLeadTurnStatus: async () => ({ leadTurn: { state: 'awaiting_input' } }),
+      leadTurnEvents: (_workspace: string, { dispatchId }: { dispatchId: string }) =>
+        dispatchId === 'd-ask'
+          ? {
+              events: async (after: number) => ({
+                events: after
+                  ? []
+                  : [
+                      {
+                        kind: 'question.requested',
+                        payload: {
+                          requestId: 'r',
+                          questions: [{ id: 'q', prompt: 'Which branch?' }],
+                        },
+                      },
+                    ],
+                nextSeq: 1,
+                complete: false,
+              }),
+            }
+          : undefined,
+    } as never,
+    tasks,
+  })
+  await until(() => row('ask')?.textContent?.includes('Which branch?') === true, 'the question')
+  expect(row('far')?.textContent).toContain('Waiting on you')
 })
 
 test.each([
@@ -1437,6 +1488,8 @@ test('the keyboard stays with a job and a subtask as they open, and returns with
   Object.defineProperty(body, 'scrollHeight', { value: 2_000 })
   body.dispatchEvent(new Event('scroll'))
   await until(() => buttonNamed('Scroll to latest') !== undefined, 'the way back down')
+  // Its state is part of its name, not only its ring.
+  expect(subtask()!.textContent).toContain('running')
   subtask()!.focus()
   subtask()!.click()
   await until(() => focused() === buttonNamed('Back to the task'), 'focus in the subtask')
@@ -2137,4 +2190,20 @@ test('a decided suggestion leaves the keyboard with the suggestions, then the ta
   buttonNamed('Dismiss Reply to Dana')!.focus()
   buttonNamed('Dismiss Reply to Dana')!.click()
   await until(() => focused() === row('t1'), 'focus on the first task')
+})
+
+test('a task that waits on the person with no steps says so once', async () => {
+  const { tasks } = source([task({ id: 'a', lifecycleState: 'queued' })])
+  const client = {
+    ...quietClient,
+    getChannelLeadTurns: async () => ({
+      leadTurns: [{ intentId: 'i1', state: 'blocked', messageId: 'm1' }],
+    }),
+  }
+  mount({ client: client as never, tasks })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await until(() => document.querySelector('[data-task-step="waiting"]') !== null, 'the step')
+  const step = document.querySelector('[data-task-step="waiting"]')!
+  expect(step.textContent).toBe('Waiting on you')
 })

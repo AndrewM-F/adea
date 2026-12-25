@@ -61,7 +61,7 @@ function mountBoard(review?: Parameters<typeof TaskBoard>[0]['review']) {
 
 const reviewSwitch = (root: HTMLElement) =>
   root.querySelector<HTMLInputElement>(
-    'input[aria-label="Review first: Octy’s work waits for you before Done"]'
+    'input[aria-label="Review first: Octy’s work waits for you before it is completed"]'
   )
 
 test('the board beside the lead lets the person turn review off', async () => {

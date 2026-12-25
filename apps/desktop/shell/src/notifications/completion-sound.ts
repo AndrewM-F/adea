@@ -188,6 +188,8 @@ export type CompletionSoundPlayer = Readonly<{
   status(): CompletionSoundStatus
   /** Opens the file picker and keeps a copy of the clip the person picked. */
   chooseCustom(): Promise<CustomSoundChoice>
+  /** Ends the sound playing now: the player would go on after ADEA quits. */
+  stop(): void
 }>
 
 export function createCompletionSoundPlayer(input: {
@@ -200,6 +202,9 @@ export function createCompletionSoundPlayer(input: {
 }): CompletionSoundPlayer {
   const platform = input.platform ?? process.platform
   const which = input.which ?? ((command: string) => Bun.which(command))
+  /** The player or decoder running now; `turn` counts the sounds started or ended. */
+  let playing: Readonly<{ kill(): void }> | undefined
+  let turn = 0
   const spawn: Spawn =
     input.spawn ??
     (async (argv) => {
@@ -209,11 +214,22 @@ export function createCompletionSoundPlayer(input: {
         stdout: 'ignore',
         stderr: 'ignore',
       })
-      return (await child.exited) === 0
+      playing = child
+      const exitCode = await child.exited
+      if (playing === child) playing = undefined
+      return exitCode === 0
     })
   const now = input.now ?? Date.now
   const soundsDir = join(input.dataDir, 'desktop-state', 'sounds')
   let lastPlayed = Number.NEGATIVE_INFINITY
+
+  // A quit in the middle of a decoded clip leaves its WAV, tens of megabytes for a few minutes.
+  try {
+    for (const name of readdirSync(soundsDir))
+      if (/^(decode|incoming)-/.test(name)) rmSync(join(soundsDir, name), { force: true })
+  } catch {
+    // No sound was ever kept, or the folder cannot be read: playing still works without this.
+  }
 
   function customFile(): string | undefined {
     try {
@@ -233,8 +249,26 @@ export function createCompletionSoundPlayer(input: {
     return file
   }
 
+  function stop(): void {
+    turn++
+    playing?.kill()
+    playing = undefined
+  }
+
+  /** A custom clip can last minutes: the next sound ends it instead of playing over it. */
   async function start(sound: CompletionSound): Promise<boolean> {
     if (sound === 'off') return false
+    stop()
+    const own = turn
+    const played = await playFile(sound, () => turn !== own)
+    // One that was ended early was heard.
+    return played || turn !== own
+  }
+
+  async function playFile(
+    sound: BuiltInCompletionSound | 'custom',
+    ended: () => boolean
+  ): Promise<boolean> {
     try {
       // A custom choice whose file is gone falls back to the default chime.
       const file =
@@ -260,7 +294,7 @@ export function createCompletionSoundPlayer(input: {
           )
             return false
           const argv = completionSoundCommand(platform, converted, which)
-          return argv ? await spawn(argv) : false
+          return argv && !ended() ? await spawn(argv) : false
         } finally {
           rmSync(converted, { force: true })
         }
@@ -322,6 +356,7 @@ export function createCompletionSoundPlayer(input: {
       writeFileSync(join(soundsDir, 'custom-name.txt'), basename(picked).slice(0, 200))
       return { chosen: true, customName: readCustomName(target) }
     },
+    stop,
   }
 
   function readCustomName(file: string): string {
@@ -338,14 +373,6 @@ export type RunNotificationSettings = Readonly<{
   sound: boolean
   completionSound: CompletionSound
 }>
-
-/** The kinds the run publisher watches: the notifications that are on, plus finished turns for the chime. */
-export function observedKinds(
-  settings: RunNotificationSettings
-): ReadonlySet<ChatNotificationKind> {
-  if (settings.completionSound === 'off') return settings.enabledKinds
-  return new Set([...settings.enabledKinds, 'completed'])
-}
 
 /**
  * Whether a finished turn whose notification was not sent still chimes: the person turned Turn

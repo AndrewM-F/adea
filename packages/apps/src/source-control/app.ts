@@ -16,7 +16,7 @@ export const sourceControlApp = defineApp({
     shellPage({
       id: 'source-control',
       label: 'Source control',
-      group: 'Automations',
+      group: 'Agents & input',
       icon: GitBranch,
       description: 'Agent branches and worktrees.',
     }),

@@ -16,8 +16,21 @@ const client = {
   listAgents: mock(async (_workspace: string): Promise<AgentSummary[]> => []),
   listChannels: mock(async (_workspace: string): Promise<ChannelSummary[]> => []),
   getReadState: mock(async () => ({ readState: [] })),
-  listMessages: mock(async (_workspace: string) => ({ messages: [] as OpenedMessage[] })),
+  listMessages: mock(
+    async (
+      _workspace: string,
+      _channel: string,
+      _page: { beforeSequence?: number }
+    ): Promise<{ messages: OpenedMessage[]; nextBeforeSequence?: number }> => ({ messages: [] })
+  ),
 }
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+const pages = (oldest: number) => (page: { beforeSequence?: number }) => ({
+  messages: page.beforeSequence
+    ? [message('m', 'octy.brief', 'Good morning', { createdAt: hoursAgo(oldest + 1) })]
+    : [message('chat', undefined, 'Hi', { createdAt: hoursAgo(oldest) })],
+  ...(page.beforeSequence ? {} : { nextBeforeSequence: 51 }),
+})
 let access: Record<string, string> = {}
 void mock.module('../src/lib/remote-client', () => ({ remoteClient: () => client }))
 void mock.module('../src/lib/remote-relay', () => ({
@@ -167,6 +180,15 @@ describe('loading conversations', () => {
   })
 })
 
+const leadChat = {
+  id: 'chn_1',
+  kind: 'direct_agent',
+  agentId: 'octy',
+  lifecycleState: 'active',
+  title: 'Direct',
+  createdAt: '2026-12-01T00:00:00.000Z',
+} as unknown as ChannelSummary
+
 describe('the briefing', () => {
   test('is the newest brief from Octy, never a person’s or a deleted message', () => {
     const found = latestBrief([
@@ -179,10 +201,28 @@ describe('the briefing', () => {
     expect(found?.id).toBe('new')
   })
 
+  test('its escaped characters read as themselves', () => {
+    // As the desktop writes one: a repository, an author and a title, escaped as Markdown.
+    expect(
+      briefingText(
+        '**Waiting for your review (1)**\n\n- [web \\#10](https://localhost/10) from octo\\_cat'
+      )
+    ).toBe('Waiting for your review (1) web #10 from octo_cat')
+    expect(
+      briefingText(
+        '- [api \\!3](https://localhost/3) Fix \\[login\\]\\(now\\) \\*fast\\* C\\:\\\\x'
+      )
+    ).toBe('api !3 Fix [login](now) *fast* C:\\x')
+  })
+
   test('reads as one plain line', () => {
     expect(
       briefingText('## Morning\n\n**Two** tasks finished.\n- See [the plan](https://localhost/x)')
     ).toBe('Two tasks finished. See the plan')
+    // A dash in a title is not a list's.
+    expect(briefingText('- Fix sign-in - part 2\n- Then rest')).toBe(
+      'Fix sign-in - part 2 Then rest'
+    )
   })
 
   test('stays locked until a machine approves this browser, and nothing is read before', async () => {
@@ -192,19 +232,36 @@ describe('the briefing', () => {
     expect(client.listMessages).not.toHaveBeenCalled()
   })
 
+  test('is found behind a busy day, without reading back past it', async () => {
+    client.listAgents.mockImplementation(async () => [agent('octy', { isWorkspaceLead: true })])
+    client.listChannels.mockImplementation(async (id) => (id === 'wsp_1' ? [leadChat] : []))
+    client.listMessages.mockClear()
+    client.listMessages.mockImplementation(async (_workspace, _channel, page) => pages(4)(page))
+    expect(await loadRemoteBriefing()).toMatchObject({ brief: { text: 'Good morning' } })
+    expect(client.listMessages.mock.calls.map(([, , page]) => page)).toEqual([
+      { tail: true, limit: 50 },
+      { beforeSequence: 51, limit: 50 },
+    ])
+    client.listMessages.mockClear()
+    client.listMessages.mockImplementation(async (_workspace, _channel, page) => pages(30)(page))
+    expect(await loadRemoteBriefing()).toEqual({ state: 'none' })
+    expect(client.listMessages).toHaveBeenCalledTimes(1)
+  })
+
+  test('one that cannot be opened is a failure, not no brief yet', async () => {
+    access = { wsp_1: 'no_machine' }
+    client.listAgents.mockImplementation(async () => [agent('octy', { isWorkspaceLead: true })])
+    client.listChannels.mockImplementation(async (id) => (id === 'wsp_1' ? [leadChat] : []))
+    client.listMessages.mockImplementation(async () => ({
+      messages: [message('sealed', 'octy.brief')],
+    }))
+    await expect(loadRemoteBriefing()).rejects.toThrow('could not be opened')
+  })
+
   test('comes from the lead’s own conversation', async () => {
     access = { wsp_2: 'needs_approval' }
     client.listAgents.mockImplementation(async () => [agent('octy', { isWorkspaceLead: true })])
-    client.listChannels.mockImplementation(async () => [
-      {
-        id: 'chn_1',
-        kind: 'direct_agent',
-        agentId: 'octy',
-        lifecycleState: 'active',
-        title: 'Direct',
-        createdAt: '2026-12-01T00:00:00.000Z',
-      } as unknown as ChannelSummary,
-    ])
+    client.listChannels.mockImplementation(async () => [leadChat])
     client.listMessages.mockImplementation(async () => ({
       messages: [message('m', 'octy.brief', 'Good morning')],
     }))

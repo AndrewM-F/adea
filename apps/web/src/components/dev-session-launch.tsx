@@ -11,7 +11,7 @@
  * here. React and T3's stores are replaced by Solid and Adea's launch facts. See NOTICE.
  */
 import { createAsyncResource } from '@adea-ai/state/async-resource'
-import { createSignal, onSettled, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { FolderOpen, GitBranch, Monitor, SquareTerminal } from '@lucide/solid'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
@@ -43,6 +43,7 @@ import {
   deviceLaunchInput,
   readLaunchFacts,
   rememberedLaunchFacts,
+  withLaunchableModels,
   type LaunchFacts,
   type LaunchInstallation,
   type LaunchSelection,
@@ -63,6 +64,19 @@ export function chatSessionNeedsLaunch(conversation: ChatConversation): boolean 
     !conversation.archived &&
     (conversation.status === 'preparing' || conversation.status === 'ready')
   )
+}
+
+/**
+ * The accounts a harness can start under here. None in a Sandbox session: its harness runs on the
+ * sign-in made inside the sandbox.
+ */
+export function launchAccounts(
+  profiles: readonly ProviderProfile[],
+  family: string | undefined,
+  executionMode: ChatConversation['executionMode']
+): readonly ProviderProfile[] {
+  if (executionMode === 'sandbox') return []
+  return profiles.filter((profile) => profile.signedIn && profile.family === family)
 }
 
 /** One selector row per harness model, plus the harness's own default, grouped by harness. */
@@ -199,7 +213,10 @@ export function DevSessionLaunch(
   /** The facts on hand: the fresh read, or the remembered one while a re-read is in flight. */
   const known = (): LaunchFacts | undefined =>
     facts.state === 'ready' || facts.state === 'refreshing' ? facts.latest : undefined
-  const installations = () => known()?.installations ?? []
+  // A harness whose terminal takes no model offers none here, only its "Default model" row.
+  const installations = createMemo(() =>
+    withLaunchableModels(known()?.installations ?? [], props.typesIntoTerminal === true)
+  )
   const choice = () => deviceLaunchChoice(installations(), selection())
   const effortLevels = () => {
     const chosen = choice()
@@ -231,9 +248,7 @@ export function DevSessionLaunch(
     props.typesIntoTerminal === true || (choice() !== undefined && !choice()!.installation.acp)
   const accountOptions = () =>
     launchesInTerminal()
-      ? profiles().filter(
-          (profile) => profile.signedIn && profile.family === choice()?.installation.family
-        )
+      ? launchAccounts(profiles(), choice()?.installation.family, props.conversation.executionMode)
       : []
   const account = () => accountOptions().find((profile) => profile.id === accountId())
 
@@ -241,7 +256,7 @@ export function DevSessionLaunch(
     const current = known()
     const chosen = choice()
     if (!current) throw new Error('This machine’s harnesses are still being read.')
-    if (!chosen) throw new Error('No harness ready. Check Settings › Agents.')
+    if (!chosen) throw new Error('No harness ready. Check Settings › Harnesses.')
     const level = effort()
     const text = prompt().trim()
     // Chat UI is a view of the harness's own TUI: the harness starts in the terminal under this
@@ -252,8 +267,7 @@ export function DevSessionLaunch(
     const typed = intoTerminal && text !== ''
     // The composer keeps the draft and shows a rejection as its own error.
     const launched = await props.model.launch(props.conversation.runtimeSessionId, {
-      ...deviceLaunchInput(current, chosen, typed ? '' : text, crypto.randomUUID()),
-      ...(intoTerminal ? { attachTerminal: true } : {}),
+      ...deviceLaunchInput(current, chosen, typed ? '' : text, crypto.randomUUID(), intoTerminal),
       ...(level ? { effort: level } : {}),
       ...(account() ? { providerProfileId: account()!.id } : {}),
     })
@@ -271,7 +285,7 @@ export function DevSessionLaunch(
         ? 'This machine’s harnesses could not be read.'
         : choice()
           ? undefined
-          : 'No harness ready. Check Settings › Agents.'
+          : 'No harness ready. Check Settings › Harnesses.'
 
   return (
     // Laid out like Agent view's new conversation: one question over a centered composer.

@@ -107,6 +107,29 @@ describe('Keyboard shortcuts page', () => {
     await waitFor(() => button(RESET_UNREAD) === null, 'the chord reset')
   })
 
+  test('Turn off, Reset and Reset all leave the focus on the page they act on', async () => {
+    const { container, button } = mount()
+    const change = button(CHANGE_UNREAD)!
+    const off = button('Turn off the shortcut for Mark the channel unread')!
+    off.focus()
+    off.click()
+    await waitFor(() => button(RESET_UNREAD) !== null, 'the shortcut off')
+    expect(document.activeElement).toBe(change)
+    const reset = button(RESET_UNREAD)!
+    reset.focus()
+    reset.click()
+    await waitFor(() => button(RESET_UNREAD) === null, 'the reset')
+    expect(document.activeElement).toBe(change)
+    setShortcutChord('agent.mark-unread', null)
+    const all = () =>
+      [...container.querySelectorAll('button')].find((item) => item.textContent === 'Reset all')
+    await waitFor(() => all() !== undefined, 'Reset all')
+    all()!.focus()
+    all()!.click()
+    await waitFor(() => all() === undefined, 'everything reset')
+    expect(container.contains(document.activeElement)).toBe(true)
+  })
+
   test('a taken chord is refused with its reason and the row keeps listening; Escape cancels', async () => {
     const { container, button } = mount()
     button(CHANGE_UNREAD)!.click()

@@ -70,6 +70,8 @@ describe('device inventory grouping', () => {
     const groups = groupDeviceInventory([], { ios: false, android: false })
     expect(groups[1].guidance).toMatch(/Xcode Simulator tools are unavailable/)
     expect(groups[2].guidance).toMatch(/Android SDK not found/)
+    // The pane shows plain text, so Markdown quotes would be read as part of the command.
+    expect(groups[1].guidance).not.toContain('`')
   })
 
   test('present toolchains without devices show no guidance (genuinely empty)', () => {

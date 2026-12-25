@@ -1,4 +1,5 @@
 import { describe, expect, jest, test } from 'bun:test'
+import { defaultAgentNotificationChoices } from '@adea-ai/types/notification-preferences'
 import { defaultWorkspacePreferences } from '@adea-ai/workspace-ui/platform'
 import { PreferenceSaveOutcomeUnknown } from '@adea-ai/workspace-ui/preferences'
 import { createDesktopSettingsProvider } from '../src/lib/desktop-platform-services'
@@ -259,6 +260,17 @@ describe('desktop workspace preferences boundary', () => {
     expect(service.value()).toMatchObject({ windowOpacity: 'glassy', notifyErrors: false })
   })
 
+  test('a save for one agent keeps what another window chose for another', async () => {
+    const service = shell()
+    const [first, second] = [1, 2].map(() => createDesktopSettingsProvider(service.request))
+    const choices = { ...defaultAgentNotificationChoices, finished: true }
+    await first!.update!({ agentNotifications: { 'agent-1': choices } })
+    await second!.update!({ agentNotifications: { 'agent-2': choices } })
+    expect(service.value()).toMatchObject({
+      agentNotifications: { 'agent-1': choices, 'agent-2': choices },
+    })
+  })
+
   test('normalizes missing and malformed preferences from valid snapshots', async () => {
     for (const value of [null, undefined, false, 'invalid']) {
       const provider = createDesktopSettingsProvider(shell(value).request)
@@ -286,7 +298,6 @@ describe('desktop workspace preferences boundary', () => {
       completionSound: 'chime',
       quietHours: { enabled: false, from: '22:00', to: '07:00', timeZone: '' },
       agentNotifications: {},
-      privateNotificationPreviews: true,
       windowOpacity: 'glassy',
       windowTransparency: null,
       windowGlass: null,
@@ -394,6 +405,15 @@ describe('desktop workspace preferences boundary', () => {
     const provider = createDesktopSettingsProvider(service.request)
     expect(await provider.update!({ notifyErrors: false })).not.toHaveProperty('laterSetting')
     expect(service.value()).toMatchObject({ notifyErrors: false, laterSetting: { kept: true } })
+  })
+
+  test('keeps a choice only a newer version knows until another one is made here', async () => {
+    const service = shell({ notifyErrors: true, sandboxSource: 'later-source' })
+    const provider = createDesktopSettingsProvider(service.request)
+    expect((await provider.update!({ notifyErrors: false })).sandboxSource).toBe('clone')
+    expect(service.value()).toMatchObject({ notifyErrors: false, sandboxSource: 'later-source' })
+    await provider.update!({ sandboxSource: 'folder' })
+    expect(service.value()).toMatchObject({ sandboxSource: 'folder' })
   })
 
   test('rebases a settings patch after another write wins the revision', async () => {

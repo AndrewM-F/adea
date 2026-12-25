@@ -437,23 +437,23 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
     expect(await intents(f)).toBe(0)
   })
 
-  test('an admitted member may ask an Agent in their group, as themselves (#388)', async () => {
+  test('a plain member of the group is refused with the reason, and nothing is recorded', async () => {
     const f = await fixture()
-    // A plain workspace member holds no runtime.invoke, but their admission in this group lets them
-    // ask its Agents: the turn is theirs, never the workspace owner's.
+    // A plain workspace member holds no runtime.invoke, and their turn could not start on any
+    // machine: being in the group lets them read and write, not ask.
     const own = await f.post(f.member, 'lead, please answer')
     const asked = await address(
       f,
       { agentId: f.lead.id, dispatchRevision: 1, triggerMessageId: own.id },
       f.member
     )
-    expect(asked.status).toBe(201)
-    expect(await asked.json()).toMatchObject({
-      dispatch: 'admitted',
-      turn: { addresserUserId: f.member.userId, state: 'dispatching' },
+    expect(asked.status).toBe(403)
+    expect(await asked.json()).toEqual({
+      code: 'turn_runtime_not_permitted',
+      message: 'Only workspace owners and admins can ask Agents here.',
     })
-    expect(await claims(f)).toHaveLength(1)
-    expect(await intents(f)).toBe(1)
+    expect(await claims(f)).toHaveLength(0)
+    expect(await intents(f)).toBe(0)
   })
 
   test('a participant who did not write the trigger cannot address from it', async () => {

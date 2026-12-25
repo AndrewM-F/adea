@@ -1,7 +1,11 @@
-import { readLeadChildren } from './lead-child-reads'
+import { leadChildKnownJobs, readLeadChildren } from './lead-child-reads'
 import type { ComponentProps, JSX } from '@solidjs/web'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
-import { ApiClientError, type ApiFollowedLeadTurnsResponse } from '@adea-ai/api-client'
+import {
+  ApiClientError,
+  type ApiAwaitingLeadTurn,
+  type ApiFollowedLeadTurnsResponse,
+} from '@adea-ai/api-client'
 import type { TaskFollowUpCommand, TaskSummary } from '@adea-ai/types'
 import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -35,16 +39,8 @@ import {
   Search,
   X,
 } from '@lucide/solid'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  lazy,
-  Loading,
-  onSettled,
-  Show,
-} from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Loading, onSettled, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { AGENT_TASKS_OVERLAY_QUERY } from './agent-tasks-layout'
 import type { AgentTasksPort } from './agent-tasks-port'
@@ -76,6 +72,7 @@ import type { AutomationsAgent } from './agent-automations-agent'
 import type { AgentResultsPort } from './agent-results'
 import type { ResultsAgent } from './agent-results-model'
 import type { RelayAccessState } from './relay-access'
+import { createTaskAsks, sameAsks } from './task-asks'
 import { TaskDictationButton } from './task-dictation'
 import { RECENT_TURNS, TaskOverviewDetail } from './task-overview-detail'
 import { TaskOverviewList } from './task-overview-list'
@@ -94,6 +91,7 @@ import {
   type TaskOverviewStatus,
   type TaskTurnSignal,
 } from './task-overview-model'
+import { turnsOfOpenJobs } from './task-signals'
 import { TaskStatusRing } from './task-status-ring'
 import type { TaskRunNote } from './task-run-notes'
 import { TaskSuggestions } from './task-suggestions'
@@ -207,17 +205,11 @@ async function awaitingOf(
   client: AgentTasksPort,
   workspaceId: string,
   active: ApiFollowedLeadTurnsResponse['leadTurns']
-): Promise<readonly Readonly<{ channelId: string; intentId: string }>[]> {
+): Promise<readonly ApiAwaitingLeadTurn[]> {
   return active.length < ACTIVE_TURNS_MAX
     ? active.filter((turn) => turn.state === 'awaiting_input')
     : (await client.getAwaitingLeadTurns(workspaceId)).leadTurns
 }
-
-/** A job's task the person has not settled, whose job had not ended when it was last observed. */
-const jobUnderWay = ({ lifecycleState, job }: TaskSummary) =>
-  (lifecycleState === 'queued' || lifecycleState === 'in_progress') &&
-  job !== undefined &&
-  !['completed', 'failed', 'cancelled'].includes(job.state)
 
 function observeWhileAttended(tick: () => void, period: number): () => void {
   tick()
@@ -332,19 +324,32 @@ export function AgentTasks(props: {
     )
     return new Set(due.filter((_id, index) => states[index] !== 'awaiting_input'))
   }
+  const [asks, setAsks] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const readAsks = createTaskAsks()
+  const [jobAsks, setJobAsks] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const readJobAsks = createTaskAsks()
+  let jobAskReads = 0
+  let askReads = 0
   /** Marks the conversations that wait on the person, from the waiting turns just listed. */
-  const showAwaiting = async (
-    workspaceId: string,
-    waiting: readonly Readonly<{ channelId: string; intentId: string }>[]
-  ) => {
+  const showAwaiting = async (workspaceId: string, waiting: readonly ApiAwaitingLeadTurn[]) => {
     const over = await settleAwaiting(
       workspaceId,
       waiting.map((turn) => turn.intentId)
     )
-    if (workspaceId === props.workspaceId)
-      setAwaiting(
-        new Set(waiting.filter((turn) => !over.has(turn.intentId)).map((turn) => turn.channelId))
-      )
+    if (workspaceId !== props.workspaceId) return
+    const open = waiting.filter((turn) => !over.has(turn.intentId))
+    setAwaiting(new Set(open.map((turn) => turn.channelId)))
+    // The row says it waits at once; what is asked comes from the machine that runs the turn.
+    const read = ++askReads
+    const next = await readAsks(
+      open.map(({ channelId, dispatchId, messageId }) => ({
+        id: channelId,
+        run: dispatchId,
+        source: props.client.leadTurnEvents(workspaceId, { dispatchId, messageId }),
+      }))
+    )
+    if (workspaceId === props.workspaceId && read === askReads)
+      setAsks((current) => sameAsks(current, next))
   }
   const [turnSignals, setTurnSignals] = createSignal<ReadonlyMap<string, TaskTurnSignal>>(new Map())
   // A memo, so a re-read list with the same tasks keeps the poll it has.
@@ -379,13 +384,12 @@ export function AgentTasks(props: {
   // chat's job block makes), so a job appears here, and on the board, without opening its
   // conversation.
   // A job can outlive the turn that started it, so the turn of each one still under way is read too.
-  const observeJobs = async (workspaceId: string, live: readonly string[]) => {
-    const intentIds = [
-      ...new Set([
-        ...live,
-        ...(props.tasks?.list() ?? []).filter(jobUnderWay).map((task) => task.job!.intentId),
-      ]),
-    ].slice(0, live.length + FOLLOWED_TASKS)
+  const observeJobs = async (workspaceId: string, turns: readonly ApiAwaitingLeadTurn[]) => {
+    const live = turns.map((turn) => turn.intentId)
+    const intentIds = [...new Set([...live, ...turnsOfOpenJobs(props.tasks?.list() ?? [])])].slice(
+      0,
+      live.length + FOLLOWED_TASKS
+    )
     await Promise.all(
       intentIds.map((intentId) => readLeadChildren(props.client, workspaceId, intentId))
     )
@@ -395,6 +399,23 @@ export function AgentTasks(props: {
       (intentIds.length || props.client.hasLocalAgent?.(workspaceId))
     )
       props.tasks?.refresh()
+    // A job that waits is asked for on its machine too, under the turn that started it.
+    const read = ++jobAskReads
+    const next = await readJobAsks(
+      turns.flatMap(({ intentId, messageId }) =>
+        (leadChildKnownJobs(workspaceId, intentId)?.children ?? [])
+          .filter((child) => child.state === 'awaiting_input')
+          .map(({ delegationId, runtimeSessionId }) => ({
+            id: delegationId,
+            run: runtimeSessionId ?? delegationId,
+            source: runtimeSessionId
+              ? props.client.leadSessionEvents(workspaceId, { runtimeSessionId, messageId })
+              : undefined,
+          }))
+      )
+    )
+    if (workspaceId === props.workspaceId && read === jobAskReads)
+      setJobAsks((current) => sameAsks(current, next))
   }
 
   // Adea before `getFollowedLeadTurns` refuses it (400): this window then asks the older way.
@@ -420,11 +441,7 @@ export function AgentTasks(props: {
           follow(new Map(read.latest.map(({ channelId, turn }) => [channelId, turn?.state])))
         await Promise.all([
           showAwaiting(workspaceId, waiting),
-          observes &&
-            observeJobs(
-              workspaceId,
-              read.leadTurns.map((turn) => turn.intentId)
-            ),
+          observes && observeJobs(workspaceId, read.leadTurns),
         ])
         return
       } catch (error) {
@@ -465,11 +482,7 @@ export function AgentTasks(props: {
       (async () => {
         if (!observes) return
         const { leadTurns } = await props.client.getActiveLeadTurns(workspaceId)
-        if (current() && Array.isArray(leadTurns))
-          await observeJobs(
-            workspaceId,
-            leadTurns.map((turn) => turn.intentId)
-          )
+        if (current() && Array.isArray(leadTurns)) await observeJobs(workspaceId, leadTurns)
       })().catch(() => undefined),
     ])
   }
@@ -510,7 +523,7 @@ export function AgentTasks(props: {
   onSettled(() => visibleInterval(() => setNow(Date.now()), 30_000))
   // A re-read list keeps the record of every task that did not change, so the row drawn from it is
   // kept too: one changed task redraws one row, not all of them.
-  let drawn = new Map<string, { turn: TaskTurnSignal; item: TaskOverviewItem }>()
+  let drawn = new Map<string, { turn: TaskTurnSignal; ask?: string; item: TaskOverviewItem }>()
   const items = createMemo((): readonly TaskOverviewItem[] => {
     const next: typeof drawn = new Map()
     const list = (props.tasks?.list() ?? []).map((task) => {
@@ -521,18 +534,30 @@ export function AgentTasks(props: {
           : channel
             ? turnSignals().get(channel)
             : undefined
+      const ask = task.job
+        ? task.job.state === 'awaiting_input'
+          ? jobAsks().get(task.job.delegationId)
+          : undefined
+        : channel && turn === 'awaiting_input'
+          ? asks().get(channel)
+          : undefined
       // Only a task with a follow-up reads the clock, so the list is not redrawn every 30s for nothing.
       const note = props.tasks?.note?.(task.id)
       const previous = note || task.followUps?.length ? undefined : drawn.get(task.id)
       const item =
-        previous && !previous.item.note && previous.item.task === task && previous.turn === turn
+        previous &&
+        !previous.item.note &&
+        previous.item.task === task &&
+        previous.turn === turn &&
+        previous.ask === ask
           ? previous.item
           : taskOverviewItem(task, {
               turn,
+              ...(ask ? { ask } : {}),
               ...(note ? { note } : {}),
               ...(task.followUps?.length ? { now: now() } : {}),
             })
-      next.set(task.id, { turn, item })
+      next.set(task.id, { turn, ...(ask ? { ask } : {}), item })
       return item
     })
     drawn = next

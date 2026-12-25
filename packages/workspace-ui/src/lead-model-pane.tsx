@@ -9,6 +9,7 @@ import {
   useSetWorkspaceModelDefaultsMutation,
 } from '@adea-ai/data/model-connections'
 import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
+import { keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { dismissNotice, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -96,8 +97,9 @@ export default function LeadModelPane(props: { client?: AgentHqApiClient; worksp
             <ModelPaneNotice tone="info" text="Model setup isn’t available here." />
             <ModelRows>
               <For each={roles}>
-                {({ label }) => (
+                {({ role, label }) => (
                   <ModelDefaultRow
+                    role={role}
                     label={label}
                     options={[]}
                     selected={undefined}
@@ -176,8 +178,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     dismissSaveNotices()
     void connectMachine()
     markWorkspaceLeadChanged(props.workspaceId)
-    void connections.refetch()
-    void defaults.refetch()
+    // Refresh waits, disabled, for both reads; it has the keyboard's focus again when they end.
+    const restoreFocus = keepFocus()
+    void Promise.allSettled([connections.refetch(), defaults.refetch()]).then(restoreFocus)
   }
   /** The Subtasks model picked on purpose for this workspace, if any (see `subtasks-model-pin`). */
   const pinned = () => pinnedSubtasksModel(props.workspaceId)
@@ -222,6 +225,10 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     }
     dismissSaveNotices()
     setSavingRole(role)
+    // The pickers are disabled while the saved models are read again.
+    const restoreFocus = keepFocus(() =>
+      document.querySelector<HTMLElement>(`[data-model-role="${role}"] [role="combobox"]`)
+    )
     try {
       await save.mutateAsync({
         ...modelDefaultsChoices(page?.defaults, role, choice, pinned()),
@@ -252,6 +259,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         })
     } finally {
       if (workspaceId === props.workspaceId) setSavingRole(undefined)
+      restoreFocus()
     }
   }
   // The harness these models run on, beside the provider: a provider such as OpenCode Go shares a
@@ -472,6 +480,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
             {({ role, label }) => (
               <ModelDefaultRow
                 label={label}
+                role={role}
                 options={listedOptions(role)}
                 selected={selectedOption(role)}
                 setupRequired={setupRequired(role)}
@@ -528,6 +537,7 @@ function ModelRows(props: { children: JSX.Element }) {
  * Select does not read the row's field context, so the trigger is named by its label.
  */
 function ModelDefaultRow(props: {
+  role: ApiModelRole
   label: string
   options: readonly ModelOption[]
   selected: ModelOption | undefined
@@ -543,6 +553,7 @@ function ModelDefaultRow(props: {
     <div
       class="flex min-h-12 flex-wrap items-center justify-end gap-x-3 gap-y-1 py-1.5 ps-3.5 pe-2"
       data-slot="model-default-row"
+      data-model-role={props.role}
     >
       <span class="min-w-32 flex-1 truncate text-sm font-medium">{props.label}</span>
       <Show when={props.setupRequired}>

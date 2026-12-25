@@ -457,6 +457,69 @@ test('Home lists the sessions that work, while they do', async () => {
   await until(() => runs().length === 0, 'the end of the run')
 })
 
+test('Home leaves out what someone else has to answer, as the bell does', async () => {
+  const rows = [{ ...question, request: 'theirs', canAnswer: false }, question]
+  const { roam } = fakeRoam<RoamInboxOps>({ 'inbox.list': () => ({ rows }) }, ({ handlers }) =>
+    handlers.onEvent({ waiting: 1, more: false })
+  )
+  const { requests, waiting, dispose } = createRoot((end) => ({
+    dispose: end,
+    requests: createRoamRequests(() => roam),
+    waiting: createRoamWaiting(() => roam),
+  }))
+  mounted.push(dispose)
+  await until(() => requests().length > 0, 'the request')
+  expect(requests().map(({ request }) => request)).toEqual(['r1'])
+  expect(requests()).toHaveLength(waiting()!)
+})
+
+test('Home empties with the bell when the list cannot be read after the last answer', async () => {
+  let down = false
+  const { roam, live } = fakeRoam<RoamInboxOps>(
+    {
+      'inbox.list': () => {
+        if (down) throw new Error('offline')
+        return { rows: [question] }
+      },
+    },
+    ({ handlers }) => handlers.onEvent({ waiting: 1, more: false })
+  )
+  const { requests, dispose } = createRoot((end) => ({
+    dispose: end,
+    requests: createRoamRequests(() => roam),
+  }))
+  mounted.push(dispose)
+  await until(() => requests().length === 1, 'the request')
+  down = true
+  live('inbox.watch')[0]!.handlers.onEvent({ waiting: 0, more: false })
+  await settle()
+  expect(requests()).toEqual([])
+  expect(requests.failed()).toBe(false)
+})
+
+test('Home is told when the requests and sessions could not be read', async () => {
+  const { roam } = fakeRoam<RoamInboxOps & RoamAgentOps>(
+    {
+      'inbox.list': () => {
+        throw new Error('offline')
+      },
+    },
+    ({ op, handlers }) =>
+      op === 'inbox.watch'
+        ? handlers.onEvent({ waiting: 1, more: false })
+        : handlers.onEnd?.(undefined)
+  )
+  const { requests, runs, dispose } = createRoot((end) => ({
+    dispose: end,
+    requests: createRoamRequests(() => roam),
+    runs: createRoamRuns(() => roam),
+  }))
+  mounted.push(dispose)
+  await until(() => requests.failed() && runs.failed(), 'both failures')
+  expect(requests()).toEqual([])
+  expect(runs()).toEqual([])
+})
+
 test('a link to a session that is gone leaves the address once another one is opened', async () => {
   const { roam } = connect()
   const { host } = hostWith(roam)

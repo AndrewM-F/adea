@@ -124,6 +124,28 @@ describe('direct-local independence (#85)', () => {
 })
 
 describe('dispatchLocal terminal steps (marker satisfied)', () => {
+  test('a save the full disk refused says so, and any other surprise names no detail', async () => {
+    const runtime = authority()
+    let failure = Object.assign(new Error('ENOSPC: no space left, /home/someone'), {
+      code: 'ENOSPC',
+    })
+    runtime.registerCommandProvider('dev.capability.snapshot', () => {
+      throw failure
+    })
+    const refused = async () =>
+      expectRefused(await runtime.dispatchLocal(INTERNAL_DISPATCH_MARKER, snapshotCommand())).error
+    expect(await refused()).toMatchObject({
+      code: 'unavailable',
+      retryable: true,
+      message: 'This could not be saved because the disk is full.',
+    })
+    failure = Object.assign(new Error('read /home/someone'), { code: 'EACCES' })
+    expect(await refused()).toMatchObject({
+      code: 'invalid_state',
+      message: 'command frame was malformed',
+    })
+  })
+
   test('a valid envelope dispatches the registered provider and audits without channel fields', async () => {
     const runtime = authority()
     runtime.registerCommandProvider('dev.capability.snapshot', () => ({ echoed: true }))

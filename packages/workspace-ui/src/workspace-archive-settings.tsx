@@ -1,4 +1,4 @@
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchiveWorkspaceMutation, useWorkspaceMembersQuery } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
@@ -8,6 +8,7 @@ import { toast } from '@adea-ai/ui/components/ui/toast'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, Show } from 'solid-js'
 
+import { focusAfterChange } from './settings-focus'
 import { archiveConsequences, type ArchiveMemberCount } from './workspace-archive-consequences'
 
 type ArchiveTarget = Readonly<{ id: string; name: string }>
@@ -37,8 +38,6 @@ export function WorkspaceArchiveSettings(props: {
 }) {
   const archive = useArchiveWorkspaceMutation(props.client)
   const [target, setTarget] = createSignal<ArchiveTarget | null>(null)
-  const [error, setError] = createSignal<string | null>(null)
-  createNoticeToast(error, { key: 'workspace-archive' })
   // Read only while the confirmation is open, for the captured target, and read again each time it
   // opens: a cached list is not evidence of who is in the workspace now.
   const members = useWorkspaceMembersQuery(props.client, () => target()?.id, 0)
@@ -52,15 +51,18 @@ export function WorkspaceArchiveSettings(props: {
         ? { state: 'unavailable' }
         : { state: 'loading' }
 
+  let cancelButton: HTMLButtonElement | undefined
   function openConfirmation() {
-    setError(null)
+    dismissNotice('workspace-archive')
     setTarget({ id: props.workspace.id, name: props.workspace.name })
+    // The question replaces the pressed button; Cancel is the answer a repeated Enter may give.
+    focusAfterChange(() => cancelButton)
   }
 
   async function confirmArchive() {
     const captured = target()
     if (!captured || archive.isPending) return
-    setError(null)
+    dismissNotice('workspace-archive')
     try {
       await archive.mutateAsync({ confirmed: true, workspaceId: captured.id })
       setTarget(null)
@@ -68,7 +70,8 @@ export function WorkspaceArchiveSettings(props: {
         description: 'Its history and links are kept.',
       })
     } catch (failure) {
-      setError(archiveFailureMessage(failure))
+      // Said here, not from a signal: the page may be gone when the answer comes.
+      notifyError(archiveFailureMessage(failure), { key: 'workspace-archive' })
     }
   }
 
@@ -88,7 +91,11 @@ export function WorkspaceArchiveSettings(props: {
           }
         >
           {(captured) => (
-            <>
+            <div
+              class="flex flex-col items-start gap-2"
+              role="group"
+              aria-label={`Archive ${captured().name}?`}
+            >
               <p class="wrap-anywhere">Archive {captured().name}?</p>
               <ul class="flex list-disc flex-col gap-1 ps-5" aria-label="Archive consequences">
                 <For each={archiveConsequences(memberCount())}>
@@ -111,6 +118,7 @@ export function WorkspaceArchiveSettings(props: {
                   Archive workspace
                 </Button>
                 <Button
+                  ref={(element: HTMLButtonElement) => (cancelButton = element)}
                   variant="outline"
                   disabled={archive.isPending}
                   onClick={() => setTarget(null)}
@@ -118,7 +126,7 @@ export function WorkspaceArchiveSettings(props: {
                   Cancel
                 </Button>
               </div>
-            </>
+            </div>
           )}
         </Show>
       </div>

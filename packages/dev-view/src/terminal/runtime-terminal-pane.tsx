@@ -5,16 +5,8 @@ import {
   type TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
 import { sameScope } from '@adea-ai/types/dev-runtime-scope'
-import {
-  Loading,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  lazy,
-  onCleanup,
-  untrack,
-} from 'solid-js'
+import { Loading, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { TerminalSquare } from '@lucide/solid'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'

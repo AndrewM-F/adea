@@ -5,6 +5,7 @@ export {
   type ChatNotificationInput,
   type ChatNotificationKind,
   type DesktopNotificationSink,
+  type NotifiedRun,
 } from './notification-model'
 export {
   ACTIVITY_NOTIFICATION_BODIES,

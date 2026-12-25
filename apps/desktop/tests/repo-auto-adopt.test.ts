@@ -247,6 +247,49 @@ describe('adoptUnadopted seam (the exact dev.repo.adopt proof, no fork)', () => 
   }, 60_000)
 })
 
+// Added as a project, a worktree's folder could never start a session: every start said "repository
+// is not registered on this runtime node".
+describe('import of a folder that is not a repository of its own', () => {
+  test('a worktree or bare folder is refused with what to add instead, and binds nothing', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'adea-import-kind-')))
+    const repo = join(root, 'repo')
+    const linked = join(root, 'linked')
+    const bare = join(root, 'bare.git')
+    mkdirSync(repo)
+    git(repo, ['init', '-b', 'main'])
+    git(repo, ['config', 'core.hooksPath', '/dev/null'])
+    git(repo, ['commit', '--allow-empty', '-m', 'initial'])
+    git(repo, ['worktree', 'add', linked])
+    git(repo, ['clone', '--bare', repo, bare])
+    let folder = linked
+    const projects = registerProjectSessionRuntime({
+      authority: { registerCommandProvider() {} },
+      dataDir: join(root, 'data'),
+      scope,
+      resolveImportRoot: () => ({ canonicalRoot: folder }),
+    })
+    const add = async () =>
+      projects.providers['dev.project.import']!(
+        command('dev.project.import', {
+          projectId: '00000000-0000-4000-8000-0000000000a9',
+          rootBookmarkId: '00000000-0000-4000-8000-0000000000b9',
+        })
+      )
+    try {
+      await expect(add()).rejects.toThrow('Add the main repository folder instead')
+      folder = bare
+      await expect(add()).rejects.toThrow('bare Git repository')
+      // A file that is only named HEAD does not make a plain folder a repository.
+      folder = join(root, 'notes')
+      mkdirSync(folder)
+      writeFileSync(join(folder, 'HEAD'), 'notes')
+      expect(((await add()) as Project).id).toBe('00000000-0000-4000-8000-0000000000a9')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('onProjectBound hook (one fire per binding event, never blocking)', () => {
   function hookFixture(onProjectBound: (project: Project) => void | Promise<unknown>) {
     const root = mkdtempSync(join(tmpdir(), 'adea-auto-adopt-hook-'))

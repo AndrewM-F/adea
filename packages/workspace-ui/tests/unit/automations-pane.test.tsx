@@ -8,6 +8,7 @@ const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { AutomationsPane } = await import('../../src/automations-pane')
 const model = await import('../../src/automations-model')
+const { canonicalJson } = await import('../../src/marketplace-catalog')
 type Automation = import('../../src/platform').Automation
 type Run = import('../../src/platform').AutomationRun
 type Service = import('../../src/platform').AutomationsService
@@ -859,6 +860,12 @@ test('the webhook example still names the field the host reads', () => {
   expect(example.workspaceId).toBe(WORKSPACE)
 })
 
+test('the webhook example is the exact text the host checks the signature against', () => {
+  // The host signs the body again as sorted keys with no spaces: any other text is refused.
+  const example = model.webhookExample('uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD', WORKSPACE)
+  expect(example).toBe(canonicalJson(JSON.parse(example)))
+})
+
 test('history says when the workspace budget stopped a run, and a refused resume is toasted', async () => {
   const calls: string[] = []
   const { container, button } = mount(
@@ -950,7 +957,7 @@ test('Run now with agent steps and no checkout starts nothing, and a toast says 
   await settle()
   expect(calls.some((call) => call.startsWith('run:'))).toBe(false)
   expect(recordedTitles()).toContain(
-    'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Octy › Automations.'
+    'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Machines › Octy › Automations.'
   )
 })
 

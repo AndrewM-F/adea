@@ -15,6 +15,7 @@ const { createSignal, flush } = await import('solid-js')
 const { HistoryPane } = await import('../src/history/history-pane')
 const { AllSessionsResults } = await import('../src/history/all-sessions-results')
 const { createTranscriptAccumulator } = await import('../src/chat/model/transcript')
+const { promisesSettled } = await import('./until')
 const { observePerFrame, sameSnapshot } = await import('../src/history/stream-frames')
 
 afterAll(() => GlobalRegistrator.unregister())
@@ -121,32 +122,33 @@ test('a streamed event keeps the search result rows', () => {
   host.remove()
 })
 
+const boundSession = {
+  id: 'session-1',
+  scope: SCOPE,
+  projectId: 'project-1',
+  repoId: 'repo-1',
+  worktreeId: 'worktree-1',
+  displayName: 'Bound session',
+  lifecycle: 'active',
+  archived: false,
+  projection: 'structured',
+  generation: 1,
+  version: 1,
+} as RuntimeSession
+const endedRun = {
+  id: 'run-1',
+  scope: SCOPE,
+  runtimeSessionId: 'session-1',
+  installationId: 'installation-1',
+  agentProfile: { id: 'profile-1', version: 1, displayName: 'Agent', capabilityPolicyVersion: 1 },
+  state: 'completed',
+  generation: 1,
+  startedAt: '2026-09-22T10:00:00.000Z',
+  nativeConversationId: 'conversation-1',
+  version: 1,
+} as HarnessRun
+
 test('a streamed event in a session keeps its open resume confirmation', () => {
-  const session = {
-    id: 'session-1',
-    scope: SCOPE,
-    projectId: 'project-1',
-    repoId: 'repo-1',
-    worktreeId: 'worktree-1',
-    displayName: 'Bound session',
-    lifecycle: 'active',
-    archived: false,
-    projection: 'structured',
-    generation: 1,
-    version: 1,
-  } as RuntimeSession
-  const run = {
-    id: 'run-1',
-    scope: SCOPE,
-    runtimeSessionId: 'session-1',
-    installationId: 'installation-1',
-    agentProfile: { id: 'profile-1', version: 1, displayName: 'Agent', capabilityPolicyVersion: 1 },
-    state: 'completed',
-    generation: 1,
-    startedAt: '2026-09-22T10:00:00.000Z',
-    nativeConversationId: 'conversation-1',
-    version: 1,
-  } as HarnessRun
   const scanned = [eventOf(1, 'turn.user_input', 'scanned prompt')]
   const [live, setLive] = createSignal<readonly RuntimeEvent[]>(scanned)
   const host = document.createElement('div')
@@ -157,8 +159,8 @@ test('a streamed event in a session keeps its open resume confirmation', () => {
         feed={{
           status: 'ready',
           scan: {
-            sessions: [session],
-            runs: [run],
+            sessions: [boundSession],
+            runs: [endedRun],
             events: new Map([['session-1', scanned]]),
             searched: 1,
             partial: false,
@@ -194,6 +196,113 @@ test('a streamed event in a session keeps its open resume confirmation', () => {
   expect(host.textContent).toContain('live prompt')
   expect(host.querySelector('[role="group"]') === confirmation).toBe(true)
   expect(resume.textContent).toBe('Resuming')
+  dispose()
+  host.remove()
+})
+
+test('a closed or refused resume confirmation keeps the keyboard in its group', async () => {
+  const feed = {
+    status: 'ready',
+    scan: {
+      sessions: [boundSession],
+      runs: [endedRun],
+      events: new Map([['session-1', [eventOf(1, 'turn.user_input', 'scanned prompt')]]]),
+      searched: 1,
+      partial: false,
+      scannedAt: 0,
+    },
+  } as const
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <AllSessionsResults
+        feed={feed}
+        query=""
+        pageCount={1}
+        nowMs={Date.UTC(2026, 8, 22, 11)}
+        onGo={() => {}}
+        onResume={() => Promise.reject(new Error('refused'))}
+        onLoadMore={() => {}}
+      />
+    ),
+    host
+  )
+  await promisesSettled()
+  const opener = host.querySelector<HTMLButtonElement>('[aria-label="Resume Bound session"]')!
+  const inConfirmation = (name: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find(
+      (button) => button.textContent === name
+    )!
+  opener.focus()
+  opener.click()
+  await promisesSettled()
+  expect(document.activeElement === inConfirmation('Cancel')).toBe(true)
+  // Both buttons are off while it starts.
+  inConfirmation('Resume').focus()
+  inConfirmation('Resume').click()
+  await promisesSettled()
+  expect(document.activeElement === inConfirmation('Try again')).toBe(true)
+  inConfirmation('Cancel').focus()
+  inConfirmation('Cancel').click()
+  await promisesSettled()
+  expect(document.activeElement === opener).toBe(true)
+  dispose()
+  host.remove()
+})
+
+test('clearing the search, reloading and loading the last page keep the keyboard in the pane', async () => {
+  const [status, setStatus] = createSignal<'ready' | 'stale' | 'loading'>('ready')
+  const events = Array.from({ length: 150 }, (_, index) =>
+    eventOf(index + 1, 'turn.user_input', `needle ${index + 1}`)
+  )
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <HistoryPane
+        status={status()}
+        events={events}
+        runs={[]}
+        onRetry={() => setStatus('loading')}
+      />
+    ),
+    host
+  )
+  await promisesSettled()
+  const field = host.querySelector<HTMLInputElement>('input')!
+  const named = (name: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => (button.getAttribute('aria-label') ?? button.textContent) === name
+    )
+  // Each row's button says which prompt it opens.
+  expect(named('Show full prompt and reply: needle 150')).toBeDefined()
+
+  const search = async () => {
+    field.value = 'needle'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    await promisesSettled()
+  }
+  await search()
+  named('Load more')!.focus()
+  named('Load more')!.click()
+  await promisesSettled()
+  expect(named('Load more')).toBeUndefined()
+  expect(document.activeElement === field).toBe(true)
+
+  named('Clear search')!.focus()
+  named('Clear search')!.click()
+  await promisesSettled()
+  expect(document.activeElement === field).toBe(true)
+
+  setStatus('stale')
+  await promisesSettled()
+  named('Reload')!.focus()
+  named('Reload')!.click()
+  await promisesSettled()
+  setStatus('ready')
+  await promisesSettled()
+  expect(document.activeElement === field).toBe(true)
   dispose()
   host.remove()
 })

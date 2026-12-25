@@ -1,5 +1,6 @@
 // The group-scoped way onto the device relay (adea-ai/adea#388): a plain member admitted to a group
-// asks its agents, and the turn runs as them on their own machine. Through the production routes:
+// carries on their own turn on their own machine. Only owners and admins may ask a group's agents
+// today, so the member here asked as an admin and was made a member since. Through the production routes:
 // the lead turn's handover (`relay-intent`), a recorded step (`relay/<step>`), the sealed-envelope
 // relay to a machine, and the machine list and pairing challenge. The member reaches only their own
 // group turn on their own machine; never another person's machine, a direct conversation, a group
@@ -210,8 +211,9 @@ describe.skipIf(!url)('a group member’s turn on the device relay', () => {
         .returning()
       return node!
     }
-    /** The person's own turn for the group's lead, from their own message. */
+    /** The person's own turn for the group's lead, from their own message; a member asked as an admin. */
     const ask = async (asker: UserPrincipalRef) => {
+      if (asker === member) await setRole(member, 'admin')
       const posted = await postGroupChannelMessage(
         connection.db,
         workspace.id,
@@ -232,6 +234,7 @@ describe.skipIf(!url)('a group member’s turn on the device relay', () => {
         dispatchRevision: 1,
         triggerMessageId: posted.id,
       })
+      if (asker === member) await setRole(member, 'member')
       return asked.turn.leadTurnIntentId!
     }
     const revokeMember = () =>

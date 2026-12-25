@@ -110,6 +110,24 @@ test('a session opens from the list, and its terminal takes keys', async ({ page
     .toBe(String.fromCharCode(27, 9))
 })
 
+test('a keyboard can leave the terminal, and is told how', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, sessionPath('session-1'))
+  await expect(page.locator('.dev-remote-terminal')).toContainText('Running the tests')
+  const grid = page.locator('.dev-remote-terminal textarea')
+  await grid.focus()
+  // The program's own keys stay the program's.
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Escape')
+  await expect(grid).toBeFocused()
+  await expect(grid).toHaveAccessibleDescription('Ctrl+Shift+M leaves the terminal')
+  await expect(page.getByText('Ctrl+Shift+M leaves the terminal')).toBeVisible()
+  await page.keyboard.press('Control+Shift+M')
+  await expect(page.getByRole('button', { name: 'Esc' })).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(grid).toBeFocused()
+})
+
 test('a dropped connection reads on from the same place', async ({ page }) => {
   await open(page, sessionPath('session-1'))
   const terminal = page.locator('.dev-remote-terminal')

@@ -554,6 +554,31 @@ test('a turn for an offline machine is queued there, and its answer is relayed o
   ])
 })
 
+test('a queued turn whose machine restarted before its answer left prepares live', async () => {
+  const server = adea()
+  const calls: string[] = []
+  const lead = {
+    preparing: async () => true,
+    collectPrepare: async () => {
+      throw new RelayLeadError('RELAY_ENVELOPE_REPLAYED', 0)
+    },
+    deliverIntent: async () => void calls.push('intent'),
+    prepare: async (id: string, issuedAt?: string) => {
+      calls.push(`prepare:${id}:${issuedAt}`)
+      return { data: {}, answer: answer('pi-durable.lead.prepare') }
+    },
+  }
+  const turn = createRelayLeadTurn({
+    request: server.request,
+    workspaceId,
+    lead: lead as never,
+    now: () => new Date(admittedAt),
+  })
+  await turn.status(intentId, { ...base, state: 'blocked' as const })
+  expect(calls).toEqual(['intent', `prepare:${intentId}:${admittedAt}`])
+  expect(server.recorded).toHaveLength(1)
+})
+
 test('a queued turn whose machine never came back reads as expired, with nothing run', async () => {
   const server = adea()
   const lead = {

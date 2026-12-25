@@ -54,8 +54,12 @@ export function MenuSearch<T>(props: {
     flush()
     // The menu highlights the row that reports focus. Reporting it for the first match, without
     // moving focus, leaves the caret (and an input method) in the field.
-    const first = menu && list?.querySelector(ROWS)
-    if (!first) return
+    const first = menu && value.trim() !== '' && list?.querySelector(ROWS)
+    if (!first) {
+      // Back to nothing highlighted, as when the menu opened: the menu's own reset.
+      menu?.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))
+      return
+    }
     first.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     // A radio group draws its rows again as its list changes, and a row drawn again under the same
     // value is one the menu already counts as highlighted, so it goes unmarked.
@@ -64,6 +68,11 @@ export function MenuSearch<T>(props: {
       marked = first
     }
     first.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  // Matches can shrink the menu from under a resting pointer; the match stays highlighted.
+  const keepMatch = (event: PointerEvent) => {
+    if (untrack(searching)) event.stopImmediatePropagation()
   }
 
   const bind = (input: HTMLInputElement) => {
@@ -103,8 +112,12 @@ export function MenuSearch<T>(props: {
               field?.focus({ preventScroll: true })
             }
             menu.addEventListener('focusin', keepFocus)
+            menu.addEventListener('pointerleave', keepMatch, true)
             if (menu.contains(document.activeElement)) field?.focus({ preventScroll: true })
-            return () => menu.removeEventListener('focusin', keepFocus)
+            return () => {
+              menu.removeEventListener('focusin', keepFocus)
+              menu.removeEventListener('pointerleave', keepMatch, true)
+            }
           })
           return (
             <div

@@ -85,12 +85,13 @@ import {
   createMemo,
   createSignal,
   For,
-  lazy,
   Loading,
   onCleanup,
   onSettled,
   Show,
+  untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 
 import type { MachineScopedSettingsSection, SettingsSection as Section } from './settings-section'
@@ -209,20 +210,35 @@ export function MachineSettings(props: MachineSettingsProps) {
   onCleanup(() => {
     disposed = true
   })
+  const [ready, setReady] = createSignal(untrack(() => runtimeReady(props.runtime)))
   const reload = async () => {
-    const found = runtimeReady(props.runtime)
+    const isReady = runtimeReady(props.runtime)
+    setReady(isReady)
+    const found = isReady
       ? await listMachines(props.runtime)
       : { ssh: [], direct: [], peers: [], incomplete: false }
     if (disposed) return
+    const now = machineTargets({
+      ...found,
+      ...(typeof navigator !== 'undefined' ? { localPlatform: navigator.platform } : {}),
+    })
+    // A list that fails when it is read again (after a save) does not take its machines away.
+    const kept = found.incomplete
+      ? (listed() ?? []).filter((target) => !findMachineTarget(now, target.id))
+      : []
     setIncomplete(found.incomplete)
-    setListed(
-      machineTargets({
-        ...found,
-        ...(typeof navigator !== 'undefined' ? { localPlatform: navigator.platform } : {}),
-      })
-    )
+    setListed([...now, ...kept])
   }
-  onSettled(() => void reload())
+  onSettled(() => {
+    // Opened while the runtime still connects: the machines are read once it has.
+    const connecting = runtimeReady(props.runtime) ? undefined : props.runtime?.ready
+    if (!connecting) void reload()
+    else
+      void connecting.then(
+        () => reload(),
+        () => reload()
+      )
+  })
   const targets = () => listed() ?? machineTargets({})
   const selected = createMemo(() => findMachineTarget(targets(), machineSettingsTarget()))
   /**
@@ -268,7 +284,7 @@ export function MachineSettings(props: MachineSettingsProps) {
       </For>
     </Show>
   )
-  const access = () => machineAccess(selected(), runtimeReady(props.runtime))
+  const access = () => machineAccess(selected(), ready())
   /** Why no machine is selected: undefined while the list is still being read. */
   const missing = () =>
     listed() === undefined || selected()
@@ -989,6 +1005,10 @@ function RemoteHarnesses(props: {
   })
   return (
     <SettingsSection title="Harnesses">
+      {/* The pressed button's new words are only seen; this says them. */}
+      <span role="status" class="sr-only">
+        {copied() ? `Command copied for ${copied()}` : ''}
+      </span>
       <Show
         when={harnesses()}
         fallback={
@@ -1014,6 +1034,9 @@ function RemoteHarnesses(props: {
                       variant="outline"
                       size="sm"
                       title={fix().command}
+                      aria-label={`${
+                        copied() === harness().family ? 'Copied' : fix().label
+                      }: ${harness().family}`}
                       data-machine-harness-fix={harness().family}
                       onClick={() =>
                         void navigator.clipboard.writeText(fix().command).then(

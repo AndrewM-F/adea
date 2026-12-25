@@ -5,7 +5,7 @@
  * never fabricates a state — an `unknown` run says unknown, a fallback-only
  * transport offers jump-to-terminal instead of implying structured events.
  */
-import { For, Show } from 'solid-js'
+import { createEffect, For, Show } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 
@@ -70,6 +70,28 @@ export function HarnessStatusPane(props: {
   onResume?: (run: HarnessRun) => void
 }) {
   const status = () => deriveHarnessStatus(props.runs)
+  // Not `disabled`: that drops the focus of the button just pressed.
+  const busyAttr = () => (props.busy ? 'true' : undefined)
+  let pressed: Element | null | undefined
+  const press = (act: () => void) => (event: MouseEvent) => {
+    if (props.busy) return
+    pressed = (event.currentTarget as HTMLElement).closest('li, section')
+    act()
+  }
+  // A button goes once its choice is made: the keys that pressed it stay in its row.
+  createEffect(
+    () => ({ busy: props.busy, rows: props.inventoryRows, summary: props.defaultSummary }),
+    ({ busy }) => {
+      if (busy || !pressed) return
+      const active = document.activeElement
+      if (active && active !== document.body) return
+      const place = pressed.isConnected ? pressed : undefined
+      const next =
+        place?.querySelector('button') ?? place?.closest('section')?.querySelector('button')
+      next?.focus()
+      pressed = undefined
+    }
+  )
   const hasReadErrors = () => (props.readErrors?.length ?? 0) > 0
   createNoticeToast(() => props.readErrors?.join('\n'), { key: 'harness-status-read-error' })
   createNoticeToast(() => props.actionError, { key: 'harness-status-action-error' })
@@ -165,8 +187,8 @@ export function HarnessStatusPane(props: {
             type="button"
             variant="outline"
             size="sm"
-            disabled={props.busy}
-            onClick={() => props.onUseDeviceDefault?.()}
+            aria-disabled={busyAttr()}
+            onClick={press(() => props.onUseDeviceDefault?.())}
           >
             Use computer default
           </Button>
@@ -198,8 +220,8 @@ export function HarnessStatusPane(props: {
             type="button"
             variant="outline"
             size="sm"
-            disabled={props.busy}
-            onClick={() => props.onResume?.(status().run!)}
+            aria-disabled={busyAttr()}
+            onClick={press(() => props.onResume?.(status().run!))}
           >
             Resume
           </Button>
@@ -219,73 +241,77 @@ export function HarnessStatusPane(props: {
         }
       >
         <ul aria-label="Installed harnesses" class="flex flex-col gap-1">
-          <For each={props.inventoryRows}>
+          <For each={props.inventoryRows} keyed={(row) => row.installationId}>
             {(row) => (
               <ListRowControl
                 as="li"
                 description={[
-                  row.version ? `v${row.version}` : undefined,
-                  row.stale ? `${row.stateLabel} (last scan is stale)` : row.stateLabel,
-                  ...row.blockers,
-                  row.unsupported,
+                  row().version ? `v${row().version}` : undefined,
+                  row().stale ? `${row().stateLabel} (last scan is stale)` : row().stateLabel,
+                  ...row().blockers,
+                  row().unsupported,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
                 trailing={
                   <span class="flex flex-wrap items-center justify-end gap-1">
-                    <For each={row.capabilities}>
+                    <For each={row().capabilities}>
                       {(capability) => (
                         <Badge variant="outline">{capabilityLabel(capability)}</Badge>
                       )}
                     </For>
-                    <Show when={row.isDeviceDefault}>
+                    <Show when={row().isDeviceDefault}>
                       <Badge variant="secondary">Computer default</Badge>
                     </Show>
-                    <Show when={row.isWorkspaceDefault}>
+                    <Show when={row().isWorkspaceDefault}>
                       <Badge variant="secondary">This workspace</Badge>
                     </Show>
-                    <Show when={props.onMakeDeviceDefault && row.canMakeDeviceDefault}>
+                    <Show when={props.onMakeDeviceDefault && row().canMakeDeviceDefault}>
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={props.busy}
-                        aria-label={`Make computer default: ${row.name}`}
-                        onClick={() => props.onMakeDeviceDefault?.(row)}
+                        aria-disabled={busyAttr()}
+                        aria-label={`Make computer default: ${row().name}`}
+                        onClick={press(() => props.onMakeDeviceDefault?.(row()))}
                       >
                         Make computer default
                       </Button>
                     </Show>
-                    <Show when={props.onUseInWorkspace && row.canUseInWorkspace}>
+                    <Show when={props.onUseInWorkspace && row().canUseInWorkspace}>
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        disabled={props.busy}
-                        aria-label={`Use for this workspace: ${row.name}`}
-                        onClick={() => props.onUseInWorkspace?.(row)}
+                        aria-disabled={busyAttr()}
+                        aria-label={`Use for this workspace: ${row().name}`}
+                        onClick={press(() => props.onUseInWorkspace?.(row()))}
                       >
                         Use for this workspace
                       </Button>
                     </Show>
-                    <Show when={props.onSetNativeSettings && row.offersNativeSettings}>
+                    <Show when={props.onSetNativeSettings && row().offersNativeSettings}>
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        disabled={props.busy}
-                        aria-pressed={row.nativeSettings ? 'true' : 'false'}
-                        aria-label={`${row.nativeSettings ? 'Using my Claude settings' : 'Use my Claude settings'}: ${row.name}`}
+                        aria-disabled={busyAttr()}
+                        aria-pressed={row().nativeSettings ? 'true' : 'false'}
+                        aria-label={`${row().nativeSettings ? 'Using my Claude settings' : 'Use my Claude settings'}: ${row().name}`}
                         title="Your Claude hooks, MCP servers and permission rules. Off by default."
-                        onClick={() => props.onSetNativeSettings?.(row, !row.nativeSettings)}
+                        onClick={press(() =>
+                          props.onSetNativeSettings?.(row(), !row().nativeSettings)
+                        )}
                       >
-                        {row.nativeSettings ? 'Using my Claude settings' : 'Use my Claude settings'}
+                        {row().nativeSettings
+                          ? 'Using my Claude settings'
+                          : 'Use my Claude settings'}
                       </Button>
                     </Show>
                   </span>
                 }
               >
-                {row.name}
+                {row().name}
               </ListRowControl>
             )}
           </For>
@@ -301,8 +327,8 @@ export function HarnessStatusPane(props: {
               type="button"
               variant="outline"
               size="sm"
-              disabled={props.busy}
-              onClick={() => props.onRescan?.()}
+              aria-disabled={busyAttr()}
+              onClick={press(() => props.onRescan?.())}
             >
               Rescan this computer
             </Button>
@@ -312,8 +338,8 @@ export function HarnessStatusPane(props: {
               type="button"
               variant="outline"
               size="sm"
-              disabled={props.busy}
-              onClick={() => props.onRetry?.()}
+              aria-disabled={busyAttr()}
+              onClick={press(() => props.onRetry?.())}
             >
               Try again
             </Button>

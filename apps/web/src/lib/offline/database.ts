@@ -16,6 +16,8 @@ export type Database = Readonly<{
 
 export type DatabaseChange =
   | Readonly<{ store: string; key: string; value: unknown }>
+  /** From what is kept at that moment, so another tab's change in between is not written over. */
+  | Readonly<{ store: string; key: string; update: (kept: unknown) => unknown }>
   | Readonly<{ store: string; key: string; delete: true }>
   | Readonly<{ store: string; clear: true }>
 
@@ -65,7 +67,10 @@ export function openDatabase(
         const store = transaction.objectStore(change.store)
         if ('clear' in change) store.clear()
         else if ('delete' in change) store.delete(change.key)
-        else store.put(change.value, change.key)
+        else if ('update' in change) {
+          const kept = store.get(change.key)
+          kept.addEventListener('success', () => store.put(change.update(kept.result), change.key))
+        } else store.put(change.value, change.key)
       }
       return () => undefined
     })

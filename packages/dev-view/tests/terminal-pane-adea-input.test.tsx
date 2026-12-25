@@ -20,6 +20,8 @@ if (!('fonts' in document))
 
 const { render } = await import('@solidjs/web')
 const { TerminalPane } = await import('../src/terminal/terminal-pane')
+const { setTerminalView, updateToolbarPreferences } =
+  await import('../src/terminal/toolbar-preferences')
 const { pause } = await import('./until')
 
 // Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
@@ -722,6 +724,28 @@ test('ADEA view: a program gets the keys after a drag that ended outside the ter
   pane.close()
 })
 
+async function choose(view: 'adea' | 'shell'): Promise<void> {
+  updateToolbarPreferences((saved) => setTerminalView(saved, view))
+  await settle()
+}
+
+// The wrapper clears the prompt when the shell starts, so a terminal switched to Shell (PS1) while
+// it was open had neither a prompt nor an input. A Shell one switched to ADEA would have two.
+test('an open terminal keeps the view its shell started in when the setting changes', async () => {
+  const pane = await openAtPrompt()
+  try {
+    await choose('shell')
+    expect(pane.input()).not.toBeNull()
+    await pane.output(event('S', 'zsh;shell') + event('A', ''))
+    expect(pane.input()).toBeNull()
+    await choose('adea')
+    expect(pane.input()).toBeNull()
+  } finally {
+    await choose('adea')
+    pane.close()
+  }
+})
+
 test('opening search puts the keys in the search box, also when it is already open', async () => {
   const pane = await openAtPrompt()
   const search = async () => {
@@ -741,6 +765,9 @@ test('opening search puts the keys in the search box, also when it is already op
   }
   expect(await search()).toBe('Search terminal')
   expect(await search()).toBe('Search terminal')
+  // A command that ends meanwhile hands the keys to the command input only from the grid.
+  await pane.output(event('C', 'make') + event('D', '0') + event('A', ''))
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Search terminal')
   pane.close()
 })
 

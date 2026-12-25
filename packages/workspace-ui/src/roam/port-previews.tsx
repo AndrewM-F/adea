@@ -21,7 +21,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { ExternalLink, Globe, LockKeyhole, Radio, X } from '@lucide/solid'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 
-import { keepFocus } from './keep-place'
+import { keepFocus, typeOn } from './keep-place'
 import { roamNotice } from './roam-notice'
 import { webAddress } from './web-address'
 
@@ -154,7 +154,7 @@ function MachinePreviews(props: {
       setBusy(undefined)
     }
   }
-  const open = () => {
+  const open = (form: HTMLElement) => {
     const picked = chosen()
     if (picked === undefined) return
     const label = name().trim()
@@ -166,6 +166,7 @@ function MachinePreviews(props: {
       })
       setPort('')
       setName('')
+      typeOn(form)
     })
   }
 
@@ -279,7 +280,7 @@ function MachinePreviews(props: {
           class="flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault()
-            void open()
+            void open(event.currentTarget)
           }}
         >
           <Input

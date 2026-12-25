@@ -130,12 +130,19 @@ test('Claude connects with one click; OpenCode takes a pasted key', async () => 
   }
   dispose = render(() => <UsageLimitsPane service={service} />, document.body)
   await settle()
-  buttons()
-    .find((button) => button.textContent === 'Connect')!
-    .click()
+  const connect = buttons().find((button) => button.textContent === 'Connect')!
+  connect.focus()
+  connect.click()
   await settle()
   expect(calls[0]).toEqual(['claude', true, undefined])
-  expect(document.querySelector('input[aria-label="Show Claude on Home"]')).toBeTruthy()
+  // The switch takes the button's place, and the focus with it; turning it off brings the button back.
+  const shown = document.querySelector<HTMLInputElement>('input[aria-label="Show Claude on Home"]')!
+  expect(document.activeElement === shown).toBe(true)
+  shown.click()
+  expect(shown.disabled).toBe(false)
+  await settle()
+  expect(calls.pop()).toEqual(['claude', false, undefined])
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Connect: Claude')
 
   buttons()
     .find((button) => button.textContent === 'Add key')!
@@ -573,4 +580,92 @@ test('a late refresh never undoes a change made meanwhile', async () => {
   refreshed.resolve([on])
   await settle()
   expect(toggle.checked).toBe(false)
+})
+
+/** A promise that the test answers. */
+function answer<T>() {
+  let give!: (value: T) => void
+  const promise = new Promise<T>((resolve) => {
+    give = resolve
+  })
+  return { promise, give }
+}
+
+const inPane = (service: Parameters<typeof UsageLimitsPane>[0]['service']) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <UsageLimitsPane service={service} />, host)
+  return host
+}
+
+test('saving one key leaves the key being typed for another provider alone', async () => {
+  const keyed = (provider: Account['provider'], label: string) =>
+    account({
+      provider,
+      label,
+      detected: false,
+      needsConsent: false,
+      acceptsKey: true,
+      state: 'missing',
+    })
+  const accounts = [keyed('deepseek', 'DeepSeek'), keyed('kilo', 'Kilo')]
+  const saved = answer<readonly Account[]>()
+  const host = inPane({ read: async () => accounts, connect: () => saved.promise })
+  await settle()
+  const open = async (index: number) => {
+    const add = buttons().filter((button) => button.textContent === 'Add key')
+    add[index]!.click()
+    await settle()
+  }
+  const type = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    return input
+  }
+  await open(0)
+  ;(await type('DeepSeek API key', 'ds')).form!.requestSubmit()
+  await settle()
+  await open(1)
+  await type('Kilo API key', 'half a k')
+  saved.give(accounts)
+  await settle()
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Kilo API key"]')?.value).toBe(
+    'half a k'
+  )
+})
+
+const claudeAndCodex = (claude: boolean, codex: boolean): readonly Account[] => [
+  account({ needsConsent: false, connected: claude }),
+  account({
+    provider: 'codex',
+    label: 'ChatGPT',
+    source: 'Codex sign-in',
+    needsConsent: false,
+    connected: codex,
+  }),
+]
+
+test('turning two providers on in a row keeps both on, whichever answer lands last', async () => {
+  const replies = { claude: answer<readonly Account[]>(), codex: answer<readonly Account[]>() }
+  let saved = claudeAndCodex(false, false)
+  const host = inPane({
+    read: async () => saved,
+    connect: (provider) => replies[provider as 'claude' | 'codex'].promise,
+  })
+  await settle()
+  const toggle = (label: string) =>
+    host.querySelector<HTMLInputElement>(`input[aria-label="Show ${label} on Home"]`)!
+  toggle('Claude').click()
+  toggle('ChatGPT').click()
+  saved = claudeAndCodex(true, true)
+  await settle()
+  // Claude's answer was worked out before ChatGPT was turned on, and arrives after it.
+  replies.codex.give(claudeAndCodex(true, true))
+  await settle()
+  replies.claude.give(claudeAndCodex(true, false))
+  await settle()
+  expect(toggle('Claude').checked).toBe(true)
+  expect(toggle('ChatGPT').checked).toBe(true)
 })

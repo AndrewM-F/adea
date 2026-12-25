@@ -74,6 +74,39 @@ test('a failed update is a toast, and nothing is added above the Harnesses title
   expect(container.querySelector('[data-slot="harness-accounts"]')).not.toBeNull()
 })
 
+test('an update that lands leaves focus in its row, and a new reading leaves focus alone', async () => {
+  let version = '2026.10.1'
+  const service = {
+    load: async () => ({
+      ...snapshot,
+      connections: {
+        ...snapshot.connections,
+        availableHarnesses: snapshot.connections.availableHarnesses.map((entry) => ({
+          ...entry,
+          version,
+        })),
+      },
+    }),
+    updateHarness: async () => {
+      version = '2026.11.2'
+    },
+  } as unknown as Parameters<typeof ConnectionsPane>[0]['service']
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(() => <ConnectionsPane part="harnesses" service={service} />, container)
+  await settle()
+  const handle = container.querySelector<HTMLElement>('[data-harness-handle="cursor"]')!
+  const update = container.querySelector<HTMLElement>('[data-harness-update="cursor"]')!
+  update.focus()
+  update.click()
+  await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  expect(container.querySelector('[data-harness-update="cursor"]')).toBeNull()
+  // The same row, not a new one drawn over it.
+  expect(container.querySelector('[data-harness-handle="cursor"]')).toBe(handle)
+  expect(document.activeElement).toBe(handle)
+})
+
 const failed = async (harnessId: string) => ({ harnessId, state: 'failed' })
 
 test('a failed install from a row is one toast', async () => {

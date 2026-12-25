@@ -511,6 +511,39 @@ function fencedLaunch(read: Promise<void>, answer: Promise<string>) {
   return { start, dispatched: () => dispatched }
 }
 
+const openInClosedSession = (items: readonly TerminalRecord[]) =>
+  openTerminal({
+    scope,
+    runtimeSessionId: session,
+    worktreeId: worktree,
+    shellProfileId: 'login',
+    canAttach: () => false,
+    attach: () => {
+      throw new Error('nothing to bind')
+    },
+    execute: async (command) => {
+      if (command.operation === 'dev.terminal.create')
+        return success(command, record({ id: other }))
+      if (command.operation === 'dev.terminal.list')
+        return success(command, { items, observedAt: '2026-10-07T20:00:00.000Z' })
+      return failure(command, 'permission_denied')
+    },
+  })
+
+describe('a session closed while its terminal starts', () => {
+  test('is no failure once the close has ended the terminal', async () => {
+    expect((await openInClosedSession([])).ok).toBe(true)
+    expect((await openInClosedSession([record({ id: other, state: 'exited' })])).ok).toBe(true)
+  })
+
+  test('still says so when the terminal goes on running', async () => {
+    expect(await openInClosedSession([record({ id: other })])).toEqual({
+      ok: false,
+      message: 'Couldn’t close the new terminal. End it from the list.',
+    })
+  })
+})
+
 describe('launchWithin', () => {
   test('an answer in time settles, and a rejection still rejects', async () => {
     expect(await launchWithin(async () => 'ok', 1000)).toEqual({ kind: 'settled', value: 'ok' })

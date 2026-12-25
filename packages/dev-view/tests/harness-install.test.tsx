@@ -342,4 +342,36 @@ describe('harness install dialog', () => {
     dispose()
     host.remove()
   })
+
+  test('a failed install is a toast after the view it was started from is gone', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    let controller!: ReturnType<typeof createHarnessInstallController>
+    const answer = Promise.withResolvers<never>()
+    const dispose = render(() => {
+      controller = createHarnessInstallController({
+        install: () => answer.promise,
+        status: async (id) => status(id, 'absent'),
+      })
+      return (
+        <HarnessInstallDialog
+          open
+          onOpenChange={() => undefined}
+          controller={controller}
+          installed={new Set()}
+          platform="darwin"
+        />
+      )
+    }, host)
+    toasts.length = 0
+    const install = controller.install('claude-code')
+    dispose()
+    host.remove()
+    answer.resolve(status('claude-code', 'failed', { lastErrorCode: 'remote_unavailable' }))
+    await install
+    flushSync()
+    expect(toasts).toEqual([
+      'Claude Code could not be downloaded. Check your connection and try again.',
+    ])
+  })
 })

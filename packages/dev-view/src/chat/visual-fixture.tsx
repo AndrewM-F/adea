@@ -415,7 +415,12 @@ function historyModel(
         loadOlder: async () => {
           attempts += 1
           ;(window as unknown as { chatHistoryAttempts?: number }).chatHistoryAttempts = attempts
-          await new Promise((resolve) => setTimeout(resolve, 50))
+          // `chatHoldHistory` keeps the answer back until `chat-visual:history`.
+          await new Promise<unknown>((resolve) =>
+            new URLSearchParams(window.location.search).has('chatHoldHistory')
+              ? window.addEventListener('chat-visual:history', resolve, { once: true })
+              : setTimeout(resolve, 50)
+          )
           if (mode === 'offline' || (mode === 'fail-first' && attempts === 1))
             throw new Error('offline')
           older = false

@@ -27,6 +27,7 @@ afterEach(() => {
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -446,8 +447,10 @@ test('the keyboard stays in the documents when one opens, closes or loses a comm
   await settle()
   for (const said of ['Shorter', 'Friendlier']) {
     await write(said)
+    button('Add another').focus()
     button('Add another').click()
     await settle()
+    expect(document.activeElement).toBe(document.querySelector('[aria-label="Comment"]'))
   }
   button('Remove comment: Shorter').focus()
   button('Remove comment: Shorter').click()

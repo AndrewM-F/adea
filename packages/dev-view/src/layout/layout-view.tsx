@@ -152,6 +152,17 @@ function paneHeaderText(leaf: PaneLeaf, props: DevLayoutViewProps): string {
     .join(' ')
 }
 
+/**
+ * The name of a pane's region. Split panes are told apart by what a person called them or by the
+ * agent they run; a plain terminal is just "terminal pane".
+ */
+function paneRegionName(leaf: PaneLeaf, props: DevLayoutViewProps): string {
+  const kind = `${paneName(leaf).toLowerCase()} pane`
+  const agent = leaf.pane === 'terminal' ? props.paneAgent?.(leaf) : undefined
+  const title = leaf.title ?? agent?.name
+  return title ? `${title}, ${kind}` : kind
+}
+
 function paneLabel(
   leaf: Accessor<PaneLeaf>,
   onRename?: (leafId: string) => void,
@@ -257,7 +268,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
       <SplitLayout
         state={props.state}
         label="Developer center panes"
-        labelForLeaf={(leaf) => `${paneName(leaf).toLowerCase()} pane`}
+        labelForLeaf={(leaf) => paneRegionName(leaf, props)}
         labelForSeparator={() => 'Resize workspace panes'}
         paneTabIndex={0}
         renderPaneLabel={(leaf) =>
@@ -293,7 +304,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
           return (
             <FloatingPane
               leaf={leaf}
-              label={`${paneName(leaf()).toLowerCase()} pane`}
+              label={paneRegionName(leaf(), props)}
               name={paneHeaderText(leaf(), props)}
               focused={props.state.focusedLeafId === id}
               title={paneLabel(

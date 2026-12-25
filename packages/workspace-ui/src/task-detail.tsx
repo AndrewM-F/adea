@@ -1,3 +1,4 @@
+import { matchesSearch } from '@adea-ai/ui/lib/text'
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
 
 import { describeExecutionAttempt } from './execution-location-copy'
@@ -103,6 +104,10 @@ type SharedProps = Readonly<{
   onClose: () => void
   /** The edits of a write that failed, to carry on with. */
   draft?: TaskDraft
+  /** What the person changed so far, or nothing. */
+  onDraft?: (draft: TaskDraft | undefined) => void
+  /** A write of the draft starts; the result is told whether it arrived. */
+  onSend?: (draft: TaskDraft) => (arrived: boolean) => void
   /** Shows why something failed as a toast; null takes the last one down. */
   onError?: (message: string | null) => void
   /**
@@ -123,8 +128,8 @@ type SharedProps = Readonly<{
 type CreateProps = SharedProps &
   Readonly<{
     mode: 'create'
-    /** A create failed after the panel closed: its draft, and why. */
-    onCreateFailed?: (draft: TaskDraft, message: string) => void
+    /** A create failed after the panel closed: why. */
+    onCreateFailed?: (message: string) => void
     onCreate: (
       input: Readonly<{
         kind?: TaskSummary['kind']
@@ -147,8 +152,8 @@ type EditProps = SharedProps &
     unlisted?: boolean
     /** Reads the task by its id. */
     onRead?: (taskId: string) => Promise<TaskSummary>
-    /** A save failed after the panel closed: its edits, why, and the task. */
-    onSaveFailed?: (draft: TaskDraft, message: string, task: TaskSummary) => void
+    /** A save failed after the panel closed: why, and the task. */
+    onSaveFailed?: (message: string, task: TaskSummary) => void
     onArchive: (task: TaskSummary) => Promise<void>
     onAssign: (task: TaskSummary, agentId: string | null) => Promise<void>
     onCancel: (task: TaskSummary) => Promise<void>
@@ -566,6 +571,22 @@ export function TaskPanel(props: CreateProps | EditProps) {
       })
     }
   )
+  const draftNow = (): TaskDraft => ({
+    changes:
+      props.mode === 'create'
+        ? draft()
+        : Object.fromEntries(FIELDS.filter(changed).map((name) => [name, draft()[name]])),
+    from: base(),
+    ...(request ? { request } : {}),
+  })
+  // A new task is one from its first word: the project it starts in is not the person's.
+  createEffect(
+    () => {
+      const typed = props.mode === 'edit' ? dirty() : trimmedTitle() || trimmedObjective()
+      return typed ? draftNow() : undefined
+    },
+    (now) => props.onDraft?.(now)
+  )
   /** Archive was pressed in this panel, which then closes itself. */
   const [archiving, setArchiving] = createSignal(false)
   const gone = () => {
@@ -666,7 +687,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
         task.id !== initial?.id &&
         !dependents().has(task.id) &&
         task.lifecycleState !== 'archived' &&
-        task.title.toLowerCase().includes(dependencyQuery().trim().toLowerCase())
+        matchesSearch(task.title, dependencyQuery())
     )
   )
   // Saved links lead, and a page of the rest follows: a large board has thousands of tasks. The
@@ -747,7 +768,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
       }
       const content = JSON.stringify(input)
       if (request?.content !== content) request = { content, key: createClientRequestId() }
-      const failed: TaskDraft = { changes: draft(), from: base(), request }
+      const sent = props.onSend?.(draftNow())
       const { onCreateFailed, onError } = props
       let created = false
       try {
@@ -756,9 +777,10 @@ export function TaskPanel(props: CreateProps | EditProps) {
       } catch (error) {
         const message = taskWriteFailureCopy(error, 'create')
         if (!disposed) setStatus(message)
-        else if (onCreateFailed) onCreateFailed(failed, message)
+        else if (onCreateFailed) onCreateFailed(message)
         else onError?.(message)
       } finally {
+        sent?.(created)
         setSaving(false)
       }
       // Close through the dialog lifecycle so the modal restores the
@@ -778,12 +800,8 @@ export function TaskPanel(props: CreateProps | EditProps) {
     // names its version now.
     const saved = openTask()!
     let current: TaskSummary = saved
-    const mine = draft()
     const onSaveFailed = edit.onSaveFailed
-    const failed: TaskDraft = {
-      changes: Object.fromEntries(FIELDS.filter(changed).map((name) => [name, mine[name]])),
-      from: base(),
-    }
+    const sent = edit.onSend?.(draftNow())
     // Close through the dialog lifecycle: the writes are optimistic, so the
     // board already shows the result, but the panel must stay mounted until
     // the modal has restored the background (a bare onClose unmounts early and
@@ -794,10 +812,12 @@ export function TaskPanel(props: CreateProps | EditProps) {
         await write(current)
         current = { ...current, version: current.version + 1 }
       }
+      sent?.(true)
     } catch (error) {
       // The panel that brings the edits back is a new one: it opens once this one has gone.
       await unmounted
-      onSaveFailed?.(failed, taskWriteFailureCopy(error, 'save'), saved)
+      sent?.(false)
+      onSaveFailed?.(taskWriteFailureCopy(error, 'save'), saved)
     }
   }
 

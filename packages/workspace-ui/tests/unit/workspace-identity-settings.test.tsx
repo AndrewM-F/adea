@@ -198,3 +198,16 @@ test('a refused save says so in a toast, not in the section', async () => {
   expect(recordedTitles()).toEqual(['Could not save the workspace.'])
   expect(view.host.querySelector('[role="status"]')!.textContent).toBe('')
 })
+
+test('Enter saves the name once and leaves the keyboard in the field', async () => {
+  const { name, saves } = mount()
+  name().focus()
+  name().value = 'Atelier'
+  name().dispatchEvent(new InputEvent('input', { bubbles: true }))
+  name().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await settle()
+  expect(document.activeElement === name()).toBe(true)
+  name().blur()
+  await settle()
+  expect(saves.map((save) => save.name)).toEqual(['Atelier'])
+})

@@ -1,3 +1,4 @@
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { DevReply, Scope, Worktree } from '@adea-ai/types/dev-runtime'
 import { sameScope } from '@adea-ai/types/dev-runtime-scope'
@@ -206,7 +207,7 @@ function PlacementMachineFields(props: {
         fallback={
           <>
             <Label for={`${fieldId}-project`}>
-              <span class="truncate" title={props.machine.title}>
+              <span class="truncate leading-tight" title={props.machine.title}>
                 {props.machine.title}
               </span>
             </Label>
@@ -290,6 +291,9 @@ export function PlacementDialog(props: {
   const [working, setWorking] = createCurrentSignal<'planning' | 'starting'>()
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'dev-placement' })
+  // Compare and Start are disabled while they work, and a failed start takes Start away.
+  let compareButton: HTMLButtonElement | undefined
+  const holdWorking = keepFocusWhile(setWorking, () => compareButton)
   let live = true
   let revision = 0
   onCleanup(() => {
@@ -345,7 +349,7 @@ export function PlacementDialog(props: {
     if (working() || !canCompare()) return
     invalidate()
     const requestedRevision = revision
-    setWorking('planning')
+    holdWorking('planning')
     try {
       const result = (await send(devOperationMetadataFor_dev_peer_placementPlan, {
         plan: {
@@ -364,7 +368,7 @@ export function PlacementDialog(props: {
       if (live) {
         if (revision !== requestedRevision)
           setError('Checkouts changed during comparison. Compare machines again.')
-        setWorking(undefined)
+        holdWorking(undefined)
       }
     }
   }
@@ -372,7 +376,7 @@ export function PlacementDialog(props: {
   async function start() {
     const approved = plan()
     if (working() || !approved?.placementId || !approved.selected) return
-    setWorking('starting')
+    holdWorking('starting')
     invalidate()
     try {
       const placed = (await send(devOperationMetadataFor_dev_peer_placementStart, {
@@ -386,7 +390,7 @@ export function PlacementDialog(props: {
     } catch (caught) {
       if (live) setError(message(caught, 'Check the selected machine before trying again.'))
     } finally {
-      if (live) setWorking(undefined)
+      if (live) holdWorking(undefined)
     }
   }
 
@@ -412,6 +416,9 @@ export function PlacementDialog(props: {
             variant={plan()?.placementId ? 'outline' : 'default'}
             disabled={!canCompare() || Boolean(working())}
             onClick={() => void compare()}
+            ref={(element: HTMLButtonElement) => {
+              compareButton = element
+            }}
           >
             {working() === 'planning' ? 'Comparing…' : 'Compare machines'}
           </Button>

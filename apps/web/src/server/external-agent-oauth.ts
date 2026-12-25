@@ -223,12 +223,12 @@ function escapeHtml(text: string): string {
 const PAGE_STYLE = `
 :root{color-scheme:light dark;font-family:system-ui,sans-serif}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:Canvas;color:CanvasText}
-main,form{display:grid;gap:16px}
+main,form:not([hidden]){display:grid;gap:16px}
 main{width:min(420px,calc(100vw - 32px))}
 h1{font-size:20px;margin:0}
 p{margin:0;line-height:1.5;font-size:15px;opacity:.85}
 label{display:grid;gap:6px;font-size:14px;font-weight:600}
-input{font:inherit;font-weight:400;padding:10px 12px;border-radius:8px;border:1px solid color-mix(in srgb,CanvasText 25%,transparent);background:Canvas;color:CanvasText}
+input{font:inherit;font-weight:400;padding:10px 12px;border-radius:8px;border:1px solid color-mix(in srgb,CanvasText 55%,transparent);background:Canvas;color:CanvasText}
 .row{display:flex;gap:8px;justify-content:flex-end}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid color-mix(in srgb,CanvasText 25%,transparent);background:Canvas;color:CanvasText;cursor:pointer}
 button.primary{background:CanvasText;color:Canvas;border-color:CanvasText}
@@ -315,17 +315,21 @@ function consentPage(
   const hidden = (name: string, value: string | null) =>
     value === null ? '' : `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`
   const redirectOrigin = new URL(params.redirectUri).origin
+  const request = `${hidden('client_id', params.clientId)}${hidden('redirect_uri', params.redirectUri)}${hidden('response_type', 'code')}${hidden('code_challenge', params.codeChallenge)}${hidden('code_challenge_method', 'S256')}${hidden('state', params.state)}${hidden('resource', params.resource)}`
+  // Cancel has a form of its own: in the key's form it was the first button, so Enter in the key
+  // pressed it, and it waited for a key itself.
   return page(
     'Connect to ADEA',
     `<h1>Connect ${escapeHtml(client.clientName)} to ADEA</h1>
 <p>Paste the connection key ADEA showed when you connected this agent (Agents › Connect agent). The agent can then answer the chats you send it from ADEA, and nothing else.</p>
 <form method="post">
-${hidden('client_id', params.clientId)}${hidden('redirect_uri', params.redirectUri)}${hidden('response_type', 'code')}${hidden('code_challenge', params.codeChallenge)}${hidden('code_challenge_method', 'S256')}${hidden('state', params.state)}${hidden('resource', params.resource)}
-<label>Connection key<input name="connection_key" type="password" autocomplete="off" spellcheck="false" placeholder="xat_…" required></label>
-${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ''}
+${request}
+<label>Connection key<input name="connection_key" type="password" autocomplete="off" spellcheck="false" placeholder="xat_…" required${error ? ' autofocus aria-invalid="true" aria-describedby="key-error"' : ''}></label>
+${error ? `<p class="error" id="key-error">${escapeHtml(error)}</p>` : ''}
 <p>You return to ${escapeHtml(redirectOrigin)} afterwards.</p>
-<div class="row"><button type="submit" name="decision" value="deny">Cancel</button><button class="primary" type="submit" name="decision" value="allow">Connect</button></div>
-</form>`,
+<div class="row"><button type="submit" form="cancel" name="decision" value="deny">Cancel</button><button class="primary" type="submit" name="decision" value="allow">Connect</button></div>
+</form>
+<form method="post" id="cancel" hidden>${request}</form>`,
     redirectOrigin,
     status
   )

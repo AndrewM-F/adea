@@ -264,6 +264,31 @@ describe('quiet hours and coalescing', () => {
     expect(target.sent).toHaveLength(3)
   })
 
+  test('updates seen in ADEA during quiet hours are not announced after them', () => {
+    let now = Date.parse('2026-07-01T03:00:00Z') // 23:00 in New York
+    let attended = false
+    const ledger = open(ledgerPath(), () => now)
+    const target = destination()
+    const sink = delivery({
+      ledger,
+      target,
+      preferences: { quietHours },
+      attended: () => attended,
+      now: () => now,
+    })
+    sink.deliver(event({ id: 'seen' }))
+    now += 30 * 60_000
+    attended = true
+    sink.flush()
+    attended = false
+    now += 60_000
+    sink.deliver(event({ id: 'later' }))
+    now = Date.parse('2026-07-01T12:00:00Z') // 08:00 in New York
+    expect(sink.flush()).toBe(1)
+    expect(ledger.get('seen', 'native')).toMatchObject({ status: 'quiet', reason: 'foreground' })
+    expect(target.sent.map((sent) => sent.body)).toEqual(['A task is ready for review.'])
+  })
+
   test('one waiting conversation run keeps its own words', () => {
     let now = Date.parse('2026-07-01T03:00:00Z')
     const scope = runtimeScopeKey({ accountId: 'account-1', workspaceId: 'workspace-1' })
@@ -308,6 +333,42 @@ describe('quiet hours and coalescing', () => {
     sink.flush()
     expect(target.sent.slice(3).map((sent) => sent.body)).toEqual(['A task hit an error.'])
     expect(ledger.get('4', 'native')).toMatchObject({ status: 'quiet', reason: 'opted_out' })
+  })
+})
+
+describe('a destination with its own choices', () => {
+  const phones = () => ({ ...destination(), id: 'phones', ownChoices: true }) as const
+
+  test("follows neither this computer's switches, its quiet hours nor its bound", () => {
+    const night = Date.parse('2026-07-01T03:00:00Z')
+    const target = phones()
+    const { deliver } = delivery({
+      ledger: open(ledgerPath(), () => night),
+      target,
+      now: () => night,
+      preferences: {
+        notifyFinished: false,
+        notifyErrors: false,
+        quietHours: { enabled: true, from: '22:00', to: '07:00', timeZone: 'UTC' },
+      },
+    })
+    for (const id of ['a', 'b', 'c', 'd']) deliver(event({ id, kind: 'failed' }))
+    deliver(event({ id: 'e' }))
+    expect(target.sent.map(({ event: sent }) => sent?.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
+
+  test("still follows an agent's own switches, and what is on screen", () => {
+    const target = phones()
+    const input = { ledger: open(ledgerPath(), () => DAY), target, now: () => DAY }
+    const off = {
+      needsDecision: true,
+      readyForReview: false,
+      finished: true,
+      automationFinding: true,
+    }
+    delivery({ ...input, preferences: { agentNotifications: { 'agent-1': off } } }).deliver(event())
+    delivery({ ...input, foreground: true }).deliver(event({ id: 'seen', agentId: 'agent-2' }))
+    expect(target.sent).toEqual([])
   })
 })
 
@@ -447,6 +508,43 @@ describe('preview redaction and opt-out', () => {
     expect(shown).toEqual([{ title: 'ADEA', body: 'A task is ready for review.' }])
   })
 
+  test('a notice carries where a click opens it, also after waiting; a summary carries none', () => {
+    let now = Date.parse('2026-07-01T03:00:00Z') // 23:00 in New York
+    const opens: unknown[] = []
+    const native = createNativeActivityDestination({
+      api: () => ({ showNotification: (_request, target) => opens.push(target) }),
+      settings: () => ({ enabledKinds: new Set(), sound: true, completionSound: 'off' }),
+      playCompletion: async () => true,
+    })
+    const sink = delivery({
+      ledger: open(ledgerPath(), () => now),
+      target: native,
+      preferences: {
+        quietHours: { enabled: true, from: '22:00', to: '07:00', timeZone: 'America/New_York' },
+      },
+      now: () => now,
+    })
+    const conversation = {
+      kind: 'conversation',
+      workspaceId: 'workspace-1',
+      channelId: 'channel-1',
+      scopeKey: SCOPE,
+    }
+    const wait = { id: 'run-1:2:awaiting_input', kind: 'awaiting_input' as const }
+    sink.deliver(harnessRunActivityEvent({ ...wait, runtimeSessionId: 'session-1' }, SCOPE))
+    expect(opens).toEqual([{ kind: 'session', runtimeSessionId: 'session-1', scopeKey: SCOPE }])
+    sink.deliver(event({ id: 'a' }))
+    now = Date.parse('2026-07-01T12:00:00Z') // 08:00 in New York
+    sink.flush()
+    expect(opens.at(-1)).toEqual(conversation)
+    now = Date.parse('2026-07-02T03:00:00Z')
+    for (const id of ['b', 'c']) sink.deliver(event({ id }))
+    now = Date.parse('2026-07-02T12:00:00Z')
+    sink.flush()
+    expect(opens).toHaveLength(3)
+    expect(opens.at(-1)).toBeUndefined()
+  })
+
   test('an opted-out agent sends nothing and the record says so', () => {
     const ledger = open(ledgerPath(), () => DAY)
     const target = destination()
@@ -482,5 +580,24 @@ describe('preview redaction and opt-out', () => {
     expect(native.state()).toBe('ready')
     await native.refresh()
     expect(native.state()).toBe('muted')
+  })
+
+  test('notices turned back on in the system are heard of within a minute', async () => {
+    let allowed = false
+    let reads = 0
+    const native = createNativeActivityDestination({
+      api: () => ({ showNotification: () => undefined }),
+      settings: () => ({ enabledKinds: new Set(), sound: true, completionSound: 'off' }),
+      playCompletion: async () => true,
+      permission: async () => (reads++, allowed ? 'granted' : 'denied'),
+    })
+    await native.minute()
+    expect(native.state()).toBe('muted')
+    allowed = true
+    await native.minute()
+    expect(native.state()).toBe('ready')
+    // While they are allowed, reading it every few minutes is enough.
+    for (let minute = 2; minute < 10; minute++) await native.minute()
+    expect(reads).toBe(3)
   })
 })

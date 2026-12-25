@@ -184,6 +184,8 @@ test('sets Octy here and on an SSH machine; other machines show what they hold',
   expect(
     (select('devbox').querySelector('option[value="full"]') as HTMLOptionElement).disabled
   ).toBe(true)
+  // The row stays the one a person is on; a redrawn one would drop the keyboard's place.
+  const devbox = select('devbox')
   select('devbox').value = 'view'
   select('devbox').dispatchEvent(new Event('change', { bubbles: true }))
   await settle()
@@ -193,6 +195,7 @@ test('sets Octy here and on an SSH machine; other machines show what they hold',
     access: 'view',
   })
   expect(select('devbox').value).toBe('view')
+  expect(select('devbox')).toBe(devbox)
   dispose()
   container.remove()
 })

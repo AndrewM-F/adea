@@ -57,6 +57,7 @@ export function PeerPreviewPorts(props: { runtime: DevRuntimeService; session: P
   onCleanup(release)
 
   async function scan() {
+    if (busy()) return
     const revision = ++selection
     const { scope, sessionId, worktreeId } = props.session
     setBusy(true)
@@ -93,7 +94,7 @@ export function PeerPreviewPorts(props: { runtime: DevRuntimeService; session: P
 
   async function open(port: PortRecord) {
     const scope = props.runtime.preferenceScope?.()
-    if (!scope) return
+    if (!scope || busy()) return
     const revision = ++selection
     const { machineId, sessionId, worktreeId } = props.session
     const old = preview()
@@ -127,46 +128,62 @@ export function PeerPreviewPorts(props: { runtime: DevRuntimeService; session: P
     }
   }
 
+  // Not `disabled`: that drops the focus of the button just pressed.
+  const busyAttr = () => (busy() ? 'true' : undefined)
+  let findButton: HTMLButtonElement | undefined
+  const found = () => {
+    const count = ports()?.length
+    if (count === undefined) return ''
+    if (count === 0) return 'No session dev servers found.'
+    return count === 1 ? '1 dev server found.' : `${count} dev servers found.`
+  }
+
   return (
     <section aria-label="Dev server ports" class="mx-3 mb-2 flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="outline" disabled={busy()} onClick={() => void scan()}>
+      <Button
+        ref={(element: HTMLButtonElement) => (findButton = element)}
+        size="sm"
+        variant="outline"
+        aria-disabled={busyAttr()}
+        onClick={() => void scan()}
+      >
         Find dev servers
       </Button>
-      <Show when={ports()} keyed>
-        {(found) => (
-          <>
-            <Show when={!found.length}>
-              <span class="text-xs text-muted-foreground" role="status">
-                No session dev servers found.
-              </span>
-            </Show>
-            <For each={found}>
-              {(port) => (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy()}
-                  onClick={() => void open(port)}
-                >
-                  Preview port {port.port}
-                </Button>
-              )}
-            </For>
-          </>
+      <span
+        class={ports()?.length === 0 ? 'text-xs text-muted-foreground' : 'sr-only'}
+        role="status"
+      >
+        {found()}
+      </span>
+      <For each={ports()} keyed={(port) => port.id}>
+        {(port) => (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-disabled={busyAttr()}
+            onClick={() => void open(port())}
+          >
+            Preview port {port().port}
+          </Button>
         )}
-      </Show>
+      </For>
       <Show when={preview()} keyed>
         {(endpoint) => (
           <Button
             size="sm"
             variant="outline"
-            disabled={busy()}
+            aria-disabled={busyAttr()}
             onClick={async () => {
+              if (busy()) return
               const revision = selection
               setBusy(true)
               try {
                 await close(endpoint)
-                if (revision === selection) setPreview(undefined)
+                if (revision === selection) {
+                  // This button goes with the preview.
+                  findButton?.focus()
+                  setPreview(undefined)
+                }
               } catch {
                 if (revision === selection) setError('Could not close the preview.')
               } finally {

@@ -16,7 +16,7 @@ import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { appendWorkspaceEvent } from './transactions'
 import { users, workspaceInvitations, workspaceMemberships, workspaces } from './schema'
 import { statementParameters } from './statement-parameters'
-import type { WorkspaceMembershipRecord } from './workspaces'
+import { lockWorkspaceMembership, type WorkspaceMembershipRecord } from './workspaces'
 
 /**
  * Workspace invitations (ADR 0012).
@@ -95,15 +95,33 @@ async function requireMembershipManager(
   if (!membership || membership.role === 'member') throw new Error('Invitation unavailable')
 }
 
-/** Invitation mutations take the lifecycle fence before invitation or event locks. */
+/**
+ * Invitation mutations take the lifecycle fence before invitation or event locks. Not FOR UPDATE:
+ * whoever revokes a membership holds it and appends events, whose foreign key reads this row.
+ */
 async function lockInvitationWorkspace(transaction: AgentHqTransaction, workspaceId: string) {
   const [workspace] = await transaction
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
-    .for('update')
+    .for('no key update')
     .limit(1)
   if (!workspace) throw new Error('Invitation unavailable')
+}
+
+/**
+ * The user row an account deletion takes FOR UPDATE before anything else. Held first here too, so
+ * an invitation sent or accepted is either committed before the deletion looks for what to end, or
+ * refused.
+ */
+async function lockLiveUser(transaction: AgentHqTransaction, principal: UserPrincipalRef) {
+  const [user] = await transaction
+    .select({ disabledAt: users.disabledAt })
+    .from(users)
+    .where(eq(users.id, principal.userId))
+    .for('key share')
+    .limit(1)
+  if (!user || user.disabledAt) throw new Error('Invitation unavailable')
 }
 
 /** Every member of a workspace, for other members to pick from. No emails. */
@@ -246,7 +264,11 @@ export async function createWorkspaceInvitation(
   const email = normalizeInvitationEmail(input.email)
   if (!email || !isWorkspaceInvitationRole(input.role)) throw new Error('Invitation invalid')
   return database.transaction(async (transaction) => {
+    await lockLiveUser(transaction, principal)
     await lockInvitationWorkspace(transaction, workspaceId)
+    // The membership fence, held until the invitation commits: a removal either waits and revokes
+    // this invitation, or finished first and leaves nobody here to send it.
+    await lockWorkspaceMembership(transaction, workspaceId, principal.userId, 'authorize')
     await requireMembershipManager(transaction, workspaceId, principal)
     const replaced = await transaction
       .update(workspaceInvitations)
@@ -453,11 +475,12 @@ export async function acceptWorkspaceInvitation(
       .where(eq(workspaceInvitations.tokenDigest, tokenDigest))
       .limit(1)
     if (!target) throw new Error('Invitation unavailable')
+    await lockLiveUser(transaction, principal)
     const [workspace] = await transaction
       .select({ id: workspaces.id, deletedAt: workspaces.deletedAt })
       .from(workspaces)
       .where(eq(workspaces.id, target.workspaceId))
-      .for('update')
+      .for('no key update')
       .limit(1)
     if (!workspace) throw new Error('Invitation unavailable')
     const [invitation] = await transaction

@@ -5,6 +5,7 @@ import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
 import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 
 import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
+import type { SyncedUnavailableReason } from './platform'
 
 export const SYNCED_TABS: ReadonlyArray<Readonly<{ kind: SyncedKind; label: string }>> = [
   { kind: 'files', label: 'Files' },
@@ -205,8 +206,14 @@ export function syncedDownloadName(name: string): string {
   return cleaned === '' || cleaned === '.' || cleaned === '..' ? 'download' : cleaned
 }
 
-/** What the section says while this machine cannot read the log: sync is off, or still starting. */
-export function syncedUnavailableCopy(reason: 'off' | 'starting'): SyncedNotice {
+/** What the section says while this machine cannot read the log: sync is off, signed out or still starting. */
+export function syncedUnavailableCopy(reason: SyncedUnavailableReason): SyncedNotice {
+  if (reason === 'signed_out')
+    return {
+      tone: 'info',
+      title: 'Sign in to sync',
+      body: 'Sign in from Settings to start syncing.',
+    }
   return reason === 'off'
     ? {
         tone: 'info',

@@ -94,6 +94,22 @@ export function normalizePushPreferences(value: unknown): PushPreferences {
   })
 }
 
+/** The choices one save is about; a page may hold older values of the others. */
+export type PushPreferencesChange = Readonly<
+  Partial<Omit<PushPreferences, 'quietHours'>> & { quietHours?: Partial<QuietHours> }
+>
+
+export function changePushPreferences(
+  preferences: PushPreferences,
+  change: PushPreferencesChange
+): PushPreferences {
+  return normalizePushPreferences({
+    ...preferences,
+    ...change,
+    quietHours: { ...preferences.quietHours, ...change.quietHours },
+  })
+}
+
 const PREFERENCE: Readonly<Record<PushNoticeKind, keyof PushPreferences | null>> = {
   awaiting_approval: 'approvals',
   device_request: 'approvals',

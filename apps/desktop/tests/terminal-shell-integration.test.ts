@@ -14,6 +14,7 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  utimesSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -432,6 +433,27 @@ describe('wrapper install', () => {
     const again = createShellIntegration(root)
     expect(again.keyFor('t1')).toBe(integration.keyFor('t1'))
     expect(integration.keyFor('t1')).not.toBe(integration.keyFor('t2'))
+  })
+
+  // After an app restart nothing else says which view a terminal's shell was started in.
+  test('the prompt mode of a terminal is known to the next app process', () => {
+    const root = tempRoot()
+    const before = createShellIntegration(root)
+    const shell = { shellPath: '/bin/zsh', kind: 'zsh' } as const
+    before.launch({ ...shell, terminalId: 'a1', promptMode: 'adea' })
+    before.launch({ ...shell, terminalId: 'b2', promptMode: 'shell' })
+    before.guestBash!({ terminalId: 'c3', promptMode: 'shell' })
+    const keys = join(root, 'shell-integration', 'keys')
+    for (const name of readdir(keys)) utimesSync(join(keys, name), 0, 0)
+    const after = createShellIntegration(root)
+    after.prune!(new Set(['a1', 'b2', 'c3']))
+    expect(['a1', 'b2', 'c3'].map((id) => after.promptMode!(id))).toEqual([
+      'adea',
+      'shell',
+      'shell',
+    ])
+    after.forget('b2')
+    expect(readdir(keys).toSorted()).toEqual(['a1', 'c3', 'c3.shell'])
   })
 
   test('shells without a wrapper get no launch', () => {

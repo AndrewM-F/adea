@@ -47,7 +47,10 @@ export function matchLabel(row: ContentSearchRow): string {
 }
 
 export function matchSummary(rows: readonly ContentSearchRow[], truncated: boolean): string {
-  if (rows.length === 0) return 'No matches inside files.'
+  if (rows.length === 0)
+    return truncated
+      ? 'The search stopped before it finished and found no matches. Narrow the query and try again.'
+      : 'No matches inside files.'
   const fileCount = new Set(rows.map((row) => row.path.relativePath)).size
   const matches = `${rows.length} ${rows.length === 1 ? 'match' : 'matches'} in ${fileCount} ${
     fileCount === 1 ? 'file' : 'files'

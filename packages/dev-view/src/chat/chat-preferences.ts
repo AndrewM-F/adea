@@ -6,6 +6,8 @@
 // The choice reaches the page from more than one bundle (the chat and the Settings panel), so the
 // state is one shared copy under a global symbol.
 
+import { deviceTimeZone } from '@adea-ai/state/device-time-zone'
+import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 import { createDevicePreference } from '@adea-ai/state/persisted-storage'
 
 /**
@@ -92,18 +94,16 @@ export function setChatPreferences(patch: Partial<ChatPreferences>): void {
   preference.set({ ...chatPreferences(), ...patch })
 }
 
-// One formatter each, made on first use: `toLocaleTimeString` with options builds a new one
-// for every call, and every drawn message of yours asks for two labels.
-let timeFormat: Intl.DateTimeFormat | undefined
-let dateTimeFormat: Intl.DateTimeFormat | undefined
-
 /** The time of a message in the viewer's own zone, as `HH:MM`; empty for a missing or bad stamp. */
 export function messageTimeLabel(occurredAt: string | undefined): string {
   if (!occurredAt) return ''
   const at = new Date(occurredAt)
   if (Number.isNaN(at.getTime())) return ''
-  timeFormat ??= new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
-  return timeFormat.format(at)
+  deviceTimeZone()
+  return zonedDateFormat('message-time', undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(at)
 }
 
 /** The full date and time, for a message's tooltip; empty for a missing or bad stamp. */
@@ -111,6 +111,9 @@ export function messageDateTimeLabel(occurredAt: string | undefined): string {
   if (!occurredAt) return ''
   const at = new Date(occurredAt)
   if (Number.isNaN(at.getTime())) return ''
-  dateTimeFormat ??= new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'medium' })
-  return dateTimeFormat.format(at)
+  deviceTimeZone()
+  return zonedDateFormat('message-date-time', undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+  }).format(at)
 }

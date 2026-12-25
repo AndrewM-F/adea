@@ -16,21 +16,25 @@ import { toast } from '@adea-ai/ui/components/ui/toast'
 import type { NavMenuItem } from '@adea-ai/workspace-nav/adapters'
 import { NavMenuItems } from '@adea-ai/workspace-nav/nav-row-menu'
 import { Ellipsis } from '@lucide/solid'
-import { createEffect, createSignal, For, lazy, Loading, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, Loading, onCleanup, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { keepFocus } from './keep-place'
 import type { RoamAgentOps } from './areas'
 import type { RoamPeopleConnection } from './people-model'
 import { roamFailure, roamReadFailure } from './session-words'
 
-const RenameConversationDialog = lazy(() =>
-  import('../create-workspace-dialogs').then((module) => ({
-    default: module.RenameConversationDialog,
-  }))
+const RenameConversationDialog = lazy(
+  () =>
+    import('../create-workspace-dialogs').then((module) => ({
+      default: module.RenameConversationDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 
-const InviteGuestDialog = lazy(() =>
-  import('./invite-guest-dialog').then((module) => ({ default: module.InviteGuestDialog }))
+const InviteGuestDialog = lazy(
+  () => import('./invite-guest-dialog').then((module) => ({ default: module.InviteGuestDialog })),
+  { dismiss: (props) => props.onClose() }
 )
 
 /** How long a deleted session can be brought back from its toast. */

@@ -7,6 +7,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -52,15 +53,40 @@ export function createDesktopPreferencesStore(
     }
   }
 
-  function openLock(): Database {
+  /** The mutex, held, with its marker set. */
+  function claim(): Database {
+    const db = begin()
     try {
-      return begin()
+      db.exec('CREATE TABLE IF NOT EXISTS preferences_metadata (initialized INTEGER NOT NULL)')
+      const initialized = db.query('SELECT initialized FROM preferences_metadata LIMIT 1').get()
+      ensureRevision(Boolean(initialized))
+      if (!initialized) db.exec('INSERT INTO preferences_metadata VALUES (1)')
+      // Commit the initialization marker before any preference operation. If
+      // the sidecar later disappears, initialization must not re-enable legacy writes.
+      db.exec('COMMIT; BEGIN IMMEDIATE;')
+      return db
     } catch (error) {
-      const code = (error as { code?: unknown }).code
-      if (code !== 'SQLITE_NOTADB' && code !== 'SQLITE_CORRUPT') throw error
-      // It holds only the mutex and a marker: a new one loses nothing.
-      setAside(lockPath)
-      return begin()
+      db.close()
+      throw error
+    }
+  }
+
+  function openLock(): Database {
+    const opened = statSync(lockPath, { throwIfNoEntry: false })?.ino
+    try {
+      return claim()
+    } catch (error) {
+      const code = String((error as { code?: unknown } | null)?.code)
+      if (!/^SQLITE_(NOTADB|CORRUPT)/.test(code)) throw error
+      // It holds only the mutex and a marker: a new one loses nothing. Damage past its first bytes
+      // shows only once a table is read, and would otherwise refuse the settings on every start.
+      // Another window may have made the new one meanwhile, and uses it.
+      if (statSync(lockPath, { throwIfNoEntry: false })?.ino === opened) {
+        setAside(lockPath)
+        // A journal belongs to the damaged file and must not be played into the new one.
+        rmSync(`${lockPath}-journal`, { force: true })
+      }
+      return claim()
     }
   }
 
@@ -68,13 +94,6 @@ export function createDesktopPreferencesStore(
     const db = openLock()
     try {
       try {
-        db.exec('CREATE TABLE IF NOT EXISTS preferences_metadata (initialized INTEGER NOT NULL)')
-        const initialized = db.query('SELECT initialized FROM preferences_metadata LIMIT 1').get()
-        ensureRevision(Boolean(initialized))
-        if (!initialized) db.exec('INSERT INTO preferences_metadata VALUES (1)')
-        // Commit the initialization marker before any preference operation. If
-        // the sidecar later disappears, initialization must not re-enable legacy writes.
-        db.exec('COMMIT; BEGIN IMMEDIATE;')
         const result = operation()
         db.exec('COMMIT')
         return result

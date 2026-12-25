@@ -3,7 +3,8 @@ import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import type { RoamSetupOps } from '@adea-ai/types/roam/setup'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
-import { createEffect, createSignal, lazy, Loading, Show } from 'solid-js'
+import { createEffect, createSignal, Loading, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { openRoamSession } from './session-host'
 

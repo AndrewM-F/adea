@@ -40,6 +40,7 @@ import {
   type RuntimeSession,
   type Scope,
 } from '../../../packages/types/src/dev-runtime'
+import { createHarnessRunNotificationPublisher } from '../shell/src/notifications/harness-run-notifications'
 import { createOwnerApprovalVerifier } from '../shell/src/dev-runtime/authority'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
@@ -979,6 +980,7 @@ function registerRig(
     /** Whether the terminal takes a typed message. */
     typedOk?: boolean
     firstPromptWaitMs?: number
+    publish?: (event: string, payload: unknown) => void
   } = {}
 ) {
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'adea-ptyspawn-rig-'))
@@ -1035,6 +1037,7 @@ function registerRig(
     resolveSession: (id) => sessions.get(id),
     persistSession: (next) => sessions.set(next.id, next),
     now: clock,
+    ...(options.publish ? { publish: options.publish } : {}),
     spawnHarnessTerminal: (request) => {
       spawnSeamInputs.push(request)
       if (options.spawnOk === false) {
@@ -1488,6 +1491,58 @@ describe('program-reported status (OSC 7501) drives the bound run', () => {
         .filter((event) => event.sourceEventId.startsWith('host:run-status:'))
       expect(events.length).toBeGreaterThanOrEqual(6)
       expect(events[0]!.payload).toMatchObject({ source: 'terminal_fallback', reported: 'working' })
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('a run that finished its turn is told apart from one that asks something', async () => {
+    const rig = registerRig()
+    try {
+      await rig.launch(true)
+      const told = () => {
+        const [run] = rig.registration.presentedRuns()
+        return [run!.state, run!.turn]
+      }
+      rig.emitStatus(report('working'))
+      rig.emitStatus(report('blocked', 'question'))
+      expect(told()).toEqual(['awaiting_input', undefined])
+      rig.emitStatus(report('working'))
+      rig.emitStatus(report('done'))
+      expect(told()).toEqual(['awaiting_input', 'finished'])
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('a request reported right after a finished turn, with no work between, is still told', async () => {
+    let told: string[] = []
+    let rig: ReturnType<typeof registerRig> | undefined
+    const notifications = createHarnessRunNotificationPublisher({
+      readRuns: () => rig?.registration.presentedRuns() ?? [],
+      focusedSessionId: () => undefined,
+      windowFocused: () => false,
+      request: (intent) => told.push(intent.kind),
+    })
+    rig = registerRig({ publish: notifications.onPublishedEvent })
+    try {
+      const run = (await rig.launch(true)) as { id: string }
+      const state = () => rig!.registration.history.get(run.id)!.state
+      notifications.seed()
+      const after = (...notice: Parameters<typeof report>) => {
+        told = []
+        rig!.emitStatus(report(...notice))
+        return [state(), ...told]
+      }
+      after('working')
+      expect(after('done')).toEqual(['awaiting_input', 'completed'])
+      expect(after('blocked', 'question')).toEqual(['awaiting_input', 'awaiting_input'])
+      // The same question said again is not another one.
+      expect(after('blocked', 'question')).toEqual(['awaiting_input'])
+      expect(after('idle')).toEqual(['awaiting_input'])
+      expect(after('blocked', 'permission')).toEqual(['awaiting_approval', 'awaiting_approval'])
+      // Refused in the terminal, the program is at its prompt again: nothing waits for approval.
+      expect(after('idle')).toEqual(['awaiting_input', 'completed'])
     } finally {
       rig.cleanup()
     }

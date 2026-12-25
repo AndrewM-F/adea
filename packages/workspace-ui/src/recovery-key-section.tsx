@@ -83,6 +83,16 @@ export function RecoveryKeySection(props: {
       focusStep()
     }
   }
+  async function copy(text: string) {
+    setNotice(null)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+      setNotice('Couldn’t copy the key. Select it and copy it.')
+    }
+  }
   return (
     <Show when={status()?.canCreate || code()}>
       <SettingsSection ref={(element) => (section = element)} title="Recovery key" help={HELP}>
@@ -156,18 +166,12 @@ export function RecoveryKeySection(props: {
                 <code class="font-mono text-sm select-all" data-testid="recovery-key-code">
                   {shown()}
                 </code>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    void navigator.clipboard
-                      ?.writeText(shown())
-                      .then(() => setCopied(true))
-                      .catch(() => undefined)
-                  }}
-                >
+                <Button size="sm" variant="outline" onClick={() => void copy(shown())}>
                   {copied() ? 'Copied' : 'Copy'}
                 </Button>
+                <span role="status" class="sr-only">
+                  {copied() ? 'Recovery key copied' : ''}
+                </span>
                 <Button
                   size="sm"
                   onClick={() => {

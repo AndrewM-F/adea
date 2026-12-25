@@ -184,7 +184,8 @@ describe('desktop shell boot', () => {
       'wss://granted.example.test',
     ])
     expect(granted.get('frame-src')).toEqual(['https://granted.example.test'])
-    expect(granted.get('frame-ancestors')).toEqual([origin])
+    // The frame's holder checks who frames the app (app-packages/frame.ts).
+    expect(granted.has('frame-ancestors')).toBe(false)
     expect(granted.get('script-src')?.slice(1)).toEqual([origin])
   })
 

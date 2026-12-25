@@ -24,7 +24,7 @@ import { useRemoteShell } from './shell/remote-shell-context'
  * request-and-compare-codes panel instead, since decisions cross the relay sealed.
  */
 export function ApprovalsPage() {
-  const { approvals, refetch } = useRemoteApprovals()
+  const { approvals, problem, refetch } = useRemoteApprovals()
   const { setNavBadge } = useRemoteShell()
   createEffect(
     () => approvals.latest && approvals.latest.approvals.length > 0,
@@ -40,8 +40,8 @@ export function ApprovalsPage() {
       back={from ?? '/home'}
       actions={<RefreshButton busy={approvals.loading} onRefresh={() => void refetch()} />}
     >
-      <ApprovalsState approvals={approvals} refetch={() => void refetch()}>
-        {(read) => {
+      <ApprovalsState approvals={approvals} problem={problem} refetch={() => void refetch()}>
+        {(read, old) => {
           const waiting = () =>
             read().workspaces.filter((workspace) => workspace.access === 'needs_approval')
           const connected = () =>
@@ -53,13 +53,17 @@ export function ApprovalsPage() {
                   <ItemGroup listLabel="Waiting for approval">
                     <For each={read().approvals} keyed={remoteApprovalKey}>
                       {(approval) => (
-                        <ApprovalRow approval={approval()} onDecided={() => void refetch()} />
+                        <ApprovalRow
+                          approval={approval()}
+                          old={old()}
+                          onDecided={() => void refetch()}
+                        />
                       )}
                     </For>
                   </ItemGroup>
                 </RemoteSection>
               </Show>
-              <Show when={read().approvals.length === 0 && connected() && read().unread}>
+              <Show when={read().approvals.length === 0 && !old() && connected() && read().unread}>
                 <EmptyState
                   announceAs="alert"
                   title="Can’t load every approval"
@@ -68,7 +72,7 @@ export function ApprovalsPage() {
                   action={() => void refetch()}
                 />
               </Show>
-              <Show when={read().approvals.length === 0 && connected() && !read().unread}>
+              <Show when={read().approvals.length === 0 && !old() && connected() && !read().unread}>
                 <EmptyState
                   icon={<CircleCheck aria-hidden="true" />}
                   title="All caught up"

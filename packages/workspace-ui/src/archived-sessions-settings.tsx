@@ -40,7 +40,7 @@ import {
 } from '@adea-ai/ui/components/ui/select'
 import { ArchiveRestore, GitBranch, Trash2 } from '@lucide/solid'
 import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
-import { focusAfterChange } from './settings-focus'
+import { focusAfterChange, focusWasDropped } from './settings-focus'
 import { keyedRows } from './keyed-rows'
 
 /** What a pending Delete removes: one session, one project's sessions, or every listed one. */
@@ -247,10 +247,8 @@ function ArchivedSessionsPanel(props: {
       shown.findLast((item) => !ids.has(item.id))
     setItems((current) => current.filter((item) => !ids.has(item.id)))
     focusAfterChange(() => {
-      const active = document.activeElement
       // Still on a control the person moved to meanwhile: leave it there.
-      if (active?.isConnected && active !== document.body && !active.matches('[role="dialog"]'))
-        return undefined
+      if (!focusWasDropped()) return undefined
       return (
         (next &&
           document.querySelector<HTMLElement>(

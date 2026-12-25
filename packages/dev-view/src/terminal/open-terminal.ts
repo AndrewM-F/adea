@@ -227,14 +227,13 @@ export async function openTerminal(options: OpenTerminalOptions): Promise<OpenTe
       }),
     canAttach: options.canAttach,
     attach: options.attach,
-    discard: (terminal) =>
-      terminateSessionTerminal({
-        execute,
-        scope,
-        runtimeSessionId,
-        worktreeId,
-        terminalId: terminal.id,
-      }),
+    discard: async (terminal) => {
+      const target = { runtimeSessionId, worktreeId, terminalId: terminal.id }
+      if (await terminateSessionTerminal({ execute, scope, ...target })) return true
+      // A session closed during the create ends its terminals itself: gone is what was wanted.
+      const left = await resolveSelectedTerminal({ execute, scope, selection: target })
+      return left.status !== 'ready' && (left.ended === true || left.reason === 'not_found')
+    },
   })
   return openTerminalResult(outcome)
 }

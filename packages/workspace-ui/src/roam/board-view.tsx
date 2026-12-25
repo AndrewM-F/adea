@@ -65,7 +65,7 @@ import {
 } from '@lucide/solid'
 import { createMemo, createSignal, flush, For, onSettled, Show } from 'solid-js'
 
-import { keepFocus } from './keep-place'
+import { keepFocus, typeOn } from './keep-place'
 import {
   boardItems,
   BoardHistory,
@@ -705,6 +705,7 @@ export function BoardView(props: BoardViewProps) {
             if (!text) return
             const { x, y, w, h } = viewport()
             setWords('')
+            typeOn(event.currentTarget)
             void add([textItem({ x: x + w / 3, y: y + h / 3 }, text, style(), newId())]).then(
               (added) => added || setWords((before) => before || text)
             )

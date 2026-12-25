@@ -1,6 +1,6 @@
-import { createMemo, createSignal, Show } from 'solid-js'
+import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { ArrowUp, ChevronDown } from '@lucide/solid'
-import { createNoticeToast, dismissNotice, notifyWarning } from '@adea-ai/app-ui/lib/notify'
+import { dismissNotice, notifyError, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { ApiClientError } from '@adea-ai/api-client'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -21,7 +21,17 @@ import { remoteTaskActions, type RemoteTaskWorkspace } from '../../../lib/remote
 import { TaskSelect } from './task-select'
 
 const ADD_NOTICE = 'octy-add-task'
+const ADD_FAILED = 'octy-add-task-failed'
 const NO_AGENT = 'Unassigned'
+
+// The page load's one draft, so a look at another page loses nothing written. Signing in or out loads
+// the page again, which drops it.
+const [title, setTitle] = createSignal('')
+const [details, setDetails] = createSignal('')
+const [workspaceChoice, setWorkspaceChoice] = createSignal<string>()
+const [projectChoice, setProjectChoice] = createSignal<string>()
+const [agentChoice, setAgentChoice] = createSignal<string>()
+const [adding, setAdding] = createSignal(false)
 
 /**
  * Adds a task: what to do, and beside it always who does it and where. The workspace's lead starts
@@ -35,15 +45,14 @@ export function AddTask(props: {
   side: 'bottom' | 'end'
   onAdded: (task: TaskSummary) => void
 }) {
-  const [title, setTitle] = createSignal('')
-  const [details, setDetails] = createSignal('')
-  const [workspaceChoice, setWorkspaceChoice] = createSignal<string>()
-  const [projectChoice, setProjectChoice] = createSignal<string>()
-  const [agentChoice, setAgentChoice] = createSignal<string>()
   const [choosing, setChoosing] = createSignal(false)
-  const [adding, setAdding] = createSignal(false)
-  const [failure, setFailure] = createSignal<string>()
-  createNoticeToast(failure, { key: ADD_NOTICE })
+  // Who and where belong to what is written: with nothing written, the next visit starts afresh.
+  onCleanup(() => {
+    if (title().trim() || details().trim()) return
+    setWorkspaceChoice(undefined)
+    setProjectChoice(undefined)
+    setAgentChoice(undefined)
+  })
 
   const workspace = createMemo(() => {
     const id = workspaceChoice() ?? props.workspaceId
@@ -81,28 +90,33 @@ export function AddTask(props: {
     })
 
   const add = async () => {
-    const name = title().trim()
+    const [written, more] = [title(), details()]
+    const name = written.trim()
     const where = workspace()
     if (!name || !where || adding()) return
     const who = agent()
     const within = project()
     setAdding(true)
-    setFailure(undefined)
+    dismissNotice(ADD_FAILED)
     try {
       const { task, started } = await remoteTaskActions.create({
         workspaceId: where.id,
         title: name,
-        ...(details().trim() ? { objective: details().trim() } : {}),
+        ...(more.trim() ? { objective: more.trim() } : {}),
         ...(within ? { projectId: within.id } : {}),
         ...(who ? { agent: { id: who.id, isLead: who.isLead } } : {}),
       })
-      setTitle('')
-      setDetails('')
-      setChoosing(false)
+      // What was written meanwhile is the next task.
+      if (details() === more) setDetails('')
+      if (title() === written) {
+        setTitle('')
+        setChoosing(false)
+      }
       if (!started) offerStart(task)
       props.onAdded(task)
     } catch {
-      setFailure('The task could not be added. Try again.')
+      // Said by the app, not this page: the person may have gone to another.
+      notifyError('The task could not be added. Try again.', { key: ADD_FAILED })
     } finally {
       setAdding(false)
     }

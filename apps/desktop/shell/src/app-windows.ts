@@ -70,6 +70,7 @@ type StoredState = Readonly<{
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 const TITLE_MAX = 120
+const MAIN_FRAME: AppWindowFrame = { x: 120, y: 90, width: 1280, height: 840 }
 const DEFAULT_SIZE = { width: 1100, height: 760 }
 const MIN_SIZE = { width: 480, height: 360 }
 /** How much of a remembered frame must still be on a display for it to stay where it was. */
@@ -147,6 +148,36 @@ function overlap(a: AppWindowFrame, b: AppWindowFrame): { width: number; height:
     width: Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x),
     height: Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y),
   }
+}
+
+/** A new window's frame: kept where one display holds all of it, otherwise fitted onto the primary. */
+function fitNewFrame(
+  frame: AppWindowFrame,
+  displays: readonly DisplayArea[] | undefined
+): AppWindowFrame {
+  const home = displays?.find((display) => display.primary) ?? displays?.[0]
+  if (!displays || !home) return frame
+  const held = displays.some((display) => {
+    const shared = overlap(frame, display)
+    return shared.width === frame.width && shared.height === frame.height
+  })
+  if (held) return frame
+  const width = Math.min(frame.width, home.width)
+  const height = Math.min(frame.height, home.height)
+  return {
+    x: Math.min(Math.max(frame.x, home.x), home.x + home.width - width),
+    y: Math.min(Math.max(frame.y, home.y), home.y + home.height - height),
+    width,
+    height,
+  }
+}
+
+/**
+ * Where the main window opens. Windows puts a window exactly where it is asked for, so on
+ * a small laptop the usual frame left the bottom of the app, the composer included, off the screen.
+ */
+export function mainWindowFrame(displays: readonly DisplayArea[] | undefined): AppWindowFrame {
+  return fitNewFrame(MAIN_FRAME, displays)
 }
 
 /**
@@ -308,7 +339,7 @@ export function createAppWindows(input: {
     const displays = input.displays()
     const home = displays?.find((display) => display.primary) ?? displays?.[0]
     const origin = home ? { x: home.x + 160, y: home.y + 120 } : { x: 160, y: 120 }
-    return { x: origin.x + step, y: origin.y + step, ...DEFAULT_SIZE }
+    return fitNewFrame({ x: origin.x + step, y: origin.y + step, ...DEFAULT_SIZE }, displays)
   }
 
   function construct(target: AppWindowTarget, workspaceId: string, remembered?: AppWindowFrame) {

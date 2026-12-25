@@ -69,10 +69,11 @@ type World = {
   links?: Record<string, ReturnType<typeof entry> | 'failed'>
   upload?: (input: any) => unknown
   why?: 'unavailable'
+  found?: readonly []
 }
 
 function mount(world: World, onMention?: (part: unknown) => void, runs?: () => number) {
-  const { machines = [DESK], reach = OWNER, folders = {}, files = {}, links = {} } = world
+  const { machines = [DESK], reach = OWNER, folders = {}, files = {}, links = {}, found } = world
   const fake = fakeRoam<FilesOps>(
     {
       'files.read': ({ path }) => {
@@ -83,8 +84,8 @@ function mount(world: World, onMention?: (part: unknown) => void, runs?: () => n
           : { kind: 'text', text: content, size: content.length }
       },
       'files.search': ({ query }) => ({
-        files: [{ path: `src/${query}.ts`, kind: 'file' }],
-        partial: true,
+        files: found ?? [{ path: `src/${query}.ts`, kind: 'file' }],
+        partial: !found,
       }),
       'files.upload': (input) => world.upload?.(input),
       'files.uploadChunk': () => ({ sent: 1 }),
@@ -401,6 +402,16 @@ test('finding a file asks once for the last text and says when matches may be mi
   expect(fake.made.map(({ op, input }) => [op, input.query])).toEqual([['files.search', 'app']])
   expect(text()).toContain('src/app.ts')
   expect(text()).toContain('some matches may be missing')
+})
+
+test('a search that finds nothing says so to a screen reader', async () => {
+  mount({ folders: { '/home/sam': [] }, found: [] })
+  await settle()
+  const field = document.querySelector<HTMLInputElement>('[aria-label="Find a file"]')!
+  field.value = 'nothing'
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await settle(250)
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('No matches')
 })
 
 const FILE = {

@@ -15,6 +15,10 @@ const project = {
   workspaceId: 'workspace-1',
 }
 
+const connectionLost = (): Response => {
+  throw new TypeError('connection lost')
+}
+
 describe('project API client', () => {
   test('uses versioned project collection and detail contracts', async () => {
     const requests: Request[] = []
@@ -106,5 +110,30 @@ describe('archived project listing', () => {
     const url = new URL(requests[0]!.url)
     expect(url.pathname).toBe('/api/v1/workspaces/workspace%2F1/projects')
     expect(url.search).toBe('?includeArchived=true')
+  })
+
+  test('a create tried again after its answer was lost keeps its id; a refused one does not', async () => {
+    const ids: (string | undefined)[] = []
+    let answer = connectionLost
+    const client = createApiClient({
+      baseUrl: 'https://hq.example/api',
+      fetchImpl: async (input, init) => {
+        ids.push(((await new Request(input, init).json()) as { id?: string }).id)
+        return answer()
+      },
+    })
+    const create = () =>
+      client.createProject('workspace-1', { iconKey: 'engineering', name: 'Engineering' })
+    await expect(create()).rejects.toThrow()
+    answer = () => Response.json({ message: 'down' }, { status: 502 })
+    await expect(create()).rejects.toThrow()
+    answer = () => Response.json({ message: 'no' }, { status: 400 })
+    await expect(create()).rejects.toThrow()
+    answer = () => Response.json({ project }, { status: 201 })
+    await create()
+    await create()
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/)
+    expect(ids.slice(1, 3)).toEqual([ids[0], ids[0]])
+    expect(new Set(ids).size).toBe(3)
   })
 })

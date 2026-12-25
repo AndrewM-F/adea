@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show } from 'solid-js'
 import { SlidersHorizontal } from '@lucide/solid'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -8,23 +8,15 @@ import { homeGreeting } from '@adea-ai/workspace-ui/home-settings'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { isOffline } from '../../lib/offline/status'
-import {
-  readRemoteHomeLayout,
-  writeRemoteHomeLayout,
-  type RemoteHomeForm,
-  type RemoteHomeLayout,
-} from '../../lib/remote-home-layout'
 import { seenAgo } from '../../lib/remote-machines'
 import { readRemoteProfile } from '../../lib/remote-profile'
-import { HOME_GRID, HomeCustomize } from './home/home-customize'
+import { HOME_FULL, HOME_GRID, HomeCustomize } from './home/home-customize'
+import { createHomeLayout } from './home/home-layout'
 import { createHomeReadings } from './home/home-readings'
 import { HomeWidget } from './home/home-widgets'
 import { RefreshButton } from './remote-machines-view'
 import { RemotePage } from './shell/remote-page'
 import { useRemoteShell } from './shell/remote-shell-context'
-
-/** The shell's own step from a phone to a wider window. */
-const WIDE = '(min-width: 768px)'
 
 /**
  * Home (adea#424): what goes on across every workspace, as widgets the person arranges. Each one
@@ -37,24 +29,7 @@ export function HomePage() {
   const [profile] = createAsyncResource(readRemoteProfile)
   const [customizing, setCustomizing] = createSignal(false)
 
-  const media = window.matchMedia(WIDE)
-  const [form, setForm] = createSignal<RemoteHomeForm>(media.matches ? 'wide' : 'phone')
-  const [layout, setLayout] = createSignal<RemoteHomeLayout>(
-    readRemoteHomeLayout(media.matches ? 'wide' : 'phone')
-  )
-  onSettled(() => {
-    const change = () => {
-      const next = media.matches ? 'wide' : 'phone'
-      setForm(next)
-      setLayout(readRemoteHomeLayout(next))
-    }
-    media.addEventListener('change', change)
-    return () => media.removeEventListener('change', change)
-  })
-  const arrange = (next: RemoteHomeLayout) => {
-    setLayout(next)
-    writeRemoteHomeLayout(form(), next)
-  }
+  const { layout, arrange } = createHomeLayout()
 
   // The frame marks Home for waiting tasks itself; approvals are read only here.
   createEffect(
@@ -131,7 +106,7 @@ export function HomePage() {
           <ul aria-label="Home" class={HOME_GRID}>
             <For each={layout()} keyed={(placed) => placed.id}>
               {(placed) => (
-                <li class={cn('min-w-0', { 'col-span-2': placed().size === 'full' })}>
+                <li class={cn('min-w-0', { [HOME_FULL]: placed().size === 'full' })}>
                   <HomeWidget id={placed().id} size={placed().size} home={home} />
                 </li>
               )}

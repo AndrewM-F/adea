@@ -14,8 +14,9 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
+import { onAccountStorageCleared } from '@adea-ai/workspace-ui/account-storage'
 import {
-  formatHomeClock,
+  formatHomeReminderTime,
   homeReminderAt,
   homeReminderDue,
   homeReminderDueLabel,
@@ -47,7 +48,7 @@ const reminderTimeOptions = (chosen: string, clock: HomeClock) => [
     .toSorted()
     .map((time) => ({
       value: time,
-      label: clock === '12h' ? formatHomeClock(new Date(`2026-01-01T${time}:00`), clock) : time,
+      label: formatHomeReminderTime(new Date(`2026-01-01T${time}:00`), clock),
     })),
 ]
 
@@ -60,6 +61,12 @@ type Reminder = { id: string; text: string; done: boolean; due?: string }
  * column draw the widget again.
  */
 const drafts = new Map<string, Readonly<{ text: string; due?: string; dayPicked: boolean }>>()
+/** Moves on when the account's state was cleared: a draft belongs to the account that typed it. */
+const [draftsCleared, setDraftsCleared] = createSignal(0)
+onAccountStorageCleared(() => {
+  drafts.clear()
+  setDraftsCleared((times) => times + 1)
+})
 
 const storage = () => (typeof window === 'undefined' ? undefined : window.localStorage)
 
@@ -116,7 +123,14 @@ export function NeedsYouWidget() {
     <Show
       when={pending().length}
       fallback={
-        <Empty icon={<CircleCheck class="text-success" aria-hidden="true" />}>All clear</Empty>
+        <Show
+          when={home.data?.needsYouUnavailable}
+          fallback={
+            <Empty icon={<CircleCheck class="text-success" aria-hidden="true" />}>All clear</Empty>
+          }
+        >
+          <Empty>Couldn’t load what needs you</Empty>
+        </Show>
       }
     >
       <RowList items={pending()} visible={frame.rows()} rowKey={(approval) => approval.id}>
@@ -252,7 +266,7 @@ export function RunningWidget() {
     <Rows
       rows={rows()}
       visible={frame.rows()}
-      empty="Nothing running"
+      empty={home.data?.sessionsUnavailable ? 'Couldn’t load sessions' : 'Nothing running'}
       onOpen={(row) => home.openRow('running', row)}
     />
   )
@@ -272,7 +286,7 @@ export function RecentWidget() {
     <Rows
       rows={rows()}
       visible={frame.rows()}
-      empty="No recent sessions"
+      empty={home.data?.sessionsUnavailable ? 'Couldn’t load sessions' : 'No recent sessions'}
       onOpen={(row) => home.openRow('recent', row)}
     />
   )
@@ -297,7 +311,7 @@ export function TasksWidget() {
       <Rows
         rows={rows()}
         visible={frame.rows()}
-        empty="No open tasks"
+        empty={home.data?.tasksUnavailable ? 'Couldn’t load tasks' : 'No open tasks'}
         onOpen={(row) => home.openRow('tasks', row)}
       />
     </>
@@ -390,22 +404,22 @@ export function RemindersWidget() {
     }
   }
   const onStorage = (event: StorageEvent) => {
-    if (event.key === savedKey() && unsaved !== savedKey()) setRows(readRows(savedKey()))
+    // No key: everything was cleared.
+    if ((event.key === savedKey() || event.key === null) && unsaved !== savedKey())
+      setRows(readRows(savedKey()))
   }
   onSettled(() => {
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
   })
-  const [draft, setDraft] = createSignal<string>(
-    () => drafts.get(remindersKey(home.storageScope))?.text ?? ''
-  )
-  const [draftDue, setDraftDue] = createSignal<string | undefined>(
-    () => drafts.get(remindersKey(home.storageScope))?.due
-  )
+  const savedDraft = () => {
+    draftsCleared()
+    return drafts.get(remindersKey(home.storageScope))
+  }
+  const [draft, setDraft] = createSignal<string>(() => savedDraft()?.text ?? '')
+  const [draftDue, setDraftDue] = createSignal<string | undefined>(() => savedDraft()?.due)
   /** Whether the due day was picked, not worked out from a time picked alone. */
-  const [dayPicked, setDayPicked] = createSignal<boolean>(
-    () => drafts.get(remindersKey(home.storageScope))?.dayPicked ?? false
-  )
+  const [dayPicked, setDayPicked] = createSignal<boolean>(() => savedDraft()?.dayPicked ?? false)
   const pickDay = (due: string | undefined) => {
     setDayPicked(due !== undefined)
     setDraftDue(due)

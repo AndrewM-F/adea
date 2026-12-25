@@ -25,6 +25,7 @@ import {
 } from '../shell/src/dev-runtime/channel/identity'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import { createAppPackagesHost } from '../shell/src/app-packages/host'
 import { createDevRuntimeHost } from '../shell/src/dev-runtime'
 import { channelExecutor, commandFor, okValue } from './fixtures/dev-runtime-commands'
 import {
@@ -110,7 +111,9 @@ function seedHarness(dataDir: string, executable: string): void {
 }
 
 /** The host as bun/index.ts composes it, on a real Core, with a recording login shell. */
-async function boot() {
+async function boot(
+  options: Pick<Parameters<typeof createDevRuntimeHost>[0], 'appProjectsReleased'> = {}
+) {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-remove-terminals-')))
   const stateDir = join(dataDir, 'desktop-state')
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
@@ -150,6 +153,7 @@ async function boot() {
     resolveDns: () => Promise.resolve([]),
     core: core.host,
     shellDetection: testShellDetection(shell.path),
+    ...options,
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
   const execute = channelExecutor(authority)
@@ -218,7 +222,7 @@ async function addProject(shell: Shell, name: string) {
   }
   const [primary] = await listWorktrees(shell, { projectId })
   if (!primary) throw new Error('the imported project never got its primary checkout')
-  return { folder, projectId, version: project.version as number, primary }
+  return { folder, bookmarkId: bookmark.id, projectId, version: project.version as number, primary }
 }
 
 /** New session on a project's checkout, as the Dev view does. */
@@ -413,3 +417,63 @@ describe('Remove project ends its terminals', () => {
     }
   }, 60_000)
 })
+
+test("Remove project ends an app's helper for it; another project's helper runs on", async () => {
+  const shell = await boot({ appProjectsReleased: (ids) => apps.releaseProjects(ids) })
+  const apps = createAppPackagesHost({
+    root: join(shell.dataDir, 'apps'),
+    releaseBase: 'https://releases.example.dev/',
+    vault: createInMemoryVaultKeyStore(),
+    adeaVersion: '99.0.0',
+    builtInSources: [],
+    sidecarSandbox: null,
+    policyPath: null,
+    resolveProjectRoot: (bookmarkId) =>
+      shell.host.roots.validate({ scope: SCOPE, bookmarkId }).canonicalRoot,
+  })
+  try {
+    const app = join(shell.dataDir, 'helper-app')
+    mkdirSync(app)
+    writeFileSync(join(app, 'main.js'), 'export default {}\n')
+    writeFileSync(
+      join(app, 'sidecar.js'),
+      'console.log(JSON.stringify({ pid: process.pid }))\nawait Bun.stdin.text()\n'
+    )
+    writeFileSync(
+      join(app, 'adea-app.json'),
+      JSON.stringify({
+        schema: 'adea.app/v1',
+        id: 'dev.example.helper',
+        version: '1.0.0',
+        name: 'Helper',
+        publisher: 'Example',
+        description: 'A helper',
+        kind: 'module',
+        sdk: 1,
+        module: { entry: 'main.js' },
+        sidecar: { command: ['sidecar.js'], runtime: 'bun', scope: 'project' },
+        permissions: ['project-files'],
+        minAdea: '0.1.0',
+      })
+    )
+    const staged = await apps.stageFolder(app)
+    await apps.installStaged(staged.token, ['project-files'])
+    const helperOf = async ({ bookmarkId }: { bookmarkId: string }) => {
+      const state = await apps.startSidecar('dev.example.helper', bookmarkId)
+      return state.status === 'running' ? (state.info.pid as number) : 0
+    }
+    const removed = await addProject(shell, 'app')
+    const other = await addProject(shell, 'other')
+    const helper = await helperOf(removed)
+    const kept = await helperOf(other)
+    expect(processAlive(helper)).toBe(true)
+
+    await removeProject(shell, removed, [])
+
+    await waitFor(() => (processAlive(helper) ? undefined : true), 'the helper to end')
+    expect(processAlive(kept)).toBe(true)
+  } finally {
+    await apps.terminateOnExit()
+    await shell.dispose()
+  }
+}, 60_000)

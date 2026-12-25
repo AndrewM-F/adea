@@ -4,6 +4,8 @@
 // that turned notifications on in Octy, each by its own choices.
 import { createHash, randomUUID } from 'node:crypto'
 
+import type { ActivityEvent } from '@adea-ai/dev-view/chat/notifications'
+
 import type { ActivityDestination } from './activity-delivery'
 
 type Post = (path: string, body: unknown) => Promise<{ status: number }>
@@ -11,9 +13,15 @@ type Post = (path: string, body: unknown) => Promise<{ status: number }>
 /** Waits between tries: a computer that just woke often has no network yet. */
 const RETRY_MS = [5_000, 60_000, 10 * 60_000]
 
+/** A finished turn of Octy or an agent is its answer, which Octy's Replies switch is about. */
+const kindOnPhones = ({ source, kind }: ActivityEvent) =>
+  source === 'agent' && kind === 'completed' ? 'reply' : kind
+
 export function createPhoneActivityDestination(input: {
   /** The signed-in transport to Adea; nothing while signed out. */
   cloud: () => Post | undefined
+  /** Names the sign-in; it stays when the credential is renewed. */
+  session: () => string | undefined
   wait?: (ms: number) => Promise<void>
 }): ActivityDestination {
   const wait =
@@ -24,11 +32,13 @@ export function createPhoneActivityDestination(input: {
       }))
 
   async function post(body: Readonly<{ kind: string; eventKey: string }>) {
+    const session = input.session()
     for (const pause of [0, ...RETRY_MS]) {
       if (pause) await wait(pause)
-      // Read again each time: the person may have signed out, or in as someone else.
+      // Read again each time: the person may have signed out, or in as someone else, whose
+      // phones this is not for.
       const send = input.cloud()
-      if (!send) return
+      if (!send || input.session() !== session) return
       const status = await send('/api/v1/account/push/activity', body).then(
         (answer) => answer.status,
         () => 0
@@ -39,12 +49,13 @@ export function createPhoneActivityDestination(input: {
 
   return {
     id: 'phones',
+    ownChoices: true,
     state: () => (input.cloud() ? 'ready' : 'muted'),
     send({ event }) {
       if (!input.cloud()) return false
       const name = event ? JSON.stringify([event.scopeKey, event.id]) : randomUUID()
       void post({
-        kind: event?.kind ?? 'summary',
+        kind: event ? kindOnPhones(event) : 'summary',
         eventKey: createHash('sha256').update(name).digest('base64url'),
       })
       return true

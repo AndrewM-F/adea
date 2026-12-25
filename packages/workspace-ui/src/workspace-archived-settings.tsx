@@ -1,10 +1,10 @@
-import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
+import { notify, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchivedWorkspacesQuery, useReopenWorkspaceMutation } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createSignal, For, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 
 function reopenFailureMessage(failure: unknown): string {
   if (failure instanceof ApiClientError && failure.code === 'workspace_unavailable')
@@ -20,18 +20,15 @@ function reopenFailureMessage(failure: unknown): string {
 export function WorkspaceArchivedSettings(props: { client: AgentHqApiClient }) {
   const archived = useArchivedWorkspacesQuery(props.client)
   const reopen = useReopenWorkspaceMutation(props.client)
-  const [error, setError] = createSignal<string | null>(null)
-  createNoticeToast(error, { key: 'archived-workspaces' })
   const rows = () => archived.data ?? []
 
   async function reopenRow(workspace: Readonly<{ id: string; name: string }>) {
     if (reopen.isPending) return
-    setError(null)
     try {
       await reopen.mutateAsync(workspace.id)
       notify('success', `${workspace.name} is reopened.`, { key: 'archived-workspaces' })
     } catch (failure) {
-      setError(reopenFailureMessage(failure))
+      notifyError(reopenFailureMessage(failure), { key: 'archived-workspaces' })
       if (failure instanceof ApiClientError && failure.code === 'workspace_unavailable')
         void archived.refetch()
     }

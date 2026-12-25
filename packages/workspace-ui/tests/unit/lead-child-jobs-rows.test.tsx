@@ -79,6 +79,7 @@ test('a finished job lists its role, state and Open in Dev, with no Cancel job a
   await until(() => rows().length === 1, 'the listed job')
   const row = rows()[0]!
   expect(row.textContent).toBe('researchercompletedOpen in Dev')
+  expect(row.querySelector('button')?.getAttribute('aria-label')).toBe('Open in Dev: researcher')
   expect(row.querySelector('[aria-label="Cancel job: researcher"]')).toBeNull()
   const section = document.querySelector('[aria-label="Lead child jobs"]')!
   expect(section.textContent).not.toContain('nothing to cancel')

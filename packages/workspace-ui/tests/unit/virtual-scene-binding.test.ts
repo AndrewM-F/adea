@@ -136,13 +136,10 @@ describe('workspace map binding (#24, #25)', () => {
     expect(node('conversation:ws-1-direct')!.getAttribute('transform')).toMatch(/^translate\(/)
   })
 
-  test('a name reads as drawn: initials are decoration and an area only says what it is', () => {
+  test('an area is named by what it is and promises no other view', () => {
     const { show } = mount()
     show(snapshot())
-    expect(
-      node('agent:ws-1-writer')!.querySelector('[data-initials]')!.getAttribute('aria-hidden')
-    ).toBe('true')
-    // Activating an area selects it, so its name promises no other view.
+    // Activating an area selects it; Agent view has its own button.
     expect(node('conversation:ws-1-direct')!.getAttribute('aria-label')).toBe(
       'Writer conversation, working'
     )

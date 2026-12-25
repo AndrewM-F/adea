@@ -9,10 +9,11 @@ import type { Scope } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { For, Show, Loading, lazy } from 'solid-js'
+import { For, Show, Loading } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { DevEmptyView } from '../dev-empty-view'
+import { RuntimeTerminalPane } from '../terminal/lazy-terminal-pane'
 import type { DevRuntimeService } from '../platform'
 import type { DevNavLocationTarget, DevNavMachineConnection } from '../sidebar/dev-nav-model'
 import {
@@ -21,13 +22,8 @@ import {
   terminalStatusLabel,
 } from './location-controller'
 import { locationFolderLabel, locationMachineName } from './location-label'
+import { keepingFocus } from '../terminal/keeping-focus'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
-
-const RuntimeTerminalPane = lazy(() =>
-  import('../terminal/runtime-terminal-pane').then((module) => ({
-    default: module.RuntimeTerminalPane,
-  }))
-)
 
 const CONNECTION_LABEL: Record<DevNavMachineConnection, string> = {
   connected: 'Connected',
@@ -45,9 +41,10 @@ const FAMILY_LABEL = MACHINE_HARNESS_LABEL
 
 /** Why a folder's machine shows no terminal: offline in the words Settings › Your machines uses. */
 export function offlineDetail(machine: string, connection: DevNavMachineConnection): string {
-  return connection === 'unreachable'
-    ? `${machine} can't be reached. Reconnect it in Your machines.`
-    : `${machine} is ${CONNECTION_LABEL[connection].toLowerCase()}. Reconnect it in Your machines.`
+  if (connection === 'unreachable')
+    return `${machine} can't be reached. Reconnect it in Your machines.`
+  if (connection === 'needs_login') return `${machine} needs login. Reconnect it in Your machines.`
+  return `${machine} is ${CONNECTION_LABEL[connection].toLowerCase()}.`
 }
 
 export type LocationTerminalPaneProps = Readonly<{
@@ -104,17 +101,18 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
       </header>
 
       <Toolbar class="mx-3 mb-2 flex-wrap" aria-label="Terminals">
-        <For each={controller.terminals()}>
+        {/* By id, so a status that changes never redraws the button the keyboard is on. */}
+        <For each={controller.terminals()} keyed={(terminal) => terminal.id}>
           {(terminal, index) => (
             <ToolbarButton
               type="button"
               size="sm"
-              variant={controller.selectedId() === terminal.id ? 'secondary' : 'outline'}
-              aria-pressed={controller.selectedId() === terminal.id ? 'true' : 'false'}
-              onClick={() => controller.select(terminal.id)}
+              variant={controller.selectedId() === terminal().id ? 'secondary' : 'outline'}
+              aria-pressed={controller.selectedId() === terminal().id ? 'true' : 'false'}
+              onClick={() => controller.select(terminal().id)}
             >
               Terminal {index() + 1}
-              <Show when={terminalStatusLabel(terminal.agentStatus)}>
+              <Show when={terminalStatusLabel(terminal().agentStatus)}>
                 {(label) => <span class="ms-1 text-xs text-muted-foreground">{label()}</span>}
               </Show>
             </ToolbarButton>
@@ -125,7 +123,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
           size="sm"
           variant="outline"
           disabled={controller.busy() || !connected() || props.canManage !== true}
-          onClick={() => void controller.newTerminal()}
+          onClick={() => void keepingFocus(controller.newTerminal)}
         >
           New terminal
         </ToolbarButton>
@@ -146,7 +144,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
                 props.canManage !== true ||
                 harness.problem !== undefined
               }
-              onClick={() => void controller.launchHarness(harness.family)}
+              onClick={() => void keepingFocus(() => controller.launchHarness(harness.family))}
             >
               {FAMILY_LABEL[harness.family]}
             </ToolbarButton>

@@ -8,7 +8,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { controlPlaneQueryKeys } = await import('@adea-ai/data/control-plane')
-const { OctyHostSection } = await import('../../src/octy-settings')
+const { OctyHostSection, OctySpendCapRow } = await import('../../src/octy-settings')
 
 let dispose: (() => void) | undefined
 beforeEach(() => {
@@ -35,7 +35,7 @@ const later = async (ms: number) => {
   await settle()
 }
 
-function mount(client: Record<string, unknown>) {
+function mount(client: Record<string, unknown>, Row = OctyHostSection) {
   const host = document.createElement('div')
   document.body.append(host)
   const full = { listProviderKeys: async () => ({ canManage: true, connections: [] }), ...client }
@@ -43,7 +43,7 @@ function mount(client: Record<string, unknown>) {
   dispose = render(
     () => (
       <QueryClientProvider client={queryClient}>
-        <OctyHostSection client={full as never} workspaceId="wsp-1" />
+        <Row client={full as never} workspaceId="wsp-1" />
       </QueryClientProvider>
     ),
     host
@@ -53,6 +53,7 @@ function mount(client: Record<string, unknown>) {
 const chip = (host: HTMLElement) => host.querySelector('[data-pi-host-status]')?.textContent?.trim()
 const toggle = (host: HTMLElement) => host.querySelector<HTMLInputElement>('input[role="switch"]')
 
+const starting = async () => ({ status: 'host_starting', enabled: true })
 const running = { status: 'running', enabled: true }
 const refused = (status: number, code: string) => Object.assign(new Error(code), { status, code })
 
@@ -118,4 +119,39 @@ test('an answer asked for before the switch moved does not move it back', async 
   await settle()
   expect(chip(host)).toBe('Off')
   expect(toggle(host)!.checked).toBe(false)
+})
+
+test('a refused switch while the host starts still ends on what the host says', async () => {
+  let answer: () => Promise<unknown> = starting
+  const { host } = mount({
+    piHostSwitch: () => answer(),
+    setPiHostEnabled: () => Promise.reject(refused(503, 'pi_host_switch_failed')),
+  })
+  await settle()
+  // A read is under way when the switch moves, and its answer no longer counts.
+  answer = () => Promise.withResolvers<unknown>().promise
+  await later(1_500)
+  answer = async () => running
+  toggle(host)!.click()
+  await settle()
+  await later(1_500)
+  expect(chip(host)).toBe('Running')
+})
+
+test('the spend cap shows once the host answers, after a read that failed for a moment', async () => {
+  let reads = 0
+  const { host } = mount(
+    {
+      piHostSwitch: async () => {
+        reads += 1
+        if (reads === 1) throw refused(503, 'cloud_unreachable')
+        return { ...running, spendCapUsd: '50' }
+      },
+    },
+    OctySpendCapRow
+  )
+  await settle()
+  expect(host.querySelector('select')).toBeNull()
+  await later(5_000)
+  expect(host.querySelector('select')?.value).toBe('50')
 })

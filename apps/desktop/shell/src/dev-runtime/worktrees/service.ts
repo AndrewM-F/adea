@@ -20,6 +20,7 @@
 // Copyright (c) 2026 Stably AI, Inc. Muxy's WorktreeStore staged
 // create→store→refresh semantics informed the lifecycle states.
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
@@ -71,7 +72,12 @@ import {
   normalizeWorktreeName,
   type RetiredNameRegistry,
 } from './retired-names'
-import { applyIncludeCopy, planIncludeCopy, type IncludeCopyPlan } from './include-copy'
+import {
+  applyIncludeCopy,
+  checkIncludeCopy,
+  planIncludeCopy,
+  type IncludeCopyPlan,
+} from './include-copy'
 import {
   createBootstrapRunner,
   workflowDigest,
@@ -205,8 +211,13 @@ export type CreateWorktreeResult = Readonly<{
   worktree: WorktreeRecord
   name: string
   /** `skipped: 'no_primary_working_tree'` for a managed bare clone: there is
-   *  no working tree to copy `.worktreeinclude` files from. */
-  includeCopy?: Readonly<{ copied: ReadonlyArray<string>; skipped?: 'no_primary_working_tree' }>
+   *  no working tree to copy `.worktreeinclude` files from. `leftOut` names the
+   *  secret-like files the person did not choose. */
+  includeCopy?: Readonly<{
+    copied: ReadonlyArray<string>
+    leftOut?: ReadonlyArray<string>
+    skipped?: 'no_primary_working_tree'
+  }>
   bootstrapOutcomes?: ReadonlyArray<StepOutcome>
   /** The base could not be updated from `remote` (offline, unreachable, refused): the worktree
    *  started from the base as the repository had it, which may be behind the remote. */
@@ -228,6 +239,8 @@ export type CreateWorktreeInput = {
   /** Update the base from the configured remote before resolving it. */
   updateBase?: boolean
   idempotencyKey?: string
+  /** The secret-like `.worktreeinclude` files the person chose to copy (none: an empty list).
+   *  Absent, a repository that lists any refuses the create before anything is made. */
   includeApprovals?: ReadonlyArray<string>
   /** Copy `.env` / `.env.local` into the new worktree (Settings › Source control). */
   copyEnvFiles?: boolean
@@ -302,6 +315,13 @@ type CreatingWorktree = Readonly<{
 const FETCH_DEFAULT_TIMEOUT_MS = 60_000
 /** A large checkout, or one whose files come through LFS, takes minutes. */
 const CHECKOUT_TIMEOUT_MS = 10 * 60_000
+
+/** What a create copies from the repository's own checkout: its include list and what was chosen. */
+const includeRequest = (repo: RepoRecord, input: CreateWorktreeInput) => ({
+  sourceRoot: repo.canonicalRoot,
+  ...(input.includeApprovals ? { approvals: input.includeApprovals } : {}),
+  ...(input.copyEnvFiles ? { copyEnvFiles: true } : {}),
+})
 
 /** The `<name>` of every `adea/<name>` branch, here and on the remotes as last fetched: made on
  *  another machine, by a teammate, or kept from a worktree removed long ago. */
@@ -623,6 +643,19 @@ async function listSubmoduleWork(cwd: string, baseSha?: string): Promise<string[
     work.push(...nested.map((inner) => `${path}/${inner}`))
     read.add((await runGit(['rev-parse', '--absolute-git-dir'], { cwd: root })).stdout.trim())
   }
+  for (const path of await ignoredClones(cwd)) {
+    const root = join(cwd, path)
+    // One that was never cloned from anywhere (a test's scratch repository) has nowhere to push to.
+    const remotes = await runGit(['remote'], { cwd: root })
+    if (remotes.exitCode === 0 && remotes.stdout.trim() === '') continue
+    const [stashes, commits] = await Promise.all([
+      runGit(['stash', 'list'], { cwd: root }),
+      runGit(['rev-list', '--count', 'HEAD', '--branches', '--not', '--remotes', '--tags'], {
+        cwd: root,
+      }),
+    ])
+    if (stashes.stdout.trim() !== '' || Number(commits.stdout.trim()) > 0) work.push(path)
+  }
   // A submodule the checked-out branch no longer has keeps its commits here all the same.
   const gitDir = (await proveWorktreeRegistration(cwd))?.gitDir
   for (const { name, dir } of gitDir ? submoduleGitDirs(join(gitDir, 'modules')) : []) {
@@ -634,6 +667,33 @@ async function listSubmoduleWork(cwd: string, baseSha?: string): Promise<string[
     if (commits.stdout.trim() !== '0') work.push(name)
   }
   return work
+}
+
+/** How deep below an ignored folder a clone is looked for: `vendor/<host>/<owner>/<name>`. */
+const IGNORED_CLONE_DEPTH = 3
+
+/** The clones in a worktree's ignored folders, which git status says nothing about. */
+async function ignoredClones(cwd: string): Promise<string[]> {
+  const ignored = await runGit(
+    ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
+    { cwd, maxOutputBytes: 64 * 1024 * 1024 }
+  )
+  if (ignored.exitCode !== 0) return []
+  const clones: string[] = []
+  const look = async (path: string, depth: number): Promise<void> => {
+    if (path.endsWith('node_modules')) return
+    const entries = await readdir(join(cwd, path), { withFileTypes: true }).catch(() => [])
+    if (entries.some((entry) => entry.name === '.git' && entry.isDirectory())) {
+      clones.push(path)
+      return
+    }
+    if (depth === 0) return
+    for (const entry of entries)
+      if (entry.isDirectory()) await look(`${path}/${entry.name}`, depth - 1)
+  }
+  for (const path of ignored.stdout.split('\0'))
+    if (path.endsWith('/')) await look(path.slice(0, -1), IGNORED_CLONE_DEPTH)
+  return clones
 }
 
 /** The git folders of a worktree's submodules; a name may hold slashes. */
@@ -1489,6 +1549,10 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       )
     }
 
+    // The include copy's refusals come before the worktree, so none leaves a half-made one.
+    if (repo.layout !== 'bare_managed')
+      await checkIncludeCopy({ ...includeRequest(repo, input), baseSha })
+
     // 5. Create the worktree with argv only, then prove toplevel/gitdir/identity.
     //    A prepared checkout, when one is ready, is moved into place instead;
     //    any miss runs the plain `git worktree add` exactly as before.
@@ -1630,17 +1694,15 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     // 6. Approved include copy (CoW clones; approved items only). A managed
     //    bare clone has no primary working tree to copy from: the step is
     //    reported as skipped, never satisfied from the bare admin dir.
-    let includeCopy: { copied: string[]; skipped?: 'no_primary_working_tree' } | undefined
+    let includeCopy: CreateWorktreeResult['includeCopy']
     try {
       if (repo.layout === 'bare_managed') {
         includeCopy = { copied: [], skipped: 'no_primary_working_tree' }
         log('worktree.include_copy', record.id, 'granted', { skipped: 'no_primary_working_tree' })
       } else {
         const plan = await planIncludeCopy({
-          sourceRoot: repo.canonicalRoot,
+          ...includeRequest(repo, input),
           destinationRoot: created.path,
-          approvals: input.includeApprovals,
-          ...(input.copyEnvFiles ? { copyEnvFiles: true } : {}),
         })
         if ('ran' in plan) {
           includeCopy = undefined
@@ -1650,7 +1712,13 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
             digest: (plan as IncludeCopyPlan).digest,
             signal: input.signal,
           })
-          includeCopy = { copied: [...applied.copied] }
+          const leftOut = applied.excluded
+            .filter((entry) => entry.reason === 'not_approved')
+            .map((entry) => entry.relativePath)
+          includeCopy = {
+            copied: [...applied.copied],
+            ...(leftOut.length > 0 ? { leftOut } : {}),
+          }
         }
       }
     } catch (error) {

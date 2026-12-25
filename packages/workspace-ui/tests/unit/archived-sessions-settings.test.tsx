@@ -264,6 +264,29 @@ test("Delete names a worktree's handoff folder, and says where the work went", a
   ).toBe('Deleted Fix toasts')
 })
 
+test('Delete all with a search on deletes only the sessions it shows', async () => {
+  const { runtime, rows } = fakeRuntime()
+  const host = mount(runtime)
+  await listed(host, 3)
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+  search.value = 'sidebar'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await listed(host, 1)
+  const [all] = [...host.querySelectorAll('button')].filter(
+    (item) => item.textContent?.trim() === 'Delete all'
+  )
+  all!.click()
+  await dialogAsks('Delete 1 archived session?')
+  const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!
+  await until(() => !button(dialog, 'Delete')!.disabled, 'Delete enabled')
+  button(dialog, 'Delete')!.click()
+  await until(() => rows.length === 2, 'the delete')
+  search.value = ''
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await listed(host, 2)
+  expect(rows.map((entry) => entry.id)).toEqual(['s1', 's3'])
+})
+
 test('a project Delete all removes only that group; the top Delete all clears the rest', async () => {
   const { runtime, rows } = fakeRuntime()
   const host = mount(runtime)

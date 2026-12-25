@@ -1209,7 +1209,6 @@ describe('adea serve', () => {
       `${serveStatusLine('pairing_revoked')} held`
     )
     expect(serveStatusLine('pairing_update_required')).toContain('update')
-    expect(serveStatusLine('pairing_unreachable')).toContain('retrying')
     expect(serveStatusLine('idle')).toContain('adea login')
     expect(serveStatusLine('running')).toContain('reachable through the relay')
     expect(serveStatusLine('running', 'this_machine')).not.toContain('relay;')
@@ -1415,6 +1414,9 @@ describe('adea commands', () => {
       ['service', 'install', 'extra'],
       ['update', '--json'],
       ['sessions', 'approve', 'a', 'b'],
+      ['model', 'list', '--jsno'],
+      ['model', 'use', 'opus', '--provider', 'anthropic'],
+      ['model', 'use', 'a', 'b'],
     ]) {
       const terminal = io(scratch())
       expect(await runCli(argv, terminal)).toBe(2)

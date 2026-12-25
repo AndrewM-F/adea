@@ -2,7 +2,16 @@
 // machine allows it, commit, push and the pull or merge request with its checks. Every step runs on
 // the machine with its own Git and forge sign-in, fenced on what this page read. Editing, discarding
 // and merging stay on the machine.
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+} from 'solid-js'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, GitBranch, RefreshCw } from '@lucide/solid'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
@@ -43,6 +52,9 @@ import { refusalText, useAction } from './dev-session-status'
 
 type Machine = Pick<RemoteDevMachine, 'machineId' | 'name'>
 
+/** Where the list and an open file fit beside each other. */
+const SIDE_BY_SIDE = '(min-width: 1024px)'
+
 const KIND: Record<RemoteChange['kind'], { tone: StatusTone; label: string }> = {
   added: { tone: 'success', label: 'Added' },
   modified: { tone: 'info', label: 'Changed' },
@@ -67,6 +79,21 @@ export function DevChanges(props: {
   )
   const [path, setPath] = createSignal<string>()
   const [dialog, setDialog] = createSignal<'commit' | 'push' | 'request'>()
+  // Narrower, an open file hides the list: arrows then only move, and Enter opens.
+  const media = window.matchMedia(SIDE_BY_SIDE)
+  const [wide, setWide] = createSignal(media.matches)
+  onSettled(() => {
+    const change = () => setWide(media.matches)
+    media.addEventListener('change', change)
+    return () => media.removeEventListener('change', change)
+  })
+  let list: HTMLElement | undefined
+  /** Back to the list, and to the file that was open: a phone shows only one of the two. */
+  const closeFile = () => {
+    const at = changes.latest?.files.findIndex((entry) => entry.path === path()) ?? -1
+    setPath(undefined)
+    queueMicrotask(() => list?.querySelectorAll<HTMLElement>('[role="option"]')[at]?.focus())
+  }
   const file = () => changes.latest?.files.find((entry) => entry.path === path())
   const requestWord = () => (review.latest?.forge === 'gitlab' ? 'merge request' : 'pull request')
   createNoticeToast(
@@ -164,7 +191,9 @@ export function DevChanges(props: {
                 }
               >
                 <Listbox<string>
+                  ref={(element: HTMLElement) => (list = element)}
                   aria-label="Changed files"
+                  activation={wide() ? 'automatic' : 'manual'}
                   value={path() ?? null}
                   onValueChange={(next) => next && setPath(next)}
                 >
@@ -207,7 +236,7 @@ export function DevChanges(props: {
                   changes={read()}
                   file={entry()}
                   onOpen={setPath}
-                  onClose={() => setPath(undefined)}
+                  onClose={closeFile}
                 />
               )}
             </Show>
@@ -445,10 +474,16 @@ function FileView(props: {
     const read = shown()
     return read && 'hunks' in read ? (read.hunks?.length ?? 0) : 0
   }
+  let back: HTMLElement | undefined
+  onSettled(() => {
+    // The list that had the keyboard is hidden.
+    if (!window.matchMedia(SIDE_BY_SIDE).matches) back?.focus()
+  })
   return (
     <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={props.file.path}>
       <div class="border-border flex shrink-0 items-center gap-1 border-b px-2 py-1">
         <ActionButton
+          ref={(element: HTMLElement) => (back = element)}
           type="button"
           variant="ghost"
           size="icon-sm"

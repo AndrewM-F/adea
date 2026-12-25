@@ -146,3 +146,29 @@ test('a list read again keeps its rows, so a focused handle keeps focus', () => 
   expect(document.activeElement).toBe(handle)
   expect(document.querySelector('[data-harness-version="gemini"]')?.textContent).toBe('1.1.0')
 })
+
+test('Make default keeps keyboard focus on the moved row', async () => {
+  localStorage.clear()
+  const order = createHarnessOrder()
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <HarnessAccountsList
+        rows={[row('codex', 'Codex'), row('gemini', 'Gemini CLI')]}
+        busy={false}
+        order={order}
+      />
+    ),
+    root
+  )
+  const make = document.querySelector<HTMLButtonElement>(
+    '[data-harness-default-cell] button[aria-label="Make Gemini CLI the default"]'
+  )!
+  make.focus()
+  make.click()
+  flush()
+  await Promise.resolve()
+  expect(make.isConnected).toBe(false)
+  expect(document.activeElement?.getAttribute('data-harness-handle')).toBe('gemini')
+})

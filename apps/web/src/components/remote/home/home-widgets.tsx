@@ -70,6 +70,7 @@ function WidgetCard<T>(props: {
   id: RemoteWidgetId
   to: string
   reading: Reading<T>
+  now: number
   attention?: boolean
   children: (value: () => T) => JSX.Element
 }) {
@@ -124,7 +125,7 @@ function WidgetCard<T>(props: {
             <p class="text-muted-foreground mt-auto truncate text-xs">
               Not up to date
               {props.reading.readAt()
-                ? ` · from ${seenAgo(new Date(props.reading.readAt()!).toISOString())}`
+                ? ` · from ${seenAgo(new Date(props.reading.readAt()!).toISOString(), props.now)}`
                 : ''}
             </p>
           </Show>
@@ -192,7 +193,7 @@ function Briefing(props: WidgetProps) {
     return locked() ? '/approvals' : '/agents'
   }
   return (
-    <WidgetCard id="briefing" to={to()} reading={props.home.briefing}>
+    <WidgetCard id="briefing" to={to()} reading={props.home.briefing} now={props.home.now()}>
       {() => (
         <Show
           when={brief()}
@@ -209,7 +210,9 @@ function Briefing(props: WidgetProps) {
           {(shown) => (
             <>
               <p class="line-clamp-3 text-sm">{shown().text}</p>
-              <p class="text-muted-foreground text-xs">{seenAgo(shown().createdAt)}</p>
+              <p class="text-muted-foreground text-xs">
+                {seenAgo(shown().createdAt, props.home.now())}
+              </p>
             </>
           )}
         </Show>
@@ -220,7 +223,7 @@ function Briefing(props: WidgetProps) {
 
 function Tasks(props: WidgetProps) {
   return (
-    <WidgetCard id="tasks" to="/tasks" reading={props.home.tasks}>
+    <WidgetCard id="tasks" to="/tasks" reading={props.home.tasks} now={props.home.now()}>
       {(tasks) => {
         const activity = createMemo(() => taskActivity(tasks().items, props.home.now()))
         const figures = () =>
@@ -230,7 +233,7 @@ function Tasks(props: WidgetProps) {
             ['Resolved today', activity().resolvedToday, 'text-success'],
           ] as const
         return (
-          <dl class="grid grid-cols-3 gap-2">
+          <dl class="grid gap-2 @3xs:grid-cols-3">
             <For each={figures()} keyed={([label]) => label}>
               {(figure) => (
                 <div class="flex min-w-0 flex-col-reverse">
@@ -265,7 +268,7 @@ function NeedsYou(props: WidgetProps) {
     ...tasks().map((task) => ({
       to: taskPath(task),
       title: task.title,
-      detail: [task.update, seenAgo(task.updatedAt)].filter(Boolean).join(' · '),
+      detail: [task.update, seenAgo(task.updatedAt, props.home.now())].filter(Boolean).join(' · '),
     })),
   ])
   const locked = () =>
@@ -297,7 +300,13 @@ function NeedsYou(props: WidgetProps) {
   }
   const to = () => (approvals().length || !tasks().length ? '/approvals' : '/tasks')
   return (
-    <WidgetCard id="needs-you" to={to()} reading={reading} attention={rows().length > 0}>
+    <WidgetCard
+      id="needs-you"
+      to={to()}
+      reading={reading}
+      now={props.home.now()}
+      attention={rows().length > 0}
+    >
       {() => (
         <Show
           when={rows().length > 0}
@@ -330,7 +339,7 @@ function NeedsYou(props: WidgetProps) {
 
 function Agents(props: WidgetProps) {
   return (
-    <WidgetCard id="agents" to="/agents" reading={props.home.agents}>
+    <WidgetCard id="agents" to="/agents" reading={props.home.agents} now={props.home.now()}>
       {(agents) => {
         const availability = createMemo(() =>
           agentAvailability(
@@ -362,7 +371,7 @@ function Agents(props: WidgetProps) {
 
 function Machines(props: WidgetProps) {
   return (
-    <WidgetCard id="machines" to="/machines" reading={props.home.machines}>
+    <WidgetCard id="machines" to="/machines" reading={props.home.machines} now={props.home.now()}>
       {(machines) => {
         const paired = () =>
           machines().filter(({ state }) => state === 'online' || state === 'offline')
@@ -393,7 +402,7 @@ function Schedules(props: WidgetProps) {
   const checks = createMemo(() => scheduledChecks(props.home.tasks.value()?.items ?? []))
   const to = () => (checks()[0] ? taskPath(checks()[0]!.task) : '/tasks')
   return (
-    <WidgetCard id="schedules" to={to()} reading={props.home.tasks}>
+    <WidgetCard id="schedules" to={to()} reading={props.home.tasks} now={props.home.now()}>
       {() => (
         <Show when={checks()[0]} fallback={<Quiet>Nothing scheduled</Quiet>}>
           {(next) => (
@@ -427,7 +436,7 @@ function Schedules(props: WidgetProps) {
 
 function Usage(props: WidgetProps) {
   return (
-    <WidgetCard id="usage" to="/home/usage" reading={props.home.usage}>
+    <WidgetCard id="usage" to="/home/usage" reading={props.home.usage} now={props.home.now()}>
       {(usage) => {
         const rows = () => usage().machines.flatMap((machine) => machine.usage)
         const shown = () => {
@@ -464,7 +473,7 @@ function Usage(props: WidgetProps) {
 
 function Recent(props: WidgetProps) {
   return (
-    <WidgetCard id="recent" to="/agents" reading={props.home.recent}>
+    <WidgetCard id="recent" to="/agents" reading={props.home.recent} now={props.home.now()}>
       {(conversations) => (
         <Show when={conversations().length} fallback={<Quiet>No conversations yet</Quiet>}>
           <LinkRows
@@ -473,7 +482,7 @@ function Recent(props: WidgetProps) {
             to={conversationPath}
             title={(conversation) => conversation.title}
             detail={(conversation) =>
-              [conversation.workspaceName, seenAgo(conversation.updatedAt)]
+              [conversation.workspaceName, seenAgo(conversation.updatedAt, props.home.now())]
                 .filter(Boolean)
                 .join(' · ')
             }

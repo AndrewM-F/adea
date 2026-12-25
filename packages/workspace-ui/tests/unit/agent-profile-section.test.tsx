@@ -150,6 +150,34 @@ test('previews a change, then saves exactly that preview over the opened revisio
   })
 })
 
+test('Discard and Use new version leave the page, and focus goes to the settings beside them', async () => {
+  const view = viewAt(1, null)
+  const service = {
+    read: async () => view,
+    preview: async () => ({ ...view, previewDigest: 'digest' }),
+    save: async () => view,
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  mounted.push(render(() => <AgentProfileSection agent={agent} service={service} />, host))
+  await until(() => button('Manage') !== undefined, 'the profile')
+  button('Manage')!.click()
+  await until(() => button('Use new version of GitLab review') !== undefined, 'the changed skill')
+  button('Use new version of GitLab review')!.focus()
+  button('Use new version of GitLab review')!.click()
+  await until(
+    () => document.activeElement?.getAttribute('aria-label') === 'GitLab review on for Ada',
+    'focus on the skill’s switch'
+  )
+  await until(() => button('Discard') !== undefined, 'the preview')
+  button('Discard')!.focus()
+  button('Discard')!.click()
+  await until(
+    () => host.querySelector('section')!.contains(document.activeElement),
+    'focus on the profile'
+  )
+})
+
 test('the preview names what is inherited and what is missing', () => {
   const lines = effectiveLines({
     instructions: null,
@@ -250,8 +278,10 @@ test('a profile that could not be read offers another try', async () => {
   await until(() => button('Try again') !== undefined, 'the retry')
   expect(view.host.querySelector('[aria-label="Loading profile"]')).toBeNull()
   refuse = false
+  button('Try again')!.focus()
   button('Try again')!.click()
   await until(() => view.field() !== null, 'loaded')
+  await until(() => view.host.contains(document.activeElement), 'focus in the profile')
 })
 
 test('a preview that failed can be run again, so the draft can still be saved', async () => {
@@ -269,8 +299,10 @@ test('a preview that failed can be run again, so the draft can still be saved', 
   await until(() => button('Try again') !== undefined, 'the retry')
   expect(view.host.querySelector('[aria-label="Checking these settings"]')).toBeNull()
   refuse = false
+  button('Try again')!.focus()
   button('Try again')!.click()
   await until(() => button('Save profile')?.disabled === false, 'previewed')
+  await until(() => document.activeElement === button('Save profile'), 'focus on Save')
   expect(view.field()!.value).toBe('Cite sources.')
 })
 

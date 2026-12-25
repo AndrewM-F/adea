@@ -269,8 +269,8 @@ const MEDIA_TYPES: ReadonlyArray<readonly [RegExp, string]> = [
 
 /**
  * The Adea artifact a result is recorded as. Nothing is copied: the file stays on its machine and
- * the record names it (`location` on that machine's runtime node, `provenance` with its path), or
- * names the link. Publishing the same result again is the same record (`sourceArtifactRef`).
+ * the record names it (`location` on that machine's runtime node, `provenance` with its file name),
+ * or names the link. Its path never leaves this machine. Publishing the same result again is the same record (`sourceArtifactRef`).
  */
 export function octyResultArtifact(
   result: OctyResult,
@@ -297,8 +297,6 @@ export function octyResultArtifact(
       ...(result.summary ? { summary: result.summary } : {}),
       ...(result.url ? { url: result.url } : {}),
       ...(result.machineId ? { machineId: result.machineId } : {}),
-      // A stored path never starts with `/`: Adea keeps no absolute paths.
-      ...(result.path ? { path: result.path.replace(/^\/+/, '') } : {}),
       ...(name ? { name } : {}),
     },
   }

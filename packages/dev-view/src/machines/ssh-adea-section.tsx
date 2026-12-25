@@ -42,7 +42,12 @@ export function createSshAdeaController(
   const fences = createDevUtilityFenceSource(() => readContext())
   const [service, setService] = createSignal<MachineAdeaService>()
   const [busy, markBusy] = createCurrentSignal<MachineAdeaAction | undefined>(undefined)
-  const setBusy = keepFocusWhile(markBusy)
+  // Start gives way to Restart and Stop, and they to it.
+  const setBusy = keepFocusWhile(markBusy, () =>
+    document.querySelector<HTMLElement>(
+      `[data-ssh-adea-actions="${CSS.escape(machine())}"] button:not(:disabled)`
+    )
+  )
   const [error, setError] = createSignal<string>()
   const [logs, setLogs] = createSignal<readonly string[]>()
 
@@ -125,7 +130,13 @@ export function SshAdeaSection(props: {
           label="ADEA"
           description={adeaServiceLine(controller.service(), controller.error() !== undefined)}
         >
-          <span class="flex flex-wrap items-center justify-end gap-2">
+          <span role="status" class="sr-only">
+            {controller.service() ? `ADEA: ${adeaServiceLine(controller.service())}` : ''}
+          </span>
+          <span
+            class="flex flex-wrap items-center justify-end gap-2"
+            data-ssh-adea-actions={props.machine}
+          >
             <Show when={!controller.service() && controller.error()}>
               {action('status', 'Retry')}
             </Show>
@@ -148,6 +159,8 @@ export function SshAdeaSection(props: {
       <Show when={controller.logs()}>
         {(lines) => (
           <pre
+            role="region"
+            tabindex={0}
             aria-label={`ADEA logs on ${props.title}`}
             class="max-h-64 overflow-auto p-4 font-mono text-xs text-muted-foreground"
           >

@@ -118,6 +118,14 @@ html {
   position: absolute;
 }
 
+/* The open workspace map covers the middle of Virtual view, so a sim that cannot start says so
+   below it. A narrow window opens with the map closed. */
+@media (min-width: 48.0625rem) {
+  .workspace-scene-viewport--mapped [data-agent-sim-notice] {
+    align-items: flex-end;
+  }
+}
+
 /* Workspace map (Virtual view): status motion comes from the scene's presentation hint. Work
    pulses gently; waiting is a static badge drawn by the binding; reduced motion stops the pulse. */
 @keyframes workspace-map-pulse {

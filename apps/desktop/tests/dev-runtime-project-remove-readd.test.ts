@@ -367,6 +367,54 @@ describe('Remove project, then add the same folder again', () => {
           }),
         ],
       })
+
+      // No list shows a session without its project: Unarchive refuses instead of losing it.
+      const unarchive = commandFor(
+        'dev.session.unarchive',
+        SCOPE,
+        { runtimeSessionId: session.id, expectedGeneration: session.generation },
+        { resource: { kind: 'runtime_session', id: session.id, generation: session.generation } }
+      )
+      expect(errorOf(await shell.execute(unarchive))).toMatchObject({
+        code: 'invalid_state',
+        message: 'This session’s project was removed, so it can’t be opened again.',
+      })
+      expect(
+        (await shell.run(commandFor('dev.session.list', SCOPE, { archived: true }))).items
+      ).toHaveLength(1)
+    } finally {
+      shell.host.dispose()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test("a removed project's archived session can be deleted, and its worktree stays on disk", async () => {
+    const shell = await boot()
+    try {
+      const project = await addProject(shell, gitFolder(shell.dataDir, 'app'))
+      const { worktree } = (await shell.run(
+        commandFor('dev.worktree.create', SCOPE, {
+          projectId: project.projectId,
+          repoId: project.primary.repoId,
+          baseRef: 'main',
+          branchName: 'feature',
+        })
+      )) as unknown as { worktree: Listed }
+      const { canonicalRoot } = shell.host.worktreeService!.getWorktree(SCOPE, worktree.id)
+      const notes = join(canonicalRoot, 'notes.md')
+      writeFileSync(notes, 'work in progress\n')
+      const session = okValue(await createSession(shell, worktree)) as {
+        id: string
+        generation: number
+      }
+      const named = { runtimeSessionId: session.id, expectedGeneration: session.generation }
+      const bound = { kind: 'runtime_session', id: session.id, generation: session.generation }
+      await shell.run(commandFor('dev.session.archive', SCOPE, named, { resource: bound }))
+      await removeProject(shell, project.projectId, project.version)
+
+      await shell.run(commandFor('dev.session.delete', SCOPE, named, { resource: bound }))
+      expect((await shell.run(commandFor('dev.session.list', SCOPE, {}))).items).toEqual([])
+      expect(readFileSync(notes, 'utf8')).toBe('work in progress\n')
     } finally {
       shell.host.dispose()
       rmSync(shell.dataDir, { recursive: true, force: true })

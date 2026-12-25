@@ -19,6 +19,7 @@ afterEach(() => {
   dispose = undefined
   document.body.innerHTML = ''
   jest.useRealTimers()
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()

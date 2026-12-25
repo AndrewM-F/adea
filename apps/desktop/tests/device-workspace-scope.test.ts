@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   devOperationDefinitions,
@@ -1161,14 +1161,22 @@ describe('the device-local identity survives damage to its file', () => {
       expect(existsSync(file(dataDir, 'local-copy.json'))).toBe(true)
     })
 
-  test('an identity without a copy gets one, and a damaged one is never replaced by a new one', () => {
+  test('an identity without a copy gets one', () => {
     const { dataDir, scope } = identityFolder()
     rmSync(file(dataDir, 'local-copy.json'))
     expect(open(dataDir)).toEqual(scope)
     expect(existsSync(file(dataDir, 'local-copy.json'))).toBe(true)
+  })
 
+  test('a damaged identity without a copy is kept, and a new one is used from the first start on', () => {
+    const { dataDir, scope } = identityFolder()
     rmSync(file(dataDir, 'local-copy.json'))
     writeFileSync(file(dataDir), 'garbage')
-    expect(() => open(dataDir)).toThrow('retained unread')
+    const fresh = open(dataDir)
+    expect(fresh).not.toEqual(scope)
+    expect(open(dataDir)).toEqual(fresh)
+    const folder = dirname(file(dataDir))
+    const kept = readdirSync(folder).filter((name) => name.startsWith('local.json.corrupt-'))
+    expect(kept.map((name) => readFileSync(join(folder, name), 'utf8'))).toEqual(['garbage'])
   })
 })

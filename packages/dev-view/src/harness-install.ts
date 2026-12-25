@@ -15,6 +15,7 @@ import {
   devOperationMetadataFor_dev_harness_installStatus,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 import { HARNESS_CATALOG, type HarnessCatalogEntry } from '@adea-ai/types/harness-catalog'
+import { dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { createCurrentSignal } from './current-signal'
 
 import { buildDevCommandFromMetadata } from './browser/command-core'
@@ -70,6 +71,8 @@ export function installFailureText(name: string, status: HarnessInstallStatus): 
 
 const nameOf = (id: string) => HARNESS_CATALOG.find((entry) => entry.id === id)?.displayName ?? id
 
+const toastKey = (id: string) => `harness-install-error:${id}`
+
 /**
  * Tracks installs by harness id. `install` resolves once the install settles (ready or failed);
  * `onReady` runs for each harness that becomes ready, so the caller can re-read its inventory.
@@ -87,12 +90,15 @@ export function createHarnessInstallController(
   const now = options.now ?? Date.now
   const set = (id: string, view: HarnessInstallView) =>
     setViews((current) => ({ ...current, [id]: view }))
+  // Told here, not by the view it was started from: an install takes a minute, and the person has
+  // often closed the dialog, the terminal or Settings by the time it fails. One toast per harness.
+  const fail = (id: string, error: string) => {
+    set(id, { state: 'failed', error })
+    notifyError(error, { key: toastKey(id) })
+  }
   const settle = (status: HarnessInstallStatus): HarnessInstallStatus => {
     if (status.state === 'failed')
-      set(status.harnessId, {
-        state: 'failed',
-        error: installFailureText(nameOf(status.harnessId), status),
-      })
+      fail(status.harnessId, installFailureText(nameOf(status.harnessId), status))
     else set(status.harnessId, { state: status.state })
     if (status.state === 'ready') options.onReady?.(status)
     return status
@@ -104,6 +110,7 @@ export function createHarnessInstallController(
     first: () => Promise<HarnessInstallStatus>
   ): Promise<HarnessInstallStatus | undefined> => {
     set(id, { state: 'installing' })
+    dismissNotice(toastKey(id))
     try {
       let status = await first()
       const deadline = now() + POLL_LIMIT_MS
@@ -112,15 +119,12 @@ export function createHarnessInstallController(
         status = await port.status(id)
       }
       if (status.state === 'installing') {
-        set(id, {
-          state: 'failed',
-          error: `${nameOf(id)} is still installing. Check again soon.`,
-        })
+        fail(id, `${nameOf(id)} is still installing. Check again soon.`)
         return status
       }
       return settle(status)
     } catch {
-      set(id, { state: 'failed', error: `${nameOf(id)} could not be installed. Try again.` })
+      fail(id, `${nameOf(id)} could not be installed. Try again.`)
       return undefined
     }
   }

@@ -178,8 +178,9 @@ export function HomeCustomizeSheet(props: {
     })
   const [upload, setUpload] = createSignal<HomeUploadState>({ kind: 'idle' })
   const [input, setInput] = createSignal<HTMLInputElement>()
-  /** Takes focus when the control that was pressed (Cancel, Remove) goes away. */
+  /** Takes focus when the control that had it (Cancel, Remove) goes away. */
   let uploadButton: HTMLButtonElement | undefined
+  let cancelButton: HTMLButtonElement | undefined
 
   const runner = createHomeUploadRunner({
     convert: (file, onProgress, signal) => convertHomeUpload(file, onProgress, signal),
@@ -189,7 +190,12 @@ export function HomeCustomizeSheet(props: {
       set({ background: 'upload' })
       props.onUploaded()
     },
-    onState: setUpload,
+    onState: (state) => {
+      // Cancel leaves when the conversion ends by itself too.
+      if (state.kind !== 'converting' && cancelButton && document.activeElement === cancelButton)
+        uploadButton?.focus()
+      setUpload(state)
+    },
   })
   onSettled(() => () => runner.cancel())
 
@@ -295,6 +301,7 @@ export function HomeCustomizeSheet(props: {
                     <div class="flex items-center gap-2" role="status">
                       <Progress class="flex-1" aria-label="Converting" value={progress()} />
                       <Button
+                        ref={(element: HTMLButtonElement) => (cancelButton = element)}
                         size="xs"
                         variant="ghost"
                         onClick={() => {
@@ -460,7 +467,14 @@ export function HomeCustomizeSheet(props: {
           </div>
         </SheetBody>
         <SheetFooter>
-          <Button variant="ghost" onClick={() => props.onChange(defaultHomeSettings)}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              // A file still converting would become the background after the reset.
+              runner.cancel()
+              props.onChange(defaultHomeSettings)
+            }}
+          >
             Reset
           </Button>
           <Button onClick={() => props.onOpenChange(false)}>Done</Button>

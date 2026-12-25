@@ -72,6 +72,18 @@ export type RemoteDevAlert = Readonly<{
   body: string
 }>
 
+/** A system notification shows two to four short lines: a longer title would push out the rest. */
+const ALERT_TITLE_LENGTH = 60
+const alertTitle = (title: string) => {
+  const letters = [...title]
+  return letters.length > ALERT_TITLE_LENGTH
+    ? `${letters
+        .slice(0, ALERT_TITLE_LENGTH - 1)
+        .join('')
+        .trimEnd()}…`
+    : title
+}
+
 const needKey = (read: RemoteDevNeedRead) =>
   `${read.workspaceId}\u0000${read.machineId}\u0000${read.sessionId}\u0000${read.need ?? ''}`
 
@@ -97,7 +109,7 @@ export function remoteDevAlerts(
       },
       tag: `adea-dev-${read.machineId}-${read.sessionId}`.slice(0, 200),
       title: 'ADEA',
-      body: `${read.title} on ${read.machineName} needs you`,
+      body: `${alertTitle(read.title)} on ${read.machineName} needs you`,
     }))
   return { seen, alerts }
 }

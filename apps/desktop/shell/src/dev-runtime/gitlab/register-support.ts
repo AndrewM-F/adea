@@ -189,10 +189,10 @@ export function parseGitLabRemote(
     throw devError('identity_mismatch', 'the remote URL is not a GitLab project URL')
   let host: string
   let path: string
-  const scp = /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(.+)$/.exec(trimmed)
+  const scp = /^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):(?!\/\/)(.+)$/.exec(trimmed)
   if (scp) {
     host = scp[1]!.toLowerCase()
-    path = scp[2]!
+    path = scp[2]!.replace(/^\/+/, '')
   } else {
     let url: URL
     try {
@@ -204,10 +204,12 @@ export function parseGitLabRemote(
       throw devError('identity_mismatch', 'the remote URL scheme is not supported')
     host = url.hostname.toLowerCase()
     path = url.pathname.replace(/^\/+/, '')
+    // GitLab's SSH address on port 443, for networks that block port 22.
+    if (url.protocol === 'ssh:' && host === 'altssh.gitlab.com') host = 'gitlab.com'
   }
   const segments = path
-    .replace(/\.git$/, '')
     .replace(/\/+$/, '')
+    .replace(/\.git$/, '')
     .split('/')
   if (
     segments.length < 2 ||
@@ -830,6 +832,7 @@ export type Plan =
       headSha: string
       method: GitHubMergeMethod
       deleteBranch: boolean
+      blockers: readonly DevError[]
       expiresAt: number
       digest: string
     }
@@ -839,9 +842,17 @@ export type Plan =
       headSha: string
       enabled: boolean
       method: GitHubMergeMethod
+      blockers: readonly DevError[]
       expiresAt: number
       digest: string
     }
-  | { kind: 'rebase'; pullRequestId: string; headSha: string; expiresAt: number; digest: string }
+  | {
+      kind: 'rebase'
+      pullRequestId: string
+      headSha: string
+      blockers: readonly DevError[]
+      expiresAt: number
+      digest: string
+    }
 
 export type Parts = { fullPath: string; iid: number }

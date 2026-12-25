@@ -1,6 +1,7 @@
 import { onCleanup, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { keepFocus } from '@adea-ai/workspace-ui/roam/keep-place'
 
 import { useRemoteShell, type RemotePageChrome } from './remote-shell-context'
 
@@ -24,7 +25,7 @@ export function RemotePage(
   onCleanup(showPage(props))
   const fill = () => props.layout === 'fill'
   return (
-    <div class={cn('flex min-w-0 flex-1', { 'min-h-0': fill() })}>
+    <div ref={keepFocus} class={cn('flex min-w-0 flex-1', { 'min-h-0': fill() })}>
       <main
         class={cn('@container mx-auto flex w-full min-w-0 flex-1 flex-col', {
           'min-h-0': fill(),

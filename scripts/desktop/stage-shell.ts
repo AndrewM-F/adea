@@ -141,25 +141,23 @@ export function stageShellBuildInputs(
  * build that cannot (offline, a pin not yet released) stages nothing and records why, so the shell
  * reports voice as unavailable with that reason. `ADEA_VOICE_HELPER_DIR` points a development build
  * at helpers packaged from a voice checkout (`scripts/package-release-helpers.sh`); a release
- * refuses it. Nothing here compiles speech code.
+ * refuses it. A platform the lock pins no helper for (Linux on arm64) stages none. Nothing here
+ * compiles speech code.
  */
 function stageVoiceHelpersEffect(
   env: Readonly<Record<string, string | undefined>>,
   stage: (options: StageAppVoiceOptions) => Promise<StageAppVoiceResult>
 ): Effect.Effect<StageAppVoiceResult, HostOperationFailure> {
   return Effect.gen(function* () {
-    const crossTarget = env.ADEA_CORE_TARGET && !env.ADEA_CORE_TARGET.startsWith('macos-')
+    // A cross build stages the helpers of the platform it builds for, not of this machine.
+    const target = env.ADEA_CORE_TARGET as StageAppVoiceOptions['target'] | undefined
     const outDir = join(shellRoot, 'build', 'voice-helpers')
-    if (crossTarget) {
-      yield* hostSync(() => rmSync(outDir, { recursive: true, force: true }))
-      yield* hostSync(() => mkdirSync(outDir, { recursive: true }))
-      return { status: 'skipped', reason: `no voice helpers for ${env.ADEA_CORE_TARGET}` }
-    }
     const intel = yield* hostSync(() => hostedIntelVoiceRoot(env))
     const result = yield* hostNative(() =>
       stage({
         appRoot: intel ?? desktopRoot,
         outDir,
+        ...(target ? { target } : {}),
         mode: env.ADEA_DESKTOP_RELEASE_BUILD === 'true' ? 'release' : 'development',
         cacheDir: intel ? join(intel, 'cache') : join(desktopRoot, '.cache', 'voice-helpers'),
         env,

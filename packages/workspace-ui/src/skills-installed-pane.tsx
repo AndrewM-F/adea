@@ -232,8 +232,11 @@ function SkillDetail(props: {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={preparing()}
-                  onClick={() => void update()}
+                  // Not `disabled`: it keeps the keyboard focus it was pressed with.
+                  aria-disabled={preparing() ? 'true' : undefined}
+                  onClick={() => {
+                    if (!preparing()) void update()
+                  }}
                 >
                   <Show when={preparing()}>
                     <Spinner size="inline" label={false} />

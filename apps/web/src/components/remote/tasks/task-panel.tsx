@@ -13,10 +13,11 @@ import {
 import type { TaskOverviewItem } from '@adea-ai/workspace-ui/task-overview-model'
 import { TaskResults } from '@adea-ai/workspace-ui/task-results'
 
-import { remoteClient, remoteUserId } from '../../../lib/remote-client'
+import { remoteClient } from '../../../lib/remote-client'
+import { useRemoteUserId } from '../../../lib/remote-user'
 import { remoteDevSessionHref } from '../../../lib/remote-dev-link'
 import { connectRemoteWorkspace } from '../../../lib/remote-relay'
-import { reconnectCount } from '../../../lib/offline/status'
+import { isOffline, reconnectCount } from '../../../lib/offline/status'
 import { remoteTaskActions, type RemoteTaskWorkspace } from '../../../lib/remote-tasks'
 import { useViewerOwnsWorkspace } from '../../../lib/workspace-owner'
 
@@ -54,10 +55,10 @@ function ConnectedTask(props: TaskPanelProps) {
   )
   const [access] = createAsyncResource(connection, () =>
     props.workspace
-      ? connectRemoteWorkspace(props.workspace).catch(() => 'no_machine' as const)
+      ? connectRemoteWorkspace(props.workspace).catch(() => 'failed' as const)
       : Promise.resolve('no_machine' as const)
   )
-  const [userId] = createAsyncResource(remoteUserId)
+  const userId = useRemoteUserId()
   const isOwner = useViewerOwnsWorkspace({ client, workspaceId, userId })
 
   let notice: number | undefined
@@ -86,6 +87,12 @@ function ConnectedTask(props: TaskPanelProps) {
     else if (state === 'no_machine')
       notice = toast.show({
         title: 'No machine is online, so live steps and replies wait for one',
+        tone: 'info',
+      })
+    // Octy says once for every page that it is offline.
+    else if (state === 'failed' && !isOffline())
+      notice = toast.show({
+        title: "Couldn't connect to a machine, so live steps and replies wait",
         tone: 'info',
       })
   })

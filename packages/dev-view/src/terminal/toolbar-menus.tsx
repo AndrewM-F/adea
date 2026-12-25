@@ -37,7 +37,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
-import { commandProgramName, type CliAgent } from './agents'
+import { commandProgramName, harnessCommandName, type CliAgent } from './agents'
 
 /** The agent whose run ended in this pane, and how to start it again. */
 export type EndedPaneAgent = Readonly<{
@@ -293,7 +293,7 @@ export function LaunchMenu(
                           {/* The one word typed to start it; the full command line is the tooltip. */}
                           <span class="max-w-1/2 shrink-0 truncate">
                             <Text variant="code" tone="muted">
-                              {launchWord(harness().command)}
+                              {harnessCommandName(harness().id) ?? launchWord(harness().command)}
                             </Text>
                           </span>
                         </DropdownMenuItem>

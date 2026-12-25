@@ -188,8 +188,8 @@ export function parseGitHubRemote(rawUrl: string, trustedHosts: readonly string[
   let host: string | undefined
   let path: string | undefined
   const https = url.match(/^https?:\/\/(?:[^/@]+@)?([^/?#]+)\/([^?#]*?)(?:\.git)?\/?$/i)
-  const ssh = url.match(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)[/:]\/?(.+?)(?:\.git)?\/?$/i)
-  const scp = url.match(/^[^@/]+@([^:]+):(.+?)(?:\.git)?$/)
+  const ssh = url.match(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+(?=\/))?[/:]\/?(.+?)(?:\.git)?\/?$/i)
+  const scp = url.match(/^(?:[^@/]+@)?([^:/]+):(?!\/\/)(.+?)(?:\.git)?\/?$/)
   if (https) {
     host = (https[1] ?? '').toLowerCase()
     path = https[2]
@@ -202,6 +202,8 @@ export function parseGitHubRemote(rawUrl: string, trustedHosts: readonly string[
   }
   if (!host || !path)
     throw devError('unsupported_capability', 'remote is not a recognized GitHub URL')
+  // GitHub's SSH address on port 443, for networks that block port 22.
+  if (!https && host === 'ssh.github.com') host = 'github.com'
   // Host trust comes before the path shape: a GitLab remote with nested groups
   // (gitlab.com/group/subgroup/repo) is a remote on another host, not a
   // malformed GitHub path, and callers hide GitHub features for it.
@@ -290,6 +292,7 @@ export type PlanEntry =
       headSha: string
       method: 'merge' | 'squash' | 'rebase'
       deleteBranch: boolean
+      blockers: readonly DevError[]
       expiresAt: number
       digest: string
     }

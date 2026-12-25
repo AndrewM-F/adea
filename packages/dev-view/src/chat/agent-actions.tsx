@@ -6,7 +6,8 @@
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { modelDisplayName } from '@adea-ai/types/model-providers'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createMemo, createSignal, lazy, Loading, onCleanup, Show } from 'solid-js'
+import { createMemo, createSignal, Loading, onCleanup, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 
 import type { DevRuntimeService } from '../platform'
@@ -19,11 +20,13 @@ import {
 } from './model/session-lineage'
 import type { ChatConversation } from './model/types'
 
-const AgentSwitchDialog = lazy(() =>
-  import('./agent-switch-dialog').then((module) => ({ default: module.AgentSwitchDialog }))
+const AgentSwitchDialog = lazy(
+  () => import('./agent-switch-dialog').then((module) => ({ default: module.AgentSwitchDialog })),
+  { dismiss: (props) => props.onClose() }
 )
-const ComparisonDialog = lazy(() =>
-  import('./comparison-dialog').then((module) => ({ default: module.ComparisonDialog }))
+const ComparisonDialog = lazy(
+  () => import('./comparison-dialog').then((module) => ({ default: module.ComparisonDialog })),
+  { dismiss: (props) => props.onClose() }
 )
 
 /** What the host supplies for switching, forking and comparing. */

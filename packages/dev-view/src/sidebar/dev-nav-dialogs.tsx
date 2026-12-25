@@ -16,6 +16,7 @@ import {
   type ExecutionModeCapability,
 } from '@adea-ai/types/execution-mode'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -40,11 +41,12 @@ import {
   Loading,
   createSignal,
   createUniqueId,
-  lazy,
+  onCleanup,
   onSettled,
   type Accessor,
   untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import type { NavMenuItem, NavMenuItemId } from '@adea-ai/workspace-nav/adapters'
 import {
@@ -99,11 +101,17 @@ export function DevNameDialog(props: {
   createNoticeToast(error, { key: 'dev-name' })
   const [busy, setBusy] = createSignal(false)
   const land = createOutcome((failure) => {
+    if (failure) {
+      setError(failure)
+      holdBusy(false)
+      return
+    }
     setBusy(false)
-    if (failure) setError(failure)
-    else props.onClose()
+    props.onClose()
   })
   const inputId = `dev-name-dialog-${createUniqueId()}`
+  // A refusal keeps the dialog open: the button that was pressed takes the keyboard back.
+  const holdBusy = keepFocusWhile(setBusy, () => document.getElementById(inputId))
   const ready = () => props.allowEmpty || value().trim() !== ''
   return (
     <ModalDialog open onClose={props.onClose} title={props.title} description={props.description}>
@@ -112,7 +120,7 @@ export function DevNameDialog(props: {
         onSubmit={(event) => {
           event.preventDefault()
           if (!ready() || busy()) return
-          setBusy(true)
+          holdBusy(true)
           setError(undefined)
           void props.onSubmit(value().trim()).then(land)
         }}
@@ -136,7 +144,7 @@ export function DevNameDialog(props: {
               variant="outline"
               disabled={busy()}
               onClick={() => {
-                setBusy(true)
+                holdBusy(true)
                 setError(undefined)
                 void recovery.run(value().trim()).then(land)
               }}
@@ -152,6 +160,62 @@ export function DevNameDialog(props: {
           {props.confirmLabel}
         </Button>
       </form>
+    </ModalDialog>
+  )
+}
+
+/**
+ * Asks which of the secret-like files a repository's `.worktreeinclude` lists go into a new
+ * worktree. None is ticked to start with. Answers once: the ticked paths, or undefined when the
+ * dialog closes any other way, and then no worktree is made.
+ */
+export function DevSecretFilesDialog(props: {
+  paths: readonly string[]
+  onAnswer: (chosen: readonly string[] | undefined) => void
+  onClose: () => void
+}) {
+  const [chosen, setChosen] = createSignal<readonly string[]>([])
+  const answer = untrack(() => props.onAnswer)
+  onCleanup(() => answer(undefined))
+  return (
+    <ModalDialog
+      open
+      size="fit"
+      onClose={props.onClose}
+      title="Copy files that may hold secrets?"
+      description="This project's .worktreeinclude lists these files. Only the ones you tick are copied into the new worktree."
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={() => props.onClose()}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            onClick={() => {
+              answer(chosen())
+              props.onClose()
+            }}
+          >
+            Create worktree
+          </Button>
+        </>
+      }
+    >
+      <div class="flex flex-col gap-2" data-slot="dev-secret-files">
+        <For each={props.paths}>
+          {(path) => (
+            <Checkbox
+              checked={chosen().includes(path)}
+              onChange={(checked) =>
+                setChosen((current) =>
+                  checked ? [...current, path] : current.filter((entry) => entry !== path)
+                )
+              }
+              label={path}
+            />
+          )}
+        </For>
+      </div>
     </ModalDialog>
   )
 }
@@ -178,10 +242,15 @@ export function DevConfirmDialog(props: {
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'dev-confirm' })
   const [busy, setBusy] = createSignal(false)
+  const holdBusy = keepFocusWhile(setBusy)
   const land = createOutcome((failure) => {
+    if (failure) {
+      setError(failure)
+      holdBusy(false)
+      return
+    }
     setBusy(false)
-    if (failure) setError(failure)
-    else props.onClose()
+    props.onClose()
   })
   const blocked = () => (props.blockers?.length ?? 0) > 0
   return (
@@ -201,7 +270,17 @@ export function DevConfirmDialog(props: {
                 {props.title}
               </span>
             </AlertDialogTitle>
-            <AlertDialogDescription>{props.description}</AlertDialogDescription>
+            {/* What stops it is read with the question: the button it disables is never reached. */}
+            <AlertDialogDescription as="div">
+              <p>{props.description}</p>
+              <For each={props.blockers}>
+                {(blocker) => (
+                  <Text as="p" data-dev-confirm-blockers>
+                    {blocker}
+                  </Text>
+                )}
+              </For>
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <Show when={(props.steps?.length ?? 0) > 0}>
             <ol class="flex list-decimal flex-col gap-1 ps-5" aria-label="Planned steps">
@@ -236,15 +315,6 @@ export function DevConfirmDialog(props: {
               />
             )}
           </Show>
-          <Show when={blocked()}>
-            <For each={props.blockers}>
-              {(blocker) => (
-                <Text as="p" data-dev-confirm-blockers>
-                  {blocker}
-                </Text>
-              )}
-            </For>
-          </Show>
         </div>
         <AlertDialogFooter class="shrink-0">
           <AlertDialogCancel as={Button} type="button" variant="outline">
@@ -255,7 +325,7 @@ export function DevConfirmDialog(props: {
             variant={props.destructive ? 'destructive' : 'default'}
             disabled={busy() || blocked()}
             onClick={() => {
-              setBusy(true)
+              holdBusy(true)
               setError(undefined)
               void props.onConfirm().then(land)
             }}
@@ -348,10 +418,15 @@ export function DevProjectSettingsDialog(
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'dev-project-settings' })
   const [busy, setBusy] = createSignal(false)
+  const holdBusy = keepFocusWhile(setBusy)
   const land = createOutcome((failure) => {
+    if (failure) {
+      setError(failure)
+      holdBusy(false)
+      return
+    }
     setBusy(false)
-    if (failure) setError(failure)
-    else props.onClose()
+    props.onClose()
   })
   // Browse is the usual way to pick a directory; typing one is the fallback.
   // The field shows the bound directory until the member types a different one.
@@ -410,7 +485,7 @@ export function DevProjectSettingsDialog(
 
   const save = async () => {
     if (busy() || name().trim() === '' || !dirty()) return
-    setBusy(true)
+    holdBusy(true)
     setError(undefined)
     let failure: string | undefined
     if (identityChanged() && props.onSaveIdentity)

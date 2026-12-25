@@ -25,9 +25,7 @@ export default function VoiceSettings(props: { client: VoiceClient }) {
   // Why the microphone is not simply allowed, from the shell's reason on the permission report.
   const [permission, setPermission] = createSignal<VoicePermission>()
   const observed = observePermission(props.client, setPermission)
-  // The panel reads the microphone again only when the settings change, and a sample that is
-  // still starting when Settings closes would play on.
-  let open = true
+  // The panel reads the microphone again only when the settings change, or on focus once denied.
   const readers = new Set<Parameters<VoiceClient['settings']['subscribe']>[0]>()
   const client: VoiceClient = Object.create(observed, {
     settings: {
@@ -43,19 +41,14 @@ export default function VoiceSettings(props: { client: VoiceClient }) {
         },
       },
     },
-    speak: {
-      value: async (...args: Parameters<VoiceClient['speak']>) => {
-        const speech = await observed.speak(...args)
-        if (!open) void speech.cancel().catch(() => undefined)
-        return speech
-      },
-    },
   })
   const openSettings = microphoneSettingsOpener(props.client)
   const note = () => microphoneNote(permission())
   // Back from System Settings, or with a microphone plugged in: ask again unless it is allowed.
-  const onReturn = () => {
+  const onReturn = (event: Event) => {
     if (document.visibilityState !== 'visible') return
+    // The panel itself asks again here.
+    if (event.type === 'focus' && permission()?.state === 'denied') return
     if (permission()?.state === 'granted' && !note()) return
     for (const reader of readers) reader({ ...observed.settings.read().settings })
   }
@@ -63,7 +56,6 @@ export default function VoiceSettings(props: { client: VoiceClient }) {
     window.addEventListener('focus', onReturn)
     document.addEventListener('visibilitychange', onReturn)
     return () => {
-      open = false
       window.removeEventListener('focus', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
     }

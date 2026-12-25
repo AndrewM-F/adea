@@ -19,6 +19,7 @@ import {
 } from '@adea-ai/auth/desktop'
 
 import { invoke } from './desktop-bridge'
+import { createLiveDesktopSession, type LiveDesktopSessionEvents } from './desktop-live-session'
 import { withShellSessionRefresh } from './desktop-session-refresh'
 import { untrack } from 'solid-js'
 
@@ -78,6 +79,10 @@ export type DesktopRuntime = Readonly<{
     temporaryCredential?: string
   ): AccountDirectoryApiClient
   sessionManager: ReturnType<typeof createDesktopSessionManager>
+  /** The newest credential of `session`'s sign-in, for what is not sent through a client. */
+  liveSession(session: DesktopSession): DesktopSession
+  /** Hears when Adea ends the open sign-in, or this computer signs in again elsewhere. */
+  onSessionChange(events: LiveDesktopSessionEvents): () => void
   temporaryVault: Readonly<{
     clear(): Promise<void>
     load(): Promise<string | null>
@@ -88,23 +93,31 @@ export type DesktopRuntime = Readonly<{
 
 let runtime: DesktopRuntime | undefined
 
-function desktopClientOptions(session?: DesktopSession, temporaryCredential?: string) {
+type LiveSession = ReturnType<typeof createLiveDesktopSession>
+
+function desktopClientOptions(
+  live: LiveSession,
+  session?: DesktopSession,
+  temporaryCredential?: string
+) {
   return {
     // Same-origin through the shell's cloud proxy (apps/desktop/shell/src/cloud-proxy.ts).
     baseUrl: '/api',
     client: 'desktop' as const,
     getDesktopSession: session
-      ? () => ({ credential: session.credential, sessionId: session.sessionId })
+      ? () => ({ credential: live.current(session).credential, sessionId: session.sessionId })
       : undefined,
+    ...(session ? { fetchImpl: live.fetch(() => session) } : {}),
     getTemporaryCredential: temporaryCredential ? () => temporaryCredential : undefined,
   }
 }
 
-function createClient(session?: DesktopSession, temporaryCredential?: string) {
-  return createApiClient(desktopClientOptions(session, temporaryCredential))
+function createClient(live: LiveSession, session?: DesktopSession, temporaryCredential?: string) {
+  return createApiClient(desktopClientOptions(live, session, temporaryCredential))
 }
 
 function createAccountDirectoryClient(
+  live: LiveSession,
   session?: () => DesktopSession | undefined,
   temporaryCredential?: string
 ) {
@@ -121,10 +134,11 @@ function createAccountDirectoryClient(
       ? () => {
           const current = untrack(session)
           return current
-            ? { credential: current.credential, sessionId: current.sessionId }
+            ? { credential: live.current(current).credential, sessionId: current.sessionId }
             : undefined
         }
       : undefined,
+    ...(session ? { fetchImpl: live.fetch(() => untrack(session)) } : {}),
     getTemporaryCredential: temporaryCredential ? () => temporaryCredential : undefined,
   })
 }
@@ -156,10 +170,12 @@ function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
     // validation the same way the packaged shell origin does on the cloud.
     broker: withShellSessionRefresh(
       createDesktopHttpSessionBroker({ cloudOrigin: window.location.origin }),
-      (session) => invoke('desktop_user_session_refresh', { session })
+      (session, refused) =>
+        invoke('desktop_user_session_refresh', { session, ...(refused ? { refused } : {}) })
     ),
     vault: sessionVault,
   })
+  const live = createLiveDesktopSession({ recheck: (refused) => sessionManager.recheck(refused) })
 
   return Object.freeze({
     beginAuthorization: () => authorizationManager.begin(),
@@ -171,9 +187,13 @@ function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
     promptLinkUrl: (payload: string) =>
       `${new URL('/', cloudOrigin).toString()}#prompt/v1/${payload}`,
     guestLinkOrigin: () => new URL(cloudOrigin).origin,
-    createClient,
-    createAccountDirectoryClient,
+    createClient: (session, temporaryCredential) =>
+      createClient(live, session, temporaryCredential),
+    createAccountDirectoryClient: (session, temporaryCredential) =>
+      createAccountDirectoryClient(live, session, temporaryCredential),
     sessionManager,
+    liveSession: live.current,
+    onSessionChange: live.listen,
     temporaryVault,
     getUserVersion: () => invoke<string>('adea_app_version'),
   })

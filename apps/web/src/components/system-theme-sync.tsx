@@ -19,6 +19,7 @@ import {
   type SystemThemeSnapshot,
 } from '@adea-ai/workspace-ui/system-theme'
 import { createEffect, onCleanup } from 'solid-js'
+import { takeAdoptedSelection } from '../lib/adopted-appearance'
 import { setDesktopColorScheme } from '../lib/desktop-color-scheme'
 import { watchDesktopSystemTheme } from '../lib/desktop-system-theme'
 import { watchTerminalAppearance } from '../lib/desktop-terminal-appearance'
@@ -64,7 +65,10 @@ export function SystemThemeSync() {
     }
   )
   createEffect(followed, (current) => {
-    const follow = followAfterSelectionChange(current, ours)
+    // Another window's choice is not one made here; it saved whether to follow along with it.
+    const follow = takeAdoptedSelection(current)
+      ? undefined
+      : followAfterSelectionChange(current, ours)
     ours = current
     if (follow === undefined || follow === followSystemTheme()) return
     applied = undefined

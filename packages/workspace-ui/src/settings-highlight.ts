@@ -6,7 +6,7 @@
 
 /** How long the row stays marked. */
 const FLASH_MS = 1600
-/** How long to wait for a section that is still loading. */
+/** How long to wait for a section that is still loading, and to follow its row as it does. */
 const WAIT_MS = 3000
 
 const normalize = (text: string | null) => (text ?? '').replaceAll(/\s+/g, ' ').trim().toLowerCase()
@@ -37,9 +37,15 @@ function focusSetting(target: HTMLElement): void {
   ;(control ?? target).focus({ preventScroll: true })
 }
 
+/** Centres the row, or a section's heading: a section can be taller than the page. */
+function bringIntoView(target: HTMLElement): void {
+  const anchor = (target.matches('section') && target.querySelector('h2')) || target
+  anchor.scrollIntoView({ block: 'center', behavior: 'auto' })
+}
+
 function mark(target: HTMLElement, focus: boolean): void {
   if (focus) focusSetting(target)
-  target.scrollIntoView({ block: 'center', behavior: 'auto' })
+  bringIntoView(target)
   target.dataset.settingHighlighted = 'true'
   target.animate?.(
     [
@@ -55,36 +61,37 @@ function mark(target: HTMLElement, focus: boolean): void {
 
 /**
  * Marks the setting named `label` once `section`'s own page shows it: the page being left can hold
- * a row of the same name. Returns a function that stops waiting. With `focus`, keyboard focus moves
- * to the setting's control too. When the label never appears (a renamed row), nothing happens: the
- * section is still open.
+ * a row of the same name. While the page is still loading, parts that arrive above the row push it
+ * out of view or draw it anew, so it is brought back until the person acts or the wait ends.
+ * Returns a function that stops. With `focus`, keyboard focus moves to the setting's control too.
+ * When the label never appears (a renamed row), nothing happens: the section is still open.
  */
 export function highlightSetting(
   label: string,
   section: string,
   options: Readonly<{ focus?: boolean }> = {}
 ): () => void {
-  const focus = options.focus === true
-  const find = () => {
+  let marked: HTMLElement | undefined
+  const show = () => {
     const page = document.querySelector(`[role="tabpanel"][id$="-content-${section}"]`)
-    return page && findSettingTarget(label, page)
-  }
-  const found = find()
-  if (found) {
-    mark(found, focus)
-    return () => undefined
-  }
-  const observer = new MutationObserver(() => {
-    const target = find()
+    const target = page && findSettingTarget(label, page)
     if (!target) return
-    stop()
+    if (target === marked) return bringIntoView(target)
+    // A row drawn anew takes the focus its first drawing had, unless it has moved on.
+    const focus = options.focus === true && (!marked || document.activeElement === document.body)
+    marked = target
     mark(target, focus)
-  })
-  const timer = window.setTimeout(() => stop(), WAIT_MS)
+  }
+  const observer = new MutationObserver(show)
+  const timer = window.setTimeout(stop, WAIT_MS)
+  const input = ['wheel', 'pointerdown', 'keydown'] as const
   function stop() {
     observer.disconnect()
     window.clearTimeout(timer)
+    for (const kind of input) window.removeEventListener(kind, stop, true)
   }
+  for (const kind of input) window.addEventListener(kind, stop, true)
   observer.observe(document.body, { childList: true, subtree: true })
+  show()
   return stop
 }

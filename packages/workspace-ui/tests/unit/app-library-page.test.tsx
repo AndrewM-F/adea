@@ -38,7 +38,7 @@ test('the App Library footer keeps the reorder hint and plugins note in one row'
   const footer = document.querySelector('.workspace-app-library__footer')!
   const lines = [...footer.children].map((child) => child.textContent?.trim())
   // Exactly the two visible lines share the row; the live region sits outside it.
-  expect(lines).toEqual(['Drag to reorder.', 'Plugins, skills and connectors live in Plugins.'])
+  expect(lines).toEqual(['Drag to reorder.', 'Skills for your agents live in Plugins.'])
   expect(footer.lastElementChild?.classList.contains('workspace-app-library__footer-note')).toBe(
     true
   )
@@ -200,6 +200,52 @@ test('a search that finds only apps to install does not also say that nothing ma
   expect(document.querySelector('.workspace-app-library__empty')).toBeNull()
   await mount('nothing at all')
   expect(document.querySelector('.workspace-app-library__empty')).not.toBeNull()
+})
+
+test('an app with no view of its own shows its name, not a button that opens nothing', async () => {
+  const { registerApps, unregisterApp } = await import('@adea-ai/app-sdk/registry')
+  const { defineApp, fullWidth } = await import('@adea-ai/app-sdk/define')
+  const { setWorkspaceAppEnabled } = await import('../../src/workspace-apps')
+  const { Package } = await import('@lucide/solid')
+  const id = 'dev.example.card'
+  registerApps(
+    [
+      defineApp({
+        id,
+        name: 'Card only',
+        description: 'Only a Home card.',
+        icon: Package,
+        surface: 'dev',
+        layout: fullWidth,
+        widgets: [{ id: 'today', title: 'Today', icon: Package, body: async () => () => null }],
+      }),
+    ],
+    'installed'
+  )
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AppLibraryPage
+        focusSearchRequest={0}
+        focusSearchRequestHandled={0}
+        onFocusSearchRequestHandled={() => {}}
+        preferences={setWorkspaceAppEnabled(defaultRailPreferences, id, true)}
+        onReorder={() => ''}
+        onSetEnabled={() => {}}
+        onOpen={() => {}}
+        onReset={() => {}}
+      />
+    ),
+    root
+  )
+  try {
+    expect(document.querySelector('[aria-label="Open Agent"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Disable Card only"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Open Card only"]')).toBeNull()
+  } finally {
+    unregisterApp(id)
+  }
 })
 
 const settle = async () => {

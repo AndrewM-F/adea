@@ -139,6 +139,7 @@ describe('acceptance-only worker entry', () => {
       'cortana_add_on_review',
       'cortana_add_on_install',
       'cortana_add_on_update',
+      'cortana_add_on_reinstall',
       'desktop_file_stream_open',
       'desktop_folder_pick',
       'dev.files.openExternal',

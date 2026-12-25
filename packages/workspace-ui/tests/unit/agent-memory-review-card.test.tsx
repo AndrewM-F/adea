@@ -11,6 +11,8 @@ const { createSignal } = await import('solid-js')
 const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { AgentMemoryReviewCard } = await import('../../src/agent-memory-review-card')
+const { agentMemoryDecided, agentMemoryDecisions, agentMemoryService } =
+  await import('../../src/agent-memory-service')
 const { promisesSettled, until } = await import('./until')
 type Service = import('../../src/agent-memory-section').AgentMemoryService
 type View = import('../../src/agent-memory-section').AgentMemoryView
@@ -144,6 +146,32 @@ test('a poll that reports the same turn state reads no memory again', async () =
   expect(reads).toBe(2)
 })
 
+test('deciding a proposal moves on to the next, then to the message field', async () => {
+  let proposals = [
+    proposal('p1', 'Tea, not coffee', 'topic-1'),
+    proposal('p2', 'Ships on Friday', 'topic-1'),
+  ]
+  const field = document.createElement('textarea')
+  field.id = 'composer-topic-1'
+  document.body.append(field)
+  const view = mount({
+    list: async () => ({ memory: [], proposals }),
+    review: async (_agent, id) => {
+      proposals = proposals.filter((entry) => entry.id !== id)
+      return { memory: [], proposals }
+    },
+  })
+  const named = (name: string) =>
+    view.host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)
+  await until(() => named('Save: Tea, not coffee') !== null, 'buttons that say what they save')
+  const save = named('Save: Tea, not coffee')!
+  save.focus()
+  save.click()
+  await until(() => document.activeElement === named('Reject: Ships on Friday'), 'the next one')
+  named('Reject: Ships on Friday')!.click()
+  await until(() => document.activeElement === field, 'the message field')
+})
+
 const fact = (id: string, text: string) => ({
   id,
   text,
@@ -273,4 +301,27 @@ test('a double click on Save keeps one fact, not the next that moves under it', 
   } finally {
     view.dispose()
   }
+})
+
+test('a proposal decided in Needs you leaves the card at once, and one decided here is told', async () => {
+  let kept = [proposal('p1', 'Tea, not coffee', 'topic-1'), proposal('p2', 'Metric', 'topic-1')]
+  const client = {
+    listAgentMemory: async () => ({ memory: [], proposals: kept }),
+    reviewAgentMemory: async (_workspace: string, _agent: string, id: string) => {
+      kept = kept.filter((entry) => entry.id !== id)
+      return { memory: [], proposals: kept }
+    },
+  }
+  const view = mount(agentMemoryService(client as never, () => 'w1'))
+  await until(() => view.host.textContent!.includes('Tea, not coffee'), 'the proposals')
+  // Needs you sends its answer with the client itself.
+  await client.reviewAgentMemory('w1', 'agent-ada', 'p1')
+  agentMemoryDecided()
+  await until(() => !view.host.textContent!.includes('Tea, not coffee'), 'the decided one to go')
+  expect(view.host.textContent).toContain('Metric')
+
+  const before = agentMemoryDecisions()
+  view.button('Save')!.click()
+  await until(() => !view.host.textContent!.includes('Metric'), 'the other one to go')
+  expect(agentMemoryDecisions()).toBeGreaterThan(before)
 })

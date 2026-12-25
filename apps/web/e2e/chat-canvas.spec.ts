@@ -1337,12 +1337,17 @@ test.describe('handoff evidence follows the displayed thread', () => {
   })
 
   test('loaded history changes the window completeness the strip reports', async ({ page }) => {
-    await openCanvas(page, 'history', { query: '&chatHandoff=1' })
+    await openCanvas(page, 'history', { query: '&chatHandoff=1&chatHoldHistory=1' })
     await expect(page.getByText(/counts are lower bounds/)).toBeVisible()
-    const load = page.getByRole('button', { name: 'Load earlier messages' })
-    await expect(older(page).or(load)).toBeVisible()
     // The scroller may already have asked; a click then has nothing to press.
-    await load.click({ timeout: 2_000 }).catch(() => undefined)
+    await page
+      .getByRole('button', { name: 'Load earlier messages' })
+      .click({ timeout: 2_000 })
+      .catch(() => undefined)
+    await page.waitForFunction(
+      () => (window as { chatHistoryAttempts?: number }).chatHistoryAttempts
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event('chat-visual:history')))
     await expect(older(page)).toHaveCount(1)
     await expect(page.getByText(/counts are lower bounds/)).toHaveCount(0)
   })

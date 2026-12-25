@@ -115,6 +115,28 @@ test('each card’s Start is named with its task', async () => {
   ])
 })
 
+test('the board adds no second landmark named as the page around it', async () => {
+  mountBoard([task('a')])
+  await settle()
+  const heading = document.querySelector('h1')!
+  expect(heading.textContent).toBe('Kanban')
+  expect(heading.closest('section, main, [role="region"]')).toBeNull()
+})
+
+test('the filter’s result is said by a region that was there before it', async () => {
+  mountBoard([task('a'), task('b')])
+  await settle()
+  const result = document.querySelector('[data-board-filter-result][role="status"]')!
+  expect(result.textContent).toBe('')
+
+  const search = document.querySelector<HTMLInputElement>('[aria-label="Filter tasks"]')!
+  search.value = 'Task b'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  expect(result.isConnected).toBe(true)
+  expect(result.textContent).toBe('1 of 2 tasks')
+})
+
 test('the second click of a double-click does not start the card that moved up', async () => {
   const board = mountBoard([task('a'), task('b')])
   await settle()

@@ -52,7 +52,10 @@ function LineNumber(props: {
   }
   return (
     <span class="dev-scm-diff__num">
-      <Show when={props.commentable && anchor() && number() !== undefined} fallback={number()}>
+      <Show
+        when={props.commentable && anchor() && number() !== undefined}
+        fallback={<span class="px-1.5 text-2xs">{number()}</span>}
+      >
         <Button
           type="button"
           variant="ghost"

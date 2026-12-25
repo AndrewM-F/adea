@@ -1,5 +1,9 @@
 import type { RailPreferencesV1 } from '@adea-ai/workspace-ui/rail-preferences'
-import { resolveWorkspaceApp, type WorkspaceAppId } from '@adea-ai/workspace-ui/workspace-apps'
+import {
+  findWorkspaceApp,
+  resolveWorkspaceApp,
+  type WorkspaceAppId,
+} from '@adea-ai/workspace-ui/workspace-apps'
 import { registerBuiltInApps } from '@adea-ai/apps/registry'
 
 // Apps are listed from the SDK registry; the built-in ones register once, here or in the shell.
@@ -36,6 +40,23 @@ export type AppLibraryNavigationInput = Readonly<{
 }>
 
 /**
+ * Whether the requested destination is an installed app that is on in the rail and hasn't loaded in
+ * this window yet: a restart or a link opens before the apps register. `starting` is true
+ * until that app's own first load ends.
+ */
+export function awaitsInstalledApp(
+  input: AppLibraryNavigationInput & Readonly<{ starting: boolean }>
+): boolean {
+  const { preferences, requestedAppId, starting } = input
+  return (
+    starting &&
+    !findWorkspaceApp(requestedAppId) &&
+    preferences.order.includes(requestedAppId) &&
+    !preferences.hidden.includes(requestedAppId)
+  )
+}
+
+/**
  * What a recorded preference change does to the destination.
  *
  * The App Library stays open across the change: enabling or hiding an app is a
@@ -69,12 +90,14 @@ export function appLibraryNavigationForRequestedView(
 /**
  * The recovery pass. A destination that no longer resolves, or one that no
  * longer matches the request, is rewritten; the App Library is a real
- * destination and is never dismissed by the recovery itself.
+ * destination and is never dismissed by the recovery itself. An installed app that is still loading
+ * is waited for, not replaced.
  */
 export function appLibraryNavigationForRecovery(
-  input: AppLibraryNavigationInput & Readonly<{ libraryOpen: boolean }>
+  input: AppLibraryNavigationInput & Readonly<{ libraryOpen: boolean; starting?: boolean }>
 ): AppLibraryNavigation {
   if (input.libraryOpen) return { kind: 'stay' }
+  if (awaitsInstalledApp({ ...input, starting: input.starting ?? false })) return { kind: 'stay' }
   const destination = resolveWorkspaceApp(input.preferences, input.requestedAppId)
   if (!destination) return { kind: 'open-library', replace: true }
   if (destination.id !== input.requestedAppId)

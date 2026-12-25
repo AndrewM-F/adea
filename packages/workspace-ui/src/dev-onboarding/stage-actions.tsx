@@ -12,6 +12,8 @@ export function StageActions(props: {
   onPrimary: () => void
   disabled?: boolean
   busy?: boolean
+  /** The primary button, for a stage that gives it focus. */
+  primaryRef?: (element: HTMLButtonElement) => void
   /** Why the primary action is off, said beside it. */
   note?: string | undefined
 }): JSX.Element {
@@ -40,6 +42,7 @@ export function StageActions(props: {
         )}
       </Show>
       <Button
+        ref={(element) => props.primaryRef?.(element)}
         type="button"
         size="sm"
         disabled={props.disabled || props.busy}

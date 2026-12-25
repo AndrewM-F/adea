@@ -1300,17 +1300,27 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // / 199,639; utility panes 619,423 / 223,237; terminal 1,173,484 / 375,790; editor 930,466 /
   // 329,625; location pane 18,856 / 7,973. Each cap is about 1% over its measurement; startup gzip
   // takes 0.5% and the shared utility host keeps its cap.
-  total: { rawBytes: 9_950_000, gzipBytes: 3_426_000, fileCount: 880 },
-  startup: { rawBytes: 1_430_538, gzipBytes: 516_000 },
+  // The code that takes queued tasks, posts Octy's brief and carries linked agents' messages loads
+  // after Chat's first paint. Measured on Linux with `bun apps/desktop/scripts/client.ts` over main
+  // 0804eca1: Chat 340,796 / 131,801, total 9,869,366 / 3,401,463 / 879. Chat's caps are about 1%
+  // over it.
+  // The second Dec 25 set of Home and notification fixes, on batch twenty-two: 885 files; Virtual
+  // 154,386 raw, for the questions a turn asks. Only the file count and Virtual grow.
+  // The last Dec 25 sets together: accessibility, Dev View, first run, Settings, App Library, data
+  // safety and sandboxes. Measured on Linux with `bun apps/desktop/scripts/client.ts`: 9,971,772 /
+  // 3,442,286 / 898; startup 518,622 gzip; Chat 347,640 / 134,200; editor 950,644 / 337,606. The
+  // caps that grow leave under 1% of room.
+  total: { rawBytes: 9_995_000, gzipBytes: 3_450_000, fileCount: 905 },
+  startup: { rawBytes: 1_430_538, gzipBytes: 520_000 },
   views: {
-    virtual: { rawBytes: 153_500, gzipBytes: 60_500 },
-    chat: { rawBytes: 414_500, gzipBytes: 158_700 },
+    virtual: { rawBytes: 155_000, gzipBytes: 61_300 },
+    chat: { rawBytes: 349_500, gzipBytes: 135_000 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_450 },
     devShell: { rawBytes: 544_700, gzipBytes: 201_700 },
     devUtilityPanes: { rawBytes: 625_700, gzipBytes: 225_500 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
     devTerminal: { rawBytes: 1_185_300, gzipBytes: 379_600 },
-    devEditor: { rawBytes: 939_800, gzipBytes: 333_000 },
+    devEditor: { rawBytes: 953_500, gzipBytes: 339_000 },
     devLocationPane: { rawBytes: 19_100, gzipBytes: 8_100 },
   },
 }

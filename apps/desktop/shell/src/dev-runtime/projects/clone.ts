@@ -50,6 +50,7 @@ import {
 export { admitCloneRemote } from './clone-policy'
 import { discoverWorktrees } from '../worktrees/discovery'
 import { WorktreeError } from '../worktrees/errors'
+import { flushTree } from '../worktrees/flush-tree'
 import { GitChildKilledError, runGit, type GitRunResult } from '../worktrees/git-run'
 import { identityOfPath } from '../worktrees/identity'
 import type { WorktreeService } from '../worktrees/service'
@@ -206,7 +207,7 @@ export function createManagedCloneAuthority(input: {
       throw new WorktreeError(
         code,
         code === 'auth_required'
-          ? 'the remote refused authentication for the clone'
+          ? 'no such repository, or it is private and needs a sign-in'
           : code === 'not_found'
             ? 'the remote repository was not found'
             : 'the remote could not be reached for the clone'
@@ -469,13 +470,19 @@ export function createManagedCloneAuthority(input: {
    * branches, so it opens without the remote. A clone that cannot be read or saved is kept.
    */
   async function saveUnpushedWork(clone: string, repoId: string): Promise<void> {
+    // Only the last stash has a ref: the ones before it are named here, or no bundle holds them.
+    if ((await localGit(clone, ['rev-parse', '-q', '--verify', 'refs/stash'])).exitCode === 0) {
+      const stashes = await localGitChecked(clone, ['rev-list', '--walk-reflogs', 'refs/stash'])
+      for (const [at, sha] of stashes.stdout.trim().split('\n').entries())
+        await localGitChecked(clone, ['update-ref', `refs/adea/stash/${at}`, sha])
+    }
+    // A tag may have been made here, so it does not prove that the remote has its commit.
     const unpushed = await localGitChecked(clone, [
       'rev-list',
       '--max-count=1',
       '--all',
       '--not',
       '--remotes',
-      '--tags',
     ])
     if (unpushed.stdout.trim() === '') return
     const handoff = join(input.dataDir, 'dev-runtime', 'worktrees', 'handoff')
@@ -491,6 +498,7 @@ export function createManagedCloneAuthority(input: {
         'the managed clone has commits that were never pushed, and they could not be saved'
       )
     chmodSync(bundle, 0o600)
+    await flushTree(handoff)
     log('repo.managed_clone_unpushed_saved', repoId, 'granted')
   }
 

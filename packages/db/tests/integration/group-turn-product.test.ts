@@ -199,6 +199,32 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       principal,
       input(f, agentId, dispatchRevision)
     )
+  const setRole = (f: Fixture, role: 'admin' | 'member') =>
+    connection.db
+      .update(schema.workspaceMemberships)
+      .set({ role })
+      .where(
+        and(
+          eq(schema.workspaceMemberships.workspaceId, f.workspace.id),
+          eq(schema.workspaceMemberships.userId, f.member.userId)
+        )
+      )
+  /** A plain member's turn: they asked as an admin and were made a member since. */
+  const askedBeforeDemotion = async (
+    f: Fixture,
+    requestedPayer?: Parameters<typeof addressGroupTurn>[4]['requestedPayer']
+  ) => {
+    const own = await f.post(f.member, 'lead, please answer')
+    await setRole(f, 'admin')
+    const asked = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
+      agentId: f.lead.id,
+      dispatchRevision: 1,
+      ...(requestedPayer ? { requestedPayer } : {}),
+      triggerMessageId: own.id,
+    })
+    await setRole(f, 'member')
+    return { asked, own }
+  }
   const intentCount = async (f: Fixture) =>
     (
       await connection.db
@@ -894,28 +920,44 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
   })
 
   T(
-    'an admitted member may ask an Agent in this group, and the turn runs as the member',
+    'a plain member in the group is refused by name before anything is recorded; an admin is not',
     async () => {
       const f = await fixture()
       const own = await f.post(f.member, 'lead, please answer')
-      const asked = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
-        agentId: f.lead.id,
-        dispatchRevision: 1,
-        requestedPayer: { fundingSource: 'byo_api' },
-        triggerMessageId: own.id,
+      const ask = () =>
+        addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
+          agentId: f.lead.id,
+          dispatchRevision: 1,
+          triggerMessageId: own.id,
+        })
+      await expect(ask()).rejects.toMatchObject({
+        name: 'AddressedTurnError',
+        reason: 'turn_runtime_not_permitted',
       })
+      expect(await claimCount(f)).toBe(0)
+      expect(await intentCount(f)).toBe(0)
+      await setRole(f, 'admin')
+      expect((await ask()).dispatch).toBe('admitted')
+    }
+  )
+
+  T(
+    'a turn runs as the person who asked, who may finish it after becoming a plain member',
+    async () => {
+      const f = await fixture()
+      const { asked, own } = await askedBeforeDemotion(f, { fundingSource: 'byo_api' })
       expect(asked.dispatch).toBe('admitted')
       expect(asked.turn.addresserUserId).toBe(f.member.userId)
       const [intent] = await connection.db
         .select()
         .from(schema.leadTurnIntents)
         .where(eq(schema.leadTurnIntents.id, asked.turn.leadTurnIntentId!))
-      // The member is the turn's actor and payer chooser: nothing runs as the Agent's owner.
+      // The asker is the turn's actor and payer chooser: nothing runs as the Agent's owner.
       expect(intent).toMatchObject({
         actorUserId: f.member.userId,
         requestedFundingSource: 'byo_api',
       })
-      // The owner cannot drive the member's turn; the member can, end to end.
+      // The owner cannot drive the asker's turn; the asker can, end to end.
       await expect(drive(f, intent!.id, 'running')).rejects.toThrow()
       const messageId = await (await complete(f, intent!.id, connection.db, f.member))()
       const [published] = await connection.db
@@ -971,12 +1013,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
   T('taking a person out of the group ends their live turns, and nobody else’s', async () => {
     for (const remove of ['revoke', 'roster'] as const) {
       const f = await fixture()
-      const own = await f.post(f.member, 'lead, please answer')
-      const theirs = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
-        agentId: f.lead.id,
-        dispatchRevision: 1,
-        triggerMessageId: own.id,
-      })
+      const { asked: theirs } = await askedBeforeDemotion(f)
       const ours = await address(f, f.lead.id)
       if (remove === 'revoke')
         await revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
@@ -1023,12 +1060,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
 
   T("a member's late result after their removal is held, never published", async () => {
     const f = await fixture()
-    const own = await f.post(f.member, 'lead, please answer')
-    const asked = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
-      agentId: f.lead.id,
-      dispatchRevision: 1,
-      triggerMessageId: own.id,
-    })
+    const { asked } = await askedBeforeDemotion(f)
     const publish = await complete(f, asked.turn.leadTurnIntentId!, connection.db, f.member)
     await revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
       grantId: 'gra_member',

@@ -208,11 +208,13 @@ export function AgentPicker(props: {
                 <Section title="External" shown={external().length > 0}>
                   {agentRows(external())}
                 </Section>
-                <Show when={found().length + groups().length + places().length === 0}>
-                  <p class="text-muted-foreground py-6 text-center text-sm">
-                    {query().trim() ? 'No matches' : 'No agents yet'}
-                  </p>
-                </Show>
+                <div role="status" class="empty:sr-only">
+                  <Show when={found().length + groups().length + places().length === 0}>
+                    <p class="text-muted-foreground py-6 text-center text-sm">
+                      {query().trim() ? 'No matches' : 'No agents yet'}
+                    </p>
+                  </Show>
+                </div>
               </Match>
             </Switch>
           </div>

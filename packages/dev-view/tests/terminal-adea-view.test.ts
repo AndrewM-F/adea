@@ -362,6 +362,22 @@ describe('block tracker', () => {
     expect(second!.element.style.translate).toBe('0 -9px')
   })
 
+  // A shell's greeting, or a line left with Ctrl+C, had the next block's border drawn through it.
+  test('a frame under a row with text starts at its own row and ends where it did', () => {
+    const fake = fakeTerminal(['Welcome to fish', 'ls', 'a.txt', '', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'S', shell: 'fish', promptMode: 'adea' })
+    fake.moveTo(1)
+    tracker.apply({ kind: 'A' })
+    fake.moveTo(2)
+    tracker.apply({ kind: 'C', command: 'ls' })
+    fake.moveTo(3)
+    tracker.apply({ kind: 'D', exitCode: 0 })
+    const [frame] = fake.live()
+    expect(frame!.element.style.translate).toBe('')
+    expect(frame!.element.style.height).toBe('45px')
+  })
+
   test('shell prompt mode keeps every frame on its rows', () => {
     const fake = fakeTerminal(['ls', 'a.txt', 'pwd', ''])
     const tracker = createBlockTracker(fake.terminal)
@@ -775,6 +791,31 @@ describe('harness launch menu', () => {
         command: 'env CLAUDE_CODE_NO_FLICKER=1 claude --dangerously-skip-permissions',
       },
     ])
+  })
+
+  // An install from this menu lands in ~/.local/bin, which the open shell may not search: the bare
+  // name answered "No such file or directory".
+  test('a harness found outside PATH is started by its own file', () => {
+    const claude = {
+      family: 'claude-code',
+      displayName: 'Claude Code',
+      executableIdentity: '/Users/me/.local/share/claude/versions/2.1.334',
+    }
+    const command = (executableLabel: string) =>
+      launchableHarnesses([{ ...claude, executableLabel }], FULLSCREEN)[0]?.command
+    expect(command('claude (home)')).toBe(
+      'env CLAUDE_CODE_NO_FLICKER=1 /Users/me/.local/share/claude/versions/2.1.334'
+    )
+    expect(command('claude (path)')).toBe('env CLAUDE_CODE_NO_FLICKER=1 claude')
+    expect(
+      launchableHarnesses([
+        {
+          family: 'pi',
+          executableIdentity: '/Users/a b/.bun/bin/pi',
+          executableLabel: 'pi (home)',
+        },
+      ])[0]?.command
+    ).toBe("'/Users/a b/.bun/bin/pi'")
   })
 })
 

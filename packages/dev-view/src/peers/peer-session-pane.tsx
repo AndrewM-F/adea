@@ -3,6 +3,7 @@
  * runs on that machine; this pane shows its terminals and types into them. The header says where
  * the session runs, so a terminal here is never mistaken for one on this computer.
  */
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import '@adea-ai/app-ui/dev-view.css'
 import type { TerminalRecord } from '@adea-ai/types/dev-runtime'
 import {
@@ -19,21 +20,17 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
-import { For, Show, Loading, createSignal, lazy } from 'solid-js'
+import { For, Show, Loading, createSignal } from 'solid-js'
 
+import { keepingFocus } from '../terminal/keeping-focus'
 import { DevEmptyView } from '../dev-empty-view'
+import { RuntimeTerminalPane } from '../terminal/lazy-terminal-pane'
 import { terminalStatusLabel } from '../locations/location-controller'
 import type { DevRuntimeService } from '../platform'
 import type { DevNavPeerTarget } from '../sidebar/dev-nav-model'
 import { createPeerSessionController } from './peer-session-controller'
 import { PeerPreviewPorts } from './peer-preview-ports'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
-
-const RuntimeTerminalPane = lazy(() =>
-  import('../terminal/runtime-terminal-pane').then((module) => ({
-    default: module.RuntimeTerminalPane,
-  }))
-)
 
 export type PeerSessionPaneProps = Readonly<{
   runtime: DevRuntimeService
@@ -62,6 +59,8 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
     controller.terminals().find((terminal) => terminal.id === controller.selectedId())
   const [closeTarget, setCloseTarget] = createSignal<TerminalRecord>()
 
+  let newButton: HTMLButtonElement | undefined
+  let closeButton: HTMLButtonElement | undefined
   return (
     <section
       class="dev-location flex h-full min-h-0 flex-col"
@@ -103,17 +102,18 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
       </Show>
 
       <Toolbar class="mx-3 mb-2 flex-wrap" aria-label="Terminals">
-        <For each={controller.terminals()}>
+        {/* By id, so a status that changes never redraws the button the keyboard is on. */}
+        <For each={controller.terminals()} keyed={(terminal) => terminal.id}>
           {(terminal, index) => (
             <ToolbarButton
               type="button"
               size="sm"
-              variant={controller.selectedId() === terminal.id ? 'secondary' : 'outline'}
-              aria-pressed={controller.selectedId() === terminal.id ? 'true' : 'false'}
-              onClick={() => controller.select(terminal.id)}
+              variant={controller.selectedId() === terminal().id ? 'secondary' : 'outline'}
+              aria-pressed={controller.selectedId() === terminal().id ? 'true' : 'false'}
+              onClick={() => controller.select(terminal().id)}
             >
               Terminal {index() + 1}
-              <Show when={terminalStatusLabel(terminal.agentStatus)}>
+              <Show when={terminalStatusLabel(terminal().agentStatus)}>
                 {(label) => <span class="ms-1 text-xs text-muted-foreground">{label()}</span>}
               </Show>
             </ToolbarButton>
@@ -124,7 +124,10 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
           size="sm"
           variant="outline"
           disabled={controller.busy() || !operate()}
-          onClick={() => void controller.newTerminal()}
+          ref={(element: HTMLButtonElement) => {
+            newButton = element
+          }}
+          onClick={() => void keepingFocus(controller.newTerminal)}
         >
           New terminal
         </ToolbarButton>
@@ -134,6 +137,9 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
             size="sm"
             variant="outline"
             disabled={!selected() || controller.busy()}
+            ref={(element: HTMLButtonElement) => {
+              closeButton = element
+            }}
             onClick={() => setCloseTarget(selected())}
           >
             Close terminal
@@ -166,7 +172,13 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
               onClick={() => {
                 const terminal = closeTarget()
                 setCloseTarget(undefined)
-                if (terminal) void controller.closeTerminal(terminal, operate)
+                if (!terminal) return
+                // Close terminal is off once no terminal is left.
+                void controller
+                  .closeTerminal(terminal, operate)
+                  .finally(() =>
+                    focusWhenDrawn(() => (closeButton?.disabled ? newButton : closeButton))
+                  )
               }}
             >
               Close terminal

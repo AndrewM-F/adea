@@ -22,6 +22,7 @@ import type { RoamCallOp, RoamConnection, RoamWatchOp } from '@adea-ai/types/roa
 import {
   generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
+  openAuthenticatedRelayResult,
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyPairFromSeed,
   sealAuthenticatedRelayCommand,
@@ -447,6 +448,7 @@ describe('Dev work on a directly paired machine', () => {
       'peer.terminal.write',
       // Remote control (adea#407): answering a prompt, follow-ups and the default launch.
       'dev.session.answerHarnessApproval',
+      'dev.session.answerHarnessQuestion',
       'dev.session.followUps',
       'dev.session.launchDefault',
     ] as const)
@@ -472,6 +474,7 @@ describe('Dev work on a directly paired machine', () => {
     b.grants.revoke(grant!.id)
     for (const operation of [
       'dev.session.answerHarnessApproval',
+      'dev.session.answerHarnessQuestion',
       'dev.session.followUps',
       'dev.session.launchDefault',
     ] as const)
@@ -700,7 +703,9 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
       sender: (typeof senders)[number],
       issuedAt: Date,
       lifetimeMs = PEER_DEV_COMMAND_LIFETIME_MS,
-      payloadSchemaVersion = 1
+      payloadSchemaVersion = 1,
+      request: unknown = ask('peer.hello'),
+      returnKey?: Awaited<ReturnType<typeof generateRelayEncryptionKeyPair>>
     ) =>
       sealAuthenticatedRelayCommand({
         recipient: { keyId: encryption.keyId, publicKey: encryption.publicKey },
@@ -715,10 +720,10 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
           JSON.stringify({
             method: 'POST',
             path: PEER_DEV_REQUEST_PATH,
-            body: ask('peer.hello'),
+            body: request,
           })
         ),
-        returnKey: await generateRelayEncryptionKeyPair(),
+        returnKey: returnKey ?? (await generateRelayEncryptionKeyPair()),
         sender: { keyId: sender.keyId, principalId: 'user:1', privateKey: sender.privateKey },
       })
     const handler = (
@@ -728,10 +733,11 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
         replay?: ReturnType<typeof createPersistentReplayStore>
         host?: PeerDevHost
         payloadSchemaVersion?: number
+        keyring?: () => Promise<AuthorizedSenderKeyring>
       }>
     ) =>
       createDirectDevHandler({
-        keyring: async () => keyring,
+        keyring: options.keyring ?? (async () => keyring),
         workspaceId: WORKSPACE,
         deviceId: 'dev',
         principalId: 'user:1',
@@ -745,7 +751,7 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
           ? { payloadSchemaVersion: options.payloadSchemaVersion }
           : {}),
       })
-    return { dir, senders, seal, grants, handler }
+    return { dir, senders, seal, grants, handler, keyring }
   }
   const sealed = async (
     setup: Awaited<ReturnType<typeof handlerSetup>>,
@@ -811,6 +817,55 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
       body: { code: 'RELAY_ENVELOPE_REPLAYED' },
     })
     expect(statSync(replayPath).mode & 0o777).toBe(0o600)
+  })
+
+  test('a change the app had when something failed may have run; a read is asked again', async () => {
+    const setup = await handlerSetup(63)
+    const at = new Date()
+    const answered = async (operation: string, failing: 'host' | 'keyring') => {
+      let had = false
+      const handle = setup.handler({
+        startedAt: new Date(at.getTime() - 1_000),
+        now: () => new Date(),
+        keyring: async () => {
+          if (had && failing === 'keyring') throw new Error('EIO')
+          return setup.keyring
+        },
+        host: async () => {
+          had = true
+          if (failing === 'host') throw new Error('the audit log is full')
+          return { status: 200, body: { ok: true } }
+        },
+      })
+      const returnKey = await generateRelayEncryptionKeyPair()
+      const command = await setup.seal(
+        setup.senders[0]!,
+        new Date(),
+        undefined,
+        undefined,
+        ask(operation),
+        returnKey
+      )
+      const answer = await handle(JSON.stringify(command))
+      expect(had).toBe(true)
+      if (failing === 'keyring') return answer
+      expect(answer.status).toBe(200)
+      const opened = await openAuthenticatedRelayResult({
+        envelope: answer.body,
+        command,
+        keyring: setup.keyring,
+        returnPrivateKey: returnKey.privateKey,
+        now: new Date(),
+      })
+      return JSON.parse(new TextDecoder().decode(opened.plaintext)) as typeof answer
+    }
+    for (const failing of ['host', 'keyring'] as const) {
+      expect(await answered('dev.session.create', failing)).toMatchObject({
+        status: 502,
+        body: { code: 'RELAY_OUTCOME_UNKNOWN' },
+      })
+      expect((await answered('dev.session.list', failing)).status).toBe(503)
+    }
   })
 
   test('one machine holds at most six requests open, from however many addresses (round-2 N4)', async () => {
@@ -1196,6 +1251,27 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     const body = { runtimeSessionId: 'sandbox', worktreeId: 'checkout' }
     expect(await host(request(body), caller)).toMatchObject({ body: { ok: true } })
     expect(seen[0]?.body).toEqual(body)
+  })
+
+  test('a prompt or a question is answered by a person, never by Octy', async () => {
+    const seen: string[] = []
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'Server B',
+      dispatch: async (command) => {
+        seen.push(command.operation)
+        throw new Error('Octy never reaches the Dev Runtime with an answer')
+      },
+    })
+    const octy: PeerDevCaller = { ...caller, peerId: `octy:${SCOPE_B.workspaceId}` }
+    for (const operation of [
+      'dev.session.answerHarnessApproval',
+      'dev.session.answerHarnessQuestion',
+    ] as const)
+      expect(await host({ v: 1, operation, body: {} }, octy)).toMatchObject({
+        body: { ok: false, error: { code: 'unauthorized' } },
+      })
+    expect(seen).toEqual([])
   })
 
   test('runs each request in its own scope with fresh ids, never one the peer named', async () => {

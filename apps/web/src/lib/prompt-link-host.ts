@@ -35,12 +35,17 @@ export function watchPromptLinks(
   onLink: (result: PromptLinkResult) => void
 ): () => void {
   let alive = true
+  let given = false
   const read = () =>
-    void takePromptLink(win).then((result) => {
-      if (result) underReview = result
-      if (alive && underReview) onLink(underReview)
+    takePromptLink(win).then((result) => {
+      if (!result) return
+      underReview = result
+      given = true
+      if (alive) onLink(result)
     })
-  read()
+  void read().then(() => {
+    if (alive && !given && underReview) onLink(underReview)
+  })
   win.addEventListener('hashchange', read)
   return () => {
     alive = false

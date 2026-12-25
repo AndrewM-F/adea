@@ -15,8 +15,9 @@ import {
 } from '../lib/desktop-platform-services'
 import lazyComponent from './lazy-component'
 
-const WindowCaptureReview = lazyComponent(() =>
-  import('@adea-ai/dev-view/window-capture').then((module) => module.WindowCaptureReview)
+const WindowCaptureReview = lazyComponent(
+  () => import('@adea-ai/dev-view/window-capture').then((module) => module.WindowCaptureReview),
+  { dismiss: (props) => props.onClose() }
 )
 
 export function DesktopWindowCapture() {

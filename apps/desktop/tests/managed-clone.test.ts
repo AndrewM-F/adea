@@ -638,6 +638,30 @@ describe('hardened transport and cleanup', () => {
     }
   })
 
+  // GitHub and GitLab ask for a sign-in at a repository that does not exist, so a mistyped URL
+  // read as "refused authentication".
+  test('a clone asked to sign in says the repository may not exist', async () => {
+    const f = fixture({
+      production: true,
+      runGit: (async () => ({
+        stdout: '',
+        stderr:
+          "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+        exitCode: 128,
+      })) as typeof runGit,
+    })
+    try {
+      const remote = { provider: 'github', host: 'github.com', ownerPath: 'o', repository: 'typo' }
+      const clone = async () => f.run('dev.project.clone', { projectId, remote, mode: 'managed' })
+      await expect(clone()).rejects.toMatchObject({
+        code: 'auth_required',
+        message: 'no such repository, or it is private and needs a sign-in',
+      })
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('the shipped shell never opts into local clone remotes', () => {
     const shellEntry = readFileSync(join(import.meta.dir, '../shell/src/bun/index.ts'), 'utf8')
     expect(shellEntry).not.toContain('allowLocalCloneRemotes')

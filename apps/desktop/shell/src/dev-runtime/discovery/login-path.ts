@@ -8,7 +8,10 @@
 // shadowed. Only PATH crosses back; the shell's other output is discarded.
 import { spawn } from 'node:child_process'
 
-const LOGIN_PATH_TIMEOUT_MS = 5_000
+/** How long the first scan waits. A slower profile's PATH is still added when it answers. */
+const LOGIN_PATH_WAIT_MS = 5_000
+/** When a shell that has not answered is stopped. */
+const LOGIN_PATH_TIMEOUT_MS = 60_000
 const LOGIN_PATH_MAX_BYTES = 256 * 1024
 const START = '__ADEA_LOGIN_PATH_START__'
 const END = '__ADEA_LOGIN_PATH_END__'
@@ -102,12 +105,20 @@ function readLoginShellPath(env: Environment = process.env): Promise<string | un
 
 /**
  * Append the login shell's PATH to `env.PATH` in place. Called once at boot; the returned promise
- * settles when `env.PATH` holds both, so discovery waits for it before its first scan.
+ * settles when `env.PATH` holds both, or after the wait, so discovery's first scan holds for it.
+ * nvm and conda can take longer than that on a cold disk: their PATH then reaches the next scan.
  */
 export async function importLoginShellPath(
   env: Environment = process.env,
   read: (env: Environment) => Promise<string | undefined> = readLoginShellPath
 ): Promise<void> {
-  const loginPath = await read(env)
-  if (loginPath) env['PATH'] = mergePathLists(env['PATH'], loginPath)
+  const merged = read(env).then((loginPath) => {
+    if (loginPath) env['PATH'] = mergePathLists(env['PATH'], loginPath)
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waited = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, LOGIN_PATH_WAIT_MS)
+  })
+  await Promise.race([merged, waited])
+  clearTimeout(timer)
 }

@@ -14,23 +14,38 @@ import {
   type DeliveryReason,
   type DeliveryStatus,
 } from '@adea-ai/dev-view/chat/notifications'
-import type { NotificationPreferenceValues } from '@adea-ai/types/notification-preferences'
+import {
+  defaultNotificationPreferences,
+  type NotificationPreferenceValues,
+} from '@adea-ai/types/notification-preferences'
 
 import {
   withMemoryFallback,
   type ActivityDeliveryRecord,
   type ActivityLedger,
 } from './activity-ledger'
+import { noticeTarget, type NoticeTarget } from './desktop-notices'
 import { RUN_NOTIFICATION_BODIES } from './harness-run-notifications'
 
 /** `muted`: the OS or the person turned this destination off. `revoked`: it is no longer approved. */
 export type ActivityDestinationState = 'ready' | 'muted' | 'revoked'
 
 /** Fixed, value-free text, with the event it is for (absent for a summary). */
-export type ActivityNotification = Readonly<{ title: string; body: string; event?: ActivityEvent }>
+export type ActivityNotification = Readonly<{
+  title: string
+  body: string
+  event?: ActivityEvent
+  /** Where a click on it opens; absent for a summary of several updates. */
+  target?: NoticeTarget
+}>
 
 export type ActivityDestination = Readonly<{
   id: string
+  /**
+   * Its devices each choose their own kinds, quiet hours and bound where it sends (Octy): this
+   * computer's do not apply to it. An agent's own switches still do.
+   */
+  ownChoices?: boolean
   state(): ActivityDestinationState
   /** True only when the transport accepted the request; anything else is a failed delivery. */
   send(notification: ActivityNotification): boolean
@@ -56,6 +71,18 @@ export function systemTimeZone(): string {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
     return 'UTC'
+  }
+}
+
+/** This computer's choices, as far as they are this destination's. */
+function choicesFor(
+  destination: ActivityDestination,
+  preferences: NotificationPreferenceValues
+): NotificationPreferenceValues {
+  if (!destination.ownChoices) return preferences
+  return {
+    ...defaultNotificationPreferences,
+    agentNotifications: preferences.agentNotifications,
   }
 }
 
@@ -122,22 +149,27 @@ export function createActivityDelivery(options: {
 
   function flushDestination(destination: ActivityDestination, scopeKey: string): number {
     if (destination.state() !== 'ready') return 0
-    const preferences = options.preferences()
-    if (quietHoursActive(preferences.quietHours, new Date(now()), zone())) return 0
-    if (ledger.sentSince(destination.id, now() - COALESCE_WINDOW_MS) >= COALESCE_LIMIT) return 0
+    const preferences = choicesFor(destination, options.preferences())
     const waiting = ledger.deferred(destination.id, scopeKey).filter((record) => {
       if (!optedOut(record, preferences)) return true
       ledger.settle(record.eventId, destination.id, 'quiet', 'opted_out')
       return false
     })
     if (!waiting.length) return 0
+    // First: what waits is seen in ADEA during quiet hours too, and is no news after them.
     if (options.attended?.()) {
       for (const record of waiting)
         ledger.settle(record.eventId, destination.id, 'quiet', 'foreground')
       return 0
     }
-    const body = waiting.length === 1 ? waitingBody(waiting[0]!) : ACTIVITY_SUMMARY_BODY
-    const sent = send(destination, { title: TITLE, body })
+    if (quietHoursActive(preferences.quietHours, new Date(now()), zone())) return 0
+    if (ledger.sentSince(destination.id, now() - COALESCE_WINDOW_MS) >= COALESCE_LIMIT) return 0
+    const only = waiting.length === 1 ? waiting[0] : undefined
+    const sent = send(destination, {
+      title: TITLE,
+      body: only ? waitingBody(only) : ACTIVITY_SUMMARY_BODY,
+      target: only && noticeTarget(only.link, only.scopeKey),
+    })
     const at = now()
     for (const record of waiting)
       ledger.settle(
@@ -172,11 +204,13 @@ export function createActivityDelivery(options: {
         continue
       }
       const decision = decideActivityDelivery(event, {
-        preferences,
+        preferences: choicesFor(destination, preferences),
         now: new Date(now()),
         foreground,
         systemTimeZone: zone(),
-        recentSends: ledger.sentSince(destination.id, now() - COALESCE_WINDOW_MS),
+        recentSends: destination.ownChoices
+          ? 0
+          : ledger.sentSince(destination.id, now() - COALESCE_WINDOW_MS),
       })
       const state = destination.state()
       // A muted or revoked destination keeps the history row and is never sent to.
@@ -213,6 +247,7 @@ export function createActivityDelivery(options: {
         title: TITLE,
         body: ACTIVITY_NOTIFICATION_BODIES[event.kind],
         event,
+        target: noticeTarget(event.link, scopeKey),
       })
       ledger.settle(
         event.id,

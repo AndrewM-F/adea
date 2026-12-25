@@ -70,6 +70,16 @@ export function NewSessionPage(props: {
   const [picked, setPicked] = createSignal<string | undefined>(
     props.workspaceId && props.machineId ? `${props.workspaceId} ${props.machineId}` : undefined
   )
+  /** The machine answered this read, so `hosts` says whether it may start a session. */
+  const answered = (key: string) =>
+    (dev.latest?.workspaces ?? []).some((workspace) =>
+      workspace.machines.some(
+        (machine) =>
+          machine.state === 'online' &&
+          !machine.unavailable &&
+          hostKey({ ...workspace, machine }) === key
+      )
+    )
   // The machine being filled in stays while it misses a read: what was written for it is kept, and
   // it says itself when it cannot start.
   const host = createMemo((before: Host | undefined): Host | undefined => {
@@ -77,7 +87,7 @@ export function NewSessionPage(props: {
     if (wanted === undefined) return hosts().length === 1 ? hosts()[0] : undefined
     return (
       hosts().find((entry) => hostKey(entry) === wanted) ??
-      (before && hostKey(before) === wanted ? before : undefined)
+      (before && hostKey(before) === wanted && !answered(wanted) ? before : undefined)
     )
   })
   const listed = () => {
@@ -231,7 +241,11 @@ function StartOn(props: { host: Host; onStarted: (sessionId: string) => void }) 
               </Show>
               <Show
                 when={shown().length > 0}
-                fallback={<p class="text-muted-foreground text-sm">No project matches.</p>}
+                fallback={
+                  <p role="status" class="text-muted-foreground text-sm">
+                    No project matches.
+                  </p>
+                }
               >
                 <RadioGroup aria-label="Project" value={choice() ?? ''} onChange={setChoice}>
                   <For each={shown()}>

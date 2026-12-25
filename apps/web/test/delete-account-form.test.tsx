@@ -11,6 +11,7 @@ GlobalRegistrator.register({ url: 'https://octy.test/auth/delete-account' })
 const deletions: Array<{ password: string }> = []
 let signedInEmail: string | null = 'Person@Example.test'
 let deleteError: unknown = null
+let onDelete: (() => void) | undefined
 let sessionError: unknown = null
 let clientGate: Promise<void> | null = null
 
@@ -27,6 +28,7 @@ const fakeClient = {
     },
     deleteAccount: async (input: { password: string }) => {
       deletions.push(input)
+      onDelete?.()
       if (deleteError) throw deleteError
     },
   }),
@@ -56,6 +58,7 @@ afterEach(() => {
   deletions.length = 0
   signedInEmail = 'Person@Example.test'
   deleteError = null
+  onDelete = undefined
   sessionError = null
   clientGate = null
   toastTitles.length = 0
@@ -134,6 +137,18 @@ describe('deleting the signed-in account', () => {
       for (const dispose of disposers.splice(0)) dispose()
       document.body.innerHTML = ''
     }
+  })
+
+  test('a refusal gives focus back to the control that lost it', async () => {
+    const container = mount()
+    await settle()
+    deleteError = { code: 'INVALID_PASSWORD' }
+    // The browser drops focus from a control as it is disabled; happy-dom leaves it.
+    onDelete = () => submit(container).blur()
+    submit(container).focus()
+    await confirm(container, 'person@example.test')
+    expect(deletions).toHaveLength(1)
+    expect(document.activeElement).toBe(submit(container))
   })
 
   test('a rate limit says to wait', async () => {

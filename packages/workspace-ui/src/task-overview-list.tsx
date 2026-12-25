@@ -256,7 +256,13 @@ export function TaskOverviewRow(props: {
             </span>
           </span>
           <span class="min-w-0 truncate text-xs text-muted-foreground">
-            <span class={TASK_STATUS_TEXT[props.item.status]}>{label()}</span>
+            {/* On the selected row's tint the status colours read below 4.5:1. */}
+            <span
+              class={props.selected ? 'text-foreground' : TASK_STATUS_TEXT[props.item.status]}
+              data-task-status-word=""
+            >
+              {label()}
+            </span>
             <Show when={props.context}>{(context) => <> · {context()}</>}</Show>
             <Show when={props.item.update}>{(update) => <> · {update()}</>}</Show>
           </span>

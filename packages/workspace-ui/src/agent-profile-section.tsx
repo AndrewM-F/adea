@@ -12,6 +12,7 @@ import type {
 import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
 import type { AgentSummary } from '@adea-ai/types'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { focusWhenDrawn, keepFocus, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -71,7 +72,22 @@ export function AgentProfileSection(props: {
   const [draft, setDraft] = createSignal<ApiAgentProfileDraft>()
   const [preview, setPreview] = createSignal<ApiAgentProfilePreview>()
   const [previewing, setPreviewing] = createSignal(false)
-  const [saving, setSaving] = createSignal(false)
+  const [saving, setSavingSignal] = createSignal(false)
+  let profile: HTMLElement | undefined
+  // Save and Discard leave with the preview they stand in: focus goes back to the settings.
+  const firstSetting = () =>
+    profile?.querySelector<HTMLElement>('button:not(:disabled), textarea:not([aria-hidden])')
+  const setSaving = keepFocusWhile(setSavingSignal, firstSetting)
+  /** Try again leaves while it runs: Save, the settings or the next Try again have focus after. */
+  const retry = (run: () => Promise<void>) => {
+    const restoreFocus = keepFocus(
+      () =>
+        document.querySelector<HTMLElement>('[data-profile-retry]') ??
+        document.querySelector<HTMLElement>('[data-profile-save]:not(:disabled)') ??
+        firstSetting()
+    )
+    void run().then(restoreFocus)
+  }
   // A read or a preview that failed offers another try instead of loading forever.
   const [unread, setUnread] = createSignal(false)
   const [previewFailed, setPreviewFailed] = createSignal(false)
@@ -222,7 +238,13 @@ export function AgentProfileSection(props: {
           fallback={<LoadingSkeleton label="Loading profile" shape="lines" count={3} />}
         >
           <div>
-            <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-profile-retry
+              onClick={() => retry(load)}
+            >
               Try again
             </Button>
           </div>
@@ -259,6 +281,7 @@ export function AgentProfileSection(props: {
         return (
           <div class="flex min-w-0 flex-col gap-4">
             <section
+              ref={(element) => (profile = element)}
               class="flex min-w-0 flex-col gap-3"
               aria-label={`${props.agent.name}'s profile`}
             >
@@ -350,6 +373,7 @@ export function AgentProfileSection(props: {
                 <ItemGroup>
                   <For each={listed()}>
                     {(skill) => {
+                      let actions: HTMLDivElement | undefined
                       const on = () => current().skillIds.includes(skill.id)
                       const changed = () =>
                         on() &&
@@ -359,13 +383,22 @@ export function AgentProfileSection(props: {
                         <ItemGroupEntry
                           stackTrailing={changed()}
                           trailing={
-                            <div class="flex items-center gap-2">
+                            <div
+                              ref={(element) => (actions = element)}
+                              class="flex items-center gap-2"
+                            >
                               <Show when={changed()}>
                                 <Button
                                   type="button"
                                   variant="outline"
                                   size="sm"
-                                  onClick={() => renewSkill(skill.id)}
+                                  aria-label={`Use new version of ${skill.name}`}
+                                  onClick={() => {
+                                    renewSkill(skill.id)
+                                    focusWhenDrawn(() =>
+                                      actions?.querySelector<HTMLElement>('[role="switch"]')
+                                    )
+                                  }}
                                 >
                                   Use new version
                                 </Button>
@@ -420,7 +453,8 @@ export function AgentProfileSection(props: {
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => void runPreview()}
+                          data-profile-retry
+                          onClick={() => retry(runPreview)}
                         >
                           Try again
                         </Button>
@@ -454,6 +488,7 @@ export function AgentProfileSection(props: {
                   <Button
                     type="button"
                     size="sm"
+                    data-profile-save
                     disabled={!preview() || saving()}
                     onClick={() => void save()}
                   >
@@ -472,6 +507,7 @@ export function AgentProfileSection(props: {
                       if (timer) clearTimeout(timer)
                       setDraft(draftOfSettings(settings()))
                       setPreview(undefined)
+                      focusWhenDrawn(firstSetting)
                     }}
                   >
                     Discard

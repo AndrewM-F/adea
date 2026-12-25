@@ -202,7 +202,7 @@ function Sessions(props: {
           <Show
             when={shown().length > 0}
             fallback={
-              <p class="text-muted-foreground py-4 text-sm">
+              <p role="status" class="text-muted-foreground py-4 text-sm">
                 {query().trim()
                   ? 'No session matches.'
                   : filter() === 'needs'

@@ -7,6 +7,8 @@ export function RoomDesignerEntry(props: {
   restoreFocusRef?: () => HTMLElement | undefined
   onClose: () => void
   client: AgentHqApiClient
+  /** Starts sign-in from the signed-out notice. */
+  onSignIn: () => void
   onOpenAgent: () => void
 }) {
   return (
@@ -20,6 +22,7 @@ export function RoomDesignerEntry(props: {
           scene={props.initialScene}
           character={props.initialCharacter}
           onClose={props.onClose}
+          onSignIn={props.onSignIn}
         />
       </div>
     </main>

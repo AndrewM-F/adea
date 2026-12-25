@@ -311,7 +311,7 @@ for (const window of MAC_WINDOWS) {
       await expect(page.getByText('.git', { exact: true })).toHaveCount(0)
 
       // Source control without GitHub says so in words; it never shows the CLI's own text.
-      await page.getByRole('button', { name: 'Source control', exact: true }).click()
+      await page.getByRole('button', { name: 'Git (source control)', exact: true }).click()
       const remote = page.locator('[data-slot="toast-list"]').getByText(/GitHub isn’t connected/)
       await expect(remote).toBeVisible()
       await expect(page.locator('body')).not.toContainText('gh auth login Alternatively')
@@ -546,6 +546,39 @@ for (const window of MAC_WINDOWS) {
       // The browser keeps every page focused under test: say what the window hears on a real return.
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await expect(sessionRows(page)).toHaveCount(2)
+    })
+
+    // Live Dev View 2026-12-25: a second New session while the first was still opening its terminal
+    // left both on "No terminal open".
+    test('New session pressed twice opens a terminal in both sessions', async ({ page }) => {
+      await openDev(page)
+      await addProjectWithRepository(page)
+      const sessions = page.getByRole('tree').getByRole('treeitem', { level: 2 })
+      await expect(sessions).toHaveCount(1)
+      // The tab bar's + (⌘T, Ctrl+Shift+T here) starts one session per press.
+      await page.keyboard.press('Control+Shift+T')
+      await expect(sessions).toHaveCount(2)
+      const before = new Set(
+        await sessions.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-leaf-id')))
+      )
+      await page.keyboard.press('Control+Shift+T')
+      await expect(sessions).toHaveCount(3)
+      // The last one shows first: a session listed before its own start ends would take the view
+      // back from a row picked meanwhile. Rows are followed by id, since they sort by name.
+      const selected = page.locator('[role="treeitem"][aria-level="2"][aria-selected="true"]')
+      await expect
+        .poll(async () => before.has(await selected.getAttribute('data-leaf-id')))
+        .toBe(false)
+      const ids = await sessions.evaluateAll((rows) =>
+        rows.map((row) => row.getAttribute('data-leaf-id'))
+      )
+      for (const id of ids) {
+        const row = page.locator(`[role="treeitem"][data-leaf-id="${id}"]`)
+        await row.click()
+        await expect(row).toHaveAttribute('aria-selected', 'true')
+        await expect(page.locator('.xterm-screen')).toBeVisible()
+        await expect(page.getByText('No terminal open')).toHaveCount(0)
+      }
     })
   })
 }

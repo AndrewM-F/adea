@@ -95,6 +95,7 @@ export function ActivityPane(props: ActivityPaneProps) {
   async function cancelRun(row: { runtimeSessionId: string; id: string }): Promise<void> {
     const fence = fences.capture('session')
     if (
+      busy() ||
       !fence ||
       row.runtimeSessionId !== fence.context.runtimeSessionId ||
       fence.context.sessionGeneration === undefined
@@ -142,8 +143,36 @@ export function ActivityPane(props: ActivityPaneProps) {
     )
   })
 
+  // The row whose Stop has the focus. An agent that ends takes its Stop with it: its row, or the
+  // section when that went too, takes the focus instead of the page.
+  let pane: HTMLDivElement | undefined
+  let focusedRow: string | undefined
+  createEffect(
+    () =>
+      rows()
+        .filter((row) => row.attention || row.running)
+        .map((row) => row.id),
+    (stoppable) => {
+      if (focusedRow === undefined || stoppable.includes(focusedRow)) return
+      const id = focusedRow
+      focusedRow = undefined
+      const active = document.activeElement
+      if (active && active !== document.body) return
+      const row = [...(pane?.querySelectorAll<HTMLElement>('[data-run]') ?? [])].find(
+        (item) => item.dataset['run'] === id
+      )
+      ;(row ?? pane)?.focus()
+    }
+  )
+
   return (
-    <div class="dev-activity" role="region" aria-label="Activity">
+    <div
+      class="dev-activity"
+      role="region"
+      aria-label="Activity"
+      tabindex="-1"
+      ref={(element) => (pane = element)}
+    >
       <Show
         when={hasDevUtilitySession(context())}
         fallback={
@@ -164,6 +193,8 @@ export function ActivityPane(props: ActivityPaneProps) {
               <For each={rows()}>
                 {(row) => (
                   <li
+                    data-run={row.id}
+                    tabindex="-1"
                     class={cn('dev-activity__row', {
                       'dev-activity__row--attention': row.attention,
                     })}
@@ -189,7 +220,12 @@ export function ActivityPane(props: ActivityPaneProps) {
                         variant="outline"
                         size="xs"
                         aria-label={`Stop ${row.agent}`}
-                        disabled={busy() || generationFor(row.runtimeSessionId) === undefined}
+                        disabled={generationFor(row.runtimeSessionId) === undefined}
+                        aria-disabled={busy() ? 'true' : undefined}
+                        onFocus={() => (focusedRow = row.id)}
+                        onBlur={(event) => {
+                          if (event.currentTarget.isConnected) focusedRow = undefined
+                        }}
                         title={
                           generationFor(row.runtimeSessionId) === undefined
                             ? 'The session generation is unknown; cancel is unavailable'

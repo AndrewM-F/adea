@@ -5,7 +5,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
-const { recordedToasts } = await import('./toast-recorder')
+const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { MachineNotConnectedError } = await import('@adea-ai/api-client')
 const { publishMachineSelection } = await import('../../src/machine-selection')
@@ -17,6 +17,7 @@ afterEach(() => {
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -96,9 +97,12 @@ test('sends a lead turn through the composer call, in the lead conversation', as
     calls.push(args)
     return { message: { id: 'm-1' }, leadTurn: { intentId: 'int-1', messageId: 'm-1' } }
   })
+  button('Message Octy')!.focus()
   button('Message Octy')!.click()
   await settle()
   expect(textarea().value).toBe('About “Launch”: ')
+  // The form takes the pressed button's place, and its focus.
+  expect(document.activeElement).toBe(textarea())
   textarea().value = 'About “Launch”: draft the release notes'
   textarea().dispatchEvent(new Event('input', { bubbles: true }))
   flush()
@@ -113,6 +117,7 @@ test('sends a lead turn through the composer call, in the lead conversation', as
   })
   expect(typeof input.idempotencyKey).toBe('string')
   expect(sent).toEqual(['c-octy'])
+  expect(document.activeElement).toBe(button('Message Octy')!)
   expect(recordedToasts).toContainEqual({
     tone: 'success',
     title: 'Sent to Octy. Follow it in the Lead thread.',
@@ -205,4 +210,21 @@ test('offers nothing when the conversation is not the lead’s own', async () =>
   mount('ws-dispatch', async () => ({}), { ...(leadChannel as object), kind: 'group' })
   await settle()
   expect(button('Message Octy')).toBeUndefined()
+})
+
+test('Cancel hands keyboard focus back to Message, and a machine note is read with the field', async () => {
+  publishMachineSelection('ws-cancel', {
+    machines: [],
+    choice: { machine: null, reason: 'no_machine' },
+  })
+  flush()
+  mount('ws-cancel', async () => ({}))
+  button('Message Octy')!.click()
+  await settle()
+  const note = document.getElementById(textarea().getAttribute('aria-describedby')!)
+  expect(note?.textContent).toBe('No machine can run Octy yet.')
+  button('Cancel')!.focus()
+  button('Cancel')!.click()
+  await settle()
+  expect(document.activeElement).toBe(button('Message Octy')!)
 })

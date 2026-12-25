@@ -312,13 +312,50 @@ describe('session event journal', () => {
     ).toEqual(['mine-1', 'mine-2', third.eventId])
   })
 
-  test('a damaged complete line or an unknown version is retained and refused, never skipped', () => {
+  test('a damaged line costs its own session what came before it, and no other session anything', () => {
+    const dir = dataDir()
+    const log = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+    const other = '00000000-0000-4000-8000-0000000000d9'
+    log.append(input({ runtimeSessionId: other }))
+    for (let index = 0; index < 4; index += 1) log.append(input())
+    log.append(input({ runtimeSessionId: other }))
+    const text = readFileSync(journalOf(dir), 'utf8').split('\n')
+    text[3] = '\0\0\0{"add":not json}'
+    writeFileSync(journalOf(dir), text.join('\n'))
+
+    const reopened = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+    expect(reopened.read(other).map((event) => event.seq)).toEqual(['1', '2'])
+    // Never what is left on both sides of the gap: a reader would take it for the whole chat.
+    expect(reopened.read(SESSION).map((event) => event.seq)).toEqual(['3', '4'])
+    expect(reopened.append(input())?.seq).toBe('5')
+    expect(readFileSync(journalOf(dir), 'utf8')).toStartWith(text.join('\n'))
+
+    // A compaction from another workspace drops the damaged line, and the gap it explained with it.
+    const compacting = createSessionEventLog({ dataDir: dir, scope: SCOPE_B, compactMinBytes: 1 })
+    for (let index = 0; index < 6; index += 1) compacting.append(input())
+    for (let index = 0; index < 20; index += 1) {
+      const small = createSessionEventLog({
+        dataDir: dir,
+        scope: SCOPE_B,
+        compactMinBytes: 1,
+        maxPerSession: 1,
+      })
+      small.append(input())
+    }
+    expect(readFileSync(journalOf(dir), 'utf8')).not.toContain('not json')
+    expect(
+      createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+        .read(SESSION)
+        .map((event) => event.seq)
+    ).toEqual(['3', '4', '5'])
+  })
+
+  test('a log with a damaged header is retained and refused, one of a newer version stays', () => {
     const dir = dataDir()
     const log = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
     log.append(input())
-    log.append(input())
     const text = readFileSync(journalOf(dir), 'utf8').split('\n')
-    text[1] = '{"add":not json}'
+    text[0] = 'not json'
     writeFileSync(journalOf(dir), text.join('\n'))
     expect(() => createSessionEventLog({ dataDir: dir, scope: SCOPE_A }).events()).toThrow(
       'corrupt_state'

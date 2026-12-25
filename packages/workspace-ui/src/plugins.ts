@@ -69,17 +69,24 @@ const PLUGIN_CACHE_STORAGE_KEY = 'adea:plugin-catalog-cache:v2'
 // Bump the key so older snapshots that included installation rows are ignored.
 const GLOBAL_CATALOG_CACHE_KEY = 'adea:plugin-catalog-global:v2'
 const PLUGIN_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
+/**
+ * What a snapshot says of a plugin's status follows `mapRegistryCatalog`. Raise this when those
+ * rules change, so an earlier snapshot is read again instead of offering what can't be added.
+ */
+const PLUGIN_SNAPSHOT_RULES = 1
 const PLUGIN_REFRESH_INTERVAL_MS = 15 * 60 * 1000
 
 type PersistedPluginCache = Readonly<{
   catalogId: string
   cachedAt: number
+  rules: number
   plugins: readonly WorkspacePlugin[]
 }>
 
 type PersistedGlobalCatalog = Readonly<{
   catalogId: string
   cachedAt: number
+  rules: number
   plugins: readonly WorkspacePlugin[]
 }>
 
@@ -88,6 +95,7 @@ function isCatalogSnapshot(entry: unknown): entry is PersistedGlobalCatalog {
   const candidate = entry as PersistedGlobalCatalog
   return (
     typeof candidate.catalogId === 'string' &&
+    candidate.rules === PLUGIN_SNAPSHOT_RULES &&
     Array.isArray(candidate.plugins) &&
     typeof candidate.cachedAt === 'number' &&
     Date.now() - candidate.cachedAt <= PLUGIN_CACHE_MAX_AGE_MS
@@ -225,11 +233,13 @@ export function createRegistryPluginsProvider(
     writePersistedPlugins(workspaceId, userId, {
       catalogId: fresh.catalog.catalogId,
       cachedAt: lastFetchAt,
+      rules: PLUGIN_SNAPSHOT_RULES,
       plugins: mapped,
     })
     writePersistedGlobalCatalog({
       catalogId: fresh.catalog.catalogId,
       cachedAt: lastFetchAt,
+      rules: PLUGIN_SNAPSHOT_RULES,
       plugins: mapRegistryCatalog(fresh.browsingCatalog ?? fresh.catalog, [], fresh.brandMarks),
     })
     return fresh
@@ -245,6 +255,7 @@ export function createRegistryPluginsProvider(
     writePersistedGlobalCatalog({
       catalogId: published.catalog.catalogId,
       cachedAt: Date.now(),
+      rules: PLUGIN_SNAPSHOT_RULES,
       plugins,
     })
     return plugins
@@ -516,6 +527,13 @@ export function createRegistryPluginsProvider(
   }
 }
 
+/**
+ * Whether a list shows this plugin: it can be added, or this workspace has asked for or installed
+ * it. One that can't be added comes back by itself once its status says it can.
+ */
+export const isListedPlugin = (plugin: Pick<WorkspacePlugin, 'installationStatus'>): boolean =>
+  plugin.installationStatus !== 'unavailable'
+
 const isAppSurface = (plugin: WorkspacePlugin): boolean => plugin.surfaces.includes('app')
 
 /**
@@ -551,6 +569,7 @@ export function filterWorkspacePlugins(
   const needle = query.trim().toLocaleLowerCase()
   return plugins.filter(
     (plugin) =>
+      isListedPlugin(plugin) &&
       (tab === 'marketplace' || plugin.installed) &&
       (filter.type === 'all' ||
         (filter.type === 'apps' && isAppSurface(plugin)) ||

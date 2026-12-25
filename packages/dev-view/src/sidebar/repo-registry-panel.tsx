@@ -79,6 +79,7 @@ import {
   type RepoRegistryRow,
   type RepoRegistryState,
 } from './repo-registry-model'
+import { focusWhenDrawn, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { Badge, type BadgeProps } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -139,6 +140,25 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
   const [authorizeCredentialId, setAuthorizeCredentialId] = createSignal('')
   const [busy, setBusy] = createSignal('')
 
+  // A row's buttons give way to its question or picker and back, are disabled while a command
+  // runs, and are drawn again after every read. The keyboard's place follows them in its row.
+  let rows: HTMLDivElement | undefined
+  const control = (id: string, name?: string) => () => {
+    const entry = [
+      ...(rows?.querySelectorAll<HTMLElement>('[data-repo-id], [data-project-id]') ?? []),
+    ].find((item) => item.dataset.repoId === id || item.dataset.projectId === id)
+    return (
+      (name ? entry?.querySelector<HTMLElement>(`[data-control="${name}"]`) : undefined) ??
+      entry?.querySelector<HTMLElement>('button:not(:disabled)')
+    )
+  }
+  /** The command under way: its button's `data-control`, a colon and the row's id. */
+  let running = ''
+  const holdBusy = keepFocusWhile(setBusy, () => {
+    const [name, id = ''] = running.split(':')
+    return control(id, name)()
+  })
+
   /** One authenticated registry read; items pass their strict decoder. */
   const readRegistryPage = async <T,>(
     operation: DevOperation,
@@ -154,11 +174,12 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
 
   const withBusy = async (key: string, run: () => Promise<void>): Promise<void> => {
     if (busy() !== '') return
-    setBusy(key)
+    running = key
+    holdBusy(key)
     try {
       await run()
     } finally {
-      setBusy('')
+      holdBusy('')
     }
   }
 
@@ -204,6 +225,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
     setAdoptBookmarkId(defaultAdoptBookmarkId(row, bookmarks()))
     setAuthorizePickerRepo('')
     setNotice(undefined)
+    focusWhenDrawn(control(row.repoId, 'bookmark'))
   }
 
   const adopt = (row: RepoRegistryRow) =>
@@ -384,7 +406,12 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
         </Show>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div class="flex flex-col gap-2 pt-2">
+        <div
+          class="flex flex-col gap-2 pt-2"
+          ref={(element) => {
+            rows = element
+          }}
+        >
           <Show
             when={state().status === 'ready' || state().status === 'error'}
             fallback={
@@ -461,6 +488,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                                           variant="outline"
                                           size="sm"
                                           disabled={busy() !== ''}
+                                          data-control="inspect"
                                           onClick={() => void inspect(row)}
                                         >
                                           Inspect
@@ -470,6 +498,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                                           variant="outline"
                                           size="sm"
                                           disabled={busy() !== ''}
+                                          data-control="refresh"
                                           onClick={() => void refresh(row)}
                                         >
                                           Refresh
@@ -480,6 +509,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                                             variant="outline"
                                             size="sm"
                                             disabled={busy() !== ''}
+                                            data-control="authorize"
                                             onClick={() => openAuthorizePicker(row)}
                                           >
                                             Authorize…
@@ -491,9 +521,11 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                                             variant="outline"
                                             size="sm"
                                             disabled={busy() !== ''}
-                                            onClick={() =>
+                                            data-control="remove"
+                                            onClick={() => {
                                               setState(requestRemove(state(), row.repoId))
-                                            }
+                                              focusWhenDrawn(control(row.repoId, 'keep'))
+                                            }}
                                           >
                                             Remove…
                                           </Button>
@@ -539,7 +571,11 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                                   type="button"
                                   variant="outline"
                                   size="sm"
-                                  onClick={() => setState(cancelPendingRemove(state()))}
+                                  data-control="keep"
+                                  onClick={() => {
+                                    setState(cancelPendingRemove(state()))
+                                    focusWhenDrawn(control(row.repoId, 'remove'))
+                                  }}
                                 >
                                   Keep
                                 </Button>
@@ -555,6 +591,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                             <Label>
                               <span class="sr-only">Authorized bookmark for adoption</span>
                               <NativeSelect
+                                data-control="bookmark"
                                 value={adoptBookmarkId()}
                                 onChange={(event) => setAdoptBookmarkId(event.currentTarget.value)}
                                 options={bookmarks()
@@ -581,7 +618,10 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => setAdoptPickerRepo('')}
+                              onClick={() => {
+                                setAdoptPickerRepo('')
+                                focusWhenDrawn(control(row.repoId))
+                              }}
                             >
                               Cancel
                             </Button>
@@ -619,7 +659,10 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => setAuthorizePickerRepo('')}
+                              onClick={() => {
+                                setAuthorizePickerRepo('')
+                                focusWhenDrawn(control(row.repoId, 'authorize'))
+                              }}
                             >
                               Cancel
                             </Button>
@@ -649,7 +692,10 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                               variant="outline"
                               size="sm"
                               disabled={busy() !== ''}
-                              onClick={() => setState(requestArchive(state(), project.id))}
+                              onClick={() => {
+                                setState(requestArchive(state(), project.id))
+                                focusWhenDrawn(control(project.id, 'keep'))
+                              }}
                             >
                               {archived() ? 'Unarchive' : 'Archive…'}
                             </Button>
@@ -681,7 +727,11 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => setState(cancelPendingArchive(state()))}
+                              data-control="keep"
+                              onClick={() => {
+                                setState(cancelPendingArchive(state()))
+                                focusWhenDrawn(control(project.id))
+                              }}
                             >
                               Keep
                             </Button>

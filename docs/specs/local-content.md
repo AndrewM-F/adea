@@ -628,7 +628,8 @@ before calling Telegram. An ambiguous send is reported and is never retried auto
 
 A connection has its own durable Pi session. Messaging intents use a reserved scope and
 conversation namespace, admitted only by a Pi host that advertises the message-only
-capability. They omit agent memory and private profile instructions. The Pi host omits
+capability. They omit agent memory and carry the instructions and enabled skills of the
+agent's profile, because only the paired person sees the replies. The Pi host omits
 retrieved context and host tools. Each turn uses the existing model and budget authority.
 Removing the binding prevents new admission and withholds replies still in flight.
 
@@ -742,6 +743,10 @@ object store is contacted.
 Checkpoint adoption records pending local removals with the advanced cursor, so
 a restart completes them before the next pull. A file edited before recovery or
 before its removal batch flushes is retained as a local edit and sent again.
+A file whose item another machine deleted is noted as being removed (`removing` in
+the state file) before it goes. After a crash in between, the missing file is that
+removal, never a delete by the person, which would also replace an edit of theirs
+still to come back as a conflict copy.
 Conditional checkpoint removal keeps a local recovery copy instead of unlinking
 the file. Each removal is moved into `.adea-sync-recovery/<id>/content/` under
 the synced folder, with its original relative path in `original-path.json`.

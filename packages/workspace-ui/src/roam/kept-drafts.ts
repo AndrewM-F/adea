@@ -1,6 +1,6 @@
 /*
- * What was typed in a view of a Roam session, such as a review comment, and not sent: kept on this
- * device so that a reload, a crash or a quit does not lose it. Unsent messages are in `unsent.ts`.
+ * What was typed in a view of a Roam session, such as a review comment, or in a task, and not
+ * sent: kept on this device so that a reload, a crash or a quit does not lose it. Unsent messages are in `unsent.ts`.
  */
 import { browserStorage, readPersisted, writePersisted } from '@adea-ai/state/persisted-storage'
 

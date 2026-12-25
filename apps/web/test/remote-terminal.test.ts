@@ -104,6 +104,33 @@ describe('a remote terminal', () => {
     page.terminal.close()
   })
 
+  test('keys typed just before leaving are still sent, and one that was not confirmed is said', async () => {
+    const held = Promise.withResolvers<void>()
+    const typed: string[] = []
+    const failures: string[] = []
+    const terminal = openRemoteTerminal({
+      send: async (request) => {
+        if (request.operation !== 'peer.terminal.write') return new Promise(() => undefined)
+        const text = atob(String(request.body.data))
+        typed.push(text)
+        await held.promise
+        if (text === 'c') throw new Error('Studio did not answer.')
+        return { written: text.length }
+      },
+      terminal: { id: 't', generation: 3 },
+      onOutput: () => undefined,
+      onState: () => undefined,
+      onWriteFailed: (message) => failures.push(message),
+    })
+    for (const key of ['a', 'b', 'c']) terminal.write(key)
+    await settle(() => typed.length === 1)
+    terminal.close()
+    held.resolve()
+    await settle(() => failures.length === 1)
+    expect(typed).toEqual(['a', 'b', 'c'])
+    expect(failures).toEqual(['Studio did not answer.'])
+  })
+
   test('a revoked browser or a replaced terminal stops at once, with the machine’s words', async () => {
     for (const code of ['permission_denied', 'stale_generation']) {
       const host = machine(['a', refusal(code, 'no longer yours')])

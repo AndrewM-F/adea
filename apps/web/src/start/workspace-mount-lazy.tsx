@@ -17,6 +17,7 @@ export function workspaceMount(loading: () => JSX.Element): Component {
     ? lazyComponent(() => import('./workspace-mount').then((m) => m.default), {
         loading,
         ssr: false,
+        essential: true,
       })
     : __ADEA_DESKTOP_COMPONENTS__
       ? loading

@@ -261,6 +261,13 @@ function classifyGitFailure(stderr: string): WorktreeErrorCode {
 // unambiguous when splitting NUL-delimited machine output.
 export const GIT_FIELD_SEPARATOR = '\u0000'
 
+/** Bun reports a missing working folder as `ENOENT … posix_spawn '/usr/bin/git'`, which reads as a
+ *  missing git. Name the folder instead: a person moved or deleted it. */
+function spawnFailure(error: unknown, cwd: string | undefined): unknown {
+  if (cwd === undefined || statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return error
+  return new WorktreeError('not_found', `Project folder is missing: ${cwd}`)
+}
+
 /** Run one bounded git child process. stdout/stderr are decoded as UTF-8 with
  *  replacement (git output is treated as machine text, never shell input). */
 export async function runGit(
@@ -272,16 +279,23 @@ export async function runGit(
   const executable = installedGit()
   if (!executable)
     throw new WorktreeError('unavailable', 'Git is not installed. Install Git, then try again')
-  const proc = Bun.spawn([executable, ...args], {
-    cwd: options.cwd,
-    env: options.env ? { ...gitChildEnv(), ...options.env } : gitChildEnv(),
-    stdin: options.stdin ?? 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-    // Its own process group, so a kill reaches the helpers git spawns
-    // (upload-pack, index-pack, remote helpers) and not just git itself.
-    detached: PROCESS_GROUPS,
-  })
+  const spawnGit = () =>
+    Bun.spawn([executable, ...args], {
+      cwd: options.cwd,
+      env: options.env ? { ...gitChildEnv(), ...options.env } : gitChildEnv(),
+      stdin: options.stdin ?? 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+      // Its own process group, so a kill reaches the helpers git spawns
+      // (upload-pack, index-pack, remote helpers) and not just git itself.
+      detached: PROCESS_GROUPS,
+    })
+  let proc: ReturnType<typeof spawnGit>
+  try {
+    proc = spawnGit()
+  } catch (error) {
+    throw spawnFailure(error, options.cwd)
+  }
 
   /** Stop the child and wait (bounded) until it is reaped, so a caller never
    *  cleans up files a still-running child is writing. SIGTERM first — git

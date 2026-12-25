@@ -12,6 +12,8 @@ const { render } = await import('@solidjs/web')
 const { createApiClient } = await import('@adea-ai/api-client')
 const { workspaceStore } = await import('@adea-ai/state')
 const { HostedSimEntry } = await import('../src/components/hosted-sim-entry')
+const { CharacterDesignerEntry } = await import('../src/components/character-designer-entry')
+const { RoomDesignerEntry } = await import('../src/components/room-designer-entry')
 
 let dispose: (() => void) | undefined
 beforeEach(() => {
@@ -31,7 +33,7 @@ const settle = async () => {
   for (let index = 0; index < 8; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-async function mount(launch: () => Promise<Response>) {
+async function mount(launch: () => Promise<Response>, surface: 'hq' | 'room' | 'character' = 'hq') {
   const signIns = { count: 0 }
   const client = createApiClient({
     fetchImpl: (async (url: string | URL | Request) =>
@@ -41,10 +43,29 @@ async function mount(launch: () => Promise<Response>) {
   })
   const host = document.createElement('div')
   document.body.append(host)
-  dispose = render(
-    () => <HostedSimEntry client={client} onSignIn={() => (signIns.count += 1)} />,
-    host
-  )
+  const onSignIn = () => void (signIns.count += 1)
+  const surfaces = {
+    hq: () => <HostedSimEntry client={client} onSignIn={onSignIn} />,
+    room: () => (
+      <RoomDesignerEntry
+        client={client}
+        initialCharacter=""
+        initialScene="home"
+        onClose={() => {}}
+        onOpenAgent={() => {}}
+        onSignIn={onSignIn}
+      />
+    ),
+    character: () => (
+      <CharacterDesignerEntry
+        client={client}
+        initialCharacter=""
+        onClose={() => {}}
+        onSignIn={onSignIn}
+      />
+    ),
+  }
+  dispose = render(surfaces[surface], host)
   await settle()
   const notice = () => host.querySelector('[data-agent-sim-notice]')
   const button = (label: string) =>
@@ -62,6 +83,16 @@ test('a signed-out launch asks to sign in, with the Sign in action', async () =>
   sim.button('Sign in')!.click()
   expect(sim.signIns.count).toBe(1)
 })
+
+test.each(['room', 'character'] as const)(
+  'a signed-out %s designer offers the Sign in action too',
+  async (surface) => {
+    const sim = await mount(denied(403, { status: 'denied', reason: 'unauthenticated' }), surface)
+    expect(sim.notice()?.textContent).toContain(`Sign in to use the ${surface} designer`)
+    sim.button('Sign in')!.click()
+    expect(sim.signIns.count).toBe(1)
+  }
+)
 
 test('a 401 launch is signed out too', async () => {
   const sim = await mount(denied(401, { error: 'unauthorized' }))

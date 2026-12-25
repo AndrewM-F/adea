@@ -780,6 +780,34 @@ describe('repository registry (dev.repo.*)', () => {
       displayUrl: 'gitlab.com:group/sub/repo',
     })
     expect(redactRemoteUrl('https://git.example.com/adea.git').provider).toBe('other')
+    // A port is never part of the path, whether or not the URL names a user.
+    expect(redactRemoteUrl('ssh://git@gitlab.com:22/adea-ai/ade/adea.git')).toEqual({
+      provider: 'gitlab',
+      host: 'gitlab.com',
+      ownerPath: 'adea-ai/ade/adea',
+      displayUrl: 'ssh://gitlab.com/adea-ai/ade/adea',
+    })
+    for (const user of ['', 'me:token@'])
+      expect(redactRemoteUrl(`https://${user}git.example.com:8443/acme/widgets.git`)).toEqual({
+        provider: 'other',
+        host: 'git.example.com:8443',
+        ownerPath: 'acme/widgets',
+        displayUrl: 'https://git.example.com:8443/acme/widgets',
+      })
+    // The hosts' SSH addresses on port 443 are the same hosts, and git takes these spellings too.
+    for (const remote of [
+      'ssh://git@ssh.github.com:443/acme/widgets.git',
+      'github.com:acme/widgets.git',
+      'git@github.com:/acme/widgets.git',
+      'git@github.com:acme/widgets.git/',
+      'https://github.com/acme/widgets.git/',
+    ]) {
+      expect(redactRemoteUrl(remote), remote).toMatchObject({
+        provider: 'github',
+        host: 'github.com',
+        ownerPath: 'acme/widgets',
+      })
+    }
     // A hostless URL redacts to an `unknown` host instead of fabricating one.
     expect(redactRemoteUrl('file:///adea/unreachable.git').host).toBe('unknown')
   })
@@ -883,6 +911,35 @@ describe('one registry, one primary checkout record (ADR 0011)', () => {
     }
   })
 })
+
+describe('a project that is a folder inside a Git repository', () => {
+  test('inspect names the repository it lies in, and a folder outside one names none', async () => {
+    const fix = fixture()
+    const parked = join(fix.workspace, 'parked.git')
+    try {
+      renameSync(join(fix.checkout, '.git'), parked)
+      const { call } = withWorktrees(fix)
+      const folder = (await call(
+        'dev.repo.adopt',
+        { repoId, rootBookmarkId: fix.bookmarkId, expectedVersion: 1 },
+        1
+      )) as Repo
+      const outside = await call('dev.repo.inspect', { repoId, refresh: true }, folder.version)
+      expect(outside).not.toHaveProperty('insideGitRoot')
+
+      renameSync(parked, join(fix.workspace, '.git'))
+      expect(
+        await call('dev.repo.inspect', { repoId, refresh: true }, folder.version)
+      ).toMatchObject({
+        repo: { kind: 'folder' },
+        insideGitRoot: fix.workspace,
+      })
+    } finally {
+      fix.cleanup()
+    }
+  })
+})
+
 describe('project/repo registry freshness discipline (#666)', () => {
   test('steady state does no subprocess work; freshness is a bounded explicit pull', async () => {
     const fix = fixture()

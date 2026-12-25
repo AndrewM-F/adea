@@ -54,6 +54,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack }
 import { type ComponentProps } from '@solidjs/web'
 
 import './browser-pane.css'
+import { createFocusKeeper } from '../focus-return'
 import { createShownResource, sameKey } from '../shown-resource'
 import type { DevRuntimeService } from '../platform'
 import { createLatest, createPageVisible } from '../polling'
@@ -435,6 +436,12 @@ export function BrowserPane(props: BrowserPaneProps) {
     moreButtonRef?.focus()
   }
 
+  // Submitting, discarding and sending turn off or remove their own buttons: back to the frame.
+  let annotateSection: HTMLElement | undefined
+  const annotateFocus = createFocusKeeper(() =>
+    annotateSection?.querySelector<HTMLElement>('[role="application"], [tabindex="0"]')?.focus()
+  )
+
   function handleSurfaceKeyDown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -695,27 +702,30 @@ export function BrowserPane(props: BrowserPaneProps) {
     sameKey
   )
 
-  const [ports] = createShownResource(utilityContextKey, async (key): Promise<PortsPage> => {
-    const fence = captureSessionFence()
-    if (!key || !fence || devUtilityContextKey(fence.context) !== key)
-      return { items: [] as PortRecord[] }
-    // The Ports menu consumes the read-only port projection; ownership
-    // comes from the host's launch records, never from the scan itself.
-    const page = await readDevUtilityCommand<PortsPage>(fence, 'dev.resources.ports', {
-      runtimeSessionId: fence.context.runtimeSessionId!,
-      ...(fence.context.worktreeId ? { worktreeId: fence.context.worktreeId } : {}),
-    })
-    if (!page) return { items: [] as PortRecord[] }
-    return {
-      ...page,
-      contextKey: key,
-      items: page.items.filter(
-        (port) =>
-          port.runtimeSessionId === fence.context.runtimeSessionId &&
-          sameScope(port.scope, fence.context.scope)
-      ),
+  const [ports, { refetch: refetchPorts }] = createShownResource(
+    utilityContextKey,
+    async (key): Promise<PortsPage> => {
+      const fence = captureSessionFence()
+      if (!key || !fence || devUtilityContextKey(fence.context) !== key)
+        return { items: [] as PortRecord[] }
+      // The Ports menu consumes the read-only port projection; ownership
+      // comes from the host's launch records, never from the scan itself.
+      const page = await readDevUtilityCommand<PortsPage>(fence, 'dev.resources.ports', {
+        runtimeSessionId: fence.context.runtimeSessionId!,
+        ...(fence.context.worktreeId ? { worktreeId: fence.context.worktreeId } : {}),
+      })
+      if (!page) return { items: [] as PortRecord[] }
+      return {
+        ...page,
+        contextKey: key,
+        items: page.items.filter(
+          (port) =>
+            port.runtimeSessionId === fence.context.runtimeSessionId &&
+            sameScope(port.scope, fence.context.scope)
+        ),
+      }
     }
-  })
+  )
 
   const [diagnostics, { refetch: refetchDiagnostics }] = createShownResource(
     () => {
@@ -784,6 +794,14 @@ export function BrowserPane(props: BrowserPaneProps) {
       if (!polling) return
       const timer = setInterval(() => void refetchDiagnostics(), DIAGNOSTICS_POLL_MS)
       return () => clearInterval(timer)
+    }
+  )
+
+  // A server may have started since the ports were read: opening the list reads them again.
+  createEffect(
+    () => devTool() === 'lanes',
+    (shown) => {
+      if (shown) void refetchPorts()
     }
   )
 
@@ -1222,6 +1240,11 @@ export function BrowserPane(props: BrowserPaneProps) {
     toggleAnnotate: toggleAnnotateMode,
   })
   onCleanup(sendToChat.bindKeys())
+  createEffect(
+    () => [annotationBusy(), activeDraft(), sendToChat.shots().length] as const,
+    ([working]) => annotateFocus.settle(working),
+    { defer: true }
+  )
 
   /** Types the picked element into the terminal or chat in front of the person. */
   function sendPickedToTerminal(inspection: BrowserInspection): void {
@@ -1879,7 +1902,14 @@ export function BrowserPane(props: BrowserPaneProps) {
 
       <Show when={annotateMode() && activeLane() && activePageTarget()}>
         {(target) => (
-          <section class="dev-browser__annotate" aria-label="Annotate frame">
+          <section
+            class="dev-browser__annotate"
+            aria-label="Annotate frame"
+            ref={(element) => {
+              annotateSection = element
+              annotateFocus.watch(element)
+            }}
+          >
             <BrowserSectionLabel>Annotate frame</BrowserSectionLabel>
             <p class="dev-browser__row-meta">The screenshot is taken when you submit.</p>
             <AnnotationSurface
@@ -2358,7 +2388,11 @@ export function BrowserPane(props: BrowserPaneProps) {
                 <For each={diagnosticItems()}>
                   {(entry) => (
                     <div class="dev-browser__diagnostic" data-level={entry.level}>
-                      <span class="dev-browser__row-meta">{entry.category}</span>
+                      <span class="dev-browser__row-meta">
+                        {entry.level === 'error' || entry.level === 'warning'
+                          ? `${entry.category} ${entry.level}`
+                          : entry.category}
+                      </span>
                       <span>{entry.message}</span>
                     </div>
                   )}

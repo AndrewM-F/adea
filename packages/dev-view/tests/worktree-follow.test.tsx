@@ -11,7 +11,8 @@ import type { DevRuntimeService } from '../src/platform'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { createSignal } = await import('solid-js')
+const { createSignal, flush } = await import('solid-js')
+const { resetShortcuts, setShortcutChord } = await import('../src/shortcuts')
 const { FilesPane } = await import('../src/files/files-pane')
 const { SourceControlPane } = await import('../src/source-control/source-control-pane')
 const { FileSourceControlSlot } = await import('../src/sidebar/file-source-control-slot')
@@ -154,6 +155,11 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
+/** The Rename row of the open file menu. */
+const renameItem = () =>
+  [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+    item.textContent?.includes('Rename')
+  )
 const targets = (calls: readonly Command[], operation: string) =>
   calls.filter((call) => call.operation === operation).map((call) => call.body.worktreeId)
 
@@ -239,6 +245,29 @@ describe('panes follow the selected worktree', () => {
       'the new file after Refresh'
     )
     expect(targets(calls, 'dev.files.list').length).toBeGreaterThan(before)
+  })
+
+  test('Rename in a file menu names the keys chosen for it, and none while off', async () => {
+    const { runtime } = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }])
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(resetShortcuts)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    const more = () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="More actions for wt-a.txt"]')
+    await until(() => more() !== null, 'the file row')
+    more()!.click()
+    await until(() => renameItem() !== undefined, 'the file menu')
+    expect(renameItem()!.getAttribute('aria-keyshortcuts')).toBe('F2')
+    expect(renameItem()!.textContent).toBe('RenameF2')
+    expect(setShortcutChord('focus.files-rename', { key: 'f4' })).toEqual({ ok: true })
+    flush()
+    expect(renameItem()!.getAttribute('aria-keyshortcuts')).toBe('F4')
+    expect(renameItem()!.textContent).toBe('RenameF4')
+    expect(setShortcutChord('focus.files-rename', null)).toEqual({ ok: true })
+    flush()
+    expect(renameItem()!.hasAttribute('aria-keyshortcuts')).toBe(false)
+    expect(renameItem()!.textContent).toBe('Rename')
   })
 
   test('Files shows not-ready (not another tree) while the selected worktree prepares', async () => {
@@ -331,6 +360,13 @@ describe('panes follow the selected worktree', () => {
       await pause(20)
       await promisesSettled()
       expect(container.textContent).not.toContain('wt-other-project')
+      if (pane === 'files') {
+        // It said "Select a project to browse files." with a project selected.
+        expect(container.textContent).toContain(
+          'Files shows projects that are the main folder of a Git repository.'
+        )
+        expect(container.textContent).not.toContain('Select a project')
+      }
       expect(targets(calls, 'dev.files.list')).toEqual([])
       expect(targets(calls, 'dev.git.status')).toEqual([])
     }

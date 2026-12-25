@@ -29,6 +29,7 @@ export const E2E_DEV_SERVER_SPECS: readonly string[] = [
   'apps/web/e2e/native-session-inventory-auth-rotation.spec.ts',
   // Supplies the one value the web server leaves empty in the desktop runtime module it serves.
   'apps/web/e2e/desktop-signed-in-start.spec.ts',
+  'apps/web/e2e/desktop-sign-in-handoff.spec.ts',
   'apps/web/e2e/workspace-persistence-multitab.spec.ts',
   // Imports the router module the dev server loaded, by its dev-server URL, to replay the race.
   'apps/web/e2e/workspace-navigation-race.spec.ts',

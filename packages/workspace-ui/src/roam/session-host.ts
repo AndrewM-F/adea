@@ -173,10 +173,7 @@ export function createRoamHost(
     roam,
     sessions,
     needsYou: createMemo(
-      () =>
-        new Set(
-          requests().flatMap(({ canAnswer, from }) => (canAnswer && from ? [from.session] : []))
-        )
+      () => new Set(requests().flatMap(({ from }) => (from ? [from.session] : [])))
     ),
     hasUnread: () => sessions.value()?.sessions.some(({ status }) => status === 'unread') ?? false,
     markAllRead: async () => {

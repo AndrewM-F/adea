@@ -9,6 +9,7 @@ import type {
 } from '@adea-ai/workspace-ui/platform'
 import {
   normalizeWorkspacePreferences,
+  changeWorkspacePreferences,
   PreferenceSaveOutcomeUnknown,
 } from '@adea-ai/workspace-ui/preferences'
 
@@ -23,11 +24,14 @@ export type DesktopPreferencesRequest = (
 type Snapshot = {
   revision: string
   preferences: WorkspacePreferences
-  /** Settings a newer Adea saved: this one cannot use them, and writes them back untouched. */
-  unknown: Record<string, unknown>
+  /**
+   * What a newer Adea saved that this one cannot use, settings and choices alike: written back
+   * untouched, unless the person makes another choice for it here.
+   */
+  unread: Record<string, unknown>
 }
-/** Known settings that are absent until chosen. */
-const OPTIONAL_PREFERENCES = ['desktopClientOnly', 'roamRuntime']
+type PreferenceKey = keyof WorkspacePreferences
+const sameValue = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right)
 type Cancellation = { cancelled: boolean; dispatched: boolean; signal: Promise<void> }
 const cancelled = Symbol('cancelled preference operation')
 
@@ -113,12 +117,21 @@ function snapshot(value: unknown): Snapshot {
   if (typeof record.revision !== 'string' || !record.revision)
     throw new Error('Invalid desktop preferences revision')
   const preferences = normalizeWorkspacePreferences(record.preferences)
-  const unknown = Object.fromEntries(
-    Object.entries(record.preferences ?? {}).filter(
-      ([key]) => !Object.hasOwn(preferences, key) && !OPTIONAL_PREFERENCES.includes(key)
+  const saved = record.preferences
+  const unread = Object.fromEntries(
+    Object.entries(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}).filter(
+      ([key, kept]) => key !== 'version' && !sameValue(kept, preferences[key as PreferenceKey])
     )
   )
-  return { revision: record.revision, preferences, unknown }
+  return { revision: record.revision, preferences, unread }
+}
+
+/** `next` as it is saved over `current`: with everything unread that it did not change. */
+function withUnread(current: Snapshot, next: WorkspacePreferences): WorkspacePreferences {
+  const kept = Object.entries(current.unread).filter(([key]) =>
+    sameValue(next[key as PreferenceKey], current.preferences[key as PreferenceKey])
+  )
+  return { ...next, ...Object.fromEntries(kept) }
 }
 
 /** Serialize preference intents and fence a write whose result becomes uncertain. */
@@ -235,7 +248,7 @@ export function createFencedDesktopSettingsProvider(
             cancellation.dispatched = true
             return request('desktop_preferences_compare_save', {
               revision: current.revision,
-              preferences: { ...current.unknown, ...next },
+              preferences: withUnread(current, next),
             })
           }),
           cancellation
@@ -305,8 +318,7 @@ export function createFencedDesktopSettingsProvider(
       return enqueue(
         (cancellation) =>
           save(cancellation, (current) => ({
-            ...current,
-            ...changes,
+            ...changeWorkspacePreferences(current, changes),
             ...opacityIntents(),
           })),
         true

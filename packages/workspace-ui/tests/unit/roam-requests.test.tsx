@@ -495,3 +495,66 @@ test('the time left on a request in its conversation moves on', async () => {
     globalThis.setInterval = realInterval
   }
 })
+
+const card = (id: string) => document.querySelector(`[data-roam-request="${id}"]`)
+
+test('declining from the keyboard keeps its place in the list', async () => {
+  let rows = ['r1', 'r2', 'r3'].map((id) => request({ request: id, detail: OPEN_QUESTION }))
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => ({ rows }),
+    'inbox.decline': ({ request: id }) => {
+      rows = rows.filter((row) => row.request !== id)
+      return { accepted: true, request: request({ request: id, declined: true }) }
+    },
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 3, more: false })
+  await settle()
+  const decline = async (id: string) => {
+    const press = [...card(id)!.querySelectorAll('button')].find(
+      (one) => one.textContent?.trim() === 'Decline'
+    )!
+    press.focus()
+    press.click()
+    await settle()
+    expect(card(id)).toBeNull()
+  }
+  await decline('r2')
+  // The next request, not its button: a key held down must not decline that one too.
+  expect(document.activeElement?.tagName).toBe('LI')
+  expect(document.activeElement?.contains(card('r3'))).toBe(true)
+  await decline('r3')
+  expect(document.activeElement?.contains(card('r1'))).toBe(true)
+  expect(document.activeElement?.tagName).toBe('LI')
+})
+
+test('an answer that lands leaves the keyboard in the next one being written', async () => {
+  let rows = ['r1', 'r2', 'r3'].map((id) => request({ request: id, detail: OPEN_QUESTION }))
+  const landed = new Map<string, () => void>()
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => ({ rows }),
+    'inbox.decline': ({ request: id }) =>
+      new Promise((resolve) => {
+        landed.set(id, () => {
+          rows = rows.filter((row) => row.request !== id)
+          resolve({ accepted: true, request: request({ request: id, declined: true }) })
+        })
+      }),
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 3, more: false })
+  await settle()
+  const decline = [...card('r1')!.querySelectorAll('button')].find(
+    (one) => one.textContent?.trim() === 'Decline'
+  )!
+  decline.focus()
+  decline.click()
+  // On to the next one while the first is on its way.
+  const field = card('r2')!.querySelector('textarea')!
+  field.focus()
+  field.click()
+  landed.get('r1')!()
+  await settle()
+  expect(card('r1')).toBeNull()
+  expect(document.activeElement).toBe(field)
+})

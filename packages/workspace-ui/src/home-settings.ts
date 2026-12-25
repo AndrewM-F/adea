@@ -1,6 +1,7 @@
 import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 
 import { homeCatalogFor, type HomeTheme } from './home-catalog'
+import { storeHome } from './home-storage'
 
 /**
  * Home's local settings: the background, the widgets and the header. They are
@@ -84,16 +85,15 @@ export function isCustomHomeColor(color: string): color is `#${string}` {
 }
 
 /**
- * Whether a custom color is dark enough that Home's header reads in the light scrim foreground,
- * as it does over a scene. Relative luminance under 0.18 sits past the midpoint between black
- * and white text contrast.
+ * Whether a custom color is darker than the light theme's card. The theme's muted and accent text
+ * is made for the card (4.5:1), so on such a color Home's header sits on one, as over a scene.
  */
 export function isDarkHomeColor(color: `#${string}`): boolean {
   const channel = (offset: number) => {
     const value = Number.parseInt(color.slice(offset, offset + 2), 16) / 255
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
   }
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) < 0.18
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) < 0.89
 }
 
 function normalizeHomeColor(value: unknown, fallback: HomeColorId): HomeColorId {
@@ -519,16 +519,15 @@ export function writeHomeSettings(
   storage: () => StorageLike | undefined,
   settings: HomeSettingsV1
 ): boolean {
-  try {
+  let saved = false
+  storeHome(() => {
     // Throws while a record Home cannot use has no copy yet.
     savedHomeSettings(storage)
-    const saved = storage()
-    saved?.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
-    return saved !== undefined
-  } catch {
-    // Storage can be full or blocked; Home keeps working with the in-memory value.
-    return false
-  }
+    const kept = storage()
+    kept?.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+    saved = kept !== undefined
+  })
+  return saved
 }
 
 /** `shown` changed to `next`, on top of the settings another window may have saved since. */
@@ -786,6 +785,14 @@ export function homeReminderAt(
     .split(':')
     .map(Number)
   const due = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours ?? 9, minutes ?? 0)
+  // The hour that repeats when the clocks go back: the first pass is over, the second is still to come.
+  const nextDay = new Date(due.getTime() + 86_400_000)
+  const again = due.getTime() + (nextDay.getTimezoneOffset() - due.getTimezoneOffset()) * 60_000
+  if (due.getTime() <= now.getTime() && again > now.getTime()) {
+    const second = new Date(again)
+    if (second.getHours() === due.getHours() && second.getMinutes() === due.getMinutes())
+      return second.toISOString()
+  }
   // A time on its own means the next time the clock reads it.
   if (!change.day && !valid && due.getTime() <= now.getTime()) due.setDate(due.getDate() + 1)
   return due.toISOString()
@@ -800,9 +807,19 @@ export function homeReminderTime(due: string): string {
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
 
+/** A reminder's time as Home's clock writes it; with the clock off, as the system does. */
+export function formatHomeReminderTime(date: Date, clock: HomeClock): string {
+  return clock === 'off'
+    ? zonedDateFormat('home-reminder-time', undefined, {
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(date)
+    : formatHomeClock(date, clock)
+}
+
 /**
  * A reminder's due label: "Today 15:00", "Tomorrow 09:00", a weekday within a
- * week, else a date; `short` is the part a row has room for ("15:00",
+ * week, else a date (with its year when far off); `short` is the part a row has room for ("15:00",
  * "Tomorrow"); `overdue` once the time has passed. The time is written as Home's clock is;
  * with the clock off, as the system writes it.
  */
@@ -814,13 +831,7 @@ export function homeReminderDueLabel(
   const date = new Date(due)
   if (Number.isNaN(date.getTime())) return undefined
   const days = Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / 86_400_000)
-  const time =
-    clock === 'off'
-      ? zonedDateFormat('home-reminder-time', undefined, {
-          hour: '2-digit',
-          minute: '2-digit',
-        }).format(date)
-      : formatHomeClock(date, clock)
+  const time = formatHomeReminderTime(date, clock)
   const day =
     days === 0
       ? 'Today'
@@ -830,10 +841,17 @@ export function homeReminderDueLabel(
           ? 'Yesterday'
           : days > 1 && days < 7
             ? zonedDateFormat('home-reminder-weekday', undefined, { weekday: 'short' }).format(date)
-            : zonedDateFormat('home-reminder-month-day', undefined, {
-                month: 'short',
-                day: 'numeric',
-              }).format(date)
+            : // Half a year away, a day and month alone read as the nearest such day.
+              Math.abs(days) > 182
+              ? zonedDateFormat('home-reminder-date', undefined, {
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                }).format(date)
+              : zonedDateFormat('home-reminder-month-day', undefined, {
+                  month: 'short',
+                  day: 'numeric',
+                }).format(date)
   // One line per reminder: today shows its time, any other day its name.
   return {
     label: `${day} ${time}`,

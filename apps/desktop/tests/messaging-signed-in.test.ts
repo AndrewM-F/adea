@@ -291,6 +291,27 @@ describe('connecting a bot', () => {
     expect(vault.size).toBe(0)
   })
 
+  test('a bot that is reachable again stops reading as offline, across a restart too', async () => {
+    const { store, vault, connecting } = connector(() => ownerOf(alice))
+    const rows = [
+      { row: { chatId: null, senderId: null }, shows: 'waiting_for_pairing' },
+      { row: {}, shows: 'waiting_for_reply' },
+      { row: { provedAt: Date.now() }, shows: 'ready' },
+      { row: { provedAt: Date.now(), post: false }, shows: 'paused' },
+    ]
+    rows.forEach(({ row }, index) => {
+      const saved = { ...binding(index + 1, ownerOf(alice), `agent-${index}`), ...row }
+      store.insertMessagingBinding(saved)
+      vault.set(saved.id, tokenOf(index + 1))
+      store.saveMessagingActivity(saved.id, index % 2 ? 'rate_limited' : 'offline')
+    })
+    connecting.start()
+    const shown = () => rows.map((_, index) => store.messagingActivity(`binding-${index + 1}`))
+    const wanted = rows.map((entry) => entry.shows)
+    await until(() => shown().join() === wanted.join()).catch(() => undefined)
+    expect(shown().join()).toBe(wanted.join())
+  })
+
   test('switching account while the bot is checked connects nothing', async () => {
     let owner: string | undefined = ownerOf(alice)
     const bots = telegram()

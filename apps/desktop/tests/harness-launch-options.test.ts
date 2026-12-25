@@ -8,7 +8,10 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { harnessEffortLevels } from '../../../packages/types/src/harness-launch-options'
+import {
+  harnessEffortLevels,
+  TERMINAL_MODEL_FAMILIES,
+} from '../../../packages/types/src/harness-launch-options'
 import { createClaudeStreamDriver } from '../shell/src/dev-runtime/harness/claude-stream-driver'
 import {
   checkLaunchOptions,
@@ -42,6 +45,26 @@ describe('harness launch flags', () => {
       expect(harnessLaunchArgs(family, {})).toEqual([])
     expect(harnessLaunchArgs('opencode', { modelId: 'x/y' })).toEqual(['--model', 'x/y'])
     expect(harnessLaunchArgs(undefined, { modelId: 'x' })).toEqual([])
+  })
+
+  test('a harness whose --model takes the ids it lists over ACP gets the chosen one', () => {
+    for (const family of ['auggie', 'copilot', 'cursor', 'gemini', 'kilo'])
+      expect([family, harnessLaunchArgs(family, { modelId: 'a-model' })]).toEqual([
+        family,
+        ['--model', 'a-model'],
+      ])
+  })
+
+  test('every family the shared list names gets the model, and a recorded model never stops another', () => {
+    for (const family of TERMINAL_MODEL_FAMILIES)
+      expect([family, harnessLaunchArgs(family, { modelId: 'a-model' })]).toEqual([
+        family,
+        [family === 'codex' ? '-m' : '--model', 'a-model'],
+      ])
+    for (const family of ['goose', 'kiro', 'hermes', 'antigravity', 'devin', 'qwen']) {
+      expect(checkLaunchOptions(family, { modelId: 'a-model' })).toEqual({ ok: true })
+      expect(harnessLaunchArgs(family, { modelId: 'a-model' })).toEqual([])
+    }
   })
 
   test('only the levels a family takes are offered, and only those pass', () => {

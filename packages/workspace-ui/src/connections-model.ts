@@ -50,7 +50,7 @@ export type HarnessAccountRow = Readonly<{
   outdated?: boolean
 }>
 
-// One comparison for Settings › Providers and Settings › Machines › Agents (#332).
+// One comparison for Settings › Machines › Harnesses on this computer and on others (#332).
 export { isNewerHarnessVersion }
 
 function usable(ref: CredentialRef): boolean {

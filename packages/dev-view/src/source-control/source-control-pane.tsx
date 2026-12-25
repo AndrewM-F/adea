@@ -47,10 +47,10 @@ import {
   createMemo,
   createProjection,
   createSignal,
-  lazy,
   onCleanup,
   untrack,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 
 import { focusWasDropped } from '../focus-return'
@@ -245,8 +245,9 @@ function sideWithChanges(
   return sides.includes(wanted) ? wanted : (sides[0] ?? wanted)
 }
 
-const ReviewSendDialog = lazy(() =>
-  import('./review-send-dialog').then((module) => ({ default: module.ReviewSendDialog }))
+const ReviewSendDialog = lazy(
+  () => import('./review-send-dialog').then((module) => ({ default: module.ReviewSendDialog })),
+  { dismiss: (props) => props.onClose() }
 )
 
 /** Where the note composer is open: a run of one hunk's lines (by index in the

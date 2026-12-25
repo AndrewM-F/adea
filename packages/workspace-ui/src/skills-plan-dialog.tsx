@@ -248,10 +248,12 @@ export default function SkillsPlanDialog(props: {
           <Button
             type="button"
             variant={props.request.action === 'remove' ? 'destructive' : 'default'}
-            disabled={
-              plan.loading || !!plan.error || !plan() || planBlocked(plan()!) || !!applying()
-            }
-            onClick={() => void apply()}
+            disabled={plan.loading || !!plan.error || !plan() || planBlocked(plan()!)}
+            // Not `disabled` while it works: it keeps the keyboard focus it was pressed with.
+            aria-disabled={applying() ? 'true' : undefined}
+            onClick={() => {
+              if (!applying()) void apply()
+            }}
           >
             <Show when={applying()}>
               <Spinner size="inline" label={false} />

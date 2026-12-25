@@ -80,6 +80,27 @@ test('a double click on the divider forgets the kept split and goes back to the 
   host.remove()
 })
 
+test('Enter on the divider, like a double click, forgets the kept split and goes back to the default', async () => {
+  localStorage.setItem(SIDEBAR_SPLIT_STORAGE_KEY, '0.3')
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => <SidebarSplit top={<p>Projects</p>} bottom={<p>Files</p>} bottomId="files" />,
+    host
+  )
+  await settle()
+  const handle = host.querySelector<HTMLElement>('[role="separator"]')
+  expect(handle).not.toBeNull()
+  // The kept share is the one laid out.
+  expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(30, 0)
+  handle!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await settle()
+  expect(localStorage.getItem(SIDEBAR_SPLIT_STORAGE_KEY)).toBeNull()
+  expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(50, 0)
+  dispose()
+  host.remove()
+})
+
 test('a kept split past half is held to half: Files keeps at least half the sidebar', async () => {
   localStorage.setItem(SIDEBAR_SPLIT_STORAGE_KEY, '0.8')
   const host = document.createElement('div')

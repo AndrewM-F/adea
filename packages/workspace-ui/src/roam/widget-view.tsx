@@ -32,6 +32,7 @@ import {
 } from '@lucide/solid'
 import { createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { sameCaller } from './board-model'
 import { roamNotice } from './roam-notice'
 import { RoamPeople } from './roam-people'
@@ -109,7 +110,11 @@ export function WidgetView(props: WidgetViewProps) {
   }
 
   return (
-    <section class="relative flex h-full min-h-0 flex-col bg-background" aria-label={props.name}>
+    <section
+      ref={keepFocus}
+      class="relative flex h-full min-h-0 flex-col bg-background"
+      aria-label={props.name}
+    >
       <Show when={newest() === undefined && !ended()}>
         <LoadingBar label="Opening the widget" />
       </Show>

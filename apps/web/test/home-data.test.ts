@@ -13,6 +13,7 @@ import {
   homeRowOpen,
   limitUsage,
   memoryProposalItems,
+  mergeHomeDev,
   openTaskRows,
   readHomeDev,
   relayApprovalItems,
@@ -293,6 +294,35 @@ describe('rows', () => {
     })
   })
 
+  test('a task list that could not be read is not an empty one', () => {
+    expect(homeData({ tasksFailed: true }).tasksUnavailable).toBe(true)
+    // A later read that fails keeps the tasks it has.
+    expect(homeData({ tasksFailed: true, tasks: [] }).tasksUnavailable).toBeUndefined()
+    expect(homeData({}).tasksUnavailable).toBeUndefined()
+  })
+
+  test('sessions or approvals that could not be read are not none', () => {
+    const failed: HomeDevSnapshot = { sessionsFailed: true, targets: new Map() }
+    expect(homeData({ dev: failed })).toMatchObject({
+      needsYouUnavailable: true,
+      sessionsUnavailable: true,
+    })
+    // The approvals fail on their own.
+    const lead = homeData({
+      dev: { running: [], attention: [], targets: new Map() },
+      leadFailed: true,
+    })
+    expect(lead.needsYouUnavailable).toBe(true)
+    expect(lead.sessionsUnavailable).toBeUndefined()
+    // A later read that fails keeps the rows it has, and a host with no sessions says none run.
+    const kept = homeData({ dev: mergeHomeDev(dev, failed, false) })
+    expect(kept.needsYouUnavailable).toBeUndefined()
+    expect(kept.sessionsUnavailable).toBeUndefined()
+    const none = homeData({ dev: { targets: new Map() } })
+    expect(none.needsYouUnavailable).toBeUndefined()
+    expect(none.sessionsUnavailable).toBeUndefined()
+  })
+
   test('no forge connected shows Connect; missing sources keep empty states', () => {
     const data = homeData({ dev })
     expect(data.pullRequestsDisconnected).toBe(true)
@@ -340,6 +370,25 @@ const account = (overrides: Partial<UsageLimitAccount>): UsageLimitAccount => ({
 })
 
 describe('subscription usage on Home', () => {
+  test('a connected subscription whose usage was never read is not no accounts', () => {
+    const failing = account({ state: 'error', windows: [] })
+    expect(homeData({ limits: [failing] }).usageUnavailable).toBe(true)
+    expect(
+      homeData({ limits: [account({ state: 'expired', windows: [] })] }).usageUnavailable
+    ).toBe(true)
+    expect(homeData({ limits: 'failed' }).usageUnavailable).toBe(true)
+    // With another's figures to show, Settings says what is wrong with this one.
+    const read = account({
+      provider: 'codex',
+      windows: [{ id: 'week', label: 'weekly', usedPercent: 40 }],
+    })
+    const both = homeData({ limits: [failing, read] })
+    expect(both.usageUnavailable).toBeUndefined()
+    const off = account({ connected: false, state: 'off', windows: [] })
+    expect(homeData({ limits: [off] }).usageUnavailable).toBeUndefined()
+    expect(homeData({}).usageUnavailable).toBeUndefined()
+  })
+
   test('one entry per provider, showing its tightest window with every window in the tooltip', () => {
     const rows = limitUsage(
       [
@@ -422,16 +471,16 @@ test('Needs you items carry when they started waiting', () => {
   ]
   const first = stampNeedsYou(items, firstSeen, Date.parse('2026-12-02T10:00:00Z'))
   expect(first.map((item) => item.since)).toEqual([
-    '2026-11-13T10:00:00Z',
     '2026-12-02T10:00:00.000Z',
+    '2026-11-13T10:00:00Z',
   ])
   // Read again later: the session keeps the time it was first seen.
   const again = stampNeedsYou(items, firstSeen, Date.parse('2026-12-02T10:05:00Z'))
-  expect(again[1]?.since).toBe('2026-12-02T10:00:00.000Z')
+  expect(again[0]?.since).toBe('2026-12-02T10:00:00.000Z')
   // Answered here, then back because the answer failed: it still waits since it was first seen.
   stampNeedsYou([items[0]!], firstSeen, undefined, new Set([items[1]!.id]))
   const back = stampNeedsYou(items, firstSeen, Date.parse('2026-12-02T10:10:00Z'))
-  expect(back[1]?.since).toBe('2026-12-02T10:00:00.000Z')
+  expect(back[0]?.since).toBe('2026-12-02T10:00:00.000Z')
   // Gone, then back: it counts from its return.
   stampNeedsYou([], firstSeen)
   expect(firstSeen.size).toBe(0)
@@ -468,7 +517,7 @@ test('the Dev rows carry the project names the app shows, not folder names', asy
     new URL('../src/components/workspace-navigation.tsx', import.meta.url),
     'utf8'
   )
-  const call = /readHomeDev\(utilityRuntime, \{[^]*?onSessions/.exec(navigation)?.[0]
+  const call = /readHomeDev\(utilityRuntime, \{[^]*?\}\)/.exec(navigation)?.[0]
   expect(call).toContain('projectName: (id) => devProjectNames().get(id)')
 })
 

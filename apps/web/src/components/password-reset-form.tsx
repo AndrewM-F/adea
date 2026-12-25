@@ -45,6 +45,8 @@ export function PasswordResetForm(props: {
   invalidLink: boolean
   /** A same-origin path to return to after signing in again. */
   returnTo: string | null
+  /** The token was refused and the form asks for a new link instead. */
+  onLinkRefused?: () => void
   /** Loads the auth client. Defaults to the deferred chunk; tests inject their own. */
   loadAuthClient?: () => Promise<AuthClientModule>
 }) {
@@ -142,6 +144,7 @@ export function PasswordResetForm(props: {
         if (code === 'invalid_token') {
           setError(INVALID_LINK_MESSAGE)
           setPhase('request')
+          props.onLinkRefused?.()
           // After the form it was typed in is replaced and the pending state clears.
           queueMicrotask(() => queueMicrotask(() => emailInput?.focus()))
         } else if (code === 'password_too_short' || code === 'weak_password') {

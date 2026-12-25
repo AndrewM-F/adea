@@ -28,17 +28,17 @@
   },
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
-    "@adea-ai/app-framework": "0.78.37",
+    "@adea-ai/app-framework": "0.83.3",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
     "@adea-ai/runtime-gateway-protocol": "1.20.1",
     "@adea-ai/runtime-sdk": "3.4.0",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/voice": "0.8.42",
+    "@adea-ai/voice": "0.8.55",
     "@anthropic-ai/sandbox-runtime": "0.0.83",
     "skills": "1.9.0"
   },
   "devDependencies": {
-    "@adea-ai/app-framework-release-tools": "0.19.0"
+    "@adea-ai/app-framework-release-tools": "0.20.1"
   }
 }

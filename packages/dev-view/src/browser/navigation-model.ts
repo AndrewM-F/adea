@@ -1,6 +1,6 @@
 import type { BrowserLane } from '@adea-ai/types/dev-runtime'
 
-import { isPreviewableRow, type PreviewableServer } from './ports-model'
+import { isLoopbackHost, isPreviewableRow, type PreviewableServer } from './ports-model'
 
 export type BrowserNavigationLane = Pick<BrowserLane, 'id' | 'generation'>
 
@@ -69,7 +69,8 @@ export function buildPortNavigationRequest(
   lanes: readonly BrowserNavigationLane[],
   activeLane: BrowserNavigationLane | undefined
 ): BrowserNavigationRequest | null {
-  if (!isPreviewableRow(row) || (row.source === 'scanner' && !row.preview)) return null
+  // A server of this session on this machine opens in the lane shown; a sandbox's is not reachable.
+  if (!isPreviewableRow(row) || (!row.preview && !isLoopbackHost(row.host))) return null
 
   const lane = row.preview
     ? lanes.find((candidate) => candidate.id === row.preview?.browserLaneId)

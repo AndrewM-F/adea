@@ -123,6 +123,22 @@ describe('desktop session refresh in the shell', () => {
     })
   })
 
+  test('a session Adea has refused since its refresh is checked with Adea again', async () => {
+    const f = fixture()
+    await f.refresher.refresh(session(1))
+    f.advance(60_000)
+    expect(await f.refresher.refresh(session(2), true)).toEqual({
+      status: 'authenticated',
+      session: session(3),
+    })
+    // The other windows refused with it share that answer.
+    expect(await f.refresher.refresh(session(3), true)).toEqual({
+      status: 'authenticated',
+      session: session(3),
+    })
+    expect(f.rotations()).toBe(2)
+  })
+
   test('offline or a failing Adea keeps the session; only a refusal ends it', async () => {
     let offline = true
     const f = fixture({ offline: () => offline })

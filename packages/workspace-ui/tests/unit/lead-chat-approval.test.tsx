@@ -530,7 +530,7 @@ for (const [how, press] of [
   })
 
 const openInDev = () =>
-  document.querySelector<HTMLButtonElement>('[aria-label="Open job in Dev: Reviewer"]')
+  document.querySelector<HTMLButtonElement>('[aria-label="Open in Dev: Reviewer"]')
 
 test('a child job of the chat’s turn opens in Dev where the host has one', async () => {
   const opened: string[] = []

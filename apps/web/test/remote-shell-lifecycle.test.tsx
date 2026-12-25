@@ -357,8 +357,8 @@ test('Remove keeps the focus while the queued messages are read again', async ()
 const NODE = '7b0c1f0e-3d3b-4c58-9c55-6f1d3a2b9e01'
 
 /** One machine with one session, answered as its relay route would, until `away` is set. */
-function reachableMachine(workspaceId: string) {
-  const machine = { away: false, unlisted: false, reads: 0 }
+function reachableMachine(workspaceId: string, terminals: readonly unknown[] = []) {
+  const machine = { away: false, unlisted: false, unheard: '', reads: 0 }
   const session = {
     id: NODE,
     displayName: 'Fix the build',
@@ -387,7 +387,7 @@ function reachableMachine(workspaceId: string) {
       access: 'full',
     }),
     'dev.session.list': () => ({ items: [session] }),
-    'dev.terminal.list': () => ({ items: [] }),
+    'dev.terminal.list': () => ({ items: terminals }),
     'dev.worktree.list': () => ({ items: [tree] }),
     'dev.harness.runs': () => ({ items: [] }),
     'dev.harness.inventory': () => ({ items: [] }),
@@ -412,7 +412,7 @@ function reachableMachine(workspaceId: string) {
         return [{ machineId: `account:${NODE}`, name: 'Studio', state: 'online' as const }]
       },
       send: async (_machine, asked) => {
-        if (machine.away) throw new Error('offline')
+        if (machine.away || machine.unheard === asked.operation) throw new Error('offline')
         const value = answers[asked.operation]?.()
         return {
           kind: 'answered',
@@ -500,6 +500,34 @@ test('the sessions stay listed when the list of machines cannot be read once', a
     expect(await titles()).toEqual([[undefined, 'Fix the build']])
     machine.unlisted = true
     expect(await titles()).toEqual([['Studio cannot be reached', 'Fix the build']])
+  } finally {
+    restore()
+  }
+})
+
+test('a list of terminals lost once does not read as a session whose terminal ended', async () => {
+  const terminal = {
+    id: 'terminal-1',
+    runtimeSessionId: NODE,
+    state: 'running',
+    generation: 1,
+    lastSeq: '9',
+    agentStatus: { state: 'blocked', kind: 'permission' },
+  }
+  const { machine, restore } = reachableMachine('workspace-terminals', [terminal])
+  const { loadRemoteDev } = await import('../src/lib/remote-dev')
+  const read = async () => (await loadRemoteDev()).workspaces[0]!.machines[0]!
+  try {
+    // Before the first full read nothing is known: the machine did not answer.
+    machine.unheard = 'dev.terminal.list'
+    expect(await read()).toMatchObject({ sessions: [], unavailable: 'offline' })
+    machine.unheard = ''
+    const before = (await read()).sessions
+    expect(before[0]).toMatchObject({ terminal: { id: 'terminal-1' }, need: 'permission' })
+    for (const operation of ['dev.terminal.list', 'dev.worktree.list']) {
+      machine.unheard = operation
+      expect((await read()).sessions).toEqual(before)
+    }
   } finally {
     restore()
   }

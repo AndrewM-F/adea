@@ -104,7 +104,7 @@ export function refetchAccountOnReturn(queryClient: Pick<QueryClient, 'refetchQu
 /**
  * As above, for a host that answers without a network: the desktop app, whose every request goes to
  * the shell on this computer, and Octy, which keeps answers and unsent messages itself. Query's own
- * default holds every request while the browser says it is offline, so neither would ever be asked.
+ * default holds every read while the browser says it is offline, so neither would ever be asked.
  * `always` also turns off the refetch on reconnect, which what failed meanwhile still needs.
  */
 const OFFLINE_QUERY_CLIENT_DEFAULTS = {
@@ -113,7 +113,7 @@ const OFFLINE_QUERY_CLIENT_DEFAULTS = {
     networkMode: 'always',
     refetchOnReconnect: true,
   },
-  mutations: { ...WORKSPACE_QUERY_CLIENT_DEFAULTS.mutations, networkMode: 'always' },
+  mutations: WORKSPACE_QUERY_CLIENT_DEFAULTS.mutations,
 } as const satisfies NonNullable<ConstructorParameters<typeof QueryClient>[0]>['defaultOptions']
 
 function createWorkspaceQueryClient(worksOffline: boolean): QueryClient {
@@ -253,6 +253,8 @@ export function useWorkspaceEventStream(
     /** Restart the authenticated stream when its principal changes in place. */
     identity?: MaybeAccessor<string | null | undefined>
     headers?: () => Record<string, string>
+    /** The client's own fetch, which renews a rotated sign-in; the global one by default. */
+    fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
   }>
 ) {
   const queryClient = useQueryClient()
@@ -297,6 +299,7 @@ export function useWorkspaceEventStream(
       let wasLive = false
       const subscription = createWorkspaceEventSubscription({
         headers: () => options.headers?.() ?? {},
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl as typeof fetch } : {}),
         queryClient,
         selfUserId: () => identity ?? undefined,
         // A restarted subscription (a workspace switch and back, a hidden
@@ -307,6 +310,10 @@ export function useWorkspaceEventStream(
           workspaceStore.getState().invalidateConversationAudience(workspaceId),
         onDiagnostic: ({ event, reason }) => {
           if (stopping) return
+          // The credential an open stream was made with is retired by the next refresh. A client that
+          // renews its sign-in asks once more: a refused request then stops for good.
+          if (options.fetchImpl && event === 'stopped' && reason === 'session-revoked')
+            return subscription.reconnect()
           if (event === 'connected') {
             wasLive = true
             setWorkspaceEventStreamStatus(workspaceId, 'live')

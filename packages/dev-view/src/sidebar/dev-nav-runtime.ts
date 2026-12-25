@@ -30,6 +30,7 @@ import {
   buildDevCommandFromMetadata,
   type BoundDevOperationMetadata,
 } from '../browser/command-core'
+import { shownRunState } from '../resources/activity-model'
 import type { DevRuntimeService } from '../platform'
 import { readLiveWorktrees } from '../worktree-list'
 import { machineStatusFor } from '../machines/machine-status'
@@ -173,7 +174,7 @@ export async function listDevHarnessRuns(
       ? [
           {
             runtimeSessionId: item.runtimeSessionId,
-            state: item.state as DevNavRun['state'],
+            state: shownRunState({ ...item, state: item.state as DevNavRun['state'] }),
             ...(typeof item.startedAt === 'string' ? { startedAt: item.startedAt } : {}),
             // What session sleep plans on (adea#394); the host rechecks each of them.
             ...(typeof item.id === 'string' ? { id: item.id } : {}),
@@ -192,6 +193,7 @@ export async function listDevHarnessRuns(
             ...(Array.isArray(item.pendingApprovals) && item.pendingApprovals.length > 0
               ? { pendingApprovals: item.pendingApprovals.length }
               : {}),
+            ...(item.pendingQuestion ? { pendingQuestion: true as const } : {}),
           },
         ]
       : []

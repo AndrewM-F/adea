@@ -130,6 +130,45 @@ describe.skipIf(!connectionUrl)('Artifact metadata and references', () => {
     await cleanup(workspace.id, [owner.principal.userId, outsider.principal.userId])
   })
 
+  test('keeps no machine path of a file Octy published, from an older app or an older record', async () => {
+    const { outsider, owner, workspace } = await fixture('Published result')
+    const provenance = { kind: 'octy_result', machineId: 'rnr_1', name: 'brief.md' }
+    const input = {
+      availability: 'available' as const,
+      checksumSha256: 'b'.repeat(64),
+      filename: 'Pricing brief',
+      location: {
+        reference: 'octy-result/1',
+        runtimeNodeId: 'node-1',
+        type: 'runtime_node' as const,
+      },
+      mediaType: 'text/markdown',
+      provenance: { ...provenance, path: 'home/me/brief.md' },
+      sizeBytes: 0,
+      sourceArtifactRef: 'octy-result:1',
+      sourcePrincipal: owner.principal,
+    }
+    const created = await createArtifact(connection.db, workspace.id, owner.principal, input)
+    expect(created.provenance).toEqual(provenance)
+    const stored = () =>
+      connection.db
+        .select({ provenance: artifacts.provenance })
+        .from(artifacts)
+        .where(eq(artifacts.id, created.id))
+    expect(await stored()).toEqual([{ provenance }])
+    expect((await createArtifact(connection.db, workspace.id, owner.principal, input)).id).toBe(
+      created.id
+    )
+
+    await connection.db
+      .update(artifacts)
+      .set({ provenance: input.provenance })
+      .where(eq(artifacts.id, created.id))
+    const [listed] = await listArtifactsForUser(connection.db, workspace.id, owner.principal)
+    expect(listed!.provenance).toEqual(provenance)
+    await cleanup(workspace.id, [owner.principal.userId, outsider.principal.userId])
+  })
+
   test('rejects local paths, URLs, credentials, and malformed location ownership', async () => {
     const { outsider, owner, workspace } = await fixture('Artifact validation')
     const base = {

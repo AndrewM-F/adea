@@ -83,8 +83,11 @@ function HitCard(props: { hit: SkillSearchHit; disabled: boolean; onPreview: () 
         size="lg"
         title={props.hit.source}
         class="h-auto! w-full min-w-0 justify-start whitespace-normal"
-        disabled={props.disabled}
-        onClick={() => props.onPreview()}
+        // Not `disabled`: the pressed result keeps keyboard focus while its preview loads or fails.
+        aria-disabled={props.disabled ? 'true' : undefined}
+        onClick={() => {
+          if (!props.disabled) props.onPreview()
+        }}
       >
         <span class="my-2 flex min-w-0 flex-1 flex-col gap-1 text-left">
           <strong class="min-w-0 truncate">{props.hit.name}</strong>
@@ -382,7 +385,7 @@ export default function SkillsBrowsePane(props: {
                 class="flex min-w-0 flex-1 basis-64 gap-2"
                 onSubmit={(event) => {
                   event.preventDefault()
-                  if (source().trim()) void openPreview(source().trim())
+                  if (source().trim() && !previewing()) void openPreview(source().trim())
                 }}
               >
                 {/* The shared path field: a typed `/` or `~/` lists folders, Browse picks one;
@@ -403,7 +406,8 @@ export default function SkillsBrowsePane(props: {
                 <Button
                   type="submit"
                   variant="outline"
-                  disabled={!source().trim() || !!previewing()}
+                  disabled={!source().trim()}
+                  aria-disabled={previewing() ? 'true' : undefined}
                 >
                   Preview
                 </Button>

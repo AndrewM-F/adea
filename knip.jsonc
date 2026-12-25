@@ -34,6 +34,8 @@
         // Pins the Solid compiler that @solidjs/vite-plugin resolves to the exact version
         // @adea-ai/ui's test transform compiles with, so builds and tests emit the same code.
         "@solidjs/compiler",
+        // @adea-ai/app-framework's release functions load it at run time, from the working directory.
+        "@adea-ai/app-framework-release-tools",
       ],
       "ignoreUnresolved": [
         // Spawned by path from the repository root, not imported.

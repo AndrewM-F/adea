@@ -28,7 +28,8 @@ import {
   ScrollText,
   SquareTerminal,
 } from '@lucide/solid'
-import { type Component, lazy } from 'solid-js'
+import { type Component } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import type { RoamSharedSideOps } from './shared-side-view'
 import { ROAM_VIEWS_ID } from './views/session-views-id'

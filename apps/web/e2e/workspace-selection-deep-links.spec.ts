@@ -302,3 +302,16 @@ test('a scoped task link keeps its workspace guard until the target tasks land',
   releaseTasks()
   await expect(page).not.toHaveURL(/task=|workspace=/, { timeout: 30_000 })
 })
+
+test('a link to a workspace the person cannot open says so and leaves the address', async ({
+  page,
+}) => {
+  await mockTwoWorkspaceBootstrap(page)
+  await page.route('**/api/workspaces', (route) =>
+    route.fulfill({ json: [workWorkspace, homeWorkspace] })
+  )
+  await openWorkspaceNavigation(page, '/?workspace=workspace-elsewhere&channel=channel-elsewhere')
+  await expect(page.getByText('You can’t open that workspace')).toBeVisible()
+  await expect(page).not.toHaveURL(/workspace=|channel=/)
+  await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
+})

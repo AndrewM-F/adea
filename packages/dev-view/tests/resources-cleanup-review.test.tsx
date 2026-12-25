@@ -71,6 +71,56 @@ describe('Clean-up review', () => {
     dispose()
   })
 
+  test('a new reading of the same machine keeps the choice, the focus and the checks', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    let plans = 0
+    const run = (async (_operation: string, body: Record<string, unknown>) => {
+      plans += 1
+      return {
+        id: `plan-${String(body.worktreeId)}`,
+        digest: 'd',
+        blockers: [],
+        resource: { generation: 1 },
+      }
+    }) as never
+    const [candidates, setCandidates] = createSignal(worktreeCandidates(2))
+    const dispose = render(
+      () => (
+        <CleanupReview
+          candidates={candidates()}
+          run={run}
+          mode="ask"
+          onBack={() => undefined}
+          onStop={() => undefined}
+          onFinished={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      ),
+      container
+    )
+    for (let tick = 0; tick < 4; tick += 1) await settle()
+    const boxes = () => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    const [first] = boxes()
+    first!.focus()
+    first!.click()
+    await settle()
+    expect(boxes().map((box) => box.checked)).toEqual([false, true])
+    // The same two worktrees read again, then a third one.
+    setCandidates(worktreeCandidates(2))
+    await settle()
+    expect(boxes().map((box) => box.checked)).toEqual([false, true])
+    expect(document.activeElement === first).toBe(true)
+    expect(plans).toBe(2)
+    setCandidates(worktreeCandidates(3))
+    for (let tick = 0; tick < 4; tick += 1) await settle()
+    expect(boxes().map((box) => box.checked)).toEqual([false, true, true])
+    expect(document.activeElement === first).toBe(true)
+    expect(plans).toBe(3)
+    dispose()
+    container.remove()
+  })
+
   test('marks exactly the rows the banner counted, once each', async () => {
     const big = String(3 * 1024 ** 3)
     const foreign = (id: string, extra: Record<string, unknown> = {}) => ({

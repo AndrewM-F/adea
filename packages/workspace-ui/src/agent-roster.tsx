@@ -12,7 +12,6 @@ import {
   createMemo,
   createSignal,
   For,
-  lazy,
   Loading,
   onCleanup,
   Show,
@@ -20,6 +19,7 @@ import {
   type Accessor,
   onSettled,
 } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { keepFocus } from './keep-focus'
 import { AgentChannelsSection } from './agent-channels-section'
@@ -51,7 +51,7 @@ import type { WorkspaceSettingsProvider } from './platform'
 import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-labels'
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
-import { useModelSetup } from './model-setup'
+import { agentSetupBlocked, useModelSetup } from './model-setup'
 import { createClientRequestId } from './request-id'
 import { WorkspaceEmpty } from './workspace-states'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -180,21 +180,27 @@ type Props = Readonly<{
   onSetupChanged?: () => void
 }>
 
-const AgentSetupExportDialog = lazy(() =>
-  import('./agent-setup-dialogs').then((module) => ({
-    default: module.AgentSetupExportDialog,
-  }))
+const AgentSetupExportDialog = lazy(
+  () =>
+    import('./agent-setup-dialogs').then((module) => ({
+      default: module.AgentSetupExportDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
-const AgentSetupImportDialog = lazy(() =>
-  import('./agent-setup-dialogs').then((module) => ({
-    default: module.AgentSetupImportDialog,
-  }))
+const AgentSetupImportDialog = lazy(
+  () =>
+    import('./agent-setup-dialogs').then((module) => ({
+      default: module.AgentSetupImportDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 
-const ExternalAgentConnectDialog = lazy(() =>
-  import('./external-agent-connect').then((module) => ({
-    default: module.ExternalAgentConnectDialog,
-  }))
+const ExternalAgentConnectDialog = lazy(
+  () =>
+    import('./external-agent-connect').then((module) => ({
+      default: module.ExternalAgentConnectDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 
 /** A linked agent's corner status: short label, tone, and the full state as its detail. */
@@ -290,7 +296,7 @@ function ExternalProviderCard(props: {
         <div class="flex min-w-0 flex-col items-center gap-3 text-center">
           <AgentLogo provider={props.provider} />
           <CardTitle id={titleId()} role="heading" aria-level="2" class="max-w-full">
-            <span class="block truncate" title={props.name}>
+            <span class="block truncate leading-tight" title={props.name}>
               {props.name}
             </span>
           </CardTitle>
@@ -394,7 +400,7 @@ function AgentRosterCard(props: {
             aria-level="2"
             class="max-w-full"
           >
-            <span class="block truncate" title={agent().name}>
+            <span class="block truncate leading-tight" title={agent().name}>
               {agent().name}
             </span>
           </CardTitle>
@@ -539,19 +545,17 @@ function AgentRosterCard(props: {
   )
 }
 
+// Made once: a card drawn anew at each agents read would drop the focus the Connect dialog gives back.
+const LINKABLE_PROVIDERS = EXTERNAL_PROVIDERS.flatMap(({ provider, name, detail }) =>
+  provider ? [{ provider, name, detail }] : []
+)
+
 export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
   const [connectProvider, setConnectProvider] = createSignal<ExternalProvider | undefined>()
   const [importing, setImporting] = createSignal(false)
   const models = untrack(() => props.models)
   const modelSetup = models && useModelSetup(models.client, () => models.workspaceId)
-  /** Only what the person has to fix: a host still starting, or a failed read, is not that. */
-  const blocked = () => {
-    const block = modelSetup?.block()
-    return block && ['host_down', 'no_provider', 'no_ready_model'].includes(block.kind)
-      ? block.text
-      : undefined
-  }
   const setup = createMemo(() => (props.setup ? createAgentSetupService(props.setup) : undefined))
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
@@ -588,11 +592,7 @@ export function AgentRoster(props: Props) {
         agent.external?.state === 'ready' ? [agent.external.provider] : []
       )
     )
-    return EXTERNAL_PROVIDERS.flatMap((entry) =>
-      entry.provider && !linked.has(entry.provider)
-        ? [{ provider: entry.provider, name: entry.name, detail: entry.detail }]
-        : []
-    )
+    return LINKABLE_PROVIDERS.filter((entry) => !linked.has(entry.provider))
   })
   const openConnect = (provider: ExternalProvider) => setConnectProvider(provider)
   // The workspace's named model profiles, read each time a form that picks one opens: what was
@@ -646,7 +646,7 @@ export function AgentRoster(props: Props) {
   const renderAgent = (agent: Accessor<AgentSummary>) => (
     <AgentRosterCard
       agent={agent}
-      blocked={blocked()}
+      blocked={agentSetupBlocked(modelSetup)}
       onMessage={(current) => void props.onMessage(current.id)}
       onNewConversation={(current, topic) => props.onNewConversation(current.id, topic)}
       onCustomize={(current) => {
@@ -1269,10 +1269,12 @@ type ModelProfileManager = Readonly<{
   onSaved: (profiles: readonly ApiAgentModelProfile[], savedId: string | null) => void
 }>
 
-const AgentModelProfileDialog = lazy(() =>
-  import('./agent-model-profile-dialog').then((module) => ({
-    default: module.AgentModelProfileDialog,
-  }))
+const AgentModelProfileDialog = lazy(
+  () =>
+    import('./agent-model-profile-dialog').then((module) => ({
+      default: module.AgentModelProfileDialog,
+    })),
+  { dismiss: (props) => props.onClose() }
 )
 
 /** The Agent's profile, picked by name from Octy and the workspace's approved profiles. */

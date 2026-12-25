@@ -10,8 +10,11 @@ GlobalRegistrator.register()
 const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { defaultWorkspacePreferences } = await import('../../src/platform')
-const { normalizeWorkspacePreferences, PreferenceSaveOutcomeUnknown } =
-  await import('../../src/preferences')
+const {
+  createBrowserSettingsProvider,
+  normalizeWorkspacePreferences,
+  PreferenceSaveOutcomeUnknown,
+} = await import('../../src/preferences')
 const { AgentNotificationsSection, timeZoneLabel } =
   await import('../../src/agent-notifications-section')
 const { QUIET_HOUR_OPTIONS } = await import('@adea-ai/types/notification-preferences')
@@ -41,6 +44,7 @@ const agent = { id: 'agent-1', name: 'Octy' } as never
 function mount(
   options: {
     fail?: boolean
+    id?: string
     settings?: import('../../src/platform').WorkspaceSettingsProvider
   } = {}
 ) {
@@ -59,7 +63,15 @@ function mount(
   const host = document.createElement('div')
   document.body.append(host)
   disposers.push(
-    render(() => <AgentNotificationsSection agent={agent} settings={settings} />, host)
+    render(
+      () => (
+        <AgentNotificationsSection
+          agent={options.id ? ({ id: options.id, name: options.id } as never) : agent}
+          settings={settings}
+        />
+      ),
+      host
+    )
   )
   const switchFor = (label: string) =>
     host.querySelector<HTMLElement>(
@@ -97,6 +109,26 @@ describe('agent notifications', () => {
       },
     })
     expect(recordedTitles()).toEqual([])
+  })
+
+  test('two windows that change different agents keep both', async () => {
+    const stored = new Map<string, string>()
+    const settings = createBrowserSettingsProvider({
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => void stored.set(key, value),
+    })
+    const windows = ['agent-1', 'agent-2'].map((id) => mount({ settings, id }))
+    for (const { host } of windows)
+      await waitFor(() => host.textContent?.includes('Notify me when') ?? false, 'the section')
+    const saved = async () => (await settings.load()).agentNotifications
+    windows[0]!.switchFor('A task finishes')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    windows[1]!.switchFor('A task is ready for review')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await saved()).toMatchObject({
+      'agent-1': { finished: true },
+      'agent-2': { readyForReview: false },
+    })
   })
 
   test('a failed save puts the switch back and says so in a toast', async () => {
@@ -255,8 +287,11 @@ describe('agent notifications', () => {
     await waitFor(() => retry() !== undefined, 'the retry')
     expect(host.querySelector('[aria-label="Loading notifications"]')).toBeNull()
     refuse = false
+    retry()!.focus()
     retry()!.click()
     await waitFor(() => host.textContent?.includes('Notify me when') ?? false, 'the section')
+    // Try again went away with focus on it: the settings take it.
+    await waitFor(() => host.contains(document.activeElement), 'focus')
   })
 
   test('offers every half hour and names a zone by its city', () => {

@@ -4,6 +4,8 @@ import {
   defaultRailPreferences,
   markNewRailApp,
   RAIL_NEW_APPS_STORAGE_KEY,
+  onRailChangedElsewhere,
+  RAIL_PREFERENCES_STORAGE_KEY,
   readNewRailApps,
   writeNewRailApps,
   normalizeRailPreferences,
@@ -236,4 +238,45 @@ describe('new rail apps', () => {
     expect(readNewRailApps(storage)).toEqual(['dev'])
     expect(readNewRailApps(undefined)).toEqual([])
   })
+})
+
+test('two windows changing the rail keep both changes', () => {
+  const kept = new Map<string, string>()
+  const windows: EventTarget[] = []
+  const storageKeys = { getItem: (key: string) => kept.get(key) ?? null }
+  // A browser tells every other window of a write, never the one that wrote.
+  const open = () => {
+    const self = new EventTarget()
+    windows.push(self)
+    const storage = {
+      ...storageKeys,
+      setItem: (key: string, value: string) => {
+        kept.set(key, value)
+        for (const other of windows)
+          if (other !== self) other.dispatchEvent(Object.assign(new Event('storage'), { key }))
+      },
+    }
+    let rail = readRailPreferences(storage)
+    const stop = onRailChangedElsewhere(self as unknown as Window, () => {
+      rail = readRailPreferences(storage)
+    })
+    return {
+      hide: (id: string) => {
+        rail = setRailItemHidden(rail, id, true)
+        writeRailPreferences(storage, rail)
+      },
+      hidden: () => rail.hidden,
+      stop,
+    }
+  }
+  const first = open()
+  const second = open()
+  first.hide('dev')
+  expect(second.hidden()).toEqual(['dev'])
+  second.hide('app:roadmap')
+  expect(first.hidden()).toEqual(['dev', 'app:roadmap'])
+  expect(JSON.parse(kept.get(RAIL_PREFERENCES_STORAGE_KEY)!).hidden).toEqual(['dev', 'app:roadmap'])
+  first.stop()
+  second.hide('agent')
+  expect(first.hidden()).toEqual(['dev', 'app:roadmap'])
 })

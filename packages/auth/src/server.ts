@@ -202,6 +202,7 @@ export { createBetterAuthDriver, type BetterAuthServerApi } from './better-auth-
 export {
   createBetterAuthServerAdapter,
   createBetterAuthContextAdapter,
+  hasSessionEnded,
   authOriginRefusal,
   deletionBodyRefusal,
   withNoStore,

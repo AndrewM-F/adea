@@ -20,14 +20,16 @@ const SOURCE_LABELS: Readonly<Record<SandboxSource, string>> = {
 
 const SOURCE_HELP: Readonly<Record<SandboxSource, string>> = {
   clone: 'A copy inside the sandbox. Your folder is read-only to it.',
-  folder: 'The sandbox edits your project folder directly.',
-  worktree: 'A new worktree on this computer, edited by the sandbox.',
+  folder:
+    'The sandbox edits your project folder directly, its Git settings and hooks included. Use it only with agents you trust.',
+  worktree:
+    'A copy inside the sandbox. Its commits go to a new worktree on this computer when Source control refreshes or the sandbox stops; other changes stay in the sandbox, with a backup in the project.',
   forge: 'Nothing from this computer. The sandbox clones from the remote.',
 }
 
 /**
  * Settings › Machines › Execution › This computer: how a new sandbox gets the project's code, and
- * which harnesses every sandbox has (installed once, signed in once).
+ * which harnesses every sandbox has (installed once).
  */
 export function SandboxSettings(props: {
   source: SandboxSource
@@ -62,7 +64,7 @@ export function SandboxSettings(props: {
         // Holds the screen-reader status below, which would otherwise lengthen the Settings dialog.
         class="relative"
         label="Sandbox agents"
-        help="Docker's prebuilt agent kits, added to every new sandbox. Sign in once on this computer: sbx secret set openai --oauth for Codex, sbx secret set anthropic for an Anthropic API key, or /login in any sandbox for a Claude subscription."
+        help="Docker's prebuilt agent kits, added to every new sandbox. Sign in once on this computer: sbx secret set openai --oauth for Codex, sbx secret set anthropic for an Anthropic API key, or /login in a sandbox, once for each project, for a Claude subscription."
         orientation="vertical"
       >
         <div class="@container">
@@ -85,7 +87,7 @@ export function SandboxSettings(props: {
                         name={harness.name}
                         class="size-4 shrink-0"
                       />
-                      <span class="truncate">{harness.name}</span>
+                      <span class="truncate leading-tight">{harness.name}</span>
                     </span>
                   }
                   data-sandbox-harness={harness.id}

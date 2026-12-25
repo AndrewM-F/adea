@@ -307,7 +307,11 @@ function classifyScreenRecording(inProcess: boolean | undefined, child: ProbeRes
 }
 
 /** Production runner: fixed argv, piped output, probe-deadline kill. */
-export function createHostCommandRunner(defaults?: { timeoutMs?: number }): HostCommandRunner {
+export function createHostCommandRunner(defaults?: {
+  timeoutMs?: number
+  /** Holds each command while it runs, for a caller that must end them before the shell goes. */
+  running?: Set<Readonly<{ kill(): void }>>
+}): HostCommandRunner {
   const timeoutMs = defaults?.timeoutMs ?? PROBE_TIMEOUT_MS
   return async (argv) => {
     try {
@@ -316,6 +320,7 @@ export function createHostCommandRunner(defaults?: { timeoutMs?: number }): Host
         stdout: 'pipe',
         stderr: 'pipe',
       })
+      defaults?.running?.add(proc)
       let killedByProbe = false
       const timer = setTimeout(() => {
         killedByProbe = true
@@ -340,6 +345,7 @@ export function createHostCommandRunner(defaults?: { timeoutMs?: number }): Host
         }
       } finally {
         clearTimeout(timer)
+        defaults?.running?.delete(proc)
       }
     } catch {
       return { exitCode: null, stdout: '', stderr: '', timedOut: false, spawnFailed: true }

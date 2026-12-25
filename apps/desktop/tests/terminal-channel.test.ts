@@ -989,11 +989,18 @@ describe('terminal runtime over the m10 gate', () => {
         keyFor: () => 'k'.repeat(32),
         forget: () => undefined,
         launched: (terminalId: string) => launched.has(terminalId),
+        promptMode: (terminalId: string) => (terminalId === shellView ? 'shell' : 'adea'),
       } as never,
     })
     const plain = await harness.createTerminal()
     const wrapped = await harness.createTerminal()
     launched.add(wrapped)
+    // One opened in the Shell (PS1) view has its own prompt: it is not told it is in the ADEA one.
+    const shellView = await harness.createTerminal()
+    launched.add(shellView)
+    const shellStream = harness.openStream(await readGrant(harness, shellView))
+    await until(() => shellStream.frames.find((frame) => frame.type === 'data'), 'its state')
+    expect(text.decode(dataBytes(shellStream.frames))).toContain('\x1b]6974;S;other;shell\x07')
     const wrappedStream = harness.openStream(await readGrant(harness, wrapped))
     const first = await until(
       () => wrappedStream.frames.find((frame) => frame.type === 'data'),

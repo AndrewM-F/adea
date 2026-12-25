@@ -6,6 +6,7 @@
 // - every path must be a clean relative package path (manifest.ts `isPackagePath`);
 // - one shared top-level folder (`adea-design/...`) is stripped, so both layouts work;
 // - a path may appear once, and never both as a file and as a folder;
+// - the `._name` files macOS tar adds for a file's Finder data are left out;
 // - the unpacked size and file count are capped by the catalog entry, so a gzip bomb stops early;
 // - files are created with O_EXCL under a directory this process just made, modes 0644 or 0755.
 //
@@ -31,7 +32,7 @@ type UnpackRefusal =
   | 'archive_duplicate'
   | 'archive_too_large'
 
-class UnpackError extends Error {
+export class UnpackError extends Error {
   constructor(
     readonly code: UnpackRefusal,
     detail: string
@@ -202,7 +203,7 @@ async function walk(
           const take = Math.min(body.remaining, pending.length)
           const chunk = pending.subarray(0, take)
           if (body.capture) body.capture.push(Buffer.from(chunk))
-          else if (onData && body.entry?.type !== '5') onData(chunk)
+          else if (onData && body.entry && body.entry.type !== '5') onData(chunk)
           body.remaining -= take
           pending = pending.subarray(take)
           if (body.remaining > 0) return
@@ -280,6 +281,15 @@ async function walk(
         total += size
         if (files > limits.maxFiles || total > limits.maxBytes)
           throw new UnpackError('archive_too_large', `${files} files, ${total} bytes`)
+      }
+      if (!isFolder && name.slice(name.lastIndexOf('/') + 1).startsWith('._')) {
+        body = {
+          remaining: size,
+          padding: (BLOCK - (size % BLOCK)) % BLOCK,
+          capture: null,
+          entry: null,
+        }
+        continue
       }
       const entry: Entry = {
         name,

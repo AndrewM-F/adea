@@ -22,7 +22,7 @@ export {
   RECOMMENDED_SETUP,
   type AdeaSetupChoice,
 } from './machines/adea-setup'
-// Settings › Machines › Agents: the harnesses on one machine, by its stable host id (#332).
+// Settings › Machines › Harnesses: the harnesses on one machine, by its stable host id (#332).
 export { MachineHarnessesPanel } from './machines/machine-harnesses-panel'
 export {
   createMachineHarnessesController,

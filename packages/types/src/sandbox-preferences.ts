@@ -11,8 +11,8 @@
  * - `clone`: a private clone of the main checkout inside the sandbox; the project folder is
  *   mounted read-only and never changes (`sbx create --clone`). The default.
  * - `folder`: the project folder itself, mounted read-write: edits land in it at once.
- * - `worktree`: a new git worktree on this computer for the session, mounted read-write, with the
- *   repository's git folder beside it so git works in the sandbox.
+ * - `worktree`: a private clone, as above, whose commits ADEA brings to a new git worktree on this
+ *   computer when a read finds them and when the sandbox stops.
  * - `forge`: no mount at all; the sandbox clones the project from its forge over https.
  */
 export const SANDBOX_SOURCES = ['clone', 'folder', 'worktree', 'forge'] as const

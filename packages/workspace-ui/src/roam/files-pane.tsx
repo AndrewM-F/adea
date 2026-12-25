@@ -600,6 +600,7 @@ export function RoamFilesPane(props: {
                       }
                     >
                       <EmptyState
+                        announceAs={query().trim() === '' ? undefined : 'status'}
                         title={query().trim() === '' ? 'Empty folder' : 'No matches'}
                         detail={
                           query().trim() === ''

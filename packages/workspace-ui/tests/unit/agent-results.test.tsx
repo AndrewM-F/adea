@@ -297,6 +297,7 @@ test('search, kind and project narrow the list; This week and Earlier split it',
       .filterResults(results, { query: '', group: 'all', projectId: 'all', ...over })
       .map((result) => result.title)
   expect(filter({ query: 'LAUNCH' })).toEqual(['Adea launch deck.pptx'])
+  expect(filter({ query: 'LÁUNCH' })).toEqual(['Adea launch deck.pptx'])
   expect(filter({ query: 'draft deck' })).toEqual(['Adea launch deck.pptx'])
   expect(filter({ group: 'designs' })).toEqual(['wireframes.png'])
   expect(filter({ projectId: 'project-a' })).toEqual(['Adea launch deck.pptx'])
@@ -590,6 +591,47 @@ test('the shelf shows what Octy published in the open conversation', async () =>
   expect(text()).toContain('Document · from your conversation with Octy')
   // A file on a machine has no address to open or download here.
   expect(document.querySelector('[data-result-download]')).toBeNull()
+})
+
+test('a result with nothing to open is a line to read; Show older leaves the keyboard here', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  let answer: (() => void) | undefined
+  const listArtifactsPage: Port['listArtifactsPage'] = async (_workspace, options) => {
+    if (!options?.before) return { artifacts: [artifact({ filename: 'new.md' })], next: 'older' }
+    await new Promise<void>((done) => (answer = done))
+    return {
+      artifacts: [
+        artifact({
+          filename: 'old.csv',
+          mediaType: 'text/csv',
+          location: { type: 'object_store', reference: 'https://files.example.com/old.csv' },
+        }),
+      ],
+    }
+  }
+  dispose = render(
+    () => (
+      <AgentResults
+        port={{ ...port({}), listArtifactsPage }}
+        workspaceId={WORKSPACE}
+        agent={OCTY}
+        channelId={CHANNEL}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(titles()).toEqual(['new.md'])
+  expect(document.querySelector('[data-result-key] button')).toBeNull()
+  const older = document.querySelector<HTMLButtonElement>('[data-agent-results-older]')!
+  older.focus()
+  older.click()
+  await settle()
+  answer!()
+  await settle()
+  expect(document.querySelector('[data-agent-results-older]')).toBeNull()
+  expect(document.activeElement?.getAttribute('title')).toBe('old.csv')
 })
 
 // ---- Refreshing what is shown -------------------------------------------------------------------

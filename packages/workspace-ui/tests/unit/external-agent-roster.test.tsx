@@ -1,7 +1,7 @@
 // #387: an agent that lives with a provider shows where it lives and how far its link got, its chat
 // says what became of a message (sent is never answered), and providers are connected from their own
 // cards, not from a header button.
-import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
@@ -10,6 +10,7 @@ import type { ComponentProps } from 'solid-js'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { AgentRoster } = await import('../../src/agent-roster')
 const { PI_DURABLE_MODEL_TARGET } = await import('@adea-ai/api-client/model-projections')
@@ -70,7 +71,7 @@ const octy: AgentSummary = {
 
 function mount(
   withService: boolean,
-  agents: readonly AgentSummary[] = [grok],
+  agents: readonly AgentSummary[] | (() => readonly AgentSummary[]) = [grok],
   linking: ComponentProps<typeof AgentRoster>['externalAgents'] = service,
   models?: Readonly<{ client: AgentHqApiClient; workspaceId: string }>
 ) {
@@ -82,7 +83,7 @@ function mount(
       () => (
         <QueryClientProvider client={queryClient}>
           <AgentRoster
-            agents={agents}
+            agents={typeof agents === 'function' ? agents() : agents}
             busy={false}
             onArchive={noop}
             onCreate={noop}
@@ -178,6 +179,20 @@ describe('the providers an agent can be linked from', () => {
       'Grok Bot',
       'OpenAI dot',
     ])
+  })
+
+  test('reading the agents again keeps the provider cards, and the focus on them', async () => {
+    const [agents, setAgents] = createSignal<readonly AgentSummary[]>([octy])
+    const root = mount(true, agents)
+    await until(() => cards(root).length === 3)
+    const connect = root.querySelector<HTMLButtonElement>('button[aria-label="Connect Grok Bot"]')!
+    connect.focus()
+    setAgents([
+      { ...octy, updatedAt: '2026-12-15T00:00:00.000Z' },
+      { ...grok, id: 'agent-new' },
+    ])
+    await until(() => cards(root).length === 4)
+    expect(document.activeElement === connect).toBe(true)
   })
 
   test('where nothing here can link one (a browser), the cards stay and Connect says why', async () => {
@@ -295,6 +310,14 @@ describe('connecting an OpenAI dot', () => {
       DOT_SUBSCRIBE_PROMPT,
     ])
     expect(document.body.textContent).toContain('ADEA’s server never sees the message')
+
+    // The button's tick says it copied; so does its name.
+    const written = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const copy = document.querySelector<HTMLButtonElement>('[aria-label="Copy Connection key"]')!
+    copy.click()
+    await until(() => copy.getAttribute('aria-label') === 'Copied Connection key')
+    expect(written).toHaveBeenCalledWith(`xat_${'k'.repeat(43)}`)
+    written.mockRestore()
   })
 
   test('Cancel before the setup is handed over removes the link Connect made', async () => {

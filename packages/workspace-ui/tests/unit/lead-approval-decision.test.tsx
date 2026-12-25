@@ -86,6 +86,26 @@ test('only answerable approvals no decision has settled are pending', () => {
   expect(pendingLeadApprovals(events)).toEqual([{ approvalId: 'int_1', prompt, effectDigest }])
 })
 
+test('an answer given here is told, for Needs you to ask no longer', async () => {
+  const { leadDecisions } = await import('../../src/lead-decisions')
+  let refused = true
+  mount({
+    approvals: pendingLeadApprovals([requested('int_told')]),
+    canDecide: true,
+    onDecide: async () => {
+      if (refused) throw new Error('offline')
+    },
+  })
+  const before = leadDecisions()
+  button(`Allow once: ${prompt}`)!.click()
+  await settle()
+  expect(leadDecisions()).toBe(before)
+  refused = false
+  button(`Allow once: ${prompt}`)!.click()
+  await settle()
+  expect(leadDecisions()).toBe(before + 1)
+})
+
 test('the owner approves or denies; the decision names the approval and its effect', async () => {
   const decided: string[] = []
   mount({

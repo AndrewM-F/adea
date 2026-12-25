@@ -236,6 +236,8 @@ test("chat draws the harness's own transcript and types the person's message int
   expect(cli.written).toEqual(['and again', '\r'])
 })
 
+const announced = (host: HTMLElement) => host.querySelector('p.sr-only[role="status"]')?.textContent
+
 test('a CLI holding a tool call with a still screen shows its question and takes keys', async () => {
   const before = terminalLaunch
   terminalLaunch = [...before.slice(0, 5), native(6, 'tool.started', { callId: 'toolu_1' })]
@@ -247,6 +249,9 @@ test('a CLI holding a tool call with a still screen shows its question and takes
   const host = mount()
   await until(() => host.querySelector('[data-chat-tui-prompt]') !== null, 4_000)
   expect(host.querySelector('[data-chat-tui-prompt]')!.textContent).toContain('Trust and continue')
+  // Said as what it is, not as a finished response, and a long screen scrolls from the keyboard.
+  await until(() => announced(host) === 'Waiting for your answer')
+  expect(host.querySelector<HTMLElement>('[data-chat-tui-screen]')!.tabIndex).toBe(0)
   host
     .querySelector<HTMLButtonElement>('[data-chat-tui-prompt] button[aria-label="Enter"]')!
     .click()

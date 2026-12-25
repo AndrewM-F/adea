@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { registerApps, unregisterApp } from '@adea-ai/app-sdk/registry'
 import { flush } from 'solid-js'
 import { readdirSync, readFileSync } from 'node:fs'
+import { defineApp, fullWidth } from '@adea-ai/app-sdk/define'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { provideSettingsDeviceWorkspace, settingsSections } from '../../src/settings-section'
@@ -110,10 +111,14 @@ describe('searching settings', () => {
     flush()
     expect(titles('guest links')).toEqual([])
     expect(titles('Export Home')).toEqual(['Export Home'])
+    expect(titles('adea connect')).toContain('Phones and other machines')
+    for (const row of ['Relay approval', 'Storage', 'Runs on'])
+      expect(titles(row)).not.toContain(row)
     provideSettingsDeviceWorkspace(false)
     flush()
     expect(titles('guest links')).toContain('Allow guest links')
     expect(titles('Export Home')).not.toContain('Export Home')
+    for (const row of ['Relay approval', 'Storage', 'Runs on']) expect(titles(row)).toContain(row)
   })
 
   test("an app's own page and its settings are found until the app is removed", () => {
@@ -139,4 +144,34 @@ describe('searching settings', () => {
     unregisterApp('me.example.notes')
     expect(searchSettings('notes per page')).toEqual([])
   })
+})
+
+test("an installed app's page and its fields are found while it is installed", () => {
+  const id = 'dev.example.stripe'
+  registerApps(
+    [
+      defineApp({
+        id,
+        name: 'Stripe',
+        description: 'Payments.',
+        icon: () => null,
+        surface: 'dev',
+        layout: fullWidth,
+        main: async () => () => null,
+        settings: [{ key: 'token', type: 'secret', label: 'Restricted key' }],
+      }),
+    ],
+    'installed'
+  )
+  try {
+    expect(searchSettingsStrict('restricted').map((entry) => entry.section as string)).toEqual([
+      'dev-example-stripe-settings',
+    ])
+    const found = searchSettingsStrict('stripe')
+    expect(found.map((entry) => entry.title)).toEqual(['Stripe', 'Restricted key'])
+    expect(settingForResultId(settingResultId(found[1]!))?.label).toBe('Restricted key')
+  } finally {
+    unregisterApp(id)
+  }
+  expect(searchSettingsStrict('stripe')).toEqual([])
 })

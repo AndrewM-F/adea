@@ -19,6 +19,7 @@ afterEach(() => {
   workspaceStore.getState().switchWorkspace(null)
   workspaceStore.setState({ drafts: {} })
   flush()
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()

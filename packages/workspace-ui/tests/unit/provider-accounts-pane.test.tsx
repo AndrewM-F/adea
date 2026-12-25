@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { until } = await import('./until')
 const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
@@ -156,4 +157,67 @@ test('an account removed in another window leaves the list once a change to it i
   expect(recordedTitles()).toContain('no such provider profile on this machine')
   expect(container.querySelector('[data-profile-id="p2"]')).toBeNull()
   expect(container.querySelector('[data-profile-id="p1"]')).not.toBeNull()
+})
+
+test('accounts that could not be read are not said to be unsupported', async () => {
+  const service = {
+    list: async () => {
+      throw new Error('the provider profile store is unreadable')
+    },
+  } as unknown as Service
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(() => <ProviderAccountsPane service={service} />, container)
+  await settle()
+  expect(recordedTitles()).toContain('Provider accounts are unavailable.')
+  expect(container.textContent).not.toContain('No harness here')
+})
+
+test('with no account yet there is no empty list, and Add account puts the cursor in the name', async () => {
+  const service: Service = {
+    list: async () => ({ families: ['claude-code'], profiles: [] }),
+    add: async () => [],
+    signIn: async () => [],
+    remove: async () => [],
+  }
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(() => <ProviderAccountsPane service={service} />, container)
+  await settle()
+  expect(container.querySelector('ul')!.hidden).toBe(true)
+  ;[...container.querySelectorAll('button')]
+    .find((button) => button.textContent === 'Add account')!
+    .click()
+  await until(
+    () => document.activeElement?.getAttribute('aria-label') === 'Account name',
+    'focus in the account name'
+  )
+  ;[...container.querySelectorAll('button')]
+    .find((button) => button.textContent === 'Cancel')!
+    .click()
+  await settle()
+  expect(document.activeElement?.textContent).toBe('Add account')
+})
+
+test('a sign-in that fails after Settings closed still says so', async () => {
+  const held = Promise.withResolvers<readonly Profile[]>()
+  const service: Service = {
+    list: async () => ({ families: ['claude-code'], profiles: [profile({})] }),
+    add: async () => [],
+    signIn: () => held.promise,
+    remove: async () => [],
+  }
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(() => <ProviderAccountsPane service={service} />, container)
+  await settle()
+  ;[...container.querySelectorAll('button')]
+    .find((button) => button.textContent?.includes('Sign in'))!
+    .click()
+  await settle()
+  dispose()
+  dispose = undefined
+  held.reject(new Error('The sign-in did not finish. Try again.'))
+  await settle()
+  expect(recordedTitles()).toContain('The sign-in did not finish. Try again.')
 })

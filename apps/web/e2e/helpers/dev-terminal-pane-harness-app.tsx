@@ -24,6 +24,7 @@ import { TerminalPane, type TerminalPaneProps } from '@adea-ai/dev-view/terminal
 import type { DevStreamFrame, ShellProfile } from '@adea-ai/types/dev-runtime'
 
 type ConnectHandlers = Parameters<TerminalPaneProps['connect']>[0]
+type AttachContext = Parameters<TerminalPaneProps['connect']>[1]
 type StreamSocket = ReturnType<TerminalPaneProps['connect']>
 type ObservationHandler = Parameters<NonNullable<TerminalPaneProps['subscribeToObservations']>>[0]
 type ShellObservation = Parameters<ObservationHandler>[0]
@@ -44,6 +45,8 @@ const state = {
   newTerminals: [] as string[],
   restarts: 0,
   dataFramesEmitted: 0,
+  /** What this generation wrote, which an attach from the start repaints. */
+  screen: '',
   echo: true,
   bufferedAmount: 0,
   failNextInputSend: false,
@@ -55,12 +58,17 @@ function recordInput(generation: number, bytes: Uint8Array): void {
   state.inputsByGeneration.set(generation, list)
 }
 
-/** One scripted sidecar connection; a restart retires the previous one. */
-function scriptedConnect(handlers: ConnectHandlers): StreamSocket {
+/**
+ * One scripted sidecar connection; a restart retires the previous one. The pane may attach again
+ * from the start of the same generation, as when its width changed before the first repaint: like
+ * the host, this then numbers its output from there and repaints the screen.
+ */
+function scriptedConnect(handlers: ConnectHandlers, context: AttachContext): StreamSocket {
   state.handlers = handlers
   const serial = ++state.socketSerial
   state.activeSocketSerial = serial
   const generation = state.generation
+  if (context.fromSequence === '0' && context.generation === generation) state.nextSeq = 0
   let open = true
   const socket = {
     get open() {
@@ -104,7 +112,7 @@ function scriptedConnect(handlers: ConnectHandlers): StreamSocket {
       type: 'data',
       sequence: String(state.nextSeq++),
       bytes: encoder.encode(
-        shellReport + 'scripted sidecar attached (generation ' + generation + ')\r\n'
+        shellReport + 'scripted sidecar attached (generation ' + generation + ')\r\n' + state.screen
       ),
     })
   })
@@ -115,6 +123,7 @@ function scriptedConnect(handlers: ConnectHandlers): StreamSocket {
 function writeOutput(text: string): void {
   if (!state.handlers) return
   state.dataFramesEmitted += 1
+  state.screen += text
   state.handlers.onFrame({
     type: 'data',
     sequence: String(state.nextSeq++),
@@ -126,6 +135,7 @@ function writeOutput(text: string): void {
 function restartSidecar(): void {
   state.restarts += 1
   state.generation += 1
+  state.screen = ''
   state.bufferedAmount = 0
   const handlers = state.handlers
   state.handlers = null

@@ -162,13 +162,24 @@ export function withLaunchDefaults(
 
 /**
  * The command that starts a harness family in a shell, with the person's launch defaults
- * (fullscreen TUI, skip permission prompts, extra flags) as the host resolved them.
+ * (fullscreen TUI, skip permission prompts, extra flags) as the host resolved them. `executable`
+ * is the harness's own file, for one the shell cannot find by name.
  */
 export function harnessCommand(
   id: string,
   additions: LaunchAdditionsTable = NO_LAUNCH_ADDITIONS,
-  shell?: string
+  shell?: string,
+  executable?: string
 ): string | undefined {
   const base = harnessCommandName(id)
-  return base === undefined ? undefined : withLaunchDefaults(base, additions, shell)
+  if (base === undefined) return undefined
+  const line = withLaunchDefaults(base, additions, shell)
+  if (executable === undefined) return line
+  // PowerShell reads a quoted path as text, not as a command.
+  const powershell = shell !== undefined && shellKindOf(shell) === 'pwsh'
+  if (powershell && !PLAIN_WORD.test(executable)) return line
+  return line
+    .split(' ')
+    .map((word) => (word === base ? quoteWord(executable, powershell) : word))
+    .join(' ')
 }

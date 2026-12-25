@@ -282,6 +282,8 @@ export function RoamComposer(props: {
   const send = async (whenBusy: 'steer' | 'followUp') => {
     if (!ready() || sending() || props.blocked) return
     const draft = props.draft
+    // The button goes off with the empty field, and must not take the keyboard's place with it.
+    const byKeyboard = document.activeElement?.matches(':focus-visible') === true
     own = true
     setSending(true)
     setNotice(undefined)
@@ -299,6 +301,7 @@ export function RoamComposer(props: {
       if (disposed) return settleLeft([])
       files.clear()
       if (props.draft.text === draft.text) props.onDraftChange(EMPTY_DRAFT)
+      if (byKeyboard) field?.focus()
     } catch (error) {
       if (disposed) {
         settleLeft(leftSending, { error })
@@ -372,6 +375,8 @@ export function RoamComposer(props: {
       value={props.draft.text}
       onValueChange={(text) => {
         setCaret(field?.selectionStart ?? text.length)
+        // Emptied by hand: the same words later are a new message, which Roam would drop as a repeat.
+        if (!text.trim() && !files.items().length) unanswered.last = undefined
         props.onDraftChange({ text, mentions: props.draft.mentions })
       }}
       onSubmit={({ action }) => send(action === 'steer' ? 'steer' : 'followUp')}
@@ -397,6 +402,7 @@ export function RoamComposer(props: {
                     type="button"
                     variant="outline"
                     size="sm"
+                    aria-label={`Edit ${item().text || 'image'}`}
                     onClick={() => props.onTake?.(item().item)}
                   >
                     Edit

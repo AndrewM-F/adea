@@ -96,6 +96,8 @@ const runtime: DesktopRuntime = {
     } as unknown as AgentHqApiClient
   },
   createAccountDirectoryClient: () => ({}) as AccountDirectoryApiClient,
+  liveSession: (session) => session,
+  onSessionChange: () => () => undefined,
   sessionManager: {
     restore: async () => ({ status: 'authenticated', session: rotationSessions[0]! }),
     completeSignIn: async (exchange) => {
@@ -103,6 +105,7 @@ const runtime: DesktopRuntime = {
       return { status: 'authenticated', session: rotationSessions[1]! }
     },
     revoke: async () => unexpectedOperation('revoke'),
+    recheck: async () => unexpectedOperation('recheck'),
     signOut: async () => {
       if (new URLSearchParams(window.location.search).get('flow') !== 'guest-claim')
         return unexpectedOperation('signOut')

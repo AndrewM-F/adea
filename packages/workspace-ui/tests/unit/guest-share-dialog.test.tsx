@@ -167,6 +167,9 @@ test('seals the chosen messages, shows the link once, and keeps the key here', a
   await settle()
   expect(buttonNamed('Make link')!.disabled).toBe(true)
   const name = document.querySelector<HTMLInputElement>('input[name="guest-share-shared-by"]')!
+  expect(name.getAttribute('autocomplete')).toBe('name')
+  const group = document.querySelector('[role="group"][aria-label="Messages to show"]')
+  expect(group?.querySelectorAll('input[type="checkbox"]')).toHaveLength(3)
   name.value = 'Sam'
   name.dispatchEvent(new Event('input', { bubbles: true }))
   await settle()
@@ -181,7 +184,10 @@ test('seals the chosen messages, shows the link once, and keeps the key here', a
   expect(body.lifetime).toBe('24h')
   // The relay gets ciphertext: no message text leaves in the clear.
   expect(String(created.init.body)).not.toContain('cookie')
-  const link = document.querySelector<HTMLInputElement>('input[aria-label="Guest link"]')!.value
+  const shown = document.querySelector<HTMLInputElement>('input[aria-label="Guest link"]')!
+  // The link is shown this once, so whoever made it is taken to it.
+  expect(document.activeElement).toBe(shown)
+  const link = shown.value
   expect(link.startsWith('https://adea.example/guest#')).toBe(true)
   const parsed = parseGuestLinkHash(link.slice(link.indexOf('#')))!
   expect(guestShareKeys(localStorage).get(parsed.shareId)).toBe(parsed.key)

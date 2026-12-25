@@ -60,6 +60,17 @@ export type OfflineStore = ReturnType<typeof createOfflineStore>
  */
 export type Confirmation = 'own' | 'new' | 'replaced' | 'other-page'
 
+/** Forgets these answers and names the ones given, in the index as it is by then. */
+const reindex = (dropped: readonly string[], kept: AnswerIndex = {}): DatabaseChange => ({
+  store: 'meta',
+  key: 'answers',
+  update: (index) => {
+    const next = { ...(index as AnswerIndex | undefined), ...kept }
+    for (const path of dropped) delete next[path]
+    return next
+  },
+})
+
 export function createOfflineStore(
   options: Readonly<{
     database?: Database
@@ -80,9 +91,10 @@ export function createOfflineStore(
   /** The session ended while this page was open: nothing opens until the server names someone. */
   let closed = false
   let asked: Readonly<{ at: number; owner: Promise<string | null | undefined> }> | undefined
-  let index: AnswerIndex | undefined
-  const lastBody = new Map<string, string>()
-  // One change at a time, so the index always matches what is kept.
+  let swept = false
+  /** What this tab kept last, and when: a later time in the index is another tab’s answer. */
+  const lastKept = new Map<string, KeptAnswer>()
+  // One change at a time here; other tabs keep answers too, so the index is read for each change.
   let tail: Promise<unknown> = Promise.resolve()
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
     const result = tail.then(work)
@@ -139,25 +151,24 @@ export function createOfflineStore(
   const writable = async () => (confirmed === undefined ? undefined : opened())
 
   async function answers(): Promise<AnswerIndex> {
-    if (index) return index
-    index = { ...(await database.get<AnswerIndex>('meta', 'answers')) }
+    // Read before the index: an answer another tab keeps meanwhile is not taken for a lost one.
+    const keys = swept ? [] : await database.keys('responses')
+    const index = { ...(await database.get<AnswerIndex>('meta', 'answers')) }
     // An answer the index does not name can never expire, so it goes.
-    const lost = (await database.keys('responses')).filter((key) => !index![key])
+    const lost = keys.filter((key) => !index[key])
     await database.write(lost.map((key) => ({ store: 'responses', key, delete: true })))
+    swept = true
     return index
   }
 
-  async function dropAnswers(match: (path: string) => boolean): Promise<void> {
+  async function dropAnswers(match: (path: string, savedAt: number) => boolean): Promise<void> {
     const current = await answers()
-    const paths = Object.keys(current).filter(match)
+    const paths = Object.keys(current).filter((path) => match(path, current[path]!.savedAt))
     if (paths.length === 0) return
-    for (const path of paths) {
-      delete current[path]
-      lastBody.delete(path)
-    }
+    for (const path of paths) lastKept.delete(path)
     await database.write([
       ...paths.map((key): DatabaseChange => ({ store: 'responses', key, delete: true })),
-      { store: 'meta', key: 'answers', value: current },
+      reindex(paths),
     ])
   }
 
@@ -187,7 +198,6 @@ export function createOfflineStore(
             }
             const kept = await database.get<Vault>('meta', 'vault')
             const own = kept?.owner === owner && now() - kept.confirmedAt <= KEEP_MS
-            if (!own) index = undefined
             const key = own
               ? kept.key
               : await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
@@ -202,7 +212,7 @@ export function createOfflineStore(
             confirmed = owner
             shown = owner
             closed = false
-            await dropAnswers((path) => now() - (index?.[path]?.savedAt ?? 0) > KEEP_MS)
+            await dropAnswers((_path, savedAt) => now() - savedAt > KEEP_MS)
             if (own) return 'own'
             return kept && kept.owner !== owner ? 'replaced' : 'new'
           }),
@@ -216,8 +226,7 @@ export function createOfflineStore(
         confirmed = undefined
         closed = true
         asked = undefined
-        index = undefined
-        lastBody.clear()
+        lastKept.clear()
         // Someone who signed in since keeps theirs.
         const kept = await database.get<Vault>('meta', 'vault')
         if (shown !== undefined && kept && kept.owner !== shown) return
@@ -234,8 +243,7 @@ export function createOfflineStore(
         confirmed = undefined
         closed = true
         asked = undefined
-        index = undefined
-        lastBody.clear()
+        lastKept.clear()
         await database.write(OFFLINE_STORES.map((name) => ({ store: name, clear: true })))
         await database.destroy()
       }),
@@ -252,15 +260,18 @@ export function createOfflineStore(
         const vault = await writable()
         if (!vault) return
         const current = await answers()
-        const previous = current[path]
-        if (previous && lastBody.get(path) === body && now() - previous.savedAt < REWRITE_MS) return
+        const mine = lastKept.get(path)
+        if (
+          mine?.body === body &&
+          mine.savedAt === current[path]?.savedAt &&
+          now() - mine.savedAt < REWRITE_MS
+        )
+          return
         const answer: KeptAnswer = { body, savedAt: now() }
         const sealed = await seal(vault, 'responses', path, answer)
         const put = async (limit: number) => {
-          const next: AnswerIndex = {
-            ...current,
-            [path]: { savedAt: answer.savedAt, size: body.length },
-          }
+          const added = { savedAt: answer.savedAt, size: body.length }
+          const next: AnswerIndex = { ...current, [path]: added }
           const oldest = Object.keys(next)
             .filter((key) => key !== path)
             .toSorted((left, right) => next[left]!.savedAt - next[right]!.savedAt)
@@ -269,17 +280,15 @@ export function createOfflineStore(
           while (size > limit && oldest.length > 0) {
             const key = oldest.shift()!
             size -= next[key]!.size
-            delete next[key]
             dropped.push(key)
           }
           await database.write([
             ...dropped.map((key): DatabaseChange => ({ store: 'responses', key, delete: true })),
             { store: 'responses', key: path, value: sealed },
-            { store: 'meta', key: 'answers', value: next },
+            reindex(dropped, { [path]: added }),
           ])
-          index = next
-          for (const key of dropped) lastBody.delete(key)
-          lastBody.set(path, body)
+          for (const key of dropped) lastKept.delete(key)
+          lastKept.set(path, answer)
         }
         // A device short of room refuses the write whole: try once more with half as much kept.
         const total = Object.values(current).reduce((sum, entry) => sum + entry.size, 0)

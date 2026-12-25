@@ -67,6 +67,35 @@ test('the turn this device started for the task is the one stopped in a shared c
   expect(calls.at(-1)).toBe('stop own')
 })
 
+test('another turn in a shared conversation is never stopped in place of the task’s own', async () => {
+  localStorage.setItem(
+    'adea.task-runs.v1',
+    JSON.stringify({ w: [{ taskId: 't1', channelId: 'c1', intentId: 'own' }] })
+  )
+  const ended = host([
+    { intentId: 'question', state: 'running' },
+    { intentId: 'own', state: 'completed' },
+  ])
+  await ended.cancel(task())
+  // Older than the newest turns read: asked for by its name.
+  const older = host([{ intentId: 'question', state: 'running' }])
+  await older.cancel(task())
+  // Its own turn stopped before: what the person started since in its conversation is the work.
+  localStorage.setItem(
+    'adea.task-runs.v1',
+    JSON.stringify({ w: [{ taskId: 't1', channelId: 'c1', intentId: 'own', stopped: true }] })
+  )
+  const resumed = host([
+    { intentId: 'resumed', state: 'running' },
+    { intentId: 'own', state: 'failed' },
+  ])
+  await resumed.cancel(task())
+  await settled()
+  expect(resumed.calls.at(-1)).toBe('stop resumed')
+  expect(ended.calls).toEqual(['cancel', 'read'])
+  expect(older.calls).toEqual(['cancel', 'read', 'stop own'])
+})
+
 test('nothing is stopped for a task that was not running, a job, or a finished turn', async () => {
   const running = host([{ intentId: 'running', state: 'running' }])
   await running.cancel(task({ lifecycleState: 'queued' }))

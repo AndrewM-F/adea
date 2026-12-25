@@ -43,6 +43,28 @@ type GatewayOptions = Readonly<{
 const failureActivity = (code: ChannelError['code']): MessagingActivity =>
   code === 'refused' ? 'provider_refused' : code === 'unavailable' ? 'offline' : code
 
+/** Why a bot could not be reached or used; each is over once the provider takes it again. */
+const UNREACHED: ReadonlySet<MessagingActivity | undefined> = new Set<MessagingActivity>([
+  'offline',
+  'rate_limited',
+  'token_rejected',
+  'polling_conflict',
+  'missing_scopes',
+  'public_bot',
+])
+
+/** What a connection reads as once its provider answers, when it still shows why it could not. */
+export function reachedActivity(
+  shown: MessagingActivity | undefined,
+  row: Readonly<{ post: boolean; provedAt: number | null }>,
+  paired: boolean
+): MessagingActivity | undefined {
+  if (!UNREACHED.has(shown)) return undefined
+  if (!row.post) return 'paused'
+  if (!paired) return 'waiting_for_pairing'
+  return row.provedAt ? 'ready' : 'waiting_for_reply'
+}
+
 /** Runs one Slack or Discord binding until it is stopped, revoked or its credentials fail. */
 export async function runChannelBinding(
   id: string,
@@ -327,9 +349,12 @@ export async function runChannelBinding(
         () => session.abort()
       )
       work.addEventListener('abort', nudge, { once: true })
-      const shown = store.messagingActivity(id)
-      if (latest.conversationId && (shown === 'offline' || shown === 'rate_limited'))
-        activity(id, latest.provedAt ? 'ready' : 'waiting_for_reply')
+      const reached = reachedActivity(
+        store.messagingActivity(id),
+        latest,
+        latest.conversationId !== null
+      )
+      if (reached) activity(id, reached)
       while (!work.aborted) {
         pending = false
         if (!(await drain(work))) {

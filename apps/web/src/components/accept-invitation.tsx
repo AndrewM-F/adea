@@ -11,6 +11,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 
 import { createAnswerFocus } from '../lib/pending-focus'
+import { readSignedIn } from '../lib/offline/session'
 import { openNewLinks } from '../lib/open-new-link'
 import { describeInvitationContext, invitationRoleLabel } from '../lib/workspace-invitation-preview'
 
@@ -19,6 +20,8 @@ type AcceptStatus =
   | 'ready'
   | 'accepting'
   | 'sign-in'
+  /** Signed in with an account that early access does not include. */
+  | 'no-access'
   | 'invalid'
   /** Nothing to check: this tab never had the link, as when a verification email opens its own. */
   | 'no-link'
@@ -68,9 +71,10 @@ export function AcceptInvitation() {
     status() === 'loading' || status() === 'accepting' ? undefined : status()
   )
   /** Only the server's own refusal ends an invitation; a failure to reach it leaves the link good. */
-  function showFailure(error: unknown) {
+  async function showFailure(error: unknown) {
     if (!(error instanceof ApiClientError) || error.status >= 500) return setStatus('unavailable')
-    if (error.status === 401) return setStatus('sign-in')
+    // An account without access is refused like nobody at all; signing in as it again changes nothing.
+    if (error.status === 401) return setStatus((await readSignedIn()) ? 'no-access' : 'sign-in')
     writePending(null)
     setStatus('invalid')
   }
@@ -82,7 +86,7 @@ export function AcceptInvitation() {
       setPreview(await client.previewWorkspaceInvitation(token))
       setStatus('ready')
     } catch (error) {
-      showFailure(error)
+      await showFailure(error)
     }
   }
 
@@ -95,7 +99,7 @@ export function AcceptInvitation() {
       setStatus('joined')
       window.location.assign(`/?workspace=${encodeURIComponent(result.workspaceId)}`)
     } catch (error) {
-      showFailure(error)
+      await showFailure(error)
     }
   }
 
@@ -124,7 +128,7 @@ export function AcceptInvitation() {
           Open your invitation link again
         </Heading>
         <p class="auth-introduction">Use the link you were sent to join the workspace.</p>
-        <a href="/">Open ADEA</a>
+        <TextLink href="/">Open ADEA</TextLink>
       </Match>
       <Match when={status() === 'invalid'}>
         <p class="auth-eyebrow">ADEA workspace</p>
@@ -177,6 +181,25 @@ export function AcceptInvitation() {
         </p>
         <TextLink href={`/auth/sign-in?returnTo=${encodeURIComponent('/invite')}`}>
           Sign in
+        </TextLink>
+      </Match>
+      <Match when={status() === 'no-access'}>
+        <p class="auth-eyebrow">ADEA workspace</p>
+        <Heading
+          as="h1"
+          size="display"
+          data-auth-title
+          id="accept-invitation-title"
+          tabindex={-1}
+          ref={titleRef}
+        >
+          ADEA is in early access
+        </Heading>
+        <p class="auth-introduction" role="status">
+          This account doesn’t have access yet.
+        </p>
+        <TextLink href={`/auth/sign-in?returnTo=${encodeURIComponent('/invite')}`}>
+          Sign in with another account
         </TextLink>
       </Match>
       <Match when={status() === 'joined'}>

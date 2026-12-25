@@ -7,14 +7,6 @@ export function errorFields(error: unknown): ErrorLike {
   return typeof error === 'object' && error !== null ? (error as ErrorLike) : {}
 }
 
-/** Where this system keeps the Pi host's keys, and what to do when it does not open. */
-function keyStoreText(): string {
-  const system = globalThis.navigator?.platform ?? ''
-  if (/^win/i.test(system)) return "Pi host can't open Credential Manager. Start the host again."
-  const store = /mac/i.test(system) ? 'the Keychain' : 'your keyring'
-  return `Pi host can't open ${store}. Unlock it, then start the host.`
-}
-
 /**
  * Why this machine's Pi host is not serving, by the status the desktop names (`PiDeviceStatus`).
  * The keys live in its vault, so they cannot be listed or changed until it serves. `start` is
@@ -33,13 +25,30 @@ const PI_HOST_REASONS: Readonly<Record<string, Readonly<{ text: string; start: b
   },
   insecure_cloud: { text: 'Pi host will not connect to an insecure server.', start: false },
   credential_store_unavailable: {
-    get text() {
-      return keyStoreText()
-    },
+    text: "Pi host can't open the Keychain. Unlock it, then start the host.",
     start: true,
   },
   pairing_update_required: { text: 'Update ADEA to start the Pi host.', start: false },
   host_other_workspace: { text: 'Pi host is serving another workspace.', start: true },
+}
+
+/**
+ * Linux and Windows have no Keychain, and ADEA reads their keyring only as it starts: unlocking it
+ * helps the next launch, and Start here cannot.
+ */
+const SYSTEM_KEYRING_UNAVAILABLE = Object.freeze({
+  text: "ADEA can't open your system keyring. Unlock it, then restart ADEA.",
+  start: false,
+})
+
+function namedReason(reason: string): Readonly<{ text: string; start: boolean }> | undefined {
+  if (
+    reason === 'credential_store_unavailable' &&
+    typeof navigator !== 'undefined' &&
+    /linux|win/i.test(navigator.platform)
+  )
+    return SYSTEM_KEYRING_UNAVAILABLE
+  return PI_HOST_REASONS[reason]
 }
 
 const PI_HOST_STOPPED = Object.freeze({ text: "Pi host isn't running.", start: true })
@@ -50,7 +59,7 @@ export function piHostReason(
 ): Readonly<{ text: string; start: boolean }> | undefined {
   const { code, reason } = errorFields(error)
   if (code !== 'pi_device_unavailable') return undefined
-  return (typeof reason === 'string' ? PI_HOST_REASONS[reason] : undefined) ?? PI_HOST_STOPPED
+  return (typeof reason === 'string' ? namedReason(reason) : undefined) ?? PI_HOST_STOPPED
 }
 
 /**
@@ -94,8 +103,8 @@ export function piHostStartFailureText(error: unknown): string {
   const { code, reason, status } = errorFields(error)
   if (code === 'pi_device_unavailable') {
     if (reason === 'host_not_ready') return "It started but didn't become ready. Try again."
-    if (typeof reason === 'string' && PI_HOST_REASONS[reason]) return PI_HOST_REASONS[reason].text
-    return 'It stopped before it was ready. Try again.'
+    const named = typeof reason === 'string' ? namedReason(reason) : undefined
+    return named?.text ?? 'It stopped before it was ready. Try again.'
   }
   if (status === 403) return 'Only a workspace manager can start it.'
   return "ADEA couldn't reach it on this computer. Try again."

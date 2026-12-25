@@ -16,6 +16,22 @@ const FOLLOWED_TASKS = 24
 export type SettledTaskSignals = Map<string, Readonly<{ version: number; signal: TaskTurnSignal }>>
 
 /**
+ * The turns of the jobs still under way: a task the person has not settled, whose job had not ended
+ * when it was last observed. A job can outlive its turn, so these are read beside the live ones.
+ */
+export const turnsOfOpenJobs = (tasks: readonly TaskSummary[]): string[] => [
+  ...new Set(
+    tasks.flatMap(({ job, lifecycleState }) =>
+      job &&
+      (lifecycleState === 'queued' || lifecycleState === 'in_progress') &&
+      !['completed', 'failed', 'cancelled'].includes(job.state)
+        ? [job.intentId]
+        : []
+    )
+  ),
+]
+
+/**
  * What each In progress task's latest lead turn says, by conversation, for a list that follows many
  * tasks at once. Two workspace reads name the conversations that wait on the person and the ones
  * whose turn is live; only a conversation in neither is read on its own, and its answer is kept in

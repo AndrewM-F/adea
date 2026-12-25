@@ -246,4 +246,24 @@ describe('PathPicker', () => {
     expect(listed.filter((path) => path === '~/')).toHaveLength(2)
     expect(options(container)).toEqual(['notes', 'work'])
   })
+
+  test('the arrows bring the row they reach into view', async () => {
+    const { input } = mount({ browse: fakeBrowse() })
+    input.focus()
+    flush()
+    type(input, '~/')
+    await settle()
+    const scrolled: string[] = []
+    const original = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.textContent?.trim() ?? '')
+    }
+    try {
+      press(input, 'ArrowDown')
+      press(input, 'ArrowDown')
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+    }
+    expect(scrolled).toEqual(['notes', 'work'])
+  })
 })

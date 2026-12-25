@@ -262,6 +262,14 @@ export const clientCodeSplitting = {
       test: (id: string) => modules.some((pattern) => pattern.test(id.replaceAll('\\', '/'))),
       includeDependenciesRecursively: false,
     })),
+    // Saying that something failed takes all of these: the toast, the notice every surface
+    // reports through, and the surface that could not load. The workspace starts with them.
+    // One chunk replaces three names in every import and preload list that asks for them.
+    {
+      name: 'notice',
+      test: /(@adea-ai\/ui\/src\/(?:components\/ui\/toast\/toast\.tsx|lib\/toast-notice\.ts)|@ui-sdk\/(?:core\/dist\/components\/toast\/[\w-]+\.js|solid\/dist\/solid\/toast-parts\.jsx)|packages\/ui\/src\/lib\/(?:notify\.ts|lazy-surface\.tsx))$/,
+      includeDependenciesRecursively: false,
+    },
     {
       name: 'lazy-ui',
       test: /@adea-ai\/ui\/src\/components\/ui\/(label\/label|skeleton\/skeleton|status-chip\/status-chip|badge\/badge|empty\/empty)\.tsx$/,

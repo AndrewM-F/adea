@@ -16,7 +16,8 @@ import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { createSignal, For, lazy, Loading, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, Loading, onSettled, Show } from 'solid-js'
+import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 
 import { StageActions } from './stage-actions'
@@ -99,9 +100,28 @@ export function AgentsStage(props: {
         if (needsCheck(props.controller, id)) void props.controller.rescan(id)
       })
   })
+  let bulkButtons: HTMLDivElement | undefined
+  let continueButton: HTMLButtonElement | undefined
+  let bulkPressed = false
   const installOnAll = (harnessId: string, machines: readonly FolderHostId[]) => {
+    bulkPressed = bulkButtons?.contains(document.activeElement) === true
     for (const machineId of machines) void props.controller.install(harnessId, machineId)
   }
+  // An install that lands takes its button away: focus goes to the next one, or on to Continue.
+  createEffect(
+    () =>
+      bulkInstallable(props.controller, ids())
+        .map((entry) => entry.harnessId)
+        .join(' '),
+    () => {
+      const active = document.activeElement
+      if (!bulkPressed || (active && active !== document.body)) return
+      bulkPressed = false
+      const next = bulkButtons?.isConnected ? bulkButtons.querySelector('button') : undefined
+      ;(next ?? continueButton)?.focus()
+    },
+    { defer: true }
+  )
   return (
     <div class="flex flex-col gap-4" data-onboarding-agents>
       <ul class="flex flex-col gap-1" aria-label="Agents on each machine">
@@ -118,16 +138,20 @@ export function AgentsStage(props: {
         </For>
       </ul>
       <Show when={bulkInstallable(props.controller, ids()).length > 0}>
-        <div class="flex flex-wrap gap-2" data-onboarding-bulk-agents>
-          <For each={bulkInstallable(props.controller, ids())}>
+        <div
+          ref={(element) => (bulkButtons = element)}
+          class="flex flex-wrap gap-2"
+          data-onboarding-bulk-agents
+        >
+          <For each={bulkInstallable(props.controller, ids())} keyed={(entry) => entry.harnessId}>
             {(entry) => (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => installOnAll(entry.harnessId, entry.machines)}
+                onClick={() => installOnAll(entry().harnessId, entry().machines)}
               >
-                Install {entry.name} on all
+                Install {entry().name} on all
               </Button>
             )}
           </For>
@@ -154,6 +178,7 @@ export function AgentsStage(props: {
         onSkip={props.onSkip}
         primary="Continue"
         note="A plain shell works without one."
+        primaryRef={(element) => (continueButton = element)}
         onPrimary={props.onDone}
       />
     </div>

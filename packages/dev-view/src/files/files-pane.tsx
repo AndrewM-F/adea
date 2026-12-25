@@ -86,6 +86,7 @@ import {
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import { AGENT_PATH_DRAG_TYPE, agentPathMention } from '../insert-text'
+import { isMacPlatform } from '../keyboard'
 import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 
 /**
@@ -112,6 +113,8 @@ export type FilesPaneProps = Readonly<{
   worktreeId?: string
   /** A session or project is selected: its worktree is the only one to show, none known shows none. */
   sessionScoped?: boolean
+  /** The selected project has no checkout, as a folder that is no Git repository has none. */
+  projectWithoutCheckout?: boolean
   /**
    * The open file's worktree-relative path, when it belongs to this pane's
    * worktree. The tree marks that row with the shared selected-row
@@ -678,6 +681,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       const page = await executeOperation<{
         items: readonly Parameters<typeof contentSearchRows>[0][number][]
         nextCursor?: string
+        partial?: string
       }>(
         props.runtime,
         activeScope,
@@ -688,7 +692,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       if (!isLatest()) return
       setContentSearching(false)
       setContentRows(contentSearchRows(page.items))
-      setContentTruncated(page.nextCursor !== undefined)
+      setContentTruncated(page.nextCursor !== undefined || page.partial !== undefined)
     } catch (error) {
       if (!isLatest()) return
       setContentSearching(false)
@@ -1184,7 +1188,11 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             New folder
           </Item>
           <Separator />
-          <Item shortcut="F2" keyshortcuts="F2" onSelect={() => beginRename(node)}>
+          <Item
+            shortcut={shortcutTooltip('focus.files-rename')?.join(isMacPlatform() ? '' : '+')}
+            keyshortcuts={shortcutAria('focus.files-rename')}
+            onSelect={() => beginRename(node)}
+          >
             <Pencil aria-hidden="true" />
             Rename
           </Item>
@@ -2000,13 +2008,15 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           when={worktree() || (switching() && nodes().length > 0)}
           fallback={
             // A worktree that failed to resolve or list says why; with no failure the owner asked
-            // for exactly this sentence in this state, no hint and no action, at the shared small
-            // text size.
+            // for exactly this sentence with no project selected, no hint and no action, at the
+            // shared small text size.
             <Show
               when={notice()}
               fallback={
                 <p class="dev-empty-state dev-files__empty" role="status">
-                  Select a project to browse files.
+                  {props.projectWithoutCheckout
+                    ? 'Files shows projects that are the main folder of a Git repository.'
+                    : 'Select a project to browse files.'}
                 </p>
               }
             >

@@ -80,4 +80,12 @@ describe('alerts', () => {
       remoteDevAlerts(answered.seen, [read('a', 'permission'), read('b', 'question')]).alerts
     ).toHaveLength(1)
   })
+
+  test('a long title is cut, so the alert still says where and that it needs you', () => {
+    const waiting = { ...read('a', 'question'), title: `Fix the ${'very '.repeat(60)}long one` }
+    const [alert] = remoteDevAlerts(new Set(), [waiting]).alerts
+    expect(alert!.body.length).toBeLessThan(100)
+    expect(alert!.body).toStartWith('Fix the very')
+    expect(alert!.body).toEndWith('… on Studio needs you')
+  })
 })

@@ -43,10 +43,16 @@ type Environment = Readonly<{
 /** A page's own document, kept by path: its query and fragment are read in the page. */
 const documentKey = (url: URL) => `${url.origin}${url.pathname}`
 
+/** Kept files this worker answered with: the open version uses them, however long ago they were kept. */
+const inUse = new Set<string>()
+
 /** The oldest go first: a cache lists its entries in the order they were added. */
 async function trim(cache: Cache, limit: number) {
   const keys = await cache.keys()
-  await Promise.all(keys.slice(0, Math.max(0, keys.length - limit)).map((key) => cache.delete(key)))
+  const spare = keys.filter((key) => !inUse.has(key.url))
+  await Promise.all(
+    spare.slice(0, Math.max(0, keys.length - limit)).map((key) => cache.delete(key))
+  )
 }
 
 async function keep(environment: Environment, name: string, key: string, response: Response) {
@@ -72,7 +78,10 @@ export async function answerFile(
   const cache = await environment.caches.open(FILES_CACHE)
   if (route === 'hashed-file') {
     const kept = await cache.match(request.url)
-    if (kept) return kept
+    if (kept) {
+      inUse.add(request.url)
+      return kept
+    }
   }
   try {
     const response = await environment.fetch(request)

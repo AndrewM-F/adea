@@ -583,6 +583,8 @@ type RebindState = {
   loaded: boolean
   platform: ShortcutPlatform | undefined
   effective: readonly ShortcutEntry[] | undefined
+  /** Saved keys this version cannot use (a newer version's shortcut): every save writes them back. */
+  unread: Record<string, string | null>
   /** The last change was not saved, so this window's copy is the only one that has it. */
   unsaved?: boolean
   /** Presses marked handled only so the framework skips a default chord the person moved away. */
@@ -602,12 +604,14 @@ const state: RebindState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ?
   loaded: false,
   platform: undefined,
   effective: undefined,
+  unread: {},
   freed: new WeakSet<Event>(),
   recording: false,
   following: false,
 }) as RebindState
 // A state left by an older copy of this module lacks the newer fields.
 state.platform ??= undefined
+state.unread ??= {}
 state.freed ??= new WeakSet<Event>()
 
 /** The platform the browser reports: `mac`, `windows`, or `linux` for everything else. */
@@ -729,6 +733,13 @@ const OVERRIDES_KEY = 'adea:shortcut-overrides:v2'
 /** The first format: one chord per id, `mod` meaning ⌘ or Ctrl, no platform recorded. */
 const LEGACY_OVERRIDES_KEY = 'adea:shortcut-overrides:v1'
 
+/**
+ * What this computer last agreed on with the person's other computers (kept by the shortcut sync).
+ * It goes when the choices here are lost: a key missing here must not read as one the person put
+ * back, which would take it from every computer.
+ */
+export const SHORTCUT_SYNC_KEY = 'adea:shortcut-sync:v1'
+
 type SavedOverrides = Readonly<{
   version: 2
   platform: ShortcutPlatform
@@ -779,6 +790,7 @@ function followOtherWindows(): void {
   window.addEventListener('storage', (event) => {
     if (event.key !== OVERRIDES_KEY && event.key !== null) return
     state.loaded = false
+    state.unsaved = false
     state.overrides = new Map()
     state.effective = undefined
     for (const listener of state.listeners) listener()
@@ -790,6 +802,7 @@ function load(): void {
   followOtherWindows()
   state.loaded = true
   state.effective = undefined
+  state.unread = {}
   const platform = shortcutPlatform()
   const store = storage()
   try {
@@ -797,19 +810,29 @@ function load(): void {
     if (raw && typeof raw === 'object') {
       const saved = raw as Partial<SavedOverrides>
       // Keys chosen for another platform are not this device's: a Mac's ⌘ chords mean nothing on Linux.
-      if (saved.version !== 2 || saved.platform !== platform || typeof saved.bindings !== 'object')
+      if (
+        saved.version !== 2 ||
+        saved.platform !== platform ||
+        typeof saved.bindings !== 'object'
+      ) {
+        if (saved.version !== 2) store?.removeItem(SHORTCUT_SYNC_KEY)
         return
+      }
       for (const [id, text] of Object.entries(saved.bindings ?? {})) {
+        if (text !== null && typeof text !== 'string') continue
         const definition = definitionOf(id)
-        if (!definition) continue
-        if (text === null) {
+        if (definition && text === null) {
           state.overrides.set(id, null)
           continue
         }
-        if (typeof text !== 'string') continue
+        // Until these keys read, the default applies.
+        state.unread[id] = text
+        if (!definition || text === null) continue
         try {
           const chord = parseChord(text, platform)
-          if (chordProblem(chord, definition) === undefined) state.overrides.set(id, chord)
+          if (chordProblem(chord, definition) !== undefined) continue
+          state.overrides.set(id, chord)
+          delete state.unread[id]
         } catch {
           // An unreadable chord means the default.
         }
@@ -825,6 +848,11 @@ function load(): void {
     store?.removeItem(LEGACY_OVERRIDES_KEY)
   } catch {
     // Unreadable saved choices mean the defaults.
+    try {
+      store?.removeItem(SHORTCUT_SYNC_KEY)
+    } catch {
+      // Storage that does not answer: the sync cannot read its copy either.
+    }
   }
 }
 
@@ -845,25 +873,32 @@ function loadLatest(): void {
 function keepDamagedOverrides(): void {
   const raw = storage()?.getItem(OVERRIDES_KEY)
   if (!raw) return
+  let saved: Partial<SavedOverrides> | null = null
   try {
-    JSON.parse(raw)
+    saved = JSON.parse(raw) as Partial<SavedOverrides> | null
   } catch {
-    storage()?.setItem(`${OVERRIDES_KEY}:quarantine:v1`, raw)
+    // Kept below.
   }
+  if (saved?.version !== 2 || saved.platform !== shortcutPlatform())
+    storage()?.setItem(`${OVERRIDES_KEY}:quarantine:v1`, raw)
 }
 
 function persist(notify = true): void {
   state.unsaved = true
   try {
     keepDamagedOverrides()
-    if (state.overrides.size === 0) storage()?.removeItem(OVERRIDES_KEY)
+    if (state.overrides.size === 0 && Object.keys(state.unread).length === 0)
+      storage()?.removeItem(OVERRIDES_KEY)
     else {
       const saved: SavedOverrides = {
         version: 2,
         platform: shortcutPlatform(),
-        bindings: Object.fromEntries(
-          [...state.overrides].map(([id, chord]) => [id, chord ? formatChord(chord) : null])
-        ),
+        bindings: {
+          ...state.unread,
+          ...Object.fromEntries(
+            [...state.overrides].map(([id, chord]) => [id, chord ? formatChord(chord) : null])
+          ),
+        },
       }
       storage()?.setItem(OVERRIDES_KEY, JSON.stringify(saved))
     }
@@ -893,6 +928,21 @@ const RESERVED_KEYS = new Set([
 ])
 /** Keys that edit or move focus when pressed alone. With a modifier they are fair game. */
 const PLAIN_EDITING_KEYS = new Set(['tab', 'enter', 'backspace', ' ', 'arrowup', 'arrowdown'])
+/**
+ * Keys that still write, select or move the focus with only Shift held. A shortcut that also works
+ * while a text field has the focus (Dev's do not) would take them from it.
+ */
+const TYPING_KEYS = new Set([
+  ...PLAIN_EDITING_KEYS,
+  'delete',
+  'insert',
+  'arrowleft',
+  'arrowright',
+  'home',
+  'end',
+  'pageup',
+  'pagedown',
+])
 const isFunctionKey = (key: string) => /^f(?:[1-9]|1[0-9]|2[0-4])$/.test(key)
 
 const hasModifier = (chord: Chord) =>
@@ -902,6 +952,12 @@ const hasModifier = (chord: Chord) =>
 function chordProblem(chord: Chord, definition: ShortcutDefinition): string | undefined {
   if (chord.key.length === 0 || chord.key.length > 16 || RESERVED_KEYS.has(chord.key))
     return 'That key cannot be used in a shortcut.'
+  if (
+    (definition.scope === 'app' || definition.scope === 'agent') &&
+    TYPING_KEYS.has(chord.key) &&
+    !(chord.ctrl || chord.meta || chord.alt)
+  )
+    return 'Hold Ctrl, Alt or ⌘ with this key, so typing is not affected.'
   if (hasModifier(chord) || isFunctionKey(chord.key)) return undefined
   if (!definition.plain)
     return 'Hold a modifier (Ctrl, Alt, Shift or ⌘) with the key, so typing is not affected.'
@@ -972,6 +1028,7 @@ export function setShortcutChord(id: string, input: ChordInput | null): RebindRe
   if (members.length === 0) return { ok: false, reason: 'That shortcut cannot be changed.' }
   if (input === null) {
     for (const member of members) {
+      delete state.unread[member.id]
       if (defaultFor(member, shortcutPlatform()) === null) state.overrides.delete(member.id)
       else state.overrides.set(member.id, null)
     }
@@ -999,6 +1056,7 @@ export function setShortcutChord(id: string, input: ChordInput | null): RebindRe
     if (clash) return { ok: false, reason: `Already used by “${clash.label}”.` }
   }
   for (const { definition, chord: moved } of next) {
+    delete state.unread[definition.id]
     if (sameChord(defaultFor(definition, shortcutPlatform()), moved))
       state.overrides.delete(definition.id)
     else state.overrides.set(definition.id, moved)
@@ -1010,8 +1068,14 @@ export function setShortcutChord(id: string, input: ChordInput | null): RebindRe
 /** Puts one shortcut (or a group's) back to its default, or every shortcut when no id is given. */
 export function resetShortcuts(id?: string): void {
   loadLatest()
-  if (id === undefined) state.overrides = new Map()
-  else for (const entry of membersOf(id)) state.overrides.delete(entry.id)
+  if (id === undefined) {
+    state.overrides = new Map()
+    state.unread = {}
+  } else
+    for (const entry of membersOf(id)) {
+      state.overrides.delete(entry.id)
+      delete state.unread[entry.id]
+    }
   persist()
 }
 
@@ -1023,6 +1087,17 @@ export function shortcutBindings(): ShortcutBindings {
   return Object.fromEntries(
     [...state.overrides].map(([id, chord]) => [id, chord ? formatChord(chord) : null])
   )
+}
+
+/** The saved shortcuts this version cannot use; they are kept, and say nothing about a change here. */
+export function unreadShortcutIds(): readonly string[] {
+  load()
+  return Object.keys(state.unread)
+}
+
+/** Whether the last change was saved, so it is still here after a restart. */
+export function shortcutsSaved(): boolean {
+  return !state.unsaved
 }
 
 /**

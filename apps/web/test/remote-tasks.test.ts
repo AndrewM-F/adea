@@ -86,6 +86,24 @@ describe('the account’s tasks', () => {
     expect(next.workspaces.map(({ id }) => id)).toEqual(['a'])
   })
 
+  test('a queued task says whose computer starts it', async () => {
+    const queued = { lifecycleState: 'queued', agentId: 'octy-a' } as const
+    const { client } = account({ a: [task('a', '1', queued)] })
+    const listWorkspaces = client().listWorkspaces as () => Promise<object[]>
+    const update = async (extra: object) => {
+      const as = {
+        ...(client() as object),
+        listWorkspaces: async () =>
+          (await listWorkspaces()).map((workspace) => ({ ...workspace, ...extra })),
+      }
+      return (await createRemoteTasksReader(() => as as never)()).items[0]?.update
+    }
+    expect(await update({})).toBe('Waiting for ADEA to be open on your computer.')
+    expect(await update({ tasksReadOnly: true })).toBe(
+      'Waiting for an owner’s or admin’s computer.'
+    )
+  })
+
   test('nothing readable is a failure, never an empty list', async () => {
     const { client } = account({ a: refusal(500) })
     await expect(createRemoteTasksReader(client)()).rejects.toThrow('could not be read')
@@ -248,6 +266,7 @@ describe('writes', () => {
       cancelTask: async () => {
         throw refusal(409)
       },
+      getTask: async () => ({ task: task('a', '1') }),
     })
     await expect(actions.cancel(task('a', '1'))).rejects.toBeInstanceOf(ApiClientError)
     expect(names()).toEqual([])

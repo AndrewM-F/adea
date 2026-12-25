@@ -37,6 +37,7 @@ import {
   paneBoxFor,
   viewportFor,
   wheelDelta,
+  wheelScrollsPane,
   type Rect,
   type Size,
 } from './browser-viewport-geometry'
@@ -851,6 +852,13 @@ export function BrowserViewport(props: {
           })
         }}
         onWheel={(event) => {
+          const pane = zoomedSize() ? event.currentTarget.parentElement : null
+          if (
+            pane &&
+            !event.ctrlKey &&
+            wheelScrollsPane({ x: event.deltaX, y: event.deltaY }, pane)
+          )
+            return
           event.preventDefault()
           if (props.picker) return
           const point = pagePoint(event)

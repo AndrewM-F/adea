@@ -188,7 +188,10 @@ export function PathPicker(props: PathPickerProps) {
     if (count === 0) return
     setDismissed(false)
     const current = highlighted()
-    setHighlighted(current < 0 ? (step === 1 ? 0 : count - 1) : (current + step + count) % count)
+    const next = current < 0 ? (step === 1 ? 0 : count - 1) : (current + step + count) % count
+    setHighlighted(next)
+    // Focus stays in the field, so nothing else scrolls the list to the row the arrows reached.
+    document.getElementById(optionId(next))?.scrollIntoView?.({ block: 'nearest' })
   }
 
   const onKeyDown = (event: KeyboardEvent) => {

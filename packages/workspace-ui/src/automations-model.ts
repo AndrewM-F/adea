@@ -596,20 +596,17 @@ export function waitingApproval(run: AutomationRun): AutomationStepRun | undefin
 }
 
 /**
- * How a sender delivers: the JSON body it signs and the header it sends, for the setup panel.
+ * How a sender delivers: the JSON body it signs, for the setup panel. The host checks the signature
+ * against the body's canonical JSON, so this is written that way: sorted keys and no spaces.
  * Placeholders only; the person fills in their own values.
  */
 export function webhookExample(automationId: string, workspaceId: string): string {
-  return JSON.stringify(
-    {
-      workspaceId,
-      // TODO(#445): the host's delivery route still names the field `workflowId`.
-      workflowId: automationId,
-      deliveryId: '<unique id, 16 to 128 characters>',
-      sentAt: '<now, ISO 8601 UTC>',
-      inputs: {},
-    },
-    null,
-    2
-  )
+  return JSON.stringify({
+    deliveryId: '<unique id, 16 to 128 characters>',
+    inputs: {},
+    sentAt: '<now, ISO 8601 UTC>',
+    // TODO(#445): the host's delivery route still names the field `workflowId`.
+    workflowId: automationId,
+    workspaceId,
+  })
 }

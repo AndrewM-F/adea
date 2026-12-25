@@ -31,6 +31,9 @@ import { connectRemoteWorkspace } from './remote-relay'
 type Workspace = Awaited<ReturnType<ReturnType<typeof remoteClient>['listWorkspaces']>>[number]
 
 const signedOut = (error: unknown) => error instanceof ApiClientError && error.status === 401
+/** The account lost the workspace: nothing of it is missing. */
+const lost = (error: unknown) =>
+  error instanceof ApiClientError && (error.status === 403 || error.status === 404)
 
 /** Runs a read, telling an ended session apart from any other failure. */
 async function whileSignedIn<T>(read: () => Promise<T>): Promise<T> {
@@ -111,31 +114,64 @@ export type RemoteBriefingRead =
   | Readonly<{ state: 'brief'; brief: RemoteBriefing }>
   | Readonly<{ state: 'none' | 'locked' }>
 
-/** How far back in the lead's conversation Home looks for a brief. */
+/** Messages in one read of the lead's conversation, looking for a brief. */
 const BRIEF_MESSAGES = 50
+/** A brief comes once a day: Home looks behind a page only while it reaches back less than one. */
+const BRIEF_REACH_MS = 24 * 60 * 60_000
+const BRIEF_PAGES = 6
+
+/** Where an escaped character waits, in the private use area, while the marks around it go. */
+const ESCAPED = 0xe000
 
 /** A brief's first words as one plain line: its headings and marks belong to the conversation. */
 export function briefingText(body: string): string {
   return body
+    .replace(/\\([!-/:-@[-`{-~])/g, (_, mark: string) =>
+      String.fromCharCode(ESCAPED + mark.charCodeAt(0))
+    )
     .split('\n')
     .filter((line) => !/^\s*#/.test(line))
+    .map((line) => line.replace(/^\s*[-*]\s+/, ''))
     .join(' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/(^|\s)[-*]\s+/g, '$1')
     .replace(/[*_`]+/g, '')
+    .replace(/[\ue021-\ue07e]/g, (kept) => String.fromCharCode(kept.charCodeAt(0) - ESCAPED))
     .replace(/\s+/g, ' ')
     .trim()
 }
 
+const isBrief = (message: OpenedMessage) =>
+  message.sender.kind === 'system' &&
+  octyProactiveKindOf(message.sender.systemId) === 'brief' &&
+  !message.deleted
+
 /** The newest brief on a page of the lead's conversation that this browser can open. */
 export function latestBrief(messages: readonly OpenedMessage[]): OpenedMessage | undefined {
-  return messages.findLast(
-    (message) =>
-      message.sender.kind === 'system' &&
-      octyProactiveKindOf(message.sender.systemId) === 'brief' &&
-      !message.deleted &&
-      Boolean(message.bodyText?.trim())
-  )
+  return messages.findLast((message) => isBrief(message) && Boolean(message.bodyText?.trim()))
+}
+
+/** The conversation's latest brief: a busy day can put it many messages back. */
+async function readLatestBrief(
+  workspaceId: string,
+  channelId: string
+): Promise<OpenedMessage | undefined> {
+  const client = remoteClient()
+  let unopened = false
+  let before: number | undefined
+  for (let pages = 0; pages < BRIEF_PAGES; pages += 1) {
+    const page = await client.listMessages(workspaceId, channelId, {
+      ...(before === undefined ? { tail: true } : { beforeSequence: before }),
+      limit: BRIEF_MESSAGES,
+    })
+    const brief = latestBrief(page.messages)
+    if (brief) return brief
+    unopened ||= page.messages.some((message) => isBrief(message) && message.bodyText === undefined)
+    before = page.nextBeforeSequence
+    const oldest = Date.parse(page.messages[0]?.createdAt ?? '')
+    if (before === undefined || !(Date.now() - oldest < BRIEF_REACH_MS)) break
+  }
+  if (unopened) throw new Error('Octy’s brief could not be opened')
+  return undefined
 }
 
 /** The latest brief across the workspaces whose machine approved this browser. */
@@ -156,11 +192,7 @@ export function loadRemoteBriefing(): Promise<RemoteBriefingRead> {
           const lead = agents.find((agent) => agent.isWorkspaceLead)
           const channel: ChannelSummary | undefined = lead && agentChatChannel(channels, lead.id)
           if (!channel) return undefined
-          const page = await client.listMessages(workspace.id, channel.id, {
-            tail: true,
-            limit: BRIEF_MESSAGES,
-          })
-          const brief = latestBrief(page.messages)
+          const brief = await readLatestBrief(workspace.id, channel.id)
           return brief
             ? {
                 workspaceId: workspace.id,
@@ -280,7 +312,10 @@ export function loadRemoteUsage(): Promise<RemoteUsage> {
     const failures: unknown[] = []
     const read = await Promise.all(
       workspaces.map(async (workspace): Promise<readonly MachineUsage[]> => {
-        const access = await connectRemoteWorkspace(workspace).catch(() => 'no_machine' as const)
+        const access = await connectRemoteWorkspace(workspace).catch((error: unknown) => {
+          if (!lost(error)) failures.push(error)
+          return 'no_machine' as const
+        })
         if (access === 'needs_approval') locked = true
         if (access !== 'connected') return []
         return usageReader(workspace.id)().catch((error: unknown) => {

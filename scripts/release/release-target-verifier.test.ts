@@ -63,7 +63,7 @@ const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://octy.ink"}'
 
 type Platform = 'macos-arm64' | 'linux-x64' | 'linux-arm64' | 'windows-x64'
 
-// The macOS archive carries the Voice helpers its lock pins: a stand-in executable that answers
+// The archive carries the Voice helpers its lock pins (none for Linux on arm64): a stand-in executable that answers
 // the version handshake with the pinned release, the staged record, and a lock (in its own app
 // root) naming its digest.
 const VOICE_HELPER = `#!/bin/sh\necho '{"event":"version","wire":1,"contract":"1.0","contractMajor":1,"release":"1.2.3"}'\n`
@@ -79,16 +79,25 @@ const VOICE_LOCK = {
         executableSha256: sha256(VOICE_HELPER),
       },
     },
+    'adea-transcribe-helper': Object.fromEntries(
+      ['linux-x64', 'windows-x64'].map((target) => [
+        target,
+        {
+          file: `adea-transcribe-helper-1.2.3-${target}.tar.gz`,
+          sha256: 'b'.repeat(64),
+          executableSha256: sha256(VOICE_HELPER),
+        },
+      ])
+    ),
   },
 }
-const VOICE_RECORD = JSON.stringify({
-  schema: 1,
-  version: '1.2.3',
-  target: 'macos-arm64',
-  helpers: {
-    'adea-voice-helper': { sha256: 'a'.repeat(64), executableSha256: sha256(VOICE_HELPER) },
-  },
-})
+const voiceRecord = (target: string, helper: string, archiveSha256: string) =>
+  JSON.stringify({
+    schema: 1,
+    version: '1.2.3',
+    target,
+    helpers: { [helper]: { sha256: archiveSha256, executableSha256: sha256(VOICE_HELPER) } },
+  })
 /** An app root whose lock pins the helper with this executable digest. */
 function lockRoot(executableSha256 = sha256(VOICE_HELPER)) {
   const root = mkdtempSync(join(tmpdir(), 'adea-voice-lock-'))
@@ -157,7 +166,22 @@ function archive(
           'Contents/MacOS/libNativeWrapper.dylib': PATCHED_WRAPPER,
           'Contents/Resources/AppIcon.icns': 'icon',
           'Contents/Resources/app/voice-helpers/adea-voice-helper': VOICE_HELPER,
-          'Contents/Resources/app/voice-helpers/voice-helpers.json': VOICE_RECORD,
+          'Contents/Resources/app/voice-helpers/voice-helpers.json': voiceRecord(
+            platform,
+            'adea-voice-helper',
+            'a'.repeat(64)
+          ),
+        }
+      : {}),
+    ...(platform === 'linux-x64' || windows
+      ? {
+          [`${resources}/app/voice-helpers/adea-transcribe-helper${windows ? '.exe' : ''}`]:
+            VOICE_HELPER,
+          [`${resources}/app/voice-helpers/voice-helpers.json`]: voiceRecord(
+            platform,
+            'adea-transcribe-helper',
+            'b'.repeat(64)
+          ),
         }
       : {}),
   }
@@ -171,7 +195,7 @@ function archive(
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(stage, path)), { recursive: true })
     writeFileSync(join(stage, path), content)
-    if (path.endsWith('/adea-voice-helper')) chmodSync(join(stage, path), 0o755)
+    if (/\/adea-(?:voice|transcribe)-helper$/.test(path)) chmodSync(join(stage, path), 0o755)
   }
   for (const [path, linkTarget] of Object.entries(options.links ?? {})) {
     mkdirSync(dirname(join(stage, path)), { recursive: true })
@@ -227,6 +251,33 @@ describe('verifyReleasePayload', () => {
         )
     })
   }
+
+  for (const platform of ['linux-x64', 'windows-x64'] as const) {
+    const helper = `Resources/app/voice-helpers/adea-transcribe-helper${platform === 'windows-x64' ? '.exe' : ''}`
+
+    test(`checks the Voice helpers a ${platform} archive packages against the lock`, () => {
+      expect(withArchive(platform, {}, (path) => verify(platform, path)).voiceHelpers).toBe(2)
+      withArchive(platform, { replace: { [helper]: 'another helper' } }, (path) =>
+        expect(() => verify(platform, path)).toThrow('adea-transcribe-helper')
+      )
+      withArchive(
+        platform,
+        { omitPaths: [helper, 'Resources/app/voice-helpers/voice-helpers.json'] },
+        (path) => expect(() => verify(platform, path)).toThrow('missing the Voice helpers')
+      )
+    })
+  }
+
+  test('refuses Voice helpers for a platform the lock pins none for', () => {
+    expect(withArchive('linux-arm64', {}, (path) => verify('linux-arm64', path)).voiceHelpers).toBe(
+      0
+    )
+    withArchive(
+      'linux-arm64',
+      { extra: 'Resources/app/voice-helpers/adea-transcribe-helper' },
+      (path) => expect(() => verify('linux-arm64', path)).toThrow('does not pin for linux-arm64')
+    )
+  })
 
   test('expects the renderer the shell builds each platform with', () => {
     expect<Readonly<Record<string, ReturnType<typeof desktopRendererFor>>>>(
@@ -472,6 +523,7 @@ ${LINUX_ACTIVATION_GUARD}30000))) return;`
     const replacement = { 'Resources/main.js': launcher }
     const check = (path: string) =>
       verifyReleasePayload('linux-x64', path, {
+        voiceAppRoot: VOICE_APP_ROOT,
         patchedLinuxActivationHelper: bytes,
         requireLinuxActivation: true,
       })
@@ -539,23 +591,26 @@ ${LINUX_ACTIVATION_GUARD}`
   test('pins the same stock CEF helper digests as the framework build hook', () => {
     // The framework replaces exactly these stock bytes before signing; if it
     // repins them, this gate must follow.
-    // The build hook's module sits beside the helper module that holds the pins.
-    const buildHook = Bun.resolveSync(
-      '@adea-ai/app-framework/desktop-build-hook',
-      resolve(import.meta.dir, '../../apps/desktop')
-    )
-    const hook = readFileSync(join(dirname(buildHook), 'cef-helper.js'), 'utf8')
-    const pins = Object.fromEntries(
-      [
-        ...hook.matchAll(
-          /"(linux-x64|linux-arm64|win-x64|macos-arm64)": \{[^}]*stockHelperSha256: "([0-9a-f]{64})"/g
-        ),
-      ].map((match) => [match[1], match[2]])
-    )
-    expect(STOCK_CEF_HELPER_SHA256).toEqual({
-      'linux-x64': pins['linux-x64'],
-      'linux-arm64': pins['linux-arm64'],
-    })
+    // The framework's policy module, beside its build hook, names the pins. The release tools
+    // installed for the app run the swap, with their own copy.
+    const desktop = resolve(import.meta.dir, '../../apps/desktop')
+    const buildHook = Bun.resolveSync('@adea-ai/app-framework/desktop-build-hook', desktop)
+    for (const source of [
+      join(dirname(buildHook), 'cef-helper-policy.js'),
+      Bun.resolveSync('@adea-ai/app-framework-release-tools', desktop),
+    ]) {
+      const pins = Object.fromEntries(
+        [
+          ...readFileSync(source, 'utf8').matchAll(
+            /"(linux-x64|linux-arm64|win-x64|macos-arm64)": \{[^}]*stockHelperSha256: "([0-9a-f]{64})"/g
+          ),
+        ].map((match) => [match[1], match[2]])
+      )
+      expect(STOCK_CEF_HELPER_SHA256).toEqual({
+        'linux-x64': pins['linux-x64'],
+        'linux-arm64': pins['linux-arm64'],
+      })
+    }
   })
 
   test('rejects an unknown platform', () => {
@@ -608,7 +663,11 @@ describe('the pinned Voice helpers in the macOS archive', () => {
         'macos-arm64',
         {
           replace: {
-            'Contents/Resources/app/voice-helpers/voice-helpers.json': VOICE_RECORD.replace(
+            'Contents/Resources/app/voice-helpers/voice-helpers.json': voiceRecord(
+              'macos-arm64',
+              'adea-voice-helper',
+              'a'.repeat(64)
+            ).replace(
               /"executableSha256":"[0-9a-f]+"/,
               `"executableSha256":"${sha256(VOICE_HELPER.replace('1.2.3', '1.2.2'))}"`
             ),
@@ -634,10 +693,11 @@ describe('the pinned Voice helpers in the macOS archive', () => {
       'macos-arm64',
       {
         replace: {
-          'Contents/Resources/app/voice-helpers/voice-helpers.json': VOICE_RECORD.replace(
-            '"version":"1.2.3"',
-            '"version":"local+1.2.3"'
-          ),
+          'Contents/Resources/app/voice-helpers/voice-helpers.json': voiceRecord(
+            'macos-arm64',
+            'adea-voice-helper',
+            'a'.repeat(64)
+          ).replace('"version":"1.2.3"', '"version":"local+1.2.3"'),
         },
       },
       (path) => expect(() => verify('macos-arm64', path)).toThrow('local+1.2.3')

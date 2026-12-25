@@ -1,3 +1,4 @@
+import { workspaceStore } from '@adea-ai/state'
 import { describe, expect, test } from 'bun:test'
 
 import type { ApiWorkspaceBootstrapResponse } from '@adea-ai/api-client'
@@ -10,7 +11,9 @@ import {
   prepareDeviceLocalWorkspace,
   loadTemporaryWorkspaceCredential,
   transitionDesktopWorkspaceIdentity,
+  withListedWorkspaces,
   type DesktopWorkspaceBootstrap,
+  showDesktopWorkspace,
 } from '../src/lib/desktop-workspace-session'
 
 const workspace = {
@@ -439,4 +442,66 @@ test('startup preserves the existing authorized device workspace instead of rese
   expect(local?.workspace.id).toBe(scope.workspaceId)
   expect(local?.deviceLocal).toBe(true)
   expect(reset).toBe(false)
+})
+
+describe('the workspaces the desktop has open', () => {
+  const home = { ...workspace, id: 'home', isPersonal: true }
+  const work = { ...workspace, id: 'work', name: 'Work' }
+  const state: DesktopWorkspaceBootstrap = {
+    accountLabel: 'Ann',
+    temporary: false,
+    temporaryCredential: null,
+    temporaryCredentialPersisted: false,
+    userId: 'ann',
+    workspace: work,
+    workspaces: [home, work],
+  }
+
+  test('an archived workspace leaves the list and Home opens in its place', () => {
+    const next = withListedWorkspaces(state, [home])
+    expect(next.workspaces).toEqual([home])
+    expect(next.workspace?.id).toBe('home')
+    expect(withListedWorkspaces(state, []).workspace).toBeNull()
+  })
+
+  test('a renamed workspace stays open under its new name', () => {
+    const renamed = { ...work, name: 'Renamed', version: 2 }
+    expect(withListedWorkspaces(state, [home, renamed]).workspace).toEqual(renamed)
+  })
+
+  test('the same list, and a Home that lives on this computer, keep the state', () => {
+    expect(withListedWorkspaces(state, [{ ...home }, { ...work }])).toBe(state)
+    const local = { ...state, deviceLocal: true }
+    expect(withListedWorkspaces(local, [])).toBe(local)
+  })
+})
+
+test('opening the workspace already shown again keeps what is typed in it', () => {
+  const store = workspaceStore.getState()
+  const local = deviceLocalWorkspace({ workspaceId: 'local-workspace' }, null)
+  const calls: string[] = []
+  const show = (current: typeof local | null, next: typeof local) =>
+    showDesktopWorkspace({
+      current,
+      shownWorkspaceId: current?.workspace.id ?? null,
+      next,
+      takeDown: () => calls.push(`down with ${workspaceStore.snapshot().drafts.chat}`),
+      switchWorkspace: store.switchWorkspace,
+      show: (shown) => calls.push(`show ${shown.workspace?.id}`),
+    })
+
+  show(null, local)
+  store.setDraft('chat', 'A long message')
+  show(local, deviceLocalWorkspace({ workspaceId: 'local-workspace' }, null))
+  expect(workspaceStore.snapshot().drafts).toEqual({ chat: 'A long message' })
+
+  // Another workspace: the old view is gone, with its draft saved, before the store is reset.
+  show(local, deviceLocalWorkspace({ workspaceId: 'other-workspace' }, null))
+  expect(calls).toEqual([
+    'show local-workspace',
+    'show local-workspace',
+    'down with A long message',
+    'show other-workspace',
+  ])
+  store.switchWorkspace(null)
 })

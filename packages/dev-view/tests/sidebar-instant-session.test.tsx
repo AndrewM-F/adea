@@ -272,13 +272,15 @@ describe('Dev sidebar New session', () => {
 
   // A folder that was no Git repository when it was added: New session said "main checkout is not
   // listed by the runtime yet. Try again in a moment", for good, also after `git init`.
-  for (const { mode, becomesGit } of [
+  for (const { mode, becomesGit, insideGitRoot } of [
     { mode: 'worktree', becomesGit: false },
+    { mode: 'worktree', becomesGit: false, insideGitRoot: '/work/mono' },
     { mode: 'worktree', becomesGit: true },
     { mode: 'local', becomesGit: false },
+    { mode: 'local', becomesGit: false, insideGitRoot: '/work/mono' },
     { mode: 'local', becomesGit: true },
-  ] as const)
-    test(`New session (${mode}) in a plain folder ${becomesGit ? 'works once it is a Git repository' : 'says it is not a Git repository'}`, async () => {
+  ] as readonly { mode: 'worktree' | 'local'; becomesGit: boolean; insideGitRoot?: string }[])
+    test(`New session (${mode}) in a plain folder ${becomesGit ? 'works once it is a Git repository' : insideGitRoot ? 'inside a Git repository names that repository' : 'says it is not a Git repository'}`, async () => {
       const operations: string[] = []
       let created = 0
       let git = false
@@ -313,7 +315,7 @@ describe('Dev sidebar New session', () => {
             return ok({ items: [repo()] })
           case 'dev.repo.inspect':
             git = becomesGit
-            return ok({ repo: repo() })
+            return ok({ repo: repo(), ...(insideGitRoot ? { insideGitRoot } : {}) })
           case 'dev.worktree.create':
             created += 1
             return git
@@ -381,7 +383,9 @@ describe('Dev sidebar New session', () => {
       expect(pendingStarts.failures().get(PROJECT)).toBe(
         becomesGit
           ? undefined
-          : 'App is not a Git repository. Run git init in its folder, then try again.'
+          : insideGitRoot
+            ? 'App is a folder inside the Git repository /work/mono. Add that folder as a project to start sessions.'
+            : 'App is not a Git repository. Run git init in its folder, then try again.'
       )
       dispose()
     })

@@ -84,6 +84,17 @@ function isSafeProvenance(value: unknown): boolean {
   )
 }
 
+/**
+ * An artifact's provenance without the path of a file Octy published: Adea keeps no paths of a
+ * person's machine. Desktop apps from before this sent one, with only its leading slash removed,
+ * and records made then still hold it. Nothing reads it: the file name and the machine are apart.
+ */
+function withoutMachinePath(provenance: Readonly<Record<string, unknown>>) {
+  if (provenance.kind !== 'octy_result') return provenance
+  const { path: _path, ...kept } = provenance
+  return kept
+}
+
 function principalId(principal: PrincipalRef): string {
   switch (principal.kind) {
     case 'user':
@@ -138,7 +149,7 @@ function summary(row: ArtifactRow): ArtifactSummary {
     }),
     mediaType: row.mediaType,
     owner: principalRef(row.ownerPrincipalKind, row.ownerPrincipalId),
-    provenance: Object.freeze({ ...(row.provenance as JsonObject) }),
+    provenance: Object.freeze({ ...withoutMachinePath(row.provenance as JsonObject) }),
     retentionPolicy: row.retentionPolicy,
     sensitivity: row.sensitivity,
     sizeBytes: row.sizeBytes,
@@ -280,7 +291,7 @@ function normalizeInput(owner: UserPrincipalRef, input: ArtifactCreateInput) {
     isUnsafeOpaqueReference(sourceArtifactRef)
   )
     throw new Error('Artifact source reference invalid')
-  const provenance = { ...input.provenance }
+  const provenance = { ...withoutMachinePath(input.provenance ?? {}) }
   if (!isSafeProvenance(provenance)) throw new Error('Artifact provenance invalid')
   const executionRef = input.executionRef?.trim() || null
   if (executionRef && isUnsafeOpaqueReference(executionRef))

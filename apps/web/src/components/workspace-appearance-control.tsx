@@ -8,7 +8,7 @@ import lazyComponent from './lazy-component'
 const AppearanceControl = lazyComponent(
   () =>
     import('@adea-ai/app-framework/appearance-surface').then((module) => module.AppearanceControl),
-  { ssr: false, loading: () => <AppearanceLoading /> }
+  { ssr: false, loading: () => <AppearanceLoading />, dismiss: (props) => props.onClose() }
 )
 
 // The Global, Terminal and Code rows load with the panel, not with the top bar. Global's rows come

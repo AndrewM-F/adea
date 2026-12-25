@@ -1,6 +1,6 @@
 import type { ITheme } from '@xterm/xterm'
 
-import { parseCssColor, type Rgb } from './color-scheme'
+import { contrast, parseCssColor, type Rgb } from './color-scheme'
 
 const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
 
@@ -37,6 +37,9 @@ function hexColor(color: Rgb, keepAlpha = false): string {
   const rgb = `#${hexByte(color.r)}${hexByte(color.g)}${hexByte(color.b)}`
   return keepAlpha && color.a < 1 ? `${rgb}${hexByte(color.a * 255)}` : rgb
 }
+
+/** Less than this and text on the selection cannot be read. */
+const MIN_SELECTION_CONTRAST = 2
 
 /** `color` composited over the opaque `base`. */
 function over(color: Rgb, base: Rgb): Rgb {
@@ -116,7 +119,23 @@ export function resolveTerminalTheme(theme: ITheme, resolve: ColorResolver): ITh
           : hexColor(parsed.a < 1 && base ? over(parsed, base) : parsed)
     if (next) (resolved as Record<string, string>)[role] = next
   }
+  // A selection in the text's own colour (ADEA's themes) hides the text: it is drawn reversed.
+  const selection = readColor(theme.selectionBackground)
+  const text = readColor(theme.foreground)
+  if (base && selection && text && contrast(over(selection, base), text) < MIN_SELECTION_CONTRAST)
+    resolved.selectionForeground = hexColor(base)
   return resolved
+}
+
+/** The colour behind a search match that is not selected, which keeps the colour of its text. */
+export function matchBackground(theme: ITheme): string | undefined {
+  if (!theme.selectionForeground)
+    return /^#[\da-f]{6}$/i.test(theme.selectionBackground ?? '')
+      ? theme.selectionBackground
+      : undefined
+  const cursor = parseCssColor(theme.cursor)
+  const background = parseCssColor(theme.background)
+  return cursor && background && hexColor(over({ ...cursor, a: 0.25 }, background))
 }
 
 /** xterm consumes the shared terminal typography without defining a competing stack. */

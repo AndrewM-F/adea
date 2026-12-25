@@ -185,6 +185,7 @@ export type ChatViewProps = Readonly<{
         | 'relaunch'
         | 'handoffToTerminal'
         | 'answerApproval'
+        | 'answerQuestion'
         | 'create'
         | 'attach'
         | 'archive'
@@ -472,6 +473,12 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     const model = props.model
     return model?.answerApproval
       ? (event, decision) => model.answerApproval!(event, decision)
+      : undefined
+  }
+  const answerQuestion = (): ChatTranscriptProps['onAnswerQuestion'] => {
+    const model = props.model
+    return model?.answerQuestion
+      ? (_requestId, answers, _question, event) => model.answerQuestion!(event, answers)
       : undefined
   }
   // A harness launched into a terminal has no structured driver: chat says so and points at the
@@ -1206,7 +1213,14 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       chat?.querySelector('button')
     )?.focus()
   )
-  createEffect(() => [streamError(), needsReconnect(), endedRun(), canRestart()], place.settle)
+  // The handoff's own actions pause while one runs, and one that stays off passes its focus on.
+  createEffect(
+    () => ({
+      working: handoffAction().status === 'busy' || Boolean(props.childCancelPending?.length),
+      changed: [streamError(), needsReconnect(), endedRun(), canRestart(), suppliedHandoffView()],
+    }),
+    ({ working }) => place.settle(working)
+  )
 
   return (
     <Chat
@@ -1475,10 +1489,12 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 replyPaintTarget={replyPaintTarget()}
                 onReplyPainted={rendererFirstReply.painted}
                 running={followsLog() ? logTurnOpen() && !cliQuestion() : responding()}
+                askedOnScreen={cliQuestion() !== undefined}
                 detail={detail()}
                 awaitingApproval={props.awaitingApproval || runAwaitingApproval()}
                 onResolveApproval={resolveApproval()}
                 onResolveQuestion={props.onResolveQuestion}
+                onAnswerQuestion={answerQuestion()}
                 onForkFromTurn={agentActions.available() ? agentActions.forkFromTurn : undefined}
                 onRestoreCheckpoint={
                   restoreCheckpoint

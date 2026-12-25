@@ -1,6 +1,7 @@
 // A copy of one conversation as a text file (adea#425). It is made in this browser from what the
 // server lets this account read and this browser can open: nothing new is asked of the server, and
 // a message that stays sealed here is counted, never guessed at.
+import { deviceDateFormat } from '@adea-ai/workspace-ui/device-date-format'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { OpenedMessage } from '@adea-ai/types'
 
@@ -35,7 +36,7 @@ export async function readConversation(
   return { messages: messages.slice(-COPY_MAX_MESSAGES), whole: false }
 }
 
-const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const when = deviceDateFormat('date-time', { dateStyle: 'medium', timeStyle: 'short' })
 
 /** The copy as Markdown, or undefined when this browser can read none of it. */
 export function conversationMarkdown(
@@ -54,7 +55,7 @@ export function conversationMarkdown(
       : []),
   ]
   const entry = (message: OpenedMessage) =>
-    `**${nameOf(message.sender)}** · ${when.format(new Date(message.createdAt))}${
+    `**${nameOf(message.sender)}** · ${when().format(new Date(message.createdAt))}${
       message.threadRootMessageId ? ' · in a thread' : ''
     }\n\n${message.bodyText!.trim()}`
   return `${[`# ${title}`, ...notes, ...readable.map(entry)].join('\n\n')}\n`

@@ -12,6 +12,7 @@
 //     lib/herdr-core/                       the pinned terminal Core and companion files
 //     lib/pi-host/pi-host.js                the pinned pi-host bundle (absent while unpinned)
 //     lib/adea-desktop-target.json          release | local | hosted-dev, and the cloud origin
+//     LICENSE, NOTICE                       Adea's licence and third-party notices
 //     manifest.json                         sha256 of every file above
 //
 // The CLI resolves the bundle and target next to lib/adea.js, and runs the Pi host on its own
@@ -215,6 +216,9 @@ function buildCliArtifactEffect({
     const launcher = join(root, 'bin', platform === 'win32' ? 'adea.cmd' : 'adea')
     yield* hostSync(() => writeFileSync(launcher, cliLauncher(platform)))
     yield* hostSync(() => chmodSync(launcher, 0o755))
+
+    for (const name of ['LICENSE', 'NOTICE'])
+      yield* hostSync(() => copyFileSync(join(repositoryRoot, name), join(root, name)))
 
     const files = yield* hostSync(() =>
       Object.fromEntries(

@@ -3,6 +3,7 @@
 // conversation, and anything else opens where it waits.
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RoamInboxOps } from '@adea-ai/types/roam/inbox'
 
 GlobalRegistrator.register()
 
@@ -98,6 +99,39 @@ test('nothing waiting reads All clear', async () => {
   )
   await settle()
   expect(document.body.textContent ?? '').toContain('All clear')
+})
+
+test('what could not be read is not All clear', async () => {
+  dispose = render(
+    () => <NotificationsSheet open onOpenChange={() => undefined} items={[]} unavailable />,
+    document.body
+  )
+  await settle()
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Couldn’t load what needs you')
+  expect(text).not.toContain('All clear')
+  expect(text).not.toContain('Nothing needs you')
+})
+
+test('requests that could not be watched are not nothing', async () => {
+  const { fakeRoam } = await import('./roam-fake')
+  const { roam } = fakeRoam<RoamInboxOps>(
+    {
+      'inbox.list': () => {
+        throw new Error('offline')
+      },
+    },
+    ({ handlers }) => handlers.onEnd?.(undefined)
+  )
+  dispose = render(
+    () => <NotificationsSheet open onOpenChange={() => undefined} items={[]} roam={roam} />,
+    document.body
+  )
+  expect(document.body.textContent).toContain('Checking what needs you')
+  await settle()
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Couldn’t load what needs you')
+  expect(text).not.toContain('Nothing needs you')
 })
 
 test('a harness permission request answers in place, and leaves once the host drops it', async () => {
@@ -353,4 +387,66 @@ test('a request answered in place shows its whole text; other items keep one lin
   )
   expect(titleOf('a1').tabIndex).toBe(0)
   expect([...titleOf('s1').classList]).not.toContain('whitespace-normal')
+})
+
+// Every read of the waiting sessions makes the whole list again.
+const read = (detail: string) => [
+  {
+    id: 'lead:d1:a1',
+    who: 'Lead',
+    title: 'Run the migration',
+    detail,
+    choices: [
+      { id: 'approve', label: 'Approve', primary: true },
+      { id: 'deny', label: 'Deny' },
+    ],
+  },
+]
+
+test('focus stays on an answer while the list is read again', async () => {
+  const { createSignal } = await import('solid-js')
+  const [items, setItems] = createSignal(read('Release prep'))
+  dispose = render(
+    () => <NotificationsSheet open onOpenChange={() => undefined} now={NOW} items={items()} />,
+    document.body
+  )
+  await settle()
+  const deny = button('Deny: Run the migration')!
+  deny.focus()
+  setItems(read('Release prep, step 2'))
+  await settle()
+  expect(document.body.textContent).toContain('Lead · Release prep, step 2')
+  expect(button('Deny: Run the migration')).toBe(deny)
+  expect(document.activeElement).toBe(deny)
+})
+
+/** The id of the item whose row holds the focus. */
+const focused = () =>
+  document.activeElement?.closest('[data-notification]')?.getAttribute('data-notification')
+
+test('answering from the keyboard keeps its place in the list', async () => {
+  const items = ['one', 'two', 'three'].map((name) => ({
+    id: name,
+    who: 'Lead',
+    title: name,
+    need: 'Approval',
+    choices: [{ id: 'approve', label: 'Approve', primary: true }],
+  }))
+  dispose = render(
+    () => <NotificationsSheet open onOpenChange={() => undefined} now={NOW} items={items} />,
+    document.body
+  )
+  await settle()
+  const answer = async (name: string) => {
+    button(`Approve: ${name}`)!.focus()
+    button(`Approve: ${name}`)!.click()
+    await settle()
+  }
+  await answer('two')
+  expect(focused()).toBe('three')
+  // On the row, not on its button: Enter held down must not answer the next request too.
+  expect(document.activeElement?.tagName).not.toBe('BUTTON')
+  // The last one has nothing after it.
+  await answer('three')
+  expect(focused()).toBe('one')
 })
