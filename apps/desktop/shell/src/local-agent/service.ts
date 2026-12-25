@@ -424,6 +424,8 @@ function hostMessageId(turn: StoredLeadTurn): string {
 
 /** Why a follow-up waits: its conversation's earlier turn is still running. */
 const TURN_HELD = 'CONVERSATION_BUSY'
+/** The host's refusal of a start while another turn of the same conversation runs. */
+const HOST_CONVERSATION_BUSY = 'PI_CONVERSATION_BUSY'
 
 /** A turn waiting for its conversation's earlier turn to finish before it prepares. */
 function isHeld(turn: StoredLeadTurn): boolean {
@@ -4129,22 +4131,45 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
   }
 
+  /** Turns whose start is on its way to their host: running, though not recorded so yet. */
+  const startsUnderway = new Set<string>()
+  const runs = (turn: StoredLeadTurn) =>
+    isRunningTurn(turn.status) || startsUnderway.has(turn.intentId)
+
   /**
-   * Holds a follow-up while an earlier turn of the same conversation is running, so the two never
-   * run at once and the follow-up's prompt carries the earlier answer. The earlier turn is read from
+   * Starts a prepared turn. Two messages sent together are both prepared before either starts, and
+   * the host takes only one: the refused one then waits here like any other follow-up, where it
+   * used to stay prepared until somebody started it again.
+   */
+  async function startTurn(turn: StoredLeadTurn, start: () => unknown) {
+    startsUnderway.add(turn.intentId)
+    let result: unknown
+    try {
+      result = await unanswered(turn, start)
+    } finally {
+      startsUnderway.delete(turn.intentId)
+    }
+    if (!isRecord(result) || result.machineRefusal !== HOST_CONVERSATION_BUSY) return result
+    return (await holdBehindRunningTurn(turn, true)) ?? result
+  }
+
+  /**
+   * Holds a follow-up while another turn of the same conversation is running, so the two never
+   * run at once and the follow-up's prompt carries the other's answer. The other turn is read from
    * its host first, so a finished one releases the follow-up at once; so does one whose host does
    * not answer once its time has passed, since no host runs a turn past its intent's own. A hold ends when the
    * follow-up's own intent would expire: it then prepares and reads as expired, never stuck.
+   * `refusedStart` also holds a turn that was prepared: its host just said another one runs.
    */
-  async function holdBehindEarlierTurn(turn: StoredLeadTurn) {
+  async function holdBehindRunningTurn(turn: StoredLeadTurn, refusedStart = false) {
     const expiresAt = Date.parse(turn.admittedAt) + INTENT_LIFETIME_MS
     if (expiresAt <= now().getTime()) return undefined
     // A group's agents each take their turns one at a time, side by side with the others'.
     const open = store.openLeadTurns(turn.channelId, turn.agentId ?? undefined)
-    const index = open.findIndex((entry) => entry.intentId === turn.intentId)
-    for (const earlier of index < 0 ? [] : open.slice(0, index)) {
-      if (!isRunningTurn(earlier.status) || ranOnReplacedHost(earlier) || ranOnGoneMachine(earlier))
-        continue
+    if (!open.some((entry) => entry.intentId === turn.intentId)) return undefined
+    for (const earlier of open) {
+      if (earlier.intentId === turn.intentId) continue
+      if (!runs(earlier) || ranOnReplacedHost(earlier) || ranOnGoneMachine(earlier)) continue
       try {
         const driver = await turnsOf(earlier)
         await driver.status(earlier.intentId, earlier.status as never)
@@ -4156,11 +4181,17 @@ export function createLocalAgent(options: LocalAgentOptions) {
           continue
       }
       const latest = store.leadTurn(earlier.intentId)
-      if (!latest || !isRunningTurn(latest.status)) continue
+      if (!latest || !runs(latest)) continue
       // Another window may have released and started this turn while the earlier one was read.
       const own = store.leadTurn(turn.intentId)
-      if (!own || own.status.state !== 'blocked' || own.status.dispatchId) return undefined
-      const status = { ...(own.status as Record<string, unknown>), reasonCode: TURN_HELD }
+      const holds =
+        own?.status.state === 'blocked' || (refusedStart && own?.status.state === 'prepared')
+      if (!own || !holds || own.status.dispatchId) return undefined
+      const status = {
+        ...(own.status as Record<string, unknown>),
+        state: 'blocked',
+        reasonCode: TURN_HELD,
+      }
       saveTurnStatus(turn.intentId, status)
       return {
         leadTurn: status,
@@ -4205,7 +4236,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         !turn.restored &&
         (method === 'prepare' || (method === 'status' && isHeld(turn)))
       ) {
-        const waiting = await holdBehindEarlierTurn(turn)
+        const waiting = await holdBehindRunningTurn(turn)
         if (waiting) return waiting
         const own = store.leadTurn(turn.intentId) ?? turn
         // Another window released it meanwhile: its record stands.
@@ -4225,6 +4256,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       >
       if (typeof driver[method] !== 'function') throw new Refusal(400, 'invalid_request')
       if (turn && method === 'prepare') return await prepareTurn(turn, await turnsOf(turn))
+      if (turn && method === 'start') return await startTurn(turn, () => driver[method]!(...args))
       // A child that finished joins the conversation before the lead's own answer where it can (the
       // answer is what makes the Agent view reload the timeline), and otherwise right after it.
       const deliver = () =>

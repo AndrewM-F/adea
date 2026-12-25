@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { sealExternalAgentReply, sha256Hex } from '@adea-ai/api-client/external-agents'
+import { type RelayLeadAnswer, RelayLeadError } from '@adea-ai/api-client/relay-lead'
 
 import type { ExternalAgentCloud } from '../shell/src/local-agent/external-agents'
 import { createLocalAgent } from '../shell/src/local-agent/service'
@@ -93,7 +94,23 @@ function fakeRelay() {
   return { relay, cloud, answer }
 }
 
-function setup(options: { sessions?: boolean; unanswered?: () => boolean } = {}) {
+/** A host's signed answer to one relayed call, as far as this computer reads it. */
+const hostAnswer = (operation: string, status: number, body: Record<string, unknown>) =>
+  ({
+    operation,
+    result: { targetDeviceId: 'this-mac' },
+    plaintext: Buffer.from(
+      JSON.stringify({ status, body: status < 300 ? { data: body } : { error: body } })
+    ).toString('base64url'),
+  }) as unknown as RelayLeadAnswer
+
+function setup(
+  options: {
+    sessions?: boolean
+    unanswered?: () => boolean
+    dispatch?: () => Promise<unknown>
+  } = {}
+) {
   const dir = mkdtempSync(join(tmpdir(), 'local-agent-groups-'))
   dirs.push(dir)
   const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
@@ -125,6 +142,8 @@ function setup(options: { sessions?: boolean; unanswered?: () => boolean } = {})
     prepare: async () => {
       throw Object.assign(new Error('not in this test'), { code: 'RELAY_UNAVAILABLE' })
     },
+    funding: async () => ({ answer: hostAnswer('model-selection.funding.get', 200, {}) }),
+    dispatch: async () => options.dispatch!(),
   }
   const local = createLocalAgent({
     store,
@@ -623,6 +642,63 @@ describe('a group on this machine', () => {
     })
     await context.local.invoke('turns', 'prepare', [octySecond!.intentId]).catch(() => null)
     expect(await context.local.invoke('turns', 'queued', [octySecond!.intentId])).toBe(false)
+  })
+
+  test('two turns of one agent started together: the refused one waits, then prepares again', async () => {
+    const first = Promise.withResolvers<unknown>()
+    const reached = Promise.withResolvers<void>()
+    let busy = false
+    const context = setup({
+      // The host takes one turn of a conversation and refuses the next while it runs.
+      dispatch: async () => {
+        if (!busy) {
+          busy = true
+          reached.resolve()
+          return first.promise
+        }
+        throw new RelayLeadError(
+          'PI_CONVERSATION_BUSY',
+          409,
+          hostAnswer('pi-durable.lead.dispatch', 409, { code: 'PI_CONVERSATION_BUSY' })
+        )
+      },
+    })
+    const { octy, group } = await groupOfThree(context)
+    await post(context, group.id, 'msg-1', 'First', [octy.id])
+    await post(context, group.id, 'msg-2', 'Second', [octy.id])
+    const [one, two] = ['msg-1', 'msg-2'].map((id) => {
+      const [turn] = context.store.messageLeadTurns(id)
+      const status = {
+        ...turn!.status,
+        state: 'prepared',
+        availability: 'available',
+        executionId: `exe-${id}`,
+        attemptId: `att-${id}`,
+        selectionRef: 'sel-1',
+        selectionRevision: 1,
+        preparationRef: `prp-${id}`,
+      }
+      context.store.saveLeadTurnStatus(turn!.intentId, status)
+      return { intentId: turn!.intentId, status }
+    })
+    const starting = context.local.invoke('turns', 'start', [one!.intentId, one!.status])
+    await reached.promise
+    // The first start has not come back yet, so its record does not say it runs.
+    const held = (await context.local.invoke('turns', 'start', [two!.intentId, two!.status])) as any
+    expect(held.leadTurn).toMatchObject({ state: 'blocked', reasonCode: 'CONVERSATION_BUSY' })
+    expect(held.machineQueue).toMatchObject({ state: 'queued', reason: 'conversation' })
+    expect(held.machineRefusal).toBeUndefined()
+    first.resolve({
+      answer: hostAnswer('pi-durable.lead.dispatch', 202, { dispatchId: 'dsp-1' }),
+    })
+    expect(((await starting) as any).leadTurn.state).toBe('starting')
+    // Once the first has ended, reading the second prepares it again.
+    context.store.saveLeadTurnStatus(one!.intentId, { ...one!.status, state: 'completed' })
+    await context.local
+      .invoke('turns', 'status', [two!.intentId, held.leadTurn])
+      .catch(() => undefined)
+    expect(await context.local.invoke('turns', 'queued', [two!.intentId])).toBe(false)
+    expect(context.delivered.at(-1)?.intentId).toBe(two!.intentId)
   })
 
   test('one damaged address or fact does not close a conversation or stop its agent', async () => {

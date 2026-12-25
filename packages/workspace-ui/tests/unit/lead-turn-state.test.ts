@@ -1079,6 +1079,27 @@ test('a follow-up held behind the conversation’s running turn is re-read witho
   expect(h.controller.view.machineQueuedUntil).toBeNull()
 })
 
+test('a start that came second waits for the turn that went first, and says nothing ran wrong', async () => {
+  const h = fixture()
+  await h.controller.refresh()
+  const waiting = {
+    state: 'queued' as const,
+    reason: 'conversation' as const,
+    expiresAt: '2026-10-08T10:15:00.000Z',
+  }
+  h.overrides.start = async () => ({
+    leadTurn: { ...admitted(), state: 'blocked', reasonCode: 'CONVERSATION_BUSY' },
+    machineQueue: waiting,
+  })
+  await h.controller.start(funded())
+  expect(h.controller.view.machineQueuedUntil).toBe(waiting.expiresAt)
+  expect(h.controller.view.notice).toBeNull()
+  h.overrides.status = async () => ({ leadTurn: admitted() })
+  await h.controller.refresh()
+  expect(h.controller.view.machineQueuedUntil).toBeNull()
+  expect(h.controller.view.turn?.state).toBe('prepared')
+})
+
 test('the allowance chip is short and exact', () => {
   const digest = `sha256:${'a'.repeat(64)}`
   expect(leadChildAllowanceChip(undefined)).toBe('Allowance hidden')
