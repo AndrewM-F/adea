@@ -1,5 +1,7 @@
 import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamProviderOps } from '@adea-ai/types/roam/providers'
 import type { RoamSearchOps } from '@adea-ai/types/roam/search'
+import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { createApiClient } from '@adea-ai/api-client'
 import {
@@ -315,10 +317,18 @@ export function ConventionalWorkspaceShell(props: {
     onAsked: () => showRoam(),
     mayReopen: chatShown,
   })
+  const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
+  const drafts = useWorkspaceState((state) => state.drafts)
   const replaced = createReplacedChats({
     client: () => controller.client,
     workspaceId: () => controller.workspaceId,
-    roam: () => roamHost.roam() !== undefined,
+    roam: () =>
+      roamHost.roam() as unknown as RoamConnection<RoamProviderOps & RoamSpendOps> | undefined,
+    open: () =>
+      chatSurface() === 'conversation' && !newConversation() && !roamHost.opened()
+        ? selectedChannelId()
+        : undefined,
+    drafts,
     lead: () => leadAgent()?.id,
     tasks: () => controller.tasks,
   })
@@ -365,10 +375,8 @@ export function ConventionalWorkspaceShell(props: {
     return bridge ? syncedLibraryFromBridge(bridge) : undefined
   })
   const globalPanel = useWorkspaceState((state) => state.globalPanel)
-  const drafts = useWorkspaceState((state) => state.drafts)
   const mobileSidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
   const selectedAgentId = useWorkspaceState((state) => state.selectedAgentId)
-  const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
   const selectedTaskId = useWorkspaceState((state) => state.selectedTaskId)
   const threadRootMessageId = useWorkspaceState((state) => state.threadRootMessageId)
   // An accessor, not a conditional in the prop: a composer reads its draft from the send

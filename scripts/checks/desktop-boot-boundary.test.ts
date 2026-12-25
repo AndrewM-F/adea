@@ -19,6 +19,11 @@ const DIRECT_PAIR_URL = 'http://${address}${path}'
 // This expression draws an exact app-granted host into a sandboxed frame's CSP, not a shell URL.
 const FRAME_POLICY_FILE = 'apps/desktop/shell/src/app-packages/frame.ts'
 const FRAME_HOST_SOURCE = 'https://${host}'
+// Git's credential helper is a shell script; this is its `case` pattern for hosts that may get the
+// token, not a URL. The literal is exact, so any other address in that file is still refused.
+const GIT_CREDENTIAL_FILE = 'apps/desktop/shell/src/dev-runtime/connections/transport-env.ts'
+const GIT_CREDENTIAL_PATTERN =
+  'https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const shellRoot = join(root, 'apps/desktop/shell')
@@ -106,6 +111,7 @@ describe('desktop shell boot', () => {
           // A forge's host-relative avatar path resolves against the forge host the user connected;
           // it names no fixed origin (dev-runtime/github/untrusted.ts avatarUrl).
           if (path === AVATAR_RESOLVER && host === '${host}${value}') continue
+          if (path === GIT_CREDENTIAL_FILE && literal === GIT_CREDENTIAL_PATTERN) continue
           if (path === DIRECT_PAIR_CLIENT && literal === DIRECT_PAIR_URL) {
             directPairUrls.push(`${path}:${index + 1}`)
             continue

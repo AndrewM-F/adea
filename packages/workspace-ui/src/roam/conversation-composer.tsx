@@ -54,6 +54,10 @@ export type RoamUnanswered = {
   last?: Readonly<{ words: string; id: string }>
   /** Files that were added and not sent. */
   files?: RoamKeptFiles
+  /** True while a message of a field that closed is still on its way. */
+  sending?: boolean
+  /** Open fields that wait for it: told its files when it was not taken, and why. */
+  waiting?: Set<(back: RoamKeptFiles, failed?: Readonly<{ error: unknown }>) => void>
 }
 export const EMPTY_DRAFT: RoamDraft = { text: '', mentions: [] }
 
@@ -156,13 +160,24 @@ export function RoamComposer(props: {
   onCleanup(() => {
     disposed = true
   })
-  const [sending, setSending] = createSignal(false)
+  const unanswered = untrack(() => props.unanswered) ?? {}
+  // The person may be back before their message was answered: until then it is not sent again.
+  const [sending, setSending] = createSignal(unanswered.sending === true)
+  /** Whether the message on its way is this field's own. */
+  let own = false
   const [stopping, setStopping] = createSignal(false)
   const [notice, setNotice] = createSignal<string>()
   createNoticeToast(notice, { key: `roam-composer:${untrack(() => props.conversationKey)}` })
-  const unanswered = untrack(() => props.unanswered) ?? {}
   /** Files of a message that was still on its way when the field closed. */
-  let leftSending: RoamKeptFiles | undefined
+  let leftSending: RoamKeptFiles = []
+  const sayFailed = (error: unknown) =>
+    setNotice(
+      error instanceof RoamError && error.reason === 'files'
+        ? 'A file did not upload. Try it again or take it off.'
+        : error instanceof RoamError && error.code === 'unavailable'
+          ? 'Pi Roam did not answer. Send again: the message is never taken twice.'
+          : roamFailure(error, 'send this message')
+    )
 
   const attach = async (added: readonly File[]) => {
     if (!added.length) return
@@ -184,11 +199,32 @@ export function RoamComposer(props: {
     onNotice: setNotice,
     kept: unanswered.files,
     onLeave: (left) => {
-      if (sending()) leftSending = left
-      else unanswered.files = left
+      if (own) {
+        leftSending = left
+        unanswered.sending = true
+      } else unanswered.files = left
     },
   })
   unanswered.files = undefined
+  if (unanswered.sending) {
+    const waiting = (unanswered.waiting ??= new Set())
+    const settled = (back: RoamKeptFiles, failed?: Readonly<{ error: unknown }>) => {
+      files.restore(back)
+      setSending(false)
+      if (failed) sayFailed(failed.error)
+    }
+    waiting.add(settled)
+    onCleanup(() => waiting.delete(settled))
+  }
+  /** The end of a message whose field closed. */
+  const settleLeft = (back: RoamKeptFiles, failed?: Readonly<{ error: unknown }>) => {
+    unanswered.sending = false
+    const [first, ...others] = unanswered.waiting ?? []
+    unanswered.waiting = undefined
+    if (first) first(back, failed)
+    else unanswered.files = [...back, ...(unanswered.files ?? [])]
+    for (const other of others) other([], failed)
+  }
   const beforeCaret = () => props.draft.text.slice(0, caret())
   const query = () => /(?:^|\s)@([^\s@]*)$/.exec(beforeCaret())?.[1]
   const mentions = createRoamMentionPicker({
@@ -229,6 +265,7 @@ export function RoamComposer(props: {
   const send = async (whenBusy: 'steer' | 'followUp') => {
     if (!ready() || sending() || props.blocked) return
     const draft = props.draft
+    own = true
     setSending(true)
     setNotice(undefined)
     try {
@@ -242,22 +279,17 @@ export function RoamComposer(props: {
       if (unanswered.last?.words !== words) unanswered.last = { words, id: createClientRequestId() }
       await props.onSend({ parts, whenBusy, requestId: unanswered.last.id })
       unanswered.last = undefined
-      if (disposed) return
+      if (disposed) return settleLeft([])
       files.clear()
       if (props.draft.text === draft.text) props.onDraftChange(EMPTY_DRAFT)
     } catch (error) {
       if (disposed) {
-        unanswered.files = leftSending
+        settleLeft(leftSending, { error })
         return
       }
-      setNotice(
-        error instanceof RoamError && error.reason === 'files'
-          ? 'A file did not upload. Try it again or take it off.'
-          : error instanceof RoamError && error.code === 'unavailable'
-            ? 'Pi Roam did not answer. Send again: the message is never taken twice.'
-            : roamFailure(error, 'send this message')
-      )
+      sayFailed(error)
     } finally {
+      own = false
       if (!disposed) setSending(false)
     }
   }

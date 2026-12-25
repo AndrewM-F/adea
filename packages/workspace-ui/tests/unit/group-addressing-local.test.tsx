@@ -11,7 +11,8 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createMemo, createSignal } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
-const { GroupRecipientPicker, GroupRoster } = await import('../../src/group-addressing')
+const { GroupRecipientPicker, GroupRoster, MessageTurns } =
+  await import('../../src/group-addressing')
 const { groupMentionAgents, groupMentions } = await import('../../src/group-mentions')
 const { addressingMode, qualifyAgent, qualifyContext, turnPresentation } =
   await import('../../src/addressed-turn-model')
@@ -324,4 +325,34 @@ describe('starting a group from New conversation', () => {
       { kind: 'agent', agentId: 'researcher' },
     ])
   })
+})
+
+test("a refresh keeps an Agent's row, and what the person confirmed in it", async () => {
+  const addressed = {
+    id: 'turn-1',
+    agentId: 'octy',
+    triggerMessageId: 'msg-1',
+    dispatchRevision: 1,
+    parentTurnId: null,
+    state: 'claimed',
+  } as unknown as ApiAddressedTurn
+  const [turns, setTurns] = createSignal<readonly ApiAddressedTurn[]>([addressed])
+  const addressing = {
+    ...fakeAddressing(),
+    audienceEpoch: () => 1,
+    requestRevision: () => 0,
+    turns,
+    intents: () => [],
+    cancelStates: () => ({}),
+    currentUserId: () => 'me',
+    qualify: () => ({ label: 'Octy' }),
+  } as never as import('../../src/group-addressing').GroupAddressing
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <MessageTurns addressing={addressing} messageId="msg-1" />, root)
+  const row = root.querySelector('[data-addressed-turn]')
+  expect(row).not.toBeNull()
+  setTurns([{ ...addressed, state: 'failed' } as ApiAddressedTurn])
+  await until(() => root.querySelector('[data-addressed-turn="failed"]') !== null)
+  expect(root.querySelector('[data-addressed-turn]')).toBe(row)
 })

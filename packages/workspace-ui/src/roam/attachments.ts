@@ -29,6 +29,8 @@ export type RoamAttachments = Readonly<{
   ready(): Promise<readonly RoamMentionPart[]>
   /** Forgets the staged files after a send. The uploaded files stay where they are. */
   clear(): void
+  /** Puts files back that a closed field had staged, before the ones added since. */
+  restore(files: RoamKeptFiles): void
 }>
 
 /** A message carries at most this many files. */
@@ -178,6 +180,13 @@ export function createRoamAttachments(
     clear() {
       for (const id of staged.keys()) drop(id)
       setItems([])
+    },
+    restore(files) {
+      const since = [...staged]
+      staged.clear()
+      for (const [{ id }, held] of files) staged.set(id, held)
+      for (const [id, held] of since) staged.set(id, held)
+      setItems((all) => [...files.map(([item]) => item), ...all])
     },
   }
 }

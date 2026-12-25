@@ -330,6 +330,22 @@ test('only an approval a turn still waits on, and no card asks, stays in its tra
   expect(eventsBesideApprovals(plain, [], false)).toBe(plain)
 })
 
+test('a question nobody answered leaves with its turn, and a settled one stays', () => {
+  const question = (seq: number, requestId: string, kind: string) =>
+    ({ ...event(seq), kind, payload: { requestId } }) as unknown as RuntimeEvent
+  const settled = [
+    event(1),
+    question(2, 'answered', 'question.requested'),
+    question(3, 'answered', 'question.resolved'),
+    question(4, 'late', 'question.requested'),
+    question(5, 'late', 'question.expired'),
+  ]
+  const events = [...settled, question(6, 'open', 'question.requested')]
+  expect(eventsBesideApprovals(events, [], true)).toBe(events)
+  expect(eventsBesideApprovals(events, [], false, true)).toEqual(settled)
+  expect(eventsBesideApprovals(settled, [], false, true)).toBe(settled)
+})
+
 // 2026-11-27 Mac cert (main 37338731b): one running lead turn made 961 leadTurnEvents reads in
 // ~75 s. The machine answers a held read as soon as one event exists, so a turn streaming a delta
 // every few tens of ms was read again for every event. On the real clock, the reads stay bounded by

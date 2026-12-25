@@ -491,6 +491,68 @@ describe('going from one conversation to another', () => {
     expect([drag('dragover', []), drag('drop', [])]).toEqual([false, false])
   })
 
+  test('a message still on its way holds the field, and its files come back to it', async () => {
+    const answers: ((taken: boolean) => void)[] = []
+    const view = inSession({
+      'files.attach': () => ({ upload: 'u', path: '/up/private.md', chunk: 1000 }),
+      'files.uploadChunk': () => ({ sent: 1 }),
+      'files.uploadFinish': () => ({ kind: 'saved', path: '/up/private.md', size: 1 }),
+      'conversation.send': () =>
+        new Promise((done, fail) =>
+          answers.push((taken) => (taken ? done({}) : fail(new RoamError('unavailable'))))
+        ),
+    })
+    await settle()
+    type(view.root, 'read this')
+    await addFile(view.root)
+    button(view.root, 'Send message')!.click()
+    await until(() => answers.length === 1, 'a send that waits')
+    await view.go('b')
+    await view.go('a')
+    // The words are there, their file is not: sent now, it would be another message.
+    button(view.root, 'Send message')!.click()
+    await settle()
+    expect(answers).toHaveLength(1)
+    // Going once more does not lose it either.
+    await view.go('b')
+    await view.go('a')
+    answers[0]!(false)
+    await until(() => view.root.innerHTML.includes('private.md'), 'the file again')
+    button(view.root, 'Send message')!.click()
+    await until(() => answers.length === 2, 'the same message again')
+    const [first, second] = view.made
+      .filter(({ op }) => op === 'conversation.send')
+      .map(({ input }) => input as any)
+    expect(second.requestId).toBe(first.requestId)
+    expect(second.parts).toEqual(first.parts)
+    answers[1]!(true)
+    await until(() => field(view.root).value === '', 'an empty field')
+    expect(view.root.innerHTML).not.toContain('private.md')
+  })
+
+  test('back before the answer, a taken message is gone and the next one can go', async () => {
+    let take!: () => void
+    const view = inSession({
+      'conversation.send': () => new Promise((done) => (take = () => done({}))),
+    })
+    const sent = () => view.made.filter(({ op }) => op === 'conversation.send')
+    await settle()
+    type(view.root, 'sent once')
+    button(view.root, 'Send message')!.click()
+    await until(() => sent().length === 1, 'the first message')
+    await view.go('b')
+    await view.go('a')
+    take()
+    await settle()
+    expect(field(view.root).value).toBe('')
+    type(view.root, 'the next one')
+    button(view.root, 'Send message')!.click()
+    await until(() => sent().length === 2, 'the next message')
+    expect((sent()[1]!.input as any).parts).toEqual(['the next one'])
+    take()
+    await settle()
+  })
+
   test('a file comes back only when its message was not taken', async () => {
     const answers: ((taken: boolean) => void)[] = []
     const view = inSession({
@@ -518,6 +580,7 @@ describe('going from one conversation to another', () => {
   })
 })
 
+const setup = (model: unknown, providers: unknown[] = []) => ({ ready: true, model, providers })
 const ops = (made: { op: string }[]) =>
   made.map(({ op }) => op).filter((op) => !/models|machines/.test(op))
 
@@ -534,7 +597,8 @@ describe('a new session', () => {
   }
   const start = (
     over: Record<string, (input: any) => unknown> = {},
-    ended?: InstanceType<typeof RoamError>
+    ended?: InstanceType<typeof RoamError>,
+    onSetup: (send: (event: any) => void) => void = (send) => send(setup(null))
   ) => {
     const opened: unknown[] = []
     const fake = fakeRoam<RoamAgentOps>(
@@ -548,6 +612,7 @@ describe('a new session', () => {
       },
       ({ op, handlers }) => {
         if (op === 'files.list') handlers.onEvent({ kind: 'failed', why: 'forbidden' })
+        if (op === 'setup.status') onSetup((event) => handlers.onEvent(event))
         if (op !== 'spend.watch') return
         if (ended) handlers.onEnd?.(ended)
         else handlers.onEvent(spend())
@@ -574,6 +639,32 @@ describe('a new session', () => {
     await until(() => view.opened.length === 1)
     view.leave()
     expect(field(view.enter()).value).toBe('')
+  })
+
+  test('a message that opened its conversation, or was taken after a look elsewhere, is no draft', async () => {
+    const view = start()
+    view.leave()
+    const enter = (onMade: () => void) =>
+      show(() => <RoamNewSession roam={view.roam} onMade={onMade} />)
+    let opened = 0
+    // As in the app: the conversation takes the place of this page at once.
+    const root = enter(() => {
+      opened += 1
+      view.leave()
+    })
+    await settle()
+    type(root, 'only once')
+    button(root, 'Send message')!.click()
+    await until(() => opened === 1)
+    const again = enter(() => {})
+    expect(field(again).value).toBe('')
+
+    await settle()
+    type(again, 'on its way')
+    button(again, 'Send message')!.click()
+    view.leave()
+    const back = enter(() => {})
+    await until(() => field(back).value === '', 'the sent words to leave the field')
   })
 
   test('text it is opened with comes after what was typed, once', async () => {
@@ -613,6 +704,53 @@ describe('a new session', () => {
     await tell({ state: 'open', capUsd: 100 })
     await until(() => button(view.root, 'Model: M') !== undefined)
     expect(view.root.innerHTML).not.toContain('Spend cap reached')
+  })
+
+  test('it starts with the default model, not the first one, and with another one only when picked', async () => {
+    const two = structuredClone(models)
+    two.providers[1]!.models.push({ id: 'small', name: 'Small', reasoning: false })
+    const usual = { provider: 'p', model: 'small', thinking: 'off', offered: true }
+    let tell: ((event: unknown) => void) | undefined
+    const view = start({ 'sessions.models': () => two }, undefined, (send) => {
+      tell = send
+    })
+    await settle()
+    type(view.root, 'go')
+    button(view.root, 'Send message')!.click()
+    await settle()
+    // Not known yet: nothing may start with a guess.
+    expect(ops(view.made)).toEqual([])
+    tell!(setup(usual))
+    await until(() => view.opened.length === 1)
+    expect(view.made.find(({ op }) => op === 'sessions.create')?.input).toMatchObject({
+      model: { provider: 'p', model: 'small', thinking: 'off' },
+    })
+    view.leave()
+
+    const gone = start({ 'sessions.models': () => two }, undefined, (send) =>
+      send(setup({ ...usual, offered: false }))
+    )
+    await until(() => button(gone.root, 'Model: M') !== undefined)
+  })
+
+  test('without a provider it leads to the provider settings, and has the models once one is connected', async () => {
+    let offered: unknown = { complete: true, providers: [] }
+    const view = start({ 'sessions.models': () => offered })
+    await settle()
+    const link = () =>
+      [...view.root.querySelectorAll('a')].find((each) => each.textContent === 'Connect a provider')
+    expect(link()?.getAttribute('href')).toBe('#settings/machine-providers')
+    const tell = async (set: boolean) => {
+      for (const { handlers } of view.live('setup.status'))
+        handlers.onEvent(setup(null, set ? [{ provider: 'p', name: 'P' }] : []))
+      await settle()
+    }
+    await tell(false)
+    expect(link()).toBeDefined()
+    offered = models
+    await tell(true)
+    await until(() => button(view.root, 'Model: M') !== undefined)
+    expect(link()).toBeUndefined()
   })
 
   test('the first usable model is chosen', () => {

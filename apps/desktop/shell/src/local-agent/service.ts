@@ -449,7 +449,9 @@ function isRunningTurn(status: unknown): boolean {
 
 /** A lead turn state that no later status read changes. */
 function isSettledTurnState(state: unknown): boolean {
-  return state === 'completed' || state === 'failed' || state === 'cancelled'
+  return (
+    state === 'completed' || state === 'failed' || state === 'cancelled' || state === 'timed_out'
+  )
 }
 
 /** The one dispatch revision a group message has for each agent: a message addresses once. */
@@ -4065,8 +4067,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           earlier.status as ApiLeadTurnStatus
         )
         signal.throwIfAborted()
-        if (leadTurn.state !== 'timed_out' && !isSettledTurnState(leadTurn.state))
-          return { state: 'waiting_for_reply' }
+        if (!isSettledTurnState(leadTurn.state)) return { state: 'waiting_for_reply' }
       }
       const prompt = await content.seal(intentId, 'prompt', incoming.text)
       // A messaging turn runs on this machine's host, with the agent's profile revision now; a

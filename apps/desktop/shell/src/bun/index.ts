@@ -1677,6 +1677,13 @@ const automationStepWorker: AutomationWorker | undefined = automations
 automationStepWorker?.start()
 // An agent's standing rules (#448), kept by this machine's Pi host under its tool policy.
 const standingRules = createStandingRulesHost({ host: () => piDevice?.localHost() })
+const systemTheme = createSystemThemeHost({
+  platform: process.platform,
+  env: process.env,
+  home: homedir(),
+  publish: (event, payload) => gateway.publish(event, payload),
+  log: (line) => console.error(`desktop shell: ${line}`),
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
   // Lines worth keeping after the fact, such as why a sign-in did not finish.
   log: shellLog,
@@ -1749,13 +1756,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   windowOpacity,
   // Sandbox as the default: its warm sandbox is made at once, not at the first session.
   onPreferencesSaved: () => host?.prewarmSandbox?.(),
-  systemTheme: createSystemThemeHost({
-    platform: process.platform,
-    env: process.env,
-    home: homedir(),
-    publish: (event, payload) => gateway.publish(event, payload),
-    log: (line) => console.error(`desktop shell: ${line}`),
-  }),
+  systemTheme,
   loginItem:
     agentOwner === 'roam'
       ? undefined
@@ -2641,6 +2642,8 @@ const exitShell = installShellExit({
       // Pop-outs are remembered for the next start; the capture shortcut is released.
       appWindows.closeAllForQuit()
       windowCapture.dispose()
+      // Its `gsettings monitor` child would outlive the shell.
+      systemTheme.dispose()
       // An agent this quit ends is not an agent the person stopped: its step is handed back.
       automationStepWorker?.stop()
       // A quitting shell stops answering later launches first, so an update's relaunch waits for

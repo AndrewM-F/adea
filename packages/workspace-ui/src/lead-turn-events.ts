@@ -25,19 +25,29 @@ const requestId = (event: RuntimeEvent) =>
  * no longer waits on the person (`waiting` is false), all of them. A turn that ended or moved on
  * waits on nothing, so an approval it left unanswered would only read as one still to decide. What
  * stays is a waiting turn's approval that can't be answered from here, which says what it waits on.
+ * With `ended`, a question nobody answered leaves with its turn; one that was answered or expired stays.
  */
 export function eventsBesideApprovals(
   events: readonly RuntimeEvent[],
   approvals: readonly Readonly<{ approvalId: string }>[],
-  waiting: boolean
+  waiting: boolean,
+  ended = false
 ): readonly RuntimeEvent[] {
-  if (!events.some((event) => event.kind.startsWith('approval.'))) return events
+  const settled = new Set<unknown>()
+  for (const event of events)
+    if (event.kind === 'question.resolved' || event.kind === 'question.expired')
+      settled.add(requestId(event))
+  const leftOpen = (event: RuntimeEvent) =>
+    ended && event.kind === 'question.requested' && !settled.has(requestId(event))
+  if (!events.some((event) => event.kind.startsWith('approval.') || leftOpen(event))) return events
   const hidden = new Set<unknown>(approvals.map((approval) => approval.approvalId))
   for (const event of events)
     if (event.kind === 'approval.resolved' || event.kind === 'approval.expired')
       hidden.add(requestId(event))
   return events.filter(
-    (event) => !event.kind.startsWith('approval.') || (waiting && !hidden.has(requestId(event)))
+    (event) =>
+      !leftOpen(event) &&
+      (!event.kind.startsWith('approval.') || (waiting && !hidden.has(requestId(event))))
   )
 }
 

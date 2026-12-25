@@ -6,8 +6,10 @@ import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-ch
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 
+import { forgetRoamUsable } from './usable-once'
+
 const HELP =
-  'Pi Roam runs your own chats on this computer, with your own provider keys. Turning it off stops every chat that is working. Your chats stay on this computer.'
+  'Pi Roam runs your own chats on this computer, with your own provider keys. Turning it off stops every chat that is working and ends their terminals. Your chats stay on this computer.'
 
 const CHIPS: Readonly<
   Record<RoamHostStatus['state'], Readonly<{ label: string; tone: StatusTone }>>
@@ -66,7 +68,10 @@ export function RoamHostSection(props: {
   const [elsewhere, setElsewhere] = createSignal(false)
   const ask = async (action: RoamHostAction) => {
     try {
-      setStatus(await props.host(action))
+      const now = await props.host(action)
+      // Turned off, or with new files, Roam shows again that it works before it takes over any chat.
+      if (action === 'reinstall' || (action === 'apply' && !now.on)) forgetRoamUsable()
+      setStatus(now)
       setElsewhere(false)
     } catch (error) {
       setElsewhere((error as { code?: unknown }).code === 'off')
