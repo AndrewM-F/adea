@@ -65,6 +65,9 @@ import {
   type ProjectDefaultsSelection,
 } from './project-defaults'
 
+// Here so the first ask loads the dialogs' chunk, not one more file of its own.
+export { CloseRunningPanes } from '../layout/close-running-panes'
+
 const RepoRegistryPanel = lazy(() =>
   import('./repo-registry-panel').then((module) => ({ default: module.RepoRegistryPanel }))
 )

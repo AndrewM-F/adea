@@ -113,19 +113,19 @@ function createProbe(button: HTMLElement): Probe {
   root.setAttribute(PROBE_ATTRIBUTE, '')
   root.setAttribute('aria-hidden', 'true')
   root.style.cssText =
-    'position:absolute;inset-inline-start:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;contain:strict;'
+    'position:absolute;inset-inline-start:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden;contain:strict'
   const name = document.createElement('span')
   name.textContent = SIDEBAR_MINIMUM_REFERENCE_NAME
-  name.style.cssText = 'display:inline-block;width:max-content;white-space:nowrap;'
+  name.style.cssText = 'display:inline-block;width:max-content'
   // The rail and the inset apart: on macOS the inset is the wider one, and a negative width
   // would clamp to 0.
   const rail = document.createElement('span')
-  rail.style.cssText = 'display:block;height:0;width:var(--rail-width, 3.5rem);'
+  rail.style.cssText = 'display:block;height:0;width:var(--rail-width, 3.5rem)'
   const inset = document.createElement('span')
-  inset.style.cssText = 'display:block;height:0;width:var(--shell-top-bar-inset, 0.75rem);'
+  inset.style.cssText = 'display:block;height:0;width:var(--shell-top-bar-inset, 0.75rem)'
   // Keep in step with `@container topbar-workspace (max-width: 6rem)` in conventional-workspace.css.
   const compact = document.createElement('span')
-  compact.style.cssText = 'display:block;height:0;width:6rem;'
+  compact.style.cssText = 'display:block;height:0;width:6rem'
   root.append(name, rail, inset, compact)
   button.prepend(root)
   return { button, root, name, rail, inset, compact }
@@ -175,7 +175,7 @@ let observedBar: Element | undefined
 function remeasure(): void {
   if (!probe) return
   const next = measure(probe)
-  if (next !== undefined && next !== measuredMinimum()) setMeasuredMinimum(next)
+  if (next !== undefined) setMeasuredMinimum(next)
 }
 
 function detachProbe(): void {
@@ -194,7 +194,10 @@ export function refreshSidebarMinimum(): void {
   if (users === 0 || typeof document === 'undefined') return
   if (typeof ResizeObserver === 'undefined') return
   if (probe?.button.isConnected && probe.root.parentElement === probe.button) {
-    remeasure()
+    // Measure in this frame's own layout, before it paints: a new observation always reports
+    // once. Reading the widths here laid the whole page out again on every tab switch.
+    resizeObserver?.unobserve(probe.name)
+    resizeObserver?.observe(probe.name)
     return
   }
   detachProbe()
@@ -205,7 +208,8 @@ export function refreshSidebarMinimum(): void {
   const leading = button.closest('[data-slot="shell-top-bar-leading"]')
   resizeObserver = new ResizeObserver(remeasure)
   // The name probe resizes on a zoom step; the leading half and the slot on a window, inset or
-  // sidebar change; the mark and chevron if the controls scale with the text.
+  // sidebar change; the mark and chevron if the controls scale with the text. Each reports once
+  // when first observed, which is the first measurement.
   for (const element of [
     probe.name,
     probe.rail,
@@ -224,7 +228,6 @@ export function refreshSidebarMinimum(): void {
     mutationObserver = new MutationObserver(refreshSidebarMinimum)
     mutationObserver.observe(bar, { childList: true, subtree: true })
   }
-  remeasure()
 }
 
 /**

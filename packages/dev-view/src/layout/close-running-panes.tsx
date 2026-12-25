@@ -1,0 +1,86 @@
+/*
+ * Closing a pane that runs something asks first, in a small card at its close button rather than
+ * a dialog over the whole view. Loaded with the Dev dialogs the first time a close asks.
+ */
+import { ArrowRight, TerminalSquare } from '@lucide/solid'
+import { For } from 'solid-js'
+
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
+import { Popover, PopoverContent, PopoverTitle } from '@adea-ai/ui/components/ui/popover'
+
+import { HarnessMark } from '../harness-mark'
+import type { CliAgent } from '../terminal/agents'
+
+/** A pane whose terminal runs something, and the name of what it runs. */
+export type RunningPane = Readonly<{ leafId: string; running: string; agent?: CliAgent }>
+
+export function CloseRunningPanes(props: {
+  panes: readonly RunningPane[]
+  /** The close button the card points at. */
+  anchor?: Element
+  onShow: (leafId: string) => void
+  onCancel: () => void
+  onClose: () => void
+}) {
+  return (
+    <Popover
+      open
+      onOpenChange={(open) => {
+        if (!open) props.onCancel()
+      }}
+      {...(props.anchor ? { anchor: props.anchor } : {})}
+      placement="bottom-end"
+    >
+      <PopoverContent class="w-72" data-dev-close-confirm="">
+        <div class="flex flex-col gap-3">
+          <PopoverTitle>
+            {props.panes.length === 1
+              ? 'Did you mean to close this pane?'
+              : 'Did you mean to close these panes?'}
+          </PopoverTitle>
+          <ul class="flex flex-col gap-1">
+            <For each={props.panes}>
+              {(pane) => (
+                <li class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                  <EntityIcon
+                    name={pane.agent?.name ?? 'Terminal'}
+                    size="xs"
+                    tone="bare"
+                    icon={
+                      pane.agent ? (
+                        <HarnessMark harnessId={pane.agent.id} name={pane.agent.name} />
+                      ) : (
+                        <TerminalSquare aria-hidden="true" />
+                      )
+                    }
+                  />
+                  <span class="min-w-0 truncate">{`${pane.running} is still running`}</span>
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    tooltip="Show pane"
+                    aria-label={`Show ${pane.running}`}
+                    onClick={() => props.onShow(pane.leafId)}
+                  >
+                    <ArrowRight aria-hidden="true" />
+                  </ActionButton>
+                </li>
+              )}
+            </For>
+          </ul>
+          <div class="grid grid-cols-2 gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => props.onCancel()}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" size="sm" onClick={() => props.onClose()}>
+              {props.panes.length === 1 ? 'Close Pane' : 'Close Panes'}
+            </Button>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}

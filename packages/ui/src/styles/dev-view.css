@@ -1,6 +1,6 @@
 .dev-workspace {
   display: grid;
-  grid-template-rows: 3rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   width: 100%;
   min-width: 0;
   height: 100%;
@@ -9,12 +9,11 @@
   background: var(--pane-fill, var(--background));
 }
 
-/* Pane actions can mount into the global top bar, leaving main without its
-   header row; the fixed 3rem track would then swallow the body (a 48px
-   workspace). With no header to fill row one, collapse to a single full-height
-   body row. */
-.dev-workspace:not(:has(.dev-toolbar)) {
-  grid-template-rows: minmax(0, 1fr);
+/* Its own header row, only while the view draws one: in the shell its actions mount into the
+   global top bar, and the 3rem track would then swallow the body (a 48px workspace). A class
+   rather than :has(.dev-toolbar), which restyled the whole view for every element added to it. */
+.dev-workspace--toolbar {
+  grid-template-rows: 3rem minmax(0, 1fr);
 }
 
 .dev-toolbar {

@@ -135,6 +135,35 @@ function randomNonce(): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
+type InputFrame = Extract<DevStreamFrame, { type: 'input' }>
+
+/**
+ * Printable input only. Enter, control keys and escape sequences keep a frame of their own: a
+ * program that receives `text` and Enter in one read may take them for a paste, and the host
+ * tells a pane's own replies from a person's typing by the frame.
+ */
+function isTypedText(frame: DevStreamFrame): frame is InputFrame {
+  return (
+    frame.type === 'input' &&
+    frame.bytes.byteLength > 0 &&
+    frame.bytes.every((byte) => byte >= 0x20 && byte !== 0x7f)
+  )
+}
+
+/** One frame carrying the bytes of a contiguous batch, at the first frame's offset. */
+function joinTypedText(batch: readonly { frame: DevStreamFrame }[]): DevStreamFrame {
+  const first = batch[0]!.frame
+  if (batch.length === 1 || first.type !== 'input') return first
+  const parts = batch.map(({ frame }) => (frame as InputFrame).bytes)
+  const bytes = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0))
+  let offset = 0
+  for (const part of parts) {
+    bytes.set(part, offset)
+    offset += part.byteLength
+  }
+  return { ...first, bytes }
+}
+
 type RelayListener = (message: unknown) => void
 
 /**
@@ -399,13 +428,51 @@ export function createDesktopStreamTransport(options: {
 
     // Client frames reach the relay strictly in send order — the credit
     // window and input contiguity both assume the channel's FIFO discipline,
-    // so concurrent invokes are chained, never raced.
-    let deliveryChain: Promise<void> = Promise.resolve()
+    // so invokes go one at a time, never raced. Text typed while one is in
+    // flight leaves together in the next one: a round trip per character
+    // otherwise lags further behind the typist with every key.
+    const outgoing: PendingFrame[] = []
+    let delivering = false
     function enqueue(pending: PendingFrame): void {
-      deliveryChain = deliveryChain
-        .then(() => deliver(pending.frame))
-        .catch(() => {})
-        .finally(() => release(pending))
+      outgoing.push(pending)
+      if (!delivering) void deliverOutgoing()
+    }
+
+    async function deliverOutgoing(): Promise<void> {
+      delivering = true
+      while (outgoing.length > 0) {
+        const batch = takeBatch()
+        try {
+          await deliver(joinTypedText(batch))
+        } catch {
+          /* deliver reports its own failures */
+        }
+        for (const pending of batch) release(pending)
+      }
+      delivering = false
+    }
+
+    /** The oldest frame, with the typed text that directly follows it when it is typed text too. */
+    function takeBatch(): PendingFrame[] {
+      const batch = outgoing.splice(0, 1)
+      if (grant.protocol !== 'terminal-bytes-v1') return batch
+      let last = batch[0]!.frame
+      let size = last.type === 'input' ? last.bytes.byteLength : 0
+      while (isTypedText(last)) {
+        const next = outgoing[0]?.frame
+        if (
+          !next ||
+          !isTypedText(next) ||
+          next.generation !== last.generation ||
+          BigInt(next.sequence) !== BigInt(last.sequence) + BigInt(last.bytes.byteLength) ||
+          size + next.bytes.byteLength > grant.maxFrameBytes
+        )
+          break
+        size += next.bytes.byteLength
+        last = next
+        batch.push(outgoing.shift()!)
+      }
+      return batch
     }
 
     function onEvent(message: unknown): void {

@@ -1497,18 +1497,18 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (!element) return
     // Teardown for what this setup attaches, run in reverse when the pane goes.
     const cleanups: (() => void)[] = []
-    terminal.open(element)
-    // Hover focus (Settings > Input) hands the keys to this input when the pointer reaches the pane.
-    terminal.textarea?.setAttribute('data-pane-focus-target', '')
+    let gridOpen = false
     // The typeface is Appearance's Terminal font, read from the surface's computed style.
     const applyTypography = (typography: { fontFamily: string; fontSize: number }) => {
       const familyChanged = typography.fontFamily !== terminal.options.fontFamily
       const sizeChanged = typography.fontSize !== terminal.options.fontSize
       if (!familyChanged && !sizeChanged) return
-      fitAndReportResize(() => {
+      const setFont = () => {
         if (familyChanged) terminal.options.fontFamily = typography.fontFamily
         if (sizeChanged) terminal.options.fontSize = typography.fontSize
-      })
+      }
+      if (gridOpen) fitAndReportResize(setFont)
+      else setFont()
     }
     // Set below once the stream waits on the font; the binding commits a pending load through it.
     let fontReady: (() => void) | undefined
@@ -1549,6 +1549,12 @@ export function TerminalPane(props: TerminalPaneProps) {
         }
       })
     )
+    // Opened once it has the pane's colours and font: xterm measures its glyphs, laying out the
+    // whole page, when it opens and again for every option that changes after.
+    terminal.open(element)
+    gridOpen = true
+    // Hover focus (Settings > Input) hands the keys to this input when the pointer reaches the pane.
+    terminal.textarea?.setAttribute('data-pane-focus-target', '')
     // ADEA view opens on its command input; Shell view (and a program that draws its own input)
     // on the grid.
     if (view() === 'adea' && showCommandInput() && !inputBusy() && commandInputElement)
