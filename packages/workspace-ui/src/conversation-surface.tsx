@@ -1374,26 +1374,28 @@ export function ConversationSurface(props: {
               class={
                 props.titledByHost
                   ? 'border-border border-b px-3'
-                  : 'border-border bg-card border-b px-5 py-1.5'
+                  : '@container border-border bg-card border-b px-5 py-1.5'
               }
             >
               <div
                 class={
                   props.titledByHost
                     ? 'flex min-h-11 items-center justify-between gap-3'
-                    : 'grid min-h-11 grid-cols-3 items-center gap-3'
+                    : 'flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1'
                 }
               >
                 <Show when={!props.titledByHost}>
-                  <div class="flex min-w-0 items-center gap-3">
+                  <div class="flex min-w-56 flex-1 items-center gap-3">
                     {props.headerLeading}
                     <div class="min-w-0">
                       <Text variant="overline" as="p">
-                        {channel().kind === 'project'
-                          ? 'Project conversation'
-                          : channel().kind === 'direct_agent'
-                            ? 'Direct Conversation'
-                            : 'Group conversation'}
+                        <span class="block truncate">
+                          {channel().kind === 'project'
+                            ? 'Project conversation'
+                            : channel().kind === 'direct_agent'
+                              ? 'Direct Conversation'
+                              : 'Group conversation'}
+                        </span>
                       </Text>
                       <Heading as="h1" size="section" data-conversation-title>
                         {directAgent() ? directAgent()!.name : channel().title}
@@ -1404,7 +1406,12 @@ export function ConversationSurface(props: {
                 <Show when={!(isActiveGroup() && addressing())} fallback={<span />}>
                   <ConversationPeople people={conversationPeopleRows()} />
                 </Show>
-                <div class="flex items-center justify-end gap-1">
+                <div
+                  class={cn(
+                    'ml-auto flex items-center justify-end gap-1',
+                    !props.titledByHost && '@2xl:flex-1'
+                  )}
+                >
                   <Show when={props.titledByHost ? undefined : directAgent()}>
                     {(agent) => <AgentStatusBadge agent={agent()} />}
                   </Show>

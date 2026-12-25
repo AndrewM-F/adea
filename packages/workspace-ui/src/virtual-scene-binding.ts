@@ -1,9 +1,12 @@
-import type {
-  SceneEntity,
-  SceneEntityBinding,
-  SceneLayout,
-  ScenePlacement,
-  SceneTone,
+import {
+  isActiveStatus,
+  type SceneEntity,
+  type SceneEntityBinding,
+  type SceneEntityId,
+  type SceneLayout,
+  type ScenePlacement,
+  type ScenePoint,
+  type SceneTone,
 } from '@adea-ai/app-core/scene-graph'
 
 /**
@@ -101,6 +104,22 @@ function listen(handle: SceneMapHandle, target: EventTarget, type: string, fn: E
   handle.listeners.push([target, type, fn])
 }
 
+/**
+ * SVG text neither wraps nor ellipsizes, so a long name would run over its neighbours: a label is
+ * cut to the characters its place has room for (an area is 240 units wide, agents stand 44
+ * apart). The group's `<title>` and accessible name keep the whole name.
+ */
+function fitLabel(entity: SceneEntity): string {
+  const room = entity.detail.kind === 'agent' ? 7 : 22
+  const letters = [...entity.label]
+  return letters.length > room
+    ? `${letters
+        .slice(0, room - 1)
+        .join('')
+        .trimEnd()}…`
+    : entity.label
+}
+
 function paint(group: SVGGElement, entity: SceneEntity) {
   const { presentation } = entity
   group.setAttribute('class', SCENE_TONE_CLASS[presentation.tone])
@@ -112,7 +131,7 @@ function paint(group: SVGGElement, entity: SceneEntity) {
   const title = group.querySelector('title')
   if (title) title.textContent = label
   const text = group.querySelector<SVGTextElement>('[data-label]')
-  if (text) text.textContent = entity.label
+  if (text) text.textContent = fitLabel(entity)
   const glyph = group.querySelector<SVGTextElement>('[data-initials]')
   if (glyph) glyph.textContent = initials(entity.label)
   // Waiting on the person is a static badge, never motion; working pulses through CSS on
@@ -199,7 +218,9 @@ function drawAgent(handle: SceneMapHandle, entity: SceneEntity) {
     element('text', {
       y: lead ? '30' : '28',
       'text-anchor': 'middle',
-      class: 'fill-foreground text-xs',
+      // In map units, not the text size: names stand 44 apart and would run into each other.
+      'font-size': '11',
+      class: 'fill-foreground',
       'data-label': '',
     })
   )
@@ -319,6 +340,115 @@ export function createSceneMapBinding(
   }
 }
 
+/** Room an agent takes under its centre: its circle and its name. */
+const AGENT_DROP = 32
+
+/** Who keeps a place in a crowded area: the lead, then agents with work or a problem, then the rest. */
+function placeRank({ detail, presentation }: SceneEntity): number {
+  if (detail.kind === 'agent' && detail.role === 'lead') return 0
+  return isActiveStatus(presentation.status) || presentation.status === 'error' ? 1 : 2
+}
+
+type HiddenAgents = Readonly<{ at: ScenePoint; names: readonly string[] }>
+export type SceneMapLayout = SceneLayout &
+  Readonly<{
+    hiddenAgents: ReadonlyMap<SceneEntityId, HiddenAgents>
+    /** Areas whose agents stand in rows: no room for a name under each, only its initials. */
+    crowded: ReadonlySet<SceneEntityId>
+  }>
+
+/**
+ * The layout as the map draws it. An area holds as many agents as fit inside it; when more stand
+ * there its last place counts the rest ("+7", their names in the tooltip). The lead and agents with
+ * work or a question keep a place before idle ones. A route of a counted agent starts at the count.
+ * The engine still receives every agent, from the layout itself.
+ */
+export function mapSceneLayout(
+  entities: readonly SceneEntity[],
+  layout: SceneLayout
+): SceneMapLayout {
+  const byArea = new Map<SceneEntityId, { entity: SceneEntity; at: ScenePoint }[]>()
+  for (const entity of entities) {
+    if (entity.detail.kind !== 'agent') continue
+    const placement = layout.placements.get(entity.id)
+    if (placement?.kind !== 'point') continue
+    const members = byArea.get(placement.areaId)
+    if (members) members.push({ entity, at: placement.at })
+    else byArea.set(placement.areaId, [{ entity, at: placement.at }])
+  }
+  const hiddenAgents = new Map<SceneEntityId, HiddenAgents>()
+  const crowded = new Set<SceneEntityId>()
+  const placements = new Map(layout.placements)
+  for (const [areaId, members] of byArea) {
+    const area = layout.placements.get(areaId)
+    if (area?.kind !== 'area') continue
+    if (members.some(({ at }) => at.y !== members[0]!.at.y)) crowded.add(areaId)
+    const bottom = area.rect.y + area.rect.height
+    const slots = members.map(({ at }) => at).filter((at) => at.y + AGENT_DROP <= bottom)
+    if (slots.length === members.length) continue
+    slots.sort((a, b) => a.y - b.y || a.x - b.x)
+    const count = slots.pop()
+    if (!count) continue
+    const placed = members.toSorted((a, b) => a.at.y - b.at.y || a.at.x - b.at.x)
+    const kept = new Set(
+      placed
+        .toSorted((a, b) => placeRank(a.entity) - placeRank(b.entity))
+        .slice(0, slots.length)
+        .map(({ entity }) => entity.id)
+    )
+    const names: string[] = []
+    let slot = 0
+    for (const { entity } of placed) {
+      const shown = kept.has(entity.id)
+      placements.set(entity.id, {
+        kind: 'point',
+        entityId: entity.id,
+        areaId,
+        at: shown ? slots[slot++]! : count,
+      })
+      if (!shown) names.push(entity.label)
+    }
+    hiddenAgents.set(areaId, { at: count, names })
+  }
+  return { ...layout, placements, hiddenAgents, crowded }
+}
+
+/** Draws, updates or removes an area's count of the agents it has no room for. */
+function countHiddenAgents(
+  group: SVGGElement,
+  origin: ScenePoint,
+  hidden: HiddenAgents | undefined
+) {
+  let marker = group.querySelector<SVGGElement>('[data-hidden-agents]')
+  if (!hidden) return marker?.remove()
+  const names = hidden.names.join(', ')
+  if (!marker) {
+    marker = element('g', { 'data-hidden-agents': '', role: 'img' })
+    marker.append(
+      element('title'),
+      element('circle', { r: '15', class: 'fill-muted stroke-current', 'stroke-width': '1.5' }),
+      element('text', {
+        'text-anchor': 'middle',
+        'dominant-baseline': 'central',
+        class: 'fill-foreground text-xs font-semibold',
+      })
+    )
+    group.append(marker)
+  }
+  const label = `${hidden.names.length} more: ${names}`
+  if (marker.getAttribute('aria-label') === label) return
+  marker.setAttribute('aria-label', label)
+  marker.setAttribute('transform', `translate(${hidden.at.x - origin.x} ${hidden.at.y - origin.y})`)
+  marker.querySelector('title')!.textContent = names
+  marker.querySelector('text')!.textContent = `+${hidden.names.length}`
+}
+
+function showName(agent: SVGGElement, shown: boolean) {
+  const name = agent.querySelector('[data-label]')
+  if (shown) name?.removeAttribute('display')
+  else name?.setAttribute('display', 'none')
+}
+
 /** Moves a handle to its placement; only a changed placement touches the DOM. */
 function placeSceneHandle(handle: SceneMapHandle, placement: ScenePlacement | undefined) {
   const group = handle.group
@@ -354,10 +484,19 @@ function placeSceneHandle(handle: SceneMapHandle, placement: ScenePlacement | un
 export function placeSceneHandles(
   entities: readonly SceneEntity[],
   get: (id: SceneEntity['id']) => SceneMapHandle | undefined,
-  layout: SceneLayout
+  layout: SceneMapLayout
 ) {
+  const counted = new Set([...layout.hiddenAgents.values()].map(({ at }) => at))
   for (const entity of entities) {
     const handle = get(entity.id)
-    if (handle) placeSceneHandle(handle, layout.placements.get(entity.id))
+    if (!handle) continue
+    const placement = layout.placements.get(entity.id)
+    // A counted agent stands at its area's count, which is drawn in its place.
+    const hidden = placement?.kind === 'point' && counted.has(placement.at)
+    placeSceneHandle(handle, hidden ? undefined : placement)
+    if (handle.group && placement?.kind === 'point' && entity.detail.kind === 'agent')
+      showName(handle.group, !layout.crowded.has(placement.areaId))
+    if (handle.group && placement?.kind === 'area')
+      countHiddenAgents(handle.group, placement.rect, layout.hiddenAgents.get(entity.id))
   }
 }

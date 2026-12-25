@@ -66,7 +66,7 @@ describe('harness command line', () => {
     expect(shellWord('')).toBe(`''`)
   })
 
-  test('the host-built environment reaches only the harness, through env', () => {
+  test('the host-built environment is assigned ahead of the command', () => {
     expect(harnessCommandLine({ executable: '/opt/bin/pi' })).toBe('/opt/bin/pi')
     expect(
       harnessCommandLine({
@@ -74,7 +74,26 @@ describe('harness command line', () => {
         args: ['-c', 'mcp_servers={}'],
         env: { CODEX_HOME: '/tmp/adea codex' },
       })
-    ).toBe(`env CODEX_HOME='/tmp/adea codex' /opt/bin/codex -c 'mcp_servers={}'`)
+    ).toBe(`CODEX_HOME='/tmp/adea codex' /opt/bin/codex -c 'mcp_servers={}'`)
+  })
+
+  test('its environment reaches the harness alone, and is never a process argument', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-harness-env-'))
+    try {
+      const bin = join(dir, 'harness')
+      writeFileSync(bin, '#!/bin/sh\nprintf "%s" "$LAUNCH_VALUE"\n')
+      chmodSync(bin, 0o755)
+      const line = harnessCommandLine({ executable: bin, env: { LAUNCH_VALUE: "it's set" } })
+      // The first word is the assignment itself, so no process is started with it as an argument.
+      expect(line.startsWith('LAUNCH_VALUE=')).toBe(true)
+      const run = spawnSync('sh', ['-c', `${line}; printf "|%s" "\${LAUNCH_VALUE-unset}"`], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+      })
+      expect(run.stdout).toBe("it's set|unset")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -234,12 +253,11 @@ test('the line typed in a sandbox for Claude Code is exactly its fullscreen swit
     guestEnvKeys: GUEST_HARNESS_ENV_KEYS,
   })
   expect(line).toBe(
-    'env CLAUDE_CODE_NO_FLICKER=1 claude --session-id 6f1c2a40-0000-4000-8000-000000000001'
+    'CLAUDE_CODE_NO_FLICKER=1 claude --session-id 6f1c2a40-0000-4000-8000-000000000001'
   )
-  // What the guest's shell runs: `env` gets the assignment, then the command and its flags.
+  // What the guest's shell reads: the assignment, then the command and its flags.
   const words = spawnSync('bash', ['-c', 'printf "%s\\n" ' + line!], { encoding: 'utf8' })
   expect(words.stdout.split('\n').filter(Boolean)).toEqual([
-    'env',
     'CLAUDE_CODE_NO_FLICKER=1',
     'claude',
     '--session-id',
@@ -257,7 +275,7 @@ test("a sandbox harness keeps only the fullscreen switches of the host's environ
   expect(GUEST_HARNESS_ENV_KEYS.has('CLAUDE_CODE_NO_FLICKER')).toBe(true)
   expect(GUEST_HARNESS_ENV_KEYS.has('CLAUDE_CONFIG_DIR')).toBe(false)
   expect(harnessCommandLine({ executable: 'claude', env: { CLAUDE_CODE_NO_FLICKER: '1' } })).toBe(
-    'env CLAUDE_CODE_NO_FLICKER=1 claude'
+    'CLAUDE_CODE_NO_FLICKER=1 claude'
   )
 })
 

@@ -43,7 +43,7 @@ export class ReadSnapshotIsolationError extends Error {
 const snapshotTransactions = new WeakSet<object>()
 
 /** Whether `database` is a transaction whose reads all see one snapshot. */
-export function isReadSnapshot(database: AgentHqDatabase | AgentHqTransaction): boolean {
+export function isReadSnapshot(database: object): boolean {
   return snapshotTransactions.has(database)
 }
 

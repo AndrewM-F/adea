@@ -180,6 +180,7 @@ export function StickyBlockHeader(props: {
         type="button"
         variant="ghost"
         size="xs"
+        class="max-w-full min-w-0"
         onClick={() => props.onJump()}
         title="Scroll to the start of this block"
       >
@@ -225,6 +226,7 @@ export function CommandInput(props: {
 }): JSX.Element {
   let textarea: HTMLTextAreaElement | undefined
   let passwordInput: HTMLInputElement | undefined
+  let completions: HTMLDivElement | undefined
   const [revealed, setRevealed] = createSignal(false)
   createEffect(
     () => props.password?.prompt,
@@ -268,6 +270,15 @@ export function CommandInput(props: {
           () => {}
         )
       }, 120)
+    }
+  )
+
+  // The chosen completion stays in view when the list scrolls.
+  createEffect(
+    () => (menu() ? active() : undefined),
+    (index) => {
+      if (index === undefined) return
+      completions?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
     }
   )
 
@@ -426,6 +437,20 @@ export function CommandInput(props: {
     }
   }
 
+  /** The completions open upwards over the terminal: they get the pane's room above the input. */
+  function fitCompletions(element: HTMLDivElement): void {
+    completions = element
+    queueMicrotask(() => {
+      const pane = element.closest('.dev-terminal-pane')?.getBoundingClientRect()
+      const input = textarea?.getBoundingClientRect()
+      if (pane && input)
+        element.style.setProperty(
+          '--completions-room',
+          `${Math.max(48, input.top - pane.top - 12)}px`
+        )
+    })
+  }
+
   return (
     <div
       class="dev-terminal-command-input"
@@ -469,6 +494,7 @@ export function CommandInput(props: {
             <Show when={menu()}>
               {(open) => (
                 <div
+                  ref={fitCompletions}
                   class="dev-terminal-completions"
                   id="dev-terminal-completions"
                   aria-label="Completions"
@@ -672,7 +698,7 @@ function InfoChip(props: {
   return (
     <span class="dev-terminal-chip" data-chip={props.chip} title={props.title}>
       {props.icon}
-      {props.children}
+      <span class="dev-terminal-chip-value">{props.children}</span>
     </span>
   )
 }

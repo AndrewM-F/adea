@@ -370,6 +370,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
             <div class="dev-usage__controls">
               <Show when={periods().length > 1}>
                 <ToggleGroup
+                  class="max-w-full flex-wrap"
                   aria-label="Group by"
                   value={period()}
                   onChange={(value: string | null) => value && setPeriod(value as UsagePeriod)}
@@ -533,6 +534,12 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
 
 const unpricedTitle = (count: number, list: 'bundled' | 'public') =>
   `${count} ${count === 1 ? 'model has' : 'models have'} no ${list} price`
+
+/** The first few agents by name and how many more there are: Sources lists every one. */
+function agentNames(agents: readonly string[]): string {
+  const names = agents.slice(0, 4).map(agentName).join(', ')
+  return agents.length > 4 ? `${names} +${agents.length - 4}` : names
+}
 
 /** With cost hidden the chart shows tokens. */
 function props_measure(showCost: boolean, measure: 'cost' | 'tokens'): 'cost' | 'tokens' {
@@ -752,7 +759,7 @@ function UsageBody(props: {
         <Stat
           label="Agents"
           value={String(props.daily.agents.length)}
-          delta={props.daily.agents.map(agentName).join(', ')}
+          delta={agentNames(props.daily.agents)}
           deltaTone="neutral"
         />
         <Stat
@@ -848,7 +855,9 @@ function SourcesCard(props: {
                 })}
               >
                 <AgentDot color={agentColor(agent, [...props.order])} />
-                {agentName(agent)}
+                <span class="min-w-0 truncate" title={agentName(agent)}>
+                  {agentName(agent)}
+                </span>
               </span>
               <Switch
                 aria-label={`Show ${agentName(agent)} on the chart`}
@@ -925,7 +934,9 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
                     <TableCell>
                       <span class="dev-usage__agent">
                         <AgentDot color={agentColor(row.agent, order())} />
-                        {agentName(row.agent)}
+                        <span class="max-w-80 truncate" title={agentName(row.agent)}>
+                          {agentName(row.agent)}
+                        </span>
                       </span>
                     </TableCell>
                     <TableNumericCell>{formatTokens(row.inputTokens)}</TableNumericCell>
@@ -959,7 +970,10 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
                         <TableRow>
                           <TableCell />
                           <TableCell>
-                            <span class="font-mono text-xs text-muted-foreground">
+                            <span
+                              class="block max-w-80 truncate font-mono text-xs text-muted-foreground"
+                              title={model.model}
+                            >
                               {model.model}
                             </span>
                           </TableCell>
@@ -1021,16 +1035,21 @@ function SessionTable(props: { report: UsageReport; showCost: boolean }) {
                   <TableCell>
                     <span class="dev-usage__agent">
                       <AgentDot color={agentColor(row.agents[0]?.agent ?? '', order())} />
-                      {agentName(row.agents[0]?.agent ?? 'unknown')}
+                      <span class="max-w-80 truncate">
+                        {agentName(row.agents[0]?.agent ?? 'unknown')}
+                      </span>
                     </span>
                   </TableCell>
                   <TableCell>
-                    <span class="text-muted-foreground">
+                    <span
+                      class="block max-w-80 truncate text-muted-foreground"
+                      title={row.agents[0]?.models.map((model) => model.model).join(', ')}
+                    >
                       {row.agents[0]?.models.map((model) => model.model).join(', ')}
                     </span>
                   </TableCell>
                   <TableCell>
-                    <span class="text-muted-foreground">
+                    <span class="whitespace-nowrap text-muted-foreground">
                       {row.lastActivity ? new Date(row.lastActivity).toLocaleString() : '—'}
                     </span>
                   </TableCell>
@@ -1123,9 +1142,18 @@ function BlocksList(props: { report: UsageReport; showCost: boolean }) {
                 <For each={blocks()}>
                   {(block) => (
                     <TableRow>
-                      <TableCell>{new Date(block.startTime).toLocaleString()}</TableCell>
                       <TableCell>
-                        <span class="text-muted-foreground">{block.models.join(', ')}</span>
+                        <span class="whitespace-nowrap">
+                          {new Date(block.startTime).toLocaleString()}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span
+                          class="block max-w-80 truncate text-muted-foreground"
+                          title={block.models.join(', ')}
+                        >
+                          {block.models.join(', ')}
+                        </span>
                       </TableCell>
                       <TableNumericCell>{formatTokens(block.totalTokens)}</TableNumericCell>
                       <Show when={props.showCost}>

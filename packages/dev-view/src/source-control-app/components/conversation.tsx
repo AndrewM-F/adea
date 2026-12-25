@@ -314,9 +314,11 @@ export function Conversation(props: {
                   type="button"
                   variant="link"
                   size="sm"
+                  class="max-w-full min-w-0"
+                  title={session().title}
                   onClick={() => props.actions.openSession(session())}
                 >
-                  From session “{session().title}”
+                  <span class="dev-scm-truncate">From session “{session().title}”</span>
                 </Button>
               </>
             )}
@@ -397,7 +399,9 @@ export function Conversation(props: {
                       {(commit) => (
                         <div class="dev-scm-commit-line">
                           <span class="dev-scm-mono dev-scm-muted">{shortSha(commit.sha)}</span>
-                          <span class="dev-scm-truncate">{commit.headline}</span>
+                          <span class="dev-scm-truncate" title={commit.headline}>
+                            {commit.headline}
+                          </span>
                           <RollupChip state={commit.checks} />
                         </div>
                       )}

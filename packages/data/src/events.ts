@@ -139,6 +139,13 @@ export type WorkspaceEventRefreshContext = Readonly<{
    * When it does (answers true), the event does not refresh the whole workspace's read state.
    */
   readStateChanged?: (channelId: string) => boolean
+  /**
+   * Takes a new message for a refresh of only the channel's pages that do not hold it yet. When it
+   * does (answers true), the event does not refresh every page of the channel.
+   */
+  messageAdded?: (channelId: string, messageId: string) => boolean
+  /** Whether the cached read state already counts this new message, and as read. */
+  readStateHoldsMessage?: (channelId: string, messageId: string, sequence: number) => boolean
 }>
 
 type QueryKey = readonly unknown[]
@@ -182,7 +189,8 @@ function stringField(
  * - `message.*` with a known channel refreshes that channel's message pages and
  *   addressed turns, the message-activity cue, and (for created and deleted
  *   messages) unread state: that conversation's alone when `readStateChanged`
- *   takes it. The channel list carries nothing a message changes, so it is not
+ *   takes it. What the cache already holds is not read again: the sender's window refetched its
+ *   pages when the send settled, and its read mark answered the read state. The channel list carries nothing a message changes, so it is not
  *   read again. Other channels' transcripts are untouched. A message the cache
  *   does not hold is shown by no page, so only the cue and unread state refresh.
  *   Tasks are not refreshed: a message that reopens a Task appends its own
@@ -264,15 +272,24 @@ function messageEventKeys(
   }
   // Only a new or removed message moves unread counts; an edit does not. A known conversation's
   // read state is read alone when the subscription takes it.
+  const created = eventType === 'message.created'
+  const sequence = payload?.sequence
   const unread =
     eventType === 'message.updated'
       ? []
-      : channelId && context.readStateChanged?.(channelId)
+      : channelId &&
+          ((created &&
+            messageId &&
+            typeof sequence === 'number' &&
+            context.readStateHoldsMessage?.(channelId, messageId, sequence)) ||
+            context.readStateChanged?.(channelId))
         ? unreadKeys(workspaceId).slice(1)
         : unreadKeys(workspaceId)
   if (channelId)
     return [
-      messageQueryKeys.all(workspaceId, channelId),
+      ...(created && messageId && context.messageAdded?.(channelId, messageId)
+        ? []
+        : [messageQueryKeys.all(workspaceId, channelId)]),
       addressedTurnQueryKeys.list(workspaceId, channelId),
       // The list carries no message-derived field; Virtual view re-reads lead turns on this cue.
       channelQueryKeys.activity(workspaceId),
@@ -342,6 +359,17 @@ function eventCovered(query: Pick<Query, 'queryKey'>): boolean {
   return typeof subtree !== 'string' || !EVENT_UNCOVERED_SUBTREES.has(subtree)
 }
 
+type CachedMessage = Readonly<{ id?: unknown; threadRootMessageId?: unknown }>
+
+/** The message as one cached page holds it. Pages hold only what the server answered. */
+function pageMessage(query: Pick<Query, 'state'>, messageId: string): CachedMessage | undefined {
+  const messages = (query.state.data as { messages?: unknown } | undefined)?.messages
+  if (!Array.isArray(messages)) return undefined
+  return (messages as readonly (CachedMessage | null)[]).find(
+    (message) => message?.id === messageId
+  ) as CachedMessage | undefined
+}
+
 /** The channel of a message held in any cached page of this workspace. */
 export function cachedMessageChannel(
   queryClient: QueryClient,
@@ -352,13 +380,83 @@ export function cachedMessageChannel(
     .getQueryCache()
     .findAll({ queryKey: channelQueryKeys.all(workspaceId) })) {
     const channelId = messageKeyChannel(query.queryKey)
-    if (channelId === undefined) continue
-    const messages = (query.state.data as { messages?: unknown } | undefined)?.messages
-    if (!Array.isArray(messages)) continue
-    for (const message of messages)
-      if ((message as { id?: unknown } | null)?.id === messageId) return channelId
+    if (channelId !== undefined && pageMessage(query, messageId)) return channelId
   }
   return undefined
+}
+
+function settled(query: Pick<Query, 'state'>): boolean {
+  return (
+    query.state.status === 'success' &&
+    !query.state.isInvalidated &&
+    query.state.fetchStatus === 'idle'
+  )
+}
+
+/** A new message as a settled page of its channel holds it. */
+function settledMessage(
+  queryClient: QueryClient,
+  workspaceId: string,
+  channelId: string,
+  messageId: string
+): CachedMessage | undefined {
+  for (const query of queryClient
+    .getQueryCache()
+    .findAll({ queryKey: messageQueryKeys.all(workspaceId, channelId) })) {
+    const message = settled(query) ? pageMessage(query, messageId) : undefined
+    if (message) return message
+  }
+  return undefined
+}
+
+/**
+ * Whether a cached page shows everything these new messages change on it. A settled page that
+ * holds a message was read after its commit; a page of one thread is not changed by a message
+ * known to be outside that thread.
+ */
+function pageShowsMessages(
+  queryClient: QueryClient,
+  workspaceId: string,
+  channelId: string,
+  query: Query,
+  messageIds: ReadonlySet<string>
+): boolean {
+  if (!settled(query)) return false
+  const options = query.queryKey[messageQueryKeys.list(workspaceId, channelId).length]
+  const thread = (options as { threadRootMessageId?: unknown } | undefined)?.threadRootMessageId
+  return [...messageIds].every((messageId) => {
+    if (pageMessage(query, messageId)) return true
+    if (typeof thread !== 'string') return false
+    const known = settledMessage(queryClient, workspaceId, channelId, messageId)
+    return known !== undefined && known.threadRootMessageId !== thread
+  })
+}
+
+/**
+ * Whether settled cached read state already counts a new top-level message, and as read. Its
+ * newest sequence then includes the message, and a message below the read watermark is in no
+ * unread count. A thread reply changes its thread's counts, so it never qualifies.
+ */
+export function cachedReadStateHoldsMessage(
+  queryClient: QueryClient,
+  workspaceId: string,
+  channelId: string,
+  messageId: string,
+  sequence: number
+): boolean {
+  const query = queryClient
+    .getQueryCache()
+    .find({ queryKey: readStateQueryKeys.detail(workspaceId), exact: true })
+  if (!query || !settled(query)) return false
+  const readState = (query.state.data as { readState?: unknown } | undefined)?.readState
+  if (!Array.isArray(readState)) return false
+  const channel = (readState as readonly ChannelReadStateSummary[]).find(
+    (entry) => entry?.channelId === channelId
+  )
+  if (!channel) return false
+  if (channel.lastReadSequence < sequence || channel.latestTopLevelSequence < sequence) return false
+  const message = settledMessage(queryClient, workspaceId, channelId, messageId)
+  return message !== undefined && !message.threadRootMessageId
 }
 
 /**
@@ -616,6 +714,8 @@ export function createWorkspaceEventSubscription(
   // Conversations whose read state a new or deleted message changed, read on their own at the
   // flush unless the same flush refreshes the whole read state anyway.
   let pendingReadState: Set<string> | undefined
+  // New messages by conversation: one refresh per flush of the pages that do not hold them all.
+  let pendingMessages: Map<string, Set<string>> | undefined
 
   function refresh(keys: readonly (readonly unknown[])[]): void {
     for (const key of keys) {
@@ -651,7 +751,19 @@ export function createWorkspaceEventSubscription(
     })
   }
 
+  function queueMessagePages(): void {
+    const added = pendingMessages
+    pendingMessages = undefined
+    for (const [channelId, messageIds] of added ?? [])
+      refreshFiltered(
+        messageQueryKeys.all(workspaceId, channelId),
+        'messages-added',
+        (query) => !pageShowsMessages(queryClient, workspaceId, channelId, query, messageIds)
+      )
+  }
+
   function flushRefresh(): void {
+    queueMessagePages()
     if (!pendingRefresh?.size) {
       flushReadStateChanges([])
       return
@@ -717,6 +829,14 @@ export function createWorkspaceEventSubscription(
       ;(pendingReadState ??= new Set()).add(channelId)
       return true
     },
+    messageAdded: (channelId, messageId) => {
+      const messageIds = (pendingMessages ??= new Map()).get(channelId)
+      if (messageIds) messageIds.add(messageId)
+      else pendingMessages.set(channelId, new Set([messageId]))
+      return true
+    },
+    readStateHoldsMessage: (channelId, messageId, sequence) =>
+      cachedReadStateHoldsMessage(queryClient, workspaceId, channelId, messageId, sequence),
   }
 
   function diagnostics(event: WorkspaceEventDiagnostic['event'], reason?: string): void {

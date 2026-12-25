@@ -14,7 +14,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Avatar, AvatarFallback, initialsFrom } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { Checkbox, CheckboxDescription, CheckboxLabel } from '@adea-ai/ui/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -218,9 +218,15 @@ function MemberPicker(props: {
           checked={chosen().has(item.choice.key)}
           disabled={props.disabled}
           onChange={() => props.onToggle(item.choice.key)}
-          label={item.label}
-          description={
-            <>
+          aria-invalid={props.problems[item.choice.key] ? 'true' : undefined}
+        >
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <CheckboxLabel class="min-w-0">
+              <span class="block truncate" title={item.label}>
+                {item.label}
+              </span>
+            </CheckboxLabel>
+            <CheckboxDescription>
               {item.detail}
               <Show when={item.code}>
                 {(code) => (
@@ -230,10 +236,9 @@ function MemberPicker(props: {
                   </>
                 )}
               </Show>
-            </>
-          }
-          aria-invalid={props.problems[item.choice.key] ? 'true' : undefined}
-        />
+            </CheckboxDescription>
+          </div>
+        </Checkbox>
         <Show when={props.problems[item.choice.key]}>
           {(problem) => <FieldError match>{problem()}</FieldError>}
         </Show>
@@ -772,7 +777,7 @@ export function GroupManageDialog(props: {
         >
           <EllipsisVertical aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent hideArrow class="w-56">
+        <DropdownMenuContent hideArrow class="w-auto min-w-56">
           <Show when={inForce() && row.tag !== 'removing'}>
             <DropdownMenuItem onSelect={() => void shareEarlier(row.key, row.label)}>
               Share earlier messages

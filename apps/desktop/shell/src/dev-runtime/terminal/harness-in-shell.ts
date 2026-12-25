@@ -31,8 +31,10 @@ export function shellWord(word: string): string {
 }
 
 /**
- * The command line that starts the harness: its host-built environment through `env` (so it
- * reaches the harness only, not the shell around it), then the executable and its flags.
+ * The command line that starts the harness: its host-built environment as assignments ahead of the
+ * command (so it reaches the harness only, not the shell around it), then the executable and its
+ * flags. The shell applies them itself: through `env` they would be arguments of a process, which
+ * other accounts on the machine can list.
  */
 export function harnessCommandLine(input: {
   executable: string
@@ -43,7 +45,7 @@ export function harnessCommandLine(input: {
     ([key, value]) => `${key}=${shellWord(value)}`
   )
   const words = [input.executable, ...(input.args ?? [])].map(shellWord)
-  return [...(assignments.length > 0 ? ['env', ...assignments] : []), ...words].join(' ')
+  return [...assignments, ...words].join(' ')
 }
 
 /**
@@ -139,7 +141,7 @@ export function guestHarnessLine(name: string, command: string): string {
 /**
  * The whole line typed at a sandbox pane's prompt for a harness: its command name in the guest
  * (`guestHarnessCommand`), the host's flags, and only the fullscreen switches of the host's
- * environment (`guestEnvKeys`), through `env` ahead of the command. Undefined when the harness has
+ * environment (`guestEnvKeys`), ahead of the command. Undefined when the harness has
  * no command name.
  */
 export function sandboxHarnessLine(input: {

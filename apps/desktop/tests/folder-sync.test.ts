@@ -27,6 +27,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { devOperationDecoders } from '@adea-ai/types/dev-runtime'
 import {
+  FOLDER_SYNC_MAX_FILES,
   folderSyncConflictPath,
   folderSyncPath,
   parseFolderSyncPeerRequest,
@@ -739,6 +740,38 @@ describe('Git mode between two checkouts', () => {
     a.runtime.stop()
   })
 
+  test('settling a file whose name holds wildcards leaves other edited files alone', async () => {
+    const { rootA, rootB } = checkouts()
+    // Git stops expanding a name once its exact file matched, so the other file must sort first.
+    for (const name of ['[A].txt', 'A.txt']) put(rootA, name, 'base\n')
+    commitAll(rootA, 'base')
+    git(rootB, 'pull', '-q')
+    const from = git(rootB, 'rev-parse', 'HEAD')
+    put(rootA, '[A].txt', 'next\n')
+    commitAll(rootA, 'next')
+    put(rootB, '[A].txt', 'next\n')
+    put(rootB, 'A.txt', 'only here\n')
+
+    const folder = (root: string) =>
+      createFolderSyncRoot({ root, stagingDir: join(temp('adea-sync-stage-'), 'stage') })
+    const [source, target] = [folder(rootA), folder(rootB)]
+    const made = await source.bundleSince('main', from)
+    if (made.result !== 'bundle') throw new Error('expected a bundle')
+    const { data } = await source.read({ bundle: made.bundle }, 0)
+    const upload = '00000000-0000-4000-8000-0000000000e1'
+    await target.write({
+      upload,
+      offset: 0,
+      data,
+      size: made.size,
+      sha256: made.sha256,
+      target: { bundle: true },
+    })
+    expect((await target.apply(upload, 'main', from, made.head)).result).toBe('applied')
+    expect(read(rootB, '[A].txt')).toBe('next\n')
+    expect(read(rootB, 'A.txt')).toBe('only here\n')
+  })
+
   test('diverged or different branches move nothing and say so', async () => {
     const { rootA, rootB } = checkouts()
     const b = machineB(rootB)
@@ -785,6 +818,36 @@ describe('Git mode between two checkouts', () => {
 })
 
 describe('a round between two local roots', () => {
+  test('stops reading a manifest that passes the file limit or never ends', async () => {
+    const answering = (entries: readonly unknown[]) => {
+      let calls = 0
+      const endpoint = createPeerSyncEndpoint({
+        pairId: '00000000-0000-4000-8000-0000000000d2',
+        send: async (): Promise<PeerDevAnswer> => {
+          calls++
+          if (calls > 5) throw new Error('the manifest was read past its limit')
+          return {
+            kind: 'answered',
+            status: 200,
+            body: { ok: true, value: { entries, next: 'n' } },
+          }
+        },
+      })
+      return { endpoint, calls: () => calls }
+    }
+    const half = Array.from({ length: FOLDER_SYNC_MAX_FILES / 2 }, (_, index) => ({
+      p: `f${index}`,
+      s: 1,
+      h: 'a'.repeat(64),
+    }))
+    const large = answering(half)
+    await expect(large.endpoint.manifest()).rejects.toMatchObject({ code: 'too_many_files' })
+    expect(large.calls()).toBe(3)
+    const empty = answering([])
+    await expect(empty.endpoint.manifest()).rejects.toMatchObject({ code: 'FOLDER_SYNC_MALFORMED' })
+    expect(empty.calls()).toBe(1)
+  })
+
   test('pages a large manifest across the link', async () => {
     const rootA = temp('adea-sync-a-')
     const rootB = temp('adea-sync-b-')

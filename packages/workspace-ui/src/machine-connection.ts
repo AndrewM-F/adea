@@ -3,6 +3,7 @@ import { channelQueryKeys, messageKeyChannel } from '@adea-ai/data'
 import { modelConnectionsQueryKeys } from '@adea-ai/data/model-connections'
 import { useQueryClient } from '@tanstack/solid-query'
 import { notifyInfo } from '@adea-ai/app-ui/lib/notify'
+import { onAttentionChange, pageIdle } from '@adea-ai/state/visible-interval'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 
 import type { approveOwnRelaySession, connectMachine, readMachineSelection } from './machine-relay'
@@ -108,8 +109,13 @@ export function presenceReadDue(input: {
   return input.sinceLastReadMs >= (input.unattendedMs ?? UNATTENDED_PRESENCE_MS)
 }
 
-/** Whether this window has the person's focus; true where a document cannot say. */
+/**
+ * Whether the person is using this window: it has focus, and was touched in the last ten minutes (a
+ * window keeps its focus all night on a computer nobody is at). Focus is true where a document
+ * cannot say.
+ */
 function windowFocused(): boolean {
+  if (pageIdle()) return false
   const document = globalThis.document as { hasFocus?: () => boolean } | undefined
   return typeof document?.hasFocus === 'function' ? document.hasFocus() : true
 }
@@ -122,8 +128,8 @@ function windowFocused(): boolean {
  * arrived are read again, so their sealed bodies open. Choosing another machine connects again;
  * nothing moves on its own. The result is published to `machineSelection`.
  *
- * Presence is read again every 30 seconds while the window has focus, and every 5 minutes while it
- * is shown without focus. Only a change to which machine can serve the choice (it
+ * Presence is read again every 30 seconds while the person uses the window, and every 5 minutes
+ * while it is shown without focus or nobody has touched it for ten minutes. Only a change to which machine can serve the choice (it
  * was removed, or became able to run turns) connects again.
  */
 export function createMachineConnection(options: {
@@ -143,8 +149,10 @@ export function createMachineConnection(options: {
     connectMachine: typeof connectMachine
     readMachineSelection: typeof readMachineSelection
     presenceMs: number
-    /** Whether the window has focus; defaults to `document.hasFocus()`. */
+    /** Whether the person is using the window; defaults to its focus and recent input. */
     focused?: () => boolean
+    /** Told when the page may have become attended or unattended. */
+    onAttentionChange?: typeof onAttentionChange
     /** The presence interval while the window does not have focus. */
     unattendedPresenceMs?: number
   }
@@ -351,8 +359,13 @@ export function createMachineConnection(options: {
         removeEventListener?: (type: string, listener: () => void) => void
       }
       target.addEventListener?.('focus', onFocus)
+      // So does the first touch of a window that kept its focus while nobody used it.
+      const stopWatching = (options.deps?.onAttentionChange ?? onAttentionChange)(() => {
+        if (globalThis.document?.visibilityState !== 'hidden' && focused()) onFocus()
+      })
       return () => {
         clearInterval(timer)
+        stopWatching()
         target.removeEventListener?.('focus', onFocus)
       }
     }

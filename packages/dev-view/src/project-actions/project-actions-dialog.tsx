@@ -333,7 +333,9 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                           data-dev-project-action-detail=""
                         >
                           <Heading as="h3" size="subsection">
-                            {action().label}
+                            <span class="block truncate" title={action().label}>
+                              {action().label}
+                            </span>
                           </Heading>
                           <CodeBlock
                             code={commandPreview(action().argv)}

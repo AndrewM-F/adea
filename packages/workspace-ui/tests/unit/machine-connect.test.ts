@@ -649,3 +649,41 @@ test('the keyring a person’s answer needs is read at once; one a background re
   ).rejects.toThrow()
   expect(asked).toEqual([true, undefined])
 })
+
+const refuse = async () => {
+  throw new Error('read apart')
+}
+
+test('connecting reads the machines, presence and Octy host in one request where the server has it', async () => {
+  const apart = client([paired, laptop], undefined, laptopDeviceId)
+  const older = await connectMachine({
+    client: apart.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    session: session('approved'),
+  })
+  const batched = client([], undefined, null)
+  let batches = 0
+  const connected = await connectMachine({
+    client: Object.assign(batched.client, {
+      listRuntimeNodes: refuse,
+      relayJson: refuse,
+      readRelayMachines: async () => {
+        batches += 1
+        return {
+          keyring: null,
+          nodes: [paired, laptop],
+          presence: await (apart.client as any).relayJson('/relay/presence'),
+          octyHost: { host: laptopDeviceId, updatedAt: null },
+        }
+      },
+    }),
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    session: session('approved'),
+  })
+  expect(batches).toBe(1)
+  expect(connected.machines).toEqual(older.machines)
+  expect(connected.choice).toEqual(older.choice)
+  expect(connected.choice?.machine?.deviceId).toBe(laptopDeviceId)
+})

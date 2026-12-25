@@ -2,10 +2,12 @@
    centered composer on the pane itself, no card around it. */
 .dev-onboarding {
   display: flex;
-  min-height: 100%;
+  /* The pane around it clips: a long first message or a short window scrolls here. */
+  height: 100%;
+  overflow-y: auto;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   padding: calc(var(--spacing) * 10) calc(var(--spacing) * 4);
   color: var(--foreground);
   background: var(--pane-fill, var(--background));

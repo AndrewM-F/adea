@@ -237,9 +237,14 @@ export function AgentModelProfileDialog(props: {
                 >
                   Delete…
                 </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{`Delete ${profile().name}?`}</AlertDialogTitle>
+                <AlertDialogContent class="grid-cols-1">
+                  <AlertDialogHeader class="min-w-0">
+                    <AlertDialogTitle>
+                      <span
+                        class="block truncate"
+                        title={profile().name}
+                      >{`Delete ${profile().name}?`}</span>
+                    </AlertDialogTitle>
                     <AlertDialogDescription>
                       {modelProfileDeleteCopy(profile().agentCount)}
                     </AlertDialogDescription>
@@ -297,8 +302,8 @@ export function AgentModelProfileDialog(props: {
             itemComponent={(item) => (
               <SelectItem item={item.item} class="[&>div]:min-w-0">
                 <span class="flex min-w-0 items-baseline gap-2">
-                  <span class="truncate">{item.item.rawValue.label}</span>
-                  <span class="shrink-0 text-xs text-muted-foreground">
+                  <span class="max-w-full shrink-0 truncate">{item.item.rawValue.label}</span>
+                  <span class="min-w-0 truncate text-xs text-muted-foreground">
                     {item.item.rawValue.detail}
                   </span>
                 </span>

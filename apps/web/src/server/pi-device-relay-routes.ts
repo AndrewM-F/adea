@@ -11,6 +11,7 @@ import {
   resolveDesktopSessionWithMembershipAndScope,
   retainLeadPublicationRefusal,
   listRuntimeNodesForUser,
+  type WorkspaceAuthorizationRecord,
   readLeadTurnRuntime,
   readLeadTurnStatusRecord,
   relayMachineOf,
@@ -78,6 +79,7 @@ import {
 } from './pi-device-relay'
 import { workerBindings } from './worker-bindings'
 import { authorizeWorkspaceEffect, type WorkspaceMembership } from './workspace-authorization'
+import { takeWorkspaceAccess } from './workspace-access-read'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { resolveWorkspacePrincipalAtEdgeEffect } from './workspace-principal-edge'
 import {
@@ -556,8 +558,13 @@ function visibleMachinesEffect(access: RelayAccess, workspaceId: string) {
   return Effect.scoped(
     Effect.gen(function* () {
       const { principal } = access.resolution
+      // The list below writes the record of this grant in its own statement.
+      let decision: WorkspaceAuthorizationRecord | undefined
       const invoke = (yield* authorizeWorkspaceEffect(principal, 'runtime.invoke', workspaceId, {
         database: access.database,
+        recordGrant: (record) => {
+          decision = record
+        },
         ...(access.membership !== undefined ? { membership: access.membership } : {}),
       })).allowed
       const groupScoped =
@@ -568,7 +575,10 @@ function visibleMachinesEffect(access: RelayAccess, workspaceId: string) {
       if (!invoke && !groupScoped) return null
       // The picker shows no key, and the client drops them from the list: their query is skipped.
       const listed = (yield* settledStep(async () =>
-        listRuntimeNodesForUser(access.database, workspaceId, { withKeys: false })
+        listRuntimeNodesForUser(access.database, workspaceId, {
+          ...(decision ? { decision } : {}),
+          withKeys: false,
+        })
       )).filter((node) => !node.forgottenAt)
       const own = groupScoped
         ? yield* settledStep(async () =>
@@ -754,12 +764,20 @@ export function relayAccessEffect(
       let sessionExpiresAt: number | undefined
       // A desktop session is resolved in the same statement as the membership and scope below
       // (adea#292); the session is refused under the same condition as its own lookup.
-      const companion = desktopSessionCompanion(async (db, lookup) => {
-        const read = await resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId)
+      const auditGrant = permission === 'runtime.invoke' ? permission : undefined
+      const companion = desktopSessionCompanion(async (db, lookup, allowedEmails) => {
+        const read = await resolveDesktopSessionWithMembershipAndScope(
+          db,
+          lookup,
+          workspaceId,
+          // The grant is recorded by the same statement (`workspace-grant-audit.ts`).
+          auditGrant ? { allowedEmails, permission: auditGrant } : undefined
+        )
         sessionExpiresAt = read.session?.expiresAt
         return read
       })
       const resolution = yield* resolveWorkspacePrincipalAtEdgeEffect(request, {
+        ...(auditGrant ? { auditGrant } : {}),
         database,
         desktopSessionRead: companion.desktopSessionRead,
         environment,
@@ -768,10 +786,11 @@ export function relayAccessEffect(
       // One statement reads the membership this check and any later one in the same request decide
       // from, and the workspace's Control Plane scope from the same row (adea#292). They used to be
       // two reads of that row on every relay request. The permission is still checked first, and the
-      // scope is used only once it allows. A desktop session already read them for this principal;
-      // any other principal reads them here.
-      const { membership, scope } =
+      // scope is used only once it allows. The session's own lookup already read them for this
+      // principal; a resolver that did not (a test double, say) leaves them to be read here.
+      const { auditedGrant, membership, scope } =
         companion.for(resolution.principal) ??
+        takeWorkspaceAccess(resolution.principal, workspaceId) ??
         (yield* settledStep(async () =>
           findWorkspaceMembershipAndScope(database, workspaceId, resolution.principal)
         ))
@@ -782,6 +801,7 @@ export function relayAccessEffect(
         {
           database,
           membership,
+          ...(auditedGrant ? { auditedGrant } : {}),
         }
       )).allowed
       const groupScoped =
@@ -1060,15 +1080,17 @@ export const handlePiDeviceRelayKeyringReadProgram = (
 ): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
   Effect.scoped(
     Effect.gen(function* () {
+      const url = new URL(request.url)
+      const recipient = url.searchParams.get('recipient')
       const access = yield* relayAccessRoute(
         request,
         params.workspaceId,
         dependencies,
         'workspace.read',
         undefined,
-        { cacheable: true }
+        // Content key wraps are never answered from a kept access; see `relay-access-cache.ts`.
+        { cacheable: recipient === null }
       )
-      const url = new URL(request.url)
       // One read of the stored keyring serves the answer and, with `?approvers=1`, the devices that
       // can approve a request now, by name (adea#324: it used to be read twice).
       const stored = yield* relayObjectResponseEffect(
@@ -1118,6 +1140,21 @@ export const handlePiDeviceRelayKeyringReadProgram = (
             })
           : []
       }
+      // `?recipient=<key id>`: that key's content key wraps, as `relay/content-keys/:id` serves them,
+      // so a machine's minute round is one request. Left out when they cannot be read: the machine
+      // then asks that route.
+      let wraps: unknown
+      if (isPiRelaySenderKeyId(recipient)) {
+        const listed = yield* relayObjectResponseEffect(
+          access.namespace,
+          access.workspaceId,
+          `/content-keys?recipient=${recipient}`
+        ).pipe(Effect.catchDefect(() => Effect.succeed(null)))
+        const answer = listed?.ok
+          ? yield* Effect.promise(() => listed.json().catch(() => null))
+          : null
+        wraps = (answer as { wraps?: unknown } | null)?.wraps
+      }
       const requestId = url.searchParams.get('approvalRequest')
       let denial
       if (requestId && REQUEST_ID.test(requestId)) {
@@ -1145,6 +1182,7 @@ export const handlePiDeviceRelayKeyringReadProgram = (
           // may reuse this keyring for its next calls instead of reading it before each one.
           ...(stored.headers.get(RELAY_KEYRING_GUARD_HEADER) === '1' ? { guarded: true } : {}),
           ...(revisions ? { revisions } : {}),
+          ...(Array.isArray(wraps) ? { wraps } : {}),
           ...(denial ? { denial } : {}),
           ...approvers,
         },

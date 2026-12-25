@@ -60,9 +60,17 @@ export const LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS = 1_000
  * was held longer than this, or a full page (a backlog), is followed at once.
  */
 export const LEAD_TURN_EVENTS_MIN_INTERVAL_MS = 500
+/**
+ * The shortest interval between two reads while the window is hidden: nobody watches the text
+ * arrive, and each read of another machine's turn costs the hosted database a round of statements.
+ * A read held longer than this is still followed at once, and showing the window reads at once.
+ */
+export const LEAD_TURN_EVENTS_HIDDEN_INTERVAL_MS = 5_000
 /** A page this long may have more behind it (the relay's page bound): read the rest at once. */
 const LEAD_TURN_EVENTS_FULL_PAGE = 256
 const BACKOFF_MAX_MS = 30_000
+
+const windowHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
 type MaybeAccessor<T> = T | Accessor<T>
 
@@ -171,8 +179,11 @@ export function useLeadTurnEvents(input: {
       let ordered: readonly RuntimeEvent[] = []
       const orderedSeqs: number[] = []
       const seen = new Set<number>()
+      /** The next read waits only because the window is hidden. */
+      let waiting = false
       const poll = async () => {
         cancelTimer = undefined
+        waiting = false
         const startedAt = now()
         try {
           const page = await source.events(cursor, LEAD_TURN_EVENTS_WAIT_MS)
@@ -205,7 +216,11 @@ export function useLeadTurnEvents(input: {
             : page.events.length >= LEAD_TURN_EVENTS_FULL_PAGE
               ? 0
               : Math.max(0, LEAD_TURN_EVENTS_MIN_INTERVAL_MS - elapsed)
-          cancelTimer = schedule(() => void poll(), delay)
+          waiting = windowHidden()
+          cancelTimer = schedule(
+            () => void poll(),
+            waiting ? Math.max(delay, LEAD_TURN_EVENTS_HIDDEN_INTERVAL_MS - elapsed) : delay
+          )
         } catch (error) {
           if (!active) return
           // Keep what arrived; try again later from the same seq.
@@ -218,10 +233,17 @@ export function useLeadTurnEvents(input: {
           cancelTimer = schedule(() => void poll(), delay)
         }
       }
+      const shown = () => {
+        if (!waiting || windowHidden()) return
+        cancelTimer?.()
+        void poll()
+      }
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', shown)
       void poll()
       return () => {
         active = false
         cancelTimer?.()
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', shown)
       }
     }
   )

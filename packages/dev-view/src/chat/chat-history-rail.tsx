@@ -220,7 +220,7 @@ export function ChatHistoryRail(props: {
                     placement="right"
                     contentProps={{ class: 'max-w-80 text-start' }}
                     content={
-                      <span class="flex flex-col items-start gap-1">
+                      <span class="flex flex-col items-start gap-1 wrap-anywhere">
                         <span class="text-xs text-muted-foreground">
                           {item.kind === 'checkpoint' ? 'Checkpoint' : 'You'}
                         </span>

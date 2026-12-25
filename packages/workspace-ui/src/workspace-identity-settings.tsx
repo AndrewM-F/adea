@@ -1,4 +1,5 @@
 import { isWorkspaceAccent, type WorkspaceSummary, type WorkspaceUpdate } from '@adea-ai/types'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
 import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -65,9 +66,17 @@ export function WorkspaceIdentitySettings(props: {
       idle: editable() ? 'Changes save as you make them.' : '',
       saving: '',
       saved: 'Saved.',
-      conflict: 'This workspace changed elsewhere. The latest settings are shown; try again.',
-      error: 'Could not save.',
+      conflict: '',
+      error: '',
     })[state()]
+  // A refused save is a toast; a sentence here took a line of its own and pushed the rows down.
+  createNoticeToast(
+    () =>
+      state() === 'conflict'
+        ? 'This workspace changed elsewhere. The latest settings are shown; try again.'
+        : state() === 'error' && 'Could not save.',
+    { key: 'workspace-identity' }
+  )
 
   return (
     <SettingsSection

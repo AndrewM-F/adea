@@ -552,7 +552,9 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     <section class="dev-editor" aria-label={`Editor: ${props.relativePath}`}>
       <div class="dev-editor__banner">
         <FileTypeIcon path={props.relativePath} class="dev-files__icon" />
-        <span class="dev-files__name">{props.relativePath}</span>
+        <span class="dev-files__name" title={props.relativePath}>
+          {props.relativePath}
+        </span>
         <Show when={props.machineLabel}>
           {(label) => <span class="dev-terminal-muted">on {label()}</span>}
         </Show>

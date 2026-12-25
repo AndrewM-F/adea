@@ -1589,6 +1589,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       runtimeReady() && (worktree() || (switching() && nodes().length > 0)) ? notice() : undefined,
     { key: 'files-pane-notice' }
   )
+  createNoticeToast(
+    () =>
+      runtimeReady() &&
+      statusTruncated() &&
+      `Showing the first ${GIT_STATUS_LIMIT} changed paths. This worktree has more, and modification markers past that are not shown.`,
+    { key: 'files-status-limit', tone: 'info' }
+  )
 
   return (
     <section
@@ -1650,7 +1657,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                 }
               >
                 <span class="dev-files__search-row">
-                  <span class="dev-files__search-path">{matchLabel(row)}</span>
+                  <span class="dev-files__search-path">
+                    <PathLabel path={matchLabel(row)} />
+                  </span>
                   <span class="dev-files__search-preview">
                     <For each={previewSegments(row)}>
                       {(segment) => (
@@ -1790,7 +1799,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                     onClick={() => openQuickOpenResult(path)}
                   >
                     <FileTypeIcon path={path} class="dev-files__icon" />
-                    <span class="dev-files__name">{path}</span>
+                    <PathLabel path={path} />
                   </Button>
                 </li>
               )}
@@ -1835,12 +1844,6 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             </Show>
           }
         >
-          <p role="status" class={statusTruncated() ? 'dev-terminal-muted' : 'sr-only'}>
-            <Show when={statusTruncated()}>
-              Showing the first {GIT_STATUS_LIMIT} changed paths. This worktree has more, and
-              modification markers past that are not shown.
-            </Show>
-          </p>
           <Show
             when={filter().length === 0}
             fallback={
@@ -1858,7 +1861,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                       }}
                     >
                       <FileTypeIcon path={path} class="dev-files__icon" />
-                      <span class="dev-files__name">{path}</span>
+                      <PathLabel path={path} />
                     </Button>
                   )}
                 </For>
@@ -2069,7 +2072,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                               </>
                             }
                           >
-                            <span class="dev-files__name">{row.node.name}</span>
+                            <span class="dev-files__name" title={row.node.name}>
+                              {row.node.name}
+                            </span>
                           </TreeRow>
                         </Show>
                       )}
@@ -2109,6 +2114,22 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         </Show>
       </Show>
     </section>
+  )
+}
+
+/** A path as its file name, then its folder: a narrow pane cuts the folder and keeps the name. */
+function PathLabel(props: { path: string }): JSX.Element {
+  const split = () => props.path.lastIndexOf('/')
+  return (
+    <>
+      <span class="sr-only">{props.path}</span>
+      <span class="dev-files__path" title={props.path} aria-hidden="true">
+        <span>{props.path.slice(split() + 1)}</span>
+        <Show when={split() > 0}>
+          <span class="dev-files__path-folder">{props.path.slice(0, split())}</span>
+        </Show>
+      </span>
+    </>
   )
 }
 

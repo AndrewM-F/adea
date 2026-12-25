@@ -26,13 +26,15 @@ export type ChoiceGroupProps<Value extends string> = {
  * The app's standard for a setting with a handful of choices: every option is
  * visible and one click away. A dropdown is for a long or open-ended list, or a
  * spot too narrow for the buttons. One option is always selected: pressing the
- * selected button again keeps it.
+ * selected button again keeps it. In a spot narrower than its buttons the labels
+ * truncate, so the row never runs out of its container.
  */
 export function ChoiceGroup<Value extends string>(props: ChoiceGroupProps<Value>) {
   return (
     <ToggleGroup
       attached
       data-touch-target={props.touchTarget}
+      class="max-w-full"
       aria-label={props['aria-label']}
       value={props.value}
       disabled={props.disabled}
@@ -48,9 +50,12 @@ export function ChoiceGroup<Value extends string>(props: ChoiceGroupProps<Value>
             variant="outline"
             size={props.size ?? 'sm'}
             disabled={option.disabled}
+            class="min-w-0 shrink"
           >
             <Show when={option.icon}>{(icon) => <>{icon()}</>}</Show>
-            {option.label}
+            <span class="truncate" title={option.label}>
+              {option.label}
+            </span>
           </ToggleGroupItem>
         )}
       </For>

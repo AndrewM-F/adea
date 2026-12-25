@@ -61,6 +61,8 @@ test('no pane carries a CLI / Chat switch: Appearance › Agent view decides', (
     'Float terminal pane',
     'Zoom terminal pane',
     'Close terminal pane',
+    // The narrow pane's menu; dev-view.css shows it in place of the row above.
+    'More terminal pane actions',
   ])
   pane.done()
 })

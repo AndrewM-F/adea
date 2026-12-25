@@ -127,10 +127,21 @@ export const isGitCommitId = (value: unknown): value is string =>
 export const isGitBranchName = (value: unknown): value is string =>
   typeof value === 'string' && BRANCH.test(value)
 
+/** The code points HFS+ leaves out when it compares names, as git's own path check lists them. */
+const HFS_IGNORED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g
+
+/**
+ * Whether a name is `.git` on any filesystem a synced folder may be on, by git's own rules
+ * (`core.protectNTFS`, `core.protectHFS`). The same on every system, since both ends share names.
+ */
+function isGitDirName(name: string): boolean {
+  return /^(?:\.git|git~1)[ .]*(?::|$)/i.test(name.replace(HFS_IGNORED, ''))
+}
+
 /**
  * A relative POSIX path inside a synced folder, or undefined: no absolute, drive-lettered,
- * backslashed or NUL-carrying path, no empty, `.` or `..` segment, nothing inside `.git`, and none
- * of the sync's own temporary files.
+ * backslashed or NUL-carrying path, no empty, `.` or `..` segment in any spelling, nothing inside
+ * `.git`, and none of the sync's own temporary files.
  */
 export function folderSyncPath(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length === 0 || value.length > 1024) return undefined
@@ -142,9 +153,9 @@ export function folderSyncPath(value: unknown): string | undefined {
     segments.some(
       (part) =>
         part === '' ||
-        part === '.' ||
-        part === '..' ||
-        part.toLowerCase() === '.git' ||
+        // Windows drops trailing dots and spaces, so `.. ` can name the folder above there.
+        /^\.[ .]*$/.test(part) ||
+        isGitDirName(part) ||
         part.startsWith(FOLDER_SYNC_TEMP_PREFIX)
     )
   )

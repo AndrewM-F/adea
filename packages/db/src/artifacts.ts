@@ -5,7 +5,7 @@ import type {
   PrincipalRef,
   UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, asc, desc, eq, inArray, lt, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 
 import {
   requireProjectAccessScope,
@@ -348,7 +348,7 @@ export async function listArtifactsForUser(
   principal: UserPrincipalRef,
   options: Readonly<{ includeDeleted?: boolean }> = {}
 ): Promise<ArtifactSummary[]> {
-  await requireMembership(database, workspaceId, principal)
+  // The scope proves membership too, with the same refusal.
   const scope = await requireProjectAccessScope(
     database,
     workspaceId,
@@ -445,7 +445,7 @@ export async function listArtifactsForUserPage(
   principal: UserPrincipalRef,
   options: Readonly<{ limit?: number; before?: string; includeDeleted?: boolean }> = {}
 ): Promise<ArtifactPage> {
-  await requireMembership(database, workspaceId, principal)
+  // The scope proves membership too, with the same refusal.
   const scope = await requireProjectAccessScope(
     database,
     workspaceId,
@@ -469,18 +469,14 @@ export async function listArtifactsForUserPage(
         ),
         ...(before
           ? [
-              or(
-                sql`${artifacts.createdAt} < ${before.createdAt}::timestamptz`,
-                and(
-                  sql`${artifacts.createdAt} = ${before.createdAt}::timestamptz`,
-                  lt(artifacts.id, before.id)
-                )
-              ),
+              sql`(${artifacts.createdAt}, ${artifacts.id}) < (${before.createdAt}::timestamptz, ${before.id}::uuid)`,
             ]
           : [])
       )
     )
-    .orderBy(desc(artifacts.createdAt), desc(artifacts.id))
+    // `nulls last` is how the page index is declared; a plain `desc` cannot be read from it and
+    // sorts every artifact of the workspace. Neither column is ever null, so the order is the same.
+    .orderBy(sql`${artifacts.createdAt} desc nulls last`, sql`${artifacts.id} desc nulls last`)
     // One extra row answers "is there an older page" without a second query.
     .limit(limit + 1)
   const page = rows.slice(0, limit)
@@ -509,7 +505,7 @@ export async function listArtifactsForUserIds(
   if (ids.length === 0) return []
   if (ids.length > ARTIFACT_PAGE_SIZE)
     throw new RangeError(`At most ${ARTIFACT_PAGE_SIZE} artifact ids may be read at once`)
-  await requireMembership(database, workspaceId, principal)
+  // The scope proves membership too, with the same refusal.
   const scope = await requireProjectAccessScope(
     database,
     workspaceId,

@@ -143,6 +143,39 @@ describe('the local read state', () => {
     expect(answer).toMatchObject({ handled: true, status: 200, body: { leadTurns: [] } })
   })
 
+  test("an open Tasks view's followed conversations are answered with the active turns", async () => {
+    const store = seededStore()
+    for (const id of ['ch1', 'ch2', 'ch3']) channel(store, id)
+    const turn = (channelId: string, state: string, dispatchId?: string) => {
+      message(store, channelId, `${channelId}-m`, { fromUser: true })
+      store.insertLeadTurn({
+        intentId: `${channelId}-i`,
+        channelId,
+        messageId: `${channelId}-m`,
+        status: { state, ...(dispatchId ? { dispatchId } : {}) },
+        requested: null,
+        admittedAt: STAMP,
+      })
+    }
+    turn('ch1', 'running', 'd1')
+    turn('ch2', 'completed', 'd2')
+    const answer = await localAgent(store).request({
+      method: 'GET',
+      path: `/v1/workspaces/${WORKSPACE}/lead-turns?state=active&channelIds=ch1,ch2,ch3,gone`,
+    })
+    expect(answer).toMatchObject({
+      status: 200,
+      body: {
+        leadTurns: [{ channelId: 'ch1', intentId: 'ch1-i', dispatchId: 'd1', state: 'running' }],
+        latest: [
+          { channelId: 'ch1', turn: { intentId: 'ch1-i', state: 'running' } },
+          { channelId: 'ch2', turn: { intentId: 'ch2-i', state: 'completed' } },
+          { channelId: 'ch3', turn: null },
+        ],
+      },
+    })
+  })
+
   test('marking everything read moves every channel to its latest message', async () => {
     const store = seededStore()
     for (const id of ['ch1', 'ch2']) {

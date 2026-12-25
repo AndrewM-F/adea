@@ -33,14 +33,14 @@ export function CloseRunningPanes(props: {
       {...(props.anchor ? { anchor: props.anchor } : {})}
       placement="bottom-end"
     >
-      <PopoverContent class="w-72" data-dev-close-confirm="">
+      <PopoverContent data-dev-close-confirm="">
         <div class="flex flex-col gap-3">
           <PopoverTitle>
             {props.panes.length === 1
               ? 'Did you mean to close this pane?'
               : 'Did you mean to close these panes?'}
           </PopoverTitle>
-          <ul class="flex flex-col gap-1">
+          <ul class="flex max-h-48 flex-col gap-1 overflow-y-auto">
             <For each={props.panes}>
               {(pane) => (
                 <li class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
@@ -56,7 +56,10 @@ export function CloseRunningPanes(props: {
                       )
                     }
                   />
-                  <span class="min-w-0 truncate">{`${pane.running} is still running`}</span>
+                  <span
+                    class="min-w-0 truncate"
+                    title={pane.running}
+                  >{`${pane.running} is still running`}</span>
                   <ActionButton
                     type="button"
                     variant="ghost"

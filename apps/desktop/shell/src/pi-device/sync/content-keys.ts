@@ -40,6 +40,8 @@ export type SyncContentKeysInput = Readonly<{
   keyringStatePath: string
   headers: () => Record<string, string>
   fetchImpl?: typeof fetch
+  /** Wraps Adea already served with another read, instead of asking the route for them. */
+  served?: readonly unknown[]
   /** Where this device keeps the wraps it verified (`piSyncWrapsPath`). */
   wrapsPath?: string
 }>
@@ -136,21 +138,22 @@ export function keptSyncContentKeys(
   return async () => withDerived(input, (await unwrapAll(input, readWraps(path))).keys, derived)
 }
 
+async function fetchWraps(input: SyncContentKeysInput): Promise<readonly unknown[]> {
+  const response = await cloudFetch(input.fetchImpl)(
+    `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/content-keys/${encodeURIComponent(input.recipientKeyId)}`,
+    { method: 'GET', headers: input.headers() }
+  )
+  if (!response.ok) throw new Error('SYNC_CONTENT_KEYS_UNAVAILABLE')
+  const answer = (await response.json().catch(() => null)) as { wraps?: unknown } | null
+  return Array.isArray(answer?.wraps) ? answer.wraps : []
+}
+
 export function syncContentKeys(
   input: SyncContentKeysInput
 ): () => Promise<readonly SyncContentKey[]> {
   const derived = new Map<number, SyncContentKey>()
   return async () => {
-    const response = await cloudFetch(input.fetchImpl)(
-      `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/content-keys/${encodeURIComponent(input.recipientKeyId)}`,
-      { method: 'GET', headers: input.headers() }
-    )
-    if (!response.ok) throw new Error('SYNC_CONTENT_KEYS_UNAVAILABLE')
-    const answer = (await response.json().catch(() => null)) as { wraps?: unknown } | null
-    const { keys, verified } = await unwrapAll(
-      input,
-      Array.isArray(answer?.wraps) ? answer.wraps : []
-    )
+    const { keys, verified } = await unwrapAll(input, input.served ?? (await fetchWraps(input)))
     if (input.wrapsPath) keepWraps(input.wrapsPath, verified)
     return withDerived(input, keys, derived)
   }

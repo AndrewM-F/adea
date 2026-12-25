@@ -1183,13 +1183,31 @@ export function getChannelForUser(
   )
 }
 
+/**
+ * A channel's kind, with no access check: only for a caller that hands the channel to a writer
+ * that proves access itself. A missing channel fails like one the caller cannot read.
+ */
+export async function readChannelKind(
+  database: Database,
+  workspaceId: string,
+  channelId: string
+): Promise<ChannelRow['kind']> {
+  const [channel] = await database
+    .select({ kind: channels.kind })
+    .from(channels)
+    .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
+    .limit(1)
+  if (!channel) throw new Error('Channel unavailable')
+  return channel.kind
+}
+
 async function getChannelForUserInSnapshot(
   database: Database,
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef
 ) {
-  await requireMembership(database, workspaceId, principal)
+  // The channel access check resolves the caller's workspace membership itself.
   const channel = await requireChannelAccess(database, workspaceId, channelId, principal)
   return channelSummary(database, channel)
 }

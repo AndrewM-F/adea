@@ -347,33 +347,40 @@ function ManagerChoiceSection(props: {
       bodyLayout="content"
       data-manager-choice
     >
-      <div class="grid gap-2 sm:grid-cols-2" role="list" aria-label="Your machines">
-        <For each={props.choice.candidates}>
-          {(candidate) => (
-            <Item
-              role="listitem"
-              variant="outline"
-              data-manager-candidate={candidate.deviceId}
-              trailing={
-                outdated().has(candidate.deviceId) ? (
-                  <Badge variant="warning">Update first</Badge>
-                ) : undefined
-              }
-            >
-              <Checkbox
-                checked={chosen().has(candidate.deviceId)}
-                disabled={saving()}
-                onChange={() => {
-                  const next = new Set(chosen())
-                  if (!next.delete(candidate.deviceId)) next.add(candidate.deviceId)
-                  setChosen(next)
-                }}
-                label={name(candidate.deviceId)}
-                description={detail(candidate.deviceId) ?? undefined}
-              />
-            </Item>
-          )}
-        </For>
+      <div class="@container">
+        <div class="grid grid-cols-1 gap-2 @lg:grid-cols-2" role="list" aria-label="Your machines">
+          <For each={props.choice.candidates}>
+            {(candidate) => (
+              <Item
+                role="listitem"
+                variant="outline"
+                data-manager-candidate={candidate.deviceId}
+                trailing={
+                  outdated().has(candidate.deviceId) ? (
+                    <Badge variant="warning">Update first</Badge>
+                  ) : undefined
+                }
+              >
+                <Checkbox
+                  class="min-w-0"
+                  checked={chosen().has(candidate.deviceId)}
+                  disabled={saving()}
+                  onChange={() => {
+                    const next = new Set(chosen())
+                    if (!next.delete(candidate.deviceId)) next.add(candidate.deviceId)
+                    setChosen(next)
+                  }}
+                  label={
+                    <span class="line-clamp-1 break-all" title={name(candidate.deviceId)}>
+                      {name(candidate.deviceId)}
+                    </span>
+                  }
+                  description={detail(candidate.deviceId) ?? undefined}
+                />
+              </Item>
+            )}
+          </For>
+        </div>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <EmptyDescription role="status">{summary()}</EmptyDescription>
@@ -749,8 +756,15 @@ function RuntimeNodesContent(props: {
         <Show when={relayMachinesByNode().get(node.id)?.genesis}>
           <EmptyDescription class="basis-full">{GENESIS_REVOKE_WARNING}</EmptyDescription>
         </Show>
-        <Button size="sm" variant="destructive" disabled={busy()} onClick={() => void revoke(node)}>
-          Revoke {node.displayName}
+        <Button
+          size="sm"
+          variant="destructive"
+          class="max-w-full"
+          title={`Revoke ${node.displayName}`}
+          disabled={busy()}
+          onClick={() => void revoke(node)}
+        >
+          <span class="min-w-0 truncate">Revoke {node.displayName}</span>
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setConfirmingRevoke(undefined)}>
           Cancel
@@ -794,18 +808,21 @@ function RuntimeNodesContent(props: {
     return (
       <li class="flex flex-col gap-2 px-3 py-2" data-machine-path={node.id}>
         <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <span class="flex min-w-0 flex-1 items-center gap-2">
+          <span class="flex min-w-0 max-w-full flex-auto items-center gap-2">
             <span class="truncate text-sm" title={label()}>
               {label()}
             </span>
             <StatusChip label={pathStatus(node).label} tone={pathStatus(node).tone} />
             <Show when={detail()}>
-              <span class="min-w-0 truncate text-xs text-muted-foreground" title={detail()}>
+              <span
+                class="min-w-0 flex-1 truncate text-xs text-muted-foreground contain-inline-size"
+                title={detail()}
+              >
                 {detail()}
               </span>
             </Show>
           </span>
-          <span class="ms-auto flex shrink-0 items-center gap-1">
+          <span class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
             {revokeButton(node, `${label()} on ${machineTitle()}`)}
             {forgetButton(`${label()} on ${machineTitle()}`, [node])}
           </span>
@@ -823,14 +840,17 @@ function RuntimeNodesContent(props: {
         const offline = () => entry.status !== 'online' && entry.status !== 'here'
         return (
           <li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
-            <span class="flex min-w-0 flex-1 items-center gap-2">
+            <span class="flex min-w-0 max-w-full flex-auto items-center gap-2">
               <span class="truncate text-sm">{kind().label}</span>
               <StatusChip label={status().label} tone={status().tone} />
-              <span class="min-w-0 truncate text-xs text-muted-foreground" title={entry.title}>
+              <span
+                class="min-w-0 flex-1 truncate text-xs text-muted-foreground contain-inline-size"
+                title={entry.title}
+              >
                 {entry.title}
               </span>
             </span>
-            <span class="ms-auto flex shrink-0 items-center gap-1">
+            <span class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
               <Show when={offline() && entry.status !== 'revoked' && props.directory?.reconnect}>
                 <Button
                   size="sm"
@@ -906,7 +926,15 @@ function RuntimeNodesContent(props: {
             {/* The same chips as the directory's rows: how it is connected, and its install. */}
             <Show when={!paths()}>
               <Badge variant="outline">Adea Connect</Badge>
-              <Show when={install()}>{(label) => <Badge variant="outline">{label()}</Badge>}</Show>
+              <Show when={install()}>
+                {(label) => (
+                  <Badge variant="outline" class="min-w-0 max-w-full shrink">
+                    <span class="min-w-0 truncate" title={label()}>
+                      {label()}
+                    </span>
+                  </Badge>
+                )}
+              </Show>
             </Show>
             <Show when={machine.guessed}>
               <Badge
@@ -976,14 +1004,14 @@ function RuntimeNodesContent(props: {
       >
         <Show when={renaming() === node.id}>
           <form
-            class="flex items-center gap-2"
+            class="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault()
               void rename(node)
             }}
           >
             <Input
-              class="h-8 w-56"
+              class="h-8 w-56 max-w-full"
               aria-label={`New name for ${node.displayName}`}
               maxlength={120}
               value={draftName()}
@@ -1023,7 +1051,9 @@ function RuntimeNodesContent(props: {
       <AlertDialogContent>
         <AlertDialogHeader class="min-w-0">
           <AlertDialogTitle>
-            <span class="block truncate">Forget {forgetting()?.title}?</span>
+            <span class="block truncate leading-tight" title={forgetting()?.title}>
+              Forget {forgetting()?.title}?
+            </span>
           </AlertDialogTitle>
           <AlertDialogDescription>
             {forgetting()?.nodes.some((node) => node.pairingState !== 'revoked')
@@ -1441,7 +1471,7 @@ function RuntimeConnectionDetails(props: {
             <For each={detail()}>
               {([label, value]) => (
                 <div class="flex items-baseline gap-6 py-1">
-                  <dt class="w-44 shrink-0 text-muted-foreground">{label}</dt>
+                  <dt class="w-2/5 max-w-44 shrink-0 text-muted-foreground">{label}</dt>
                   <dd class="min-w-0 truncate" title={value}>
                     {value}
                   </dd>

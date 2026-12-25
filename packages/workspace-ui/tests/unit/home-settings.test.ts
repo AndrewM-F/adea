@@ -39,6 +39,9 @@ const context = (theme: 'dark' | 'light', hasUpload = false) => ({
   hasUpload,
 })
 
+const accounts = (count: number, kind: 'subscription' | 'api_credits' = 'subscription') =>
+  Array.from({ length: count }, () => ({ kind }))
+
 describe('home settings', () => {
   test("defaults to the theme's color, with each theme's first scene ready, dimmed 20%", () => {
     expect(defaultHomeSettings.background).toBe('color')
@@ -356,10 +359,14 @@ describe('usage gauges', () => {
 
   test('the hidden count is in subscriptions, not gauge rows', () => {
     // Six subscriptions in gauges: four to a row. One visible row shows four; two stay hidden.
-    expect(6 - homeUsageShown('gauges', 6, 1)).toBe(2)
-    expect(homeUsageShown('gauges', 6, 2)).toBe(6)
-    expect(homeUsageShown('gauges', 3, 1)).toBe(3)
-    expect(6 - homeUsageShown('bars', 6, 2)).toBe(4)
+    expect(6 - homeUsageShown('gauges', accounts(6), 1)).toBe(2)
+    expect(homeUsageShown('gauges', accounts(6), 2)).toBe(6)
+    expect(homeUsageShown('gauges', accounts(3), 1)).toBe(3)
+    expect(6 - homeUsageShown('bars', accounts(6), 2)).toBe(4)
+    // API credits have rows of their own under the subscriptions.
+    const both = [...accounts(4), ...accounts(2, 'api_credits')]
+    expect(homeUsageShown('gauges', both, 1)).toBe(6)
+    expect(homeUsageShown('bars', both, 1)).toBe(2)
   })
 
   test('gauges show a short label: plan or provider plus window, about nine characters', () => {

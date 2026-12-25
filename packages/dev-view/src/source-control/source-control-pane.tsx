@@ -1274,6 +1274,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 variant="ghost"
                 size="icon-xs"
                 aria-label="Commit"
+                data-in-more-actions={props.indexOnly ? undefined : 'commit'}
                 tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
                 disabled={!canCommit()}
                 onClick={() => void run('commit', commitStaged)}
@@ -1299,6 +1300,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
               variant="ghost"
               size="icon-xs"
               aria-label="Refresh changes"
+              data-in-more-actions={props.indexOnly ? undefined : 'refresh'}
               tooltip="Refresh"
               onClick={() => void refresh()}
             >

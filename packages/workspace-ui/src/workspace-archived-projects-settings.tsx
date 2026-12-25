@@ -85,7 +85,9 @@ export function WorkspaceArchivedProjectsSettings(props: {
                   {(project) => (
                     <li class="flex flex-col gap-2">
                       <div class="flex items-center justify-between gap-2">
-                        <span>{project.name}</span>
+                        <span class="min-w-0 truncate" title={project.name}>
+                          {project.name}
+                        </span>
                         <Show when={target()?.id !== project.id}>
                           <Button
                             variant="outline"
@@ -111,7 +113,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
                             role="group"
                             aria-label="Restore project"
                           >
-                            <p>Restore {captured().name}?</p>
+                            <p class="wrap-anywhere">Restore {captured().name}?</p>
                             <ul
                               class="flex list-disc flex-col gap-1 ps-5"
                               aria-label="Restore consequences"

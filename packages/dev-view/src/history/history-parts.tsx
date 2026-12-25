@@ -102,17 +102,19 @@ export function ResultRow(props: {
       }
     >
       <div class="flex min-w-0 flex-col gap-1.5">
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-x-2">
           <Badge variant="outline">{KIND_LABELS[props.row.kind]}</Badge>
           <Show when={props.row.occurredAt}>
             {(at) => (
               <Text variant="caption" tone="muted" class="ms-auto">
-                <time datetime={at()}>{formatRelativeTime(at(), props.nowMs)}</time>
+                <time class="whitespace-nowrap" datetime={at()}>
+                  {formatRelativeTime(at(), props.nowMs)}
+                </time>
               </Text>
             )}
           </Show>
         </div>
-        <div class="line-clamp-3">
+        <div class="line-clamp-3 wrap-anywhere">
           <Text as="span" variant="body">
             <Highlighted text={props.row.preview} query={props.query} />
           </Text>

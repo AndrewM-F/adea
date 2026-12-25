@@ -115,7 +115,11 @@ function NewWorktreeForm(
           settle(props.onSubmit)
         }}
       >
-        <PopoverTitle>New worktree in {props.target.projectName}</PopoverTitle>
+        <PopoverTitle>
+          <span class="block truncate" title={`New worktree in ${props.target.projectName}`}>
+            New worktree in {props.target.projectName}
+          </span>
+        </PopoverTitle>
         <div class="flex flex-col gap-1.5">
           <Label for={nameId}>Branch name</Label>
           <Input

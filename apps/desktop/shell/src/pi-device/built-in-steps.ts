@@ -1,23 +1,17 @@
 // What a built-in automation's agent step does (adea#446). The morning brief and the check-ins run
 // on their own, on content the person never looked at first, so no harness, shell, browser or Dev
 // session is ever started for them, whatever their stored definition says. Each result is composed
-// here from the inputs the step declares: the brief's connected sources, and the check's own typed
-// answer for a check-in. The person's own automations are not handled here.
+// here: the brief from the connected apps the shell reads itself (morning-brief.ts), and a check-in
+// from the check's own typed answer. The person's own automations are not handled here.
 import { isRecord } from './local-credentials'
 import type { AutomationRunEvidence } from './local-automations'
+import { readBriefSources, writeBrief, type BriefRead } from './morning-brief'
 
 type OutputField = Readonly<{
   name: string
   type: 'string' | 'number' | 'boolean'
   required: boolean
 }>
-
-/**
- * The connected apps the morning brief may read. Adea has no connector that serves one yet, so the
- * brief has nothing to read and ends before any work. A source added here must be a reader the
- * shell calls itself: never a tool handed to an agent.
- */
-export const BRIEF_SOURCES: readonly string[] = Object.freeze([])
 
 export type BuiltInStepResult =
   | Readonly<{
@@ -47,12 +41,39 @@ function declaredOnly(
   return output
 }
 
-function brief(fields: readonly OutputField[] | undefined): BuiltInStepResult {
-  const nothing = 'No apps are connected, so there was nothing to read. No agent was started.'
-  const output = fields && declaredOnly(fields, { connected: false })
-  return output && 'connected' in output
-    ? { outcome: 'succeeded', summary: nothing, output }
-    : refused('STEP_NO_SOURCES', nothing)
+async function brief(
+  fields: readonly OutputField[] | undefined,
+  read: BriefRead
+): Promise<BuiltInStepResult> {
+  // Nothing is read for a definition that could not carry the answer.
+  const nothing = fields && declaredOnly(fields, { connected: false })
+  if (!nothing || !('connected' in nothing))
+    return refused('STEP_NO_SOURCES', 'This brief declares an output ADEA does not write.')
+  const unread = refused('STEP_SOURCES_UNREAD', 'The connected apps did not answer.')
+  let sources
+  try {
+    sources = await readBriefSources(read)
+  } catch {
+    return unread
+  }
+  if (sources.accounts.size === 0)
+    return sources.unread.length > 0
+      ? unread
+      : {
+          outcome: 'succeeded',
+          summary: 'No apps are connected, so there was nothing to read. No agent was started.',
+          output: nothing,
+        }
+  const text = await writeBrief(read, sources)
+  if (text === undefined) return unread
+  const output = declaredOnly(fields, { connected: true, brief: text })
+  return output && 'brief' in output
+    ? {
+        outcome: 'succeeded',
+        summary: 'Written from the connected apps. No agent was started.',
+        output,
+      }
+    : refused('STEP_OUTPUT_INVALID', 'This brief declares an output ADEA does not write.')
 }
 
 function checkIn(
@@ -98,13 +119,14 @@ function checkIn(
     : refused('STEP_OUTPUT_INVALID', 'This check-in declares an output ADEA does not write.')
 }
 
-/** Settles one agent step of a built-in automation. It never starts anything. */
-export function runBuiltInStep(
+/** Settles one agent step of a built-in automation. `read` is all it may do: nothing is started. */
+export async function runBuiltInStep(
   builtIn: string,
   claim: Readonly<{ runId: string; stepId: string; output?: readonly OutputField[] }>,
-  steps: AutomationRunEvidence['steps']
-): BuiltInStepResult {
-  if (builtIn === 'morning-brief' && claim.stepId === 'brief') return brief(claim.output)
+  steps: AutomationRunEvidence['steps'],
+  read: BriefRead
+): Promise<BuiltInStepResult> {
+  if (builtIn === 'morning-brief' && claim.stepId === 'brief') return brief(claim.output, read)
   if (builtIn === 'check-ins' && claim.stepId === 'check-in')
     return checkIn(claim.runId, claim.output, steps)
   return refused('STEP_NOT_ALLOWED', 'A built-in automation cannot start an agent.')

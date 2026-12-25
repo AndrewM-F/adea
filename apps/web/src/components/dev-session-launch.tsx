@@ -276,7 +276,7 @@ export function DevSessionLaunch(
   return (
     // Laid out like Agent view's new conversation: one question over a centered composer.
     <section
-      class="flex h-full w-full min-w-0 flex-col items-center justify-center gap-3.5 overflow-y-auto px-4 py-10 sm:px-10 sm:pb-20"
+      class="flex h-full w-full min-w-0 flex-col items-center justify-center-safe gap-3.5 overflow-y-auto px-4 py-10 sm:px-10 sm:pb-20"
       aria-label="New conversation"
       data-dev-session-launch=""
     >
@@ -368,7 +368,7 @@ export function DevSessionLaunch(
         {/* ComposerSurface.ContextStrip + BranchToolbar: where the agent runs. */}
         <div
           data-slot="composer-context-strip"
-          class="flex w-full items-center gap-3 px-2 pt-1 text-sm text-muted-foreground"
+          class="flex flex-wrap w-full items-center gap-3 px-2 pt-1 text-sm text-muted-foreground"
         >
           <span class="inline-flex items-center gap-1.5">
             <Monitor class="size-4" aria-hidden="true" />
@@ -376,7 +376,7 @@ export function DevSessionLaunch(
           </span>
           <Show when={props.projectName}>
             {(name) => (
-              <span class="inline-flex min-w-0 items-center gap-1.5" title={name()}>
+              <span class="inline-flex max-w-60 min-w-0 items-center gap-1.5" title={name()}>
                 <FolderOpen class="size-4 shrink-0" aria-hidden="true" />
                 <span class="truncate">{name()}</span>
               </span>
@@ -384,7 +384,7 @@ export function DevSessionLaunch(
           </Show>
           <Show when={props.branch}>
             {(branch) => (
-              <span class="inline-flex min-w-0 items-center gap-1.5" title={branch()}>
+              <span class="inline-flex max-w-60 min-w-0 items-center gap-1.5" title={branch()}>
                 <GitBranch class="size-4 shrink-0" aria-hidden="true" />
                 <span class="truncate">{branch()}</span>
               </span>

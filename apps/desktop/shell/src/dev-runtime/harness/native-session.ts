@@ -782,6 +782,30 @@ export function openCodeServesOnPort(version: string | undefined): boolean {
   return version !== undefined && /^(?:opencode )?v?1\.\d+\.\d+/i.test(version.trim())
 }
 
+/** The variable each family reads its server password from, and the version its ACP mode uses it from. */
+const ACP_SERVER_PASSWORD: Readonly<Record<string, readonly [string, number, number, number]>> = {
+  opencode: ['OPENCODE_SERVER_PASSWORD', 1, 14, 34],
+  // Kilo is built on OpenCode, with its own names and versions.
+  kilo: ['KILO_SERVER_PASSWORD', 7, 4, 0],
+}
+
+/**
+ * The variable that sets the password of the loopback server a family's ACP mode calls, for the
+ * versions whose ACP mode uses it. The major version must match.
+ */
+export function acpServerPasswordVariable(
+  family: string | undefined,
+  version: string | undefined
+): string | undefined {
+  const known = family === undefined ? undefined : ACP_SERVER_PASSWORD[family]
+  const found = /^(?:[a-z]+ )?v?(\d+)\.(\d+)\.(\d+)/i.exec(version?.trim() ?? '')
+  if (!known || !found) return undefined
+  const [name, major, minor, patch] = known
+  const at = [Number(found[1]), Number(found[2]), Number(found[3])] as const
+  const sends = at[0] === major && (at[1] > minor || (at[1] === minor && at[2] >= patch))
+  return sends ? name : undefined
+}
+
 /** The `Authorization` header for an OpenCode server behind `OPENCODE_SERVER_PASSWORD`. */
 export function openCodeAuthorization(password: string, username = 'opencode'): string {
   return `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`

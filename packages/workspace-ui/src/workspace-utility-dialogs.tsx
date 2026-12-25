@@ -497,6 +497,7 @@ export function WorkspaceSearchDialog(props: {
               return (
                 <CommandItem
                   value={entry.key}
+                  title={result().label}
                   onSelect={() => select(result())}
                   onPointerEnter={() => {
                     const id = channelId()
@@ -508,9 +509,11 @@ export function WorkspaceSearchDialog(props: {
                   }}
                 >
                   {searchResultIcon(result().kind)}
-                  <span>
-                    <strong class="font-semibold">{result().label}</strong>{' '}
-                    <small class="text-xs text-muted-foreground">{result().secondary}</small>
+                  <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
+                    <strong class="truncate font-semibold">{result().label}</strong>{' '}
+                    <small class="min-w-1/4 flex-1 truncate text-xs text-muted-foreground">
+                      {result().secondary}
+                    </small>
                   </span>
                 </CommandItem>
               )

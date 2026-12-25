@@ -232,7 +232,7 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
     expect(running.result?.state).toBe('running')
     const after = await relay.snapshot(scope)
     expect(running.result).toEqual(after)
-    expect(running.transactions).toBe(1)
+    expect(running.transactions).toBe(0)
     expect(running.statements).toBeLessThanOrEqual(1 + STATEMENT_BUDGET)
   })
 })

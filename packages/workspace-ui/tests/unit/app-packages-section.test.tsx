@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
+const { recordedTitles, recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { AppPackagesSection } = await import('../../src/app-packages-section')
 const { appPackageFailureCopy, appPermissionCopy, formatAppSize } =
@@ -235,6 +235,8 @@ test('a refusal toasts plain copy and changes nothing', async () => {
   expect(recordedTitles().join(' ')).toContain("The download didn't match the app list.")
 })
 
+const recordedDetails = () => recordedToasts.map((entry) => entry.description).join(' ')
+
 test('sources that are not ready, revocations and search are shown', async () => {
   const { service } = fakeService({
     sources: [
@@ -245,8 +247,10 @@ test('sources that are not ready, revocations and search are shown', async () =>
   })
   dispose = render(() => <AppPackagesSection service={service} search="zzz" />, document.body)
   await settle()
-  expect(text()).toContain('Team apps needs a token.')
-  expect(text()).toContain('dev.example.old was removed by its publisher: security issue.')
+  expect(recordedDetails()).toContain('Team apps needs a token.')
+  expect(recordedDetails()).toContain(
+    'dev.example.old was removed by its publisher: security issue.'
+  )
   expect(text()).toContain('No apps to install match this search.')
 })
 
@@ -349,7 +353,7 @@ test('the Community section waits for its catalog, and search covers it', async 
   dispose = render(() => <AppPackagesSection service={first.service} search="" />, document.body)
   await settle()
   expect(document.querySelector('[data-app-packages-community]')).toBeNull()
-  expect(text()).toContain("Community couldn't be reached.")
+  expect(recordedDetails()).toContain("Community couldn't be reached.")
   dispose()
   document.body.innerHTML = ''
   const second = fakeService(COMMUNITY_READY)

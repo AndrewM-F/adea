@@ -232,7 +232,9 @@ export function ResourceSettings(props: {
           <For each={prefs().protectedExecutables}>
             {(name) => (
               <li class="dev-resources__chip">
-                <span class="dev-resources__code">{name}</span>
+                <span class="dev-resources__code" title={name}>
+                  {name}
+                </span>
                 <ActionButton
                   type="button"
                   variant="ghost"

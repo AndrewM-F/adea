@@ -58,6 +58,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from './schema'
+import { isReadSnapshot } from './transactions'
 
 /** Loose structural database surface: the full node or an open transaction. */
 export type GroupStoreDatabase = {
@@ -242,17 +243,42 @@ function byChannel<Row extends { channelId: string }>(rows: readonly Row[]): Map
  * is also the lock order), then one read resolves the home workspace of the Agents those grants
  * name. Grants are matched per channel, so a grant id reused by another group never binds here.
  * Every requested id maps to a roster, empty when the group has no admission.
+ *
+ * Inside one read snapshot these rows cannot change, so a second unlocked read of the same groups
+ * reuses the first answer. A roster holds grant windows, not decisions: each caller still judges
+ * them at its own time. A write fence, and any read outside a snapshot, reads afresh.
  */
-export async function loadGroupRosters(
+export function loadGroupRosters(
   database: GroupStoreDatabase,
   workspaceId: string,
   channelIds: readonly string[],
   options: Readonly<{ forUpdate?: boolean }> = {}
-): Promise<Map<string, readonly GroupAdmission[]>> {
+): Promise<ReadonlyMap<string, readonly GroupAdmission[]>> {
   const ids = [...new Set(channelIds)]
+  if (options.forUpdate || !isReadSnapshot(database))
+    return readGroupRosters(database, workspaceId, ids, options.forUpdate ?? false)
+  let rosters = snapshotRosters.get(database)
+  if (!rosters) snapshotRosters.set(database, (rosters = new Map()))
+  const key = JSON.stringify([workspaceId, ids.toSorted()])
+  let read = rosters.get(key)
+  if (!read) rosters.set(key, (read = readGroupRosters(database, workspaceId, ids, false)))
+  return read
+}
+
+/** Rosters already read inside one snapshot transaction, by workspace and groups. */
+const snapshotRosters = new WeakMap<
+  object,
+  Map<string, Promise<ReadonlyMap<string, readonly GroupAdmission[]>>>
+>()
+
+async function readGroupRosters(
+  database: GroupStoreDatabase,
+  workspaceId: string,
+  ids: readonly string[],
+  forUpdate: boolean
+): Promise<ReadonlyMap<string, readonly GroupAdmission[]>> {
   const rosters = new Map<string, GroupAdmission[]>(ids.map((id) => [id, []]))
   if (!ids.length) return rosters
-  const forUpdate = options.forUpdate ?? false
   const admissionQuery = database
     .select()
     .from(groupAdmissions)

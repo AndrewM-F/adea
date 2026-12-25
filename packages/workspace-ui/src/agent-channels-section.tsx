@@ -127,6 +127,7 @@ export function AgentChannelsSection(props: {
         <For each={PROVIDERS}>
           {(provider) => (
             <ItemGroupEntry
+              stackTrailing
               data-channel={provider}
               media={<ServiceMark serviceId={provider} name={MESSAGING_PROVIDER_NAMES[provider]} />}
               trailing={

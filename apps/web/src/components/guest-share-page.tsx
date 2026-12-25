@@ -162,7 +162,9 @@ export function GuestSharePage() {
               <div class="flex flex-col gap-4" data-guest-share-page="">
                 <p class="auth-eyebrow">Shared from ADEA</p>
                 <Heading as="h1" size="display" id="guest-share-title">
-                  {view().snapshot.title}
+                  <span class="block truncate" title={view().snapshot.title}>
+                    {view().snapshot.title}
+                  </span>
                 </Heading>
                 <Text tone="muted">
                   {view().snapshot.sharedBy} shared these messages with you, read-only, until{' '}

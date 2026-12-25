@@ -13,7 +13,12 @@ import type {
   AccountDirectoryPageInput,
 } from '@adea-ai/types/account-directory'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { accountQueryKeys, accountQueryOptions, useQueries } from '@adea-ai/data'
+import {
+  accountQueryKeys,
+  accountQueryOptions,
+  attendedRefetchInterval,
+  useQueries,
+} from '@adea-ai/data'
 import { clearPrincipalScopedQueryData } from '@adea-ai/data/events'
 import { QueryClient, useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from 'solid-js'
@@ -165,7 +170,7 @@ export function directoryErrorCopy(error: unknown): string {
 type PageOptions<Page> = {
   queryKey: readonly unknown[]
   queryFn: () => Promise<Page>
-  refetchInterval?: number
+  refetchInterval?: () => number
 }
 
 export type AccountListPages<Row> = Readonly<{
@@ -400,7 +405,7 @@ export function createAccountInboxPages(
     baseInput,
     (input) => ({
       ...accountQueryOptions.inbox(client, { limit: ACCOUNT_DIRECTORY_PAGE_SIZE, ...input }),
-      refetchInterval: ACCOUNT_INBOX_REFETCH_INTERVAL_MS,
+      refetchInterval: attendedRefetchInterval(ACCOUNT_INBOX_REFETCH_INTERVAL_MS),
     }),
     (page) => page.conversations,
     options.queryClient ?? useQueryClient()

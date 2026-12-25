@@ -13,6 +13,8 @@
   --auth-panel-shadow: var(--shadow-xl);
 
   display: grid;
+  /* The column is the window's width at most, never the widest line in the panel. */
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100svh;
   place-items: center;
   padding: 1.5rem;
@@ -29,6 +31,8 @@
   border-radius: var(--radius-lg);
   background: var(--auth-surface);
   box-shadow: var(--auth-panel-shadow);
+  /* A workspace name, an email or a link without spaces breaks instead of leaving the panel. */
+  overflow-wrap: anywhere;
 }
 
 .auth-eyebrow {
@@ -92,5 +96,12 @@
     min-height: 100svh;
     border: 0;
     border-radius: 0;
+  }
+}
+
+/* The smallest phones: a one-line button at the largest text size needs the room. */
+@media (max-width: 22rem) {
+  .auth-panel {
+    padding-inline: 1rem;
   }
 }

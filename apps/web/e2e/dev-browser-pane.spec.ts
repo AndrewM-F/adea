@@ -22,6 +22,9 @@ const toasts = (page: import('@playwright/test').Page) =>
   page.getByRole('region', { name: 'Notifications' })
 const errorToasts = (page: import('@playwright/test').Page) =>
   toasts(page).locator('[data-type="error"]')
+/** What a submitted annotation was saved as. */
+const annotationToast = (page: import('@playwright/test').Page) =>
+  toasts(page).locator('[data-type="success"]').filter({ hasText: 'bound to screenshot' })
 
 async function openBrowserMenu(pane: import('@playwright/test').Locator, menu: BrowserMenu) {
   await pane.getByRole('button', { name: menu, exact: true }).click()
@@ -984,9 +987,7 @@ test('BrowserPane can annotate a visible frame while the lane is agent-owned', a
   await dragRegion(page, surface, { x: 0.2, y: 0.2 }, { x: 0.6, y: 0.5 })
   await annotate.getByRole('button', { name: 'Submit annotation' }).click()
 
-  await expect(annotate.getByRole('status', { name: 'Annotation result' })).toContainText(
-    'annotation 00000000'
-  )
+  await expect(annotationToast(page)).toContainText('annotation 00000000')
   const commands = await annotateCommands(page)
   expect(commands).toHaveLength(1)
   expect(commands[0].resource).toEqual({
@@ -1046,7 +1047,7 @@ test('BrowserPane submits a dragged region bound to lane, target, and generation
       }),
     deferredId
   )
-  const result = annotate.getByRole('status', { name: 'Annotation result' })
+  const result = annotationToast(page)
   await expect(result).toContainText('annotation 00000000')
   await expect(result).toContainText('screenshot 00000000')
   await expect(result.locator('img')).toHaveCount(0)
@@ -1220,7 +1221,7 @@ test('BrowserPane discards a late annotation completion after the canonical sess
     requestId
   )
 
-  await expect(pane.getByRole('status', { name: 'Annotation result' })).toHaveCount(0)
+  await expect(annotationToast(page)).toHaveCount(0)
   await expect(errorToasts(page)).toHaveCount(0)
 })
 
@@ -1493,15 +1494,9 @@ test('BrowserPane and ResourcesPane project the shared UI, Content, and Code fon
   // Notes annotate a point in the frame; text alone is not an annotation.
   await surface.click({ position: { x: 40, y: 40 } })
   const note = annotate.getByRole('textbox', { name: 'Note text' })
-  await note.fill('This annotation uses readable content typography.')
+  await note.fill('A note on this point.')
   await note.press('Enter')
-  const annotation = annotate.getByRole('status', {
-    name: 'Annotation result',
-  })
-  await expect(annotation).toBeVisible()
-  await expectFontLoaded(page, 'Geist')
-  await expect(annotation).toHaveCSS('font-size', '18px')
-  await expect(annotation).toHaveCSS('font-family', /Geist/)
+  await expect(annotationToast(page)).toBeVisible()
 
   const smallerCodeSettings = {
     ...settings,
@@ -1509,12 +1504,10 @@ test('BrowserPane and ResourcesPane project the shared UI, Content, and Code fon
   } as const
   await page.evaluate((fonts) => window.browserPaneHarness.setFonts(fonts), smallerCodeSettings)
   await expect(inspection).toHaveCSS('font-size', '12px')
-  await expect(annotation).toHaveCSS('font-size', '18px')
   await devTool(pane, 'Lanes and ports')
   await expect(uiRow).toHaveCSS('font-size', '24px')
 
   await page.evaluate(() => window.browserPaneHarness.resetFonts())
-  await expect(annotation).toHaveCSS('font-size', '14px')
   await expect(uiRow).toHaveCSS('font-size', '12px')
 
   const resources = await mountResourcesPane(page)

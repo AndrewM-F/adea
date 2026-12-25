@@ -94,7 +94,9 @@ export function CommitsList(props: {
                     {/* The row-title scale every other list row uses (the
                        sidebar's commit rows ride Button sm's text-xs), not the
                        app's 16px base. */}
-                    <span class="dev-scm-truncate text-xs">{commit.headline}</span>
+                    <span class="dev-scm-truncate text-xs" title={commit.headline}>
+                      {commit.headline}
+                    </span>
                     <span class="dev-scm-caption">
                       {commit.authorLogin ?? commit.authorName ?? 'Unknown author'} ·{' '}
                       {relativeTime(commit.committedAt, props.now)}
@@ -216,7 +218,7 @@ export function ChecksView(props: {
               <RollupChip state={entry.checks} compact />
               <span class="flex min-w-0 flex-col items-start">
                 <span class="dev-scm-truncate">{entry.headline}</span>
-                <span class="dev-scm-caption">
+                <span class="dev-scm-caption dev-scm-truncate">
                   {shortSha(entry.sha)} · {relativeTime(entry.committedAt, props.now)} ·{' '}
                   {rollupLabel[entry.checks]}
                 </span>
@@ -228,7 +230,7 @@ export function ChecksView(props: {
       <div class="dev-scm-checks__run">
         <div class="dev-scm-header__row">
           <div class="flex min-w-0 flex-1 flex-col">
-            <Heading as="h2" size="subsection">
+            <Heading as="h2" size="subsection" data-scm-title="">
               {[
                 summary().failing ? `${summary().failing} failing` : '',
                 summary().passing ? `${summary().passing} passing` : '',
@@ -246,7 +248,7 @@ export function ChecksView(props: {
                 />
               </Show>
             </Heading>
-            <span class="dev-scm-caption">
+            <span class="dev-scm-caption dev-scm-truncate" title={commit()?.headline}>
               On <span class="dev-scm-mono">{shortSha(sha())}</span>
               {commit() ? ` · ${commit()!.headline}` : ''}
               {runTiming(checks() ?? [], props.now)
@@ -310,8 +312,15 @@ export function ChecksView(props: {
                       })}
                     >
                       <StatusChip tone={tone().tone} label={tone().label} />
-                      <span class="dev-scm-mono dev-scm-truncate">{check.name}</span>
-                      <span class="dev-scm-caption dev-scm-truncate">{check.title ?? ''}</span>
+                      <span class="dev-scm-mono dev-scm-truncate" title={check.name}>
+                        {check.name}
+                      </span>
+                      <span
+                        class="dev-scm-caption dev-scm-truncate dev-scm-check__title"
+                        title={check.title}
+                      >
+                        {check.title ?? ''}
+                      </span>
                       <span class="dev-scm-caption">
                         {duration(check.startedAt, check.completedAt)}
                       </span>

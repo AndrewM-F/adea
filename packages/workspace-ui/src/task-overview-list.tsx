@@ -199,7 +199,7 @@ function TaskRowMenu(props: {
       <ContextMenuTrigger class="contents" data-task-row-menu={props.item.id}>
         {props.children}
       </ContextMenuTrigger>
-      <ContextMenuContent class="w-44">
+      <ContextMenuContent class="min-w-44">
         <ContextMenuItem onSelect={() => props.onOpen()}>Open</ContextMenuItem>
         <Show when={completable()}>
           <ContextMenuItem onSelect={() => void props.actions.complete?.(props.item)}>

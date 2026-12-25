@@ -124,8 +124,8 @@ export function VirtualSceneDispatch(props: {
         <Show
           when={open()}
           fallback={
-            <Button size="sm" variant="outline" onClick={begin}>
-              Message {leadName()}
+            <Button size="sm" variant="outline" class="min-w-0" onClick={begin}>
+              <span class="truncate">Message {leadName()}</span>
             </Button>
           }
         >
@@ -136,13 +136,14 @@ export function VirtualSceneDispatch(props: {
               value={draft()}
               onInput={(event) => setDraft(event.currentTarget.value)}
             />
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <Button
                 type="submit"
                 size="sm"
+                class="max-w-full min-w-0"
                 disabled={!draft().trim() || !readiness().canSend || createMessage.isPending}
               >
-                Send to {leadName()}
+                <span class="truncate">Send to {leadName()}</span>
               </Button>
               <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
                 Cancel

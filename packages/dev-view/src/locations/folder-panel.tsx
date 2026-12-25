@@ -39,11 +39,13 @@ function FolderText(props: { folder: FolderController; noticeKey: string }) {
     <>
       <Show when={props.folder.preview()}>
         {(preview) => (
-          <div class="px-3 pt-2">
-            <div class="flex items-center gap-2 text-xs">
-              <strong>{preview().title}</strong>
+          <div class="flex max-h-1/2 shrink-0 flex-col px-3 pt-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <strong class="max-w-full truncate" title={preview().title}>
+                {preview().title}
+              </strong>
               <Show when={preview().note}>
-                <span class="text-muted-foreground">{preview().note}</span>
+                <span class="min-w-0 text-muted-foreground">{preview().note}</span>
               </Show>
               <Button
                 type="button"
@@ -55,7 +57,7 @@ function FolderText(props: { folder: FolderController; noticeKey: string }) {
               </Button>
             </div>
             <pre
-              class="max-h-64 overflow-auto text-xs"
+              class="max-h-64 min-h-0 overflow-auto text-xs"
               aria-label={`${preview().title} (read only)`}
             >
               {preview().text}
@@ -76,9 +78,9 @@ export function LocationFilesPane(props: {
 }) {
   const folder = createController(props)
   return (
-    <section class="dev-pane-state" aria-label={`Files in ${props.label}`}>
+    <section class="dev-pane-state flex h-full flex-col" aria-label={`Files in ${props.label}`}>
       <div class="flex items-center gap-2 px-3 pt-2 text-xs text-muted-foreground">
-        <span>
+        <span class="min-w-0 truncate" title={`${props.label} /${folder.directory()}`}>
           {props.label} /{folder.directory()}
         </span>
         <Show when={folder.directory() !== ''}>
@@ -90,7 +92,7 @@ export function LocationFilesPane(props: {
           Refresh
         </Button>
       </div>
-      <ul class="px-1 text-sm">
+      <ul class="min-h-0 flex-auto overflow-y-auto px-1 text-sm">
         <For each={folder.entries()}>
           {(entry) => (
             <li>
@@ -98,11 +100,14 @@ export function LocationFilesPane(props: {
                 type="button"
                 size="sm"
                 variant="ghost"
+                class="max-w-full"
                 disabled={entry.kind === 'symlink' || entry.kind === 'other'}
                 title={KIND_LABEL[entry.kind]}
                 onClick={() => void folder.open(entry.name, entry.kind)}
               >
-                {entry.kind === 'directory' ? `${entry.name}/` : entry.name}
+                <span class="min-w-0 truncate" title={entry.name}>
+                  {entry.kind === 'directory' ? `${entry.name}/` : entry.name}
+                </span>
               </Button>
             </li>
           )}
@@ -129,7 +134,7 @@ export function LocationChangesPane(props: {
     return git && git !== 'not_git' ? git : undefined
   }
   return (
-    <section class="dev-pane-state" aria-label={`Changes in ${props.label}`}>
+    <section class="dev-pane-state flex h-full flex-col" aria-label={`Changes in ${props.label}`}>
       <Show
         when={folder.git() !== 'not_git'}
         fallback={
@@ -139,12 +144,18 @@ export function LocationChangesPane(props: {
         }
       >
         <div class="flex items-center gap-2 px-3 pt-2 text-xs text-muted-foreground">
-          <Show when={status()}>{(git) => <span>Branch {git().branch ?? 'detached'}</span>}</Show>
+          <Show when={status()}>
+            {(git) => (
+              <span class="min-w-0 truncate" title={git().branch ?? undefined}>
+                Branch {git().branch ?? 'detached'}
+              </span>
+            )}
+          </Show>
           <Button type="button" size="sm" variant="ghost" onClick={() => void folder.refresh()}>
             Refresh
           </Button>
         </div>
-        <ul class="px-1 text-sm">
+        <ul class="min-h-0 flex-auto overflow-y-auto px-1 text-sm">
           <For each={status()?.entries ?? []}>
             {(entry) => (
               <li>
@@ -152,14 +163,17 @@ export function LocationChangesPane(props: {
                   type="button"
                   size="sm"
                   variant="ghost"
+                  class="max-w-full"
                   onClick={() =>
                     void folder.showChange(entry.path, entry.index !== ' ' && entry.index !== '?')
                   }
                 >
-                  <span class="me-1 text-xs text-muted-foreground">
+                  <span class="me-1 shrink-0 text-xs text-muted-foreground">
                     {changeLabel(entry.index, entry.worktree)}
                   </span>
-                  {entry.path}
+                  <span class="min-w-0 truncate" title={entry.path}>
+                    {entry.path}
+                  </span>
                 </Button>
               </li>
             )}

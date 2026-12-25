@@ -15,6 +15,7 @@ import {
 } from '@adea-ai/auth/desktop'
 
 import { cloudFetch } from './cloud-fetch'
+import { readSettledCredential } from './desktop-auth-store'
 
 export type DesktopSessionRefreshResult =
   | Readonly<{ status: 'authenticated'; session: DesktopSession }>
@@ -33,6 +34,8 @@ export function createDesktopSessionRefresher(options: {
   shellOrigin: string
   load(): DesktopSession | null
   save(session: DesktopSession): void | Promise<void>
+  /** Waits for the store's queued writes, where it has any (Linux, Windows). */
+  flushed?: () => Promise<void>
   fetchImpl?: typeof fetch
   now?: () => number
   reuseMs?: number
@@ -44,6 +47,18 @@ export function createDesktopSessionRefresher(options: {
   let refreshed: Readonly<{ sessionId: string; credential: string; at: number }> | undefined
 
   const stored = (): DesktopSession | null => decodeDesktopSession(options.load())
+
+  /**
+   * What the store holds once its queued writes have landed. `undefined` when it could not be
+   * read, which is not proof of a sign-out.
+   */
+  async function settledSession(): Promise<DesktopSession | null | undefined> {
+    try {
+      return await readSettledCredential(options.flushed, stored)
+    } catch {
+      return undefined
+    }
+  }
 
   async function refreshStored(): Promise<DesktopSessionRefreshResult> {
     const current = stored()
@@ -75,11 +90,17 @@ export function createDesktopSessionRefresher(options: {
     if (response.ok) {
       const next = decodeDesktopSession(await response.json().catch(() => null))
       if (!next) return { status: 'offline' }
+      // A sign-out or another sign-in while Adea answered stands: the answer is not saved over it.
+      const kept = await settledSession()
+      if (kept === null) return { status: 'offline' }
+      if (kept && kept.credential !== current.credential) return replacement(kept)
       // Adea has retired the old credential: the new one is the answer even if the store refused
       // it, and the window saves it again (persistSession).
-      await Promise.resolve()
-        .then(() => options.save(next))
-        .catch(() => undefined)
+      try {
+        await options.save(next)
+      } catch {
+        // The answer stands without the save.
+      }
       refreshed = { sessionId: next.sessionId, credential: next.credential, at: now() }
       return { status: 'authenticated', session: next }
     }

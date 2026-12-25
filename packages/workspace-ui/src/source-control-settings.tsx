@@ -98,11 +98,11 @@ const newWorktreeKeys = (): readonly string[] =>
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback
 
-/** One line of muted text that never wraps; long values end in an ellipsis. */
+/** Muted text under a title. A sentence wraps; a path (`mono`) stays on one line with an ellipsis. */
 function Caption(props: { children: string; mono?: boolean; title?: string }) {
   return (
     <p
-      class={cn('truncate text-sm text-muted-foreground', { 'font-mono': props.mono })}
+      class={cn('text-sm text-muted-foreground', { 'truncate font-mono': props.mono })}
       title={props.title}
     >
       {props.children}
@@ -208,9 +208,9 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
     <div class="flex flex-col" data-slot="source-control">
       <SettingsSection title="Branch manager" bodyLayout="content">
         <div class="rounded-xl border border-border" data-slot="gitbutler-row">
-          <div class="flex items-center gap-3 p-4">
+          <div class="flex flex-wrap items-center gap-3 p-4">
             <GitButlerMark size={20} decorative class="size-5 shrink-0 rounded" />
-            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div class="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="text-sm font-medium">{'GitButler'}</span>
                 <SwitchCase>
@@ -274,7 +274,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                 </Match>
               </SwitchCase>
             </div>
-            <div class="shrink-0">
+            <div class="ms-auto shrink-0">
               <SwitchCase>
                 <Match when={installed()}>
                   <Button

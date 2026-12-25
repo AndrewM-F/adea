@@ -63,14 +63,24 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
   const [closeTarget, setCloseTarget] = createSignal<TerminalRecord>()
 
   return (
-    <section class="dev-location" aria-label={peerSessionTitle(props.target)}>
+    <section
+      class="dev-location flex h-full min-h-0 flex-col"
+      aria-label={peerSessionTitle(props.target)}
+    >
       <header class="flex flex-wrap items-center gap-2 px-3 py-2">
-        <strong>{props.target.session.title}</strong>
+        <strong class="max-w-full truncate" title={props.target.session.title}>
+          {props.target.session.title}
+        </strong>
         <span class="text-xs text-muted-foreground">on</span>
-        <Badge variant="outline" title="The machine this session runs on">
-          {props.target.machineTitle}
+        <Badge variant="outline" class="max-w-full" title="The machine this session runs on">
+          <span class="min-w-0 truncate" title={props.target.machineTitle}>
+            {props.target.machineTitle}
+          </span>
         </Badge>
-        <span class="text-xs text-muted-foreground" title="The project on that machine">
+        <span
+          class="max-w-full truncate text-xs text-muted-foreground"
+          title={props.target.projectName}
+        >
           {props.target.projectName}
         </span>
         <Show when={!operate()}>
@@ -165,36 +175,39 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
         </AlertDialogContent>
       </AlertDialog>
 
-      <Show
-        when={controller.selectedId()}
-        fallback={
-          <DevEmptyView
-            circumstance="no-terminal"
-            detail={`No terminal is open in this session on ${props.target.machineTitle}.`}
-            onNewTerminal={
-              operate() && !controller.busy() ? () => void controller.newTerminal() : undefined
-            }
-          />
-        }
-      >
-        {(terminalId) => (
-          <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
-            <RuntimeTerminalPane
-              runtime={props.runtime}
-              scope={props.target.scope}
-              runtimeSessionId={props.target.session.id}
-              worktreeId={props.target.session.worktreeId}
-              terminalId={terminalId()}
-              worktreeLabel={peerSessionTitle(props.target)}
-              capabilityStatus={props.capabilityStatus}
-              canAttach
-              canInput={operate()}
-              canManage={operate()}
-              onNewTerminal={() => void controller.newTerminal()}
+      {/* Takes what the header and the toolbar leave, so the last lines stay inside the pane. */}
+      <div class="min-h-0 flex-1">
+        <Show
+          when={controller.selectedId()}
+          fallback={
+            <DevEmptyView
+              circumstance="no-terminal"
+              detail={`No terminal is open in this session on ${props.target.machineTitle}.`}
+              onNewTerminal={
+                operate() && !controller.busy() ? () => void controller.newTerminal() : undefined
+              }
             />
-          </Loading>
-        )}
-      </Show>
+          }
+        >
+          {(terminalId) => (
+            <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
+              <RuntimeTerminalPane
+                runtime={props.runtime}
+                scope={props.target.scope}
+                runtimeSessionId={props.target.session.id}
+                worktreeId={props.target.session.worktreeId}
+                terminalId={terminalId()}
+                worktreeLabel={peerSessionTitle(props.target)}
+                capabilityStatus={props.capabilityStatus}
+                canAttach
+                canInput={operate()}
+                canManage={operate()}
+                onNewTerminal={() => void controller.newTerminal()}
+              />
+            </Loading>
+          )}
+        </Show>
+      </div>
     </section>
   )
 }

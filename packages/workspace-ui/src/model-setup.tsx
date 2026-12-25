@@ -111,10 +111,14 @@ export function ModelSetupLine(props: { setup: ModelSetup }) {
         <div
           role="status"
           data-model-setup={block().kind}
-          class="text-muted-foreground flex min-w-0 items-center gap-2 text-xs"
+          class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
         >
-          <span aria-hidden="true" class="bg-warning size-1.5 shrink-0 rounded-full" />
-          <span class="min-w-0 truncate">{block().text}</span>
+          <span class="flex max-w-full min-w-0 items-center gap-2">
+            <span aria-hidden="true" class="bg-warning size-1.5 shrink-0 rounded-full" />
+            <span class="min-w-0 truncate" title={block().text}>
+              {block().text}
+            </span>
+          </span>
           <Show when={block().action}>
             {(action) => (
               <Button

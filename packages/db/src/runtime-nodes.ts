@@ -15,6 +15,7 @@ import { appendWorkspaceEvent } from './transactions'
 import { runtimeNodeChallenges, runtimeNodeKeys, runtimeNodes, workspaces } from './schema'
 import type { JsonObject } from './schema'
 import { inTransaction } from './transactions'
+import { authorizationDecisionCte, type WorkspaceAuthorizationRecord } from './workspaces'
 
 export {
   runtimeNodeMachines,
@@ -734,45 +735,53 @@ export type RuntimeNodeListView = RuntimeNodeView & Readonly<{ machine: RuntimeN
  * against them), each with the machine it belongs to. The product list leaves forgotten nodes out.
  * `withKeys: false` leaves each node's keys empty and skips their query: the machine picker's
  * polled read (`relay/machines`, adea#292) shows no key.
+ * `decision` is the audit record of the check that allowed this read, written by its statement.
  */
 export async function listRuntimeNodesForUser(
   database: AgentHqDatabase,
   workspaceId: string,
-  options: Readonly<{ withKeys?: boolean }> = {}
+  options: Readonly<{ decision?: WorkspaceAuthorizationRecord; withKeys?: boolean }> = {}
 ): Promise<RuntimeNodeListView[]> {
-  // Two queries for the whole list. This used to select only ids and then
-  // re-read each node and its keys, so it cost 2N+1 round trips to assemble a
-  // list the caller already had every row for.
-  const rows = await database
-    .select()
-    .from(runtimeNodes)
-    .where(eq(runtimeNodes.workspaceId, workspaceId))
-    .orderBy(asc(runtimeNodes.pairedAt))
-  if (rows.length === 0) return []
-  const keys =
-    options.withKeys === false
-      ? []
-      : await listRuntimeNodeKeys(
-          database,
-          rows.map((row) => row.id)
-        )
+  // One statement for the whole list, keys included. It used to be 2N+1, then two.
+  const { decision } = options
+  const source = decision ? database.with(authorizationDecisionCte(database, decision)) : database
+  const rows: (typeof runtimeNodes.$inferSelect)[] = []
   const keysByNode = new Map<string, RuntimeNodeKeyRow[]>()
-  for (const row of rows) keysByNode.set(row.id, [])
-  for (const key of keys) keysByNode.get(key.runtimeNodeId)?.push(key)
+  if (options.withKeys === false) {
+    rows.push(
+      ...(await source
+        .select()
+        .from(runtimeNodes)
+        .where(eq(runtimeNodes.workspaceId, workspaceId))
+        .orderBy(asc(runtimeNodes.pairedAt)))
+    )
+  } else {
+    const joined = await source
+      .select({ key: runtimeNodeKeys, node: runtimeNodes })
+      .from(runtimeNodes)
+      .leftJoin(runtimeNodeKeys, eq(runtimeNodeKeys.runtimeNodeId, runtimeNodes.id))
+      .where(eq(runtimeNodes.workspaceId, workspaceId))
+      .orderBy(
+        asc(runtimeNodes.pairedAt),
+        asc(runtimeNodeKeys.role),
+        desc(runtimeNodeKeys.keyVersion)
+      )
+    for (const { key, node } of joined) {
+      let keys = keysByNode.get(node.id)
+      if (!keys) {
+        keysByNode.set(node.id, (keys = []))
+        rows.push(node)
+      }
+      if (key) keys.push(key)
+    }
+  }
+  if (rows.length === 0) return []
   const now = Date.now()
   const machines = runtimeNodeMachines(rows)
   return rows.map((row) => ({
     ...runtimeNodeView(row, keysByNode.get(row.id) ?? [], now),
     machine: machines.get(row.id) ?? { key: row.id, matchedBy: 'single' },
   }))
-}
-
-function listRuntimeNodeKeys(database: AgentHqDatabase, nodeIds: readonly string[]) {
-  return database
-    .select()
-    .from(runtimeNodeKeys)
-    .where(inArray(runtimeNodeKeys.runtimeNodeId, [...nodeIds]))
-    .orderBy(asc(runtimeNodeKeys.role), desc(runtimeNodeKeys.keyVersion))
 }
 
 /**

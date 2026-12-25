@@ -428,8 +428,10 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
         }
       >
         <span class="flex min-w-0 items-baseline gap-2">
-          <span class="truncate">{hostTitle(host)}</span>
-          <span class="truncate text-muted-foreground">{resolvedLabel(host)}</span>
+          <span class="max-w-full shrink-0 truncate" title={hostTitle(host)}>
+            {hostTitle(host)}
+          </span>
+          <span class="min-w-0 truncate text-muted-foreground">{resolvedLabel(host)}</span>
         </span>
       </ListRowControl>
     </li>
@@ -586,7 +588,11 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           })
         }}
       >
-        <Label for={codeId}>Code shown on {machine.label}</Label>
+        <Label for={codeId}>
+          <span class="min-w-0 truncate leading-tight" title={`Code shown on ${machine.label}`}>
+            Code shown on {machine.label}
+          </span>
+        </Label>
         <Input
           id={codeId}
           name="code"
@@ -673,8 +679,12 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                     }
                   >
                     <span class="flex min-w-0 items-baseline gap-2">
-                      <span class="truncate">{machine.label}</span>
-                      <span class="truncate text-muted-foreground">{nearbyDetail(machine)}</span>
+                      <span class="max-w-full shrink-0 truncate" title={machine.label}>
+                        {machine.label}
+                      </span>
+                      <span class="min-w-0 truncate text-muted-foreground">
+                        {nearbyDetail(machine)}
+                      </span>
                     </span>
                   </ListRowControl>
                   <Show when={pairingWith() === machine.id}>{nearbyPairForm(machine)}</Show>
@@ -756,7 +766,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                         shrinks to its icon and its words stack one letter per line. */}
                   <ListRowControl
                     as="button"
-                    class="min-w-0 flex-1"
+                    class="min-w-0 flex-1 text-start"
                     leading={entry.icon()}
                     description={entry.description}
                     disabled={props.inProgress}
@@ -808,11 +818,13 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
             {(name) => (
               <section
                 aria-label={`${name} added`}
-                class="flex items-center justify-between gap-2"
+                class="flex flex-wrap items-center justify-between gap-2"
                 data-ssh-just-added={name}
               >
-                <span class="flex items-center gap-1">
-                  <strong>{name} added</strong>
+                <span class="flex min-w-0 items-center gap-1">
+                  <strong class="truncate" title={`${name} added`}>
+                    {name} added
+                  </strong>
                   <InfoHint
                     label="Set up Adea"
                     help="Install Adea there over this SSH connection, for phone, web and Octy. SSH stays to manage it."
@@ -830,7 +842,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
             )}
           </For>
           <section aria-label="From your SSH config" class="flex flex-col gap-2">
-            <span class="flex items-center justify-between gap-2">
+            <span class="flex flex-wrap items-center justify-between gap-2">
               <strong>From your SSH config</strong>
               <Button
                 type="button"

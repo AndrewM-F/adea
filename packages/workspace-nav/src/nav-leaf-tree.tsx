@@ -618,7 +618,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       <Show
                         when={needing().length > 0 && tooltips()}
                         fallback={
-                          <span class="workspace-nav-row-meta flex items-center gap-1">
+                          <span class="workspace-nav-row-meta" data-meta="summary">
                             <Text variant="caption" tone="muted">
                               {summary()}
                             </Text>
@@ -741,10 +741,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       </For>
                       <Show when={checkouts().length > 0 && others().length > 0}>
                         <div aria-hidden="true" class="workspace-nav-divider">
-                          <span class="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
+                          <span class="truncate text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
                             {group().project.leafDividerLabel ?? 'Worktrees'}
                           </span>
-                          <span class="h-px flex-1 bg-sidebar-border" />
+                          <span class="h-px min-w-4 flex-1 bg-sidebar-border" />
                         </div>
                       </Show>
                       <For each={others()} keyed={(leaf) => leaf.id}>
@@ -758,10 +758,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                               class="workspace-nav-divider"
                               data-leaf-group={entry().label}
                             >
-                              <span class="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
+                              <span class="truncate text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
                                 {entry().label}
                               </span>
-                              <span class="h-px flex-1 bg-sidebar-border" />
+                              <span class="h-px min-w-4 flex-1 bg-sidebar-border" />
                             </div>
                             <For each={entry().leaves} keyed={(leaf) => leaf.id}>
                               {(leaf) => leafRow(leaf, () => group().project, 'project')}
@@ -937,8 +937,13 @@ function NeedsYouCard(props: {
 }) {
   return (
     <HoverCard openDelay={200} placement="right-start">
-      <HoverCardTrigger as="span" tabindex={-1} data-slot="workspace-nav-needs-you">
-        <span class="workspace-nav-row-meta flex items-center gap-1">
+      <HoverCardTrigger
+        as="span"
+        class="flex min-w-0"
+        tabindex={-1}
+        data-slot="workspace-nav-needs-you"
+      >
+        <span class="workspace-nav-row-meta" data-meta="summary">
           <Text variant="caption" tone="muted">
             {props.summary}
           </Text>

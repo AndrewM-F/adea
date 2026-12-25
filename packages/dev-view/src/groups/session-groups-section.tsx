@@ -161,11 +161,12 @@ export function SessionGroupsSection(props: SessionGroupsSectionProps): JSX.Elem
                             props.selectedLeafId === member().leafId ? 'true' : undefined
                           }
                           data-dev-session-group-member={member().leafId}
+                          title={`${member().label} · ${member().projectName}`}
                           onClick={() => props.onSelectMember(member())}
                         >
                           <LeafStatusIcon status={member().status} />
                           <span class="min-w-0 flex-1 truncate text-start">{member().label}</span>
-                          <span class="min-w-0 shrink truncate text-xs text-muted-foreground">
+                          <span class="max-w-1/3 shrink-0 truncate text-xs text-muted-foreground">
                             {member().projectName}
                           </span>
                         </Button>

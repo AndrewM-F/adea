@@ -118,6 +118,13 @@
   border-color: var(--primary);
 }
 
+/* An empty pane's guidance uses a narrow split's whole width, and scrolls in a short one. */
+.dev-center [data-slot='split-layout'] [data-slot='empty'] {
+  justify-content: safe center;
+  overflow-y: auto;
+  padding: calc(var(--spacing) * 3);
+}
+
 /* The separator sits in the gap between two cards, so it draws no line at rest
    and shows the accent only while it is hovered, focused or dragged. */
 .dev-center [role='separator'] {
@@ -372,6 +379,7 @@
 
 .dev-center-pane-label {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: calc(var(--spacing) * 1.5);
 }
@@ -389,9 +397,14 @@
   flex: none;
 }
 
-/* The shell a terminal pane runs, dimmed after its title. */
+/* The shell a terminal pane runs, dimmed after its title. It gives way long before the title: a
+   window title (an open file, a page) can be any length. */
 .dev-center-pane-detail {
-  flex: none;
+  flex: 0 99999 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted-foreground);
 }
 
@@ -914,6 +927,51 @@
   gap: calc(var(--spacing) * 1);
 }
 
+.dev-pane-actions__row {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+}
+
+.dev-pane-actions__menu {
+  display: none;
+}
+
+/* A pane header too narrow for its title and the whole row keeps the title and Close, and folds the
+   rest into one menu: the row used to squeeze the title out and run past the pane, Close first. The
+   width is in em so that larger interface text folds it sooner. */
+.dev-center [data-slot='split-layout'] > section[data-pane-id] > header,
+.dev-floating-pane__header {
+  container: dev-pane-header / inline-size;
+  font-size: var(--text-sm);
+}
+
+@container dev-pane-header (max-width: 19em) {
+  .dev-pane-actions:not([data-zoomed])
+    > .dev-pane-actions__row
+    > :not([data-pane-action='dev.close-pane']) {
+    display: none;
+  }
+
+  .dev-pane-actions__menu {
+    display: inline-flex;
+    order: -1;
+  }
+}
+
+/* The narrowest splits give the title Close's and the drag dots' room too: Close is in the menu, and
+   the whole header still drags. */
+@container dev-pane-header (max-width: 13em) {
+  .dev-pane-actions:not([data-zoomed]) > .dev-pane-actions__row {
+    display: none;
+  }
+
+  [data-pane-drag-handle] > svg,
+  .dev-center-pane-detail {
+    display: none;
+  }
+}
+
 /* A pane without focus is dimmed; the focused one keeps full strength and its accent border. */
 .dev-center-panes [data-slot='split-layout'] > section[data-pane-id] > *,
 .dev-floating-pane > * {
@@ -1000,4 +1058,9 @@
   min-height: 0;
   flex: 1 1 auto;
   overflow: auto;
+}
+
+/* The card that asks before closing a running pane: its question fits one line at any text size. */
+[data-dev-close-confirm] {
+  width: calc(18rem * var(--font-ui-scale, 1));
 }

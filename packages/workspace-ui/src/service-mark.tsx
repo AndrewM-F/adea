@@ -98,14 +98,17 @@ export function ServiceRow(props: {
   children: JSX.Element
 }): JSX.Element {
   return (
-    <div data-slot="service-row" class="flex items-center justify-between gap-3 p-4">
-      <div class="flex min-w-0 items-center gap-3">
+    <div data-slot="service-row" class="flex flex-wrap items-center justify-between gap-3 p-4">
+      {/* The name keeps its width: the control moves under it before the name truncates. */}
+      <div class="flex min-w-0 flex-auto items-center gap-3">
         <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
           <ServiceMark serviceId={props.serviceId} name={props.name} />
         </span>
-        <span class="truncate text-sm font-medium">{props.name}</span>
+        <span class="truncate text-sm font-medium" title={props.name}>
+          {props.name}
+        </span>
       </div>
-      {props.children}
+      <div class="ms-auto flex max-w-full min-w-0 items-center gap-3">{props.children}</div>
     </div>
   )
 }

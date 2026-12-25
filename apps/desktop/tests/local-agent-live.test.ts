@@ -4,7 +4,15 @@
 // or later), because the bundle is not part of this repository.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -20,6 +28,7 @@ import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { type PiHostState, startPiHost } from '../shell/src/pi-device/host'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { type ChatProvider, startChatProviders } from './support/chat-provider-servers'
 import {
   CHILD_CONCLUSION,
   LEAD_ANSWER,
@@ -633,3 +642,391 @@ live('a chat-app turn for a signed-in workspace on the real Pi host', () => {
     expect(telegram.acknowledgedOffset).toBeLessThanOrEqual(4)
   }, 60_000)
 })
+
+// adea#436 and adea#493: the three chat apps together, on this machine's own workspace and on a
+// signed-in one. The gateway talks to a local server that speaks each provider's bot API over real
+// HTTP and WebSockets, and every answer comes from a turn on the real Pi host.
+for (const [index, kind] of (['this machine’s own', 'a signed-in'] as const).entries())
+  live(`Telegram, Slack and Discord in ${kind} workspace on the real Pi host`, () => {
+    const signedIn = kind === 'a signed-in'
+    const workspace = signedIn ? '0b0e7c5a-6f0e-4a55-8f5e-2f1f5f7c1a22' : randomUUID()
+    const PROVIDERS = ['telegram', 'slack', 'discord'] as const
+    const port = PORT + 2 + index
+    const vault = new Map<string, string>()
+    const asked: string[] = []
+    const ids = {} as Record<ChatProvider, string>
+    const chat = startChatProviders()
+    const RealWebSocket = globalThis.WebSocket
+    let dir = ''
+    let agentId = 'agent-hosted'
+    let session: string | undefined = 'session-1'
+    let host: ReturnType<typeof startPiHost> | undefined
+    let agent: ReturnType<typeof createLocalAgent>
+    let boot = async () => {}
+
+    const request = async (method: string, path: string, body?: unknown) =>
+      (await agent.request({ method, path, ...(body === undefined ? {} : { body }) })) as {
+        status: number
+        body: any
+      }
+    const connections = () => `/v1/workspaces/${workspace}/messaging-connections/${agentId}`
+    const bindingOf = async (provider: ChatProvider) =>
+      (await request('GET', connections())).body.bindings.find(
+        (row: any) => row.provider === provider
+      )
+    const until = async (what: string, check: () => boolean | Promise<boolean>, ms = 60_000) => {
+      const deadline = Date.now() + ms
+      while (!(await check())) {
+        if (Date.now() > deadline) throw new Error(`not reached: ${what}`)
+        await Bun.sleep(50)
+      }
+    }
+    /** The texts the model was given, one entry per request the host sent it. */
+    const modelRequests = (): string[] =>
+      existsSync(join(dir, 'requests.jsonl'))
+        ? readFileSync(join(dir, 'requests.jsonl'), 'utf8').trim().split('\n')
+        : []
+    const down = async () => {
+      agent.messaging!.close()
+      host?.stop()
+      await until('the Pi host stopped', () => !host?.ready())
+    }
+
+    beforeAll(async () => {
+      dir = mkdtempSync(join(tmpdir(), 'local-agent-live-chat-'))
+      copyFileSync(bundle!, join(dir, 'pi-host.js'))
+      writeFileSync(join(dir, 'fake.js'), fakeModelProviderSource(API_KEY))
+      // Records what the model is sent, so a test can see which turn read which messages.
+      writeFileSync(
+        join(dir, 'record.js'),
+        `import { appendFileSync } from 'node:fs'
+const answer = globalThis.fetch
+globalThis.fetch = async (url, options) => {
+  const request = new Request(url, options)
+  if (new URL(request.url).pathname === '/v1/responses')
+    appendFileSync(${JSON.stringify(join(dir, 'requests.jsonl'))}, JSON.stringify((await request.clone().json()).input) + '\\n')
+  return answer(request)
+}
+`
+      )
+      const wrapper = "import './fake.js'\nimport './record.js'\nawait import('./pi-host.js')\n"
+      writeFileSync(join(dir, 'wrapper.js'), wrapper)
+      const seeded = () => {
+        const seed = randomBytes(32)
+        const identity = derivePiDeviceIdentity(seed)
+        return { identity, pairing: deriveLocalPiDevicePairing(seed, identity) }
+      }
+      const device = seeded()
+      const owner = signedIn ? seeded() : device
+      const wrapsFile = join(dir, 'wraps.json')
+      let contentKeys: Awaited<ReturnType<typeof importContentKey>>[] = []
+      if (signedIn) {
+        const { keyring, primary } = await signLocalKeyring(owner)
+        const contentKey = await generateContentKey(2)
+        contentKeys = [await importContentKey(2, contentKey.raw)]
+        const wrap = await wrapContentKey({
+          contentKey,
+          keyring,
+          recipientKeyId: primary.keyId,
+          signer: primary,
+          now: new Date(),
+        })
+        writeFileSync(wrapsFile, JSON.stringify({ wraps: [wrap] }), { mode: 0o600 })
+      }
+      globalThis.WebSocket = class extends RealWebSocket {
+        constructor(url: string | URL) {
+          super(chat.socketAddress(String(url)))
+        }
+      } as typeof WebSocket
+      boot = async () => {
+        const started = startPiHost({
+          bundle: {
+            path: join(dir, 'wrapper.js'),
+            sha256: createHash('sha256').update(wrapper).digest('hex'),
+          },
+          dataDir: join(dir, 'data'),
+          keyringHeadFile: join(dir, 'desktop-keyring-head.json'),
+          ...(signedIn ? { contentKeyWrapsFile: wrapsFile } : {}),
+          port,
+          ...owner,
+        })
+        host = started
+        await until('the Pi host is ready', () => started.ready(), 40_000)
+        const running = {
+          workspaceId: workspace,
+          hostOrigin: `http://127.0.0.1:${port}`,
+          ...owner,
+          ready: () => started.ready(),
+          recheck: () => started.recheck(),
+          ...(signedIn
+            ? { signedIn: { sessionId: 'session-1', contentKeys: async () => contentKeys } }
+            : {}),
+        }
+        agent = createLocalAgent({
+          store: openLocalAgentStore(join(dir, 'agent.sqlite')),
+          scope: () => device,
+          host: () => running,
+          keyHost: () => running,
+          messagingSecrets: {
+            get: (id) => vault.get(id),
+            set: (id, value) => void vault.set(id, value),
+            delete: (id) => void vault.delete(id),
+          },
+          authorizeMessaging: (id) => id === workspace,
+          fetchImpl: chat.fetchImpl,
+          ...(signedIn
+            ? {
+                signedInMessaging: () =>
+                  session === undefined
+                    ? undefined
+                    : { workspaceId: workspace, sessionId: session },
+                externalAgents: {
+                  cloud: () => async (method: string, path: string, body?: unknown) => {
+                    asked.push(`${method} ${path} ${JSON.stringify(body) ?? ''}`.trim())
+                    return {
+                      status: 200,
+                      body: [{ id: agentId, name: 'Channel Agent', lifecycleState: 'active' }],
+                    }
+                  },
+                  secrets: { get: () => undefined, set: () => {}, delete: () => {} },
+                },
+              }
+            : {}),
+        })
+        agent.messaging!.start()
+      }
+      await boot()
+
+      const key = await request('POST', `/workspaces/${workspace}/provider-keys`, {
+        provider: 'openai',
+        idempotencyKey: 'live-chat-key-0001',
+        secret: API_KEY,
+      })
+      const models = (method: string, input: unknown) =>
+        agent.invoke('models', method, [workspace, input]) as Promise<any>
+      const { connection } = await models('createModelConnection', {
+        credentialRef: key.body.connection.credentialId,
+        credentialRevision: key.body.connection.revision,
+        idempotencyKey: 'live-chat-conn-0001',
+      })
+      const choice = { connectionRef: connection.connectionRef, providerModel: 'gpt-5' }
+      await models('setWorkspaceModelDefaults', {
+        expectedRevision: 0,
+        lead: choice,
+        child: choice,
+        direct: choice,
+        idempotencyKey: 'live-chat-defaults-0001',
+      })
+      if (!signedIn)
+        agentId = (
+          await request('POST', `/v1/workspaces/${workspace}/agents`, { name: 'Channel Agent' })
+        ).body.agent.id
+    }, 90_000)
+
+    afterAll(() => {
+      globalThis.WebSocket = RealWebSocket
+      agent?.messaging?.close()
+      host?.stop()
+      chat.stop()
+      if (dir) rmSync(dir, { recursive: true, force: true })
+    })
+
+    /** Sends one message through each provider and waits for exactly one answer to each. */
+    async function roundTrip(
+      label: string,
+      providers: readonly ChatProvider[],
+      send = (provider: ChatProvider) => chat.send(provider, `${label} on ${provider}`)
+    ) {
+      const before = Object.fromEntries(
+        PROVIDERS.map((provider) => [provider, chat.replies[provider].length])
+      )
+      const sent = providers.map((provider) => [provider, send(provider)] as const)
+      for (const [provider] of sent)
+        await until(
+          `${label}: ${provider} answers`,
+          () => chat.replies[provider].length > before[provider]!
+        )
+      // Each message was delivered twice, so a second answer would come now.
+      await Bun.sleep(1_000)
+      for (const provider of PROVIDERS)
+        expect(chat.replies[provider].length - before[provider]!).toBe(
+          providers.includes(provider) ? 1 : 0
+        )
+      for (const [provider, message] of sent) {
+        const reply = chat.replies[provider].at(-1)!
+        expect(reply.text).toContain(LEAD_ANSWER)
+        // Slack answers in the direct message itself unless the person wrote in a thread.
+        expect(reply.to).toBe(provider === 'slack' ? null : message)
+        expect(reply.conversation).toBe(
+          { telegram: '77', slack: 'D1', discord: '200000000000000001' }[provider]
+        )
+        expect(await bindingOf(provider)).toMatchObject({ activity: 'ready', paired: true })
+      }
+    }
+
+    test('each connects, pairs with one person, and is Ready only after its first answer', async () => {
+      for (const provider of PROVIDERS) {
+        const connected = await request('POST', connections(), {
+          provider,
+          ...chat.credentials[provider],
+        })
+        expect(connected.status).toBe(201)
+        ids[provider] = connected.body.id
+        await until(`${provider} is connected`, () => chat.connections[provider] > 0)
+        // A message without the code pairs nobody.
+        chat.send(provider, 'let me in', { from: 'stranger' })
+        chat.send(
+          provider,
+          provider === 'telegram'
+            ? `/start ${new URL(connected.body.link).searchParams.get('start')}`
+            : connected.body.code
+        )
+        await until(`${provider} is paired`, async () => (await bindingOf(provider)).paired)
+        expect(await bindingOf(provider)).toMatchObject({
+          activity: 'waiting_for_reply',
+          provedAt: null,
+        })
+      }
+      expect(chat.replies).toEqual({ telegram: [], slack: [], discord: [] })
+      await roundTrip('First message', PROVIDERS)
+      for (const provider of PROVIDERS)
+        expect((await bindingOf(provider)).provedAt).toEqual(expect.any(Number))
+      expect(modelRequests()).toHaveLength(3)
+    }, 120_000)
+
+    test('a second message continues its own conversation and no other', async () => {
+      await roundTrip('Second message', PROVIDERS)
+      for (const provider of PROVIDERS) {
+        const read = modelRequests().findLast((input) =>
+          input.includes(`Second message on ${provider}`)
+        )!
+        expect(read).toContain(`First message on ${provider}`)
+        for (const other of PROVIDERS.filter((name) => name !== provider))
+          expect(read).not.toContain(`message on ${other}`)
+      }
+    }, 120_000)
+
+    test('another person, a group and a server channel reach no agent', async () => {
+      for (const provider of PROVIDERS) {
+        chat.send(provider, 'Not your owner', { from: 'stranger' })
+        chat.send(provider, 'Not a direct message', { elsewhere: true })
+      }
+      await roundTrip('After the strangers', PROVIDERS)
+      expect(modelRequests().join('\n')).not.toMatch(/Not your owner|Not a direct message/)
+    }, 120_000)
+
+    test('a dropped connection comes back, and what was missed is answered once', async () => {
+      const before = { ...chat.connections }
+      await roundTrip('While disconnected', PROVIDERS, (provider) => {
+        chat.drop(provider)
+        const id = chat.send(provider, `While disconnected on ${provider}`, { missed: true })
+        if (provider === 'telegram') setTimeout(() => chat.restore(), 500)
+        return id
+      })
+      for (const provider of PROVIDERS)
+        expect(chat.connections[provider]).toBeGreaterThan(before[provider])
+    }, 120_000)
+
+    test('after the computer was off, each missed message is answered once', async () => {
+      await down()
+      await roundTripAfterRestart()
+    }, 180_000)
+
+    async function roundTripAfterRestart() {
+      const missed = Object.fromEntries(
+        PROVIDERS.map((provider) => [
+          provider,
+          chat.send(provider, `While off on ${provider}`, { missed: true }),
+        ])
+      )
+      const answered = structuredClone(chat.replies)
+      await Bun.sleep(500)
+      expect(chat.replies).toEqual(answered)
+      await boot()
+      for (const provider of PROVIDERS)
+        await until(
+          `${provider} answers after the restart`,
+          () => chat.replies[provider].length > answered[provider].length
+        )
+      await Bun.sleep(1_000)
+      for (const provider of PROVIDERS) {
+        expect(chat.replies[provider]).toHaveLength(answered[provider].length + 1)
+        if (provider !== 'slack') expect(chat.replies[provider].at(-1)!.to).toBe(missed[provider]!)
+      }
+    }
+
+    test('each pauses and resumes on its own while the others answer', async () => {
+      for (const paused of PROVIDERS) {
+        const path = `${connections()}/${ids[paused]}`
+        expect((await request('PATCH', path, { read: true, post: false })).status).toBe(204)
+        await Bun.sleep(1_500)
+        const quiet = `Said while ${paused} was paused`
+        chat.send(paused, quiet)
+        await roundTrip(
+          `Beside a paused ${paused}`,
+          PROVIDERS.filter((provider) => provider !== paused)
+        )
+        expect(await bindingOf(paused)).toMatchObject({ activity: 'paused' })
+        expect(modelRequests().join('\n')).not.toContain(quiet)
+        expect((await request('PATCH', path, { read: true, post: true })).status).toBe(204)
+        await Bun.sleep(1_500)
+        await roundTrip(`Resumed ${paused}`, [paused])
+      }
+    }, 240_000)
+
+    if (signedIn)
+      test('signing out stops all three, another account sees none, and signing in resumes', async () => {
+        const answered = structuredClone(chat.replies)
+        session = undefined
+        agent.messaging!.refresh()
+        await Bun.sleep(500)
+        for (const provider of PROVIDERS)
+          chat.send(provider, `Signed out on ${provider}`, { missed: true })
+        await Bun.sleep(3_000)
+        expect(chat.replies).toEqual(answered)
+        // Another session this computer has not joined the workspace for.
+        session = 'session-2'
+        agent.messaging!.refresh()
+        expect((await request('GET', connections())).body.bindings ?? []).toEqual([])
+        await Bun.sleep(1_000)
+        expect(chat.replies).toEqual(answered)
+        session = 'session-1'
+        agent.messaging!.refresh()
+        for (const provider of PROVIDERS)
+          await until(
+            `${provider} answers after signing in again`,
+            () => chat.replies[provider].length > answered[provider].length
+          )
+        await roundTrip('Signed in again', PROVIDERS)
+      }, 180_000)
+
+    test('each disconnects on its own, and no token was kept or sent anywhere else', async () => {
+      const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) =>
+        entry.isFile()
+      )
+      expect(files.length).toBeGreaterThan(3)
+      for (const file of files) {
+        const kept = readFileSync(join(file.parentPath, file.name))
+        for (const secret of chat.secrets) expect(kept.includes(secret)).toBe(false)
+      }
+      // Adea was asked which agents the workspace has, and told nothing else.
+      expect([...new Set(asked)]).toEqual(
+        signedIn ? [`GET /api/v1/workspaces/${workspace}/agents`] : []
+      )
+      expect(chat.problems).toEqual([])
+
+      const left = new Set<ChatProvider>(PROVIDERS)
+      for (const provider of ['slack', 'telegram', 'discord'] as const) {
+        expect((await request('DELETE', `${connections()}/${ids[provider]}`)).status).toBe(204)
+        left.delete(provider)
+        expect(vault.has(ids[provider])).toBe(false)
+        expect(await bindingOf(provider)).toBeUndefined()
+        await Bun.sleep(500)
+        chat.send(provider, `After disconnecting ${provider}`)
+        if (left.size) await roundTrip(`Without ${provider}`, [...left])
+      }
+      await Bun.sleep(1_000)
+      expect(vault.size).toBe(0)
+      expect(modelRequests().join('\n')).not.toContain('After disconnecting')
+    }, 180_000)
+  })

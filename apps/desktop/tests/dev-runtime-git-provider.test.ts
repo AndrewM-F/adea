@@ -28,6 +28,11 @@ import {
   parsePorcelainZ,
   registerGitRuntime,
 } from '../shell/src/dev-runtime/git/register'
+import {
+  createGitRemoteEnvResolver,
+  type GitRemoteEnvResolver,
+} from '../shell/src/dev-runtime/connections/transport-env'
+import type { VaultSecret } from '../shell/src/dev-runtime/vault'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { initRepo, git, scope } from './worktree-fixtures'
 
@@ -55,7 +60,11 @@ afterAll(() => {
   for (const dir of scratch) rmSync(dir, { recursive: true, force: true })
 })
 
-function runtime(checkout = repoPath, checkoutIdentity = rootIdentity) {
+function runtime(
+  checkout = repoPath,
+  checkoutIdentity = rootIdentity,
+  resolveRemoteEnv?: GitRemoteEnvResolver
+) {
   const authority = createChannelAuthority({
     shellHost: '127.0.0.1',
     shellOrigin: 'https://127.0.0.1:4789',
@@ -72,6 +81,7 @@ function runtime(checkout = repoPath, checkoutIdentity = rootIdentity) {
             lifecycle: 'ready',
           }
         : undefined,
+    ...(resolveRemoteEnv ? { resolveRemoteEnv } : {}),
   })
   registrars.push(registered)
   return { authority, registered }
@@ -453,6 +463,88 @@ describe('local git provider', () => {
     expect(missing.ok).toBe(false)
     if (!missing.ok) expect(missing.error.code).toBe('remote_unavailable')
     git(repoPath, ['remote', 'remove', 'origin'])
+  })
+
+  test('fetch and push say when workspace credentials were not sent because the remote uses http', async () => {
+    // The host is reached through a proxy in the repository's own config; it asks for a login.
+    const asks = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () =>
+        new Response(null, { status: 401, headers: { 'www-authenticate': 'Basic realm="git"' } }),
+    })
+    const seen: (string | undefined)[] = []
+    const bound = createGitRemoteEnvResolver(({ host }) => {
+      seen.push(host)
+      return {
+        connection: 'workspace',
+        host,
+        credentialRefId: randomUUID(),
+        credentialKind: 'git_https',
+        secret: { reveal: () => 'fixture-value' } as unknown as VaultSecret,
+      }
+    })
+    const device = createGitRemoteEnvResolver(({ host }) => ({
+      connection: 'device_default',
+      host,
+    }))
+    git(repoPath, ['remote', 'add', 'plain', 'http://git.example.com/acme/app.git'])
+    git(repoPath, ['config', 'http.proxy', `http://127.0.0.1:${asks.port}`])
+    try {
+      const { authority } = runtime(repoPath, rootIdentity, bound)
+      const channel = handshakeChannel(authority)
+      const fetched = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.fetch', { worktreeId: WORKTREE_ID, remoteName: 'plain' })
+      )
+      expect(fetched.ok).toBe(false)
+      if (!fetched.ok) {
+        expect(fetched.error.code).toBe('auth_required')
+        expect(fetched.error.message).toContain('workspace credentials are only sent over https')
+      }
+
+      const plan = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushPlan', {
+          worktreeId: WORKTREE_ID,
+          ref: 'main',
+          remoteName: 'plain',
+          expectedLocalSha: git(repoPath, ['rev-parse', 'main']).stdout.trim(),
+        })
+      )
+      expect(plan.ok).toBe(true)
+      if (!plan.ok) return
+      const pushed = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushCommit', {
+          planId: plan.value.id,
+          planDigest: plan.value.digest,
+        })
+      )
+      expect(pushed.ok).toBe(false)
+      if (!pushed.ok) {
+        expect(pushed.error.code).toBe('auth_required')
+        expect(pushed.error.message).toContain('workspace credentials are only sent over https')
+      }
+      expect(seen).toEqual(['git.example.com', 'git.example.com'])
+
+      // Without a workspace connection the failure keeps its own words.
+      const own = runtime(repoPath, rootIdentity, device)
+      const unbound = await execute(
+        handshakeChannel(own.authority),
+        own.authority,
+        makeCommand('dev.git.fetch', { worktreeId: WORKTREE_ID, remoteName: 'plain' })
+      )
+      expect(unbound.ok).toBe(false)
+      if (!unbound.ok) expect(unbound.error.code).toBe('remote_unavailable')
+    } finally {
+      git(repoPath, ['config', '--unset', 'http.proxy'])
+      git(repoPath, ['remote', 'remove', 'plain'])
+      asks.stop(true)
+    }
   })
 
   test('push plans then pushes a branch to any remote, binding upstream on the first push', async () => {

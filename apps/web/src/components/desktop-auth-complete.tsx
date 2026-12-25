@@ -82,24 +82,26 @@ export function DesktopAuthComplete() {
         <p class="auth-introduction" role="status">
           Please open an issue on GitLab if you&apos;d like to contribute.
         </p>
-        <Show when={callbackUrl()}>
-          <Button type="button" onClick={openDesktopApp}>
-            Open ADEA
-            <ExternalLink aria-hidden="true" />
-          </Button>
-        </Show>
-        {/* The published inline link keeps the icon beside the label: bare
-            lucide SVGs are display:block at their intrinsic 24px, which dropped
-            the mark onto its own line below the label. */}
-        <TextLink
-          href="https://gitlab.com/adea-ai/ade/adea"
-          target="_blank"
-          rel="noreferrer"
-          class="inline-flex items-center"
-        >
-          ADEA on GitLab
-          <ExternalLink aria-hidden="true" class="ml-1 size-4 shrink-0" />
-        </TextLink>
+        <div class="flex flex-wrap items-center gap-3">
+          <Show when={callbackUrl()}>
+            <Button type="button" onClick={openDesktopApp}>
+              Open ADEA
+              <ExternalLink aria-hidden="true" />
+            </Button>
+          </Show>
+          {/* The published inline link keeps the icon beside the label: bare
+              lucide SVGs are display:block at their intrinsic 24px, which dropped
+              the mark onto its own line below the label. */}
+          <TextLink
+            href="https://gitlab.com/adea-ai/ade/adea"
+            target="_blank"
+            rel="noreferrer"
+            class="inline-flex items-center"
+          >
+            ADEA on GitLab
+            <ExternalLink aria-hidden="true" class="ml-1 size-4 shrink-0" />
+          </TextLink>
+        </div>
       </Match>
       <Match when={status() === 'invalid'}>
         <p class="auth-eyebrow">Adea Desktop</p>
@@ -140,7 +142,12 @@ export function DesktopAuthComplete() {
                 value={link()}
                 onFocus={(event) => event.currentTarget.select()}
               />
-              <Button variant="outline" type="button" onClick={() => void copyReturnLink()}>
+              <Button
+                variant="outline"
+                type="button"
+                class="mt-3"
+                onClick={() => void copyReturnLink()}
+              >
                 {copied() ? 'Copied' : 'Copy return link'}
               </Button>
             </section>

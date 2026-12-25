@@ -38,7 +38,7 @@ export function RemoteChildSummary(
           {props.backLabel}
         </Button>
       </div>
-      <Empty class="flex-1" aria-busy={props.busy ? 'true' : 'false'}>
+      <Empty class="shrink-0 grow basis-auto" aria-busy={props.busy ? 'true' : 'false'}>
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <Network aria-hidden="true" />

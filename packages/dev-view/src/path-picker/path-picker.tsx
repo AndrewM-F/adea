@@ -21,7 +21,16 @@ import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { ChevronRight, CornerLeftUp, FolderOpen } from '@lucide/solid'
 import { FileTypeIcon } from '../file-icons/file-icon'
-import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+  untrack,
+} from 'solid-js'
 
 import { resolvePastedPath, type FilesystemBrowseEntry } from '../sidebar/t3-browse-path'
 import { createPathBrowser, type PathBrowse } from './path-browser'
@@ -106,6 +115,16 @@ export function PathPicker(props: PathPickerProps) {
     browser.isBrowsing() &&
     (rows().length > 0 || listing()?.status !== 'ready')
   const active = (): Row | undefined => (open() ? rows()[highlighted()] : undefined)
+  // The list hangs under the field, so in a dialog that scrolls it can open below the fold: bring
+  // it into view when it opens and when its rows arrive.
+  createEffect(
+    () => (open() ? rows().length : undefined),
+    (count) => {
+      if (count === undefined) return
+      const frame = requestAnimationFrame(() => list?.scrollIntoView?.({ block: 'nearest' }))
+      return () => cancelAnimationFrame(frame)
+    }
+  )
 
   /** Set the text from code, keep the caret at its end and the list showing. */
   const replace = (next: string) => {

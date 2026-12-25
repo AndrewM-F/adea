@@ -14,6 +14,8 @@
 //   `GH_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`) for the one child that needs them.
 // - A device default (no binding) adds nothing: the child keeps the existing
 //   device behaviour (keychain, `gh auth`, `glab auth`, SSH agent).
+import type { DevError } from '../../../../../../packages/types/src/dev-runtime'
+import { devError } from '../dev-error'
 import type { VaultSecret } from '../vault'
 import { runGit } from '../worktrees/git-run'
 
@@ -27,10 +29,12 @@ export type GitHostingResolution =
     }>
   | Readonly<{ connection: 'device_default'; host: string }>
 
-// Answers `get` only for the bound host (git writes `host=<host>` on the
-// helper's stdin); every other host and action gets no answer at all.
+// Answers `get` only for the bound host over https (git writes `protocol=` and
+// `host=` on the helper's stdin); plain http is answered for a loopback host
+// only, where the token does not cross a network. Everything else gets no
+// answer at all.
 const GIT_CREDENTIAL_HELPER =
-  '!f() { test "$1" = get || exit 0; h=; while IFS= read -r l; do case "$l" in host=*) h="${l#host=}";; esac; done; test "$h" = "$ADEA_GIT_CONNECTION_HOST" || exit 0; echo "username=$ADEA_GIT_CONNECTION_USERNAME"; echo "password=$ADEA_GIT_CONNECTION_TOKEN"; }; f'
+  '!f() { test "$1" = get || exit 0; h=; p=; while IFS= read -r l; do case "$l" in host=*) h="${l#host=}";; protocol=*) p="${l#protocol=}";; esac; done; test "$h" = "$ADEA_GIT_CONNECTION_HOST" || exit 0; case "$p://$h" in https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*) ;; *) exit 0;; esac; echo "username=$ADEA_GIT_CONNECTION_USERNAME"; echo "password=$ADEA_GIT_CONNECTION_TOKEN"; }; f'
 
 /** GitHub accepts any username with a token; GitLab expects `oauth2`. */
 function tokenUsername(host: string, kind: string): string {
@@ -56,6 +60,23 @@ export function gitTransportEnv(
     ADEA_GIT_CONNECTION_USERNAME: tokenUsername(resolution.host, resolution.credentialKind),
     ADEA_GIT_CONNECTION_TOKEN: resolution.secret.reveal(),
   }
+}
+
+/**
+ * Why a git child that ran with `env` (from `gitTransportEnv`) found no login: its address uses
+ * plain http, where the helper above gives no answer. Undefined for any other failure, or for a
+ * child that ran on the device default.
+ */
+export function httpCredentialRefusal(
+  env: Readonly<Record<string, string>> | undefined,
+  stderr: string
+): DevError | undefined {
+  if (env?.ADEA_GIT_CONNECTION_HOST === undefined) return undefined
+  if (!/could not read (?:username|password) for 'http:\/\//i.test(stderr)) return undefined
+  return devError(
+    'auth_required',
+    "This remote uses http, and workspace credentials are only sent over https. Change the remote to https or SSH, or use this computer's own sign-in."
+  )
 }
 
 /** Env additions for one `gh` child bound to a workspace connection. */

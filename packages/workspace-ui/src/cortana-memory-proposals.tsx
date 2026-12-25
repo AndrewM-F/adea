@@ -68,8 +68,10 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
                 <li>
                   <Item variant="outline" size="sm" class="items-start">
                     <div class="flex min-w-0 flex-col gap-1.5">
-                      <p class="text-sm font-medium">{proposal().title}</p>
-                      <p class="text-sm">{proposal().content}</p>
+                      <p class="truncate text-sm font-medium" title={proposal().title}>
+                        {proposal().title}
+                      </p>
+                      <p class="text-sm wrap-anywhere">{proposal().content}</p>
                       <Show when={props.canDecide}>
                         <p class="text-muted-foreground text-xs">
                           {cortanaProposalStatusCopy(state())}

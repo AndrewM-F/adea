@@ -6881,8 +6881,11 @@ returned: git children (worktree-create base fetch, `dev.git.fetch`, GitHub
 push and its `ls-remote` verification) receive an inline, secret-free
 credential helper through `GIT_CONFIG_COUNT` whose first entry empties the
 accumulated helper list (so a device helper cannot answer instead) and whose
-second answers `get` for the bound host only, from child-only
-`ADEA_GIT_CONNECTION_*` variables; `gh` children receive `GH_TOKEN`
+second answers `get` for the bound host only, over https (plain http only on
+`localhost` or `127.0.0.1`), from child-only
+`ADEA_GIT_CONNECTION_*` variables; a fetch or push
+that finds no login because its remote is plain http answers `auth_required` and says so;
+`gh` children receive `GH_TOKEN`
 (`GH_ENTERPRISE_TOKEN` + `GH_HOST` for an enterprise host) and `glab` children
 `GITLAB_TOKEN` + `GITLAB_HOST`, keyed by each argv's `--hostname`. Harness
 launches deliver the profile's key through the terminal runtime's
@@ -7750,7 +7753,11 @@ worktree-resolution seam. `dev.files.openExternal` is the one handoff that
 leaves the runtime: the caller may name an `applicationId` from the
 applications the node reports and a `line`/`column`, an application outside
 that list is refused by name (with the available ones in the message), the
-opener receives the target as data with no shell in the path, and the reply
+opener receives the target as data with no shell in the path, a target that
+would run rather than show when opened with no application named (a
+launchable type, a macOS bundle, or an executable file that is not a known
+document or media type, or off macOS a source type) is revealed in the file manager instead, a
+named terminal opens at the folder a file is in, and the reply
 carries `position` only when the handoff confirmed it opened there — asking
 for a position is not evidence that the editor landed at one. The provider re-proves the gate independently of it:
 envelope resource kind `workspace_root`, id, and live generation must match a
@@ -10795,6 +10802,8 @@ merged with the isolation's disabled entries into a single override. A harness l
 shell's prompt stays under 768 bytes (a terminal's canonical line is 1024 on macOS; a longer one was
 cut mid-string): a longer line is written to a 0600 script under the runtime folder that removes
 itself and is sourced (`. <script>`), so the wrapper still reports the harness's start and exit.
+The launch's environment goes ahead of the command as shell assignments, never through `env`, so it is
+not a process argument other accounts on the machine can list.
 Pi has no MCP, and OpenCode, Gemini CLI, Antigravity and the rest take MCP servers only from
 settings files Adea does not change, so their terminal launches get none (`harness/mcp-servers.ts`).
 

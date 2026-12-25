@@ -14,6 +14,7 @@ import {
   parseRequestedPayer,
   parseRequestedRoleModelSelections,
   postGroupChannelMessage,
+  readChannelKind,
   readGroupAddressRequest,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -165,9 +166,16 @@ export function postChannelMessage(
         )
           return yield* invalidRequest()
         const db = yield* database.client
-        const channel = yield* workspaceRouteCommandStep(resolution, () =>
-          getChannelForUser(db, workspaceId, channelId, resolution.principal)
+        // The kind only picks the writer. Each writer below proves the caller's access itself, inside
+        // its own transaction, and answers a refusal like a missing channel.
+        const kind = yield* workspaceRouteCommandStep(resolution, () =>
+          readChannelKind(db, workspaceId, channelId)
         )
+        // A request no writer takes is refused only after the full access check, so a channel the
+        // caller cannot read still answers as a missing one.
+        const refuseReadable = workspaceRouteCommandStep(resolution, () =>
+          getChannelForUser(db, workspaceId, channelId, resolution.principal)
+        ).pipe(Effect.andThen(invalidRequest()))
         if (body.proactive !== undefined) {
           // Octy's own brief, check-in or suggested task (adea#446), posted by the person's client
           // from the agent's automation output: a sealed body from the `octy.*` product sender in
@@ -175,7 +183,7 @@ export function postChannelMessage(
           const proactive = parseOctyProactive(body.proactive)
           if (
             !proactive ||
-            channel.kind !== 'direct_agent' ||
+            kind !== 'direct_agent' ||
             leadTurnMode !== 'history' ||
             !hasBodySealed ||
             idempotencyKey !== octyProactiveIdempotencyKey(proactive) ||
@@ -193,7 +201,7 @@ export function postChannelMessage(
               body.externalSessionRef,
             ].some((value) => value !== undefined)
           )
-            return yield* invalidRequest()
+            return yield* refuseReadable
           return yield* workspaceRouteCommandStep(resolution, async () => {
             const payload: ApiMessageResponse = {
               message: await createMessage(db, workspaceId, channelId, resolution.principal, {
@@ -228,7 +236,7 @@ export function postChannelMessage(
             ? { threadRootMessageId: body.threadRootMessageId }
             : {}),
         }
-        if (channel.kind === 'group') {
+        if (kind === 'group') {
           // ONE shared transaction/fence: the current admission/grant check and
           // the actual message/turn write commit together, so a revocation
           // landing between a separate check and write cannot slip a forbidden
@@ -236,7 +244,7 @@ export function postChannelMessage(
           // coordinator; this fence only gates.
           if (leadTurnMode === 'lead') {
             // A lead turn is not also an address request; addressing names its payer per turn.
-            if (groupAddressRequest) return yield* invalidRequest()
+            if (groupAddressRequest) return yield* refuseReadable
             return yield* workspaceRouteCommandStep(resolution, async () => {
               const payload: ApiMessageResponse = await postGroupChannelMessage(
                 db,
@@ -305,7 +313,7 @@ export function postChannelMessage(
             })
           )
         }
-        if (groupAddressRequest) return yield* invalidRequest()
+        if (groupAddressRequest) return yield* refuseReadable
         if (leadTurnMode === 'lead') {
           return yield* workspaceRouteCommandStep(resolution, async () => {
             const payload: ApiMessageResponse = await createLeadTurn(

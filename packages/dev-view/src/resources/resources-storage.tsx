@@ -62,7 +62,9 @@ function WorktreeGroup(props: {
         <Text as="h3" variant="overline">
           {props.label}
         </Text>
-        <span class="dev-resources__row-detail">{props.detail}</span>
+        <span class="dev-resources__row-detail" title={props.detail}>
+          {props.detail}
+        </span>
         <span class="dev-resources__spacer" />
         <span class="dev-resources__row-detail">{props.rows.length}</span>
       </div>
@@ -82,7 +84,9 @@ function WorktreeGroup(props: {
                 <li class="dev-resources__storage-row">
                   <span class="dev-resources__row-main">
                     <span class="dev-resources__row-title">
-                      <span class="dev-resources__code dev-resources__truncate">{row.title}</span>
+                      <span class="dev-resources__code dev-resources__truncate" title={row.title}>
+                        {row.title}
+                      </span>
                     </span>
                     <span class="dev-resources__row-detail">
                       <Show

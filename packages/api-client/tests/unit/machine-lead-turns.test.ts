@@ -184,6 +184,12 @@ test('a live turn’s status polls go straight to its machine while its record i
     }
     expect(calls.filter((call) => call.startsWith('adea:'))).toHaveLength(1)
     expect(calls.filter((call) => call.startsWith('machine:status'))).toHaveLength(10)
+    // A window nobody uses polls every 30 s, and needs no other read either.
+    for (let poll = 0; poll < 4; poll += 1) {
+      await client.getLeadTurnStatus('one', intentId)
+      now += 30_000
+    }
+    expect(calls.filter((call) => call.startsWith('adea:'))).toHaveLength(1)
     // After a pause the record may be old news.
     now += 60_000
     await client.getLeadTurnStatus('one', intentId)

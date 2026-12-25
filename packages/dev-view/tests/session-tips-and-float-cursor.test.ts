@@ -17,7 +17,7 @@ describe('New terminal session card (Andrew, Dec 11)', () => {
     expect(keys).toContain('max-content')
     expect(keys).toContain('justify-content: start')
     expect(css).toMatch(/\.dev-terminal-session-tips__key \{[^}]*grid-template-columns: subgrid/)
-    expect(css).toContain('@container (max-width: 30rem)')
+    expect(css).toContain('@container (max-width: 40em)')
   })
 })
 

@@ -22,12 +22,16 @@ export type DesktopSessionCompanion<T> = Readonly<{
 }>
 
 export function desktopSessionCompanion<T>(
-  read: (database: AgentHqDatabase, lookup: DesktopSessionLookup) => Promise<DesktopSessionWith<T>>
+  read: (
+    database: AgentHqDatabase,
+    lookup: DesktopSessionLookup,
+    allowedEmails: readonly string[] | null
+  ) => Promise<DesktopSessionWith<T>>
 ): DesktopSessionCompanion<T> {
   let held: Readonly<{ data: T; userId: string }> | undefined
   return Object.freeze({
-    desktopSessionRead: async (database: AgentHqDatabase, lookup: DesktopSessionLookup) => {
-      const { data, session } = await read(database, lookup)
+    desktopSessionRead: async (database, lookup, allowedEmails) => {
+      const { data, session } = await read(database, lookup, allowedEmails)
       held = session ? Object.freeze({ data, userId: session.userId }) : undefined
       return session
     },

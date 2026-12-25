@@ -3,7 +3,7 @@ import type {
   ThreadReadStateSummary,
   UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, asc, eq, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
@@ -28,7 +28,11 @@ import {
   visibleProjectCondition,
 } from './project-access'
 import { appendWorkspaceEvent, inReadSnapshot } from './transactions'
-import { readHiddenUnreadCounts, readVisibleTopLevelFrontiers } from './message-visibility-frontier'
+import {
+  readHiddenUnreadCounts,
+  readVisibleTopLevelFrontiers,
+  type TopMessage,
+} from './message-visibility-frontier'
 import { filterVisibleMessageRows } from './message-visibility'
 import {
   channelReadStates,
@@ -50,7 +54,7 @@ const aggregated = (column: string) => sql.raw(`thread_aggregate.${column}`)
 // a participant (groups by canonical admission), outside every hidden project.
 // The id listing, the read state summary and its thread aggregate all use this
 // one predicate, so they can never disagree about which channels are in scope.
-function accessibleChannelCondition(
+export function accessibleChannelCondition(
   workspaceId: string,
   principal: UserPrincipalRef,
   scope: ProjectAccessScope,
@@ -114,8 +118,7 @@ export function listAccessibleChannelIds(
 async function queryAccessibleChannelIds(
   database: Database,
   workspaceId: string,
-  principal: UserPrincipalRef,
-  onlyChannelId?: string
+  principal: UserPrincipalRef
 ) {
   // Hidden projects' channels are not accessible, so their read state, unread
   // counts and search scope never reach a principal who cannot see them. The
@@ -124,17 +127,9 @@ async function queryAccessibleChannelIds(
     requireProjectAccessScope(database, workspaceId, principal, 'Read state unavailable'),
     groupChannelIdsInForce(database, principal.userId, new Date().toISOString(), workspaceId),
   ])
-  const query = database
-    .select({ id: channels.id })
-    .from(channels)
-    .where(
-      and(
-        accessibleChannelCondition(workspaceId, principal, scope, [...inForce]),
-        // A single-channel check asks about that channel, not every accessible one.
-        ...(onlyChannelId === undefined ? [] : [eq(channels.id, onlyChannelId)])
-      )
-    )
-  return query.orderBy(asc(channels.id))
+  return accessibleChannelIds(database, workspaceId, principal, scope, [...inForce]).orderBy(
+    asc(channels.id)
+  )
 }
 
 /**
@@ -259,17 +254,40 @@ async function requireChannel(
   // This is a write-side authorization gate inside the mutation's existing
   // transaction, not a product read. Keep its READ COMMITTED semantics. Its
   // row locks make the standing decision serialize with a racing grant revoke.
-  const allowed = await queryAccessibleChannelIds(database, workspaceId, principal, channelId)
-  if (!allowed.some(({ id }) => id === channelId)) throw new Error('Read state unavailable')
+  const scope = await requireProjectAccessScope(
+    database,
+    workspaceId,
+    principal,
+    'Read state unavailable'
+  )
+  // The accessible-channel rule for this one channel, with the group taken as in force: only a
+  // group has an admission to read, and it is read next.
+  const [channel] = await database
+    .select({ kind: channels.kind })
+    .from(channels)
+    .where(
+      and(
+        eq(channels.id, channelId),
+        accessibleChannelCondition(workspaceId, principal, scope, [channelId])
+      )
+    )
+  if (!channel) throw new Error('Read state unavailable')
+  if (channel.kind !== 'group') return false
+  const inForce = await groupChannelIdsInForce(
+    database,
+    principal.userId,
+    new Date().toISOString(),
+    workspaceId
+  )
+  if (!inForce.has(channelId)) throw new Error('Read state unavailable')
   const locked = await lockCurrentGroupChannelIdsForReadStateWrite(
     database,
     workspaceId,
     [channelId],
     principal
   )
-  if (locked.groupIds.has(channelId) && !locked.inForceGroupIds.has(channelId))
-    throw new Error('Read state unavailable')
-  return locked.groupIds.has(channelId)
+  if (!locked.inForceGroupIds.has(channelId)) throw new Error('Read state unavailable')
+  return true
 }
 
 /**
@@ -691,19 +709,18 @@ async function listReadStateForUserInSnapshot(
   )
 }
 
-/** The newest group-authorized sequence in one thread, or at channel top level. */
-async function latestSequence(
+/** The newest live, group-authorized message in one thread, or at channel top level. */
+async function newestMessage(
   database: Database,
   workspaceId: string,
   channelId: string,
-  threadRootMessageId?: string,
+  threadRootMessageId: string | undefined,
   options: Readonly<{
-    group?: boolean
-    historyAccess?: ReadonlyMap<string, GroupHistoryAccess>
-    historyScope?: 'history' | 'summary'
-  }> = {}
-) {
-  const access = options.historyAccess ?? new Map()
+    group: boolean
+    historyAccess: ReadonlyMap<string, GroupHistoryAccess>
+  }>
+): Promise<TopMessage | undefined> {
+  const access = options.historyAccess
   const groupVisible = options.group
     ? threadRootMessageId
       ? and(
@@ -734,8 +751,13 @@ async function latestSequence(
           })
         )
     : null
-  const rows = await database
-    .select({ latest: sql<number>`coalesce(max(${messages.sequence}), 0)`.mapWith(Number) })
+  const [newest] = await database
+    .select({
+      id: messages.id,
+      replyToMessageId: messages.replyToMessageId,
+      sequence: messages.sequence,
+      threadRootMessageId: messages.threadRootMessageId,
+    })
     .from(messages)
     .where(
       and(
@@ -748,7 +770,9 @@ async function latestSequence(
         ...(groupVisible ? [groupVisible] : [])
       )
     )
-  return rows[0]?.latest ?? 0
+    .orderBy(desc(messages.sequence))
+    .limit(1)
+  return newest
 }
 
 /** A user's newest currently visible top-level message, capped by live group history. */
@@ -756,15 +780,16 @@ async function visibleChannelLatest(
   database: Database,
   workspaceId: string,
   channelId: string,
+  isGroup: boolean,
   historyAccess: ReadonlyMap<string, GroupHistoryAccess>
 ) {
-  const latest = await latestSequence(database, workspaceId, channelId, undefined, {
-    group: historyAccess.has(channelId),
+  const top = await newestMessage(database, workspaceId, channelId, undefined, {
+    group: isGroup,
     historyAccess,
   })
   const frontiers = await readVisibleTopLevelFrontiers(
     database,
-    [{ channelId, latestSequence: latest, workspaceId }],
+    [{ channelId, latestSequence: top?.sequence ?? 0, top, topIsGroupVisible: true, workspaceId }],
     historyAccess
   )
   return frontiers.get(channelId) ?? 0
@@ -855,7 +880,13 @@ export async function markChannelReadState(
           workspaceId
         )
       : new Map()
-    const latest = await visibleChannelLatest(transaction, workspaceId, channelId, historyAccess)
+    const latest = await visibleChannelLatest(
+      transaction,
+      workspaceId,
+      channelId,
+      isGroup,
+      historyAccess
+    )
     if (
       requestedSequence !== undefined &&
       (!Number.isSafeInteger(requestedSequence) || requestedSequence < 0)
@@ -927,11 +958,11 @@ export async function markThreadReadState(
     // A thread whose root the reader cannot see is unavailable, as a missing root is. Its
     // watermark is not written, so its replies are still unread when the root returns.
     if (!root) throw new Error('Read state unavailable')
-    const latest = await latestSequence(transaction, workspaceId, channelId, threadRootMessageId, {
+    const newest = await newestMessage(transaction, workspaceId, channelId, threadRootMessageId, {
       group: isGroup,
       historyAccess,
-      historyScope: 'history',
     })
+    const latest = newest?.sequence ?? 0
     if ((await filterVisibleMessageRows(transaction, [root])).length === 0)
       throw new Error('Read state unavailable')
     if (

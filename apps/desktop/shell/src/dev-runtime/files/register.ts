@@ -64,13 +64,19 @@ import type {
   SearchMatch,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import { defaultOpenArgv } from '../../default-open'
 import {
   externalEditorBundle,
   installedExternalEditors,
   openInEditorArgv,
 } from '../../external-editors'
-import { externalTerminalBundle, installedExternalTerminals } from '../../external-terminals'
-import { linuxEditorLaunch, linuxTerminalLaunch } from '../../linux-apps'
+import {
+  externalTerminalBundle,
+  installedExternalTerminals,
+  openInTerminalArgv,
+  terminalFolderOf,
+} from '../../external-terminals'
+import { linuxEditorLaunch, linuxTerminalLaunch, type LinuxLaunch } from '../../linux-apps'
 import type { ChannelAuthority } from '../channel/authority'
 import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 import { analyzeBytes, applyEolPolicy } from './content-analysis'
@@ -2181,7 +2187,7 @@ type OpenHandoff = Readonly<{
   position?: Readonly<{ line: number; column: number }>
 }>
 
-/** macOS handoff: fixed argv `open <path>` — no shell, no interpolation. The
+/** macOS handoff: fixed argv (`open <path>`, or default-open.ts's reveal) — no shell, no interpolation. The
  *  platform opener cannot address a line, so it reports no position. */
 function defaultOpenPath(
   absolutePath: string,
@@ -2194,18 +2200,23 @@ function defaultOpenPath(
     )
   // A named editor or terminal opens through its own bundle; the id was already checked against the
   // installed list, so a miss here means it vanished since.
-  const bundle =
-    target?.applicationId === undefined
-      ? undefined
-      : (externalEditorBundle(target.applicationId) ?? externalTerminalBundle(target.applicationId))
-  if (target?.applicationId !== undefined && !bundle)
+  const id = target?.applicationId
+  const editor = id === undefined ? undefined : externalEditorBundle(id)
+  const terminal = id === undefined ? undefined : externalTerminalBundle(id)
+  if (id !== undefined && !editor && !terminal)
     return Promise.reject(devError('unavailable', 'that application is no longer installed'))
   const label = [...installedExternalEditors(), ...installedExternalTerminals()].find(
-    (entry) => entry.id === target?.applicationId
+    (entry) => entry.id === id
   )?.label
   try {
     const proc = Bun.spawnSync(
-      bundle ? [...openInEditorArgv(bundle, absolutePath)] : ['open', absolutePath],
+      [
+        ...(editor
+          ? openInEditorArgv(editor, absolutePath)
+          : terminal
+            ? openInTerminalArgv(terminal, absolutePath)
+            : defaultOpenArgv(absolutePath)),
+      ],
       {
         env: { PATH: childEnvPath(process.env, process.platform, '/usr/bin:/bin'), LC_ALL: 'C' },
         stdout: 'ignore',
@@ -2223,7 +2234,7 @@ function defaultOpenPath(
 
 /**
  * Linux handoff: a named editor or terminal through its table row's fixed argv (linux-apps.ts),
- * anything else through `xdg-open <path>`. The app is started on its own and left running (a
+ * anything else through `xdg-open` (default-open.ts). The app is started on its own and left running (a
  * terminal or an editor stays open as long as the person uses it), with no shell.
  */
 function linuxOpenPath(
@@ -2231,11 +2242,11 @@ function linuxOpenPath(
   target?: Readonly<{ applicationId?: string }>
 ): Promise<string | OpenHandoff | undefined> {
   const id = target?.applicationId
-  const launch =
+  const launch: LinuxLaunch | undefined =
     id === undefined
-      ? { argv: ['xdg-open', absolutePath] }
+      ? { argv: defaultOpenArgv(absolutePath) }
       : (linuxEditorLaunch(id, absolutePath) ??
-        linuxTerminalLaunch(id, linuxFolderOf(absolutePath)))
+        linuxTerminalLaunch(id, terminalFolderOf(absolutePath)))
   if (!launch)
     return Promise.reject(devError('unavailable', 'that application is no longer installed'))
   const label =
@@ -2258,13 +2269,6 @@ function linuxOpenPath(
   } catch {
     return Promise.reject(devError('unavailable', 'the external-open handoff failed'))
   }
-}
-
-/** The folder a terminal opens for a path: the path itself when it is one, else its parent. */
-function linuxFolderOf(absolutePath: string): string {
-  return lstatSync(absolutePath, { throwIfNoEntry: false })?.isDirectory()
-    ? absolutePath
-    : dirname(absolutePath)
 }
 
 /** Names per `git check-ignore` call: keeps its argv far below the platform limit. */

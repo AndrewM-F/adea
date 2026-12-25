@@ -62,6 +62,7 @@ function PreviewFrame(props: { label: string; children: JSX.Element }): JSX.Elem
     <div
       role="img"
       aria-label={props.label}
+      data-personalize-preview=""
       class="flex h-16 w-28 shrink-0 overflow-hidden rounded-md border border-border bg-background text-foreground"
     >
       {props.children}
@@ -160,8 +161,12 @@ function ThemePreview(): JSX.Element {
 
 function Row(props: { title: string; control: JSX.Element; preview: JSX.Element }): JSX.Element {
   return (
-    <div class="flex items-center gap-4 rounded-lg border border-border p-3" data-personalize-row>
-      <div class="flex min-w-0 flex-1 flex-col gap-2">
+    <div
+      class="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-border p-3"
+      data-personalize-row
+    >
+      {/* The preview goes under the control when the setup is too narrow for both. */}
+      <div class="flex min-w-0 flex-1 basis-56 flex-col gap-2">
         <Text as="span" variant="label">
           {props.title}
         </Text>

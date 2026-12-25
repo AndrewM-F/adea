@@ -341,7 +341,7 @@ export function HomeCustomizeSheet(props: {
                       value={[props.settings.dim]}
                       onChange={(value: number[]) => set({ dim: value[0] ?? props.settings.dim })}
                     />
-                    <span class="w-9 shrink-0 text-end text-sm text-muted-foreground tabular-nums">
+                    <span class="min-w-9 shrink-0 text-end whitespace-nowrap text-sm text-muted-foreground tabular-nums">
                       {props.settings.dim}%
                     </span>
                   </span>

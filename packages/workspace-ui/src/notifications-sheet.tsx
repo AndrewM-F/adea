@@ -187,11 +187,14 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
                         {(choice) => (
                           <Button
                             size="xs"
+                            class="max-w-full min-w-0"
                             variant={choice.primary ? 'default' : 'outline'}
                             aria-label={`${choice.label}: ${item.title}`}
                             onClick={() => answer(item, choice.id)}
                           >
-                            {choice.label}
+                            <span class="truncate" title={choice.label}>
+                              {choice.label}
+                            </span>
                           </Button>
                         )}
                       </For>

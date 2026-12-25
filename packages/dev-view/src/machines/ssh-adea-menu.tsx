@@ -85,9 +85,13 @@ export function SshAdeaMenu(props: {
       <Show when={logs()}>
         {(lines) => (
           <Dialog open onOpenChange={(open) => !open && setLogs(undefined)}>
-            <DialogContent size="lg">
+            <DialogContent size="lg" class="grid-cols-1">
               <DialogHeader>
-                <DialogTitle>{`Adea logs on ${props.title}`}</DialogTitle>
+                <DialogTitle>
+                  <span class="block truncate leading-tight" title={`Adea logs on ${props.title}`}>
+                    {`Adea logs on ${props.title}`}
+                  </span>
+                </DialogTitle>
               </DialogHeader>
               <pre class="max-h-96 overflow-auto font-mono text-xs text-muted-foreground">
                 {lines().length > 0 ? lines().join('\n') : 'No logs yet.'}

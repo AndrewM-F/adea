@@ -1,8 +1,8 @@
+import { notify } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 
 import { ExternalAppIcon } from './external-app-icon'
@@ -21,7 +21,6 @@ const choices = (current: DefaultEditorState) =>
 export function FileOpenersSetting(props: { service: DefaultEditorService }) {
   const [state, setState] = createSignal<DefaultEditorState | undefined>()
   const [busy, setBusy] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
   const [extension, setExtension] = createSignal('')
   const [pending, setPending] = createSignal(DEFAULT)
   onSettled(() => {
@@ -29,12 +28,11 @@ export function FileOpenersSetting(props: { service: DefaultEditorService }) {
   })
   const change = async (run: () => Promise<DefaultEditorState>, onError?: () => void) => {
     setBusy(true)
-    setFailed(false)
     try {
       setState(await run())
       return true
     } catch {
-      setFailed(true)
+      notify('error', 'Could not change this.', { key: 'file-openers' })
       onError?.()
       return false
     } finally {
@@ -55,13 +53,6 @@ export function FileOpenersSetting(props: { service: DefaultEditorService }) {
         <SettingsSection
           title="File openers"
           help="Choose the editor for a file type. “Open externally” in the Files pane uses it; other types use the default editor, or the system's default app."
-          action={
-            <Show when={failed()}>
-              <Text variant="caption" tone="muted" role="status">
-                Could not change this.
-              </Text>
-            </Show>
-          }
         >
           <For
             each={Object.entries(current().byExtension).toSorted(([a], [b]) => a.localeCompare(b))}
@@ -102,9 +93,9 @@ export function FileOpenersSetting(props: { service: DefaultEditorService }) {
             )}
           </For>
           <SettingsRow label="Add a file type">
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <Input
-                class="w-24"
+                class="w-24 shrink-0"
                 aria-label="File type"
                 placeholder="ts"
                 maxlength={16}
@@ -115,13 +106,15 @@ export function FileOpenersSetting(props: { service: DefaultEditorService }) {
                   if (event.key === 'Enter') void add()
                 }}
               />
-              <NativeSelect
-                aria-label="Editor for the new file type"
-                value={pending()}
-                disabled={busy()}
-                options={[{ value: DEFAULT, label: 'Choose an editor' }, ...choices(current())]}
-                onChange={(event) => setPending(event.currentTarget.value)}
-              />
+              <div class="min-w-40 flex-1">
+                <NativeSelect
+                  aria-label="Editor for the new file type"
+                  value={pending()}
+                  disabled={busy()}
+                  options={[{ value: DEFAULT, label: 'Choose an editor' }, ...choices(current())]}
+                  onChange={(event) => setPending(event.currentTarget.value)}
+                />
+              </div>
               <Button
                 type="button"
                 variant="outline"

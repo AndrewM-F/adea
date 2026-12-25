@@ -151,7 +151,10 @@ export function HarnessInstallPicker(props: HarnessInstallPickerProps): JSX.Elem
             <ul class="flex w-max gap-2 px-1 pb-2" aria-label="More harnesses">
               <For each={moreHarnesses()}>
                 {(entry) => (
-                  <li class="flex w-20 shrink-0 snap-start flex-col items-center gap-1 rounded-md border border-border p-2 text-center">
+                  <li
+                    class="flex w-20 shrink-0 snap-start flex-col items-center gap-1 rounded-md border border-border p-2 text-center"
+                    data-harness-tile=""
+                  >
                     <HarnessMark harnessId={entry.id} name={entry.displayName} class="size-6" />
                     <span class="w-full truncate text-xs" title={entry.displayName}>
                       {entry.displayName}

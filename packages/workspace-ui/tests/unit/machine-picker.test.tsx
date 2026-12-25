@@ -6,6 +6,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { createSignal, flush, Show } = await import('solid-js')
+const { Toaster, toast } = await import('@adea-ai/ui/components/ui/toast')
 const {
   MachineApprovalReviewButton,
   MachinePicker,
@@ -32,6 +33,7 @@ const {
 let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
+  toast.clear()
   document.body.innerHTML = ''
 })
 afterAll(async () => {
@@ -124,19 +126,24 @@ test('the machine pill names the choice in one word; its menu lists every machin
   document.body.append(root)
   dispose = render(
     () => (
-      <MachinePicker
-        machines={[desk, laptop, old]}
-        choice={{ machine: laptop, reason: 'chosen' }}
-        onChoose={() => undefined}
-        now={now}
-      />
+      <>
+        <MachinePicker
+          machines={[desk, laptop, old]}
+          choice={{ machine: laptop, reason: 'chosen' }}
+          onChoose={() => undefined}
+          now={now}
+        />
+        <Toaster />
+      </>
     ),
     root
   )
   await new Promise((resolve) => setTimeout(resolve, 0))
   const trigger = root.querySelector('[aria-label="Machine that runs Octy: Laptop"]')
   expect(trigger?.querySelector('[data-control-label]')?.textContent).toBe('Laptop')
-  expect(root.textContent).toContain('Octy on Laptop is offline')
+  expect(
+    document.querySelector('li[data-opened] [data-slot="toast-title"]')?.textContent
+  ).toContain('Octy on Laptop is offline')
   await openMenu(root)
   expect(document.body.textContent).toContain('Laptop · offline, last seen 5 min ago')
 })

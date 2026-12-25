@@ -40,7 +40,7 @@ import {
   requireGroupSender,
   requireGroupUserAdmission,
   requireMembership,
-  validateParticipant,
+  validateParticipants,
   validateSender,
 } from './shared'
 import type {
@@ -308,7 +308,7 @@ async function createMessageWithBodyPolicy(
 ) {
   if (input.groupAddressRequest && !fenced) throw new Error('Message body invalid')
   return database.transaction(async (transaction) => {
-    await requireMembership(transaction, workspaceId, principal)
+    // The channel access check resolves the caller's workspace membership itself.
     const channel = await requireChannelAccess(
       transaction,
       workspaceId,
@@ -333,7 +333,9 @@ async function createMessageWithBodyPolicy(
     // every other lane.
     if (channel.kind === 'group')
       await requireGroupSender(transaction, workspaceId, channelId, input.sender, fenced)
-    else await validateSender(transaction, workspaceId, input.sender)
+    else if (input.sender.kind !== 'user' || input.sender.userId !== principal.userId)
+      // The access check above just proved the principal's own membership, with no lock wait since.
+      await validateSender(transaction, workspaceId, input.sender)
     // The awaited writes below can wait on locks past a grant's expiry, so a
     // group user or Agent re-proves its standing after them. A denial throws
     // inside this transaction and rolls back the message, event, mentions and
@@ -384,7 +386,7 @@ async function createMessageWithBodyPolicy(
     const mentions = [
       ...new Map((input.mentions ?? []).map((entry) => [stableKey(entry), entry])).values(),
     ].toSorted(compareByStableKey)
-    for (const mention of mentions) await validateParticipant(transaction, workspaceId, mention)
+    await validateParticipants(transaction, workspaceId, mentions)
     let reply: MessageRow | undefined
     if (input.replyToMessageId) {
       reply = await requireMessage(transaction, workspaceId, input.replyToMessageId)
@@ -482,7 +484,10 @@ async function createMessageWithBodyPolicy(
       },
       workspaceId,
     })
-    const summary = await messageSummary(transaction, created)
+    const summary =
+      mentions.length || artifactIds.length
+        ? await messageSummary(transaction, created)
+        : messageSummaryFrom(created, { mentions: [], artifactIds: [] })
     await reproveGroupSender()
     return summary
   })
@@ -944,7 +949,7 @@ async function readMessageIdsForUserInSnapshot(
     includeMentionsInBodyBudget?: boolean
   }>
 ): Promise<ProjectedMessagePage> {
-  await requireMembership(snapshot, workspaceId, principal)
+  // The channel check proves membership too, with the same refusal.
   const channel = await requireChannelAccess(
     snapshot,
     workspaceId,
@@ -1064,7 +1069,7 @@ export function readableChannelMessageIdsForUser(
   assertMessageProofBatch(ids)
   return inReadSnapshot(database, async (snapshot) => {
     if (!ids.length) return new Set<string>()
-    await requireMembership(snapshot, workspaceId, principal)
+    // The channel check proves membership too, with the same refusal.
     const channel = await requireChannelAccess(snapshot, workspaceId, channelId, principal)
     const rows = await snapshot
       .select()

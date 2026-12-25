@@ -3,6 +3,7 @@
 // the same operations, so the round never asks which end it holds.
 import {
   FOLDER_SYNC_MANIFEST_PAGE,
+  FOLDER_SYNC_MAX_FILES,
   parseFolderSyncEntry,
   parseFolderSyncGitHead,
   folderSyncPath,
@@ -111,6 +112,9 @@ export function createPeerSyncEndpoint(input: {
           tooLarge?: unknown
         } | null
         if (!value || !Array.isArray(value.entries)) throw malformed()
+        // The limit the other machine keeps for its own folder, so a listing always ends.
+        if (entries.length + value.entries.length > FOLDER_SYNC_MAX_FILES)
+          throw new FolderSyncError('too_many_files')
         for (const raw of value.entries) {
           const entry = parseFolderSyncEntry(raw)
           if (!entry) throw malformed()
@@ -125,7 +129,7 @@ export function createPeerSyncEndpoint(input: {
             tooLarge = value.tooLarge.filter((path): path is string => !!folderSyncPath(path))
         }
         if (value.next === undefined) break
-        if (typeof value.next !== 'string') throw malformed()
+        if (typeof value.next !== 'string' || value.entries.length === 0) throw malformed()
         cursor = value.next
       }
       return { entries, tooLarge, ...(git ? { git } : {}) }

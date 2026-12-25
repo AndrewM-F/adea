@@ -237,7 +237,7 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                 <Item
                   variant="outline"
                   size="sm"
-                  class="items-start"
+                  class="@container/item items-start"
                   aria-label="Approval needed"
                   media={<ShieldCheck aria-hidden="true" />}
                 >
@@ -259,7 +259,8 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                         </p>
                       }
                     >
-                      <div class="flex flex-wrap gap-2">
+                      {/* In a very narrow card the decisions start under the icon, so each one fits. */}
+                      <div class="flex flex-wrap gap-2 @max-3xs/item:-ms-11">
                         <Button
                           size="sm"
                           disabled={busy() !== undefined}

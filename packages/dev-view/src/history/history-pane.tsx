@@ -73,8 +73,6 @@ export type HistoryPaneProps = Readonly<{
   resumingRun?: boolean | undefined
   /** Installed harnesses' capabilities by installation id, so Resume shows only where it works. */
   installationCapabilities?: ReadonlyMap<string, readonly string[]> | undefined
-  /** A one-line outcome shown above the list, e.g. a finished resume. */
-  notice?: Readonly<{ title: string; detail?: string }> | undefined
   /** Show this event's turn here once the feed is ready; the host has no transcript to scroll. */
   focusEventId?: string | undefined
   onFocusResult?: ((found: boolean) => void) | undefined
@@ -160,7 +158,12 @@ function TurnRow(props: {
             </time>
           </Text>
         </div>
-        <div class={cn({ 'whitespace-pre-wrap': expanded(), 'line-clamp-2': !expanded() })}>
+        <div
+          class={cn('min-w-0 wrap-anywhere', {
+            'whitespace-pre-wrap': expanded(),
+            'line-clamp-2': !expanded(),
+          })}
+        >
           <Text as="span" variant="body">
             {props.turn.prompt}
           </Text>
@@ -183,7 +186,12 @@ function TurnRow(props: {
             }
           >
             {(reply) => (
-              <div class={cn({ 'whitespace-pre-wrap': expanded(), 'line-clamp-2': !expanded() })}>
+              <div
+                class={cn('min-w-0 wrap-anywhere', {
+                  'whitespace-pre-wrap': expanded(),
+                  'line-clamp-2': !expanded(),
+                })}
+              >
                 <Text as="span" variant="caption" tone="muted">
                   {reply()}
                 </Text>
@@ -504,16 +512,6 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
         class="min-h-0 flex-1 overflow-y-auto"
         onKeyDown={moveThroughResults}
       >
-        <Show when={props.notice}>
-          {(notice) => (
-            <div class="px-3 pt-2">
-              <Text variant="caption" role="status">
-                {notice().title}
-                <Show when={notice().detail}> {notice().detail}</Show>
-              </Text>
-            </div>
-          )}
-        </Show>
         <Show
           when={tab() === 'turns'}
           fallback={

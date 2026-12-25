@@ -455,31 +455,42 @@ function MachineTarget(props: {
       data-slot="settings-machine-target-band"
     >
       <div
-        class="flex items-center gap-3 rounded-lg border border-border bg-muted px-3 py-2"
+        class="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted px-3 py-2"
         data-slot="settings-machine-target"
         data-machine-id={props.selected?.id}
       >
-        <span class="flex shrink-0 items-center text-muted-foreground">
-          <HostKindIcon kind={props.selected?.kind} off={props.selected?.off} class="size-4" />
-        </span>
-        <span class="flex min-w-0 flex-1 flex-col">
-          <span class="truncate">
-            <Text as="span" variant="label">
-              {props.selected
-                ? `Settings for ${props.selected.title}`
-                : props.missing
-                  ? 'That machine is no longer listed'
-                  : 'Settings for This computer'}
-            </Text>
+        {/* The name keeps its width: the button moves under it before the name truncates. */}
+        <span class="flex min-w-0 flex-auto items-center gap-3">
+          <span class="flex shrink-0 items-center text-muted-foreground">
+            <HostKindIcon kind={props.selected?.kind} off={props.selected?.off} class="size-4" />
           </span>
-          <Show when={props.selected?.descriptor}>
-            {(descriptor) => (
-              <span class="truncate text-xs text-muted-foreground">{descriptor()}</span>
-            )}
-          </Show>
+          <span class="flex min-w-0 flex-auto flex-col">
+            <span class="truncate" title={props.selected?.title}>
+              <Text as="span" variant="label">
+                {props.selected
+                  ? `Settings for ${props.selected.title}`
+                  : props.missing
+                    ? 'That machine is no longer listed'
+                    : 'Settings for This computer'}
+              </Text>
+            </span>
+            <Show when={props.selected?.descriptor}>
+              {(descriptor) => (
+                <span class="truncate text-xs text-muted-foreground contain-inline-size">
+                  {descriptor()}
+                </span>
+              )}
+            </Show>
+          </span>
         </span>
         <DropdownMenu placement="bottom-end" gutter={4}>
-          <DropdownMenuTrigger as={Button} type="button" variant="outline" size="sm">
+          <DropdownMenuTrigger
+            as={Button}
+            type="button"
+            variant="outline"
+            size="sm"
+            class="ms-auto"
+          >
             Change machine
             <ChevronDown aria-hidden="true" />
           </DropdownMenuTrigger>
@@ -497,7 +508,9 @@ function MachineTarget(props: {
                     >
                       <HostKindIcon kind={target().kind} off={target().off} />
                     </span>
-                    <span class="truncate">{target().title}</span>
+                    <span class="min-w-0 truncate" title={target().title}>
+                      {target().title}
+                    </span>
                     <Show when={target().id === props.selected?.id}>
                       <Check class="ms-auto size-4" aria-hidden="true" />
                       <span class="sr-only">(selected)</span>
@@ -940,6 +953,8 @@ function RemoteHarnesses(props: {
           <For each={found()} keyed={(harness) => harness.family}>
             {(harness) => (
               <SettingsRow
+                // The least width the path under the name needs: any narrower, the button wraps.
+                class="[&_[data-slot=settings-row-content]]:min-w-48"
                 label={harness().family}
                 description={remoteHarnessDescription(harness())}
                 data-machine-harness={harness().family}

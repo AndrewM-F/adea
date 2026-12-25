@@ -60,6 +60,9 @@ function tabCount(count: number): JSX.Element {
 // shown; opening another one loads it as a first read does.
 const samePullRequest = { identity: (source: { readonly id: string }) => source.id }
 
+/** The details panel docks beside the pull request from this width, in the view's text size. */
+const DETAILS_DOCK_EM = 50
+
 export function PullRequestDetail(props: {
   pullRequestId: string
   repoId: string
@@ -148,18 +151,40 @@ export function PullRequestDetail(props: {
       ? mergeDock(current, props.state.viewerFor(current.id), method(), capabilities())
       : undefined
   })
-  const detailsOpen = () => props.state.preferences().details[props.tab]
-  const setDetailsOpen = (open: boolean) =>
+  // With no room beside the pull request the panel would cover it, so there it starts closed and
+  // opens on request; the remembered choice is for the docked panel.
+  const [body, setBody] = createSignal<HTMLElement>()
+  const [narrow, setNarrow] = createSignal(false)
+  const [overlayOpen, setOverlayOpen] = createSignal(false)
+  createEffect(body, (element) => {
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const textSize = Number.parseFloat(getComputedStyle(element).fontSize)
+      setNarrow(element.clientWidth < DETAILS_DOCK_EM * textSize)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  })
+  const detailsOpen = () =>
+    narrow() ? overlayOpen() : props.state.preferences().details[props.tab]
+  const setDetailsOpen = (open: boolean) => {
+    if (narrow()) {
+      setOverlayOpen(open)
+      return
+    }
     props.state.setPreferences((current) => ({
       ...current,
       details: { ...current.details, [props.tab]: open },
     }))
+  }
 
   createEffect(
     () => props.pullRequestId,
     () => {
       setBusy(undefined)
       setConfirmClose(false)
+      setOverlayOpen(false)
     },
     { defer: true }
   )
@@ -215,6 +240,9 @@ export function PullRequestDetail(props: {
     </ActionButton>
   )
 
+  // Under an open overlay the header's toggle is covered; the panel carries its own.
+  const headerToggle = () => <Show when={!(narrow() && overlayOpen())}>{detailsToggle()}</Show>
+
   return (
     <Show
       when={pr()}
@@ -228,7 +256,7 @@ export function PullRequestDetail(props: {
       }
     >
       {(current) => (
-        <div class="dev-scm__body flex-1">
+        <div class="dev-scm__body flex-1" ref={setBody}>
           <div class="dev-scm__main">
             <div class="dev-scm-header">
               {/* Every tab leads with the way back to the repository's list:
@@ -254,21 +282,30 @@ export function PullRequestDetail(props: {
                 fallback={
                   <div class="dev-scm-header__row dev-scm-header__row--compact">
                     {stateChip()}
-                    <Heading as="h1" size="subsection" data-scm-pr-title="compact">
+                    <Heading
+                      as="h1"
+                      size="subsection"
+                      data-scm-pr-title="compact"
+                      title={current().title}
+                    >
                       {current().title} <span class="dev-scm-pr__number">{prRef(current())}</span>
                     </Heading>
                     <Badge size="sm" variant="outline">
-                      <span class="dev-scm-mono">{current().headRef}</span>
+                      <span class="dev-scm-mono dev-scm-truncate" title={current().headRef}>
+                        {current().headRef}
+                      </span>
                     </Badge>
                     <span class="dev-scm-spacer" />
-                    {detailsToggle()}
+                    {headerToggle()}
                   </div>
                 }
               >
-                <div class="dev-scm-header__row">
-                  <Heading as="h1" size="section" data-scm-pr-title>
+                <div class="dev-scm-header__row dev-scm-header__row--compact">
+                  <Heading as="h1" size="section" data-scm-pr-title title={current().title}>
                     {current().title} <span class="dev-scm-pr__number">{prRef(current())}</span>
                   </Heading>
+                  <span class="dev-scm-spacer" />
+                  {headerToggle()}
                 </div>
                 <div class="dev-scm-header__row">
                   {stateChip()}
@@ -279,19 +316,21 @@ export function PullRequestDetail(props: {
                     into
                   </span>
                   <Badge size="sm" variant="outline">
-                    <span class="dev-scm-mono">{current().baseRef}</span>
+                    <span class="dev-scm-mono dev-scm-truncate" title={current().baseRef}>
+                      {current().baseRef}
+                    </span>
                   </Badge>
                   <span class="dev-scm-caption">from</span>
                   <Badge size="sm" variant="outline">
-                    <span class="dev-scm-mono">{current().headRef}</span>
+                    <span class="dev-scm-mono dev-scm-truncate" title={current().headRef}>
+                      {current().headRef}
+                    </span>
                   </Badge>
-                  <span class="dev-scm-spacer" />
-                  {detailsToggle()}
                 </div>
               </Show>
               <div class="dev-scm-pr__tabs">
                 <Tabs value={props.tab} onChange={(value) => props.onTab(value as PrTab)}>
-                  <TabsList aria-label={`${terms().Noun} sections`}>
+                  <TabsList scrollable aria-label={`${terms().Noun} sections`}>
                     <TabsTrigger value="conversation">
                       Conversation{' '}
                       {tabCount(
@@ -453,6 +492,7 @@ export function PullRequestDetail(props: {
                 props.state.setPreferences((prefs) => ({ ...prefs, deleteBranch }))
               }
               onUpdated={absorb}
+              {...(narrow() ? { onClose: () => setOverlayOpen(false) } : {})}
             />
           </Show>
           <AlertDialog open={confirmClose()} onOpenChange={setConfirmClose}>

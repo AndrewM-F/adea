@@ -186,7 +186,7 @@ export function AgentNotificationsSection(props: {
                     >
                       <span class="flex min-w-0 flex-col">
                         <span class="truncate text-sm font-medium">{row.label}</span>
-                        <span class="truncate text-xs text-muted-foreground">{row.detail}</span>
+                        <span class="text-xs text-muted-foreground">{row.detail}</span>
                       </span>
                     </ItemGroupEntry>
                   )}
@@ -203,16 +203,16 @@ export function AgentNotificationsSection(props: {
                   children={false}
                 />
               </div>
-              <div class="grid grid-cols-3 gap-3">
-                <div class="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+              <div class="flex flex-wrap gap-3">
+                <div class="flex min-w-32 flex-1 flex-col gap-1 text-xs text-muted-foreground">
                   <span aria-hidden="true">From</span>
                   {clockSelect('Quiet hours from', 'from')}
                 </div>
-                <div class="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                <div class="flex min-w-32 flex-1 flex-col gap-1 text-xs text-muted-foreground">
                   <span aria-hidden="true">To</span>
                   {clockSelect('Quiet hours to', 'to')}
                 </div>
-                <div class="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                <div class="flex min-w-32 flex-1 flex-col gap-1 text-xs text-muted-foreground">
                   <span aria-hidden="true">Time zone</span>
                   <Select<Option>
                     options={[...zones()]}

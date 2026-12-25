@@ -40,8 +40,12 @@ export function UsageTab(props: { cards: readonly UsageCard[] }) {
                     aria-hidden="true"
                   />
                   <span class="dev-resources__row-main dev-resources__row-main--inline">
-                    <span class="dev-resources__row-title">{card.providerLabel}</span>
-                    <span class="dev-resources__row-detail">
+                    <span class="dev-resources__row-title">
+                      <span class="dev-resources__truncate" title={card.providerLabel}>
+                        {card.providerLabel}
+                      </span>
+                    </span>
+                    <span class="dev-resources__row-detail" title={card.accountLabel}>
                       {card.sourceLabel}
                       <Show when={card.accountLabel}> · {card.accountLabel}</Show>
                     </span>

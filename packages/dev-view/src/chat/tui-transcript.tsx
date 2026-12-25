@@ -190,7 +190,10 @@ export function TuiPromptPanel(props: {
   return (
     <Message role="assistant" label="CLI" data-chat-tui-prompt="">
       <MessageContent>
-        <MessageText text={props.screen} />
+        {/* The screen scrolls, so the keys that answer it stay in a short pane. */}
+        <div class="min-w-0 overflow-y-auto" data-chat-tui-screen="">
+          <MessageText text={props.screen} />
+        </div>
       </MessageContent>
       <MessageFooter>
         <MessageActions data-chat-tui-keys="">

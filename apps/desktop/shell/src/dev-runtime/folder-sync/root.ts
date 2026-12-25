@@ -528,7 +528,10 @@ export function createFolderSyncRoot(input: {
       if (code === '??') unlinkSync(absolute)
       else if (code[0] === ' ') {
         const before = await git(['cat-file', '-e', `${from}:${path}`])
-        if (before.exitCode === 0) await git(['checkout', '-q', from, '--', path])
+        if (before.exitCode === 0) {
+          // The name is one file, also when it holds wildcard characters.
+          await git(['--literal-pathspecs', 'checkout', '-q', from, '--', path])
+        }
       }
     }
   }

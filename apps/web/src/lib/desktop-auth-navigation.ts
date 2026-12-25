@@ -123,7 +123,8 @@ export function normalizeDesktopAuthorizationReturnTo(value: string | null | und
   if (!value?.startsWith('/') || value.startsWith('//')) return null
   try {
     const target = new URL(value, 'https://agent-hq.invalid')
-    if (target.origin !== 'https://agent-hq.invalid') {
+    // Dot segments can resolve to a path that itself starts with `//`, which names another host.
+    if (target.origin !== 'https://agent-hq.invalid' || target.pathname.startsWith('//')) {
       return null
     }
     if (target.pathname.startsWith('/api/') && target.pathname !== DESKTOP_AUTHORIZATION_PATH)

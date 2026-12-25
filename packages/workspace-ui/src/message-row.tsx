@@ -324,7 +324,7 @@ export function MessageRow(props: {
     return kind === 'brief' || kind === 'check_in' ? kind : undefined
   }
   const time = () => (
-    <time datetime={props.message.createdAt}>
+    <time datetime={props.message.createdAt} class="whitespace-nowrap">
       {timeFormatter.format(new Date(props.message.createdAt))}
     </time>
   )
@@ -386,9 +386,14 @@ export function MessageRow(props: {
       </Show>
       <Show when={props.task}>
         {(task) => (
-          <div>
-            <Button type="button" onClick={() => props.onOpenTask?.(task().id)}>
-              Task · {task().title}
+          <div class="max-w-full min-w-0">
+            <Button
+              type="button"
+              class="max-w-full"
+              title={task().title}
+              onClick={() => props.onOpenTask?.(task().id)}
+            >
+              <span class="truncate">Task · {task().title}</span>
             </Button>
           </div>
         )}

@@ -3,7 +3,11 @@
 import { describe, expect, test } from 'bun:test'
 
 import { openInEditorArgv } from '../shell/src/external-editors'
-import { externalTerminalBundle, installedExternalTerminals } from '../shell/src/external-terminals'
+import {
+  externalTerminalBundle,
+  installedExternalTerminals,
+  openInTerminalArgv,
+} from '../shell/src/external-terminals'
 
 const present = new Set([
   '/System/Applications/Utilities/Terminal.app',
@@ -45,6 +49,12 @@ describe('external terminals', () => {
       '/Applications/Ghostty.app',
       '/work/a b; rm -rf',
     ])
+  })
+
+  test('opens at a folder, and at the folder a file is in', () => {
+    const app = '/Applications/Ghostty.app'
+    expect(openInTerminalArgv(app, import.meta.dir)).toEqual(['open', '-a', app, import.meta.dir])
+    expect(openInTerminalArgv(app, import.meta.path)).toEqual(['open', '-a', app, import.meta.dir])
   })
 
   test('with the default folders it finds nothing here that is not on disk', () => {

@@ -3,8 +3,9 @@
    own; the window never does. Colours come from published semantic tokens. */
 
 .dev-scm {
-  --dev-scm-details-width: 19rem;
+  --dev-scm-details-width: calc(19rem * var(--font-ui-scale, 1));
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   width: 100%;
   min-width: 0;
@@ -29,11 +30,17 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* Only a window too short for the header, the dock and a usable list scrolls the whole. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* Everything in the main area adapts to the room the sidebar leaves it, not to the window.
+     Its conditions are in em: the container's text size carries the person's text scale. */
+  container: dev-scm-main / inline-size;
 }
 
 .dev-scm__scroll {
   flex: 1;
-  min-height: 0;
+  min-height: 12rem;
   overflow: auto;
 }
 
@@ -46,15 +53,20 @@
   background: var(--card);
 }
 
-@media (max-width: 70rem) {
-  .dev-scm__details {
-    position: absolute;
-    z-index: var(--z-docked);
-    inset-block: 0;
-    inset-inline-end: 0;
-    width: min(var(--dev-scm-details-width), 86vw);
-    box-shadow: var(--shadow-lg);
-  }
+/* Without room beside the pull request the panel lies over it, opened on request. */
+.dev-scm__details[data-overlay] {
+  position: absolute;
+  z-index: var(--z-docked);
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: min(var(--dev-scm-details-width), 100%);
+  box-shadow: var(--shadow-lg);
+}
+
+.dev-scm-details__close {
+  display: flex;
+  justify-content: flex-end;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 4) 0;
 }
 
 /* ── Top bar group ──────────────────────────────────────────────────────── */
@@ -127,6 +139,7 @@
 
 .dev-scm-truncate {
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -286,7 +299,13 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
   min-height: 1.75rem;
+}
+
+.dev-scm-group__head > :not(.dev-scm-caption) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .dev-scm-rows {
@@ -300,7 +319,11 @@
 
 .dev-scm-row {
   display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr) 8.25rem 10.5rem 5.5rem 8rem;
+  grid-template-columns:
+    1.25rem minmax(0, 1fr) calc(8.25rem * var(--font-ui-scale, 1))
+    calc(10.5rem * var(--font-ui-scale, 1))
+    minmax(calc(5.5rem * var(--font-ui-scale, 1)), max-content)
+    calc(8rem * var(--font-ui-scale, 1));
   column-gap: 0.75rem;
   align-items: center;
   min-height: 3.5rem;
@@ -329,6 +352,12 @@
   color: var(--muted-foreground);
 }
 
+/* The author keeps their name beside a long branch, up to half the line. */
+.dev-scm-row__meta > .dev-scm-person {
+  flex-shrink: 0;
+  max-width: 50%;
+}
+
 .dev-scm-row__action {
   display: flex;
   justify-content: flex-end;
@@ -353,7 +382,7 @@
   color: var(--destructive);
 }
 
-@media (max-width: 70rem) {
+@container dev-scm-main (max-width: 62em) {
   .dev-scm-row {
     grid-template-columns: 1.25rem minmax(0, 1fr) auto;
     row-gap: 0.25rem;
@@ -361,6 +390,27 @@
 
   .dev-scm-row__facet,
   .dev-scm-row__numbers {
+    display: none;
+  }
+}
+
+/* On a phone the time ran under the row's button: the branch gives way, then the time wraps. */
+@container dev-scm-main (max-width: 30em) {
+  .dev-scm-group__head {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .dev-scm-row__meta {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .dev-scm-row__meta > .dev-scm-person {
+    max-width: 100%;
+  }
+
+  .dev-scm-row__meta > :is(.dev-scm-mono, [aria-hidden='true']) {
     display: none;
   }
 }
@@ -375,17 +425,29 @@
   color: var(--muted-foreground);
 }
 
+/* Titles hold one line; the full text is the heading's tooltip. */
+[data-scm-title],
 [data-scm-pr-title] {
-  overflow-wrap: anywhere;
-}
-
-[data-scm-pr-title='compact'] {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  overflow-wrap: normal;
+}
+
+/* A branch badge gives way with an ellipsis; beside a title it gives way first. */
+.dev-scm-header__row > [data-slot='badge']:has(> .dev-scm-truncate) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dev-scm-header__row--compact > [data-slot='badge']:has(> .dev-scm-truncate) {
+  flex: 0 1000 auto;
+  min-width: min(8em, 30%);
+}
+
+.dev-scm-chips > [data-slot='badge'] {
+  max-width: 100%;
 }
 
 .dev-scm-header__row--compact {
@@ -399,6 +461,7 @@
 
 .dev-scm-pr__tabs {
   display: flex;
+  min-width: 0;
   align-items: flex-end;
   gap: 0.75rem;
 }
@@ -452,8 +515,14 @@
   color: var(--muted-foreground);
 }
 
+.dev-scm-event > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .dev-scm-event__body {
   display: flex;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: 0.25rem;
   min-width: 0;
@@ -461,7 +530,7 @@
 
 .dev-scm-commit-line {
   display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  grid-template-columns: calc(4.5rem * var(--font-ui-scale, 1)) minmax(0, 1fr) auto;
   column-gap: 0.5rem;
   align-items: center;
   min-height: 1.75rem;
@@ -514,10 +583,17 @@
 
 .dev-scm-dock__row {
   display: grid;
-  grid-template-columns: 11rem minmax(0, 1fr) auto;
+  grid-template-columns: minmax(calc(11rem * var(--font-ui-scale, 1)), auto) minmax(0, 1fr) auto;
   column-gap: 0.75rem;
   align-items: center;
   min-height: 2rem;
+}
+
+/* A long base branch in a state never runs over the detail beside it. */
+.dev-scm-dock__row > :first-child {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .dev-scm-dock__actions {
@@ -529,7 +605,11 @@
   border-block-start: 1px solid var(--border);
 }
 
-@media (max-width: 48rem) {
+@container dev-scm-main (max-width: 44em) {
+  .dev-scm-pr__tabs > .dev-scm-numbers {
+    display: none;
+  }
+
   .dev-scm-dock__row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -566,8 +646,18 @@
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
   min-height: 1.75rem;
   font-size: var(--text-xs);
+}
+
+.dev-scm-person > * {
+  flex-shrink: 0;
+}
+
+.dev-scm-person > :is(.dev-scm-person, .dev-scm-truncate) {
+  flex-shrink: 1;
 }
 
 .dev-scm-chips {
@@ -580,7 +670,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.375rem;
-  width: 16rem;
+  width: min(calc(16rem * var(--font-ui-scale, 1)), 100%);
 }
 
 .dev-scm-picker__list {
@@ -603,7 +693,7 @@
   flex: none;
   flex-direction: column;
   gap: 0.25rem;
-  width: 16.5rem;
+  width: calc(16.5rem * var(--font-ui-scale, 1));
   padding: 0.625rem 0.5rem;
   overflow: auto;
   border-inline-end: 1px solid var(--border);
@@ -614,7 +704,6 @@
   font-family: var(--font-code, var(--font-mono));
   font-size: var(--text-code);
   color: var(--muted-foreground);
-  overflow-wrap: anywhere;
 }
 
 .dev-scm-files__name {
@@ -643,20 +732,30 @@
   flex: none;
 }
 
-@media (max-width: 70rem) {
+@container dev-scm-main (max-width: 52em) {
   .dev-scm-files__nav {
     display: none;
   }
 }
 
+/* Measured by the inline threads (`100cqi`). */
+.dev-scm-files__list > .dev-scm-card {
+  container-type: inline-size;
+}
+
 .dev-scm-file__head {
+  flex-wrap: nowrap;
   position: sticky;
   z-index: 1;
   inset-block-start: 0;
   background: var(--muted);
 }
 
+/* Every line takes the longest line's width, so the change colours and the split view's
+   columns stay whole while the diff scrolls sideways. */
 .dev-scm-diff {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
   overflow-x: auto;
   font-family: var(--font-code, var(--font-mono));
   font-size: var(--text-code);
@@ -669,8 +768,18 @@
   min-width: max-content;
 }
 
-.dev-scm-diff--split .dev-scm-diff__line {
-  grid-template-columns: 3rem 1rem minmax(0, 1fr) 3rem 1rem minmax(0, 1fr);
+.dev-scm-diff.dev-scm-diff--split {
+  grid-template-columns:
+    3rem 1rem minmax(max-content, 1fr)
+    3rem 1rem minmax(max-content, 1fr);
+}
+
+.dev-scm-diff--split > * {
+  grid-column: 1 / -1;
+}
+
+.dev-scm-diff--split > .dev-scm-diff__line {
+  grid-template-columns: subgrid;
 }
 
 .dev-scm-diff__num {
@@ -707,7 +816,13 @@
   background: var(--info-subtle);
 }
 
+/* A thread or composer stays in view at the file's width while the code scrolls under it. */
 .dev-scm-diff__inline {
+  position: sticky;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  width: 100cqi;
+  contain: inline-size;
   padding: 0.5rem 0.75rem;
   font-family: var(--font-content, var(--font-sans));
   font-size: var(--text-content);
@@ -737,7 +852,7 @@
   flex: none;
   flex-direction: column;
   gap: 0.125rem;
-  width: 18.75rem;
+  width: calc(18.75rem * var(--font-ui-scale, 1));
   padding: 0.625rem 0.5rem;
   overflow: auto;
   border-inline-end: 1px solid var(--border);
@@ -753,7 +868,7 @@
   overflow: auto;
 }
 
-@media (max-width: 70rem) {
+@container dev-scm-main (max-width: 60em) {
   .dev-scm-checks__commits {
     display: none;
   }
@@ -761,7 +876,9 @@
 
 .dev-scm-check {
   display: grid;
-  grid-template-columns: 6rem minmax(10rem, 20rem) minmax(0, 1fr) 5rem auto;
+  grid-template-columns:
+    calc(6rem * var(--font-ui-scale, 1)) minmax(0, 2fr) minmax(0, 3fr)
+    calc(5rem * var(--font-ui-scale, 1)) calc(5.5rem * var(--font-ui-scale, 1));
   column-gap: 0.75rem;
   align-items: center;
   min-height: 2.25rem;
@@ -770,6 +887,16 @@
 
 .dev-scm-check + .dev-scm-check {
   border-block-start: 1px solid var(--border);
+}
+
+@container dev-scm-main (max-width: 44em) {
+  .dev-scm-check {
+    grid-template-columns: calc(6rem * var(--font-ui-scale, 1)) minmax(0, 1fr) auto auto;
+  }
+
+  .dev-scm-check__title {
+    display: none;
+  }
 }
 
 .dev-scm-check--selected {
@@ -829,8 +956,16 @@
 
 .dev-scm-form__grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, calc(11rem * var(--font-ui-scale, 1))), 1fr)
+  );
   gap: 0.875rem;
+}
+
+.dev-scm-form__grid > *,
+.dev-scm-form__branches > * {
+  min-width: 0;
 }
 
 .dev-scm-summary {
@@ -846,6 +981,8 @@
 
 .dev-scm-form__footer {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.5rem;
 }
@@ -864,7 +1001,7 @@
 
 .dev-scm-provider-row__text {
   display: flex;
-  flex: 1;
+  flex: 1 1 10em;
   flex-direction: column;
   min-width: 0;
 }

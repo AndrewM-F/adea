@@ -16,7 +16,7 @@ export function StageActions(props: {
   note?: string | undefined
 }): JSX.Element {
   return (
-    <div class="flex flex-wrap items-center gap-2 pt-2" data-onboarding-actions>
+    <div class="flex flex-wrap items-center justify-end gap-2 pt-2" data-onboarding-actions>
       <Show when={props.onBack}>
         {(back) => (
           <Button type="button" variant="ghost" size="sm" onClick={() => back()()}>

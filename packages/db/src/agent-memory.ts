@@ -7,7 +7,16 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
 import { requireChannelAccess } from './conversations/channels'
-import { agentMemory, agents, leadTurnIntents, tasks, workspaceMemberships } from './schema'
+import { canReadProject, resolveProjectAccessScope } from './project-access'
+import {
+  agentMemory,
+  agents,
+  channelParticipants,
+  channels,
+  leadTurnIntents,
+  tasks,
+  workspaceMemberships,
+} from './schema'
 import type { SealedAgentMemoryText } from './schema/agent-memory'
 
 export type { SealedAgentMemoryText } from './schema/agent-memory'
@@ -137,32 +146,64 @@ async function sourcesOf(
   channelIds: readonly string[]
 ): Promise<Map<string, AgentMemorySource>> {
   const sources = new Map<string, AgentMemorySource>()
-  for (const channelId of new Set(channelIds)) {
-    try {
-      const channel = await requireChannelAccess(
-        database,
-        scope.workspaceId,
-        channelId,
-        scope.principal
-      )
-      let taskTitle: string | undefined
-      if (channel.taskId) {
-        const [task] = await database
-          .select({ title: tasks.title })
-          .from(tasks)
-          .where(and(eq(tasks.id, channel.taskId), eq(tasks.workspaceId, scope.workspaceId)))
-          .limit(1)
-        taskTitle = task?.title
-      }
-      sources.set(
-        channelId,
-        taskTitle !== undefined
-          ? { kind: 'task', available: true, channelId, title: taskTitle }
-          : { kind: 'conversation', available: true, channelId, title: channel.title }
-      )
-    } catch {
-      sources.set(channelId, { kind: 'conversation', available: false })
-    }
+  const ids = [...new Set(channelIds)]
+  if (ids.length === 0) return sources
+  const access = await resolveProjectAccessScope(
+    database,
+    scope.workspaceId,
+    scope.principal.userId
+  )
+  const rows = access
+    ? await database
+        .select({
+          id: channels.id,
+          kind: channels.kind,
+          lifecycleState: channels.lifecycleState,
+          participantId: channelParticipants.id,
+          projectId: channels.projectId,
+          taskTitle: tasks.title,
+          title: channels.title,
+          visibility: channels.visibility,
+        })
+        .from(channels)
+        .leftJoin(
+          channelParticipants,
+          and(
+            eq(channelParticipants.workspaceId, channels.workspaceId),
+            eq(channelParticipants.channelId, channels.id),
+            eq(channelParticipants.principalKind, 'user'),
+            eq(channelParticipants.userId, scope.principal.userId)
+          )
+        )
+        .leftJoin(
+          tasks,
+          and(eq(tasks.id, channels.taskId), eq(tasks.workspaceId, channels.workspaceId))
+        )
+        .where(and(eq(channels.workspaceId, scope.workspaceId), inArray(channels.id, ids)))
+    : []
+  const found = new Map(rows.map((row) => [row.id, row]))
+  for (const channelId of ids) {
+    const row = found.get(channelId)
+    // The rule of `requireChannelAccess`, for all of them in one read; keep the two in step. Who may
+    // read a group is its admission records' to say, so a group still asks there.
+    const available =
+      row !== undefined &&
+      canReadProject(access!, row.projectId) &&
+      (row.kind === 'group'
+        ? await requireChannelAccess(database, scope.workspaceId, channelId, scope.principal).then(
+            () => true,
+            () => false
+          )
+        : row.lifecycleState === 'active' &&
+          (row.visibility !== 'participants' || row.participantId !== null))
+    sources.set(
+      channelId,
+      !available
+        ? { kind: 'conversation', available: false }
+        : row.taskTitle !== null
+          ? { kind: 'task', available: true, channelId, title: row.taskTitle }
+          : { kind: 'conversation', available: true, channelId, title: row.title }
+    )
   }
   return sources
 }

@@ -222,7 +222,7 @@ const unavailable = (
 function PickerItem(props: {
   value: string
   icon: JSX.Element
-  title: JSX.Element
+  title: string
   description?: JSX.Element
   /** A control at the row's end, such as a folder's Open chevron. */
   trailing?: JSX.Element
@@ -232,6 +232,7 @@ function PickerItem(props: {
   return (
     <CommandItem
       value={props.value}
+      title={props.title}
       disabled={props.disabled}
       onSelect={() => props.onSelect()}
       // T3: a row keeps focus in the input, so typing and Backspace carry on after a click.
@@ -239,9 +240,9 @@ function PickerItem(props: {
     >
       {props.icon}
       <span class="flex min-w-0 flex-1 items-baseline gap-2">
-        <span class="shrink-0 truncate text-sm text-foreground">{props.title}</span>
+        <span class="truncate text-sm text-foreground">{props.title}</span>
         <Show when={props.description}>
-          <span class="min-w-0 flex-1 truncate text-end text-xs text-muted-foreground">
+          <span class="min-w-1/4 flex-1 truncate text-end text-xs text-muted-foreground">
             {props.description}
           </span>
         </Show>
@@ -839,10 +840,11 @@ export function ProjectPicker(props: ProjectPickerProps) {
       loop
       value={isBrowsing() && (!moved() || !highlighted()) ? BROWSE_ADD_VALUE : highlighted()}
       onValueChange={setHighlighted}
-      contentClassName="max-w-xl top-24 translate-y-0"
+      // The panel stays inside a short window: its list scrolls and the footer keeps its place.
+      contentClassName="top-24 flex max-h-3/4 max-w-xl translate-y-0 flex-col"
     >
       <Show when={view() !== 'sources'}>
-        <div class="flex items-center gap-1 border-b border-border px-1.5 py-1">
+        <div class="flex shrink-0 items-center gap-1 border-b border-border px-1.5 py-1">
           <Button
             type="button"
             variant="ghost"
@@ -1113,11 +1115,13 @@ export function ProjectPicker(props: ProjectPickerProps) {
           </Show>
         )}
       </Show>
-      <div class="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5">
-        <CommandHint class="me-auto">
-          {isBrowsing()
-            ? browseHint()
-            : `↑↓ move · Enter select${view() === 'sources' ? '' : ' · ⌫ back'} · Esc close`}
+      <div class="flex shrink-0 items-center justify-between gap-2 border-t border-border px-2 py-1.5">
+        <CommandHint class="me-auto min-w-0">
+          <span class="line-clamp-2 wrap-anywhere">
+            {isBrowsing()
+              ? browseHint()
+              : `↑↓ move · Enter select${view() === 'sources' ? '' : ' · ⌫ back'} · Esc close`}
+          </span>
         </CommandHint>
         <Show when={props.pickFolder && view() === 'sources'}>
           <Button

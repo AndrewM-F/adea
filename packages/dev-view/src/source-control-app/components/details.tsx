@@ -5,11 +5,13 @@
  * after-merge branch option.
  */
 import type { GitHubActor, GitHubPullRequestSummary } from '@adea-ai/types/dev-runtime'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Text } from '@adea-ai/ui/components/ui/typography'
+import { PanelRightClose } from '@lucide/solid'
 import { For, Show, createSignal } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -54,6 +56,8 @@ export function DetailsPanel(props: {
   now: number
   onDeleteBranch(value: boolean): void
   onUpdated(summary: GitHubPullRequestSummary): void
+  /** Set when the panel lies over the pull request instead of beside it. */
+  onClose?: () => void
 }): JSX.Element {
   const [busy, setBusy] = createSignal(false)
   const editable = () => props.pr.state === 'open' && !busy()
@@ -79,7 +83,26 @@ export function DetailsPanel(props: {
     return [...seen.values()]
   }
   return (
-    <aside class="dev-scm__details" aria-label={`${termsOf(props.pr.id).Noun} details`}>
+    <aside
+      class="dev-scm__details"
+      data-overlay={props.onClose ? '' : undefined}
+      aria-label={`${termsOf(props.pr.id).Noun} details`}
+    >
+      {/* Over the pull request the panel covers the header's own toggle. */}
+      <Show when={props.onClose}>
+        <div class="dev-scm-details__close">
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            tooltip="Hide details panel"
+            aria-label="Hide details panel"
+            onClick={() => props.onClose?.()}
+          >
+            <PanelRightClose aria-hidden="true" />
+          </ActionButton>
+        </div>
+      </Show>
       <section class="dev-scm-details__section" aria-labelledby="dev-scm-details-reviewers">
         <div class="dev-scm-details__head">
           <Text as="h2" variant="overline" id="dev-scm-details-reviewers">
@@ -173,7 +196,9 @@ export function DetailsPanel(props: {
             <For each={props.pr.labels}>
               {(label) => (
                 <Badge size="sm" variant="outline">
-                  {label}
+                  <span class="dev-scm-truncate" title={label}>
+                    {label}
+                  </span>
                 </Badge>
               )}
             </For>
@@ -248,7 +273,9 @@ export function DetailsPanel(props: {
                   tone={issue.state === 'open' ? 'success' : 'neutral'}
                   label={issue.state === 'open' ? 'Open' : 'Closed'}
                 />
-                <span class="dev-scm-truncate">{issue.title}</span>
+                <span class="dev-scm-truncate" title={issue.title}>
+                  {issue.title}
+                </span>
                 <span class="dev-scm-caption">#{issue.number}</span>
               </div>
             )}

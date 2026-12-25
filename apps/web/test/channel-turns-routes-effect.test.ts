@@ -79,6 +79,7 @@ mock.module('@adea-ai/db', () => ({
   getChannelForUser: async (...args: unknown[]) => {
     calls.push({ args, name: 'getChannelForUser' })
     if (failures.has('getChannel')) throw failures.get('getChannel')
+    if (failures.has('channelAccess')) throw failures.get('channelAccess')
     return { id: CHANNEL_ID, kind: channelKind }
   },
   listAddressedTurnsForUser: async (...args: unknown[]) => {
@@ -95,6 +96,11 @@ mock.module('@adea-ai/db', () => ({
     calls.push({ args, name: 'readGroupAddressRequest' })
     if (failures.has('readGroupRequest')) throw failures.get('readGroupRequest')
     return GROUP_REQUEST
+  },
+  readChannelKind: async (...args: unknown[]) => {
+    calls.push({ args, name: 'readChannelKind' })
+    if (failures.has('getChannel')) throw failures.get('getChannel')
+    return channelKind
   },
   recordRuntimeNodeRetentionReceipt: async (...args: unknown[]) => {
     calls.push({ args, name: 'recordRuntimeNodeRetentionReceipt' })
@@ -888,6 +894,22 @@ describe('channel messages POST', () => {
       params,
     })
     expect(await snapshot(response)).toMatchObject({ body: invalid, status: 400 })
+  })
+
+  test('answers 404, not 400, for a request no writer takes in an unreadable channel', async () => {
+    const response = await messagesRoute.POST!({
+      request: send(messagesPath, {
+        body: {
+          ...validMessage,
+          groupAddressRequest: { agentIds: [AGENT_ID], schemaVersion: 'group-address/v1' },
+        },
+        fail: { channelAccess: new Error('Channel unavailable') },
+        headers: idem,
+      }),
+      params,
+    })
+    expect(await snapshot(response)).toMatchObject({ body: unavailable, status: 404 })
+    expect(calls.some((call) => call.name === 'createMessage')).toBe(false)
   })
 
   test('answers an unknown store failure through the shared conversation table', async () => {

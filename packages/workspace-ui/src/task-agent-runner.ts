@@ -16,6 +16,7 @@ import {
   type TaskLeadJobState,
   type TaskSummary,
 } from '@adea-ai/types'
+import { pageIdle } from '@adea-ai/state/visible-interval'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 
 import {
@@ -64,6 +65,13 @@ const POLL_MS = 3_000
 /** After this many reads a run is a long one, and is read every {@link LONG_RUN_POLL_MS}. */
 const LONG_RUN_AFTER = 20
 const LONG_RUN_POLL_MS = 10_000
+/**
+ * How far apart a long run's reads are once nobody has touched the window for a while, as the turn's
+ * own controls do: a run left overnight must not spend the hosted database's daily quota. One that
+ * waits for the person's answer has nothing to record, and is read less still.
+ */
+const IDLE_RUN_POLL_MS = 30_000
+const IDLE_ANSWER_POLL_MS = 60_000
 const RETRY_MS = 30_000
 /**
  * The longest a task that keeps not starting waits between attempts. Each attempt is about five
@@ -515,6 +523,8 @@ export function createTaskAgentRunner(options: {
     | undefined
   /** Shares what the runner says about each task with the rest of the window. */
   onNotes?: (notes: ReadonlyMap<string, TaskRunNote>) => void
+  /** Whether nobody has touched the window for a while; the page's own by default. */
+  idle?: () => boolean
   sleep?: (ms: number) => Promise<void>
   /** How long one start or read of a turn may take ({@link TASK_TURN_CALL_MS}). */
   turnCallMs?: number
@@ -522,6 +532,7 @@ export function createTaskAgentRunner(options: {
 }) {
   const sleep = options.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)))
   const now = options.now ?? (() => Date.now())
+  const idle = options.idle ?? pageIdle
   const [notes, setNotes] = createSignal<ReadonlyMap<string, TaskRunNote>>(new Map())
   // Kept beside the signal: several notes may be written before the signal settles.
   let said: ReadonlyMap<string, TaskRunNote> = new Map()
@@ -1087,7 +1098,17 @@ export function createTaskAgentRunner(options: {
         text: turn.state === 'awaiting_input' ? 'Octy needs your answer.' : 'Octy is working.',
       })
       reads += 1
-      await sleep(reads > LONG_RUN_AFTER ? LONG_RUN_POLL_MS : POLL_MS)
+      if (reads <= LONG_RUN_AFTER) {
+        await sleep(POLL_MS)
+        continue
+      }
+      // Slept in short parts, so a person who is back sees the run move at its usual pace.
+      const idleMs = turn.state === 'awaiting_input' ? IDLE_ANSWER_POLL_MS : IDLE_RUN_POLL_MS
+      let slept = 0
+      do {
+        await sleep(LONG_RUN_POLL_MS)
+        slept += LONG_RUN_POLL_MS
+      } while (live(epoch) && idle() && slept < idleMs)
     }
     if (!live(epoch) || !turn) return
     if (turn.state === 'completed') {

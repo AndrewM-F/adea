@@ -163,6 +163,45 @@ describe.skipIf(!connectionUrl)('every job the lead spins off is a Task', () => 
     ).toMatchObject({ lifecycleState: 'completed', job: { state: 'awaiting_input' } })
   })
 
+  test('many jobs at once cost what one does, one event each, in the order observed', async () => {
+    const f = await fixture()
+    const record = (jobs: readonly LeadJobObservation[]) =>
+      recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, jobs)
+    const statements: string[] = []
+    connection.client.options.debug = (_connection, query) => {
+      if (!query.includes('pg_catalog')) statements.push(query)
+    }
+    try {
+      const numbers = [18, 11, 17, 12, 16, 13, 15, 14]
+      // A job named twice in one observation is still one task, as it was first named.
+      expect(await record([...numbers.map((n) => job(n, 'running')), job(11, 'completed')])).toBe(8)
+      // The first look, begin, membership, turn, rows, insert, the events' three, commit.
+      expect(statements).toHaveLength(10)
+      const events = await connection.db
+        .select({ payload: workspaceEvents.payload, type: workspaceEvents.eventType })
+        .from(workspaceEvents)
+        .where(eq(workspaceEvents.workspaceId, f.workspace.id))
+        .orderBy(workspaceEvents.workspaceSequence)
+      const listed = await listTasksForUser(connection.db, f.workspace.id, f.owner.principal)
+      expect(listed.every((task) => task.lifecycleState === 'in_progress')).toBe(true)
+      const ids = new Map(listed.map((task) => [task.job?.delegationId, task.id]))
+      expect(
+        events
+          .filter(({ type }) => type === 'task.created')
+          .map(({ payload }) => (payload as { taskId: string }).taskId)
+      ).toEqual(numbers.map((n) => ids.get(delegation(n))!))
+      // Two windows see the same turn's new jobs at once: still one task and one event a job.
+      const seen = [21, 22, 23].map((n) => job(n, 'running'))
+      const recorded = await Promise.all([record(seen), record(seen)])
+      expect(recorded.toSorted()).toEqual([0, 3])
+      expect(await listTasksForUser(connection.db, f.workspace.id, f.owner.principal)).toHaveLength(
+        11
+      )
+    } finally {
+      connection.client.options.debug = false
+    }
+  })
+
   test('ignores malformed jobs and refuses a turn from another workspace', async () => {
     const f = await fixture()
     const other = await fixture()

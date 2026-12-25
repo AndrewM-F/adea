@@ -1,6 +1,7 @@
 import 'server-only'
 
 import type { AgentHqDatabase } from '@adea-ai/db'
+import type { WorkspacePermission } from '@adea-ai/types'
 import { Effect } from 'effect'
 import { runEffectPromise } from './effect/promise-boundary'
 
@@ -37,6 +38,7 @@ function productionWorkspacePrincipalDependencies(
 export function resolveWorkspacePrincipalAtEdgeEffect(
   request: Request,
   options: Readonly<{
+    auditGrant?: WorkspacePermission
     createTemporary?: boolean
     database: AgentHqDatabase
     desktopSessionRead?: DesktopSessionRead
@@ -44,6 +46,7 @@ export function resolveWorkspacePrincipalAtEdgeEffect(
   }>
 ): Effect.Effect<WorkspacePrincipalResolution | null> {
   return resolveWorkspacePrincipalEffect(request, {
+    ...(options.auditGrant ? { auditGrant: options.auditGrant } : {}),
     createTemporary: options.createTemporary,
     desktopSessionRead: options.desktopSessionRead,
     dependencies: productionWorkspacePrincipalDependencies({

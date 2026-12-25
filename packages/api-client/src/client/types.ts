@@ -455,6 +455,7 @@ export type {
   ApiChannelLeadTurnsResponse,
   ApiAwaitingLeadTurn,
   ApiAwaitingLeadTurnsResponse,
+  ApiFollowedLeadTurnsResponse,
   ApiLeadTurnProgress,
   ApiLeadTurnProgressResponse,
   LeadTurnRuntimeState,

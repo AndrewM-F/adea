@@ -495,7 +495,9 @@ export function FilesChanged(props: {
               {(group) => (
                 <>
                   <Show when={group.dir}>
-                    <p class="dev-scm-files__dir">{group.dir}</p>
+                    <p class="dev-scm-files__dir dev-scm-truncate" title={group.dir}>
+                      {group.dir}
+                    </p>
                   </Show>
                   <For each={group.files}>
                     {(file) => (
@@ -548,7 +550,12 @@ export function FilesChanged(props: {
                   <article class="dev-scm-card" id={fileId(file.path)} aria-label={file.path}>
                     <div class="dev-scm-card__head dev-scm-file__head">
                       <FileKindIcon path={file.path} />
-                      <span class="dev-scm-mono dev-scm-truncate">
+                      <span
+                        class="dev-scm-mono dev-scm-truncate"
+                        title={
+                          file.previousPath ? `${file.previousPath} → ${file.path}` : file.path
+                        }
+                      >
                         {file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
                       </span>
                       <Show when={threadsFor(file.path).length > 0}>

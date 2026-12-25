@@ -22,6 +22,7 @@ import {
   leadTurnSetupFailure,
   type LeadTurnPort,
   type LeadTurnScope,
+  runningTurnFunding,
 } from '../../src/lead-turn-state'
 
 const now = Date.parse('2026-10-08T10:00:00Z')
@@ -1497,4 +1498,45 @@ test('explicit start records the step that ended it and a bounded code (adea#454
     code: 'RUNTIME_RESPONSE_INVALID',
   })
   expect(startThrew.controller.view.turn?.dispatchId).toBeUndefined()
+})
+
+test('the polls of a running turn read its payer every 30 s, and every other read goes through', async () => {
+  const scope: LeadTurnScope = { workspaceId: 'workspace', channelId: 'channel', audienceEpoch: 0 }
+  const binding = {
+    executionId: 'exe',
+    attemptId: 'att',
+    selectionRef: 'msel',
+    selectionRevision: 1,
+  }
+  let clock = Date.parse('2026-10-08T10:00:00Z')
+  let answer = funded()
+  let reads = 0
+  const read = runningTurnFunding(
+    async () => {
+      reads += 1
+      return { funding: answer }
+    },
+    () => clock
+  )
+  for (let poll = 0; poll < 12; poll += 1) {
+    expect((await read(scope, binding, 'dsp')).funding).toBe(answer)
+    clock += 5_000
+  }
+  expect(reads).toBe(2)
+  // A start reads the payer as it is now, and so does another run or attempt.
+  await read(scope, binding)
+  await read(scope, binding, 'dsp_2')
+  await read(scope, { ...binding, attemptId: 'att_2' }, 'dsp_2')
+  expect(reads).toBe(5)
+  // A disclosure about to lapse is read again, at once.
+  answer = { ...funded(), expiresAt: new Date(clock + 40_000).toISOString() } as ApiModelFundingView
+  await read(scope, binding, 'dsp_3')
+  clock += 25_000
+  await read(scope, binding, 'dsp_3')
+  expect(reads).toBe(7)
+  // A block is never kept.
+  answer = { ...funded(), state: 'blocked' } as unknown as ApiModelFundingView
+  await read(scope, binding, 'dsp_4')
+  await read(scope, binding, 'dsp_4')
+  expect(reads).toBe(9)
 })

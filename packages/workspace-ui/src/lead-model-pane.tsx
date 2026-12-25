@@ -9,6 +9,7 @@ import {
   useSetWorkspaceModelDefaultsMutation,
 } from '@adea-ai/data/model-connections'
 import { providerName } from '@adea-ai/types/model-providers'
+import { dismissNotice, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import {
@@ -23,6 +24,7 @@ import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { RefreshCw } from '@lucide/solid'
 import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { type JSX } from '@solidjs/web'
 import { connectLocalMachine } from './machine-connection'
@@ -63,6 +65,9 @@ type ModelOption = Readonly<{
 
 /** The value of the Subtasks entry that follows the lead; never a connection's value. */
 const FOLLOW_LEAD_VALUE = '\u0000follow-lead'
+
+/** Names the toast for a failed save. */
+const SAVE_FAILED = 'model-defaults-failed'
 
 type Notice = Readonly<{
   tone: ModelPaneNoticeTone
@@ -139,12 +144,6 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     () => props.workspaceId,
     () => void connectMachine()
   )
-  const [saved, setSaved] = createSignal<string>()
-  const [failed, setFailed] = createSignal<{
-    role: ApiModelRole
-    choice: ApiModelChoice
-    follow: boolean
-  }>()
   const [savingRole, setSavingRole] = createSignal<ApiModelRole>()
   // A refetch hides its earlier successful result until current metadata settles.
   const inventory = () => (connections.isFetching ? undefined : settledData(connections))
@@ -162,9 +161,19 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     configured()?.availability === 'available' &&
     inventory()?.canManage &&
     configured()?.canManage
+  // A save's outcome is a toast, so the rows never move under the picker.
+  const saveNotice = () => `model-defaults:${props.workspaceId}`
+  const dismissSaveNotices = () => {
+    dismissNotice(saveNotice())
+    dismissNotice(SAVE_FAILED)
+  }
+  // Its Retry saves through this pane, so the toast goes with it.
+  createEffect(
+    () => props.workspaceId,
+    () => () => dismissNotice(SAVE_FAILED)
+  )
   const refresh = () => {
-    setSaved(undefined)
-    setFailed(undefined)
+    dismissSaveNotices()
     void connectMachine()
     markWorkspaceLeadChanged(props.workspaceId)
     void connections.refetch()
@@ -207,12 +216,10 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       const wasFollowing = subtasksFollowLead(page?.defaults, pinned())
       if (role !== 'child' || wasFollowing === follow) return
       settleSubtasks()
-      setFailed(undefined)
-      setSaved(message)
+      notifySuccess(message, { key: saveNotice() })
       return
     }
-    setSaved(undefined)
-    setFailed(undefined)
+    dismissSaveNotices()
     setSavingRole(role)
     try {
       await save.mutateAsync({
@@ -223,9 +230,22 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       settleSubtasks()
       // Marked even if this pane was disposed mid-save: the default is persisted.
       markWorkspaceLeadChanged(workspaceId)
-      if (workspaceId === props.workspaceId) setSaved(message)
+      if (workspaceId === props.workspaceId) notifySuccess(message, { key: saveNotice() })
     } catch {
-      if (workspaceId === props.workspaceId) setFailed({ role, choice, follow })
+      if (workspaceId === props.workspaceId)
+        notifyError('Couldn’t save. Try again.', {
+          key: SAVE_FAILED,
+          action: () => (
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              onClick={() => void setDefault(role, choice, follow)}
+            >
+              Retry
+            </Button>
+          ),
+        })
     } finally {
       if (workspaceId === props.workspaceId) setSavingRole(undefined)
     }
@@ -379,18 +399,6 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
             : 'Couldn’t load model settings.',
         action: { label: 'Retry', onClick: refresh },
       }
-    const lost = failed()
-    if (lost)
-      return {
-        tone: 'bad',
-        text: 'Couldn’t save. Try again.',
-        action: {
-          label: 'Retry',
-          onClick: () => void setDefault(lost.role, lost.choice, lost.follow),
-        },
-      }
-    const message = saved()
-    if (message) return { tone: 'ok', text: message }
     const revoked = revokedLead()
     if (revoked)
       return {
@@ -523,8 +531,11 @@ function ModelDefaultRow(props: {
   onSelect: (option: ModelOption) => void
 }) {
   return (
-    <div class="flex min-h-12 items-center gap-3 py-1.5 ps-3.5 pe-2" data-slot="model-default-row">
-      <span class="flex-1 text-sm font-medium">{props.label}</span>
+    <div
+      class="flex min-h-12 flex-wrap items-center justify-end gap-x-3 gap-y-1 py-1.5 ps-3.5 pe-2"
+      data-slot="model-default-row"
+    >
+      <span class="min-w-32 flex-1 truncate text-sm font-medium">{props.label}</span>
       <Show when={props.setupRequired}>
         {(state) => (
           <StatusChip
@@ -552,7 +563,15 @@ function ModelDefaultRow(props: {
         optionValue="value"
         optionTextValue="label"
         optionDisabled="disabled"
-        placeholder={props.loading ? <Skeleton class="h-2.5 w-30" /> : props.placeholder}
+        placeholder={
+          props.loading ? (
+            <Skeleton class="h-2.5 w-30" />
+          ) : (
+            <span class="block truncate" title={props.placeholder}>
+              {props.placeholder}
+            </span>
+          )
+        }
         disabled={props.disabled}
         itemComponent={(item) => (
           <SelectItem item={item.item} class="[&>div]:min-w-0">
@@ -587,14 +606,16 @@ function ModelDefaultRow(props: {
                       class="size-4"
                     />
                   </Show>
-                  <span class="truncate font-medium">{option()?.label}</span>
-                  <span class="shrink-0 text-xs text-muted-foreground">{option()?.provider}</span>
+                  <span class="min-w-0 truncate font-medium">{option()?.label}</span>
+                  <span class="min-w-0 shrink-99 truncate text-xs text-muted-foreground">
+                    {option()?.provider}
+                  </span>
                 </span>
               )
             }}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent />
+        <SelectContent class="w-80" />
       </Select>
     </div>
   )

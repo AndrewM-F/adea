@@ -17,6 +17,7 @@ import { type ComponentProps } from '@solidjs/web'
 import {
   settledData,
   useArtifactBackfill,
+  useChannelActivityQuery,
   usePrefetchChannelMessages,
   useSettleTask,
   useTaskQuery,
@@ -449,6 +450,8 @@ export function ConventionalWorkspaceShell(props: {
     }
   )
 
+  // Every message the window hears of moves this cue, so the carrier reads chats only then.
+  const messageActivity = useChannelActivityQuery(() => controller.workspaceId)
   // Agents that live with a provider, linked from this desktop in a signed-in workspace: this
   // window delivers their messages and posts their answers while the workspace is open here.
   createEffect(
@@ -461,6 +464,7 @@ export function ConventionalWorkspaceShell(props: {
         workspaceId,
         channels: () => untrack(() => controller.channels),
         agents: () => untrack(() => controller.agents),
+        activity: () => untrack(() => messageActivity.dataUpdatedAt),
       })
     }
   )

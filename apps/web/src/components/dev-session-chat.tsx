@@ -660,7 +660,7 @@ export function DevSessionChat(
       <Show
         when={conversation()}
         fallback={
-          <Empty class="h-full" role="status">
+          <Empty class="h-full justify-center-safe overflow-y-auto" role="status">
             <Show when={attachmentError()} fallback={<Spinner label="Opening conversation" />}>
               <EmptyMedia variant="icon">
                 <AlertCircle aria-hidden="true" />

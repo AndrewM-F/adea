@@ -82,6 +82,7 @@ export function AgentMemoryReviewCard(props: {
           <For each={proposals()}>
             {(entry) => (
               <ItemGroupEntry
+                stackTrailing
                 trailing={
                   <>
                     <Button

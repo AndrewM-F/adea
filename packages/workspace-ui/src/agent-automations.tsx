@@ -547,7 +547,10 @@ export function AgentAutomations(props: {
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto" data-agent-automation-editor="">
       <div class="flex items-center gap-1 px-3 pt-1">
         {back()}
-        <h3 class="m-0 min-w-0 flex-1 truncate text-sm font-medium">
+        <h3
+          class="m-0 min-w-0 flex-1 truncate text-sm font-medium"
+          title={shown().automation?.spec.name}
+        >
           {shown().automation?.spec.name ?? 'New automation'}
         </h3>
       </div>
@@ -663,7 +666,7 @@ export function AgentAutomations(props: {
               }
             >
               <div class="flex min-h-0 flex-1">
-                <div class="flex min-h-0 w-md shrink-0 flex-col border-e border-border">
+                <div class="flex min-h-0 w-md max-w-1/2 shrink-0 flex-col border-e border-border">
                   {list()}
                 </div>
                 <div class="flex min-h-0 min-w-0 flex-1 flex-col">{side()}</div>
@@ -765,10 +768,11 @@ function AutomationRow(props: {
       onClick={() => props.onOpen()}
     >
       <span class="flex min-w-0 flex-1 flex-col gap-0.5 py-1.5 text-start font-normal">
-        <span class="flex min-w-0 items-center gap-2">
+        {/* The name keeps the line: in a narrow sidebar the badge goes under it. */}
+        <span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           <span
             class={cn(
-              'min-w-0 flex-1 truncate text-sm font-medium',
+              'max-w-full min-w-0 flex-auto truncate text-sm font-medium',
               off() && 'text-muted-foreground'
             )}
           >
@@ -795,8 +799,11 @@ function AutomationRow(props: {
 function Fact(props: { term: string; wrap?: boolean; children: JSX.Element }) {
   return (
     <div class="flex min-w-0 gap-4">
-      <dt class="w-20 shrink-0 text-muted-foreground">{props.term}</dt>
-      <dd class={cn('m-0 min-w-0 flex-1', props.wrap ? 'text-pretty' : 'truncate')}>
+      <dt class="min-w-20 shrink-0 whitespace-nowrap text-muted-foreground">{props.term}</dt>
+      <dd
+        class={cn('m-0 min-w-0 flex-1', props.wrap ? 'text-pretty' : 'truncate')}
+        title={!props.wrap && typeof props.children === 'string' ? props.children : undefined}
+      >
         {props.children}
       </dd>
     </div>
@@ -855,47 +862,55 @@ function AutomationDetail(props: {
       class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-4"
       data-agent-automation-detail={automation().automationId}
     >
-      <div class="flex min-w-0 items-center gap-1 pt-1">
-        {props.back}
-        <h3 class="m-0 min-w-0 flex-1 truncate text-sm font-medium" title={automation().spec.name}>
-          {automation().spec.name}
-        </h3>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={busy()}
-          data-automation-run-now=""
-          onClick={() => props.onRunNow()}
-        >
-          <Show
-            when={props.busy === `run:${automation().automationId}`}
-            fallback={<Play aria-hidden="true" />}
+      {/* The name keeps its room: in a narrow sidebar its controls take the next row. */}
+      <div class="flex min-w-0 flex-wrap items-center gap-1 pt-1">
+        <div class="flex min-w-0 flex-1 basis-40 items-center gap-1">
+          {props.back}
+          <h3
+            class="m-0 min-w-0 flex-1 truncate text-sm font-medium"
+            title={automation().spec.name}
           >
-            <Spinner size="inline" label={false} />
-          </Show>
-          Run now
-        </Button>
-        <Show when={state() !== 'none'}>
-          <Switch
-            class="mx-1 shrink-0"
-            aria-label={`${automation().spec.name} on`}
-            checked={state() === 'on'}
+            {automation().spec.name}
+          </h3>
+        </div>
+        <div class="ms-auto flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
             disabled={busy()}
-            onChange={(on) => props.onEnable(on)}
-          />
-        </Show>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Edit automation"
-          aria-label="Edit automation"
-          disabled={busy()}
-          onClick={() => props.onEdit()}
-        >
-          <Pencil aria-hidden="true" />
-        </ActionButton>
+            data-automation-run-now=""
+            onClick={() => props.onRunNow()}
+          >
+            <Show
+              when={props.busy === `run:${automation().automationId}`}
+              fallback={<Play aria-hidden="true" />}
+            >
+              <Spinner size="inline" label={false} />
+            </Show>
+            Run now
+          </Button>
+          <Show when={state() !== 'none'}>
+            <Switch
+              class="mx-1 shrink-0"
+              aria-label={`${automation().spec.name} on`}
+              checked={state() === 'on'}
+              disabled={busy()}
+              onChange={(on) => props.onEnable(on)}
+            />
+          </Show>
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            tooltip="Edit automation"
+            aria-label="Edit automation"
+            disabled={busy()}
+            onClick={() => props.onEdit()}
+          >
+            <Pencil aria-hidden="true" />
+          </ActionButton>
+        </div>
       </div>
 
       <Show when={proposal()}>
@@ -989,7 +1004,7 @@ function AutomationDetail(props: {
 
       <Show when={automation().spec.description}>
         {(description) => (
-          <p class="m-0 text-sm text-pretty text-muted-foreground">{description()}</p>
+          <p class="m-0 text-sm text-pretty wrap-anywhere text-muted-foreground">{description()}</p>
         )}
       </Show>
 
@@ -1048,11 +1063,11 @@ function AutomationDetail(props: {
             <For each={checks()} keyed={(check) => check.stepId}>
               {(check) => (
                 <li
-                  class="flex min-w-0 items-start gap-2 text-sm"
+                  class="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 text-sm"
                   data-automation-check={check().stepId}
                   data-check-verdict={check().verdict ?? 'none'}
                 >
-                  <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span class="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
                     <span class="truncate font-medium" title={check().title}>
                       {check().title}
                     </span>
@@ -1060,7 +1075,7 @@ function AutomationDetail(props: {
                       {check().watches}
                     </span>
                   </span>
-                  <span class="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <span class="flex max-w-full items-center gap-1.5 text-xs text-muted-foreground">
                     <Show when={check().verdict} fallback="No answer yet">
                       {(verdict) => (
                         <>
@@ -1102,41 +1117,47 @@ function AutomationDetail(props: {
                       return found && props.linkable(found) ? found : undefined
                     }
                     const line = () => (
-                      <span class="flex min-w-0 flex-1 items-center gap-2 text-start font-normal">
-                        <span class="w-36 shrink-0 truncate text-xs text-muted-foreground tabular-nums">
+                      <span class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 text-start font-normal">
+                        <span class="w-36 max-w-full shrink-0 truncate text-xs text-muted-foreground tabular-nums">
                           {runTime(run())}
                         </span>
-                        <span
-                          class={statusDotVariants({ tone: RUN_TONES[outcome().tone] })}
-                          aria-hidden="true"
-                        />
-                        <span
-                          class={cn(
-                            'min-w-0 flex-1 truncate text-sm',
-                            outcome().tone === 'quiet' && 'text-muted-foreground'
-                          )}
-                        >
-                          {outcome().text}
+                        {/* The outcome keeps its words: in a narrow sidebar it goes under the time. */}
+                        <span class="flex min-w-0 flex-1 basis-32 items-center gap-2">
+                          <span
+                            class={statusDotVariants({ tone: RUN_TONES[outcome().tone] })}
+                            aria-hidden="true"
+                          />
+                          <span
+                            class={cn(
+                              'min-w-0 flex-1 truncate text-sm',
+                              outcome().tone === 'quiet' && 'text-muted-foreground'
+                            )}
+                            title={outcome().text}
+                          >
+                            {outcome().text}
+                          </span>
                         </span>
                       </span>
                     )
                     return (
                       <li
-                        class="flex min-w-0 items-center gap-1"
+                        class="flex min-w-0 flex-wrap items-center gap-1"
                         data-run-id={run().runId}
                         data-run-tone={outcome().tone}
                       >
                         <Show
                           when={link()}
                           fallback={
-                            <div class="flex min-w-0 flex-1 items-center px-2 py-1.5">{line()}</div>
+                            <div class="flex min-w-0 flex-1 basis-40 items-center px-2 py-1.5">
+                              {line()}
+                            </div>
                           }
                         >
                           {(target) => (
                             <Button
                               type="button"
                               variant="ghost"
-                              class="h-auto min-w-0 flex-1 justify-start"
+                              class="h-auto min-w-0 flex-1 basis-40 justify-start"
                               data-run-link={target().kind}
                               aria-label={`${outcome().text}, ${target().kind === 'task' ? 'open task' : 'open in Dev'}`}
                               onClick={() => props.onOpenLink(target())}
@@ -1151,7 +1172,7 @@ function AutomationDetail(props: {
                             type="button"
                             size="sm"
                             variant="ghost"
-                            class="shrink-0"
+                            class="ms-auto shrink-0"
                             disabled={busy()}
                             onClick={() => props.onCancelRun(run())}
                           >

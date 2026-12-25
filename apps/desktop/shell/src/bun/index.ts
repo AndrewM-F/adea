@@ -1026,6 +1026,7 @@ const sessionRefresher =
         shellOrigin: SHELL_ORIGIN,
         load: loadDesktopSession,
         save: (session) => authStore.saveUserSession(session),
+        flushed: authStore.flushed,
       })
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,

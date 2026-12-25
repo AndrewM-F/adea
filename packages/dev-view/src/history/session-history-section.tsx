@@ -17,7 +17,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import '@adea-ai/app-ui/dev-view.css'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyInfo, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 
 import { reopenRun } from '../agents/reopen-run'
@@ -75,10 +75,10 @@ const SCOPE_KEY = 'adea.dev.history.scope.v1'
 const SCAN_FRESH_MS = 30_000
 /** How long History waits for Chat's transcript to show an event before saying so. */
 const REVEAL_WAIT_MS = 6_000
-const NOTICE_MS = 8_000
+/** One toast for a Go to or a resume; the newest outcome replaces the last. */
+const OUTCOME = { key: 'history-outcome' }
 
-// Timers only clear a notice or settle a stale reveal request; firing after the
-// pane closed changes nothing visible.
+// The timer only settles a stale reveal request.
 const later = (run: () => void, ms: number) => void setTimeout(run, ms)
 
 function readScope(): HistoryScope {
@@ -156,7 +156,6 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
   const [historyScope, setHistoryScope] = createSignal<HistoryScope>(readScope())
   const [all, setAll] = createSignal<AllSessionsFeed>({ status: 'loading' })
   const [scanAttempt, setScanAttempt] = createSignal(0)
-  const [notice, setNotice] = createSignal<{ title: string; detail?: string }>()
   // The event a Dev "Go to" asked for; kept until its session's feed shows it.
   const [focus, setFocus] = createSignal<{ sessionId: string; eventId: string }>()
   const workspaceKey = () => scanKey(context())
@@ -166,10 +165,6 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
   onCleanup(() => {
     disposed = true
   })
-  const say = (value: { title: string; detail?: string }) => {
-    setNotice(value)
-    later(() => setNotice(undefined), NOTICE_MS)
-  }
 
   // A fence over the workspace only: the scan outlives a change of open session.
   const workspaceFence = (): DevUtilityFence | undefined => {
@@ -277,7 +272,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
     const bound = context().runtimeSessionId
     if (jump.runtimeSessionId !== bound) {
       const record = sessionRecord(jump.runtimeSessionId)
-      if (!record) return say({ title: 'That session is no longer open.' })
+      if (!record) return void notifyInfo('That session is no longer open.', OUTCOME)
       props.onOpenSession?.({ projectId: record.projectId, runtimeSessionId: record.id })
     }
     const eventId = jump.eventId
@@ -291,7 +286,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
     later(() => {
       if (eventRevealRequest()?.token !== token) return
       settleEventReveal(token)
-      say({ title: 'That event is no longer shown in the conversation.' })
+      if (!disposed) notifyInfo('That event is no longer shown in the conversation.', OUTCOME)
     }, REVEAL_WAIT_MS)
   }
 
@@ -311,7 +306,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
     if (!run || newestRun(runs)?.id !== run.id || !isResumable(run))
       throw new ResumeRefusedError('the run has changed since this list was read.')
     await startAgain(fence, run, record.projectId)
-    say({ title: `Resumed “${target.title}”` })
+    notifySuccess(`Resumed “${target.title}”`, OUTCOME)
   }
 
   /** Starts an ended run's agent again in a terminal and shows it, as the Agents pane does. */
@@ -500,13 +495,12 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
         }
         resumingRun={resumingRun()}
         installationCapabilities={current()?.installationCapabilities}
-        notice={notice()}
         focusEventId={
           focus()?.sessionId === context().runtimeSessionId ? focus()?.eventId : undefined
         }
         onFocusResult={(found) => {
           setFocus(undefined)
-          if (!found) say({ title: 'That prompt is no longer in the retained history.' })
+          if (!found) notifyInfo('That prompt is no longer in the retained history.', OUTCOME)
         }}
       />
     </Show>

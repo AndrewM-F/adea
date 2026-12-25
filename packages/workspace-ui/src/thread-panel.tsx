@@ -189,16 +189,19 @@ export function ThreadPanel(props: {
       label="Focused discussion"
       onClose={() => props.onClose()}
       root={
-        <MessageRow
-          agents={agentById()}
-          artifacts={artifactById()}
-          message={props.root}
-          highlighted={props.root.id === props.searchTargetMessageId}
-          onOpenTask={props.onOpenTask}
-          privateContent={props.privateContent}
-          task={props.root.taskId ? taskById().get(props.root.taskId) : undefined}
-          voice={props.voice}
-        />
+        // A long root message scrolls in its own box, so the replies and the composer keep theirs.
+        <div class="max-h-64 overflow-y-auto">
+          <MessageRow
+            agents={agentById()}
+            artifacts={artifactById()}
+            message={props.root}
+            highlighted={props.root.id === props.searchTargetMessageId}
+            onOpenTask={props.onOpenTask}
+            privateContent={props.privateContent}
+            task={props.root.taskId ? taskById().get(props.root.taskId) : undefined}
+            voice={props.voice}
+          />
+        </div>
       }
       composer={composer}
     >

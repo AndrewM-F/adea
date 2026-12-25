@@ -89,7 +89,7 @@ const privacyNote = "End-to-end encrypted. ADEA can't read it."
 
 function PrivacyNote() {
   return (
-    <p class="flex items-center gap-2 text-sm text-muted-foreground">
+    <p class="flex items-center gap-2 px-5 text-sm text-muted-foreground">
       <LockKeyhole class="size-4 shrink-0" aria-hidden="true" />
       {privacyNote}
     </p>
@@ -309,12 +309,13 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                 )}
               </For>
             </SettingsSection>
-            <SettingsSection
-              title="Storage"
-              help="Older versions are kept for 30 days, then removed."
-            >
-              <Show when={current().usage}>
-                {(usage) => (
+            {/* Until the device knows its usage there is no row, and the section drew an empty box. */}
+            <Show when={current().usage}>
+              {(usage) => (
+                <SettingsSection
+                  title="Storage"
+                  help="Older versions are kept for 30 days, then removed."
+                >
                   <SettingsRow label="Used" orientation="vertical">
                     <Progress
                       aria-label="Sync storage used"
@@ -325,9 +326,9 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                       }
                     />
                   </SettingsRow>
-                )}
-              </Show>
-            </SettingsSection>
+                </SettingsSection>
+              )}
+            </Show>
             <PrivacyNote />
           </div>
         )

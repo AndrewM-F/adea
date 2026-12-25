@@ -4,9 +4,9 @@
 // wrong directory. A macOS app is found by its bundle in the applications folders; the hand-off is
 // the fixed argv `open -a <bundle> <path>`, with no shell and no interpolation. The renderer names a
 // terminal by id and never a path to run, so an id outside this table cannot reach `open`.
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { appBundleIcon } from './app-bundle-icon'
 import { installedLinuxTerminals, type LinuxLookup } from './linux-apps'
@@ -63,4 +63,14 @@ export function installedExternalTerminals(
     const icon = appBundleIcon(bundle)
     return [icon ? { id, label, icon } : { id, label }]
   })
+}
+
+/** The folder a terminal opens at: the path itself, or the folder a file is in. */
+export function terminalFolderOf(path: string): string {
+  return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : dirname(path)
+}
+
+/** The fixed argv that opens a macOS terminal at `target`'s folder, never at a file. */
+export function openInTerminalArgv(bundle: string, target: string): readonly string[] {
+  return ['open', '-a', bundle, terminalFolderOf(target)]
 }

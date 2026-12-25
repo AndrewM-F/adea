@@ -34,7 +34,6 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { For, Show, createMemo, createSignal, createUniqueId } from 'solid-js'
@@ -185,10 +184,16 @@ function AskpassForm(props: {
         props.onAnswer(secret)
       }}
     >
-      <Label for={id}>{title()}</Label>
-      <span class="truncate text-muted-foreground">{props.prompt.prompt}</span>
-      <span class="flex items-center gap-2">
-        <span class="flex min-w-0 flex-1 flex-col">
+      <Label for={id}>
+        <span class="min-w-0 truncate leading-tight" title={title()}>
+          {title()}
+        </span>
+      </Label>
+      <span class="truncate text-muted-foreground" title={props.prompt.prompt}>
+        {props.prompt.prompt}
+      </span>
+      <span class="flex flex-wrap items-center gap-2">
+        <span class="flex min-w-0 flex-1 basis-40 flex-col">
           <Input
             id={id}
             name="secret"
@@ -358,6 +363,7 @@ export function MachinesPane(props: {
   onAdeaChanged?: () => void
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
+  createNoticeToast(() => props.readError, { key: 'machines-read' })
   const [sheetOpen, setSheetOpen] = createSignal(false)
   const [sheetMethod, setSheetMethod] = createSignal<AddMethod | undefined>()
   const [setUpFor, setSetUpFor] = createSignal<{ machine: string; title: string } | undefined>()
@@ -471,7 +477,7 @@ export function MachinesPane(props: {
               {step().why} ADEA can install Herdr Core under your account on {step().draft.host}.
               This changes that machine, so it only happens if you say so.
             </p>
-            <span class="flex gap-2">
+            <span class="flex flex-wrap gap-2">
               <Button
                 type="button"
                 size="sm"
@@ -536,7 +542,7 @@ export function MachinesPane(props: {
                 as="div"
                 description={gitSummary(props.gitStatus(root.id)) ?? root.path}
                 trailing={
-                  <span class="flex gap-1">
+                  <span class="flex flex-wrap justify-end gap-1">
                     <Button
                       type="button"
                       variant="outline"
@@ -579,7 +585,7 @@ export function MachinesPane(props: {
       >
         <form
           aria-label={`Allow a folder on ${machine.name}`}
-          class="flex gap-2 text-xs"
+          class="flex flex-wrap gap-2 text-xs"
           onSubmit={(event) => {
             event.preventDefault()
             const path = String(new FormData(event.currentTarget).get('path') ?? '').trim()
@@ -589,12 +595,14 @@ export function MachinesPane(props: {
             }
           }}
         >
-          <Input
-            name="path"
-            required
-            aria-label={`Folder on ${machine.name}`}
-            placeholder="/home/you/project"
-          />
+          <span class="flex min-w-0 flex-1 basis-40 flex-col">
+            <Input
+              name="path"
+              required
+              aria-label={`Folder on ${machine.name}`}
+              placeholder="/home/you/project"
+            />
+          </span>
           <Button type="submit" size="sm" disabled={props.busy}>
             Allow
           </Button>
@@ -706,18 +714,6 @@ export function MachinesPane(props: {
 
   const body = () => (
     <>
-      <Show when={props.readError}>
-        {(message) =>
-          props.variant === 'settings' ? (
-            <EmptyDescription role="status">{message()}</EmptyDescription>
-          ) : (
-            <p role="status" class="text-xs">
-              {message()}
-            </p>
-          )
-        }
-      </Show>
-
       <Show when={!sheetOpen() && (props.add.step !== 'idle' || (props.prompts ?? []).length > 0)}>
         <div class={props.variant === 'settings' ? 'flex flex-col gap-2 p-4' : 'contents'}>
           {progress()}
@@ -788,7 +784,7 @@ export function MachinesPane(props: {
                     leading={<KindIcon kind={machine.kind} />}
                     description={machine.why ?? machine.hostname}
                     trailing={
-                      <span class="flex items-center gap-1">
+                      <span class="flex flex-wrap items-center justify-end gap-1">
                         <Show when={machine.temporary}>
                           <Badge variant="outline">temporary</Badge>
                         </Show>
@@ -816,8 +812,10 @@ export function MachinesPane(props: {
                       </span>
                     }
                   >
-                    <span class="flex items-center gap-2">
-                      {machine.nickname ?? machine.name}
+                    <span class="flex min-w-0 flex-wrap items-center gap-x-2">
+                      <span class="max-w-full truncate" title={machine.nickname ?? machine.name}>
+                        {machine.nickname ?? machine.name}
+                      </span>
                       <StatusChip
                         label={STATE_LABEL[machine.state]}
                         tone={STATE_TONE[machine.state]}
@@ -846,7 +844,7 @@ export function MachinesPane(props: {
                     leading={<Link aria-label="Paired directly" />}
                     description={machine.addresses[0]}
                     trailing={
-                      <span class="flex items-center gap-1">
+                      <span class="flex flex-wrap items-center justify-end gap-1">
                         <Show when={props.onUseDirect && machine.state !== 'revoked'}>
                           <Button
                             type="button"
@@ -885,8 +883,10 @@ export function MachinesPane(props: {
                       </span>
                     }
                   >
-                    <span class="flex items-center gap-2">
-                      {machine.nickname ?? machine.name}
+                    <span class="flex min-w-0 flex-wrap items-center gap-x-2">
+                      <span class="max-w-full truncate" title={machine.nickname ?? machine.name}>
+                        {machine.nickname ?? machine.name}
+                      </span>
                       <StatusChip
                         label={DIRECT_LABEL[machine.state]}
                         tone={DIRECT_TONE[machine.state]}

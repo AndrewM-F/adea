@@ -104,43 +104,46 @@ export function ComparisonDialog(props: ComparisonDialogProps): JSX.Element {
       description="Run one task with several agents or models, each in its own worktree, and compare what they did."
       data-comparison-dialog=""
     >
-      <Show when={view().kind === 'list'}>
-        <ComparisonList
-          comparisons={comparisons()}
-          onOpen={(id) => setView({ kind: 'view', id })}
-          onNew={() => setView({ kind: 'new' })}
-        />
-      </Show>
-      <Show when={view().kind === 'new'}>
-        <NewComparison
-          {...props}
-          journal={journal}
-          onCancel={() => (comparisons().length > 0 ? setView({ kind: 'list' }) : close())}
-          onLaunched={(id) => setView({ kind: 'view', id })}
-        />
-      </Show>
-      <Show
-        when={(() => {
-          const current = view()
-          return current.kind === 'view' ? current.id : undefined
-        })()}
-        keyed
-      >
-        {(id) => (
-          <ComparisonView
-            id={id}
-            model={props.model}
-            runtime={props.runtime}
-            journal={journal}
-            version={version()}
-            onBack={() => setView({ kind: 'list' })}
-            onOpen={(conversation) => {
-              props.onOpen(conversation)
-              close()
-            }}
+      {/* The settings-sized shell bounds the dialog and leaves the scroll to its body. */}
+      <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4" data-comparison-body="">
+        <Show when={view().kind === 'list'}>
+          <ComparisonList
+            comparisons={comparisons()}
+            onOpen={(id) => setView({ kind: 'view', id })}
+            onNew={() => setView({ kind: 'new' })}
           />
-        )}
-      </Show>
+        </Show>
+        <Show when={view().kind === 'new'}>
+          <NewComparison
+            {...props}
+            journal={journal}
+            onCancel={() => (comparisons().length > 0 ? setView({ kind: 'list' }) : close())}
+            onLaunched={(id) => setView({ kind: 'view', id })}
+          />
+        </Show>
+        <Show
+          when={(() => {
+            const current = view()
+            return current.kind === 'view' ? current.id : undefined
+          })()}
+          keyed
+        >
+          {(id) => (
+            <ComparisonView
+              id={id}
+              model={props.model}
+              runtime={props.runtime}
+              journal={journal}
+              version={version()}
+              onBack={() => setView({ kind: 'list' })}
+              onOpen={(conversation) => {
+                props.onOpen(conversation)
+                close()
+              }}
+            />
+          )}
+        </Show>
+      </div>
     </ModalDialog>
   )
 }
@@ -157,7 +160,11 @@ function ComparisonList(props: {
           {(record) => (
             <li class="flex items-center justify-between gap-3">
               <div class="flex min-w-0 flex-col">
-                <Text variant="label">{record.title || 'Untitled task'}</Text>
+                <Text variant="label">
+                  <span class="block truncate" title={record.title}>
+                    {record.title || 'Untitled task'}
+                  </span>
+                </Text>
                 <Text variant="caption" tone="muted">
                   {`${record.candidates.length} candidates · ${record.baseSha.slice(0, 12)} · ${new Date(record.createdAt).toLocaleString()}`}
                 </Text>
@@ -363,7 +370,7 @@ function NewComparison(
                   )
                 return (
                   <div class="flex items-end gap-2" data-comparison-candidate={index}>
-                    <div class="flex flex-1 flex-col gap-1">
+                    <div class="flex min-w-0 flex-1 flex-col gap-1">
                       <Text variant="caption" tone="muted">{`Candidate ${index + 1}`}</Text>
                       <NativeSelect
                         aria-label={`Candidate ${index + 1} agent`}
@@ -377,7 +384,7 @@ function NewComparison(
                         }
                       />
                     </div>
-                    <div class="flex flex-1 flex-col gap-1">
+                    <div class="flex min-w-0 flex-1 flex-col gap-1">
                       <NativeSelect
                         aria-label={`Candidate ${index + 1} model`}
                         data-comparison-model=""
@@ -537,6 +544,11 @@ function cost(evidence: CandidateEvidence): string {
   return reported ? `${reported.amount} ${reported.currency} (provider-reported)` : 'Unknown'
 }
 
+function changedPaths(evidence: CandidateEvidence): string {
+  const paths = evidence.changedPaths ?? []
+  return `${paths.slice(0, 3).join(', ')}${paths.length > 3 || evidence.morePaths ? '…' : ''}`
+}
+
 function diff(evidence: CandidateEvidence): string {
   const summary = evidence.diff
   if (evidence.status === 'cleaned') return '—'
@@ -648,9 +660,13 @@ function ComparisonView(props: {
     >
       {(current) => (
         <div class="flex flex-col gap-3" data-comparison-view={current().id}>
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex min-w-0 flex-col">
-              <Text variant="label">{current().title || 'Untitled task'}</Text>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex min-w-0 flex-1 basis-48 flex-col">
+              <Text variant="label">
+                <span class="block truncate" title={current().title}>
+                  {current().title || 'Untitled task'}
+                </span>
+              </Text>
               <Text variant="caption" tone="muted">
                 {`Started from ${current().baseSha.slice(0, 12)} · ${new Date(current().createdAt).toLocaleString()}`}
               </Text>
@@ -692,15 +708,21 @@ function ComparisonView(props: {
                     {(item) => (
                       <TableRow data-comparison-row={item.candidate.index}>
                         <TableCell>
-                          <div class="flex flex-col">
+                          <div class="flex min-w-48 max-w-64 flex-col">
                             <div class="flex items-center gap-2">
-                              <Text variant="label">{item.candidate.agent.harness}</Text>
+                              <Text variant="label" class="min-w-0">
+                                <span class="block truncate" title={item.candidate.agent.harness}>
+                                  {item.candidate.agent.harness}
+                                </span>
+                              </Text>
                               <Show when={current().preferredIndex === item.candidate.index}>
                                 <Badge variant="success">Preferred</Badge>
                               </Show>
                             </div>
                             <Text variant="caption" tone="muted">
-                              {item.model ?? 'Harness default'}
+                              <span class="block truncate" title={item.model}>
+                                {item.model ?? 'Harness default'}
+                              </span>
                             </Text>
                           </div>
                         </TableCell>
@@ -724,11 +746,13 @@ function ComparisonView(props: {
                         <TableCell>{tokens(item)}</TableCell>
                         <TableCell>{cost(item)}</TableCell>
                         <TableCell>
-                          <div class="flex flex-col">
+                          <div class="flex min-w-48 max-w-64 flex-col wrap-anywhere">
                             <Text variant="caption">{diff(item)}</Text>
                             <Show when={item.changedPaths?.length}>
                               <Text variant="caption" tone="muted">
-                                {`${item.changedPaths!.slice(0, 3).join(', ')}${item.changedPaths!.length > 3 || item.morePaths ? '…' : ''}`}
+                                <span class="block truncate" title={changedPaths(item)}>
+                                  {changedPaths(item)}
+                                </span>
                               </Text>
                             </Show>
                           </div>
@@ -868,7 +892,7 @@ function ComparisonView(props: {
                           <Text variant="caption">
                             {`Uncommitted changes (a copy is saved before the worktree goes):`}
                           </Text>
-                          <ul class="flex list-disc flex-col ps-5">
+                          <ul class="flex list-disc flex-col ps-5 wrap-anywhere">
                             <For each={paths()}>
                               {(path) => (
                                 <li>
@@ -901,7 +925,7 @@ function ComparisonView(props: {
                         data-comparison-discard=""
                       />
                     </Show>
-                    <div class="flex gap-2">
+                    <div class="flex flex-wrap gap-2">
                       <Button
                         type="button"
                         variant="outline"

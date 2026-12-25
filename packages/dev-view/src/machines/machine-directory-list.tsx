@@ -146,7 +146,13 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
                       {(label) => <Badge variant="outline">{label}</Badge>}
                     </For>
                     <Show when={installLabel(entry.install)}>
-                      {(label) => <Badge variant="outline">{label()}</Badge>}
+                      {(label) => (
+                        <Badge variant="outline" class="max-w-full">
+                          <span class="min-w-0 truncate" title={label()}>
+                            {label()}
+                          </span>
+                        </Badge>
+                      )}
                     </Show>
                     {props.badges?.(entry)}
                   </>

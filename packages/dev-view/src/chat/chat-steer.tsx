@@ -107,13 +107,13 @@ export function ChatSteers(props: {
         <For each={rows()}>
           {(row) => (
             <li
-              class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
+              class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
               data-chat-steer={row.state}
             >
-              <span class="min-w-0 flex-1 truncate text-foreground" title={row.text}>
+              <span class="min-w-0 flex-1 basis-32 truncate text-foreground" title={row.text}>
                 {row.text ?? 'Earlier correction'}
               </span>
-              <span class="shrink-0 whitespace-nowrap" role="status">
+              <span class="max-w-full truncate" role="status">
                 {row.status}
               </span>
               <Show when={row.nextTurnOffered && row.text !== undefined && props.sendNextTurn}>

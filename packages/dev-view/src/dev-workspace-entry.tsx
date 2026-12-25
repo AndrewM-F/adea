@@ -578,7 +578,10 @@ const loadSessionRunTerminal = () => import('./terminal/session-run-terminal')
 function closeAnchor(leafId: string): Element | undefined {
   if (typeof document === 'undefined') return undefined
   const pane = document.querySelector(`[data-pane-id="${CSS.escape(leafId)}"]`)
-  return pane?.querySelector('[data-pane-action="dev.close-pane"]') ?? pane ?? undefined
+  const button = pane?.querySelector('[data-pane-action="dev.close-pane"]')
+  // The narrowest panes hide the button (dev-view.css): Close then sits in the actions menu.
+  if (button?.checkVisibility()) return button
+  return pane?.querySelector('.dev-pane-actions') ?? pane ?? undefined
 }
 
 function focusPaneElement(leafId: string, options: { typing?: boolean } = {}) {

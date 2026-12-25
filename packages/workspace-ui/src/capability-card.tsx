@@ -24,6 +24,7 @@ function CapabilityCard(props: { status: CapabilityStatus }) {
     <Item
       variant="outline"
       size="md"
+      stackTrailing
       data-capability={capability().id}
       trailing={
         <Badge

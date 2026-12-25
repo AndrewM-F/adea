@@ -433,3 +433,111 @@ test('a gap leaves subtrees no event describes to their own staleness', async ()
   )
   cache.stop()
 })
+
+/** Applies `events` as one stream chunk to an open conversation and answers what was refetched. */
+async function refetchedAfter(
+  cache: ReturnType<typeof openConversationCache>,
+  events: readonly WorkspaceEventEnvelope[]
+) {
+  const storage = memoryStorage()
+  storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'cmVzdW1l.c2ln')
+  storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '41')
+  const asked: string[] = []
+  registerReadStateReader(cache.queryClient, workspaceId, async (channelIds) => {
+    asked.push(...channelIds)
+    return { readState: [] } as never
+  })
+  const { fetchImpl } = scriptedFetch([[events.map((event) => frame(event, 'NDI.c2ln')).join('')]])
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    queryClient: cache.queryClient,
+    schedule: () => () => undefined,
+    selfUserId: () => self,
+    storage,
+    url,
+    workspaceId,
+  })
+  await settle()
+  subscription.stop()
+  cache.stop()
+  return { asked, pages: cache.fetched.filter((key) => key.includes('"messages"')) }
+}
+
+const tailPage = messageQueryKeys.page(workspaceId, openChannel, { limit: 100, tail: true })
+const threadPage = messageQueryKeys.page(workspaceId, openChannel, {
+  limit: 100,
+  threadRootMessageId: 'root',
+})
+const created = (workspaceSequence: number) =>
+  envelope(workspaceSequence, 'message.created', {
+    actorUserId: self,
+    channelId: openChannel,
+    messageId: `m-${workspaceSequence}`,
+    sequence: workspaceSequence,
+  })
+/** What the sender's window holds once its send refetched the page and its read mark settled. */
+function holdMessage(
+  cache: ReturnType<typeof openConversationCache>,
+  message: Readonly<Record<string, unknown>>,
+  lastReadSequence: number
+) {
+  cache.queryClient.setQueryData(tailPage, { messages: [message] })
+  cache.queryClient.setQueryData(readStateQueryKeys.detail(workspaceId), {
+    readState: [
+      {
+        channelId: openChannel,
+        lastReadSequence,
+        latestTopLevelSequence: 42,
+        manuallyUnread: false,
+        threads: [],
+      },
+    ],
+  })
+}
+
+test('a new message the cache already holds as read asks the server nothing again', async () => {
+  const cache = openConversationCache()
+  holdMessage(cache, { id: 'm-42' }, 42)
+  expect(await refetchedAfter(cache, [created(42)])).toEqual({ asked: [], pages: [] })
+})
+
+test('a held message that is unread, or a thread reply, still refreshes read state', async () => {
+  const unread = openConversationCache()
+  holdMessage(unread, { id: 'm-42' }, 41)
+  expect(await refetchedAfter(unread, [created(42)])).toEqual({ asked: [openChannel], pages: [] })
+
+  const reply = openConversationCache()
+  holdMessage(reply, { id: 'm-42', threadRootMessageId: 'root' }, 42)
+  // The open thread does not hold its new reply yet; the tail page does.
+  expect(await refetchedAfter(reply, [created(42)])).toEqual({
+    asked: [openChannel],
+    pages: [JSON.stringify(threadPage)],
+  })
+})
+
+test('a held page is read again, once, when the same chunk brings messages it does not hold', async () => {
+  const cache = openConversationCache()
+  holdMessage(cache, { id: 'm-42' }, 42)
+  const { pages } = await refetchedAfter(cache, [created(42), created(43), created(44)])
+  expect(pages.filter((key) => key === JSON.stringify(tailPage))).toHaveLength(1)
+})
+
+test('a held page that is stale is read again', async () => {
+  const cache = openConversationCache()
+  holdMessage(cache, { id: 'm-42' }, 42)
+  await cache.queryClient.invalidateQueries({ queryKey: tailPage, refetchType: 'none' })
+  const { pages } = await refetchedAfter(cache, [created(42)])
+  expect(pages).toContain(JSON.stringify(tailPage))
+})
+
+test('an edit or a deletion refreshes a page that holds the message', async () => {
+  for (const eventType of ['message.updated', 'message.deleted']) {
+    const cache = openConversationCache()
+    holdMessage(cache, { id: 'm-42' }, 42)
+    const { pages } = await refetchedAfter(cache, [
+      created(42),
+      envelope(43, eventType, { actorUserId: self, messageId: 'm-42' }),
+    ])
+    expect(pages).toContain(JSON.stringify(tailPage))
+  }
+})

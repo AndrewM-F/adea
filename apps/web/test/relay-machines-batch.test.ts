@@ -60,6 +60,7 @@ const state = {
       status: number
       body: unknown
     },
+    wraps: { status: 200, body: { wraps: [{ ckv: 1 }] } } as { status: number; body: unknown },
     host: { status: 200, body: { host: null, updatedAt: null } } as {
       status: number
       body: unknown
@@ -107,8 +108,10 @@ mock.module('@adea-ai/db', () => ({
   listRuntimeNodesForUser: async (
     _database: unknown,
     _workspaceId: string,
-    options?: { withKeys?: boolean }
+    options?: { decision?: { permission: string }; withKeys?: boolean }
   ) => {
+    // The list's own statement writes the record of the grant it is read under.
+    if (options?.decision) state.audits.push(options.decision.permission)
     state.nodeReads += 1
     state.nodeKeyReads += options?.withKeys === false ? 0 : 1
     return [
@@ -165,7 +168,9 @@ const namespace = {
               ? request.method === 'PUT'
                 ? { status: 200, body: { host: null, updatedAt: null } }
                 : state.relay.host
-              : { status: 404, body: null }
+              : url.pathname === '/content-keys'
+                ? state.relay.wraps
+                : { status: 404, body: null }
       return answer.status === 200
         ? Response.json(answer.body)
         : new Response(null, { status: answer.status })
@@ -294,6 +299,13 @@ describe('relay/machines answers the four picker reads in one request', () => {
   })
 })
 
+const readKeyring = async (query: string) => {
+  const response = await handlePiDeviceRelayKeyringRead(desktop(`relay/keyring${query}`), params, {
+    namespace,
+  })
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> }
+}
+
 describe("a desktop session's relay read access is kept in the isolate for at most 30 s", () => {
   test('polled reads with the same credential resolve the session once', async () => {
     for (const read of [
@@ -304,6 +316,24 @@ describe("a desktop session's relay read access is kept in the isolate for at mo
     ])
       expect((await read()).status).toBe(200)
     expect(state.desktopReads).toBe(1)
+  })
+
+  test("a machine's round reads the keyring and its wraps at once, never on a kept access", async () => {
+    const recipient = `?recipient=dpk_${'a'.repeat(32)}`
+    const plain = await readKeyring('')
+    expect(plain.body).not.toHaveProperty('wraps')
+    expect((await readKeyring(recipient)).body).toEqual({ ...plain.body, wraps: [{ ckv: 1 }] })
+    await readKeyring(recipient)
+    // The kept access of the plain read answered neither of the two.
+    expect(state.desktopReads).toBe(3)
+    // Wraps the relay cannot read, or a recipient that is no key id, leave the keyring answer as is.
+    state.relay.wraps = { status: 503, body: null }
+    expect(await readKeyring(recipient)).toEqual(plain)
+    state.relay.wraps = { status: 200, body: { wraps: [{ ckv: 1 }] } }
+    expect(await readKeyring('?recipient=other')).toEqual(plain)
+    // A session that ended is refused, though the plain read's access is still kept.
+    state.sessionLive = false
+    expect((await readKeyring(recipient)).status).toBe(401)
   })
 
   test('another session or another credential is resolved on its own', async () => {

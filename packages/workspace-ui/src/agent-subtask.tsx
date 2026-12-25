@@ -34,9 +34,11 @@ function Handoff(props: { role: string; text: string }) {
   const long = () => isLongHandoff(props.text)
   return (
     <figure class="workspace-subtask__handoff" aria-label="Handoff from Octy">
-      <figcaption class="text-xs text-muted-foreground">Octy asked {props.role}</figcaption>
+      <figcaption class="truncate text-xs text-muted-foreground">
+        Octy asked {props.role}
+      </figcaption>
       <blockquote
-        class={`m-0 text-xs whitespace-pre-line ${long() && !open() ? 'line-clamp-4' : ''}`}
+        class={`m-0 text-xs wrap-anywhere whitespace-pre-line ${long() && !open() ? 'line-clamp-4' : ''}`}
         data-clamped={long() && !open() ? '' : undefined}
       >
         {props.text}
@@ -142,7 +144,9 @@ export function AgentSubtask(props: {
   return (
     <section aria-label={`Subtask: ${role()}`} class="workspace-subtask">
       <div class="workspace-subtask__sub">
-        <span class="text-sm font-medium">{role()}</span>
+        <span class="min-w-0 truncate text-sm font-medium" title={role()}>
+          {role()}
+        </span>
         <Badge variant="outline">{leadChildStateLabel(props.child.state)}</Badge>
         <span class="workspace-subtask__actions">
           <Show when={props.onOpenSession && runtimeSessionId()}>
@@ -176,7 +180,7 @@ export function AgentSubtask(props: {
         <Show
           when={runtimeSessionId()}
           fallback={
-            <p class="m-0 px-4 py-3 text-sm text-muted-foreground" role="status">
+            <p class="m-0 px-4 py-3 text-sm wrap-anywhere text-muted-foreground" role="status">
               {role()} hasn't started yet.
             </p>
           }

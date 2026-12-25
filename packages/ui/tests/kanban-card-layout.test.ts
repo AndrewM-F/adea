@@ -17,12 +17,13 @@ describe('Kanban card layout', () => {
     expect(board).toContain('<BoardCardBody class="grid-cols-1">')
   })
 
-  test('the title wraps and the priority badge keeps its size inside the header', () => {
-    const title = rule(".conventional-kanban-card__header > [data-slot='board-card-trigger']")
-    expect(title).toContain('white-space: normal')
-    expect(title).toContain('-webkit-line-clamp: 3')
-    expect(rule('.conventional-kanban-card__header')).toContain('min-width: 0')
-    expect(board).toMatch(/<Badge\s+variant=\{priority\(\)\.badge\}\s+class="shrink-0"/)
+  test('the title keeps one line to itself and the priority badge leads the tags', () => {
+    // BoardCardTrigger truncates on its own; no rule may wrap it again.
+    expect(css).not.toContain("[data-slot='board-card-trigger']")
+    expect(board).toMatch(/<BoardCardTrigger[^{]*title=\{task\(\)\.title\}/)
+    const tags = board.slice(board.indexOf('class="conventional-kanban-card__tags"'))
+    expect(tags.indexOf('priority().badge')).toBeGreaterThan(-1)
+    expect(tags.indexOf('priority().badge')).toBeLessThan(tags.indexOf('kind().badge'))
   })
 
   test('tags and the footer wrap so Start stays inside a narrow card', () => {

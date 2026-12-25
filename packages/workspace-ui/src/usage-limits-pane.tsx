@@ -245,7 +245,10 @@ function UsageRowSummary(props: {
         />
       </span>
       <div class="flex min-w-0 flex-auto flex-col gap-1">
-        <span class="truncate text-sm font-medium">
+        <span
+          class="truncate text-sm font-medium"
+          title={[props.account.label, props.account.profileLabel].filter(Boolean).join(' · ')}
+        >
           {props.account.label}
           <Show when={props.account.profileLabel}>
             {(name) => <span class="text-muted-foreground"> · {name()}</span>}
@@ -535,10 +538,10 @@ export function UsageLimitsPane(props: {
                   }}
                 >
                   <SettingsRow orientation="vertical" label={KEY_LABELS[account.provider] ?? 'Key'}>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <Input
                         ref={focusWithAttentionOnMount}
-                        class="min-w-0 flex-1"
+                        class="min-w-48 flex-1"
                         type="password"
                         aria-label={KEY_LABELS[account.provider] ?? 'Key'}
                         autocomplete="new-password"

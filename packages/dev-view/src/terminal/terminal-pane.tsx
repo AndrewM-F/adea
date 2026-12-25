@@ -2283,10 +2283,12 @@ export function TerminalPane(props: TerminalPaneProps) {
                     shellSelection().selectedProfileId === profile.id ? 'true' : 'false'
                   }
                 >
-                  {profile.label}
-                  <Text variant="code" tone="muted">
-                    {profile.argv.join(' ')}
-                  </Text>
+                  <span class="min-w-0 truncate">{profile.label}</span>
+                  <span class="min-w-0 truncate">
+                    <Text variant="code" tone="muted">
+                      {profile.argv.join(' ')}
+                    </Text>
+                  </span>
                 </Button>
                 <Show when={profileIntegrationNote(profile)}>
                   {(note) => <p class="dev-terminal-hint">{note()}</p>}

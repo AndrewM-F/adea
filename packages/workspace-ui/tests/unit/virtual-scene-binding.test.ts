@@ -5,8 +5,14 @@ GlobalRegistrator.register()
 
 const { buildSceneGraph, createSceneEntityRegistry, layoutSceneGraph } =
   await import('@adea-ai/app-core/scene-graph')
-const { createSceneMapBinding, markSelectedArea, placeSceneHandles, safeAvatarHref, initials } =
-  await import('../../src/virtual-scene-binding')
+const {
+  createSceneMapBinding,
+  mapSceneLayout,
+  markSelectedArea,
+  placeSceneHandles,
+  safeAvatarHref,
+  initials,
+} = await import('../../src/virtual-scene-binding')
 type Snapshot = Parameters<typeof buildSceneGraph>[0]
 type Entity = ReturnType<typeof buildSceneGraph>['entities'][number]
 
@@ -97,12 +103,22 @@ function mount() {
   const show = (next: Snapshot | undefined) => {
     const graph = next ? buildSceneGraph(next) : undefined
     registry.apply(graph)
-    if (graph) placeSceneHandles(graph.entities, registry.get, layoutSceneGraph(graph))
+    if (graph)
+      placeSceneHandles(
+        graph.entities,
+        registry.get,
+        mapSceneLayout(graph.entities, layoutSceneGraph(graph))
+      )
     return graph
   }
   return { registry, show }
 }
 
+/** The commons' agents that are drawn; Writer stands in its own conversation. */
+const drawnInCommons = () =>
+  [...points.querySelectorAll<SVGGElement>('[data-kind="agent"]')].filter(
+    (group) => !group.hasAttribute('display') && !group.dataset.sceneEntity!.endsWith('writer')
+  )
 const node = (id: string) => document.querySelector<SVGGElement>(`[data-scene-entity="${id}"]`)
 
 describe('workspace map binding (#24, #25)', () => {
@@ -236,6 +252,48 @@ describe('workspace map binding (#24, #25)', () => {
     show({ ...next, agents: next.agents.filter((a) => a.name !== 'Writer') })
     expect(writer.isConnected).toBe(false)
     expect(node('agent:ws-1-writer')).toBeNull()
+  })
+
+  test('an area draws the agents that fit in it and counts the rest, busy agents first', () => {
+    const { show } = mount()
+    const crowd = Array.from({ length: 16 }, (_, n) =>
+      agent('ws-1', `ws-1-crowd-${String(n).padStart(2, '0')}`, `Crowd ${n}`)
+    )
+    const base = snapshot()
+    show({
+      ...base,
+      agents: [...base.agents, ...crowd],
+      conversations: [
+        ...base.conversations,
+        {
+          id: 'ws-1-group',
+          workspaceId: 'ws-1',
+          kind: 'group',
+          title: 'Launch',
+          lifecycleState: 'active',
+          participants: [{ kind: 'agent', agentId: 'ws-1-crowd-15' }],
+        },
+      ],
+      turns: [],
+    })
+    const commons = areas.querySelector('[data-kind="workspace"]')!
+    // Ten places in an area: the lead, eight more and the count of the other eight.
+    expect(drawnInCommons()).toHaveLength(9)
+    expect(node('agent:ws-1-octy')!.hasAttribute('display')).toBe(false)
+    const count = commons.querySelector('[data-hidden-agents]')!
+    expect(count.querySelector('text')!.textContent).toBe('+8')
+    expect(count.querySelector('title')!.textContent).toContain('Crowd 15')
+    const top = Number(/ ([\d.]+)\)/.exec(commons.getAttribute('transform')!)![1])
+    for (const group of drawnInCommons())
+      expect(Number(/ ([\d.]+)\)/.exec(group.getAttribute('transform')!)![1])).toBeLessThan(
+        top + 150 - 30
+      )
+    // In rows there is no room for names: the initials and the tooltip name each agent.
+    const name = () => node('agent:ws-1-octy')!.querySelector('[data-label]')!
+    expect(name().getAttribute('display')).toBe('none')
+    show(base)
+    expect(commons.querySelector('[data-hidden-agents]')).toBeNull()
+    expect(name().hasAttribute('display')).toBe(false)
   })
 
   test('repeated workspace switches leave no nodes or listeners behind (#27)', () => {

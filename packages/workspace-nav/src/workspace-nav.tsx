@@ -219,7 +219,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
                   size="xs"
                   aria-label={`Group by, currently ${groupLabel()}`}
                   data-slot="workspace-nav-group-by"
-                  class="min-w-0"
+                  class="min-w-0 shrink"
                 >
                   <ListFilter aria-hidden="true" />
                   <span class="truncate">{groupLabel()}</span>

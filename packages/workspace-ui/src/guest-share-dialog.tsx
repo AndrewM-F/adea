@@ -6,6 +6,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiGuestShare, GuestShareLifetime } from '@adea-ai/api-client/guest-shares'
 import type { AgentSummary, OpenedMessage } from '@adea-ai/types'
+import { pageAttended } from '@adea-ai/state/visible-interval'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -124,7 +125,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
   // first opened without closing the dialog (adea#454).
   const readAgain = () => {
     if (step() !== 'list' || busy() || !guestSharesMayChange(shares())) return
-    if (globalThis.document?.visibilityState === 'hidden') return
+    if (!pageAttended()) return
     void load(true)
   }
   const poll = setInterval(readAgain, GUEST_SHARE_POLL_MS)
@@ -323,7 +324,9 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
               <Text variant="label">What the guest sees</Text>
               <div class="border-border flex max-h-64 flex-col gap-3 overflow-y-auto rounded-md border p-3">
                 <Text variant="overline" as="p">
-                  {props.title}
+                  <span class="block truncate" title={props.title}>
+                    {props.title}
+                  </span>
                 </Text>
                 <Show
                   when={chosenMessages().length}
@@ -442,9 +445,10 @@ function GuestShareRow(props: {
   return (
     <ItemGroupEntry
       variant="outline"
+      stackTrailing
       data-guest-share-id={props.share.id}
       trailing={
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center justify-end gap-2">
           <StatusChip
             tone={live() ? (props.share.firstOpenedAt ? 'success' : 'info') : 'neutral'}
             label={guestShareState(props.share)}

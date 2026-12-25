@@ -5,6 +5,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
+await import('../fixtures/built-in-apps')
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')

@@ -64,7 +64,9 @@ export function WorkspaceArchivedSettings(props: { client: AgentHqApiClient }) {
                 <For each={rows()}>
                   {(workspace) => (
                     <li class="flex items-center justify-between gap-2">
-                      <span>{workspace.name}</span>
+                      <span class="min-w-0 truncate" title={workspace.name}>
+                        {workspace.name}
+                      </span>
                       <Button
                         variant="outline"
                         size="sm"

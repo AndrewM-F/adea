@@ -125,7 +125,7 @@ export function BackgroundWorkCard(props: {
     <section
       aria-label="Background work"
       data-state={status().kind}
-      class="flex min-w-0 items-center gap-3 rounded-lg border p-3"
+      class="flex min-w-0 flex-wrap items-center justify-end gap-3 rounded-lg border p-3"
     >
       <Switch>
         <Match when={status().kind === 'loading'}>
@@ -148,7 +148,7 @@ export function BackgroundWorkCard(props: {
               </Match>
             </Switch>
           </span>
-          <span class="flex min-w-0 flex-1 flex-col">
+          <span class="flex min-w-0 flex-1 basis-40 flex-col">
             <span class="truncate text-sm font-medium">{copy().title}</span>
             {/* The detail may take a second line in a narrow sidebar; the title stays on one. */}
             <span
@@ -172,7 +172,7 @@ export function BackgroundWorkCard(props: {
                   Pause
                 </PopoverTrigger>
                 <PopoverContent hideArrow aria-label="Pause background work" class="w-78">
-                  <div class="flex flex-col gap-2.5">
+                  <div class="flex flex-col gap-2.5 p-2">
                     <p class="truncate text-sm font-medium">
                       Pause {props.agent.name}’s background work?
                     </p>

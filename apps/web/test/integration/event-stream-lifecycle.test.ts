@@ -100,6 +100,10 @@ mock.module('@adea-ai/db', () => ({
     track('poll', db)
     return (ctl.behavior.poll ?? (async () => []))(after)
   },
+  findWorkspaceMembershipAndEvents: async (db: unknown) => {
+    track('membership', db)
+    return { eventsWaiting: false, membership: { role: 'owner' } }
+  },
   classifyWorkspaceEventsForUser: async (
     db: unknown,
     _workspaceId: string,

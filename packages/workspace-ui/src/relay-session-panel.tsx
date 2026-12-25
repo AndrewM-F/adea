@@ -135,8 +135,8 @@ export function RelaySessionPanel(props: {
               label="This browser's code"
               help="The machine that approves shows the same code when it asks you."
             >
-              <Badge variant="outline">
-                <span class="font-mono">{code()}</span>
+              <Badge variant="outline" class="h-auto max-w-full whitespace-normal">
+                <span class="min-w-0 font-mono wrap-anywhere">{code()}</span>
               </Badge>
             </SettingsRow>
           )}
@@ -176,8 +176,10 @@ export function RelaySessionPanel(props: {
               help="Confirm only if this matches the workspace code on the machine that approved you."
             >
               <div class="flex flex-wrap items-center gap-2">
-                <Badge variant="outline">
-                  <span class="font-mono">{current().primaryFingerprint}</span>
+                <Badge variant="outline" class="h-auto max-w-full whitespace-normal">
+                  <span class="min-w-0 font-mono wrap-anywhere">
+                    {current().primaryFingerprint}
+                  </span>
                 </Badge>
                 <Button
                   size="sm"

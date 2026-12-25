@@ -29,7 +29,7 @@ export function UsageWidget() {
   const openProviders = () => home?.open('providers')
   /** Gauges pack a row each; bars take one row per account. */
   const shown = () =>
-    homeUsageShown(store?.settings().usageView ?? 'gauges', usage()?.length ?? 0, frame.rows())
+    homeUsageShown(store?.settings().usageView ?? 'gauges', usage() ?? [], frame.rows())
   frame.header(() => ({
     hidden: hiddenItems(usage()?.length ?? 0, shown()),
     opens: 'Providers',

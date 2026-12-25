@@ -277,8 +277,8 @@ export function AgentResults(props: {
     <div class="flex min-h-0 flex-1 flex-col" data-agent-results="">
       <Show when={props.agent && (results()?.length ?? 0) > 0}>
         <div class="flex flex-col gap-2 px-3 pb-2">
-          <div class="flex min-w-0 items-center gap-2">
-            <InputGroup class="min-w-0 flex-1">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <InputGroup class="min-w-40 flex-1">
               <InputGroupAddon align="inline-start">
                 <Search aria-hidden="true" />
               </InputGroupAddon>
@@ -300,13 +300,17 @@ export function AgentResults(props: {
                 optionValue="value"
                 optionTextValue="label"
                 itemComponent={(item) => (
-                  <SelectItem item={item.item}>{item.item.rawValue.label}</SelectItem>
+                  <SelectItem item={item.item}>
+                    <span class="block max-w-64 truncate" title={item.item.rawValue.label}>
+                      {item.item.rawValue.label}
+                    </span>
+                  </SelectItem>
                 )}
               >
-                <SelectTrigger class="w-32 shrink-0" aria-label="Project">
+                <SelectTrigger class="w-auto max-w-full min-w-32" aria-label="Project">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent />
+                <SelectContent class="w-auto min-w-(--anchor-width)" />
               </Select>
             </Show>
           </div>

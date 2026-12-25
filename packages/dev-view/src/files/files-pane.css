@@ -134,6 +134,39 @@
   white-space: nowrap;
 }
 
+/* While a row is renamed its field takes the name's place, so it stays inside a narrow pane. */
+[data-files-tree] [data-tree-id]:has([data-slot='tree-row-actions'] input) > span:last-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+[data-files-tree] [data-tree-id]:has([data-slot='tree-row-actions'] input) > .truncate {
+  flex: 0 1 0;
+}
+[data-files-tree] [data-slot='tree-row-actions']:has(input) {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* A path on one line: the file's name first, then its folder, which gives way long before it. */
+.dev-files__path {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+.dev-files__path > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dev-files__path-folder {
+  flex: 0 99999 auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  font-weight: 400;
+}
+
 .dev-files__badge {
   flex-shrink: 0;
   padding: 0 0.25rem;
@@ -147,6 +180,7 @@
 /* Source control */
 
 .dev-sc {
+  container: dev-sc / inline-size;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -343,7 +377,8 @@
 
 /* One scroller for Changes, Pull request and History; their headers stay in view. */
 .dev-sc__scroll {
-  flex: 1 1 auto;
+  /* A zero basis: a long list never squeezes the open diff below its share. */
+  flex: 1 1 0;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -362,7 +397,21 @@
   background: var(--background);
 }
 
+/* In a narrow pane the section's name keeps its room: these actions are in More actions too. */
+@container dev-sc (max-width: 20em) {
+  .dev-sc__section-head > [data-in-more-actions='refresh'] {
+    display: none;
+  }
+}
+
+@container dev-sc (max-width: 12em) {
+  .dev-sc__section-head > [data-in-more-actions='commit'] {
+    display: none;
+  }
+}
+
 .dev-sc__section-label {
+  min-width: 0;
   overflow: hidden;
   color: var(--muted-foreground);
   font-size: var(--text-2xs);
@@ -457,10 +506,15 @@
   white-space: nowrap;
 }
 
+/* A state beside a long name keeps its word, up to near half the line. */
 .dev-sc__row--plain > .dev-sc__row-dir {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   max-width: 45%;
+}
+
+.dev-sc__row--plain > .dev-sc__row-dir:only-child {
+  max-width: 100%;
 }
 
 /* Discard takes no room until the row is hovered or holds focus. */
@@ -513,6 +567,7 @@
   flex-direction: column;
   min-height: 6rem;
   max-height: 50%;
+  overflow-y: auto;
   border-block-start: 1px solid var(--border);
 }
 
@@ -534,7 +589,7 @@
 
 .dev-sc__diff {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 4rem;
   overflow: auto;
   padding: 0.25rem 0.5rem;
   background: var(--muted);
@@ -610,6 +665,15 @@
   gap: calc(var(--spacing) * 1);
 }
 
+.dev-sc__review-composer-head {
+  flex-wrap: wrap;
+}
+
+/* Room for a six-digit line number and the field's stepper. */
+.dev-sc__review-composer-head > [data-review-line-field] {
+  width: calc(5rem * var(--font-ui-scale, 1));
+}
+
 .dev-sc__review-where {
   min-width: 0;
   overflow: hidden;
@@ -617,6 +681,16 @@
   font-size: var(--text-2xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The path keeps a readable width; the state badge and the tools wrap below it. */
+.dev-sc__review-note-head {
+  flex-wrap: wrap;
+}
+
+.dev-sc__review-note-head > :first-child {
+  min-width: 0;
+  flex: 1 1 6em;
 }
 
 .dev-sc__review-note-tools {
@@ -718,6 +792,8 @@
 }
 
 .dev-sc__attribution-session {
+  min-width: 0;
+  max-width: 100%;
   color: var(--muted-foreground);
   font-size: var(--text-2xs);
 }
@@ -740,6 +816,11 @@
   padding: 0.25rem 0.5rem;
   border-block-end: 1px solid var(--border);
   font-size: var(--text-xs);
+}
+
+/* The path shares its line with the icon and shortens; the buttons wrap below when they must. */
+.dev-editor__banner > .dev-files__name {
+  flex: 1 1 8rem;
 }
 
 .dev-editor__surface {
@@ -834,6 +915,7 @@
 /* The row's label inside a ghost Button: path over preview. */
 .dev-files__search-row {
   display: flex;
+  flex: 1;
   min-width: 0;
   flex-direction: column;
   gap: 0.125rem;
@@ -843,6 +925,8 @@
 }
 
 .dev-files__search-path {
+  position: relative;
+  min-width: 0;
   color: var(--muted-foreground);
   font-family: var(--font-code, var(--font-mono));
   font-size: var(--text-code);
@@ -871,10 +955,16 @@
 
 .dev-editor-tab {
   display: flex;
-  max-width: 14rem;
+  max-width: calc(14rem * var(--font-ui-scale, 1));
   flex-shrink: 0;
   align-items: center;
   gap: 0.125rem;
+}
+
+/* The tab's name gives way to the close button, never the other way round. */
+.dev-editor-tab > [data-slot='tabs-trigger'] {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .dev-editor-tab[data-preview] .dev-files__name {

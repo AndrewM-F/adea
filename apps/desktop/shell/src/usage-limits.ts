@@ -194,7 +194,7 @@ type Reading = Readonly<{
 
 export type UsageLimitsFetch = (
   url: string,
-  init: Readonly<{ headers: Record<string, string>; signal: AbortSignal; redirect?: 'error' }>
+  init: Readonly<{ headers: Record<string, string>; signal: AbortSignal; redirect: 'error' }>
 ) => Promise<Readonly<{ status: number; json(): Promise<unknown> }>>
 
 /** A small secret store for pasted keys (the OS credential store in production). */
@@ -903,6 +903,7 @@ const defaultFetch: UsageLimitsFetch = async (url, init) => {
   const response = await fetch(url, {
     headers: init.headers,
     signal: init.signal,
+    redirect: init.redirect,
   })
   return {
     status: response.status,
@@ -1249,8 +1250,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   async function getJson(
     url: string,
-    headers: Record<string, string>,
-    redirect?: 'error'
+    headers: Record<string, string>
   ): Promise<{ status: number; body?: unknown }> {
     const abort = new AbortController()
     const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS)
@@ -1262,7 +1262,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           ...headers,
         },
         signal: abort.signal,
-        ...(redirect ? { redirect } : {}),
+        // A sign-in or key goes only to the address named here, never to a redirected one.
+        redirect: 'error',
       })
       if (response.status < 200 || response.status >= 300) return { status: response.status }
       return { status: response.status, body: await response.json() }
@@ -1575,8 +1576,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   } as const
 
   function readCredit(endpoint: keyof typeof creditEndpoints, key: string) {
-    // Provider keys may go only to the declared read-only API, never a redirected target.
-    return getJson(creditEndpoints[endpoint], { Authorization: 'Bearer ' + key }, 'error')
+    return getJson(creditEndpoints[endpoint], { Authorization: 'Bearer ' + key })
   }
 
   async function readMiniMax(): Promise<Reading> {

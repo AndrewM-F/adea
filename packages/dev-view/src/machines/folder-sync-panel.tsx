@@ -117,8 +117,8 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
                 data-slot="folder-sync-pair"
                 data-state={pair().state}
               >
-                <div class="flex flex-col items-end gap-2">
-                  <div class="flex items-center gap-2">
+                <div class="flex min-w-0 flex-col items-end gap-2">
+                  <div class="flex flex-wrap items-center justify-end gap-2">
                     <Badge variant={stateVariant(pair())} data-slot="folder-sync-state">
                       <Show when={pair().state === 'syncing'}>
                         <Spinner size="inline" label={false} />
@@ -159,7 +159,7 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
                   </div>
                   <Show when={pair().issues.length > 0}>
                     <ul
-                      class="flex flex-col items-end gap-0.5 text-xs text-muted-foreground"
+                      class="flex max-w-full flex-col items-end gap-0.5 text-xs wrap-anywhere text-muted-foreground"
                       data-slot="folder-sync-issues"
                     >
                       <For each={pair().issues.slice(0, 3)}>
@@ -295,39 +295,41 @@ function AddFolderPair(props: {
           </div>
         }
       >
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <span class="flex flex-col gap-1">
-            <Label for={ids.project}>Here</Label>
-            <NativeSelect
-              id={ids.project}
-              size="sm"
-              value={projectId()}
-              onChange={(event) => setProjectId(event.currentTarget.value)}
-              options={projects().map((item) => ({ value: item.id, label: item.label }))}
-            />
-          </span>
-          <span class="flex flex-col gap-1">
-            <Label for={ids.machine}>Machine</Label>
-            <NativeSelect
-              id={ids.machine}
-              size="sm"
-              value={machineId()}
-              onChange={(event) => chooseMachine(event.currentTarget.value)}
-              options={(machines() ?? []).map((item) => ({ value: item.id, label: item.label }))}
-            />
-          </span>
-          <span class="flex flex-col gap-1">
-            <Label for={ids.there}>There</Label>
-            <NativeSelect
-              id={ids.there}
-              size="sm"
-              value={remoteProjectId()}
-              onChange={(event) => setRemoteProjectId(event.currentTarget.value)}
-              options={remote().map((item) => ({ value: item.id, label: item.label }))}
-            />
-          </span>
+        <div class="@container">
+          <div class="grid grid-cols-1 gap-3 @lg:grid-cols-3">
+            <span class="flex min-w-0 flex-col gap-1">
+              <Label for={ids.project}>Here</Label>
+              <NativeSelect
+                id={ids.project}
+                size="sm"
+                value={projectId()}
+                onChange={(event) => setProjectId(event.currentTarget.value)}
+                options={projects().map((item) => ({ value: item.id, label: item.label }))}
+              />
+            </span>
+            <span class="flex min-w-0 flex-col gap-1">
+              <Label for={ids.machine}>Machine</Label>
+              <NativeSelect
+                id={ids.machine}
+                size="sm"
+                value={machineId()}
+                onChange={(event) => chooseMachine(event.currentTarget.value)}
+                options={(machines() ?? []).map((item) => ({ value: item.id, label: item.label }))}
+              />
+            </span>
+            <span class="flex min-w-0 flex-col gap-1">
+              <Label for={ids.there}>There</Label>
+              <NativeSelect
+                id={ids.there}
+                size="sm"
+                value={remoteProjectId()}
+                onChange={(event) => setRemoteProjectId(event.currentTarget.value)}
+                options={remote().map((item) => ({ value: item.id, label: item.label }))}
+              />
+            </span>
+          </div>
         </div>
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-3">
           <ToggleGroup
             variant="outline"
             size="sm"

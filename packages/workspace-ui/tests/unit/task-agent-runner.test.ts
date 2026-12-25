@@ -749,6 +749,79 @@ const settle = async (promise: Promise<void>) => {
   for (let index = 0; index < 5; index += 1) await Promise.resolve()
 }
 
+/** The reads of an hour of a run in `state`, from its first one. */
+const readsInAnHour = async (state: string, idle: (at: number) => boolean) => {
+  const stored = new Map([
+    ['adea.task-runs.v1', JSON.stringify({ w: [{ taskId: 't1', channelId: 'c', intentId: 'i' }] })],
+  ])
+  const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    },
+  })
+  const reads: number[] = []
+  let at = 0
+  const over = Promise.withResolvers<void>()
+  const dispose = createRoot((stop) => {
+    createTaskAgentRunner({
+      client: {
+        getLeadTurnStatus: async () => {
+          reads.push(at)
+          return { leadTurn: { state, dispatchId: 'd' } }
+        },
+      } as never,
+      enabled: () => true,
+      workspaceId: () => 'w',
+      tasks: () => [task({ id: 't1', agentId: LEAD, lifecycleState: 'in_progress' })],
+      lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+      refresh: () => undefined,
+      idle: () => idle(at),
+      sleep: async (ms) => {
+        at += ms
+        if (at < 3_600_000) return
+        over.resolve()
+        await new Promise(() => undefined)
+      },
+    })
+    return stop
+  })
+  flush()
+  try {
+    await over.promise
+    return reads
+  } finally {
+    dispose()
+    if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+}
+/** The time between a read and the one before it. */
+const gaps = (reads: readonly number[]) => new Set(reads.slice(1).map((at, n) => at - reads[n]!))
+
+describe('how often the runner reads a long run', () => {
+  test('every 3 s at first, then every 10 s, while the person is there', async () => {
+    const reads = await readsInAnHour('running', () => false)
+    expect([...gaps(reads)]).toEqual([3_000, 10_000])
+    expect(reads.length).toBeGreaterThan(350)
+  })
+
+  test('every 30 s in a window nobody uses, and every 60 s when it waits for their answer', async () => {
+    expect([...gaps(await readsInAnHour('running', () => true))]).toEqual([3_000, 30_000])
+    const waiting = await readsInAnHour('awaiting_input', () => true)
+    expect([...gaps(waiting)]).toEqual([3_000, 60_000])
+    expect(waiting.length).toBeLessThan(85)
+  })
+
+  test('a person who is back sees the run within 10 s', async () => {
+    const back = 1_805_000
+    const reads = await readsInAnHour('awaiting_input', (at) => at < back)
+    expect(reads.find((at) => at >= back)! - back).toBeLessThanOrEqual(10_000)
+  })
+})
+
 describe('the task runner under paused background work (adea#442)', () => {
   const on: BackgroundWorkHold = { state: 'running', revision: 0, lead: true, finishing: 0 }
   const paused: BackgroundWorkHold = { state: 'paused', revision: 1, lead: true, finishing: 0 }

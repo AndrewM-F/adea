@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   SettingsRow,
@@ -27,6 +27,7 @@ export function DesktopAccountDeletionSettings(props: {
   const [phase, setPhase] = createSignal<'idle' | 'waiting'>('idle')
   const [pending, setPending] = createSignal(false)
   const [notice, setNotice] = createSignal('')
+  createNoticeToast(notice, { key: 'desktop-account-deletion' })
   let mounted = true
   onCleanup(() => (mounted = false))
 
@@ -112,14 +113,6 @@ export function DesktopAccountDeletionSettings(props: {
           </div>
         </SettingsRow>
       </Show>
-      <EmptyDescription
-        role="status"
-        aria-live="polite"
-        class="empty:hidden"
-        data-desktop-account-deletion-notice
-      >
-        {notice()}
-      </EmptyDescription>
     </SettingsGroup>
   )
 }

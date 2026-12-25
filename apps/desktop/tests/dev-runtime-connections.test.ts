@@ -44,6 +44,7 @@ import {
   gitTransportEnv,
   glabTokenEnv,
   hostnameArg,
+  httpCredentialRefusal,
   parseRemoteTransport,
 } from '../shell/src/dev-runtime/connections/transport-env'
 import {
@@ -914,6 +915,63 @@ describe('connection transport env', () => {
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
+  })
+
+  test('real git gets the workspace token over https, and over http only on loopback', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adea-connections-git-protocol-'))
+    try {
+      const fill = async (protocol: string, host: string) => {
+        const proc = Bun.spawn(['git', 'credential', 'fill'], {
+          env: {
+            PATH: process.env.PATH ?? '/usr/bin:/bin',
+            HOME: home,
+            GIT_TERMINAL_PROMPT: '0',
+            GIT_CONFIG_NOSYSTEM: '1',
+            ...gitTransportEnv({
+              connection: 'workspace',
+              host,
+              credentialRefId: randomUUID(),
+              credentialKind: 'git_https',
+              secret: secretHolder,
+            }),
+          },
+          stdin: new TextEncoder().encode(`protocol=${protocol}\nhost=${host}\n\n`),
+          stdout: 'pipe',
+          stderr: 'ignore',
+        })
+        const out = await new Response(proc.stdout).text()
+        await proc.exited
+        return out
+      }
+      const answer = `password=${GIT_SECRET}`
+      expect(await fill('https', 'git.example.com:8443')).toContain(answer)
+      expect(await fill('http', 'git.example.com:8443')).not.toContain('password=')
+      expect(await fill('http', 'localhost.example.com')).not.toContain('password=')
+      expect(await fill('http', '127.0.0.1:3000')).toContain(answer)
+      expect(await fill('http', 'localhost')).toContain(answer)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  test('only a bound child that found no login over http gets the http sentence', () => {
+    const env = gitTransportEnv({
+      connection: 'workspace',
+      host: 'git.example.com',
+      credentialRefId: randomUUID(),
+      credentialKind: 'git_https',
+      secret: secretHolder,
+    })
+    const none = (url: string) =>
+      `fatal: could not read Username for '${url}': terminal prompts disabled`
+    const refusal = httpCredentialRefusal(env, none('http://git.example.com'))
+    expect(refusal?.code).toBe('auth_required')
+    expect(refusal?.message).toContain('only sent over https')
+    expect(httpCredentialRefusal(env, none('https://git.example.com'))).toBeUndefined()
+    expect(httpCredentialRefusal(undefined, none('http://git.example.com'))).toBeUndefined()
+    expect(
+      httpCredentialRefusal(env, "fatal: Authentication failed for 'http://127.0.0.1:3000/a.git/'")
+    ).toBeUndefined()
   })
 
   test('gh and glab children get their documented token variables', () => {

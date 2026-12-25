@@ -9,7 +9,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { ComposerMenuPill, ComposerStaticPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { Monitor } from '@lucide/solid'
 import { For, Show } from 'solid-js'
@@ -167,7 +167,9 @@ export function MachinePicker(props: {
             )}
           </Show>
           <DropdownMenuGroup>
-            <DropdownMenuLabel>Machine that runs Octy for this workspace</DropdownMenuLabel>
+            <DropdownMenuLabel>
+              <span class="block truncate">Machine that runs Octy for this workspace</span>
+            </DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={selected()?.value ?? ''}
               onChange={(value: unknown) => typeof value === 'string' && choose(value)}
@@ -181,7 +183,9 @@ export function MachinePicker(props: {
                     disabled={option().disabled}
                     closeOnSelect
                   >
-                    {option().label}
+                    <span class="truncate" title={option().label}>
+                      {option().label}
+                    </span>
                   </DropdownMenuRadioItem>
                 )}
               </For>
@@ -259,11 +263,14 @@ export function WorkspaceMachinePicker(props: { workspaceId: string }) {
   )
 }
 
-/** The offline or unavailable state of the chosen machine, in plain words; nothing when it is fine. */
+/**
+ * The offline or unavailable state of the chosen machine, in plain words; nothing when it is fine.
+ * A toast: it comes and goes with the machine, and the pill's menu keeps saying it.
+ */
 export function MachineStatusNotice(props: { choice: RelayMachineChoice | null }) {
-  return (
-    <Show when={machineChoiceCopy(props.choice)}>
-      {(text) => <EmptyDescription role="status">{text()}</EmptyDescription>}
-    </Show>
-  )
+  createNoticeToast(() => machineChoiceCopy(props.choice), {
+    key: 'octy-machine-status',
+    tone: 'warning',
+  })
+  return null
 }

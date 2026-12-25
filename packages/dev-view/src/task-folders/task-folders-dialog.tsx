@@ -75,7 +75,8 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
   const [removal, setRemoval] = createSignal<TaskFolderRemovePlan>()
   /** A member whose Open draft request awaits its confirming second press (it pushes). */
   const [armed, setArmed] = createSignal<string>()
-  const [memberNotes, setMemberNotes] = createSignal<ReadonlyMap<string, string>>(new Map())
+  /** Each opened request's address, kept in its member's row to copy. */
+  const [requestUrls, setRequestUrls] = createSignal<ReadonlyMap<string, string>>(new Map())
 
   // The New task folder form.
   const [repos, setRepos] = createSignal<readonly Repo[]>()
@@ -221,11 +222,12 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       generation: member.generation,
     }
     void act(async () => {
+      setNotice(undefined)
       const result = await openMemberPullRequest(props.runtime, props.scope, folder, target)
-      const note = result.ok
-        ? [openedSentence(result.value), result.value.url].filter(Boolean).join(' ')
-        : result.message
-      setMemberNotes((current) => new Map(current).set(key, note))
+      if (!result.ok) return result.message
+      setNotice(openedSentence(result.value))
+      const url = result.value.url
+      if (url) setRequestUrls((current) => new Map(current).set(key, url))
       return undefined
     })
   }
@@ -290,9 +292,14 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                           <div class="flex flex-wrap items-start gap-3">
                             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                               <Heading as="h3" size="subsection">
-                                {folder.taskName}
+                                <span class="block truncate" title={folder.taskName}>
+                                  {folder.taskName}
+                                </span>
                               </Heading>
-                              <span class="truncate">
+                              <span
+                                class="truncate"
+                                title={`${folder.branchName} · ${folder.root}`}
+                              >
                                 <Text as="span" variant="caption" tone="muted">
                                   {folder.branchName} · {folder.root}
                                 </Text>
@@ -318,22 +325,20 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                                 return (
                                   <li class="flex flex-wrap items-center gap-3 py-2">
                                     <span class="flex min-w-0 flex-1 flex-col">
-                                      <span class="truncate font-mono text-sm">
+                                      <span
+                                        class="truncate font-mono text-sm"
+                                        title={row.member.relativePath}
+                                      >
                                         {row.member.relativePath}
                                       </span>
                                       <Text as="span" variant="caption" tone="muted">
                                         from {row.member.baseRef} at {shortSha(row.member.baseSha)}
                                         {row.diff ? ` · ${diffLabel(row.diff)}` : ''}
                                       </Text>
-                                      <Show when={memberNotes().get(key)}>
-                                        {(note) => (
-                                          <Text
-                                            as="span"
-                                            variant="caption"
-                                            role="status"
-                                            class="break-all"
-                                          >
-                                            {note()}
+                                      <Show when={requestUrls().get(key)}>
+                                        {(url) => (
+                                          <Text as="span" variant="caption" class="break-all">
+                                            {url()}
                                           </Text>
                                         )}
                                       </Show>
@@ -503,7 +508,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                       {(choice) => (
                         <li class="flex flex-wrap items-center gap-3">
                           <Checkbox
-                            class="min-w-0 flex-1"
+                            class="min-w-0 flex-1 basis-40"
                             checked={choice.chosen}
                             onChange={(on: boolean) => updateChoice(choice.repoId, { chosen: on })}
                             label={choice.name}

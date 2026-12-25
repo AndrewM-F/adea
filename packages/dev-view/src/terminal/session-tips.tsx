@@ -87,10 +87,11 @@ export function TerminalSessionTips(props: {
                 type="button"
                 variant="outline"
                 size="xs"
+                class="max-w-full"
                 onClick={() => props.onLaunchHarness?.(harness)}
               >
                 <HarnessMark harnessId={harness.id} name={harness.name} />
-                {harness.name}
+                <span class="min-w-0 truncate">{harness.name}</span>
               </Button>
             )}
           </For>

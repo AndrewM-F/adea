@@ -544,6 +544,8 @@ export function failureText(code: string, kind?: AutomationStep['kind']): string
       return 'The agent disconnected'
     case 'STEP_NO_SOURCES':
       return 'No apps are connected'
+    case 'STEP_SOURCES_UNREAD':
+      return 'The connected apps did not answer'
     case 'STEP_NOT_ALLOWED':
       return 'Built-in automations cannot start an agent'
     case 'STEP_INPUT_MISSING':

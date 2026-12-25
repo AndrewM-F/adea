@@ -234,6 +234,7 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
                   <For each={current().proposals}>
                     {(entry) => (
                       <ItemGroupEntry
+                        stackTrailing
                         media={<Sparkles aria-hidden="true" />}
                         trailing={
                           <Show when={editing() !== entry.id && entry.revision !== undefined}>
@@ -343,7 +344,7 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
                 />
               </FormField>
             </Show>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <Show
                 when={adding()}
                 fallback={
@@ -381,9 +382,14 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
                   >
                     Reset memory…
                   </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>{`Reset ${props.agent.name}'s memory?`}</AlertDialogTitle>
+                  <AlertDialogContent class="grid-cols-1">
+                    <AlertDialogHeader class="min-w-0">
+                      <AlertDialogTitle>
+                        <span
+                          class="block truncate"
+                          title={props.agent.name}
+                        >{`Reset ${props.agent.name}'s memory?`}</span>
+                      </AlertDialogTitle>
                       <AlertDialogDescription>{resetScope(current())}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

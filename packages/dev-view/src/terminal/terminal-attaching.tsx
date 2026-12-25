@@ -37,7 +37,7 @@ export const SANDBOX_WHALE = [
  */
 export function SandboxWait(props: { detail: string; whale?: boolean }) {
   return (
-    <div class="flex h-full flex-col items-center justify-center gap-4">
+    <div class="dev-sandbox-wait">
       <Show when={props.whale !== false}>
         <pre class="dev-sandbox-whale" aria-hidden="true" data-sandbox-whale="">
           {SANDBOX_WHALE}

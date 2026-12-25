@@ -84,33 +84,24 @@ export async function holdsRuntimeInvokeByControlPlaneId(
   return workspace !== undefined && holdsRuntimeInvoke(database, workspace.id, userId)
 }
 
-/** Whether the member's admission to this active group is in force now. */
-async function admittedToGroup(
+/** Whether the member's admission to at least one of these active groups is in force now. */
+async function admittedToOneOf(
   database: Database,
   workspaceId: string,
-  channelId: string,
+  channelIds: readonly string[],
   userId: string,
   now: string
 ): Promise<boolean> {
-  const [channel] = await database
-    .select({ kind: channels.kind })
-    .from(channels)
-    .where(
-      and(
-        eq(channels.id, channelId),
-        eq(channels.workspaceId, workspaceId),
-        eq(channels.lifecycleState, 'active')
-      )
-    )
-    .limit(1)
-  if (channel?.kind !== 'group') return false
-  const roster = (await loadGroupRosters(database, workspaceId, [channelId])).get(channelId) ?? []
-  const admission =
-    roster.find(
-      (candidate) =>
-        candidate.participant.kind === 'user' && candidate.participant.userId === userId
-    ) ?? null
-  return admissionInForce(admission, channelId, now)
+  // One read of every roster, however many groups there are.
+  for (const [channelId, roster] of await loadGroupRosters(database, workspaceId, channelIds)) {
+    const admission =
+      roster.find(
+        (candidate) =>
+          candidate.participant.kind === 'user' && candidate.participant.userId === userId
+      ) ?? null
+    if (admissionInForce(admission, channelId, now)) return true
+  }
+  return false
 }
 
 /**
@@ -125,16 +116,31 @@ export async function groupMemberLeadTurn(
   userId: string,
   options: Readonly<{ now?: string }> = {}
 ): Promise<boolean> {
-  const [intent] = await database
-    .select({ actorUserId: leadTurnIntents.actorUserId, channelId: leadTurnIntents.channelId })
+  const [group] = await database
+    .select({ channelId: channels.id })
     .from(leadTurnIntents)
-    .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
+    .innerJoin(
+      channels,
+      and(
+        eq(channels.id, leadTurnIntents.channelId),
+        eq(channels.workspaceId, leadTurnIntents.workspaceId)
+      )
+    )
+    .where(
+      and(
+        eq(leadTurnIntents.id, intentId),
+        eq(leadTurnIntents.workspaceId, workspaceId),
+        eq(leadTurnIntents.actorUserId, userId),
+        eq(channels.kind, 'group'),
+        eq(channels.lifecycleState, 'active')
+      )
+    )
     .limit(1)
-  if (!intent || intent.actorUserId !== userId) return false
-  return admittedToGroup(
+  if (!group) return false
+  return admittedToOneOf(
     database,
     workspaceId,
-    intent.channelId,
+    [group.channelId],
     userId,
     options.now ?? liveClock()
   )
@@ -163,10 +169,13 @@ export async function admittedToAnyGroup(
       )
     )
     .limit(64)
-  const now = options.now ?? liveClock()
-  for (const { channelId } of rows)
-    if (await admittedToGroup(database, workspaceId, channelId, userId, now)) return true
-  return false
+  return admittedToOneOf(
+    database,
+    workspaceId,
+    rows.map((row) => row.channelId),
+    userId,
+    options.now ?? liveClock()
+  )
 }
 
 /**

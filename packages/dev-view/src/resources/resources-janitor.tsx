@@ -92,7 +92,9 @@ function ItemBadges(props: { item: JanitorItem }) {
       <For each={janitorWorktreeWarnings(props.item)}>
         {(warning) => (
           <Badge variant="warning" size="sm" data-janitor-warning={warning.kind}>
-            {warning.label}
+            <span class="min-w-0 truncate" title={warning.label}>
+              {warning.label}
+            </span>
           </Badge>
         )}
       </For>
@@ -190,7 +192,7 @@ function SectionRows(props: {
                 descriptionClass="min-w-0"
                 checked={props.selected.has(item.id)}
                 disabled={props.busy || (props.full && !props.selected.has(item.id))}
-                label={janitorItemTitle(item)}
+                label={<span title={janitorItemTitle(item)}>{janitorItemTitle(item)}</span>}
                 description={
                   <MiddlePath
                     path={item.pathLabel}
@@ -218,7 +220,9 @@ function SectionRows(props: {
                       only a different disposal is named on the row. */}
                   <Show when={janitorDisposalLabel(item) !== JANITOR_DISPOSAL_LABELS.trash}>
                     <Badge variant={item.disposal === 'trash' ? 'outline' : 'warning'} size="sm">
-                      {janitorDisposalLabel(item)}
+                      <span class="min-w-0 truncate" title={janitorDisposalLabel(item)}>
+                        {janitorDisposalLabel(item)}
+                      </span>
                     </Badge>
                   </Show>
                 </span>
@@ -610,7 +614,9 @@ export function JanitorTab(props: {
                     <For each={props.searchFolders}>
                       {(folder) => (
                         <li class="dev-resources__chip">
-                          <span class="dev-resources__code">{folder}</span>
+                          <span class="dev-resources__code" title={folder}>
+                            {folder}
+                          </span>
                           <ActionButton
                             type="button"
                             variant="ghost"
@@ -708,7 +714,7 @@ export function JanitorTab(props: {
         }}
       >
         <AlertDialogContent>
-          <AlertDialogHeader>
+          <AlertDialogHeader class="min-w-0">
             <AlertDialogTitle>
               Clean up {planned().length} {planned().length === 1 ? 'item' : 'items'}?
             </AlertDialogTitle>
@@ -722,7 +728,7 @@ export function JanitorTab(props: {
                 <li class="dev-resources__check-row">
                   <span class="dev-resources__row-main">
                     <span class="dev-resources__row-title">
-                      <span class="dev-resources__code">{item.pathLabel}</span>
+                      <span class="dev-resources__code dev-resources__path">{item.pathLabel}</span>
                     </span>
                     <span class="dev-resources__row-detail">{janitorDisposalLabel(item)}</span>
                     <Show when={janitorWorktreeWarnings(item).length > 0}>

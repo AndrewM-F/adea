@@ -78,13 +78,23 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
 
   createNoticeToast(() => controller.error(), { key: 'location-terminal-error' })
   return (
-    <section class="dev-location" aria-label={locationFolderLabel(props.location)}>
+    <section
+      class="dev-location flex h-full min-h-0 flex-col"
+      aria-label={locationFolderLabel(props.location)}
+    >
       <header class="flex flex-wrap items-center gap-2 px-3 py-2">
-        <Badge variant="outline" title="The machine this folder is on">
-          {machineName()}
+        <Badge variant="outline" class="max-w-full" title="The machine this folder is on">
+          <span class="min-w-0 truncate" title={machineName()}>
+            {machineName()}
+          </span>
         </Badge>
-        <strong>{props.location.root.label}</strong>
-        <span class="text-xs text-muted-foreground" title="The folder on the machine">
+        <strong class="max-w-full truncate" title={props.location.root.label}>
+          {props.location.root.label}
+        </strong>
+        <span
+          class="max-w-full truncate text-xs text-muted-foreground"
+          title={props.location.root.path}
+        >
           {props.location.root.path}
         </span>
         <StatusChip
@@ -145,52 +155,65 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
       </Toolbar>
 
       {/* A start stays visible until it ends: one asked for while the machine is offline waits for
-          it to come back (adea#341). */}
-      <p role="status" class={controller.busy() ? 'px-3 text-xs text-muted-foreground' : 'sr-only'}>
-        <Show when={controller.busy()}>
-          {connected()
-            ? `Starting on ${machineName()}…`
-            : `Waiting for ${machineName()} to reconnect…`}
-        </Show>
-      </p>
+          it to come back (adea#341). It lies over the terminal's top edge, so the terminal stays
+          put. */}
+      <div class="relative">
+        <p
+          role="status"
+          class={
+            controller.busy()
+              ? 'pointer-events-none absolute inset-x-0 top-0 z-10 truncate bg-background px-3 text-xs text-muted-foreground'
+              : 'sr-only'
+          }
+        >
+          <Show when={controller.busy()}>
+            {connected()
+              ? `Starting on ${machineName()}…`
+              : `Waiting for ${machineName()} to reconnect…`}
+          </Show>
+        </p>
+      </div>
 
-      <Show
-        when={controller.selectedId()}
-        fallback={
-          <DevEmptyView
-            circumstance={connected() ? 'no-terminal' : 'machine-offline'}
-            detail={
-              connected()
-                ? 'No terminal is open in this folder. Start one to begin.'
-                : offlineDetail(machineName(), props.location.connection)
-            }
-            onNewTerminal={
-              connected() && props.canManage === true && !controller.busy()
-                ? () => void controller.newTerminal()
-                : undefined
-            }
-          />
-        }
-      >
-        {(terminalId) => (
-          <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
-            <RuntimeTerminalPane
-              runtime={props.runtime}
-              scope={props.scope}
-              runtimeSessionId={props.location.root.runtimeSessionId}
-              worktreeId={props.location.root.id}
-              terminalId={terminalId()}
-              worktreeLabel={locationFolderLabel(props.location)}
-              machineTitle={machineName()}
-              capabilityStatus={props.capabilityStatus}
-              canAttach={props.canAttach}
-              canInput={props.canInput}
-              canManage={props.canManage}
-              onNewTerminal={() => void controller.newTerminal()}
+      {/* Takes what the header and the toolbar leave, so the last lines stay inside the pane. */}
+      <div class="min-h-0 flex-1">
+        <Show
+          when={controller.selectedId()}
+          fallback={
+            <DevEmptyView
+              circumstance={connected() ? 'no-terminal' : 'machine-offline'}
+              detail={
+                connected()
+                  ? 'No terminal is open in this folder. Start one to begin.'
+                  : offlineDetail(machineName(), props.location.connection)
+              }
+              onNewTerminal={
+                connected() && props.canManage === true && !controller.busy()
+                  ? () => void controller.newTerminal()
+                  : undefined
+              }
             />
-          </Loading>
-        )}
-      </Show>
+          }
+        >
+          {(terminalId) => (
+            <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
+              <RuntimeTerminalPane
+                runtime={props.runtime}
+                scope={props.scope}
+                runtimeSessionId={props.location.root.runtimeSessionId}
+                worktreeId={props.location.root.id}
+                terminalId={terminalId()}
+                worktreeLabel={locationFolderLabel(props.location)}
+                machineTitle={machineName()}
+                capabilityStatus={props.capabilityStatus}
+                canAttach={props.canAttach}
+                canInput={props.canInput}
+                canManage={props.canManage}
+                onNewTerminal={() => void controller.newTerminal()}
+              />
+            </Loading>
+          )}
+        </Show>
+      </div>
     </section>
   )
 }

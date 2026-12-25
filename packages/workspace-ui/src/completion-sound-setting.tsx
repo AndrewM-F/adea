@@ -95,7 +95,7 @@ export function CompletionSoundSetting(props: {
       label="Completion sound"
       {...(props.value === 'custom' && customName() ? { description: customName()! } : {})}
     >
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center justify-end gap-2">
         <Show when={props.service && props.value === 'custom'}>
           <Button
             type="button"
@@ -131,7 +131,7 @@ export function CompletionSoundSetting(props: {
             <SelectItem item={item.item}>{item.item.rawValue.label}</SelectItem>
           )}
         >
-          <SelectTrigger class="w-32" aria-label="Completion sound">
+          <SelectTrigger class="w-auto min-w-32" aria-label="Completion sound">
             <SelectValue />
           </SelectTrigger>
           <SelectContent />

@@ -712,6 +712,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   class="flex min-w-0 items-center gap-0.5"
                   role="group"
                   aria-label="Launch pins"
+                  data-composer-pins=""
                 >
                   <Show
                     when={(customization().harnessModels ?? []).length > 0}

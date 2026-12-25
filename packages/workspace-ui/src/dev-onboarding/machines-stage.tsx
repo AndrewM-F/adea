@@ -59,21 +59,26 @@ export function MachinesStage(props: {
             <For each={targets()}>
               {(target) => (
                 <li
-                  class="flex items-center gap-3 rounded-lg border border-border p-3"
+                  class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border p-3"
                   data-machine-id={target.id}
                 >
                   <span class="flex shrink-0 text-muted-foreground">
                     <HostKindIcon kind={target.kind} off={target.off} class="size-4" />
                   </span>
-                  <span class="min-w-0 flex-1">
+                  <span class="min-w-0 flex-1 basis-48">
                     <Checkbox
                       checked={props.selected.includes(target.id)}
                       onChange={() => props.onChange(toggleSetupMachine(props.selected, target.id))}
-                      label={target.title}
+                      label={
+                        <span class="block truncate" title={target.title}>
+                          {target.title}
+                        </span>
+                      }
                       description={target.descriptor ?? undefined}
                     />
                   </span>
                   <StatusChip
+                    class="ms-auto"
                     tone={REACH[target.reach].tone}
                     label={REACH[target.reach].label}
                     data-machine-reach={target.reach}

@@ -87,58 +87,69 @@ export function HarnessAccountsList(props: {
                 announce(list, id, row.harnessId)
               }}
             >
-              <div class="flex flex-wrap items-center gap-3 p-3 sm:flex-nowrap">
-                <ActionButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  tooltip="Drag to reorder"
-                  draggable="true"
-                  data-harness-handle={row.harnessId}
-                  aria-label={`Reorder ${row.displayName}`}
-                  aria-description="Drag, or press the up and down arrow keys to move."
-                  class="shrink-0 cursor-grab active:cursor-grabbing"
-                  onKeyDown={(event) => {
-                    if (event.key === 'ArrowUp') {
-                      event.preventDefault()
-                      nudge(row.harnessId, -1)
-                    } else if (event.key === 'ArrowDown') {
-                      event.preventDefault()
-                      nudge(row.harnessId, 1)
-                    }
-                  }}
-                  onDragStart={(event) => {
-                    setDragging(row.harnessId)
-                    event.dataTransfer?.setData('text/plain', row.harnessId)
-                    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
-                  }}
-                  onDragEnd={() => {
-                    setDragging(undefined)
-                    setOver(undefined)
-                  }}
-                >
-                  <GripVertical class="size-4" aria-hidden="true" />
-                </ActionButton>
-                <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
-                  <HarnessMark harnessId={row.harnessId} name={row.displayName} class="size-4" />
-                </span>
-                <div class="flex min-w-0 flex-1 items-center gap-2">
-                  <span class="truncate text-sm font-medium">{row.displayName}</span>
-                  <Show when={row.version}>
-                    {(version) => (
-                      <span
-                        class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
-                        data-harness-version={row.harnessId}
-                        title={
-                          row.outdated === false ? `${version()} is the newest version` : undefined
-                        }
-                      >
-                        {version()}
-                      </span>
-                    )}
-                  </Show>
+              <div class="flex flex-wrap items-center justify-between gap-3 p-3">
+                {/* As wide as the name and version, so controls that do not fit beside them move
+                    under them instead of covering them. */}
+                <div class="flex min-w-0 flex-auto items-center gap-3">
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    tooltip="Drag to reorder"
+                    draggable="true"
+                    data-harness-handle={row.harnessId}
+                    aria-label={`Reorder ${row.displayName}`}
+                    aria-description="Drag, or press the up and down arrow keys to move."
+                    class="shrink-0 cursor-grab active:cursor-grabbing"
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowUp') {
+                        event.preventDefault()
+                        nudge(row.harnessId, -1)
+                      } else if (event.key === 'ArrowDown') {
+                        event.preventDefault()
+                        nudge(row.harnessId, 1)
+                      }
+                    }}
+                    onDragStart={(event) => {
+                      setDragging(row.harnessId)
+                      event.dataTransfer?.setData('text/plain', row.harnessId)
+                      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+                    }}
+                    onDragEnd={() => {
+                      setDragging(undefined)
+                      setOver(undefined)
+                    }}
+                  >
+                    <GripVertical class="size-4" aria-hidden="true" />
+                  </ActionButton>
+                  <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
+                    <HarnessMark harnessId={row.harnessId} name={row.displayName} class="size-4" />
+                  </span>
+                  <div class="flex min-w-0 flex-auto items-center gap-2">
+                    <span
+                      class="max-w-full shrink-0 truncate text-sm font-medium"
+                      title={row.displayName}
+                    >
+                      {row.displayName}
+                    </span>
+                    <Show when={row.version}>
+                      {(version) => (
+                        <span
+                          class="min-w-0 truncate font-mono text-xs text-muted-foreground tabular-nums"
+                          data-harness-version={row.harnessId}
+                          title={
+                            row.outdated === false
+                              ? `${version()} is the newest version`
+                              : undefined
+                          }
+                        >
+                          {version()}
+                        </span>
+                      )}
+                    </Show>
+                  </div>
                 </div>
-                <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                <div class="ms-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">
                   {/* Only an install with a newer published version offers "Update to <version>".
                       An up-to-date install, or one whose newest version is unknown, shows
                       nothing here. */}
@@ -163,9 +174,9 @@ export function HarnessAccountsList(props: {
                       Update to {row.latestVersion}
                     </ActionButton>
                   </Show>
-                  {/* One fixed-width cell on every row: the default's tag stands where the other rows
+                  {/* One cell width on every row (wider only for larger text): the default's tag stands where the other rows
                       have Make default, so the update buttons line up in one column. */}
-                  <div class="flex w-28 shrink-0 justify-center" data-harness-default-cell="">
+                  <div class="flex min-w-28 shrink-0 justify-center" data-harness-default-cell="">
                     <Show when={index() > 0} fallback={<Badge variant="secondary">Default</Badge>}>
                       <Button
                         type="button"

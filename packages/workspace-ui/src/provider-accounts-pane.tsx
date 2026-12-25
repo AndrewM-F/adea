@@ -121,7 +121,10 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                         />
                       </span>
                       <div class="flex min-w-0 flex-auto flex-col gap-1">
-                        <span class="truncate text-sm font-medium">
+                        <span
+                          class="truncate text-sm font-medium"
+                          title={`${profile.label} · ${harnessDisplayName(profile.family)}`}
+                        >
                           {profile.label}
                           <span class="text-muted-foreground">
                             {' · '}
@@ -236,7 +239,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                       }
                     />
                     <Input
-                      class="min-w-0 flex-1"
+                      class="min-w-40 flex-1"
                       aria-label="Account name"
                       placeholder="Work, Personal…"
                       maxlength={80}

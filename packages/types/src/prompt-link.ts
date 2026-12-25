@@ -72,23 +72,23 @@ const NUMBER = /^[1-9][0-9]{0,9}$/
 const BASE64URL = /^[A-Za-z0-9_-]+$/
 
 /**
- * Characters a reader cannot see or that reorder what they see: C0/C1 controls other than tab and
- * newline, bidirectional embeddings, overrides and isolates, zero-width characters, and the
- * byte-order mark. A prompt carrying one is refused rather than cleaned, so what the sender
- * wrote is never silently changed into something else.
+ * Characters a reader cannot see or that reorder what they see, other than controls: everything
+ * Unicode marks as ignorable (zero-width, blank filler, bidirectional, tag and variation
+ * characters, the byte-order mark), and the annotation and hieroglyph format characters it
+ * leaves out.
  */
-function isHiddenCodePoint(code: number): boolean {
-  if (code === 0x09 || code === 0x0a) return false
-  return (
-    code <= 0x1f ||
-    (code >= 0x7f && code <= 0x9f) ||
-    code === 0x061c ||
-    (code >= 0x200b && code <= 0x200f) ||
-    (code >= 0x202a && code <= 0x202e) ||
-    (code >= 0x2060 && code <= 0x2064) ||
-    (code >= 0x2066 && code <= 0x206f) ||
-    code === 0xfeff
-  )
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}]/u
+
+/**
+ * The hidden characters an emoji is written with: one text or emoji selector after a character
+ * that takes it, a keycap, and the flags of England, Scotland and Wales.
+ */
+const EMOJI_SEQUENCE =
+  /[0-9#*]\u{fe0f}\u{20e3}|(?![0-9#*])\p{Emoji}[\u{fe0e}\u{fe0f}]|\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f}/gu
+
+/** C0/C1 controls other than tab and newline. */
+function isControl(code: number): boolean {
+  return (code <= 0x1f && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f)
 }
 
 /**
@@ -103,10 +103,14 @@ export function promptLooksLikeCredential(text: string): boolean {
   return CREDENTIAL.test(text)
 }
 
-/** Whether a text holds a hidden or reordering character. */
+/**
+ * Whether a text holds a hidden or reordering character. A prompt carrying one is refused rather
+ * than cleaned, so what the sender wrote is never silently changed into something else.
+ */
 export function promptHasHiddenCharacters(text: string): boolean {
-  for (const char of text) if (isHiddenCodePoint(char.codePointAt(0)!)) return true
-  return false
+  for (const char of text) if (isControl(char.codePointAt(0)!)) return true
+  // A space stands in for each sequence, so what is left on either side never joins into another.
+  return HIDDEN.test(text.replace(EMOJI_SEQUENCE, ' '))
 }
 
 /** A prompt as a link carries it: NFC, `\n` line ends, no trailing whitespace on the whole. */

@@ -15,6 +15,7 @@ import {
   notify,
   type NotifyTone,
 } from '@adea-ai/app-ui/lib/notify'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import {
   Empty,
   EmptyContent,
@@ -186,7 +187,11 @@ function Preview(props: {
   return (
     <Card aria-label={`Preview of ${props.item.name}`} role="region">
       <CardHeader>
-        <CardTitle>{props.item.name}</CardTitle>
+        <CardTitle class="min-w-0">
+          <span class="block truncate" title={props.item.name}>
+            {props.item.name}
+          </span>
+        </CardTitle>
         <Text variant="caption" tone="muted">
           {formatSyncBytes(props.item.size)} ·{' '}
           {syncedWhen(props.item.modifiedAt, props.calendarDay)} · {props.from}
@@ -217,7 +222,7 @@ function Preview(props: {
                 <Show when={content.kind === 'text' ? content : undefined}>
                   {(text) => (
                     <>
-                      <pre class="max-h-96 overflow-auto rounded-md border p-3 text-sm whitespace-pre-wrap">
+                      <pre class="max-h-96 overflow-auto rounded-md border p-3 text-sm wrap-anywhere whitespace-pre-wrap">
                         {text().text}
                       </pre>
                       <Show when={text().truncated}>
@@ -313,10 +318,13 @@ function ItemTable(props: {
                       type="button"
                       variant="link"
                       size="sm"
+                      class="max-w-80 min-w-0"
                       aria-pressed={item().id === props.selectedId ? 'true' : 'false'}
                       onClick={() => props.onSelect(item())}
                     >
-                      {item().name}
+                      <span class="truncate" title={item().name}>
+                        {item().name}
+                      </span>
                     </Button>
                     <Show when={item().conflict}>
                       <Badge variant="warning">Conflict copy</Badge>
@@ -325,7 +333,12 @@ function ItemTable(props: {
                       when={syncedSessionOwner(item())}
                       fallback={
                         <Show when={item().folder}>
-                          <span class="text-muted-foreground text-xs">{item().folder}</span>
+                          <span
+                            class="text-muted-foreground max-w-80 truncate text-xs"
+                            title={item().folder}
+                          >
+                            {item().folder}
+                          </span>
                         </Show>
                       }
                     >
@@ -348,9 +361,15 @@ function ItemTable(props: {
                     </Show>
                   </div>
                 </td>
-                <td class="px-3 py-2">{formatSyncBytes(item().size)}</td>
-                <td class="px-3 py-2">{syncedWhen(item().modifiedAt, props.calendarDay)}</td>
-                <td class="px-3 py-2">{authorLabel()(item())}</td>
+                <td class="px-3 py-2 whitespace-nowrap">{formatSyncBytes(item().size)}</td>
+                <td class="px-3 py-2 whitespace-nowrap">
+                  {syncedWhen(item().modifiedAt, props.calendarDay)}
+                </td>
+                <td class="px-3 py-2">
+                  <span class="block max-w-56 truncate" title={authorLabel()(item())}>
+                    {authorLabel()(item())}
+                  </span>
+                </td>
               </tr>
             )}
           </For>
@@ -378,8 +397,8 @@ function DevicesCard(props: {
             <For each={rows()}>
               {(row) => (
                 <li class="flex items-center justify-between gap-3">
-                  <div class="grid">
-                    <span class="font-medium">
+                  <div class="grid min-w-0 flex-1">
+                    <span class="truncate font-medium" title={row.name}>
                       {row.name}
                       <Show when={row.manager}>
                         <span class="text-muted-foreground font-normal"> · manager</span>
@@ -551,9 +570,8 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     void refresh()
   }
   onSettled(() => {
-    const timer = setInterval(() => {
-      if (!isOnline()) return
-      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void refresh()
+    const stopRefreshing = visibleInterval(() => {
+      if (isOnline()) void refresh()
     }, props.refreshMs ?? SYNCED_REFRESH_MS)
     const tick = setInterval(() => setNow(Date.now()), STALE_TICK_MS)
     if (typeof window !== 'undefined') {
@@ -561,7 +579,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
       window.addEventListener('online', cameOnline)
     }
     return () => {
-      clearInterval(timer)
+      stopRefreshing()
       clearInterval(tick)
       if (typeof window !== 'undefined') {
         window.removeEventListener('offline', wentOffline)
@@ -616,7 +634,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
 
   return (
     <section
-      class="conventional-synced grid content-start gap-4 p-4"
+      class="conventional-synced @container grid grid-cols-1 content-start gap-4 p-4"
       aria-labelledby="synced-title"
     >
       <header class="flex flex-wrap items-start justify-between gap-3">
@@ -710,8 +728,8 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
         >
           {(current) => (
             <>
-              <div class="grid items-start gap-4 lg:grid-cols-3">
-                <div class="grid gap-4 lg:col-span-2">
+              <div class="grid grid-cols-1 items-start gap-4 @4xl:grid-cols-3">
+                <div class="grid min-w-0 grid-cols-1 gap-4 @4xl:col-span-2">
                   <Tabs
                     value={tab()}
                     onChange={(value) => {
@@ -719,7 +737,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                       setSelectedId(undefined)
                     }}
                   >
-                    <TabsList aria-label="Synced items">
+                    <TabsList aria-label="Synced items" class="max-w-full flex-wrap">
                       <For each={SYNCED_TABS}>
                         {(entry) => (
                           <TabsTrigger value={entry.kind}>

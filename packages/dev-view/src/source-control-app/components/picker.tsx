@@ -121,12 +121,19 @@ export function Picker(props: {
                       disabled={props.disabled}
                       onClick={() => props.onToggle(option().value, !selected())}
                     >
-                      <Show when={selected()} fallback={<span class="size-4" aria-hidden="true" />}>
+                      <Show
+                        when={selected()}
+                        fallback={<span class="size-4 shrink-0" aria-hidden="true" />}
+                      >
                         <Check aria-hidden="true" />
                       </Show>
-                      <span class="dev-scm-truncate">{option().value}</span>
+                      <span class="dev-scm-truncate" title={option().value}>
+                        {option().value}
+                      </span>
                       <Show when={option().hint}>
-                        <span class="dev-scm-caption dev-scm-truncate">{option().hint}</span>
+                        <span class="dev-scm-caption dev-scm-truncate flex-1 text-start">
+                          {option().hint}
+                        </span>
                       </Show>
                     </Button>
                   )

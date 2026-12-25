@@ -74,9 +74,11 @@ export type LeadTurnPort = Readonly<{
     cursor: number
   ) => Promise<ApiLeadTurnProgressResponse>
   prepare?: (scope: LeadTurnScope, intentId: string) => Promise<ApiLeadTurnResponse>
+  /** With `dispatchId`, a poll of a running turn's payer: a ready read moments old may answer it. */
   funding: (
     scope: LeadTurnScope,
-    binding: ApiModelFundingBinding
+    binding: ApiModelFundingBinding,
+    dispatchId?: string
   ) => Promise<{ funding: ApiModelFundingView }>
   start: (scope: LeadTurnScope, intentId: string) => Promise<ApiLeadTurnResponse>
   cancel: (scope: LeadTurnScope, intentId: string) => Promise<ApiLeadTurnResponse>
@@ -99,6 +101,46 @@ export const emptyLeadTurnView = (turn: ApiLeadTurnStatus | null = null): LeadTu
 /** A refusal is reported by the check that made it; a new admission result replaces it. */
 const refusalOf = (turn: ApiLeadTurnStatus) =>
   turn.reasonCode === 'MODEL_NOT_READY' ? (turn.readinessReason ?? 'READINESS_UNAVAILABLE') : null
+/** How long a ready payer read of a running turn answers the polls that follow it. */
+const RUNNING_FUNDING_MS = 30_000
+
+/**
+ * `read`, asked at most every {@link RUNNING_FUNDING_MS} by the polls of one running turn: each
+ * poll re-read a payer that a run keeps. Any other read (before a start, a prepared turn's) and
+ * any answer but a ready, unexpired payer always goes through.
+ */
+export function runningTurnFunding(
+  read: LeadTurnPort['funding'],
+  now: () => number = Date.now
+): LeadTurnPort['funding'] {
+  let kept: Readonly<{ key: string; at: number; answer: { funding: ApiModelFundingView } }> | null =
+    null
+  return async (scope, binding, dispatchId) => {
+    if (!dispatchId) return read(scope, binding)
+    const key = JSON.stringify([
+      scope.workspaceId,
+      dispatchId,
+      binding.executionId,
+      binding.attemptId,
+      binding.selectionRef,
+      binding.selectionRevision,
+    ])
+    const at = now()
+    if (kept?.key === key && at >= kept.at && at - kept.at < RUNNING_FUNDING_MS) {
+      const { funding } = kept.answer
+      // The controls read a disclosure again shortly before it lapses: that read goes through.
+      if (
+        funding.state === 'ready' &&
+        Date.parse(funding.expiresAt) - at > FUNDING_REFRESH_MARGIN_MS + 1_000
+      )
+        return kept.answer
+    }
+    kept = null
+    const answer = await read(scope, binding)
+    if (answer.funding.state === 'ready') kept = { key, at, answer }
+    return answer
+  }
+}
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
 /** The explicit states a refused step reads as, instead of the generic failure. */
@@ -644,7 +686,8 @@ export function createLeadTurnViewController(options: {
         // machine refuses (a running turn whose disclosure has lapsed) shows no payer line, never
         // "Status unavailable" over a turn that is fine.
         try {
-          const fundingResponse = await read(() => options.port.funding(scope, binding))
+          const dispatchId = view.turn?.dispatchId
+          const fundingResponse = await read(() => options.port.funding(scope, binding, dispatchId))
           if (!current(scope)) return
           const funding = projectModelFunding(
             fundingResponse.funding,

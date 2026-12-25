@@ -533,7 +533,7 @@ export function TaskOverviewDetail(props: {
           >
             <Ellipsis aria-hidden="true" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent hideArrow class="w-52">
+          <DropdownMenuContent hideArrow class="min-w-52">
             <Show when={props.onOpenConversation && channelId()}>
               {(channel) => (
                 <DropdownMenuItem onSelect={() => props.onOpenConversation?.(channel())}>
@@ -822,7 +822,7 @@ export function TaskOverviewDetail(props: {
                               {childHandoff(progress.events(), entry().row.delegationId) ??
                                 entry().row.role}
                             </span>
-                            <span class="shrink-0 text-xs text-muted-foreground">
+                            <span class="max-w-1/3 shrink-0 truncate text-xs text-muted-foreground">
                               {entry().row.role}
                             </span>
                           </Button>
@@ -990,10 +990,11 @@ function TaskStepRow(props: { step: TaskStep; children?: JSX.Element }) {
       <div class="flex min-w-0 flex-1 flex-col">
         <span
           class={cn(
-            'text-sm',
+            'truncate text-sm',
             strong() ? 'font-medium text-foreground' : 'text-muted-foreground',
             props.step.status === 'failed' && 'text-destructive'
           )}
+          title={props.step.title}
         >
           {props.step.title}
         </span>
@@ -1012,10 +1013,10 @@ function StepDetail(props: { text: string }) {
   const [open, setOpen] = createSignal(false)
   const long = () => props.text.length > 160 || props.text.includes('\n')
   return (
-    <span class="flex flex-col items-start">
+    <span class="flex min-w-0 flex-col items-start">
       <span
         class={cn(
-          'text-xs whitespace-pre-wrap text-muted-foreground',
+          'max-w-full text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground',
           long() && !open() && 'line-clamp-2'
         )}
       >

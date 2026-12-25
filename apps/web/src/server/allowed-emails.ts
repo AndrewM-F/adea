@@ -29,6 +29,12 @@ export function emailAllowlistConfiguredIn(environment: RuntimeEnvironment): boo
   return rawAllowlist(environment).length > 0
 }
 
+/** The allowlisted emails, normalized, or null when no allowlist is configured. */
+export function allowedEmailsIn(environment: RuntimeEnvironment): readonly string[] | null {
+  const emails = rawAllowlist(environment)
+  return emails.length > 0 ? emails : null
+}
+
 export function isAllowedEmailIn(
   email: string | null | undefined,
   environment: RuntimeEnvironment

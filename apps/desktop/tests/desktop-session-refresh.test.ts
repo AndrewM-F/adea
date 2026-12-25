@@ -1,7 +1,13 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { describe, expect, test } from 'bun:test'
 import type { DesktopSession } from '@adea-ai/auth/desktop'
 
+import { createDesktopAuthStore, createSecretsKeychainPort } from '../shell/src/desktop-auth-store'
 import { createDesktopSessionRefresher } from '../shell/src/desktop-session-refresh'
+import type { BunSecretsApi } from '../shell/src/dev-runtime/vault'
 
 const sessionId = '018fc7c8-4a45-7e7c-9b92-3e5eafca4ed1'
 const credential = (n: number) => `credential-${String(n).padStart(4, '0')}-${'x'.repeat(28)}`
@@ -157,6 +163,24 @@ describe('desktop session refresh in the shell', () => {
     expect(await answer).toEqual({ status: 'authenticated', session: session(9) })
   })
 
+  test('a sign-out while a refresh waits for its answer is not undone', async () => {
+    const f = fixture()
+    const answer = f.refresher.refresh(session(1))
+    f.setStored(null)
+    expect(await answer).toEqual({ status: 'offline' })
+    expect(f.rotations()).toBe(1)
+    expect(f.stored()).toBeNull()
+  })
+
+  test('a sign-in saved while a refresh waits for its answer is kept', async () => {
+    const f = fixture()
+    const answer = f.refresher.refresh(session(1))
+    f.setStored(session(9))
+    expect(await answer).toEqual({ status: 'authenticated', session: session(9) })
+    expect(f.rotations()).toBe(1)
+    expect(f.stored()).toEqual(session(9))
+  })
+
   test('a rotated credential the store refused is still the answer', async () => {
     const f = fixture({
       save: () => {
@@ -180,5 +204,109 @@ describe('desktop session refresh in the shell', () => {
     f.setStored(null)
     expect(await f.refresher.refresh(session(1))).toEqual({ status: 'offline' })
     expect(f.requests).toHaveLength(0)
+  })
+})
+
+describe('desktop session refresh over a keyring that writes later', () => {
+  /** The real store and port, over a keyring whose writes wait until `release` once `hold` is set. */
+  async function slowKeyring(run: (f: Awaited<ReturnType<typeof open>>) => Promise<void>) {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-session-refresh-'))
+    try {
+      await run(await open(dataDir))
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  }
+  async function open(dataDir: string) {
+    const values = new Map<string, string>()
+    let gate: Promise<void> = Promise.resolve()
+    let release: () => void = () => undefined
+    let failing = false
+    const write = async (change: () => void) => {
+      await gate
+      if (failing) throw new Error('keyring write failed')
+      change()
+    }
+    const secrets: BunSecretsApi = {
+      get: async ({ name }) => values.get(name) ?? null,
+      set: ({ name, value }) => write(() => void values.set(name, value)),
+      delete: async ({ name }) => {
+        await write(() => void values.delete(name))
+        return true
+      },
+    }
+    const port = await createSecretsKeychainPort({ secrets, wait: async () => undefined })
+    const store = createDesktopAuthStore({ dataDir, port })
+    store.saveUserSession(session(1))
+    await store.flushed!()
+    let answer: () => void = () => undefined
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    const saves: DesktopSession[] = []
+    const refresher = createDesktopSessionRefresher({
+      cloudOrigin: 'https://octy.ink',
+      shellOrigin: 'http://127.0.0.1:4789',
+      load: () => store.loadUserSession(),
+      save: (next) => {
+        saves.push(next)
+        store.saveUserSession(next)
+      },
+      flushed: store.flushed,
+      fetchImpl: (async () => {
+        await answered
+        return Response.json(session(2))
+      }) as unknown as typeof fetch,
+      now: () => Date.parse('2026-12-19T00:00:00.000Z'),
+    })
+    return {
+      store,
+      refresher,
+      saves,
+      answer: () => answer(),
+      hold: () => (gate = new Promise<void>((resolve) => (release = resolve))),
+      release: () => release(),
+      fail: () => (failing = true),
+    }
+  }
+  const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 5))
+
+  test('a sign-out still being written is waited for, and stands', async () => {
+    await slowKeyring(async (f) => {
+      const result = f.refresher.refresh(session(1))
+      f.hold()
+      f.store.clearUserSession()
+      f.answer()
+      await turn()
+      f.release()
+      expect(await result).toEqual({ status: 'offline' })
+      await f.store.flushed!()
+      expect(f.saves).toEqual([])
+      expect(f.store.loadUserSession()).toBeNull()
+    })
+  })
+
+  test('a new sign-in still being written is waited for, and kept', async () => {
+    await slowKeyring(async (f) => {
+      const result = f.refresher.refresh(session(1))
+      f.hold()
+      f.store.saveUserSession(session(9))
+      f.answer()
+      await turn()
+      f.release()
+      expect(await result).toEqual({ status: 'authenticated', session: session(9) })
+      await f.store.flushed!()
+      expect(f.saves).toEqual([])
+      expect(f.store.loadUserSession()).toEqual(session(9))
+    })
+  })
+
+  test('a keyring that failed is not a sign-out: the refreshed session is still saved', async () => {
+    await slowKeyring(async (f) => {
+      const result = f.refresher.refresh(session(1))
+      f.fail()
+      f.store.clearUserSession()
+      f.answer()
+      expect(await result).toEqual({ status: 'authenticated', session: session(2) })
+      expect(f.saves).toEqual([session(2)])
+    })
   })
 })

@@ -183,7 +183,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
       title={`Share ${props.project.name}`}
       description={canManage() ? 'Choose who can see this project.' : 'Who can see this project.'}
     >
-      <div class="flex flex-col gap-6">
+      <div class="flex min-w-0 flex-col gap-6">
         <section class="flex flex-col gap-3" aria-labelledby="project-share-visibility">
           <Heading as="h3" size="subsection" id="project-share-visibility">
             Who can see this project
@@ -217,8 +217,10 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
             <ul class="flex flex-col gap-2" aria-label="Project members">
               <For each={listed()}>
                 {(member) => (
-                  <li class="flex items-center gap-2">
-                    <span class="min-w-0 flex-1 truncate text-sm">{memberLabel(member)}</span>
+                  <li class="flex flex-wrap items-center justify-end gap-2">
+                    <span class="min-w-32 flex-1 truncate text-sm" title={memberLabel(member)}>
+                      {memberLabel(member)}
+                    </span>
                     <ChoiceGroup
                       aria-label={`Role for ${memberLabel(member)}`}
                       size="xs"
@@ -258,7 +260,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
           <Show when={canManage() && candidates().length}>
             <div class="flex flex-col gap-2">
               <Label for="project-share-add-member">Add a workspace member</Label>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 {/* The published combobox paints its field chrome on
                    ComboboxControl; composing the input bare (ValueCombobox
                    without a control) rendered the search with no border or
@@ -272,14 +274,14 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                   onChange={(option) => option && setCandidate(String(option.value))}
                   itemComponent={(itemProps) => (
                     <ComboboxItem item={itemProps.item}>
-                      {itemProps.item.rawValue.label}
+                      <span class="block truncate">{itemProps.item.rawValue.label}</span>
                     </ComboboxItem>
                   )}
                 >
-                  <ComboboxControl class="min-w-0 flex-1">
+                  <ComboboxControl class="min-w-40 flex-1">
                     <ComboboxInput id="project-share-add-member" placeholder="Search members" />
                   </ComboboxControl>
-                  <ComboboxContent />
+                  <ComboboxContent class="w-(--anchor-width)" />
                 </Combobox>
                 <ChoiceGroup
                   aria-label="Role for the new member"
@@ -306,14 +308,14 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
               Invite someone new to the workspace
             </Heading>
             <form
-              class="flex items-center gap-2"
+              class="flex flex-wrap items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault()
                 invite()
               }}
             >
               <Input
-                class="min-w-0 flex-1"
+                class="min-w-40 flex-1"
                 type="email"
                 required
                 maxlength={320}
@@ -375,9 +377,11 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                 <For each={pending()}>
                   {(invitation) => (
                     <li class="flex items-center gap-2">
-                      <span class="flex min-w-0 flex-1 items-baseline gap-2">
-                        <span class="min-w-0 truncate text-sm">{invitation.email}</span>
-                        <span class="shrink-0 text-xs text-muted-foreground">
+                      <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                        <span class="max-w-full truncate text-sm" title={invitation.email}>
+                          {invitation.email}
+                        </span>
+                        <span class="truncate text-xs text-muted-foreground">
                           {invitationDetail(invitation)}
                         </span>
                       </span>

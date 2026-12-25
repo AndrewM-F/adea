@@ -189,11 +189,17 @@ export function DevConfirmDialog(props: {
       }}
     >
       <AlertDialogContent class="flex max-h-full flex-col overflow-hidden">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{props.title}</AlertDialogTitle>
-          <AlertDialogDescription>{props.description}</AlertDialogDescription>
-        </AlertDialogHeader>
+        {/* The words scroll with the steps, so a long path in a short window never pushes the
+            buttons out of the dialog. */}
         <div class="dev-fitted-scroll">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <span class="block truncate leading-normal" title={props.title}>
+                {props.title}
+              </span>
+            </AlertDialogTitle>
+            <AlertDialogDescription>{props.description}</AlertDialogDescription>
+          </AlertDialogHeader>
           <Show when={(props.steps?.length ?? 0) > 0}>
             <ol class="flex list-decimal flex-col gap-1 ps-5" aria-label="Planned steps">
               <For each={props.steps}>

@@ -511,7 +511,7 @@ function NavigationPanel(props: { navigation: AppLibraryNavigation }) {
                 </span>
               }
             >
-              <span class="flex min-w-0 items-center gap-2">
+              <span class="flex min-w-0 flex-wrap items-center gap-x-2">
                 <ItemTitle>{item.label}</ItemTitle>
                 <Show when={props.navigation.activeItemId === item.id}>
                   <Badge variant="secondary">Active</Badge>

@@ -28,8 +28,9 @@
 // the report itself carries only the code.
 //
 // Built-in automations (adea#446) never become a Dev session: after each claim the worker asks the
-// host whose automation it is, and a built-in's step is settled from its declared inputs alone
-// (built-in-steps.ts). When the host does not answer that, nothing starts.
+// host whose automation it is, and a built-in's step is settled by the shell itself, from its
+// declared inputs or the apps it reads (built-in-steps.ts). When the host does not answer that,
+// nothing starts.
 //
 // Stopping: an agent that was stopped ends its run, and a step whose agent was stopped or lost
 // never starts another one, whatever attempts it has left. A run cancelled on the host while its
@@ -68,7 +69,8 @@ import {
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
 import { HARNESS_FAMILY_ORDER } from '../../../../../packages/types/src/harness-catalog'
 import { writeFileDurably } from '../durable-file'
-import { BRIEF_SOURCES, runBuiltInStep } from './built-in-steps'
+import { runBuiltInStep } from './built-in-steps'
+import { readBriefSources, type BriefRead } from './morning-brief'
 import { isRecord, type PiDeviceLocalHost } from './local-credentials'
 import {
   AutomationRefusal,
@@ -125,6 +127,8 @@ const OUTPUT_MAX_BYTES = 64 * 1024
 const OUTPUT_FIELD_NAME = /^[a-z][a-zA-Z0-9_]{0,63}$/
 const OUTPUT_MAX_FIELDS = 16
 const OUTPUT_MAX_TEXT = 4000
+/** How long the count of apps the brief can read is kept before the apps are asked again. */
+const BRIEF_SOURCES_FRESH_MS = 60_000
 
 type OutputField = Readonly<{
   name: string
@@ -575,6 +579,32 @@ export function createAutomationStepWorker(options: {
     return reply.value
   }
 
+  /** The brief's reads, in this machine's own scope (morning-brief.ts). */
+  const briefRead =
+    (scope: Scope): BriefRead =>
+    (operation, body, resource) =>
+      dev(scope, operation, body, resource && { resource })
+
+  let sources: { workspaceId: string; at: number; count: Promise<number> } | undefined
+  /**
+   * How many connected apps the brief can read now, asked again at most once a minute. An app that
+   * did not answer counts: only the run can tell, and it says so when the app is still silent.
+   */
+  const briefSources = (workspaceId: string): Promise<number> => {
+    const scope = options.dev.scope()
+    if (!scope || scope.workspaceId !== workspaceId) return Promise.resolve(0)
+    if (sources?.workspaceId !== workspaceId || now() - sources.at >= BRIEF_SOURCES_FRESH_MS)
+      sources = {
+        workspaceId,
+        at: now(),
+        count: readBriefSources(briefRead(scope)).then(
+          (read) => read.accounts.size + read.unread.length,
+          () => 0
+        ),
+      }
+    return sources.count
+  }
+
   /**
    * Where a chat with nothing picked would start: the first launchable installation in the default
    * order. An empty or stale inventory is looked at again first (detection only, nothing is run),
@@ -672,7 +702,8 @@ export function createAutomationStepWorker(options: {
       throw new StepFailure('STEP_WORKER_STOPPED')
     }
     if (!runIsActive(evidence)) return undefined
-    if (builtIn !== undefined) return runBuiltInStep(builtIn, claim, evidence.steps)
+    if (builtIn !== undefined)
+      return runBuiltInStep(builtIn, claim, evidence.steps, briefRead(scope))
     const before = evidence.steps.find((step) => step.stepId === claim.stepId)?.failureCode
     if (before !== undefined && NO_SECOND_AGENT.has(before))
       return {
@@ -1054,7 +1085,7 @@ export function createAutomationStepWorker(options: {
         ...(last ? { last } : {}),
         // Built-in automations start no agent here, and what the brief has to read.
         builtInsContained: true,
-        briefSources: BRIEF_SOURCES.length,
+        briefSources: await briefSources(workspaceId),
       }
     },
     async configure(workspaceId, input) {
