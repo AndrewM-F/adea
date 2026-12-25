@@ -206,14 +206,20 @@ export type ButCommitResult = Readonly<{
   changeId: string | null
   branch: string
 }>
-/** `branch` is only in the reply when the commit created it; otherwise it is the one we asked for. */
+/**
+ * `branch` names the branch only when the commit created it. Otherwise 0.23.2 leaves it out and
+ * 0.23.6 sends null, and it is the one we asked for.
+ */
 export function decodeButCommitResult(value: unknown, requestedBranch: string): ButCommitResult {
   const o = obj(value, 'commit')
   return {
     commitId: str(o.commitId, 'commit.commitId'),
     changeId:
       o.changeId === undefined || o.changeId === null ? null : str(o.changeId, 'commit.changeId'),
-    branch: o.branch === undefined ? requestedBranch : str(o.branch, 'commit.branch'),
+    branch:
+      o.branch === undefined || o.branch === null
+        ? requestedBranch
+        : str(o.branch, 'commit.branch'),
   }
 }
 

@@ -448,6 +448,20 @@ function partitionFiles(dataDir: string): Map<string, { digest: string; mtimeMs:
   return files
 }
 
+/**
+ * The partition once the store has released its idle connection. That close folds the write-ahead
+ * log into the database file, so a snapshot taken before it would differ without any new write.
+ */
+async function settledPartitionFiles(dataDir: string) {
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    const files = partitionFiles(dataDir)
+    if (![...files.keys()].some((name) => name.endsWith('-wal'))) return files
+    if (Date.now() > deadline) throw new Error('the store kept its idle connection open')
+    await Bun.sleep(25)
+  }
+}
+
 describe('device workspace scope through the shell entry', () => {
   test('a switch drops old channels, re-handshakes the bridge, and opens a new partition', async () => {
     const dataDir = tempDir()
@@ -585,7 +599,7 @@ describe('device workspace scope through the shell entry', () => {
       expect(await bridge.devExecute(commandFor('dev.project.list', guestScope))).toMatchObject({
         ok: true,
       })
-      const guestPartition = partitionFiles(dataDir)
+      const guestPartition = await settledPartitionFiles(dataDir)
       expect(guestPartition.size).toBeGreaterThan(0)
 
       // A non-member selection is refused with its typed code; the guest

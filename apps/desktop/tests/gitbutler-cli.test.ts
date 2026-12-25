@@ -114,6 +114,14 @@ describe('GitButler fixtures (but 0.23.2)', () => {
       changeId: 'xmowtkrtonsovmqqoqxqsttksxpvkuxt',
       branch: 'adea/x',
     })
+    // 0.23.6 sends the branch as null for a commit on an existing branch.
+    expect(
+      decodeButCommitResult(
+        { ...JSON.parse(fixture('commit-existing-branch.json')), branch: null },
+        'adea/x'
+      ).branch
+    ).toBe('adea/x')
+    expect(() => decodeButCommitResult({ commitId: 'c', branch: 7 }, 'adea/x')).toThrow(ButCliError)
   })
 
   test('version parsing and comparison', () => {
