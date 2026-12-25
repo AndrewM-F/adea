@@ -20,7 +20,7 @@
  * - synchronized ciphertext and its keys (#193) and transient remote envelopes
  *   (#189): the export never holds material a reader could decrypt;
  * - local-authority content bodies: a content ref travels as metadata only;
- * - content keys: a sealed message body travels as its ciphertext and binding,
+ * - content keys: a sealed message body or name travels as its ciphertext and binding,
  *   which only a session the workspace's primary device approved can open;
  * - artifact bytes, storage locators, provenance and runtime or harness
  *   references: version 2 carries each readable artifact's metadata and the
@@ -42,6 +42,7 @@ import {
   type MessageBodyStatus,
   type SealedMessageBody,
 } from './index'
+import { isSealedText, parseSealedText, storableText, type SealedTextField } from './sealed-text'
 import {
   TASK_FOLLOW_UP_LIMIT,
   TASK_FOLLOW_UP_TITLE_LIMIT,
@@ -696,7 +697,14 @@ type FieldSpec =
   | Readonly<{ kind: 'literal'; value: number | string }>
   | Readonly<{ kind: 'object'; fields: RecordSpec }>
   | Readonly<{ kind: 'sha256' }>
-  | Readonly<{ kind: 'text'; max: number; nonEmpty?: true; nullable?: true }>
+  | Readonly<{
+      kind: 'text'
+      max: number
+      nonEmpty?: true
+      nullable?: true
+      /** The record that holds it may keep it sealed for this field (`sealed-text.ts`). */
+      sealed?: SealedTextField
+    }>
   | Readonly<{ kind: 'timestamp'; nullable?: true; optional?: true }>
   | Readonly<{ kind: 'uuid'; nullable?: true; optional?: true }>
   | Readonly<{ kind: 'variant'; tag: string; variants: Readonly<Record<string, RecordSpec>> }>
@@ -805,7 +813,7 @@ const recordSpecs = {
     projectId: nullableUuid,
     sortOrder: nonNegative,
     taskId: nullableUuid,
-    title: name,
+    title: { ...name, sealed: 'channel-title' },
     updatedAt: timestamp,
     version: count,
     visibility: { kind: 'enum', values: ['participants', 'workspace'] },
@@ -897,13 +905,14 @@ const recordSpecs = {
       kind: 'text',
       max: PORTABLE_WORKSPACE_EXPORT_MAX_MESSAGE_TEXT_LENGTH,
       nullable: true,
+      sealed: 'task-objective',
     },
     objectiveContentRefId: nullableUuid,
     priority: { kind: 'enum', values: ['high', 'low', 'normal', 'urgent'] },
     projectId: nullableUuid,
     taskId: uuid,
     threadRootMessageId: nullableUuid,
-    title: name,
+    title: { ...name, sealed: 'task-title' },
     updatedAt: timestamp,
     version: count,
   },
@@ -920,7 +929,7 @@ const recordSpecsV2 = {
     availabilityAtExport: { kind: 'enum', values: portableArtifactAvailabilities },
     checksumSha256: sha256,
     createdAt: timestamp,
-    filename: { kind: 'text', max: 1024, nonEmpty: true },
+    filename: { kind: 'text', max: 1024, nonEmpty: true, sealed: 'artifact-name' },
     locationKind: { kind: 'enum', values: portableArtifactLocationKinds },
     mediaType: { kind: 'text', max: 255, nonEmpty: true },
     retentionPolicy: { kind: 'enum', values: portableArtifactRetentionPolicies },
@@ -952,7 +961,12 @@ const recordSpecsV2 = {
           id: uuid,
           scheduledByUserId: { kind: 'uuid', optional: true },
           state: { kind: 'enum', values: ['cancelled', 'fired', 'scheduled'] },
-          title: { kind: 'text', max: TASK_FOLLOW_UP_TITLE_LIMIT, nonEmpty: true },
+          title: {
+            kind: 'text',
+            max: TASK_FOLLOW_UP_TITLE_LIMIT,
+            nonEmpty: true,
+            sealed: 'task-follow-up',
+          },
         },
       },
       max: TASK_FOLLOW_UP_LIMIT,
@@ -1085,6 +1099,14 @@ function checkField(spec: FieldSpec, value: unknown, path: string, sink: IssueSi
     case 'text':
       if (typeof value !== 'string') {
         sink.add('shape', path, 'must be a string')
+        return
+      }
+      if (spec.sealed && isSealedText(value)) {
+        const seal = parseSealedText(value)
+        const { sealed: field, max } = spec
+        // Which record it is bound to is checked with the document's other references.
+        if (!storableText(value, max, { field, recordId: seal?.recordId }))
+          sink.add('value', path, 'must be a well-formed sealed text of this field')
         return
       }
       if (value.length > spec.max) sink.add('limit', path, `exceeds ${spec.max} characters`)
@@ -1239,6 +1261,12 @@ function checkContent(
     }
   }
 
+  // A sealed name is bound to its record too, so one moved between records is refused here.
+  const requireSealedTextBinding = (value: unknown, recordId: unknown, path: string) => {
+    if (isSealedText(value) && parseSealedText(value)?.recordId !== recordId)
+      sink.add('invariant', path, 'a sealed text is sealed for its own record')
+  }
+
   for (const [index, project] of projects.entries()) {
     const base = `content.projects[${index}]`
     uniqueIds(recordsOf(project.members), 'userId', `projects[${index}].members`, sink)
@@ -1258,6 +1286,7 @@ function checkContent(
 
   for (const [index, channel] of channels.entries()) {
     const base = `content.channels[${index}]`
+    requireSealedTextBinding(channel.title, channel.channelId, `${base}.title`)
     requireRef(projectIds, channel.projectId, `${base}.projectId`, 'project')
     requireRef(agentIds, channel.agentId, `${base}.agentId`, 'agent')
     requireRef(taskIds, channel.taskId, `${base}.taskId`, 'task')
@@ -1401,15 +1430,19 @@ function checkContent(
 
   for (const [index, task] of tasks.entries()) {
     const base = `content.tasks[${index}]`
+    requireSealedTextBinding(task.title, task.taskId, `${base}.title`)
+    requireSealedTextBinding(task.objective, task.taskId, `${base}.objective`)
     requireRef(userIds, task.creatorUserId, `${base}.creatorUserId`, 'user')
     requireRef(agentIds, task.agentId, `${base}.agentId`, 'agent')
-    for (const [at, followUp] of recordsOf(task.followUps).entries())
+    for (const [at, followUp] of recordsOf(task.followUps).entries()) {
+      requireSealedTextBinding(followUp.title, task.taskId, `${base}.followUps[${at}].title`)
       requireRef(
         userIds,
         followUp.scheduledByUserId,
         `${base}.followUps[${at}].scheduledByUserId`,
         'user'
       )
+    }
     requireRef(projectIds, task.projectId, `${base}.projectId`, 'project')
     requireRef(channelIds, task.channelId, `${base}.channelId`, 'channel')
     requireRef(messageIds, task.messageId, `${base}.messageId`, 'message')

@@ -30,7 +30,8 @@ import {
   requireProjectWrite,
   visibleProjectCondition,
 } from '../project-access'
-import { compareByStableKey, hashPayload, stableKey } from '../stable-hash'
+import { hashSealedPayload, sameTitle, storableChannelTitle, unseals } from '../sealed-text'
+import { compareByStableKey, stableKey } from '../stable-hash'
 import { appendWorkspaceEvent, inReadSnapshot } from '../transactions'
 import {
   channelParticipants,
@@ -488,6 +489,8 @@ async function createChannel(
   principal: UserPrincipalRef,
   input: Readonly<{
     agentId?: string
+    /** Chosen by the device that sealed the title, which the seal is bound to. */
+    channelId?: string
     createPayloadHash?: string
     idempotencyKey: string
     kind: 'project' | 'direct_agent' | 'group'
@@ -512,6 +515,7 @@ async function createChannel(
     const [created] = await transaction
       .insert(channels)
       .values({
+        ...(input.channelId ? { id: input.channelId } : {}),
         agentId: input.agentId ?? null,
         createPayloadHash: input.createPayloadHash ?? null,
         idempotencyKey: input.idempotencyKey.trim(),
@@ -545,7 +549,7 @@ async function createChannel(
             channel.projectId !== (input.projectId ?? null) ||
             channel.agentId !== (input.agentId ?? null) ||
             channel.taskId !== (input.taskId ?? null) ||
-            channel.title !== input.title.trim() ||
+            !sameTitle(channel.title, input.title.trim()) ||
             channel.visibility !== input.visibility)
       )
         throw new Error('Channel idempotency conflict')
@@ -623,7 +627,12 @@ export const createProjectChannel = (
   workspaceId: string,
   projectId: string,
   principal: UserPrincipalRef,
-  input: Readonly<{ idempotencyKey: string; taskId?: string; title: string }>
+  input: Readonly<{
+    channelId?: string
+    idempotencyKey: string
+    taskId?: string
+    title: string
+  }>
 ) =>
   createChannel(database, workspaceId, principal, {
     ...input,
@@ -752,16 +761,22 @@ export const createDirectAgentTopic = (
   workspaceId: string,
   agentId: string,
   principal: UserPrincipalRef,
-  input: Readonly<{ idempotencyKey: string; projectId?: string; title: string }>
+  input: Readonly<{
+    channelId?: string
+    idempotencyKey: string
+    projectId?: string
+    title: string
+  }>
 ) => {
   const requestKey = input.idempotencyKey.trim()
   const title = input.title.trim()
-  if (!requestKey || requestKey.length > 128 || !title || input.title.length > 120)
+  if (!requestKey || requestKey.length > 128 || !storableChannelTitle(title, input.channelId))
     throw new Error('Invalid topic request')
   return createChannel(database, workspaceId, principal, {
     agentId,
+    ...(input.channelId ? { channelId: input.channelId } : {}),
     // The project joins the retry identity only when given, so earlier topic keys hash as before.
-    createPayloadHash: hashPayload({
+    createPayloadHash: hashSealedPayload({
       agentId,
       principal,
       ...(input.projectId ? { projectId: input.projectId } : {}),
@@ -1233,7 +1248,8 @@ export async function updateChannel(
       if (input.visibility === 'workspace') throw new Error('Channel participant policy conflict')
     }
     await requireChannelProjectWrite(transaction, workspaceId, channel, principal)
-    if (channel.version !== expectedVersion) throw new Error('Channel version conflict')
+    if (channel.version !== expectedVersion || unseals(channel.title, input.title))
+      throw new Error('Channel version conflict')
     if (input.taskId) await requireVisibleTask(transaction, workspaceId, input.taskId, principal)
     const [updated] = await transaction
       .update(channels)

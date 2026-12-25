@@ -7,6 +7,7 @@ GlobalRegistrator.register()
 
 let copies = 0
 let started = 0
+let startup: typeof import('../src/lib/startup-shift')
 let clock: ReturnType<typeof spyOn>
 
 beforeEach(async () => {
@@ -19,10 +20,10 @@ beforeEach(async () => {
   }
   started = 0
   // Each window reads the module once, from its first script.
-  const { onStartupShift } = (await import(
+  startup = (await import(
     `../src/lib/startup-shift?window=${++copies}`
   )) as typeof import('../src/lib/startup-shift')
-  onStartupShift(() => (started += 1))
+  startup.onStartupShift(() => (started += 1))
 })
 afterEach(() => {
   wait(10_000)
@@ -70,8 +71,15 @@ test('Shift held on its own starts safe mode once', () => {
 })
 
 test('Shift held since before the window opened starts it at once', () => {
+  expect(startup.shiftHeldAtStart()).toBe(false)
   key('keydown', 'Shift', { repeat: true })
   expect(started).toBe(1)
+  expect(startup.shiftHeldAtStart()).toBe(true)
+
+  // A part of the app that asks later hears it at once.
+  let late = 0
+  startup.onStartupShift(() => (late += 1))
+  expect(late).toBe(1)
 })
 
 test('macOS repeats no modifier, so the pointer tells there', () => {

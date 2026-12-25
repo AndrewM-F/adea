@@ -48,6 +48,12 @@ list, one Task, search, live events, artifacts, the portable export and every wr
 someone it leaves out is answered "Task unavailable", as for a missing Task. A dependency the reader
 cannot see keeps its id, so the Task still waits for it; its title and state are not said.
 
+## Words Adea cannot read
+
+In a workspace that seals its names, a Task's title, objective and checks reach Adea sealed; see
+[sealed names](sealed-names.md). A Task this device cannot open is marked `unopened`: it is shown with
+a placeholder, and no machine starts it.
+
 ## Compatibility with the old name
 
 Database ids, access rules and history never changed: the rename kept the `tasks` table and its ids.

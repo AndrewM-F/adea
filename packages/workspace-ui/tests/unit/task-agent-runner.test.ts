@@ -54,6 +54,28 @@ describe('which task the lead takes next', () => {
     )
   })
 
+  test('never a task or a check whose words did not open on this device', () => {
+    const placeholder = { title: 'Private task', unopened: true as const }
+    expect(nextRunnableTask([task({ id: 'sealed', ...placeholder })], LEAD)).toBeUndefined()
+    const checked = {
+      id: 'checked',
+      lifecycleState: 'in_review' as const,
+      followUps: [
+        {
+          id: 'f',
+          title: 'Look again',
+          dueAt: '2026-11-25T00:00:00.000Z',
+          state: 'scheduled' as const,
+          scheduledByUserId: 'u',
+          createdAt: '2026-11-25T00:00:00.000Z',
+        },
+      ],
+    }
+    const at = Date.parse('2026-11-26T00:00:00.000Z')
+    expect(nextDueFollowUp([task(checked)], LEAD, at)?.task.id).toBe('checked')
+    expect(nextDueFollowUp([task({ ...checked, ...placeholder })], LEAD, at)).toBeUndefined()
+  })
+
   test('the prompt says what to do once, and asks how to check it', () => {
     expect(taskPrompt(task({ id: 'Fix login', objective: 'Fix login' }))).toBe(
       'Task: Fix login\n\nWork on this task. When you are done, say what you changed and how to check it.'
@@ -552,6 +574,45 @@ describe('the task runner', () => {
       expect(title.length).toBeLessThanOrEqual(120)
       expect(title.endsWith('…')).toBe(true)
       expect(words.startsWith(title.slice(0, -1))).toBe(true)
+    } finally {
+      dispose()
+    }
+  })
+
+  test('a task whose words stop opening after the list was read is not asked with its placeholder', async () => {
+    const calls: string[] = []
+    const read = Promise.withResolvers<void>()
+    const client = {
+      getTask: async () => {
+        read.resolve()
+        return { task: task({ id: 't13', title: 'Private task', unopened: true }) }
+      },
+      createDirectAgentTopic: async () => {
+        calls.push('topic')
+        return { channel: { id: 'c13' } }
+      },
+      createMessage: async () => {
+        calls.push('message')
+        throw new Error('enough')
+      },
+    }
+    const dispose = createRoot((stop) => {
+      createTaskAgentRunner({
+        client: client as never,
+        confirmPayer: async () => true,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [task({ id: 't13' })],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => undefined,
+      })
+      return stop
+    })
+    try {
+      flush()
+      await read.promise
+      await Bun.sleep(0)
+      expect(calls).toEqual([])
     } finally {
       dispose()
     }

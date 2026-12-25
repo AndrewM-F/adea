@@ -1139,7 +1139,7 @@ export function AgentSidebar(props: Props) {
           {(channel) => (
             <RenameConversationDialog
               busy={props.channelBusy}
-              initialTitle={channel.title}
+              initialTitle={channel.unopened ? '' : channel.title}
               // A save that answers after this dialog closed leaves the next one open.
               onClose={() => setRenaming((current) => (current === channel ? null : current))}
               onSave={(title) => renameChannel(channel, title)}

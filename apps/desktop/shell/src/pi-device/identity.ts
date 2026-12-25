@@ -133,6 +133,14 @@ export function deriveOctyIdentityKey(seed: Buffer): Buffer {
 }
 
 /**
+ * The key this machine names Octy's published results with (octy-machines.ts), so the same result
+ * is one record at Adea without the name saying what was published.
+ */
+export function deriveResultRefKey(seed: Buffer): Buffer {
+  return derive(seed, 'octy-result-ref-v1')
+}
+
+/**
  * The secret this machine names when it refreshes one signed-in credential, so that only this
  * machine can ask for a lost answer again (desktop-session-refresh.ts). It is the same after a
  * restart and is never saved.

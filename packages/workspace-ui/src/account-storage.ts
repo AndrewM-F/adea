@@ -41,6 +41,7 @@ const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
   'adea.guest-share-keys.v1',
   'adea.octy-proactive.v1',
   'adea.roam.open-session',
+  'adea.sealed-names.v1',
   'adea.task-run-models.v1',
   'adea.task-run-messages.v1',
   'adea.task-runs.v1',

@@ -34,6 +34,7 @@ import {
   answerRelaySessionApprovals,
   publishManagedRelayKeyring,
   revokeRelaySessionKey,
+  workspaceSealsNames,
 } from '../shell/src/pi-device/relay-keyring'
 import { piRelayEncryptionKeySigningInput } from '../../../packages/types/src/pi-device-relay'
 
@@ -313,4 +314,28 @@ describe('the published keyring', () => {
       rmSync(directory, { recursive: true, force: true })
     }
   })
+})
+
+test('whether names are sealed is a yes, a no, or a failure when Adea cannot tell', async () => {
+  const ask = (status: number, body: unknown) =>
+    workspaceSealsNames({
+      cloudOrigin: 'https://adea.test',
+      session: { accessToken: 'token' },
+      workspaceId: WORKSPACE,
+      pairing,
+      identity,
+      statePath: '/nonexistent',
+      fetchImpl: async () => Response.json(body, { status }),
+    } as never)
+  expect(await ask(200, { keyring: {}, approvers: [], sealedNames: true })).toBe(true)
+  expect(await ask(200, { keyring: null, approvers: [], sealedNames: false })).toBe(false)
+  // From before sealed names, and without a relay.
+  expect(await ask(200, { keyring: null, approvers: [] })).toBe(false)
+  expect(await ask(404, {})).toBe(false)
+  expect(await ask(503, { code: 'relay_not_configured' })).toBe(false)
+  for (const [status, body] of [
+    [200, { keyring: {}, approvers: [], sealedNames: null }],
+    [503, { code: 'workspace_unavailable' }],
+  ] as const)
+    await expect(ask(status, body)).rejects.toThrow('RELAY_KEYRING_UNAVAILABLE')
 })

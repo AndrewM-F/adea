@@ -58,6 +58,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from './schema'
+import { withoutSeals } from './sealed-text'
 import { isReadSnapshot } from './transactions'
 import { runsOnDevice } from './turn-agents'
 
@@ -1382,7 +1383,7 @@ export function groupCreationPayloadHash(
         participant: admission.participant,
       }))
       .toSorted((left, right) => canonicalKey(left).localeCompare(canonicalKey(right))),
-    title: title.trim(),
+    title: withoutSeals(title.trim()),
     workspaceId,
   })
 }

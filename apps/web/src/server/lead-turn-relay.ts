@@ -334,9 +334,15 @@ function schemaIssues(error: unknown): string[] {
  * A status read also carries `memoryProposals`: the memory the lead proposed in the turn, sealed for
  * the person's session (control-plane !616). The SDK's status `data` is strict, so a signed-in turn
  * that proposed memory read RUNTIME_RESPONSE_INVALID at every status step (adea#440). Adea cannot
- * open it; the session files it for review on the memory routes.
+ * open it; the session files it for review on the memory routes. `jobTitles` are the titles of the
+ * turn's jobs, sealed for the session in the same way (docs/specs/sealed-names.md).
  */
-const RELAY_TURN_FIELDS = ['conversationRef', 'conversationProjectId', 'memoryProposals'] as const
+const RELAY_TURN_FIELDS = [
+  'conversationRef',
+  'conversationProjectId',
+  'memoryProposals',
+  'jobTitles',
+] as const
 
 /** A relayed answer without the relay's turn fields on its `data`; the same object without any. */
 export function withoutRelayTurnFields(body: unknown): unknown {

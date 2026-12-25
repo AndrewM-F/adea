@@ -17,6 +17,7 @@ import {
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import type { TaskSummary } from '@adea-ai/types'
 
+import { NamesNeedApprovalError } from '../../../lib/remote-names'
 import { remoteTaskActions, type RemoteTaskWorkspace } from '../../../lib/remote-tasks'
 import { TaskSelect } from './task-select'
 
@@ -114,9 +115,14 @@ export function AddTask(props: {
       }
       if (!started) offerStart(task)
       props.onAdded(task)
-    } catch {
+    } catch (error) {
       // Said by the app, not this page: the person may have gone to another.
-      notifyError('The task could not be added. Try again.', { key: ADD_FAILED })
+      notifyError(
+        error instanceof NamesNeedApprovalError
+          ? error.message
+          : 'The task could not be added. Try again.',
+        { key: ADD_FAILED }
+      )
     } finally {
       setAdding(false)
     }

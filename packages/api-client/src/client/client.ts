@@ -55,6 +55,7 @@ import type {
   WorkspaceUpdate,
   WorkspaceSearchPage,
 } from '@adea-ai/types'
+import { SEALED_TEXT_ACCEPT } from '@adea-ai/types'
 
 import {
   runtimeNodeDeviceOnline,
@@ -68,6 +69,7 @@ import { createRoamConnection, roamAnswer, type RoamRequestKind } from '../roam'
 import { answeredWithin, answerLimitMs } from './answer-deadline'
 import { createBusyBackoff, waitUnlessAborted } from './busy-backoff'
 import { ApiClientError, MachineNotConnectedError, groupGrantRejections } from './errors'
+import { createSealedNames, groupChannelIdFor } from './sealed-names'
 import type {
   ApiAccountProfileResponse,
   ApiAccountProfileUpdateInput,
@@ -320,6 +322,11 @@ export class AgentHqApiClient {
   private readonly busy = createBusyBackoff()
   private readonly machineContent = new Map<string, RelayContent>()
   private readonly machineLeadEvents = new Map<string, MachineLeadEvents>()
+  private readonly names = createSealedNames({
+    content: (workspaceId) => this.machineContent.get(workspaceId),
+    local: (workspaceId) => this.localAgents.has(workspaceId),
+    ready: (workspaceId) => this.sealedNamesReady(workspaceId),
+  })
   /**
    * The seal of each unacknowledged send, by its idempotency key. A retry after a lost ack sends
    * the same message id and ciphertext, so Adea converges on the first write instead of refusing
@@ -2253,7 +2260,19 @@ export class AgentHqApiClient {
     input: ApiTaskCreateInput,
     command: ApiTaskCommand
   ): Promise<ApiTaskResponse> {
-    return this.taskCommand(workspaceId, undefined, undefined, input, command)
+    const seal = await this.names.sealer(workspaceId)
+    if (!seal) return this.taskCommand(workspaceId, undefined, undefined, input, command)
+    // The id is new on every try: Adea answers a repeated request with the task it made first.
+    const id = newRecordId()
+    const sealed = {
+      ...input,
+      id,
+      title: await seal(id, 'task-title', input.title),
+      ...(input.objective === undefined
+        ? {}
+        : { objective: await seal(id, 'task-objective', input.objective) }),
+    }
+    return this.taskCommand(workspaceId, undefined, undefined, sealed, command)
   }
 
   async updateTask(
@@ -2262,7 +2281,23 @@ export class AgentHqApiClient {
     input: ApiTaskUpdateInput,
     command: ApiTaskCommand
   ): Promise<ApiTaskResponse> {
-    return this.taskCommand(workspaceId, taskId, undefined, input, command, 'PATCH')
+    const { objective, title, ...rest } = input
+    const seal =
+      title === undefined && typeof objective !== 'string'
+        ? undefined
+        : await this.names.sealer(workspaceId)
+    const written = seal
+      ? {
+          ...rest,
+          ...(title === undefined ? {} : { title: await seal(taskId, 'task-title', title) }),
+          ...(typeof objective === 'string'
+            ? { objective: await seal(taskId, 'task-objective', objective) }
+            : objective === undefined
+              ? {}
+              : { objective }),
+        }
+      : input
+    return this.taskCommand(workspaceId, taskId, undefined, written, command, 'PATCH')
   }
 
   async assignTask(
@@ -2314,7 +2349,12 @@ export class AgentHqApiClient {
     followUp: TaskFollowUpCommand,
     command: ApiTaskCommand
   ): Promise<ApiTaskResponse> {
-    return this.taskCommand(workspaceId, taskId, 'follow-up', followUp, command)
+    const seal = 'title' in followUp ? await this.names.sealer(workspaceId) : undefined
+    const written =
+      seal && 'title' in followUp
+        ? { ...followUp, title: await seal(taskId, 'task-follow-up', followUp.title) }
+        : followUp
+    return this.taskCommand(workspaceId, taskId, 'follow-up', written, command)
   }
 
   async listArtifacts(workspaceId: string): Promise<readonly ArtifactSummary[]> {
@@ -2359,8 +2399,13 @@ export class AgentHqApiClient {
     workspaceId: string,
     input: ApiArtifactCreateInput
   ): Promise<ApiArtifactResponse> {
+    const seal = await this.names.sealer(workspaceId)
+    const id = newRecordId()
+    const written = seal
+      ? { ...input, id, filename: await seal(id, 'artifact-name', input.filename) }
+      : input
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`, {
-      body: JSON.stringify(input),
+      body: JSON.stringify(written),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
     })
@@ -2449,10 +2494,16 @@ export class AgentHqApiClient {
     }>,
     expectedVersion: number
   ): Promise<ApiChannelResponse> {
+    const { title, ...rest } = input
+    const seal = title === undefined ? undefined : await this.names.sealer(workspaceId)
+    const written =
+      seal && title !== undefined
+        ? { ...rest, title: await seal(channelId, 'channel-title', title) }
+        : input
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}`,
       {
-        body: JSON.stringify(input),
+        body: JSON.stringify(written),
         headers: { 'Content-Type': 'application/json', 'If-Match': String(expectedVersion) },
         method: 'PATCH',
       }
@@ -2947,6 +2998,36 @@ export class AgentHqApiClient {
     )
   }
 
+  /** How to seal a name in a workspace, or undefined while its names are written readable. */
+  nameSealer(workspaceId: string) {
+    return this.names.sealer(workspaceId)
+  }
+
+  /**
+   * Whether every machine of the workspace opens sealed names. A server from before them, or one
+   * that carries no relay, has no machine that could, and answers so for good.
+   */
+  private async sealedNamesReady(workspaceId: string): Promise<boolean> {
+    try {
+      const answer = await this.request<{ sealedNames?: unknown } | null>(
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/relay/keyring?approvers=1`,
+        // A person's write waits for it.
+        URGENT
+      )
+      // Null says Adea cannot tell now; none is a server from before sealed names.
+      if (answer?.sealedNames === null)
+        throw new ApiClientError('Workspace unavailable', 503, 'workspace_unavailable')
+      return answer?.sealedNames === true
+    } catch (error) {
+      if (
+        error instanceof ApiClientError &&
+        (error.status === 404 || error.code === 'relay_not_configured')
+      )
+        return false
+      throw error
+    }
+  }
+
   private async createChannel(
     workspaceId: string,
     input: Readonly<{
@@ -2962,8 +3043,20 @@ export class AgentHqApiClient {
     }>
   ): Promise<ApiChannelResponse> {
     const { idempotencyKey, ...body } = input
+    // An Agent's default conversation is titled by the app, the same for everyone.
+    const named = input.kind !== 'direct_agent' || input.mode === 'new_topic'
+    const seal = named ? await this.names.sealer(workspaceId) : undefined
+    let written: typeof body = body
+    if (seal) {
+      const channelId =
+        input.channelId ??
+        (input.kind === 'group'
+          ? await groupChannelIdFor(workspaceId, idempotencyKey)
+          : newRecordId())
+      written = { ...body, channelId, title: await seal(channelId, 'channel-title', input.title) }
+    }
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/channels`, {
-      body: JSON.stringify(body),
+      body: JSON.stringify(written),
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
       method: 'POST',
     })
@@ -3112,11 +3205,11 @@ export class AgentHqApiClient {
   }
 
   /** Sends one authenticated request and returns the raw response, whatever its status. */
-  private async send(path: string, init: RequestInit = {}, accept = 'application/json') {
+  private async send(path: string, init: RequestInit = {}, accept?: string) {
     return (await this.askLocalAgent(path, init)) ?? this.sendToAdea(path, init, accept)
   }
 
-  private async sendToAdea(path: string, init: RequestInit, accept = 'application/json') {
+  private async sendToAdea(path: string, init: RequestInit, accept: string = SEALED_TEXT_ACCEPT) {
     const headers = this.authHeaders(new Headers(init.headers))
     headers.set('Accept', accept)
     const held = init.priority !== 'high' && /^(?:GET|HEAD)$/i.test(init.method ?? 'GET')
@@ -3200,7 +3293,7 @@ export class AgentHqApiClient {
       // caller's cancellation still wins over that answer.
       throwIfAborted(signal)
       if (!response.ok) throw await this.failure(response)
-      return (await response.json()) as T
+      return this.names.read<T>(path, await response.text())
     }
     // This machine's own answer has no deadline: its work (a run, a sign-in) takes what it takes.
     const local = await this.askLocalAgent(path, init)

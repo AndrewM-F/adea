@@ -3,6 +3,7 @@ import { isReleaseVersion, versionLessThan } from '@adea-ai/app-framework/releas
 import {
   isPiRelayRecoveryDeviceId,
   KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION,
+  SEALED_NAMES_MINIMUM_SOFTWARE_VERSION,
   type PiDeviceRelayPresence,
 } from '@adea-ai/types/pi-device-relay'
 import {
@@ -251,6 +252,26 @@ export function relayOwnMachinesReady(
   nodes: readonly RuntimeNodeView[],
   keyring: AuthorizedSenderKeyring | null
 ): boolean {
+  return everyMachineRuns(nodes, keyring, KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION)
+}
+
+/**
+ * Whether every live machine of the verified keyring opens sealed names, so the workspace's
+ * devices seal the conversation titles, task text and artifact names they write. A workspace with
+ * no keyring has no key to seal them with.
+ */
+export function relaySealedNamesReady(
+  nodes: readonly RuntimeNodeView[],
+  keyring: AuthorizedSenderKeyring | null
+): boolean {
+  return everyMachineRuns(nodes, keyring, SEALED_NAMES_MINIMUM_SOFTWARE_VERSION)
+}
+
+function everyMachineRuns(
+  nodes: readonly RuntimeNodeView[],
+  keyring: AuthorizedSenderKeyring | null,
+  minimumVersion: string
+): boolean {
   if (!keyring) return false
   return keyring.entries.every((entry) => {
     if (
@@ -266,7 +287,7 @@ export function relayOwnMachinesReady(
     return (
       version !== undefined &&
       isReleaseVersion(version) &&
-      !versionLessThan(version, KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION)
+      !versionLessThan(version, minimumVersion)
     )
   })
 }

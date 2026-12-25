@@ -11,6 +11,7 @@ import { refreshGap } from './data-use'
 import { recordOpenJobs } from './home-lead-read'
 import { remoteClient } from './remote-client'
 import { refreshWhileVisible } from './remote-dev-watch'
+import { remoteNames } from './remote-names'
 import { RemoteSignedOutError } from './remote-machines'
 
 /** A workspace tasks can be added to: its agents and projects, for the pickers and the rows. */
@@ -69,7 +70,12 @@ const projectRow = ({ id, name }: ProjectSummary) => ({ id, name })
  * tasks it had (and is named in `failed`), one the account lost drops them, and agents, projects
  * and ended turns are kept between reads.
  */
-export function createRemoteTasksReader(client: () => TasksClient, now: () => number = Date.now) {
+export function createRemoteTasksReader(
+  client: () => TasksClient,
+  now: () => number = Date.now,
+  /** Reads a list again once this browser can open the names in it. */
+  opened: typeof remoteNames.opened = (_workspace, read) => read()
+) {
   const directories = new Map<string, Directory>()
   const settled = new Map<string, SettledTaskSignals>()
   let lastItems = new Map<string, readonly TaskOverviewItem[]>()
@@ -92,8 +98,13 @@ export function createRemoteTasksReader(client: () => TasksClient, now: () => nu
     }
   }
 
-  const items = async (workspaceId: string, names: Promise<Directory>, member: boolean) => {
-    const tasks = await client().listTasks(workspaceId)
+  const items = async (
+    workspace: Parameters<typeof opened>[0],
+    names: Promise<Directory>,
+    member: boolean
+  ) => {
+    const workspaceId = workspace.id
+    const tasks = await opened(workspace, () => client().listTasks(workspaceId))
     recordOpenJobs(client(), workspaceId, tasks)
     let kept = settled.get(workspaceId)
     if (!kept) settled.set(workspaceId, (kept = new Map()))
@@ -132,7 +143,7 @@ export function createRemoteTasksReader(client: () => TasksClient, now: () => nu
           const directoryRead = directory(id)
           const [names, read] = await Promise.all([
             directoryRead,
-            items(id, directoryRead, tasksReadOnly === true).catch((error: unknown) => {
+            items(workspace, directoryRead, tasksReadOnly === true).catch((error: unknown) => {
               if (signedOut(error)) throw error
               if (refused(error)) return undefined
               failed.push({ id, name })
@@ -247,7 +258,9 @@ function createRemoteTasksStore(read: () => Promise<RemoteTasks>) {
   return { state, refresh, settle, watch, glance }
 }
 
-const store = createRemoteTasksStore(createRemoteTasksReader(remoteClient))
+const store = createRemoteTasksStore(
+  createRemoteTasksReader(remoteClient, Date.now, remoteNames.opened)
+)
 
 /**
  * The account's tasks, read while the caller is on screen: every 30 seconds in a window someone is
@@ -300,7 +313,9 @@ type RemoteTaskDraft = Readonly<{
 export function createRemoteTaskActions(
   client: () => ActionsClient,
   settle: (task: TaskSummary) => void,
-  newId: () => string = () => crypto.randomUUID()
+  newId: () => string = () => crypto.randomUUID(),
+  /** Sends a write that names something, connecting this browser to the workspace if it has to. */
+  named: <T>(workspaceId: string, write: () => Promise<T>) => Promise<T> = (_id, write) => write()
 ) {
   const command = (action: string, expectedVersion?: number, id = newId()) => {
     return {
@@ -362,7 +377,9 @@ export function createRemoteTaskActions(
         ...(agent ? { agentId: agent.id } : {}),
       }
       const { task } = await once('create', JSON.stringify([workspaceId, input]), (id) =>
-        client().createTask(workspaceId, input, command('create', undefined, id))
+        named(workspaceId, () =>
+          client().createTask(workspaceId, input, command('create', undefined, id))
+        )
       )
       // Shown even if the next write fails: the task exists, on hold.
       settle(task)
@@ -393,11 +410,13 @@ export function createRemoteTaskActions(
     },
     followUp: (task: TaskSummary, input: TaskFollowUpCommand) =>
       settled(
-        client().setTaskFollowUp(
-          task.workspaceId,
-          task.id,
-          input,
-          command('follow-up', task.version)
+        named(task.workspaceId, () =>
+          client().setTaskFollowUp(
+            task.workspaceId,
+            task.id,
+            input,
+            command('follow-up', task.version)
+          )
         )
       ),
     /**
@@ -453,7 +472,16 @@ export function createRemoteTaskActions(
   }
 }
 
-export const remoteTaskActions = createRemoteTaskActions(remoteClient, store.settle)
+export const remoteTaskActions = createRemoteTaskActions(
+  remoteClient,
+  store.settle,
+  undefined,
+  (id, write) =>
+    remoteNames.named(
+      store.state().data?.workspaces.find((workspace) => workspace.id === id) ?? { id },
+      write
+    )
+)
 
 /** What a list of tasks is narrowed to, beside its search, statuses and project. */
 export type RemoteTaskScope = Readonly<{

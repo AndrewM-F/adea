@@ -128,6 +128,10 @@ async function mockWorkspace(page: Page) {
       json({ machines: [{ deviceId: 'primary-machine', online: true, lastSeenAt: timestamp }] })
     )
   )
+  // Naming a conversation first asks whether the workspace seals its names.
+  await page.route(`${base}/relay/keyring?approvers=1`, (route) =>
+    route.fulfill(json({ keyring: null, approvers: [], sealedNames: false }))
+  )
   await page.route(`${base}/relay/octy-host`, (route) =>
     route.request().method() === 'GET'
       ? route.fulfill(json({ host: null, updatedAt: null }))

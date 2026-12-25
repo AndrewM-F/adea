@@ -1,4 +1,5 @@
 import type { UserPrincipalRef, WorkspaceSearchPage, WorkspaceSearchResult } from '@adea-ai/types'
+import { isSealedText } from '@adea-ai/types'
 import { and, asc, eq, ilike, not, or } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
@@ -11,6 +12,7 @@ import {
 import { accessibleChannelCondition } from './read-state'
 import { searchPageWindow } from './search-paging'
 import { agents, artifacts, channels, projects, tasks } from './schema'
+import { readableTextMatches } from './sealed-text'
 import { inReadSnapshot } from './transactions'
 
 type Database = AgentHqDatabase | AgentHqTransaction
@@ -39,7 +41,8 @@ function compare(left: WorkspaceSearchResult, right: WorkspaceSearchResult) {
 /**
  * Searches the workspace's projects, conversations, agents, tasks and artifacts by name. Message
  * bodies are never matched here: they are searched on the reader's own device, over the history
- * it has opened, so the server needs no readable body to answer a search.
+ * it has opened, so the server needs no readable body to answer a search. A sealed name or
+ * objective is searched there too.
  */
 export function searchWorkspaceForUser(
   database: Database,
@@ -97,7 +100,7 @@ async function searchWorkspaceForUserInSnapshot(
     database
       .select({ id: channels.id, label: channels.title, projectId: channels.projectId })
       .from(channels)
-      .where(and(accessibleChannel, ilike(channels.title, like)))
+      .where(and(accessibleChannel, readableTextMatches(channels.title, like)))
       .orderBy(asc(channels.title), asc(channels.id))
       .limit(candidateLimit),
     database
@@ -127,7 +130,7 @@ async function searchWorkspaceForUserInSnapshot(
           eq(tasks.workspaceId, workspaceId),
           visibleTaskRowCondition(scope),
           not(eq(tasks.lifecycleState, 'archived')),
-          or(ilike(tasks.title, like), ilike(tasks.objective, like))
+          or(readableTextMatches(tasks.title, like), readableTextMatches(tasks.objective, like))
         )
       )
       .orderBy(asc(tasks.title), asc(tasks.id))
@@ -145,7 +148,7 @@ async function searchWorkspaceForUserInSnapshot(
           eq(artifacts.workspaceId, workspaceId),
           eq(artifacts.deletionState, 'active'),
           visibleTaskCondition(database, artifacts.taskId, scope),
-          or(ilike(artifacts.filename, like), ilike(artifacts.mediaType, like))
+          or(readableTextMatches(artifacts.filename, like), ilike(artifacts.mediaType, like))
         )
       )
       .orderBy(asc(artifacts.filename), asc(artifacts.id))
@@ -180,7 +183,10 @@ async function searchWorkspaceForUserInSnapshot(
       kind: 'task' as const,
       label: row.label,
       ...(row.projectId ? { projectId: row.projectId } : {}),
-      secondary: row.objective ? snippet(row.objective, normalized) : 'Private objective',
+      secondary:
+        row.objective && !isSealedText(row.objective)
+          ? snippet(row.objective, normalized)
+          : 'Private objective',
       taskId: row.id,
       workspaceId,
     })),

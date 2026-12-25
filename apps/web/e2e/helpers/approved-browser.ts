@@ -225,6 +225,13 @@ export async function approveBrowser(
   await page.route(`${workspace}/relay/keyring`, (route) =>
     route.fulfill({ contentType: 'application/json', json: { keyring } })
   )
+  // A write that names something first asks whether this workspace seals its names.
+  await page.route(`${workspace}/relay/keyring?approvers=1`, (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: { keyring, approvers: [], sealedNames: false },
+    })
+  )
   await page.route(`${workspace}/relay/content-keys/*`, (route) =>
     route.fulfill({ contentType: 'application/json', json: { wraps: [wrap] } })
   )

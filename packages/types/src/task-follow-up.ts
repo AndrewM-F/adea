@@ -1,4 +1,5 @@
 import type { TaskLifecycleState } from './index'
+import { storableText } from './sealed-text'
 
 /**
  * A one-off check a task schedules for itself: "look at the first backup run at 3:30 AM". It is not
@@ -51,15 +52,22 @@ const SETTLED: ReadonlySet<TaskLifecycleState> = new Set(['completed', 'cancelle
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** The command a follow-up request carries, or undefined when it is malformed. */
-export function readTaskFollowUpCommand(body: unknown): TaskFollowUpCommand | undefined {
+/**
+ * The command a follow-up request for a task carries, or undefined when it is malformed. A check's
+ * title may be sealed, for that task alone.
+ */
+export function readTaskFollowUpCommand(
+  body: unknown,
+  taskId?: string
+): TaskFollowUpCommand | undefined {
   if (!isObject(body)) return undefined
   if (body.op === 'schedule') {
     const { title, dueAt, author } = body
     if (
-      typeof title !== 'string' ||
-      !title.trim() ||
-      title.length > TASK_FOLLOW_UP_TITLE_LIMIT ||
+      !storableText(title, TASK_FOLLOW_UP_TITLE_LIMIT, {
+        field: 'task-follow-up',
+        recordId: taskId,
+      }) ||
       typeof dueAt !== 'string' ||
       !ZONED_TIME.test(dueAt) ||
       !Number.isFinite(Date.parse(dueAt)) ||

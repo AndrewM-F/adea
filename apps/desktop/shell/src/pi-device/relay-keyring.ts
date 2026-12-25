@@ -229,6 +229,25 @@ export async function relayApprovers(input: KeyringInput): Promise<PiRelayApprov
   }
 }
 
+/**
+ * Whether the workspace's devices seal the names they write: every machine in it opens them, as
+ * Adea says. A server without a relay or from before sealed names says no.
+ */
+export async function workspaceSealsNames(input: KeyringInput): Promise<boolean> {
+  const response = await cloudFetch(input.fetchImpl)(
+    `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring?approvers=1`,
+    { method: 'GET', headers: desktopHeaders(input) }
+  )
+  const answer = (await response.json().catch(() => null)) as {
+    code?: unknown
+    sealedNames?: unknown
+  } | null
+  // Null says Adea cannot tell now; no answer at all is a server from before sealed names.
+  if (response.ok && answer && answer.sealedNames !== null) return answer.sealedNames === true
+  if (response.status === 404 || answer?.code === 'relay_not_configured') return false
+  throw new Error('RELAY_KEYRING_UNAVAILABLE')
+}
+
 function ownsDeviceRequest(
   input: KeyringInput,
   approval: PiRelaySessionApproval,

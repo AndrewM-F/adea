@@ -9,6 +9,7 @@ import {
   listChannelsForUser,
   listChannelsForUserPage,
 } from '@adea-ai/db'
+import { storableText } from '@adea-ai/types'
 import { Clock, Effect } from 'effect'
 
 import {
@@ -114,9 +115,11 @@ function post(request: Request, { params }: Context) {
           !idempotencyKey ||
           idempotencyKey.length > 128 ||
           !['project', 'direct_agent', 'group'].includes(String(body.kind)) ||
-          typeof body.title !== 'string' ||
-          !body.title.trim() ||
-          body.title.length > 120 ||
+          (body.channelId !== undefined && !isConversationUuid(body.channelId)) ||
+          !storableText(body.title, 120, {
+            field: 'channel-title',
+            recordId: body.channelId as string | undefined,
+          }) ||
           (body.taskId !== undefined && !isConversationUuid(body.taskId))
         )
           return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
@@ -133,6 +136,7 @@ function post(request: Request, { params }: Context) {
                   projectId,
                   resolution.principal,
                   {
+                    ...(isConversationUuid(body.channelId) ? { channelId: body.channelId } : {}),
                     idempotencyKey,
                     ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
                     title: body.title as string,
@@ -152,8 +156,10 @@ function post(request: Request, { params }: Context) {
             // Only a new topic takes a project, and only by id; the database checks it is active.
             (body.projectId !== undefined &&
               (body.mode !== 'new_topic' || !isConversationUuid(body.projectId))) ||
+            // The default conversation has a fixed title and no id of the client's choosing.
+            (body.channelId !== undefined && body.mode !== 'new_topic') ||
             Object.keys(body).some(
-              (key) => !['kind', 'mode', 'agentId', 'projectId', 'title'].includes(key)
+              (key) => !['kind', 'mode', 'agentId', 'channelId', 'projectId', 'title'].includes(key)
             )
           )
             return yield* invalid()
@@ -169,6 +175,7 @@ function post(request: Request, { params }: Context) {
                     agentId,
                     resolution.principal,
                     {
+                      ...(isConversationUuid(body.channelId) ? { channelId: body.channelId } : {}),
                       idempotencyKey,
                       ...(isConversationUuid(body.projectId) ? { projectId: body.projectId } : {}),
                       title: body.title as string,

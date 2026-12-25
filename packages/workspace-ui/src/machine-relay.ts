@@ -586,6 +586,10 @@ export async function connectMachine(input: {
           inner: groupLeadContextSource({ client: input.client, workspaceId: input.workspaceId }),
         })(turn)
       },
+      jobTitles: {
+        sealer: () => input.client.nameSealer(input.workspaceId),
+        open: content.openField,
+      },
       // What a completed turn proposed to remember is opened here and waits for the person's review.
       onMemoryProposals: async (turn) => {
         const { fileAgentMemoryProposals } = await import('./agent-memory-relay')

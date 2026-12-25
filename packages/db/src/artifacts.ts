@@ -1,9 +1,11 @@
-import type {
-  ArtifactLocation,
-  ArtifactReferenceEvidence,
-  ArtifactSummary,
-  PrincipalRef,
-  UserPrincipalRef,
+import {
+  isSealedText,
+  parseSealedText,
+  type ArtifactLocation,
+  type ArtifactReferenceEvidence,
+  type ArtifactSummary,
+  type PrincipalRef,
+  type UserPrincipalRef,
 } from '@adea-ai/types'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 
@@ -16,7 +18,7 @@ import {
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { agents, artifacts, tasks, workspaceMemberships } from './schema'
 import type { JsonObject } from './schema'
-import { hashPayload } from './stable-hash'
+import { hashSealedPayload } from './sealed-text'
 import { appendWorkspaceEvent } from './transactions'
 import { isWorkspaceMember } from './workspace-membership'
 
@@ -33,6 +35,8 @@ export type ArtifactCreateInput = Readonly<{
   checksumSha256: string
   executionRef?: string
   filename: string
+  /** Chosen by the device that sealed the artifact's name, which the seal is bound to. */
+  id?: string
   location: ArtifactLocation
   mediaType: string
   provenance?: Readonly<Record<string, unknown>>
@@ -70,6 +74,8 @@ function isUnsafeOpaqueReference(value: string): boolean {
 
 function isSafeProvenance(value: unknown): boolean {
   if (value === null || typeof value === 'number' || typeof value === 'boolean') return true
+  // A sealed text is checked by its own shape: Adea cannot tell what it says.
+  if (isSealedText(value)) return parseSealedText(value) !== undefined
   if (typeof value === 'string')
     return !(
       value.startsWith('/') ||
@@ -329,11 +335,12 @@ export async function createArtifact(
     await requireSourcePrincipal(transaction, workspaceId, input.sourcePrincipal)
     await requireAssociations(transaction, workspaceId, principal, input)
     const normalized = normalizeInput(principal, input)
-    const createPayloadHash = hashPayload(normalized)
+    const createPayloadHash = hashSealedPayload(normalized)
     const [created] = await transaction
       .insert(artifacts)
       .values({
         ...normalized,
+        ...(input.id ? { id: input.id } : {}),
         createPayloadHash,
         externalHarnessId: normalized.location.externalHarnessId ?? null,
         locationRef: normalized.location.reference,

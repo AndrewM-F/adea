@@ -331,6 +331,8 @@ const runsAsJob = (task: TaskSummary) => Boolean(task.job && !JOB_ENDED.has(task
 const takeable = (task: TaskSummary, leadId: string, skip: ReadonlySet<string>) =>
   task.lifecycleState === 'queued' &&
   !runsAsJob(task) &&
+  // Its words did not open here: the placeholder shown for them is not work to do.
+  !task.unopened &&
   !skip.has(task.id) &&
   (!task.agentId || task.agentId === leadId)
 
@@ -374,7 +376,7 @@ export function nextDueFollowUp(
 ): Readonly<{ task: TaskSummary; followUp: TaskFollowUp }> | undefined {
   let found: Readonly<{ task: TaskSummary; followUp: TaskFollowUp }> | undefined
   for (const task of tasks) {
-    if (task.lifecycleState !== 'in_review' || skip.has(task.id)) continue
+    if (task.lifecycleState !== 'in_review' || task.unopened || skip.has(task.id)) continue
     if (task.agentId && task.agentId !== leadId) continue
     const followUp = scheduledTaskFollowUps(task.followUps).find((entry) => !held.has(entry.id))
     if (!followUp || Date.parse(followUp.dueAt) > at) continue
@@ -397,7 +399,7 @@ export function unfinishedFollowUp(
   stopped: ReadonlySet<string> = new Set()
 ): Readonly<{ task: TaskSummary; followUp: TaskFollowUp; intentId: string }> | undefined {
   for (const task of tasks) {
-    if (task.lifecycleState !== 'in_progress' || skip.has(task.id)) continue
+    if (task.lifecycleState !== 'in_progress' || task.unopened || skip.has(task.id)) continue
     if (task.agentId && task.agentId !== leadId) continue
     const last = (task.followUps ?? [])
       .filter((entry) => entry.state === 'fired' && entry.firedAt)
@@ -742,7 +744,10 @@ export function createTaskAgentRunner(options: {
   }
 
   async function latest(workspaceId: string, taskId: string) {
-    return (await options.client.getTask(workspaceId, taskId)).task
+    const { task } = await options.client.getTask(workspaceId, taskId)
+    // Its words are placeholders here, so nothing may be asked with them. A later pass reads again.
+    if (task.unopened) throw new Error('TASK_NOT_OPENED')
+    return task
   }
 
   /**

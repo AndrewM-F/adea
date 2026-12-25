@@ -72,6 +72,10 @@ const settle = async () => {
   for (let i = 0; i < 10; i++) await jest.advanceTimersByTimeAsync(0)
 }
 
+// The tasks were listed before the key arrived: one shows a placeholder.
+const listed = (queryKey: readonly unknown[]) =>
+  queryKey[2] === 'tasks' ? [{ id: 't', title: 'Private task', unopened: true }] : []
+
 function mount(setup: () => void) {
   const queryClient = new QueryClient()
   const invalidated: unknown[] = []
@@ -80,10 +84,11 @@ function mount(setup: () => void) {
     ['workspaces', 'ws', 'channels', 'list'],
     ['workspaces', 'ws', 'channels', 'channel-1', 'messages'],
     ['workspaces', 'ws', 'channels', 'channel-1', 'addressed-turns'],
+    ['workspaces', 'ws', 'tasks', 'list'],
   ] as const
   queryClient.invalidateQueries = ((filters: {
     queryKey?: unknown
-    predicate?: (query: { queryKey: readonly unknown[] }) => boolean
+    predicate?: (query: { queryKey: readonly unknown[]; state: { data: unknown } }) => boolean
   }) => {
     invalidated.push(filters.queryKey)
     // Without a predicate the key is a prefix, as in Solid Query.
@@ -91,7 +96,7 @@ function mount(setup: () => void) {
     refetched.push(
       ...cached.filter(
         (queryKey) =>
-          filters.predicate?.({ queryKey }) ??
+          filters.predicate?.({ queryKey, state: { data: listed(queryKey) } }) ??
           prefix.every((part, index) => queryKey[index] === part)
       )
     )
@@ -190,11 +195,15 @@ test('connects the workspace machine on its own and publishes what it resolved',
   expect(machineSelection('ws-virtual-first')?.choice?.machine?.name).toBe('Desk')
   // Sealed messages, and the model reads that ran before the machine's drivers were in place.
   expect(invalidated).toEqual([
-    ['workspaces', 'ws-virtual-first', 'channels'],
+    ['workspaces', 'ws-virtual-first'],
     ['workspaces', 'ws-virtual-first', 'model-connections'],
   ])
-  // Only message pages hold sealed bodies; the list and addressed turns are not refetched.
-  expect(refetched).toEqual([['workspaces', 'ws', 'channels', 'channel-1', 'messages']])
+  // Only message pages hold sealed bodies, and only a list with a name that did not open is read
+  // again; the other list and the addressed turns are not.
+  expect(refetched).toEqual([
+    ['workspaces', 'ws', 'channels', 'channel-1', 'messages'],
+    ['workspaces', 'ws', 'tasks', 'list'],
+  ])
   dispose()
 })
 
@@ -392,7 +401,7 @@ test('serves a workspace this machine hosts with no account, no relay and no pre
   expect(machineSelection('ws-local')?.choice?.machine?.name).toBe('This computer')
   expect(machineSelection('ws-local')?.choice?.reason).toBe('this_machine')
   expect(invalidated).toEqual([
-    ['workspaces', 'ws-local', 'channels'],
+    ['workspaces', 'ws-local'],
     ['workspaces', 'ws-local', 'model-connections'],
   ])
   await jest.advanceTimersByTimeAsync(20)

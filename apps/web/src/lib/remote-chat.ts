@@ -8,6 +8,7 @@ import { conversationDisplayLabel, stopRepliesIn } from '@adea-ai/workspace-ui/w
 
 import { remoteClient } from './remote-client'
 import { RemoteSignedOutError } from './remote-machines'
+import { remoteNames } from './remote-names'
 
 /** One conversation as the remote chat list shows it. */
 export type RemoteConversation = Readonly<{
@@ -51,7 +52,7 @@ export function remoteConversations(
         title: agentById.has(channel.agentId ?? '')
           ? conversationDisplayLabel(channel, agentById)
           : channel.title,
-        savedTitle: channel.title,
+        savedTitle: channel.unopened ? '' : channel.title,
         kind: channel.kind,
         updatedAt: channel.updatedAt,
         version: channel.version,
@@ -97,7 +98,11 @@ export async function loadRemoteConversations(): Promise<RemoteConversation[]> {
     const listed = await Promise.all(
       workspaces.map(async (workspace) => {
         const [channels, agents, readState] = await Promise.all([
-          orLast(lastChannels, workspace.id, client.listChannels(workspace.id)),
+          orLast(
+            lastChannels,
+            workspace.id,
+            remoteNames.opened(workspace, () => client.listChannels(workspace.id))
+          ),
           orLast(lastAgents, workspace.id, client.listAgents(workspace.id)),
           // Never read, the list still opens; nothing in that workspace shows as unread.
           orLast(
@@ -208,11 +213,13 @@ export function renameRemoteConversation(
   title: string
 ): Promise<void> {
   return atCurrentVersion(conversation, (version) =>
-    remoteClient().updateChannel(
-      conversation.workspaceId,
-      conversation.channelId,
-      { title },
-      version
+    remoteNames.named({ id: conversation.workspaceId }, () =>
+      remoteClient().updateChannel(
+        conversation.workspaceId,
+        conversation.channelId,
+        { title },
+        version
+      )
     )
   )
 }

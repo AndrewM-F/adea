@@ -67,6 +67,7 @@ import {
 import {
   relayApprovers,
   relayOwnMachinesReady,
+  relaySealedNamesReady,
   relayKeyringAnchor,
   verifiedRelayKeyring,
   verifiedStoredRelayKeyring,
@@ -104,6 +105,11 @@ export type RelayRouteDependencies = Readonly<{
 class RelayAccessRefused extends Data.TaggedError('RelayAccessRefused')<{
   readonly response: Response
 }> {}
+/**
+ * The worker has no relay binding, so no workspace here has a keyring: 503 `relay_not_configured`
+ * to a client that asks what its machines can do.
+ */
+class RelayNotConfigured extends Data.TaggedError('RelayNotConfigured')<{}> {}
 /** The worker has no relay binding, or the relay object did not answer 200 or 204: 503. */
 class RelayServiceUnavailable extends Data.TaggedError('RelayServiceUnavailable')<{}> {}
 /**
@@ -115,6 +121,7 @@ class RelayPublicationWithheld extends Data.TaggedError('RelayPublicationWithhel
 }> {}
 export type RelayFailure =
   | RelayAccessRefused
+  | RelayNotConfigured
   | RelayServiceUnavailable
   | RelayPublicationWithheld
   | WorkspaceRouteGuardRefused
@@ -133,6 +140,8 @@ function relayFailureResponse(error: RelayFailure, request: Request): Response {
       return workspaceUnavailableResponse(request, 401)
     case 'WorkspaceRouteUnavailable':
       return workspaceUnavailableResponse(request)
+    case 'RelayNotConfigured':
+      return workspaceUnavailableResponse(request, 503, 'relay_not_configured')
     case 'RelayServiceUnavailable':
       return workspaceUnavailableResponse(request, 503)
     case 'WorkspaceRouteInvalidRequest':
@@ -925,7 +934,8 @@ function verifiedKeyringAndAnchorEffect(
  * The devices that can approve a request in this workspace now, by name: every manager of the
  * verified keyring that is still paired. A machine or session waiting for approval shows them, so
  * its person knows where to look ("Approve on any of: MacBook Pro, omarchy"). `ownMachines` says a
- * plain member's own computer can be listed too (`relayOwnMachinesReady`). The keyring read
+ * plain member's own computer can be listed too (`relayOwnMachinesReady`), and `sealedNames` whether
+ * the workspace's devices seal the names they write (`relaySealedNamesReady`). The keyring read
  * passes the keyring it already read (adea#324): reading it from the relay object a second time
  * cost a Durable Object round trip and a second parse on every waiting device's poll.
  */
@@ -946,6 +956,9 @@ function workspaceApproversEffect(
       return {
         approvers: relayApprovers(nodes, keyring, anchor, presence),
         ...(relayOwnMachinesReady(nodes, keyring) ? { ownMachines: true as const } : {}),
+        // Null is "it cannot be told now": a keyring is stored that does not verify. Answering no
+        // would have a device write a private name readable.
+        sealedNames: fields && !keyring ? null : relaySealedNamesReady(nodes, keyring),
       }
     })
   )
@@ -1093,6 +1106,11 @@ export const handlePiDeviceRelayKeyringReadProgram = (
     Effect.gen(function* () {
       const url = new URL(request.url)
       const recipient = url.searchParams.get('recipient')
+      if (
+        url.searchParams.get('approvers') === '1' &&
+        !(dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY)
+      )
+        return yield* Effect.fail(new RelayNotConfigured())
       const access = yield* relayAccessRoute(
         request,
         params.workspaceId,
@@ -1118,7 +1136,7 @@ export const handlePiDeviceRelayKeyringReadProgram = (
       const approvers =
         url.searchParams.get('approvers') === '1'
           ? yield* workspaceApproversEffect(access, params.workspaceId, keyring).pipe(
-              Effect.catchDefect(() => Effect.succeed({ approvers: [] }))
+              Effect.catchDefect(() => Effect.succeed({ approvers: [], sealedNames: null }))
             )
           : {}
       if (!keyring)
@@ -1881,13 +1899,13 @@ export const handleLeadTurnRelayProgram = (
           operation === 'progress'
             ? afterSequence !== null && (yield* service.progress(scope, afterSequence, record))
             : operation === 'children'
-              ? page && (yield* service.children(scope, page, record))
+              ? page && (yield* service.children(scope, page, record, body.titles))
               : operation === 'child-target'
                 ? delegationId && (yield* service.childTarget(scope, delegationId))
                 : operation === 'child-cancel'
                   ? delegationId && (yield* service.childCancel(scope, delegationId))
                   : operation === 'child-publication'
-                    ? yield* service.publishChildren(scope)
+                    ? yield* service.publishChildren(scope, body.titles)
                     : operation === 'status'
                       ? { leadTurn: yield* service.status(scope, record) }
                       : { leadTurn: yield* service[operation](scope) }

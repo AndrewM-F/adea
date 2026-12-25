@@ -1,13 +1,15 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import {
   LEAD_JOB_MOVES,
   TASK_LEAD_JOB_DELEGATION,
   TASK_LEAD_JOB_STATES,
   applyTaskFollowUp,
+  isSealedText,
   leadJobLifecycle,
   leadJobTitle,
   settleTaskFollowUps,
+  storableText,
   type TaskFollowUpCommand,
   type TaskKind,
   type TaskLeadJobState,
@@ -51,7 +53,7 @@ import {
   taskMutations,
   tasks,
 } from './schema'
-import { hashPayload } from './stable-hash'
+import { hashSealedPayload, unseals } from './sealed-text'
 import { isWorkspaceMember } from './workspace-membership'
 
 export type TaskCommand = Readonly<{
@@ -63,6 +65,11 @@ export type TaskCommand = Readonly<{
    * they edit (ADR 0012). It is checked with the write, against the project the task is in then.
    */
   projectEditorOnly?: boolean
+  /**
+   * Set for a client that opens sealed texts. Any other may not start a task whose words are
+   * sealed: its runner would ask the agent to work on the placeholder it was shown.
+   */
+  readsSealedText?: boolean
   requestId: string
 }>
 
@@ -77,6 +84,8 @@ export type TaskCreateInput = Readonly<{
     threadRootMessageId?: string
   }>
   dependencyIds?: readonly string[]
+  /** Chosen by the device that sealed the task's text, which the seal is bound to. */
+  id?: string
   kind?: TaskKind
   objective?: string
   objectiveContentRefId?: string
@@ -310,6 +319,13 @@ function requireExpectedVersion(row: TaskRow, command: TaskCommand) {
     throw new Error('Task version conflict')
 }
 
+/** A client that shows a sealed task as a placeholder must be updated before it runs one. */
+function requireReadableWork(row: TaskRow, command: TaskCommand, followUpId?: string) {
+  const asked = row.followUps.find(({ id }) => id === followUpId)?.title
+  if (!command.readsSealedText && [row.title, row.objective, asked].some(isSealedText))
+    throw new Error('Task unavailable')
+}
+
 function requireUpdated(row: TaskRow | undefined): TaskRow {
   if (!row) throw new Error('Task version conflict')
   return row
@@ -341,7 +357,7 @@ async function runMutation(
 ): Promise<TaskSummary> {
   if (!command.idempotencyKey.trim() || !command.requestId.trim())
     throw new Error('Task command metadata invalid')
-  const payloadHash = hashPayload(payload)
+  const payloadHash = hashSealedPayload(payload)
   const [reservation] = await transaction
     .insert(taskMutations)
     .values({
@@ -549,6 +565,8 @@ export async function createTask(
   input: TaskCreateInput,
   command: TaskCommand
 ): Promise<TaskSummary> {
+  // A retry may come with another id for the same task; the first one stands.
+  const { id, ...payload } = input
   return database.transaction(async (transaction) => {
     await requireMembership(transaction, workspaceId, principal)
     return runMutation(
@@ -557,7 +575,7 @@ export async function createTask(
       principal,
       'task.create',
       'task.created',
-      input,
+      payload,
       command,
       async () => {
         if (Boolean(input.objective?.trim()) === Boolean(input.objectiveContentRefId))
@@ -597,6 +615,7 @@ export async function createTask(
           .insert(tasks)
           .values({
             agentId: input.agentId ?? null,
+            ...(id ? { id } : {}),
             artifactRefs,
             ...conversation,
             controlPlaneExecutionRef: input.controlPlaneExecutionRef?.trim() || null,
@@ -791,6 +810,8 @@ export async function updateTask(
     { ...input },
     command,
     async (transaction, row) => {
+      if (unseals(row.title, input.title) || unseals(row.objective, input.objective))
+        throw new Error('Task version conflict')
       const [updated] = await transaction
         .update(tasks)
         .set({
@@ -942,6 +963,7 @@ async function transitionTask(
       }
       if (!valid[row.lifecycleState].includes(target))
         throw new Error('Invalid Task lifecycle transition')
+      if (target === 'in_progress') requireReadableWork(row, command)
       // A task that is done or dropped has nothing left to check.
       const followUps = settleTaskFollowUps(row.followUps, target)
       const [updated] = await transaction
@@ -1209,6 +1231,7 @@ export async function setTaskFollowUp(
     { followUp },
     command,
     async (transaction, row) => {
+      if (followUp.op === 'fire') requireReadableWork(row, command, followUp.followUpId)
       const now = new Date()
       const outcome = applyTaskFollowUp(row, followUp, {
         id: randomUUID(),
@@ -1293,7 +1316,41 @@ export type LeadJobObservation = Readonly<{
   state: TaskLeadJobState
   /** The job's own short title, when the runtime gives one; else the role names it. */
   title?: string
+  /** The same, sealed on the person's device for the Task `leadJobTaskId` names. */
+  sealed?: LeadJobSealedNames
 }>
+
+export type LeadJobSealedNames = Readonly<{ title: string; objective: string }>
+
+/** The Task of a job, derived from it so that a device can seal the job's title for it first. */
+export function leadJobTaskId(workspaceId: string, delegationId: string): string {
+  const hex = createHash('sha256').update(`lead-job\n${workspaceId}\n${delegationId}`).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+/** The names a device sealed for one job, or undefined when they are not that job's. */
+export function leadJobSealedNames(
+  workspaceId: string,
+  delegationId: string,
+  value: unknown
+): LeadJobSealedNames | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { title, objective } = value as Record<string, unknown>
+  const recordId = leadJobTaskId(workspaceId, delegationId)
+  return isSealedText(title) &&
+    isSealedText(objective) &&
+    storableText(title, 200, { field: 'task-title', recordId }) &&
+    storableText(objective, 200, { field: 'task-objective', recordId })
+    ? { title, objective }
+    : undefined
+}
+
+/** What a job's Task is named: as sealed for it, or readable. */
+function leadJobNames(taskId: string, workspaceId: string, job: LeadJobObservation) {
+  if (job.sealed && taskId === leadJobTaskId(workspaceId, job.delegationId)) return job.sealed
+  const title = leadJobTitle(job)
+  return { title, objective: title }
+}
 
 /** States a job never leaves (`manual_intervention` it does: the person lets it go on). */
 const ENDED_JOB: ReadonlySet<TaskLeadJobState> = new Set(['completed', 'failed', 'cancelled'])
@@ -1312,9 +1369,8 @@ function leadJobChange(
     row.lifecycleState !== target &&
     LEAD_JOB_MOVES[row.lifecycleState].includes(target)
   const retitle =
-    job.title !== undefined &&
     row.title === leadJobTitle({ role: row.leadRole ?? job.role }) &&
-    row.title !== leadJobTitle(job)
+    row.title !== leadJobNames(row.id, row.workspaceId, job).title
   return move || retitle || row.leadJobState !== job.state ? { move, retitle } : null
 }
 
@@ -1386,8 +1442,10 @@ export async function recordLeadJobTasks(
           .insert(tasks)
           .values(
             unseen.map((job) => {
-              const title = leadJobTitle(job)
+              const id = leadJobTaskId(workspaceId, job.delegationId)
               return {
+                id,
+                ...leadJobNames(id, workspaceId, job),
                 agentId: turn.agentId,
                 channelId: turn.channelId,
                 controlPlaneExecutionRef: job.childExecutionId,
@@ -1399,9 +1457,7 @@ export async function recordLeadJobTasks(
                 leadRole: job.role,
                 lifecycleState: leadJobLifecycle(job.state),
                 messageId: turn.messageId,
-                objective: title,
                 projectId: turn.projectId,
-                title,
                 workspaceId,
               }
             })
@@ -1429,7 +1485,6 @@ export async function recordLeadJobTasks(
       const change = leadJobChange(row, job)
       if (!change) continue
       const { move, retitle } = change
-      const title = retitle ? leadJobTitle(job) : row.title
       const followUps = move ? settleTaskFollowUps(row.followUps, target) : undefined
       const [updated] = await transaction
         .update(tasks)
@@ -1437,7 +1492,7 @@ export async function recordLeadJobTasks(
           leadJobState: job.state,
           ...(move ? { lifecycleState: target } : {}),
           ...(followUps ? { followUps } : {}),
-          ...(retitle ? { objective: title, title } : {}),
+          ...(retitle ? leadJobNames(row.id, workspaceId, job) : {}),
           updatedAt: new Date(),
           version: row.version + 1,
         })

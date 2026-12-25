@@ -143,7 +143,7 @@ export function groupLeadContextSource(input: {
       : [...page.messages, trigger]
     return groupLeadContextJson({
       channelId: channel.id,
-      ...(channel.title ? { title: channel.title } : {}),
+      ...(channel.title && !channel.unopened ? { title: channel.title } : {}),
       triggerMessageId: trigger.id,
       agentId,
       addresserUserId: trigger.sender.userId,

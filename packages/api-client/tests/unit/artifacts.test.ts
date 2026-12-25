@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { AgentHqApiClient } from '../../src'
+import { sealedNamesAnswer } from '../fixtures/sealed-names'
 
 describe('Artifact API client', () => {
   test('uses authorized metadata routes without embedding location credentials', async () => {
@@ -8,6 +9,8 @@ describe('Artifact API client', () => {
     const client = new AgentHqApiClient({
       baseUrl: '/api',
       fetchImpl: async (input, init) => {
+        const asked = sealedNamesAnswer(input)
+        if (asked) return asked
         requests.push(new Request(`https://test${input}`, init))
         return Response.json({ artifact: { id: 'artifact-1' } })
       },

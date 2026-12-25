@@ -134,6 +134,7 @@ import {
 } from './schema'
 import { leadTurnIntents } from './schema/lead-turns'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
+import { storableChannelTitle } from './sealed-text'
 import { appendWorkspaceEvent, inTransaction } from './transactions'
 
 type Database = AgentHqDatabase | AgentHqTransaction
@@ -864,9 +865,13 @@ export async function createGroupChannelWithGrants(
 ): Promise<{ channel: ChannelSummary; roster: readonly GroupAdmission[] }> {
   const idempotencyKey = input.idempotencyKey.trim()
   const title = input.title.trim()
-  if (!idempotencyKey || idempotencyKey.length > 128 || !title || input.title.length > 120)
-    throw new Error('Invalid group request')
   const channelId = input.channelId ?? randomUUID()
+  if (
+    !idempotencyKey ||
+    idempotencyKey.length > 128 ||
+    !storableChannelTitle(title, input.channelId)
+  )
+    throw new Error('Invalid group request')
   const validation = validateGroupCreation({
     candidates: input.candidates,
     groupId: channelId,

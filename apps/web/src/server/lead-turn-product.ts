@@ -16,6 +16,7 @@ import {
   requestLeadTurnCancellation,
   publishLeadTurnResult,
   publishLeadChildTerminal,
+  leadJobSealedNames,
   recordLeadJobTasks,
 } from '@adea-ai/db'
 import {
@@ -54,6 +55,17 @@ const principal = (
   kind: 'user' as const,
   userId: scope.userId,
 })
+/** What the session sealed one job's title as, when it did for this job. */
+function sealedNamesOf(workspaceId: string, delegationId: string, titles: unknown) {
+  if (typeof titles !== 'object' || titles === null || !Object.hasOwn(titles, delegationId))
+    return {}
+  const sealed = leadJobSealedNames(
+    workspaceId,
+    delegationId,
+    (titles as Record<string, unknown>)[delegationId]
+  )
+  return sealed ? { sealed } : {}
+}
 export function createLeadTurnProductEffect(
   database: AgentHqDatabase,
   dependencies: LeadTurnProductDependencies = {}
@@ -340,7 +352,9 @@ export function createLeadTurnProductEffect(
   const children = (
     scope: { workspaceId: string; intentId: string; userId: string },
     query?: Parameters<typeof service.children>[1],
-    record?: TurnRecord
+    record?: TurnRecord,
+    /** The jobs' titles as the session sealed them, by delegation; see `leadJobSealedNames`. */
+    titles?: unknown
   ) =>
     Effect.gen(function* () {
       const observed = yield* service.children(scope, query, seedOf(record))
@@ -359,6 +373,7 @@ export function createLeadTurnProductEffect(
                 role: child.role,
                 state: child.state,
                 ...(child.title ? { title: child.title } : {}),
+                ...sealedNamesOf(scope.workspaceId, child.delegationId, titles),
               }))
             )
             if (!changed) return
@@ -420,7 +435,10 @@ export function createLeadTurnProductEffect(
         return yield* readTurn(scope)
       }),
     /** Explicit reconciler: retained CP terminal evidence is independently delivered to Adea. */
-    publishChildren(scope: { workspaceId: string; intentId: string; userId: string }) {
+    publishChildren(
+      scope: { workspaceId: string; intentId: string; userId: string },
+      titles?: unknown
+    ) {
       return Effect.gen(function* () {
         const adapter = dependencies.adapter
         if (!adapter?.children || !adapter.childPublicationCurrent)
@@ -442,10 +460,12 @@ export function createLeadTurnProductEffect(
         let totalChildren: number | undefined
         const seen = new Set<string>()
         for (;;) {
-          const observed = yield* children(scope, {
-            limit: 256,
-            ...(after ? { after } : {}),
-          })
+          const observed = yield* children(
+            scope,
+            { limit: 256, ...(after ? { after } : {}) },
+            undefined,
+            titles
+          )
           const page = observed.childObservations
           const parent = observed.leadTurn
           if (

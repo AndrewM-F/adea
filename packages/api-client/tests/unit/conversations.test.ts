@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { AgentHqApiClient } from '../../src'
 import { machineContent } from '../fixtures/machine-content'
+import { sealedNamesAnswer } from '../fixtures/sealed-names'
 
 describe('conversation API client', () => {
   test('starts distinct topics with caller retry keys while default opening stays separate', async () => {
@@ -9,6 +10,8 @@ describe('conversation API client', () => {
     const client = new AgentHqApiClient({
       baseUrl: '/api',
       fetchImpl: async (input, init) => {
+        const asked = sealedNamesAnswer(input)
+        if (asked) return asked
         requests.push(new Request(`https://test${input}`, init))
         return Response.json({ channel: { id: 'topic-1' } })
       },
@@ -75,6 +78,8 @@ describe('conversation API client', () => {
     const client = new AgentHqApiClient({
       baseUrl: '/api',
       fetchImpl: async (input, init) => {
+        const asked = sealedNamesAnswer(input)
+        if (asked) return asked
         requests.push(new Request(`https://test${input}`, init))
         return Response.json({ channel: { id: 'channel-1' }, message: { id: 'message-1' } })
       },

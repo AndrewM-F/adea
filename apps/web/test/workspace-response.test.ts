@@ -4,7 +4,9 @@ import {
   agentRevisionConflictResponse,
   projectConflictResponse,
   workspaceInvalidRequestResponse,
+  readsSealedText,
   workspaceJsonResponse,
+  workspaceStoredJsonResponse,
   workspaceStreamResponse,
   workspaceUnavailableResponse,
 } from '../src/server/workspace-response'
@@ -49,6 +51,44 @@ describe('workspace response credentials', () => {
     )
     expect(desktop.headers.get('set-cookie')).toBeNull()
     expect(desktop.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:1420')
+  })
+})
+
+const asking = (accept?: string) =>
+  new Request('http://localhost/api/v1/workspaces/w/tasks', {
+    headers: accept ? { accept } : {},
+  })
+
+describe('sealed names', () => {
+  const task = '33333333-3333-4333-8333-333333333333'
+  const title = `adea-sealed:1:task-title:${task}:1:${'n'.repeat(16)}:Y2FuYXJ5`
+
+  test('go as stored to a client that opens them, and as placeholders to an older one', async () => {
+    const answer = (accept?: string) =>
+      workspaceJsonResponse({ task: { id: task, title } }, resolution, asking(accept), {
+        status: 201,
+        headers: { 'cache-control': 'no-store' },
+      })
+    const current = answer('application/json;adea-sealed-text=1')
+    expect(await current.json()).toEqual({ task: { id: task, title } })
+    for (const accept of [
+      undefined,
+      '*/*',
+      'application/json',
+      'application/json;adea-sealed-text=10',
+    ]) {
+      const older = answer(accept)
+      expect(older.status).toBe(201)
+      expect(older.headers.get('cache-control')).toBe('no-store')
+      expect(older.headers.get('content-type')).toContain('application/json')
+      expect(await older.json()).toEqual({ task: { id: task, title: 'Private task' } })
+    }
+    expect(readsSealedText(asking('text/html, application/json; adea-sealed-text=1'))).toBe(true)
+  })
+
+  test('stay sealed in an export, whoever downloads it', async () => {
+    const response = workspaceStoredJsonResponse({ title }, resolution, asking('application/json'))
+    expect(await response.json()).toEqual({ title })
   })
 })
 

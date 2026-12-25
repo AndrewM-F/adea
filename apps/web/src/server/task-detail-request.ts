@@ -1,5 +1,6 @@
 import type { ApiTaskUpdateInput } from '@adea-ai/api-client'
 import { getTaskForUser, updateTask } from '@adea-ai/db'
+import { storableText } from '@adea-ai/types'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from './database'
@@ -61,11 +62,12 @@ export function taskUpdateProgram(
         !input ||
         !Object.keys(input).length ||
         (input.title !== undefined &&
-          (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 200)) ||
+          !storableText(input.title, 200, { field: 'task-title', recordId: taskId })) ||
         (input.objective !== undefined &&
-          (typeof input.objective !== 'string' ||
-            !input.objective.trim() ||
-            input.objective.length > 20_000)) ||
+          !storableText(input.objective, 20_000, {
+            field: 'task-objective',
+            recordId: taskId,
+          })) ||
         (input.objectiveContentRefId !== undefined && !isUuid(input.objectiveContentRefId)) ||
         (input.objective !== undefined && input.objectiveContentRefId !== undefined) ||
         (input.priority !== undefined && !priorities.includes(input.priority)) ||

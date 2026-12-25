@@ -1,3 +1,5 @@
+import { withSealedTextPlaceholders } from '@adea-ai/types'
+
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import {
   desktopTrustedOrigins,
@@ -46,8 +48,33 @@ function withSessionHeaders(
   return withDesktopWorkspaceCors(response, request)
 }
 
+/** Whether the client opens sealed names and texts itself (`SEALED_TEXT_ACCEPT`). */
+export function readsSealedText(request: Request): boolean {
+  return /;\s*adea-sealed-text=1(?:\s*[;,]|\s*$)/.test(request.headers.get('accept') ?? '')
+}
+
+/**
+ * A JSON answer. A client from before sealed names, such as an older desktop app, would show a
+ * sealed text as it is stored, so it is given a placeholder in its place.
+ */
+function sealedTextAwareJson(payload: unknown, request: Request, init?: ResponseInit) {
+  if (readsSealedText(request)) return Response.json(payload, init)
+  const { headers } = Response.json(null, init)
+  return new Response(withSealedTextPlaceholders(JSON.stringify(payload)), { ...init, headers })
+}
+
 export function workspaceJsonResponse<T>(
   payload: T,
+  resolution: WorkspacePrincipalResolution,
+  request: Request,
+  init?: ResponseInit
+) {
+  return withSessionHeaders(sealedTextAwareJson(payload, request, init), resolution, request)
+}
+
+/** A workspace's records exactly as Adea stores them, as its export carries them. */
+export function workspaceStoredJsonResponse(
+  payload: unknown,
   resolution: WorkspacePrincipalResolution,
   request: Request,
   init?: ResponseInit
@@ -85,9 +112,13 @@ export function workspaceStreamResponse(
   )
 }
 
-export function workspaceUnavailableResponse(request: Request, status = 404) {
+export function workspaceUnavailableResponse(
+  request: Request,
+  status = 404,
+  code = 'workspace_unavailable'
+) {
   return withDesktopWorkspaceCors(
-    Response.json({ code: 'workspace_unavailable', message: 'Workspace unavailable' }, { status }),
+    Response.json({ code, message: 'Workspace unavailable' }, { status }),
     request
   )
 }

@@ -5,7 +5,7 @@ import {
   type ContentKey,
   type ContentSeal,
 } from '@adea-ai/runtime-gateway-protocol/content-key'
-import { rememberOpened } from './opened-bodies.js'
+import { rememberOpened, rememberRecords } from './opened-bodies.js'
 import type { createRelaySession } from './relay-session.js'
 
 /**
@@ -19,12 +19,22 @@ export function createRelayContent(options: {
   workspaceId: string
 }) {
   let keys: Promise<readonly ContentKey[]> | undefined
+  let refreshing: Promise<readonly ContentKey[]> | undefined
   const load = (refresh = false) => {
-    if (!keys || refresh)
-      keys = options.session.contentKeys().catch((error: unknown) => {
-        keys = undefined
-        throw error
-      })
+    // One read answers everything that asks while it is under way: a list can hold many seals.
+    if (refreshing) return refreshing
+    if (!keys || refresh) {
+      const reading = options.session
+        .contentKeys()
+        .catch((error: unknown) => {
+          keys = undefined
+          throw error
+        })
+        .finally(() => {
+          if (refreshing === reading) refreshing = undefined
+        })
+      keys = refreshing = reading
+    }
     return keys
   }
   async function key(ckv?: number) {
@@ -37,6 +47,15 @@ export function createRelayContent(options: {
   }
   const openBody = rememberOpened(async ({ ckv, nonce, ciphertext, ...binding }) =>
     openContent(await key(ckv), binding, { ckv, nonce, ciphertext })
+  )
+  const openRecord = rememberRecords((recordId, field, { ckv, nonce, ciphertext }) =>
+    key(ckv).then((found) =>
+      openContent(
+        found,
+        { workspaceId: options.workspaceId, messageId: recordId, field },
+        { ckv, nonce, ciphertext }
+      )
+    )
   )
   async function sealField(
     messageId: string,
@@ -89,6 +108,8 @@ export function createRelayContent(options: {
         ...(await sealField(recordId, field, text)),
       }
     },
+    /** Opens a text of `sealRecord`'s, once for as often as lists show it. */
+    openRecord,
     /** Opens a body Adea stores sealed; it must be bound to this workspace. */
     async open(body: SealedMessageBody): Promise<string> {
       if (body.workspaceId !== options.workspaceId) throw new Error('RELAY_CONTENT_FOREIGN')

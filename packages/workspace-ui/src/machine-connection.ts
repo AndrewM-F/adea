@@ -1,5 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { channelQueryKeys, messageKeyChannel } from '@adea-ai/data'
+import { messageKeyChannel } from '@adea-ai/data'
 import { modelConnectionsQueryKeys } from '@adea-ai/data/model-connections'
 import { useQueryClient } from '@tanstack/solid-query'
 import { notifyInfo } from '@adea-ai/app-ui/lib/notify'
@@ -22,6 +22,7 @@ import {
 import { createMembershipHintFlight } from './membership-hint-flight'
 import { publishAccountPeerLink } from './account-peer-link'
 import type { SelfRelaySessionService } from './platform'
+import { holdsUnopened } from './unopened-names'
 
 /**
  * The one machine a local workspace runs on: this one, always present. It reads online only while
@@ -226,12 +227,13 @@ export function createMachineConnection(options: {
     })
   })
   if (stopLocalRoute) onCleanup(stopLocalRoute)
-  // Only message pages hold sealed bodies that a newly arrived content key opens. The channel list,
-  // transcripts and addressed turns read the same either way, so they are left alone.
-  const refetchSealedMessages = (workspaceId: string) =>
+  // A newly arrived content key opens the bodies of message pages, and the names in any list that
+  // was read before it (`unopened`). Everything else reads the same either way and is left alone.
+  const refetchSealed = (workspaceId: string) =>
     queryClient.invalidateQueries({
-      queryKey: channelQueryKeys.all(workspaceId),
-      predicate: (query) => messageKeyChannel(query.queryKey) !== undefined,
+      queryKey: ['workspaces', workspaceId],
+      predicate: (query) =>
+        messageKeyChannel(query.queryKey) !== undefined || holdsUnopened(query.state.data),
     })
   // Model reads that ran before the machine's drivers were registered failed with "machine not
   // connected" and are never retried on their own: read them again once the drivers are in place,
@@ -256,7 +258,7 @@ export function createMachineConnection(options: {
       if (!workspaceId) return
       void connectLocalMachine(options.client, workspaceId).then((connected) => {
         if (!connected) return
-        void refetchSealedMessages(workspaceId)
+        void refetchSealed(workspaceId)
         void refetchModels(workspaceId)
       })
     }
@@ -496,7 +498,7 @@ export function createMachineConnection(options: {
               key: `machine-auto-picked:${workspaceId}`,
             })
           publishSyncedLibrary(workspaceId, connection.synced)
-          if (connection.historyOpens) void refetchSealedMessages(workspaceId)
+          if (connection.historyOpens) void refetchSealed(workspaceId)
           if (connection.choice?.machine) void refetchModels(workspaceId)
         })
         .catch(() => settleAttempt(false))

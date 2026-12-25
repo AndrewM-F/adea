@@ -862,7 +862,10 @@ describe('relay queued', () => {
     const gone = await queuedRoute.DELETE!({ request: send('DELETE', path), params: queuedParams })
     expect(await snapshot(gone)).toMatchObject({ body: unavailable, status: 404 })
     objectReply = () => text(200, '')
-    const other = await queuedRoute.DELETE!({ request: send('DELETE', path), params: queuedParams })
+    const other = await queuedRoute.DELETE!({
+      request: send('DELETE', path),
+      params: queuedParams,
+    })
     expect(await snapshot(other)).toMatchObject({ body: unavailable, status: 503 })
   })
 
@@ -916,6 +919,8 @@ describe('relay keyring', () => {
       body: {
         keyring: null,
         approvers: [{ deviceId: NODE.controlPlaneRuntimeNodeRefId, name: 'Desk' }],
+        // No keyring is a plain no: there is no key to seal a name with.
+        sealedNames: false,
       },
       status: 200,
     })
@@ -938,6 +943,8 @@ describe('relay keyring', () => {
         keyring: { revision: 3, workspaceId: CP_WORKSPACE },
         // This stub keyring is unsigned, so the anchor machine alone can approve.
         approvers: [{ deviceId: NODE.controlPlaneRuntimeNodeRefId, name: 'Desk' }],
+        // And whether names are sealed cannot be told, which is not a no.
+        sealedNames: null,
       },
       status: 200,
     })
@@ -945,6 +952,17 @@ describe('relay keyring', () => {
     const reads = callsNamed('relayObject').map(({ args }) => args[1])
     expect(reads.filter((read) => read === '/keyring')).toEqual(['/keyring'])
     expect(reads.toSorted()).toEqual(['/keyring', '/presence'])
+  })
+
+  test('says that a server without a relay has no keyring, only to a read that asks for approvers', async () => {
+    failures.set('noNamespace', true)
+    const asked = await keyringRoute.GET!({ request: send('GET', `${path}?approvers=1`), params })
+    expect(await snapshot(asked)).toMatchObject({
+      body: { code: 'relay_not_configured' },
+      status: 503,
+    })
+    const plain = await keyringRoute.GET!({ request: send('GET', path), params })
+    expect(await snapshot(plain)).toMatchObject({ body: unavailable, status: 503 })
   })
 
   test('publishes the keyring: 202 when no machine is connected, the machine answer otherwise', async () => {
@@ -1214,7 +1232,10 @@ describe('relay session approvals', () => {
     })
     expect(await snapshot(refused)).toMatchObject({ body: invalid, status: 400 })
     objectReply = () => text(429, '')
-    const full = await approvalsRoute.POST!({ request: send('POST', path, { body: '{}' }), params })
+    const full = await approvalsRoute.POST!({
+      request: send('POST', path, { body: '{}' }),
+      params,
+    })
     expect(await snapshot(full)).toMatchObject({
       body: { code: 'RELAY_APPROVALS_FULL' },
       status: 429,
@@ -1490,7 +1511,10 @@ describe('relay lead intent', () => {
       await snapshot(
         await leadIntentRoute.GET!({ request: send('GET', path), params: intentParams })
       )
-    ).toMatchObject({ body: { conversationRef: asked, triggerMessageId: 'asked-by' }, status: 200 })
+    ).toMatchObject({
+      body: { conversationRef: asked, triggerMessageId: 'asked-by' },
+      status: 200,
+    })
   })
 
   test('answers 404 for an invalid intent id, a fenced turn, a stale turn, or no evidence', async () => {
@@ -1509,7 +1533,10 @@ describe('relay lead intent', () => {
     expect(await snapshot(none)).toMatchObject({ body: unavailable, status: 404 })
     failures.clear()
     productOverride = { workspaceId: 'other-workspace' }
-    const foreign = await leadIntentRoute.GET!({ request: send('GET', path), params: intentParams })
+    const foreign = await leadIntentRoute.GET!({
+      request: send('GET', path),
+      params: intentParams,
+    })
     expect(await snapshot(foreign)).toMatchObject({ body: unavailable, status: 404 })
   })
 
@@ -1849,7 +1876,10 @@ describe('runtime-node envelope relay', () => {
       request: send('POST', path, { body: envelope }),
       params: nodeParams,
     })
-    expect(await snapshot(lost)).toMatchObject({ body: { code: 'RELAY_UNAVAILABLE' }, status: 502 })
+    expect(await snapshot(lost)).toMatchObject({
+      body: { code: 'RELAY_UNAVAILABLE' },
+      status: 502,
+    })
     envelopeReply = () => {
       throw new Error('relay exploded')
     }
