@@ -41,6 +41,26 @@ for (const name of [
     assert.match(job(name), /!reference \[.adea-rules, skip-main-push\]/)
   })
 }
+
+test('a fleet qualification run skips only the suites test-suite already ran on this commit', () => {
+  const skipped = /- if: \$ADEA_QUALIFICATION == "1"\n      when: never/
+  for (const name of ['unit', 'integration', 'e2e']) assert.match(job(name), skipped)
+  // The fleet still requires these jobs from Adea's own pipeline.
+  for (const name of [
+    'build',
+    'static',
+    'e2e-build',
+    'mr-smoke',
+    '.adea-db-proof',
+    'sim-frame-host',
+    'sim-frame-host-tests',
+    'cloudflare-preview-guard',
+    'cloudflare-preview-tests',
+  ]) {
+    assert.doesNotMatch(job(name), skipped)
+  }
+})
+
 test('security/build guards remain real checks and smoke is retained for qualification', () => {
   for (const name of ['sim-frame-host', 'cloudflare-preview-guard']) {
     assert.match(job(name), /ADEA_TEST_LANE: '0'/)
