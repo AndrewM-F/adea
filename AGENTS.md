@@ -325,6 +325,9 @@ Never push branches or open pull requests there.
   progress as often as you like.
 - Use a Conventional Commits title. Merge requests are squashed, and
   release-please builds the changelog from the squash commit.
+- Never mark ready, merge or bundle a `chore(main): release …` merge request. The test-suite
+  release round merges it after every check passes. Merged by hand it leaves an unreleased version on
+  `main`, and release-please then proposes the wrong next version.
 - Before you mark it ready, make sure it has no conflicts with `main` and every
   review thread is resolved. CI should never run twice on the same change.
 - After marking ready, run the merge request pipeline and merge when required checks pass.
