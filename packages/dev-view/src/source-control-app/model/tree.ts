@@ -134,8 +134,6 @@ export function repoPathOf(displayUrl: string): string {
   return path.replace(/\/+$/, '').replace(/\.git$/, '')
 }
 
-export const isRemoteRepoId = (repoId: string): boolean => repoId.startsWith('remote:')
-
 const groupKey = (provider: ScmProvider, host: string, namespace: string) =>
   `${provider}:${host}/${namespace}`.toLowerCase()
 

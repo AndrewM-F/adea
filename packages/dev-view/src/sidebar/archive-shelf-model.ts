@@ -40,12 +40,6 @@ export type ArchiveShelfState = Readonly<{
  */
 export const SESSION_DELETE_OPERATION = 'dev.session.delete' as DevOperation
 
-export function sessionDeleteContractAvailable(
-  definitions: Readonly<Record<string, unknown>>
-): boolean {
-  return SESSION_DELETE_OPERATION in definitions
-}
-
 export function beginArchiveShelfLoad(): ArchiveShelfState {
   return { status: 'loading', items: [] }
 }

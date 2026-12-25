@@ -158,11 +158,6 @@ export function activeEditorTab(state: EditorTabsState): EditorTab | undefined {
   return state.tabs.find((tab) => tab.key === state.activeKey)
 }
 
-/** Whether any open tab holds unsaved edits (to warn before closing every pane). */
-export function hasDirtyEditorTab(state: EditorTabsState): boolean {
-  return state.tabs.some((tab) => tab.dirty)
-}
-
 /** Most recently opened first, for quick open's "recent files" section; capped. */
 export function rememberRecentFile(
   recent: readonly string[],

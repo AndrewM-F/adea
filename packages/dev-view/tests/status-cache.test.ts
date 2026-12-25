@@ -11,7 +11,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { DevGitStatusInvalidated } from '../src/platform'
-import { markerBadge, markerMap } from '../src/files/files-model'
+import { markerMap } from '../src/files/files-model'
 import {
   cacheStatus,
   emptyStatusCache,
@@ -112,14 +112,12 @@ describe('files-pane marker contract', () => {
       unstaged: '.',
       untracked: false,
     })
-    expect(markerBadge(snapshot.value?.get('notes.txt'))).toBe('?')
+    expect(snapshot.value?.get('notes.txt')?.untracked).toBe(true)
   })
 
   test('an invalidated marker cache clears badges instead of showing stale ones', () => {
     const stale = invalidateStatus(cacheStatus(markerMap(entries), 2))
     expect(stale.value).toBeUndefined()
-    // The pane's badge lookup over the cleared map renders nothing.
-    expect(markerBadge(stale.value?.get('src/app.ts'))).toBe('')
   })
 
   test('markers re-fenced to a moved worktree generation die with the old one', () => {

@@ -11,7 +11,6 @@ import {
   closeEditorTab,
   cycleEditorTab,
   editorTabKey,
-  hasDirtyEditorTab,
   openEditorTab,
   pinEditorTab,
   rememberRecentFile,
@@ -63,12 +62,11 @@ describe('editor tabs', () => {
     let state = openEditorTab(EMPTY_EDITOR_TABS, file('a.ts'))
     state = setEditorTabDirty(state, key('a.ts'), true)
     expect(state.tabs[0]).toMatchObject({ preview: false, dirty: true })
-    expect(hasDirtyEditorTab(state)).toBe(true)
     state = openEditorTab(state, file('b.ts'))
     expect(paths(state)).toEqual(['a.ts', 'b.ts'])
     expect(setEditorTabDirty(state, key('a.ts'), true)).toBe(state)
     state = setEditorTabDirty(state, key('a.ts'), false)
-    expect(hasDirtyEditorTab(state)).toBe(false)
+    expect(state.tabs.some((tab) => tab.dirty)).toBe(false)
   })
 
   test('a line opens with a fresh reveal each time, so the same line can be shown again', () => {

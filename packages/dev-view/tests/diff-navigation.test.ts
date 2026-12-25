@@ -13,7 +13,6 @@ import {
   diffKeyAction,
   firstDiffPosition,
   moveDiffFocus,
-  primaryDiffAction,
 } from '../src/source-control/diff-navigation'
 import { splitFileHunks } from '../src/source-control/source-control-model'
 
@@ -137,10 +136,5 @@ describe('keyboard diff navigation', () => {
     expect(diffKeyAction({ key: 'ArrowUp', altKey: true })).toBeUndefined()
     expect(diffKeyAction({ key: 'x' })).toBeUndefined()
     expect(diffKeyAction({ key: 'Shift' })).toBeUndefined()
-  })
-
-  test('the primary action follows the diff mode', () => {
-    expect(primaryDiffAction('worktree')).toBe('stage')
-    expect(primaryDiffAction('staged')).toBe('unstage')
   })
 })

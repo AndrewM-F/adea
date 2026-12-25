@@ -13,7 +13,6 @@ import {
 import {
   appendBrowsePathSegment,
   filterFilesystemBrowseEntries,
-  getCloneDirectoryName,
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
   inferProjectTitleFromPath,
@@ -84,7 +83,6 @@ describe('project picker model', () => {
   test('owner/repo shorthand reads as a GitHub URL (T3)', () => {
     expect(normalizePastedCloneUrl('adea-ai/ui')).toBe('https://github.com/adea-ai/ui.git')
     expect(normalizePastedCloneUrl('https://gitlab.com/a/b')).toBe('https://gitlab.com/a/b')
-    expect(getCloneDirectoryName('git@github.com:adea-ai/ui.git')).toBe('ui')
   })
 })
 

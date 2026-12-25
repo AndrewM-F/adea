@@ -10,7 +10,6 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 
 import {
-  formatBytes,
   isStoppableProcess,
   metricSummary,
   processRows,
@@ -180,12 +179,5 @@ describe('retained data and metrics', () => {
     expect(full.cpuPercent).toBe(20)
     expect(full.residentBytes).toBe('4096')
     expect(full.lastObservedAt).toBe('2026-09-19T00:00:05Z')
-  })
-
-  test('formatBytes renders explicit unknown and unit scaling', () => {
-    expect(formatBytes(Number.NaN)).toBe('unknown')
-    expect(formatBytes(512)).toBe('512 B')
-    expect(formatBytes(2048)).toBe('2.0 KiB')
-    expect(formatBytes(3 * 1024 * 1024)).toBe('3.0 MiB')
   })
 })

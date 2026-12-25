@@ -122,8 +122,6 @@ export type HandoffChildJob = Readonly<{
   observation: HandoffTargetObservation
 }>
 
-export type HandoffChildControlKind = 'job_cancel' | 'descendant_cancel'
-
 export type HandoffChildJobRow = Readonly<{
   jobId: string
   label: string

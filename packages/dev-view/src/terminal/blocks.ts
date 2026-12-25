@@ -85,9 +85,3 @@ export function applyObservation(state: BlocksState, observation: ShellObservati
   blocks[index] = completed
   return { ...state, blocks }
 }
-
-/** A block can be copied/exported locally only once it completed. */
-export function blockExportText(block: CommandBlock): string | null {
-  if (block.state !== 'completed') return null
-  return `${block.command}  # exit ${block.exitCode} · ${block.durationMs}ms`
-}

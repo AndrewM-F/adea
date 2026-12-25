@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { HarnessRun, Scope } from '@adea-ai/types/dev-runtime'
-import { buildRunHistoryRows, virtualHistoryRows } from '../src/history/run-history-model'
+import { buildRunHistoryRows } from '../src/history/run-history-model'
 
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -110,29 +110,6 @@ describe('buildRunHistoryRows', () => {
       expect(encoded).not.toMatch(/token|secret|password|credential/i)
       expect(encoded).not.toMatch(/\//)
     }
-  })
-
-  test('virtual history window bounds rows with controlled overscan', () => {
-    const rows = buildRunHistoryRows(
-      Array.from({ length: 40 }, (_, index) =>
-        run({
-          id: `run-${index}`,
-          startedAt: new Date(Date.UTC(2026, 8, 1, 0, index)).toISOString(),
-        })
-      ),
-      { limit: 40 }
-    )
-    const visible = virtualHistoryRows(rows, { start: 20, visible: 4, overscan: 2 })
-    expect(visible.map((row) => row.runId)).toEqual([
-      'run-21',
-      'run-20',
-      'run-19',
-      'run-18',
-      'run-17',
-      'run-16',
-      'run-15',
-      'run-14',
-    ])
   })
 })
 

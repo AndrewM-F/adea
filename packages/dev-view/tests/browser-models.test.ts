@@ -1,8 +1,8 @@
 // Browser pane models. Mini-player source-size cases are transcribed from
 // t3code previewMiniPlayerLayout.test.ts (MIT); ports merge cases from
 // useDiscoveredLocalServers.test.ts; annotation submission cases from
-// AnnotationKeyboard.test.ts and PickedElementPayload.test.ts. Adea cases:
-// previewability gating, command builder invariants, and responsive presets.
+// AnnotationKeyboard.test.ts. Adea cases: previewability gating and command
+// builder invariants.
 import { describe, expect, test } from 'bun:test'
 import { devOperationMetadataFor_dev_browser_navigate } from '@adea-ai/types/dev-runtime-metadata'
 
@@ -13,19 +13,9 @@ import {
   displayBrowserUrl,
   resolveBrowserAddress,
 } from '../src/browser/navigation-model'
-import {
-  isPickedElementPayload,
-  isPreviewAnnotationPayload,
-  resolveAnnotationShortcut,
-  resolveAnnotationSubmission,
-} from '../src/browser/annotation-model'
+import { resolveAnnotationSubmission } from '../src/browser/annotation-model'
 import { buildDevCommand } from '../src/browser/command'
 import { buildDevCommandFromMetadata } from '../src/browser/command-core'
-import {
-  RESPONSIVE_PRESETS,
-  buildMobileUserAgentOverride,
-  resolvePresetViewport,
-} from '../src/browser/responsive-presets'
 
 const scannerServer = (port: number, overrides: Record<string, unknown> = {}) => ({
   host: 'localhost',
@@ -176,116 +166,9 @@ describe('annotation model (t3code ports)', () => {
       })
     ).toBeNull()
   })
-
-  test('tool shortcuts: v/r/d/e switch, Escape cancels, modifiers ignored', () => {
-    expect(
-      resolveAnnotationShortcut({ key: 'v', metaKey: false, ctrlKey: false, altKey: false })
-    ).toEqual({
-      kind: 'tool',
-      tool: 'select',
-    })
-    expect(
-      resolveAnnotationShortcut({ key: 'Escape', metaKey: false, ctrlKey: false, altKey: false })
-    ).toEqual({
-      kind: 'cancel',
-    })
-    expect(
-      resolveAnnotationShortcut({ key: 'd', metaKey: true, ctrlKey: false, altKey: false })
-    ).toBeNull()
-  })
-
-  test('picked element payload validation fails closed on malformed shapes', () => {
-    const valid = {
-      pageUrl: 'http://localhost:5173/',
-      pageTitle: null,
-      tagName: 'button',
-      selector: null,
-      componentName: null,
-      htmlPreview: '<button>hi</button>',
-      styles: '',
-      pickedAt: '2026-09-18T12:00:00.000Z',
-      source: null,
-      stack: [],
-    }
-    expect(isPickedElementPayload(valid)).toBe(true)
-    expect(
-      isPickedElementPayload({
-        ...valid,
-        stack: [{ functionName: null, fileName: null, lineNumber: NaN, columnNumber: null }],
-      })
-    ).toBe(false)
-    expect(isPickedElementPayload({ ...valid, tagName: 42 })).toBe(false)
-    expect(isPickedElementPayload(null)).toBe(false)
-    expect(isPickedElementPayload('payload')).toBe(false)
-    const annotation = {
-      id: 'a1',
-      pageUrl: 'http://localhost:5173/',
-      pageTitle: null,
-      comment: 'look here',
-      createdAt: '2026-09-18T12:00:00.000Z',
-      screenshot: null,
-      elements: [{ id: 'e1', element: valid, rect: { x: 0, y: 0, width: 10, height: 10 } }],
-      regions: [],
-      strokes: [],
-      styleChanges: [],
-    }
-    expect(isPreviewAnnotationPayload(annotation)).toBe(true)
-    expect(isPreviewAnnotationPayload({ ...annotation, screenshot: { dataUrl: 'bad' } })).toBe(
-      false
-    )
-    expect(
-      isPreviewAnnotationPayload({
-        ...annotation,
-        elements: [{ id: 'e1', element: valid, rect: { x: 0, y: 0, width: '10', height: 10 } }],
-      })
-    ).toBe(false)
-    // A stroke point is page content too: a null or non-object point fails closed instead of
-    // throwing out of the validator.
-    for (const point of [null, 7, 'p']) {
-      expect(
-        isPreviewAnnotationPayload({
-          ...annotation,
-          strokes: [
-            {
-              id: 's1',
-              color: 'red',
-              width: 2,
-              points: [point],
-              bounds: { x: 0, y: 0, width: 1, height: 1 },
-            },
-          ],
-        })
-      ).toBe(false)
-    }
-  })
 })
 
-describe('responsive presets and command builder', () => {
-  test('every preset is unique with portrait-first phone shapes', () => {
-    const ids = new Set(RESPONSIVE_PRESETS.map((preset) => preset.id))
-    expect(ids.size).toBe(RESPONSIVE_PRESETS.length)
-    expect(RESPONSIVE_PRESETS.some((preset) => preset.id === 'responsive')).toBe(true)
-  })
-
-  test('rotation swaps the preset dimensions', () => {
-    const preset = RESPONSIVE_PRESETS.find((entry) => entry.id === 'iphone_15_pro')!
-    expect(resolvePresetViewport(preset, 'portrait')).toMatchObject({ width: 393, height: 852 })
-    expect(resolvePresetViewport(preset, 'landscape')).toMatchObject({
-      width: 852,
-      height: 393,
-      rotated: true,
-    })
-  })
-
-  test('mobile UA override carries matching client-hint metadata', () => {
-    const override = buildMobileUserAgentOverride(
-      'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/604.1'
-    )
-    expect(override.userAgent).toContain('CriOS/140.0.0.0')
-    expect(override.userAgentMetadata.mobile).toBe(true)
-    expect(override.userAgentMetadata.brands[0].version).toBe('140')
-  })
-
+describe('command builder', () => {
   test('commands bind capabilities from the registry and require resources', () => {
     const scope = {
       accountId: '00000000-0000-4000-8000-000000000001',

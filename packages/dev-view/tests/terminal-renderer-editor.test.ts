@@ -4,7 +4,7 @@
 // history commits, and raw-mode escape hatch.
 import { describe, expect, test } from 'bun:test'
 
-import { applyObservation, blockExportText, createBlocksState } from '../src/terminal/blocks'
+import { applyObservation, createBlocksState } from '../src/terminal/blocks'
 import {
   claimSurfacePaste,
   createEditorState,
@@ -96,14 +96,14 @@ describe('command blocks', () => {
       at: '2026-09-18T00:00:00.000Z',
       sequence: '0',
     })
-    expect(blockExportText(state.blocks[0]!)).toBeNull()
+    expect(state.blocks[0]?.state).toBe('running')
     state = applyObservation(state, {
       kind: 'precmd',
       exitCode: 3,
       at: '2026-09-18T00:00:01.000Z',
       sequence: '2',
     })
-    expect(blockExportText(state.blocks[0]!)).toContain('exit 3')
+    expect(state.blocks[0]).toMatchObject({ state: 'completed', exitCode: 3 })
   })
 
   test('block history is bounded', () => {

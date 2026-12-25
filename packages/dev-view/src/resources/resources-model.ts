@@ -156,20 +156,6 @@ export function retainedGroups(records: readonly RetainedDataRecord[]): readonly
   return [...groups.values()].toSorted((left, right) => right.totalBytes - left.totalBytes)
 }
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return 'unknown'
-  if (bytes < 1024) return `${bytes} B`
-  const units = ['KiB', 'MiB', 'GiB', 'TiB']
-  let value = bytes
-  let unit = 'B'
-  for (const next of units) {
-    if (value < 1024) break
-    value /= 1024
-    unit = next
-  }
-  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${unit}`
-}
-
 export type MetricSummary = Readonly<{
   cpuPercent?: number
   residentBytes?: string

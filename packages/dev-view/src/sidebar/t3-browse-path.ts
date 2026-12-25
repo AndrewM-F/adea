@@ -265,23 +265,6 @@ export function normalizePastedCloneUrl(input: string): string {
   return `https://github.com/${path}`
 }
 
-export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
-  const withoutQuery = (repositoryOrRemoteUrl ?? '').split(/[?#]/)[0]?.trim() ?? ''
-  const schemeIndex = withoutQuery.indexOf('://')
-  const hasHost = schemeIndex >= 0 || /^[^/\\:]+@[^/\\:]+:/.test(withoutQuery)
-  const pathPart = schemeIndex >= 0 ? withoutQuery.slice(schemeIndex + '://'.length) : withoutQuery
-  const segments = pathPart.split(/[/\\:]+/).filter((segment) => segment.trim().length > 0)
-  if (hasHost && segments.length < 2) {
-    return ''
-  }
-
-  const lastSegment = segments.at(-1)?.trim() ?? ''
-  if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
-    return ''
-  }
-  return lastSegment.endsWith('.git') ? lastSegment.slice(0, -'.git'.length) : lastSegment
-}
-
 // ── packages/shared/src/path.ts (resolvePastedPath) ─────────────────────────
 
 function isHostPath(value: string): boolean {
