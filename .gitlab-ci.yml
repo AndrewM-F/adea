@@ -184,6 +184,10 @@ unit:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - !reference [.adea-rules, skip-main-push]
+    # A fleet qualification run already ran these tests in test-suite, on this same commit
+    # (central_suite_routes in its execution-policy.json), so it does not run them a second time.
+    - if: $ADEA_QUALIFICATION == "1"
+      when: never
     # A qualification run reports on every suite: scripts/orchestration/unit-qualification.ts runs each one on
     # its own and keeps going after a failure, where `vp run orch:unit` stops starting suites.
     - if: $SHADOW_EXPECTED_SHA
@@ -415,6 +419,9 @@ integration:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - !reference [.adea-rules, skip-main-push]
+    # Already run in test-suite during a fleet qualification run, like unit.
+    - if: $ADEA_QUALIFICATION == "1"
+      when: never
     # A qualification run reports on every suite, so a failed unit job must not skip this one: the
     # ordering on unit is dropped and only the build artifacts are needed.
     - if: $SHADOW_EXPECTED_SHA
@@ -519,6 +526,9 @@ e2e:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - !reference [.adea-rules, skip-main-push]
+    # Already run in test-suite during a fleet qualification run, like unit.
+    - if: $ADEA_QUALIFICATION == "1"
+      when: never
     # A qualification run reports on every suite, so a failed unit job must not skip this one.
     - if: $SHADOW_EXPECTED_SHA
       needs:
