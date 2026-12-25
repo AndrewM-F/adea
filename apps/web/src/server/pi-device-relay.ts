@@ -1587,10 +1587,6 @@ export function publishRelayKeyring(...args: Parameters<typeof publishRelayKeyri
   return runEffectPromise(publishRelayKeyringEffect(...args))
 }
 
-export function disconnectRelayDevice(...args: Parameters<typeof disconnectRelayDeviceEffect>) {
-  return runEffectPromise(disconnectRelayDeviceEffect(...args))
-}
-
 export function handleRelayObjectRequest<Socket extends RelaySocket>(
   ...args: Parameters<typeof handleRelayObjectRequestEffect<Socket>>
 ) {

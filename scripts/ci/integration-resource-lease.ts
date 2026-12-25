@@ -604,11 +604,6 @@ export const writeLeaseEffect = (directory: string, lease: LeaseRecord) =>
     })
   )
 
-/** Writes a lease under the record's lock; see `writeLeaseEffect`. */
-export function writeLease(directory: string, lease: LeaseRecord): LeaseRecord {
-  return runHostSync(writeLeaseEffect(directory, lease))
-}
-
 /**
  * Whether a value is a lease record this model understands.
  *
@@ -987,14 +982,6 @@ export const readSharedResourceClaimEffect = (directory: string, resourceKey: st
     if (errorCode(read.error) === 'ENOENT') return null
     return yield* Effect.fail(read.error)
   })
-
-/** Read the existing exclusive claim without acquiring, renewing or releasing it. */
-export function readSharedResourceClaim(
-  directory: string,
-  resourceKey: string
-): ClaimRecord | null {
-  return runHostSync(readSharedResourceClaimEffect(directory, resourceKey))
-}
 
 /**
  * Classifies a claim.

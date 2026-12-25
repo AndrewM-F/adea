@@ -131,7 +131,6 @@ export {
 } from './machine-host'
 export {
   canonicalGitRemoteKey,
-  isLocalProjectFolder,
   parseGitRemoteConfig,
   PROJECT_FOLDER_LABEL_MAX,
   PROJECT_FOLDERS_MAX,
@@ -6321,12 +6320,6 @@ export function decodeAcpConnection(value: unknown): AcpConnection {
   return value as AcpConnection
 }
 
-/** Strict decoder for the redacted remote identity DTO (#398). */
-export function decodeRedactedRemote(value: unknown): RedactedRemote {
-  namedType('RedactedRemote', value, 'redactedRemote')
-  return value as RedactedRemote
-}
-
 /** Strict decoder for one `dev.worktree.diffSummary` item. */
 export function decodeWorktreeDiffSummary(value: unknown): WorktreeDiffSummary {
   namedType('WorktreeDiffSummary', value, 'worktreeDiffSummary')
@@ -6359,12 +6352,6 @@ export function decodeWorkspaceRunSummary(
   })
   timestamp(item.observedAt, `${path}.observedAt`)
   return value as WorkspaceRunSummary
-}
-
-/** Strict decoder for one scanner recommendation (#398). */
-export function decodeProjectScanEntry(value: unknown): ProjectScanEntry {
-  namedType('ProjectScanEntry', value, 'projectScanEntry')
-  return value as ProjectScanEntry
 }
 
 /** Strict decoder for the `dev.project.scan` reply page (#398). */

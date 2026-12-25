@@ -62,8 +62,6 @@ export const GUEST_SHARES_CREATED_PER_WORKSPACE_PER_DAY = 100
 export const GUEST_FEEDBACK_PENDING_MAX = 10
 /** Opens from another browser a share tolerates before it closes itself. */
 export const GUEST_SHARE_REFUSED_OPENS_MAX = 5
-/** The longest a share may live. */
-export const GUEST_SHARE_MAX_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 /** How long an ended share's row (no ciphertext, no suggestions) stays for the owner's list. */
 export const GUEST_SHARE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 /** Rows one sweep touches per statement, so a list never waits on a large backlog. */

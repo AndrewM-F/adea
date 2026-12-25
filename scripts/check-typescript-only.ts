@@ -15,7 +15,6 @@ import {
   hostSync,
   runHostEffect,
   runHostMain,
-  runHostSync,
 } from './tooling/host-effect.ts'
 
 const root = join(import.meta.dir, '..')
@@ -97,11 +96,6 @@ export const javascriptFilesEffect = (
     // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
     return found.sort()
   })
-
-/** Every JavaScript file in the repository, as a sorted list of POSIX-style relative paths. */
-export function javascriptFiles(directory: string = root, prefix = ''): string[] {
-  return runHostSync(javascriptFilesEffect(directory, prefix))
-}
 
 /** JavaScript files that are neither an exception nor in the baseline: the ones that fail. */
 export function unconverted(files: readonly string[], baseline: readonly string[]): string[] {

@@ -66,11 +66,6 @@ export const ELIGIBILITY = {
   ineligible: 'ineligible',
 } as const
 
-/** The disposition of an item that a cleanup would never touch. */
-export const PRESERVATION = {
-  preserved: 'preserved',
-} as const
-
 /** Why a worktree reuse was refused. A refusal is never silent. */
 export const REUSE_REFUSAL = {
   // The checkout carries work that is not committed anywhere.

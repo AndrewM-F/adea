@@ -52,10 +52,6 @@ function verifyVendoredEffect(): Effect.Effect<void, HostOperationFailure | Erro
   })
 }
 
-export function verifyVendored(): Promise<void> {
-  return runHostEffect(verifyVendoredEffect())
-}
-
 function assertCiphertextOutputEffect(
   directory: string,
   assets: readonly string[]

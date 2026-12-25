@@ -215,16 +215,12 @@ export function checkoutState(root: string): CheckoutState {
   return runHostSync(checkoutStateEffect(root))
 }
 
+/** The canonical git common directory: every worktree of one repository names the same one. `null` if there is none. */
 function repositoryDirectoryEffect(root: string): Effect.Effect<string | null> {
   return Effect.gen(function* () {
     const commonDir = yield* gitEffect(root, ['rev-parse', '--git-common-dir'])
     return yield* hostSync(() => realpathSync(resolve(root, commonDir)))
   }).pipe(Effect.orElseSucceed(() => null))
-}
-
-/** The canonical git common directory: every worktree of one repository names the same one. `null` if there is none. */
-export function repositoryDirectory(root: string): string | null {
-  return runHostSync(repositoryDirectoryEffect(root))
 }
 
 function fileDigestEffect(file: string): Effect.Effect<string, HostOperationFailure> {

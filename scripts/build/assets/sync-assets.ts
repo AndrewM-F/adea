@@ -6,7 +6,6 @@ import {
   HostOperationFailure,
   hostNative,
   hostSync,
-  runHostEffect,
   runHostMain,
 } from '../../tooling/host-effect.ts'
 
@@ -22,7 +21,6 @@ const missing = (failure: HostOperationFailure) =>
   failure.original.code === 'ENOENT'
 export interface SyncAssetsOptions {
   root?: string
-  signal?: AbortSignal
   renamePath?: typeof rename
   copyDirectory?: typeof cp
 }
@@ -94,7 +92,5 @@ export function syncAssetsEffect({
     })
   )
 }
-export const syncAssets = (options: SyncAssetsOptions = {}) =>
-  runHostEffect(syncAssetsEffect(options), options.signal)
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
   await runHostMain(syncAssetsEffect())

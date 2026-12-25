@@ -779,5 +779,3 @@ export const CLIENT_LOCAL_OPERATIONS = [
     what: 'Pane layout, sizes and the selected session are per-computer preferences.',
   },
 ] as const satisfies readonly Readonly<{ id: string; label: string; what: string }>[]
-
-export type ClientLocalOperation = (typeof CLIENT_LOCAL_OPERATIONS)[number]['id']

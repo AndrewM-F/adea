@@ -387,7 +387,6 @@ export function normalizeContentSynchronizationPolicy(
 }
 
 export {
-  executionAttemptChanges,
   type ExecutionAttemptChange,
   type ExecutionAttemptSummary,
   type TaskExecutionLocation,

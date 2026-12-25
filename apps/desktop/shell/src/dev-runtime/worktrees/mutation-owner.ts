@@ -99,8 +99,6 @@ function writeLockFile(file: string, record: MutationOwnerRecord & { commonDir: 
   renameSync(temporary, file)
 }
 
-export type RepoMutationOwner = ReturnType<typeof createRepoMutationOwner>
-
 export function createRepoMutationOwner(options: {
   dataDir: string
   runtimeNodeId: string

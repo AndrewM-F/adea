@@ -312,19 +312,6 @@ export async function settleExternalAgentDelivery(
   return current
 }
 
-/** The live link a connector token names, if any: what the MCP endpoint checks at setup. */
-export async function externalAgentConnectionForToken(
-  database: AgentHqDatabase,
-  tokenDigest: string
-): Promise<Readonly<{ id: string; state: ExternalAgentConnectionState }> | undefined> {
-  const [row] = await database
-    .select({ id: externalAgentConnections.id, state: externalAgentConnections.state })
-    .from(externalAgentConnections)
-    .where(eq(externalAgentConnections.tokenDigest, tokenDigest))
-    .limit(1)
-  return row
-}
-
 export type ExternalAgentReplyTarget = Readonly<{
   connectionId: string
   deliveryId: string
