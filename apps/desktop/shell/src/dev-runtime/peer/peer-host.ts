@@ -28,6 +28,8 @@ import {
   PEER_DEV_MAX_ENVELOPE,
   PEER_FILE_MAX_READ_BYTES,
   PEER_FILE_MAX_WRITE_BYTES,
+  PEER_ROAM_FILE_CHUNK_BYTES,
+  PEER_ROAM_MAX_ANSWER_BYTES,
   PEER_TERMINAL_MAX_WRITE_BYTES,
   isPeerRepositoryRead,
   isPeerSessionResourceRead,
@@ -44,6 +46,7 @@ import {
 } from '../../../../../../packages/types/src/peer-usage-limits'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
+import { createRoamRoutes, type RoamSession } from '../../local-agent/roam-routes'
 import type { PeerDevCaller, PeerDevHost } from '../../pi-device/direct-dev'
 import { createPeerTerminalPump, PeerTerminalError, type OpenViewer } from './terminal-pump'
 import type { createPeerPreviewStream } from './preview-stream'
@@ -285,6 +288,11 @@ export function createPeerDevRuntimeHost(input: {
    * request is refused.
    */
   usageLimits?: () => Promise<PeerUsageSnapshot>
+  /**
+   * This machine's Pi Roam while it is in use: the session its own window uses, so who pays and
+   * what may run are decided in one place, here. Absent, `peer.roam` answers that it is off.
+   */
+  roam?: () => RoamSession | undefined
   audit?: (line: string) => void
   now?: () => Date
 }): PeerDevHost & Readonly<{ detach(peerId?: string): void; checkGrants(): void }> {
@@ -292,16 +300,17 @@ export function createPeerDevRuntimeHost(input: {
   const pump = input.openViewer ? createPeerTerminalPump({ open: input.openViewer }) : undefined
   const terminalsSeam = input.terminals
   let grantTimer: ReturnType<typeof setInterval> | undefined
+  const stillGranted = (peerId: string) => {
+    try {
+      return input.granted?.(peerId) ?? true
+    } catch {
+      return false
+    }
+  }
   const checkGrants = () => {
     if (!pump || !input.granted) return
     for (const peerId of pump.peerIds()) {
-      let live = false
-      try {
-        live = input.granted(peerId)
-      } catch {
-        live = false
-      }
-      if (!live) pump.detach(peerId)
+      if (!stillGranted(peerId)) pump.detach(peerId)
     }
     if (pump.size() === 0 && grantTimer) {
       clearInterval(grantTimer)
@@ -312,6 +321,51 @@ export function createPeerDevRuntimeHost(input: {
     if (grantTimer || !input.granted) return
     grantTimer = setInterval(checkGrants, input.grantCheckMs ?? 1_000)
     ;(grantTimer as { unref?: () => void }).unref?.()
+  }
+
+  // Kept apart from the window's own streams, so another device can never use up the window's share.
+  const roamRoutes = createRoamRoutes({
+    session: () => input.roam?.(),
+    limits: { answerBytes: PEER_ROAM_MAX_ANSWER_BYTES, waitMs: 7_000, paceMs: 700 },
+  })
+  /** The person's own devices with full access, and nobody else: not a member's, and not Octy. */
+  const mayUseRoam = (caller: PeerDevCaller) =>
+    caller.own === true && caller.access === 'full' && !isOctyCaller(caller)
+  const roam = async (request: PeerDevRequest, caller: PeerDevCaller): Promise<Answer> => {
+    if (!mayUseRoam(caller)) return refused(403, 'unauthorized')
+    const { kind, ...body } = request.body
+    if (request.resource || typeof kind !== 'string') return refused(400, 'PEER_DEV_INVALID')
+    // Sign-ins and keys of model providers belong to the computer's own window. Refused here, so no
+    // option of the routes below can open them to another device.
+    if (typeof body.op === 'string' && body.op.startsWith('providers.'))
+      return { status: 200, body: { error: { code: 'forbidden', reason: 'this_computer_only' } } }
+    // A device reaches only what it opened itself. The id of a watch counts within its stream.
+    const own = (id: unknown) =>
+      typeof id === 'string' && id.length <= 64 ? peerIdempotencyKey(caller.peerId, id) : undefined
+    const answer = await roamRoutes.handle(
+      input.scope.workspaceId,
+      [kind],
+      'POST',
+      kind === 'call' || kind === 'cancel'
+        ? { ...body, id: own(body.id) }
+        : { ...body, stream: own(body.stream) }
+    )
+    if (!answer.handled) return refused(503, 'unavailable')
+    // `next` waits for seconds: what came after this device's access ended is not handed to it.
+    if (!stillGranted(caller.peerId)) return refused(403, 'CONTROL_GRANT_REVOKED')
+    const ok = (answer.body as { ok?: unknown } | null)?.ok
+    // An upload says how large each piece may be: here, no larger than this route carries.
+    if (
+      (body.op === 'files.upload' || body.op === 'files.attach') &&
+      typeof (ok as { chunk?: unknown } | null | undefined)?.chunk === 'number'
+    ) {
+      const { chunk } = ok as { chunk: number }
+      return {
+        status: 200,
+        body: { ok: { ...(ok as object), chunk: Math.min(chunk, PEER_ROAM_FILE_CHUNK_BYTES) } },
+      }
+    }
+    return { status: 200, body: answer.body }
   }
 
   const reach = input.reach
@@ -510,9 +564,11 @@ export function createPeerDevRuntimeHost(input: {
             ? { sandboxSessions: true }
             : {}),
           ...(input.usageLimits && !isOctyCaller(caller) ? { usageLimits: true } : {}),
+          ...(mayUseRoam(caller) && input.roam?.() ? { roam: true } : {}),
         },
       }
     if (request.operation === PEER_USAGE_LIMITS_OPERATION) return usageLimits(request, caller)
+    if (request.operation === 'peer.roam') return roam(request, caller)
     if (request.operation === 'peer.terminal.read' || request.operation === 'peer.terminal.write')
       return terminal(request, caller)
     if (
@@ -717,6 +773,7 @@ export function createPeerDevRuntimeHost(input: {
     detach: (peerId?: string) => {
       pump?.detach(peerId)
       input.preview?.detach(peerId)
+      if (peerId === undefined) roamRoutes.close()
       if (peerId === undefined && grantTimer) {
         clearInterval(grantTimer)
         grantTimer = undefined

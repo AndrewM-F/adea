@@ -6,6 +6,11 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./roam-peer": {
+      "types": "./dist/roam-peer.d.ts",
+      "development": "./src/roam-peer.ts",
+      "import": "./dist/roam-peer.js"
+    },
     "./roam": {
       "types": "./dist/roam.d.ts",
       "development": "./src/roam.ts",

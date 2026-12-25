@@ -572,6 +572,7 @@ export type KeychainFailureReason =
   | 'item_not_found'
   | 'keychain_locked'
   | 'access_denied'
+  | 'no_writable_keychain'
   | 'malformed_output'
   | 'process_failure'
   | 'timeout'
@@ -604,14 +605,19 @@ const LOCKED_PATTERN =
   /locked|errSecInteractionNotAllowed|User interaction is not allowed|-25308|unlock/i
 const DENIED_PATTERN =
   /access denied|permission denied|errSecAuthFailed|not authorized|user authorization|denied/i
+// "keychain could not be found" is a missing store, not a missing item: errSecNoDefaultKeychain and
+// errSecNoSuchKeychain. "Write permissions error" is errSecWrPerm (-61): a process outside a login
+// session (a LaunchDaemon, a CI runner) gets the System keychain as its default and can't write it.
+const NO_WRITABLE_KEYCHAIN_PATTERN =
+  /keychain could not be found|Write permissions error|errSecWrPerm|errSecNoDefaultKeychain|errSecNoSuchKeychain/i
 const SECURITY_TIMEOUT_MS = 10_000
 
 /**
  * Pure failure classification for one `security` process outcome. Exported
  * so the taxonomy is deterministically testable without touching a real
  * keychain: `security` exits 44 for errSecItemNotFound, and the stderr text
- * is the secondary signal across platform versions. Lock and denial signals
- * take precedence over absence so ambiguous diagnostics cannot create a key.
+ * is the secondary signal across platform versions. Lock, denial and missing-keychain
+ * signals take precedence over absence so ambiguous diagnostics cannot create a key.
  */
 export function classifySecurityFailure(input: {
   exitCode?: number
@@ -643,6 +649,12 @@ export function classifySecurityFailure(input: {
     return {
       reason: 'access_denied',
       message: 'access to the OS keychain item was denied',
+    }
+  }
+  if (NO_WRITABLE_KEYCHAIN_PATTERN.test(stderr)) {
+    return {
+      reason: 'no_writable_keychain',
+      message: 'this process has no OS keychain it can write to',
     }
   }
   if (ITEM_NOT_FOUND_PATTERN.test(stderr)) {

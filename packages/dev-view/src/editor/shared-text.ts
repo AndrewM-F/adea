@@ -49,10 +49,13 @@ export type SharedTextListener = Readonly<{
   refused?(reason: string): void
 }>
 
-type Sent = { readonly id: string; changes: ChangeSet }
+/** `behind`: the owner did not take it now; whether an earlier try arrived is clear at that number. */
+type Sent = { readonly id: string; changes: ChangeSet; behind?: number }
+/** Edits made here that the owner took and has not stored, over the text without them. */
+type Taken = Readonly<{ under: Text; changes: ChangeSet }>
 
 const FINAL = new Set(['forbidden', 'invalid', 'too_large'])
-const LOST = new Set(['unavailable', 'not_found', 'off'])
+const CLOSED = new Set(['not_found', 'off'])
 const RETRY_MS = 1000
 
 const read = (text: string) => Text.of(text.split('\n'))
@@ -92,17 +95,28 @@ export class SharedText {
   #text = Text.empty
   #sent: Sent | undefined
   #typed: ChangeSet | undefined
-  /** The number a refused push must wait for. */
-  #behind = 0
+  #taken: Taken | undefined
   /** The number this side's last edit got, and the newest the owner has stored. */
   #mine = 0
   #stored = 0
   #writable = false
   #waiting: (() => void)[] = []
 
-  constructor(port: SharedTextPort, newId: () => string = () => crypto.randomUUID()) {
+  readonly #retryMs: number
+
+  constructor(
+    port: SharedTextPort,
+    newId: () => string = () => crypto.randomUUID(),
+    retryMs = RETRY_MS
+  ) {
     this.#port = port
     this.#newId = newId
+    this.#retryMs = retryMs
+  }
+
+  /** Nothing is sent any more. */
+  stop(): void {
+    this.#session = undefined
   }
 
   listen(listener: SharedTextListener): void {
@@ -167,6 +181,7 @@ export class SharedText {
         break
       case 'saved':
         this.#stored = Math.max(this.#stored, event.version)
+        if (this.#stored >= this.#mine) this.#taken = undefined
         break
       case 'refused':
         this.#listener.refused?.(event.reason)
@@ -200,9 +215,15 @@ export class SharedText {
       else this.#typed = this.#unsent()
       this.#sent = undefined
     }
+    // The owner went away before it stored what it had taken, and is back with the text from before.
+    const { under, changes: taken } = this.#taken ?? {}
+    this.#taken = undefined
+    if (taken && under && next.eq(under) && taken.apply(under).eq(this.#base)) {
+      this.#base = under
+      this.#typed = this.#typed ? taken.compose(this.#typed) : taken
+    }
     this.#session = event.session
     this.#version = event.version
-    this.#behind = 0
     this.#mine = 0
     this.#stored = event.version
     this.#writable = event.writable
@@ -214,17 +235,34 @@ export class SharedText {
     const changes = ChangeSet.fromJSON(event.changes)
     this.#version = event.version
     if (this.#sent && event.id === this.#sent.id) {
-      this.#base = this.#sent.changes.apply(this.#base)
+      const { changes: mine } = this.#sent
+      this.#taken = this.#taken
+        ? { under: this.#taken.under, changes: this.#taken.changes.compose(mine) }
+        : { under: this.#base, changes: mine }
+      this.#base = mine.apply(this.#base)
       this.#sent = undefined
       this.#mine = event.version
-    } else this.#others(changes)
+    } else {
+      this.#others(changes)
+      if (this.#sent?.behind !== undefined && this.#version >= this.#sent.behind)
+        this.#again(this.#sent)
+    }
     this.#send()
   }
 
   /** Someone else's change to `base`, shown under the edits made here. */
   #others(changes: ChangeSet): void {
     if (changes.empty) return
-    this.#base = changes.apply(this.#base)
+    const after = changes.apply(this.#base)
+    if (this.#taken) {
+      const below = changes.map(this.#taken.changes.invert(this.#taken.under))
+      const under = below.apply(this.#taken.under)
+      const over = this.#taken.changes.map(below)
+      // Lengths differ once someone removed what was typed here.
+      const taken = over.newLength === after.length ? over : replacement(under, after)
+      this.#taken = { under, changes: taken }
+    }
+    this.#base = after
     let shown = changes
     if (this.#sent) {
       const over = this.#sent.changes.map(shown)
@@ -248,7 +286,6 @@ export class SharedText {
 
   #send(): void {
     if (this.#sent || !this.#typed || this.#session === undefined) return
-    if (this.#version < this.#behind) return
     if (this.#typed.empty) {
       this.#typed = undefined
       return
@@ -256,23 +293,31 @@ export class SharedText {
     const sent: Sent = { id: this.#newId(), changes: this.#typed }
     this.#sent = sent
     this.#typed = undefined
+    this.#push(sent)
+  }
+
+  #push(sent: Sent): void {
     const session = this.#session
+    if (session === undefined) return
     this.#port
       .push({ session, version: this.#version, id: sent.id, changes: sent.changes.toJSON() })
       .then(
         ({ accepted, version }) => {
           // Accepted: it counts once it comes back in its place among the others' changes.
           if (accepted || this.#sent !== sent) return
-          this.#behind = version
-          this.#again(sent)
+          if (this.#version >= version) this.#again(sent)
+          else sent.behind = version
         },
         (error: unknown) => {
           if (this.#sent !== sent) return
           const code = (error as { code?: unknown } | undefined)?.code
-          if (typeof code === 'string' && FINAL.has(code)) this.#takeBack(code)
-          // Whether it arrived is unknown; the new connection's `opened` tells.
-          else if (typeof code === 'string' && LOST.has(code)) return
-          else setTimeout(() => this.#again(sent), RETRY_MS)
+          if (typeof code === 'string' && FINAL.has(code)) return this.#takeBack(code)
+          // The new connection's `opened` tells whether it arrived.
+          if (typeof code === 'string' && CLOSED.has(code)) return
+          // It may have arrived. The same edit once more: the owner takes it only if it did not.
+          setTimeout(() => {
+            if (this.#sent === sent && this.#session === session) this.#push(sent)
+          }, this.#retryMs)
         }
       )
   }

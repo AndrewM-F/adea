@@ -236,7 +236,11 @@ export function startDirectService(options: DirectServiceOptions): DirectService
           host: async (request, caller) => {
             const answer = await peerDev(request, caller)
             if (request.operation === 'peer.hello') return withServerInstall(answer)
-            if (request.operation !== 'peer.terminal.read')
+            // Reading a terminal and following Pi Roam ask again and again: no lines for those.
+            const follows =
+              request.operation === 'peer.terminal.read' ||
+              (request.operation === 'peer.roam' && request.body.kind !== 'call')
+            if (!follows)
               options.log(`"${caller.peerLabel}" ran ${request.operation} here (${answer.status})`)
             return answer
           },

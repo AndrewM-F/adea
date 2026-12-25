@@ -11,6 +11,7 @@ document.addEventListener('click', (event) => {
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
+const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 const { commandText, mcpErrorCopy, sameTransport, serverAbout, serverState } =
   await import('../../src/roam/mcp-model')
@@ -20,6 +21,8 @@ const { McpSignInDialog } = await import('../../src/roam/mcp-sign-in-dialog')
 const { RoamPromptsSettings } = await import('../../src/roam/prompts-settings')
 const { InstructionsDialog } = await import('../../src/roam/instructions-dialog')
 const { RoamEffectivePromptPanel } = await import('../../src/roam/effective-prompt-panel')
+const { ROAM_SIDE_VIEWS } = await import('../../src/roam/areas')
+const { WorkspaceSettingsSectionBody } = await import('../../src/workspace-settings-panels')
 const { sectionTitle } = await import('../../src/roam/prompts-model')
 
 const disposers: Array<() => void> = []
@@ -243,6 +246,17 @@ describe('signing in', () => {
     expect(sent).toEqual([['mcp.cancelSignIn', { attempt: 'a1' }]])
     expect(watches[0]!.stopped).toBe(true)
   })
+  test('closing it before Roam answered ends the attempt as soon as it does', async () => {
+    const { roam, sent, watches } = connection()
+    await openSignIn(roam)
+    unmount()
+    await settle()
+    expect(sent).toEqual([])
+    if (!watches[0]!.stopped) watches[0]!.handlers.onEvent(signInStep())
+    await settle()
+    expect(sent).toEqual([['mcp.cancelSignIn', { attempt: 'a1' }]])
+    expect(watches[0]!.stopped).toBe(true)
+  })
   test('a finished one is not cancelled', async () => {
     const { roam, sent, watches } = connection({}, { 'mcp.signIn': signInStep() })
     let closed = 0
@@ -349,7 +363,7 @@ describe('instructions and files', () => {
 })
 
 describe('the prompt of a chat', () => {
-  test('is read only once opened, and shows each part', async () => {
+  test('is the one of the conversation shown, and shows each part', async () => {
     const { roam, sent } = connection({
       'prompts.effective': () => ({
         conversation: 'c',
@@ -362,10 +376,8 @@ describe('the prompt of a chat', () => {
         changes: 0,
       }),
     })
-    await mount(() => <RoamEffectivePromptPanel roam={roam} session="s1" />)
-    expect(sent).toEqual([])
-    await press('Show')
-    expect(sent).toEqual([['prompts.effective', { session: 's1' }]])
+    await mount(() => <RoamEffectivePromptPanel roam={roam} session="s1" conversation="c1" />)
+    expect(sent).toEqual([['prompts.effective', { session: 's1', conversation: 'c1' }]])
     expect(page()).toContain('Be kind.')
     expect(page()).toContain('/home/me/AGENTS.md')
     expect(page()).toContain('Tools (2)')
@@ -373,11 +385,60 @@ describe('the prompt of a chat', () => {
   test('has none before the first answer', async () => {
     const { roam } = connection()
     await mount(() => <RoamEffectivePromptPanel roam={roam} session="s1" />)
-    await press('Show')
     expect(page()).toContain('no prompt before its first answer')
   })
   test('names a section by its words and a file by its path', () => {
     expect(sectionTitle('workspace_instructions')).toBe('Workspace instructions')
     expect(sectionTitle('/a/AGENTS.md')).toBe('/a/AGENTS.md')
+  })
+})
+
+const settings = (on: boolean) => {
+  const { roam } = connection({}, { 'mcp.watch': { servers: [SERVER] } })
+  // The other panes of the page only wait for their own data.
+  const client = new Proxy(
+    {},
+    {
+      get: (_, key) =>
+        // Not a promise itself.
+        typeof key === 'string' && key !== 'then' ? () => new Promise(() => {}) : undefined,
+    }
+  )
+  const workspace = { id: 'w1', name: 'Work' }
+  const view = () => (
+    <QueryClientProvider client={new QueryClient()}>
+      <WorkspaceSettingsSectionBody
+        client={client as never}
+        open
+        section="overrides"
+        hosted={false}
+        services={(on ? { roam } : {}) as never}
+        workspace={workspace as never}
+      />
+    </QueryClientProvider>
+  )
+  return view
+}
+const shown = async () => {
+  for (let turn = 0; turn < 40 && !page().includes('Records'); turn++) {
+    flush()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return page().includes('Records')
+}
+
+describe('where the views are', () => {
+  test("a workspace's settings have the tools and instructions of Roam", async () => {
+    await mount(settings(true))
+    expect(await shown()).toBe(true)
+    expect(page()).toContain('Add instructions')
+  })
+  test('nothing of Roam is shown while it is off', async () => {
+    await mount(settings(false))
+    expect(await shown()).toBe(false)
+    expect(page()).not.toContain('Instructions')
+  })
+  test('the prompt opens beside a chat', () => {
+    expect(ROAM_SIDE_VIEWS.map(({ title }) => title)).toContain('Prompt')
   })
 })

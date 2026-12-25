@@ -39,6 +39,8 @@ import {
   type SettingsSection,
 } from './settings-section'
 import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamMachineOps } from '@adea-ai/types/roam/machines'
 import type { LocalExecutionPreferences } from '@adea-ai/dev-view/machine-execution'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
@@ -69,6 +71,9 @@ const SourceControlPanel = lazy(() =>
 // Lazy: the Machines pages (and their dev-view execution model) load only when one opens.
 const MachineSettings = lazy(() =>
   import('./machine-settings').then((module) => ({ default: module.MachineSettings }))
+)
+const RoamHostSection = lazy(() =>
+  import('./roam/host-settings').then((module) => ({ default: module.RoamHostSection }))
 )
 const WorktreeFolderPanel = lazy(() =>
   import('./source-control-settings').then((module) => ({ default: module.WorktreeFolderPanel }))
@@ -722,6 +727,19 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             />
           </SettingsRow>
         </Section>
+        <Show when={props.services?.roamHost}>
+          {(host) => (
+            <Loading fallback={<LoadingBar label="Loading Pi Roam" />}>
+              <RoamHostSection
+                enabled={preferences().roamRuntime === true}
+                onEnabledChange={(roamRuntime) =>
+                  preferenceSaver.saveOrRevert((current) => ({ ...current, roamRuntime }))
+                }
+                host={host()}
+              />
+            </Loading>
+          )}
+        </Show>
       </Show>
       <Show when={isMachineScopedSection(props.section) && props.section} keyed>
         {(section) => (
@@ -734,6 +752,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               localExecutionMode={preferences().executionMode}
               projectNames={props.projectNames}
               client={props.client}
+              roam={props.services?.roam as unknown as RoamConnection<RoamMachineOps> | undefined}
               workspaceIds={(props.workspaces ?? [props.workspace]).map(({ id }) => id)}
               localExecutionRows={() => (
                 <>

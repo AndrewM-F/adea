@@ -12,6 +12,10 @@ export function agentMessagesFailure(error: unknown): string {
     if (error.code === 'off') return 'Pi Roam is off for this workspace.'
     if (error.reason === 'workspace_spend_unavailable')
       return 'Agents can’t message each other on work this workspace pays for.'
+    if (error.reason === 'spend_limit_reached')
+      return 'Your spending limit is reached. Raise it in Settings first.'
+    if (error.reason === 'spend_not_counted')
+      return 'Adea can’t count what is spent here, so this can’t start work. Only an owner of this Pi Roam gets a count.'
     if (error.code === 'forbidden') return 'You can’t change this here.'
   }
   return 'Couldn’t change agent messages. Try again.'

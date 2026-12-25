@@ -39,6 +39,7 @@ export function AgentView() {
             onOpenProject={entry()?.onOpenProject}
             onOpenSettingsSection={entry()?.onOpenSettingsSection}
             onViewChange={entry()?.onViewChange}
+            roamRoute={entry()?.roamRoute}
             view="agent"
             services={entry()?.services}
             workspaceHost={entry()?.workspaceHost}

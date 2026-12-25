@@ -218,6 +218,10 @@ export function WidgetView(props: WidgetViewProps) {
               onSession={(next) => {
                 session = next
               }}
+              // The next run is built before this one is taken down.
+              onSessionEnd={(last) => {
+                if (session === last) session = undefined
+              }}
               onRevoked={revoked}
             />
           )}
@@ -239,7 +243,8 @@ function RunningWidget(
   props: WidgetViewProps & {
     run: Run
     known: ReadonlyMap<string, WidgetEvent>
-    onSession(session: WidgetSession | undefined): void
+    onSession(session: WidgetSession): void
+    onSessionEnd(session: WidgetSession | undefined): void
     onRevoked(): void
   }
 ) {
@@ -275,7 +280,7 @@ function RunningWidget(
   props.onSession(session)
   onCleanup(() => {
     session?.stop()
-    props.onSession(undefined)
+    props.onSessionEnd(session)
   })
 
   onSettled(() => {

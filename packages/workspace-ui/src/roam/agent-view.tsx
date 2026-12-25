@@ -2,8 +2,10 @@
  * One Roam session in Agent view: its conversation, and beside it the views each area adds in
  * areas.ts. Everything shown comes from Roam over `roam`; nothing is kept here.
  */
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { requestEventReveal } from '@adea-ai/dev-view/history/event-reveal'
 import type { RoamConversationTarget } from '@adea-ai/types/roam/conversation'
+import type { RoamInboxOps } from '@adea-ai/types/roam/inbox'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ChatEmpty, ChatHeader } from '@adea-ai/ui/components/composites/chat'
@@ -14,17 +16,27 @@ import {
   DetailPanelBody,
   DetailPanelHeader,
 } from '@adea-ai/ui/components/ui/detail-panel'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import { Ellipsis, Maximize2, Minimize2 } from '@lucide/solid'
 import { Dynamic } from '@solidjs/web'
 import { createEffect, createMemo, createSignal, For, Loading, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
-import { eventOfEntry } from './conversation-events'
+import { eventForEntry } from './conversation-events'
 import { createRoamConversationStore, type RoamConversationState } from './conversation-store'
 import { RoamTranscript } from './conversation-transcript'
+import { RoamAgentsMenu } from './session-agents'
+import { RoamSessionComposer, type RoamSessionComposerProps } from './session-composer'
 import { followRoamOp } from './session-follow'
 import { roamFailure } from './session-words'
 import { type RoamAgentOps, ROAM_SIDE_VIEWS, type RoamSideView } from './areas'
+import { RoamSessionRequests } from './session-requests'
 
 type Status = Readonly<{ tone: StatusTone; label: string }>
 
@@ -35,6 +47,8 @@ export function roamStatus(state: RoamConversationState): Status {
   if (state.live?.retry) return { tone: 'warning', label: 'Trying again' }
   if (state.live?.working) return { tone: 'pending', label: 'Working' }
   if (state.live?.compactions.length) return { tone: 'pending', label: 'Summarizing' }
+  if (state.live?.failure && state.live.failure.reason !== 'aborted')
+    return { tone: 'danger', label: 'Stopped by an error' }
   return { tone: 'success', label: 'Ready' }
 }
 
@@ -59,21 +73,50 @@ export function RoamAgentView(props: {
   title: string
   /** An entry to show, such as a search result. */
   entry?: number
+  /** The view beside the conversation that a link asks for. */
+  side?: string
   /** Host actions of the session, such as rename. */
   actions?: JSX.Element
   /** The views to offer; every area's when left out. */
   sideViews?: readonly RoamSideView[]
-  composer?: (
-    conversation: Readonly<{ target: RoamConversationTarget; state: RoamConversationState }>
-  ) => JSX.Element
+  /** Another message field than the session's own. */
+  composer?: (conversation: RoamSessionComposerProps) => JSX.Element
 }) {
   const [opened, setOpened] = createSignal<string>()
+  createEffect(
+    () => props.side,
+    (side) => {
+      if (side) setOpened(side)
+    }
+  )
   const views = () => props.sideViews ?? ROAM_SIDE_VIEWS
   const side = createMemo(() => views().find(({ id }) => id === opened()))
+  const [expanded, setExpanded] = createSignal(false)
+  /** The view has the conversation's place; that stays mounted under it, out of reach. */
+  const filled = () => expanded() && side()?.fills === true
+  // A subagent opened here, until the view shows another session or is sent to a conversation.
+  const [subagent, setSubagent] = createSignal(() => {
+    void props.session
+    void props.conversation
+    return undefined as string | undefined
+  })
   const target = createMemo<RoamConversationTarget>(
-    () => ({ session: props.session, conversation: props.conversation }),
+    () => ({ session: props.session, conversation: subagent() ?? props.conversation }),
     { equals: (a, b) => a.session === b.session && a.conversation === b.conversation }
   )
+  const agent = followRoamOp(
+    () => props.roam,
+    'sessions.agent',
+    () => ({ session: props.session })
+  )
+  const row = createMemo(() => {
+    const now = agent.value()
+    return [...(now?.subagents ?? []), ...(now?.archivedSubagents ?? [])].find(
+      ({ conversation }) => conversation === target().conversation
+    )
+  })
+  const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(notice, { key: 'roam-session' })
 
   const [state, setState] = createSignal<RoamConversationState>({
     status: 'opening',
@@ -97,23 +140,32 @@ export function RoamAgentView(props: {
     }
   )
 
-  // A search result can be older than the newest page.
+  // What an agent changed is there to read once its run ends.
+  const [runs, setRuns] = createSignal(0)
   createEffect(
-    () => {
-      const { entries, older, before } = state()
-      const { entry } = props
-      if (entry === undefined || entries.length === 0) return undefined
-      const missing = (entries[0]?.id ?? 0) > entry && before !== undefined
-      // Words, so that it runs once for each step and not for every change of the conversation.
-      return missing ? (older === 'idle' ? 'load' : 'wait') : eventOfEntry(entry)
-    },
-    (step) => {
-      if (step === 'load') void store?.loadOlder()
-      else if (step && step !== 'wait')
-        requestEventReveal(
-          untrack(() => props.session),
-          step
-        )
+    () => ({ at: target(), working: state().live?.working ?? false }),
+    (now, before) => {
+      if (before?.working && !now.working && before.at === now.at) setRuns((count) => count + 1)
+    }
+  )
+
+  // A search result can be older than the newest page.
+  // A memo, so that it is shown once and not after every change of the conversation.
+  const step = createMemo(() => {
+    const { entries, older, before } = state()
+    const { entry } = props
+    if (entry === undefined || entries.length === 0) return undefined
+    const missing = (entries[0]?.id ?? 0) > entry && before !== undefined
+    return missing ? (older === 'idle' ? 'load' : 'wait') : 'show'
+  })
+  createEffect(
+    () => [props.entry, step()] as const,
+    ([entry, now]) => {
+      if (now === 'load') void store?.loadOlder()
+      if (now !== 'show' || entry === undefined) return
+      const at = untrack(target)
+      const event = eventForEntry(at, untrack(state).entries, entry)
+      if (event) requestEventReveal(at.session, event)
     }
   )
 
@@ -141,60 +193,180 @@ export function RoamAgentView(props: {
   )
 
   const status = () => roamStatus(state())
+  const component = (view: RoamSideView) => (
+    // Made again for another session: a view may hold what it opened in the one before.
+    <Show when={props.session} keyed>
+      {(session) => (
+        <Loading fallback={<StatusChip tone="pending" label="Opening" />}>
+          <Dynamic
+            component={view.component}
+            roam={props.roam}
+            session={session}
+            conversation={target().conversation}
+            runs={runs()}
+          />
+        </Loading>
+      )}
+    </Show>
+  )
   return (
     <ConversationPane
       data-roam-session={props.session}
       aria-label={`Conversation ${props.title}`}
-      gutter
+      gutter={!side()}
       // Files, documents and terminals need more room than a thread of replies.
-      class={side() ? 'md:grid-cols-2 lg:grid-cols-2' : undefined}
-      header={
-        <ChatHeader
-          title={props.title}
-          subtitle={othersHere(presence.value(), self())}
-          status={<StatusChip role="status" tone={status().tone} label={status().label} />}
-          actions={
-            <>
-              <For each={views()}>
-                {(view) => (
-                  <ActionButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={view.title}
-                    aria-pressed={opened() === view.id ? 'true' : 'false'}
-                    tooltip={view.title}
-                    onClick={() => setOpened((now) => (now === view.id ? undefined : view.id))}
-                  >
-                    <Dynamic component={view.icon} />
-                  </ActionButton>
-                )}
-              </For>
-              {props.actions}
-            </>
-          }
-        />
+      class={
+        filled()
+          ? 'md:grid-cols-1 lg:grid-cols-1 md:[&>*:not(:last-child)]:invisible'
+          : side()
+            ? 'md:grid-cols-2 lg:grid-cols-2'
+            : undefined
       }
-      composer={props.composer?.({ target: target(), state: state() })}
+      header={
+        // The buttons of the views leave no room for the title in a narrow pane.
+        <div class="@container/roam-session">
+          <ChatHeader
+            title={row() ? `${props.title} › ${row()?.name}` : props.title}
+            subtitle={othersHere(presence.value(), self())}
+            status={<StatusChip role="status" tone={status().tone} label={status().label} />}
+            actions={
+              <>
+                <Show when={agent.value()}>
+                  {(now) => (
+                    <RoamAgentsMenu
+                      agent={now()}
+                      current={target().conversation}
+                      onOpen={setSubagent}
+                      onArchive={(conversation, archived) => {
+                        setNotice(undefined)
+                        const { main } = now()
+                        props.roam
+                          .call('sessions.archiveSubagent', {
+                            session: props.session,
+                            conversation,
+                            archived,
+                          })
+                          .then(
+                            () => {
+                              // Still shown, and not another one opened meanwhile.
+                              if (archived && target().conversation === conversation)
+                                setSubagent(main)
+                            },
+                            (error: unknown) =>
+                              setNotice(
+                                roamFailure(
+                                  error,
+                                  `${archived ? 'archive' : 'restore'} this subagent`
+                                )
+                              )
+                          )
+                      }}
+                    />
+                  )}
+                </Show>
+                <span class="contents @max-2xl/roam-session:hidden">
+                  <For each={views()}>
+                    {(view) => (
+                      <ActionButton
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={view.title}
+                        aria-pressed={opened() === view.id ? 'true' : 'false'}
+                        tooltip={view.title}
+                        onClick={() => setOpened((now) => (now === view.id ? undefined : view.id))}
+                      >
+                        <Dynamic component={view.icon} />
+                      </ActionButton>
+                    )}
+                  </For>
+                </span>
+                <Show when={views().length > 0}>
+                  <DropdownMenu placement="bottom-end" gutter={4}>
+                    <DropdownMenuTrigger
+                      as={ActionButton}
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      class="@2xl/roam-session:hidden"
+                      aria-label="Views of this session"
+                      tooltip="Views of this session"
+                    >
+                      <Ellipsis aria-hidden="true" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent hideArrow>
+                      <For each={views()}>
+                        {(view) => (
+                          <DropdownMenuItem onSelect={() => setOpened(view.id)}>
+                            <Dynamic component={view.icon} aria-hidden="true" />
+                            {view.title}
+                          </DropdownMenuItem>
+                        )}
+                      </For>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </Show>
+                <Show when={state().status === 'ended' && state().entries.length > 0}>
+                  <Button type="button" variant="outline" size="sm" onClick={() => store?.reopen()}>
+                    Try again
+                  </Button>
+                </Show>
+                {props.actions}
+              </>
+            }
+          />
+        </div>
+      }
+      composer={
+        // The shared gutter follows the window; half a pane needs a smaller one.
+        <div class={side() ? 'mx-3 mb-4' : 'contents'}>
+          <Dynamic
+            component={props.composer ?? RoamSessionComposer}
+            roam={props.roam}
+            target={target()}
+            state={state()}
+            agent={agent.value()}
+            self={self()}
+          />
+        </div>
+      }
       thread={
         <Show when={side()} keyed>
           {(view) => (
-            <DetailPanel label={view.title} data-roam-side-view={view.id}>
+            <DetailPanel
+              label={view.title}
+              data-roam-side-view={view.id}
+              class={filled() ? 'md:absolute md:inset-0' : undefined}
+            >
               <DetailPanelHeader
                 title={view.title}
+                actions={
+                  <Show when={view.fills}>
+                    <ActionButton
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      class="max-md:hidden"
+                      aria-label={
+                        filled() ? 'Show the conversation' : `Expand ${view.title.toLowerCase()}`
+                      }
+                      aria-pressed={filled() ? 'true' : 'false'}
+                      tooltip={filled() ? 'Show the conversation' : 'Expand'}
+                      onClick={() => setExpanded((now) => !now)}
+                    >
+                      {filled() ? <Minimize2 /> : <Maximize2 />}
+                    </ActionButton>
+                  </Show>
+                }
                 dismissLabel={`Close ${view.title.toLowerCase()}`}
                 onDismiss={() => setOpened(undefined)}
               />
-              <DetailPanelBody>
-                <Loading fallback={<StatusChip tone="pending" label="Opening" />}>
-                  <Dynamic
-                    component={view.component}
-                    roam={props.roam}
-                    session={props.session}
-                    conversation={props.conversation}
-                  />
-                </Loading>
-              </DetailPanelBody>
+              <Show
+                when={view.fills}
+                fallback={<DetailPanelBody>{component(view)}</DetailPanelBody>}
+              >
+                <div class="min-h-0 flex-1 overflow-hidden">{component(view)}</div>
+              </Show>
             </DetailPanel>
           )}
         </Show>
@@ -215,9 +387,15 @@ export function RoamAgentView(props: {
         }
       >
         <RoamTranscript
+          roam={props.roam}
           target={target()}
           state={state()}
+          self={self()}
           onLoadOlder={async () => store?.loadOlder()}
+        />
+        <RoamSessionRequests
+          roam={props.roam as unknown as RoamConnection<RoamInboxOps>}
+          session={props.session}
         />
       </Show>
     </ConversationPane>

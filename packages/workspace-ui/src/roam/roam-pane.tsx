@@ -3,10 +3,11 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { ChatEmpty } from '@adea-ai/ui/components/composites/chat'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Dynamic } from '@solidjs/web'
-import { createMemo, Loading, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, Loading, Show, untrack } from 'solid-js'
 
 import { RoamAgentView } from './agent-view'
 import { ROAM_LIST_SECTIONS, type RoamListSection } from './areas'
+import { RoamNewSession } from './new-session'
 import type { RoamHost } from './session-host'
 
 export function RoamPane(props: {
@@ -27,8 +28,38 @@ export function RoamPane(props: {
     return section && { section, item: now.item }
   })
   const row = () => sessions.value()?.sessions.find(({ id }) => id === session()?.session)
+  // Memos: an effect that reads them runs again for an equal value too, and the views would start
+  // over with every activity in the workspace.
+  const id = createMemo(() => session()?.session ?? '')
+  const conversation = createMemo(() => session()?.conversation ?? row()?.main ?? '')
+  // Read while it is on screen, up to the answer that is there.
+  const unread = createMemo(() => row()?.status === 'unread')
+  const answeredAt = createMemo(() => row()?.answeredAt)
+  createEffect(
+    () => ({ roam: unread() ? roam() : undefined, session: id(), answeredAt: answeredAt() }),
+    ({ roam: connection, session: shown, answeredAt: upTo }) => {
+      if (!connection || upTo === undefined) return
+      const mark = () => {
+        if (document.visibilityState !== 'visible') return
+        document.removeEventListener('visibilitychange', mark)
+        // Unread stays shown when this fails, and the next answer asks again.
+        connection.call('sessions.markRead', { session: shown, answeredAt: upTo }).catch(() => {})
+      }
+      document.addEventListener('visibilitychange', mark)
+      mark()
+      return () => document.removeEventListener('visibilitychange', mark)
+    }
+  )
   return (
     <>
+      <Show when={opened()?.kind === 'new' && roam()} keyed>
+        {(connection) => (
+          <RoamNewSession
+            roam={connection}
+            onMade={(made) => open({ kind: 'session', session: made.session })}
+          />
+        )}
+      </Show>
       <Show when={item()}>
         {(shown) => (
           <Loading fallback={<LoadingBar label="Opening the conversation" />}>
@@ -62,10 +93,11 @@ export function RoamPane(props: {
             {(connection) => (
               <RoamAgentView
                 roam={connection}
-                session={target().session}
-                conversation={target().conversation ?? row()?.main ?? ''}
+                session={id()}
+                conversation={conversation()}
                 title={row()?.name ?? ''}
                 entry={target().entry}
+                side={target().side}
               />
             )}
           </Show>

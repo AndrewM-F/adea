@@ -3,23 +3,31 @@ import type { RoamSpend } from '@adea-ai/types/roam/spend'
 
 const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' })
 
+/** At the cap, where a provider or a model would be asked for. Roam then hides them. */
+export const SPEND_CAP = {
+  reached: 'Spend cap reached',
+  raise: 'Raise the spend cap',
+} as const
+
 /** Why nothing can be sent for now, by the reason the bridge gave. */
 export const ROAM_BLOCKED: Readonly<Record<string, string>> = {
   workspace_spend_unavailable:
     'This workspace pays for its chats, and those do not run on Pi Roam. Use another conversation.',
-  spend_limit_reached: 'Your spending limit is reached. Raise it in Settings to send again.',
-  spend_not_counted: 'Adding up what was spent. You can send in a moment.',
+  spend_limit_reached: 'The spend cap is reached. Raise it in Settings, Octy, to send again.',
+  spend_not_counted:
+    'Adea can’t count what is spent here, so nothing can be sent. Only an owner of this Pi Roam gets a count.',
 }
 
 export function spendBlocked(spend: RoamSpend | undefined): string | undefined {
-  if (spend?.state === 'counting') return ROAM_BLOCKED['spend_not_counted']
+  // This count is on its way. One that never comes ends the watch with `spend_not_counted`.
+  if (spend?.state === 'counting') return 'Adding up what was spent. You can send in a moment.'
   if (spend?.state !== 'reached') return undefined
-  return `You have spent ${dollars.format(spend.spentUsd)} of your ${dollars.format(spend.capUsd)} limit. Raise it in Settings to send again.`
+  return `Pi Roam spent ${dollars.format(spend.spentUsd)} of the ${dollars.format(spend.capUsd)} spend cap. Raise it in Settings, Octy, to send again.`
 }
 
-/** What the limit is, for the figures beside the composer. It is never a guarantee. */
+/** What was spent, in the composer's menu. The cap is soft, so this never promises an end. */
 export function spendWords(spend: RoamSpend): string {
-  return `${dollars.format(spend.spentUsd)} of ${dollars.format(spend.capUsd)} spent on your own account. Work already under way finishes, so the total can end above the limit.${
+  return `${dollars.format(spend.spentUsd)} of ${dollars.format(spend.capUsd)} spent. Chats on your own key stop near this limit. They can go slightly over.${
     spend.unpricedTokens > 0 ? ' Some models have no known price and are not counted.' : ''
   }`
 }

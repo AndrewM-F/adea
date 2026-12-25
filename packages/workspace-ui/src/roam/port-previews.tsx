@@ -63,6 +63,7 @@ export function PortPreviews(props: {
   const [machines, setMachines] = createSignal<readonly PortMachine[]>([])
   const [access, setAccess] = createSignal<{ ports: string; manage: boolean }>()
   const [ended, setEnded] = createSignal<'revoked' | 'failed'>()
+  let lastAccess: string | undefined
 
   onSettled(() =>
     props.roam.watch(
@@ -70,8 +71,14 @@ export function PortPreviews(props: {
       { workspace: props.workspace },
       {
         onEvent(event) {
-          if (event.kind === 'access') setAccess({ ports: event.ports, manage: event.manage })
-          else setMachines((before) => portMachines(before, event))
+          if (event.kind === 'access') {
+            const said = JSON.stringify(event)
+            // The bridge says it only when it changed. The same again is a watch that started over,
+            // which tells the machines anew and none that left meanwhile.
+            if (said === lastAccess) setMachines([])
+            lastAccess = said
+            setAccess({ ports: event.ports, manage: event.manage })
+          } else setMachines((before) => portMachines(before, event))
         },
         onEnd(error) {
           setMachines([])

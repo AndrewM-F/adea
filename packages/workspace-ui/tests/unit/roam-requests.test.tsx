@@ -266,3 +266,29 @@ test('the notifications sheet lists the requests and counts them', async () => {
   button('Open conversation')!.click()
   expect(opened).toEqual(['s1'])
 })
+
+test('an answer being written past the first page stays when another request arrives', async () => {
+  let rows = Array.from({ length: 45 }, (_, index) => request({ request: `r${index}` }))
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': ({ limit, after }: { limit: number; after?: string }) => {
+      const from = after ? rows.findIndex((row) => row.request === after) + 1 : 0
+      const page = rows.slice(from, from + limit)
+      return from + limit < rows.length
+        ? { rows: page, next: page.at(-1)!.request }
+        : { rows: page }
+    },
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 45, more: false })
+  await settle()
+  button('Show more')!.click()
+  await settle()
+  type('[data-roam-request="r40"] textarea', 'MySQL')
+  rows = [request({ request: 'new' }), ...rows]
+  roam.emit({ waiting: 46, more: false })
+  await settle()
+  expect(document.querySelector('[data-roam-request="new"]')).not.toBeNull()
+  expect(
+    document.querySelector<HTMLTextAreaElement>('[data-roam-request="r40"] textarea')?.value
+  ).toBe('MySQL')
+})

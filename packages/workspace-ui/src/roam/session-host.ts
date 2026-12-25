@@ -1,10 +1,8 @@
-// What of Roam the Agent view shows, while this computer's own chats run on Pi Roam.
-import type { AgentHqApiClient } from '@adea-ai/api-client'
+// What of Roam the Agent view shows, while the workspace's chats run on Pi Roam.
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamSessionList } from '@adea-ai/types/roam/sessions'
-import { createEffect, createSignal, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
 
-import type { WorkspaceSettingsProvider } from '../platform'
 import type { RoamAgentOps, RoamListItem } from './areas'
 import { followRoamOp, type RoamFollowed } from './session-follow'
 
@@ -15,8 +13,11 @@ export type RoamSessionTarget = Readonly<{
   conversation?: string
   /** An entry of the conversation to show. */
   entry?: number
+  /** The view beside the conversation to open, by its id in `areas.ts`. */
+  side?: string
 }>
 export type RoamOpened =
+  | Readonly<{ kind: 'new' }>
   | (Readonly<{ kind: 'session' }> & RoamSessionTarget)
   | Readonly<{ kind: 'section'; section: string; item: RoamListItem }>
 
@@ -45,57 +46,34 @@ export type RoamHost = Readonly<{
 
 export function createRoamHost(
   options: Readonly<{
-    client: Pick<AgentHqApiClient, 'roam'>
+    /** The workspace's Roam, undefined while its chats do not run there. */
+    roam: Accessor<RoamConnection<RoamAgentOps> | undefined>
     workspaceId: Accessor<string | null | undefined>
-    /** The preference is read again each time the view comes back. */
-    active: Accessor<boolean>
-    settings: Accessor<Pick<WorkspaceSettingsProvider, 'load'> | undefined>
     /** Something was asked for with `openRoamSession`: the view makes room for it. */
     onAsked: () => void
   }>
 ): RoamHost {
-  const [on, setOn] = createSignal(false)
   const [opened, open] = createSignal<RoamOpened>()
-  createEffect(
-    () => (options.active() ? options.settings() : undefined),
-    (settings) => {
-      if (!settings) return
-      let current = true
-      settings.load().then(
-        ({ roamRuntime }) => {
-          if (!current) return
-          setOn(roamRuntime === true)
-          // A request made while Roam is off must not open something much later.
-          if (!roamRuntime) setAsked(undefined)
-        },
-        // Unreadable preferences leave Roam as it was, which is off at first.
-        () => {}
-      )
-      return () => {
-        current = false
-      }
-    }
-  )
+  // Memos: the host hands out its services and workspaces anew at any change, and an effect runs for
+  // an equal value too, which would close what is open and start the watches over.
+  const workspace = createMemo(options.workspaceId)
+  const roam = createMemo(() => options.roam())
   // What is open belongs to its workspace.
-  createEffect(options.workspaceId, () => open(undefined))
-  const roam = () => {
-    const workspaceId = options.workspaceId()
-    return on() && workspaceId
-      ? (options.client.roam(workspaceId) as unknown as RoamConnection<RoamAgentOps>)
-      : undefined
-  }
+  createEffect(workspace, () => open(undefined))
   createEffect(
     () => {
       const request = asked()
-      return request && roam() && request.workspaceId === options.workspaceId()
-        ? request
+      return request && request.workspaceId === workspace()
+        ? { request, on: roam() !== undefined }
         : undefined
     },
-    (request) => {
-      if (!request) return
+    (here) => {
+      if (!here) return
       setAsked(undefined)
+      // A request made while Roam is off must not open something much later.
+      if (!here.on) return
       options.onAsked()
-      open(request.opened)
+      open(here.request.opened)
     }
   )
   return {

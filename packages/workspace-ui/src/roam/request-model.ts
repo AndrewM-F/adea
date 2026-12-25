@@ -10,6 +10,10 @@ export function requestFailure(error: unknown, action: RequestAction): string {
   if (action === 'read') return 'Couldn’t load requests. Try again.'
   if (error instanceof RoamError && error.reason === 'workspace_spend_unavailable')
     return 'This starts the agent again, and work this workspace pays for can’t run here.'
+  if (error instanceof RoamError && error.reason === 'spend_limit_reached')
+    return 'This starts the agent again, and your spending limit is reached. Raise it in Settings.'
+  if (error instanceof RoamError && error.reason === 'spend_not_counted')
+    return 'Adea can’t count what is spent here, so this can’t start work. Only an owner of this Pi Roam gets a count.'
   switch (code) {
     case 'forbidden':
       return 'You’re not allowed to do this.'

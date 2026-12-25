@@ -1,0 +1,213 @@
+// What Adea adds around the workspace's Pi Roam session: a chat has its long-term memory before its
+// agent starts, and the list of chats is kept, so that Home backup and synced history know every
+// chat of this computer also while Roam is off.
+import { readFileSync } from 'node:fs'
+
+import { writeFileDurably } from '../durable-file'
+import type { RoamSession } from '../local-agent/roam-routes'
+import { roamHistoryOf, type RoamChat, type RoamHistoryAccess } from './roam-history'
+import { attachRoamMemory, type RoamMemory } from './roam-memory'
+
+type Row = Readonly<Record<string, unknown>>
+type Kept = Record<string, readonly RoamChat[]>
+
+/** The operations that give a chat's agent work, with the name of the chat in their input. */
+const STARTS: Readonly<Record<string, string>> = {
+  'conversation.send': 'session',
+  'sessions.ask': 'session',
+  'reviews.send': 'session',
+  'documents.comment': 'session',
+  'canvas.send': 'workspace',
+  'widgets.send': 'workspace',
+}
+const LIST_MS = 15_000
+/** Memory helps an answer, it never holds one up for longer than this. */
+const ATTACH_WAIT_MS = 10_000
+
+const record = (value: unknown): Row =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : {}
+const rowsOf = (value: unknown): Row[] => {
+  const { sessions } = record(value)
+  return Array.isArray(sessions)
+    ? sessions.map(record).filter((row) => typeof row.id === 'string')
+    : []
+}
+const iso = (at: unknown, or: string) =>
+  typeof at === 'number' && at > 0 ? new Date(at).toISOString() : or
+
+const startedChat = (op: string, input: unknown) => {
+  const name = Object.hasOwn(STARTS, op) ? STARTS[op] : undefined
+  const chatId = name && record(input)[name]
+  return typeof chatId === 'string' && chatId ? chatId : undefined
+}
+
+/** The list as Roam has it now, or undefined while Roam does not answer. */
+async function listed(roam: RoamSession): Promise<readonly Row[] | undefined> {
+  const answer = Promise.withResolvers<readonly Row[] | undefined>()
+  const timer = setTimeout(answer.resolve, LIST_MS)
+  const stop = roam.watch(
+    'sessions.list',
+    {},
+    { event: (value) => answer.resolve(rowsOf(value)), end: () => answer.resolve(undefined) }
+  )
+  const rows = await answer.promise
+  clearTimeout(timer)
+  stop()
+  return rows
+}
+
+export function createRoamChats(
+  options: Readonly<{
+    /** Where the list is kept. Titles and times only. */
+    file: string
+    session: (workspaceId: string) => RoamSession | undefined
+    /** The workspace that is open now, the only one Roam serves. */
+    current: () => string | undefined
+    memory: Pick<RoamMemory, 'address' | 'forget'>
+    now?: () => Date
+    attachWaitMs?: number
+    /** Receives codes only. */
+    log?: (code: string) => void
+  }>
+) {
+  const now = options.now ?? (() => new Date())
+  /** Chats whose memory address is set, or being set, in this run of the app. */
+  const attached = new Map<string, Promise<void>>()
+
+  /** Throws on a file that cannot be read, because a copy must never pass for whole without its
+   * chats. A whole list from Roam replaces such a file. */
+  function kept(replacing = false): Kept {
+    try {
+      return record(JSON.parse(readFileSync(options.file, 'utf8'))) as Kept
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' || replacing) return {}
+      throw new Error('ROAM_CHATS_UNREADABLE', { cause: error })
+    }
+  }
+
+  function keep(workspaceId: string, rows: readonly RoamChat[], whole = false): void {
+    const all = kept(whole)
+    if (JSON.stringify(all[workspaceId] ?? []) === JSON.stringify(rows)) return
+    writeFileDurably(options.file, `${JSON.stringify({ ...all, [workspaceId]: rows })}\n`)
+  }
+
+  function chatOf(row: Row, known: RoamChat | undefined): RoamChat {
+    const createdAt = iso(row.madeAt, known?.createdAt ?? iso(row.archivedAt, now().toISOString()))
+    return {
+      id: row.id as string,
+      title: typeof row.name === 'string' ? row.name : (known?.title ?? ''),
+      createdAt,
+      updatedAt: iso(row.touchedAt, known?.updatedAt ?? iso(row.archivedAt, createdAt)),
+    }
+  }
+
+  /** `whole`: every chat there is, so one that is missing was deleted. */
+  function learn(workspaceId: string, rows: readonly Row[], whole: boolean): readonly RoamChat[] {
+    const before = kept(whole)[workspaceId] ?? []
+    const found = new Map(whole ? [] : before.map((chat) => [chat.id, chat] as const))
+    for (const row of rows) {
+      const known = before.find(({ id }) => id === row.id)
+      found.set(row.id as string, chatOf(row, known))
+    }
+    const next = [...found.values()]
+    keep(workspaceId, next, whole)
+    return next
+  }
+
+  function quietly(what: () => unknown): void {
+    try {
+      what()
+    } catch {
+      options.log?.('ROAM_CHATS_NOT_KEPT')
+    }
+  }
+
+  async function chats(workspaceId: string): Promise<readonly RoamChat[]> {
+    const roam = options.session(workspaceId)
+    const live = roam && (await listed(roam))
+    if (!roam || !live) return kept()[workspaceId] ?? []
+    const signal = AbortSignal.timeout(LIST_MS)
+    const archived = await roam.call('sessions.archived', {}, signal)
+    return 'ok' in archived
+      ? learn(workspaceId, [...rowsOf(archived.ok), ...live], true)
+      : learn(workspaceId, live, false)
+  }
+
+  /** Settles once the chat has its memory, could not get it, or took too long. */
+  async function withMemory(roam: RoamSession, workspaceId: string, chatId: string) {
+    let attaching = attached.get(chatId)
+    if (!attaching) {
+      attaching = attachRoamMemory(roam, options.memory, workspaceId, chatId).catch(() => {
+        // The chat works without it; the next message tries again.
+        attached.delete(chatId)
+        options.log?.('ROAM_MEMORY_NOT_ATTACHED')
+      })
+      attached.set(chatId, attaching)
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      attaching,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, options.attachWaitMs ?? ATTACH_WAIT_MS)
+      }),
+    ])
+    clearTimeout(timer)
+  }
+
+  /** The workspace's Roam as every window, phone and command of this computer uses it. */
+  function session(workspaceId: string): RoamSession | undefined {
+    const roam = options.session(workspaceId)
+    if (!roam) return undefined
+    return {
+      async call(op, input, signal) {
+        const chatId = startedChat(op, input)
+        if (chatId) {
+          await withMemory(roam, workspaceId, chatId)
+          if (signal.aborted) return { error: { code: 'cancelled' } }
+        }
+        const answer = await roam.call(op, input, signal)
+        const removed = op === 'sessions.remove' && 'ok' in answer && record(input).session
+        if (typeof removed === 'string') {
+          options.memory.forget(removed)
+          attached.delete(removed)
+          quietly(() =>
+            keep(
+              workspaceId,
+              (kept()[workspaceId] ?? []).filter(({ id }) => id !== removed)
+            )
+          )
+        }
+        return answer
+      },
+      watch(op, input, handlers) {
+        const chatId = startedChat(op, input)
+        if (chatId) {
+          let stopped = false
+          let stop = () => {
+            stopped = true
+          }
+          void withMemory(roam, workspaceId, chatId).then(() => {
+            if (!stopped) stop = roam.watch(op, input, handlers)
+          })
+          return () => stop()
+        }
+        if (op !== 'sessions.list') return roam.watch(op, input, handlers)
+        return roam.watch(op, input, {
+          event(value) {
+            quietly(() => learn(workspaceId, rowsOf(value), false))
+            handlers.event(value)
+          },
+          end: handlers.end,
+        })
+      },
+    }
+  }
+
+  /** What the encrypted copies read. It goes straight to Roam: reading starts no agent. */
+  const history: RoamHistoryAccess = roamHistoryOf(() => {
+    const workspaceId = options.current()
+    return workspaceId === undefined ? undefined : options.session(workspaceId)
+  }, chats)
+
+  return { session, history }
+}

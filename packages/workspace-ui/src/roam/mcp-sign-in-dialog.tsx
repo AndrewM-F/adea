@@ -36,12 +36,15 @@ export function McpSignInDialog(props: {
   let stop: (() => void) | undefined
   let attempt: string | undefined
   let closed = false
+  /** Asked for, and Roam has not named the attempt yet. */
+  let waiting = false
 
   const cancel = (id: string) =>
     void roam.call('mcp.cancelSignIn', { attempt: id }).catch(() => undefined)
   const begin = () => {
     stop?.()
     attempt = undefined
+    waiting = true
     setStep(undefined)
     setProblem(undefined)
     setAnswer('')
@@ -51,18 +54,26 @@ export function McpSignInDialog(props: {
       { server },
       {
         onEvent: (event) => {
+          if (closed) {
+            if (event.state === 'working') cancel(event.attempt)
+            stop?.()
+            return
+          }
           if (event.state === 'working') {
             attempt = event.attempt
+            waiting = false
             setStep(event)
             return
           }
           attempt = undefined
+          waiting = false
           closed = true
           notifySuccess(`You are signed in to ${name}.`)
           props.onClose()
         },
         onEnd: (error) => {
           attempt = undefined
+          waiting = false
           if (closed) return
           setStep(undefined)
           setProblem(mcpErrorCopy(error))
@@ -72,10 +83,11 @@ export function McpSignInDialog(props: {
   }
   onSettled(begin)
   onCleanup(() => {
-    // The attempt goes on in Roam after the watch stops, so an abandoned one is ended here.
+    // The attempt goes on in Roam after the watch stops, so an abandoned one is ended here. One that
+    // has no name yet is ended by its first event.
     if (attempt) cancel(attempt)
     closed = true
-    stop?.()
+    if (!waiting) stop?.()
   })
 
   const send = async () => {

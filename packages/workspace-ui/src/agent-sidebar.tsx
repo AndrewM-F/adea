@@ -861,6 +861,7 @@ export function AgentSidebar(props: Props) {
     setActionError(null)
     const url = new URL(window.location.href)
     url.searchParams.set('channel', channel.id)
+    url.searchParams.delete('roam')
     void navigator.clipboard
       .writeText(url.toString())
       .catch(() => setActionError('Conversation link could not be copied.'))

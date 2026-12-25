@@ -115,6 +115,7 @@ function parseCaller(value: unknown): PeerDevCaller | undefined {
     peerLabel: item.peerLabel,
     ...(typeof item.peerCode === 'string' ? { peerCode: item.peerCode } : {}),
     access: item.access,
+    ...(item.own === true ? { own: true } : {}),
   }
 }
 

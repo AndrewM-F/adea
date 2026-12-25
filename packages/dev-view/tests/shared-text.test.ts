@@ -177,6 +177,58 @@ describe('a text several people edit', () => {
     }
   )
 
+  test.each([
+    ['never arrived', false],
+    ['arrived, only its answer was lost', true],
+  ])('an edit that %s goes on by itself while the document stays open', async (_, arrives) => {
+    const owner = new Owner('Text')
+    let lost = true
+    const shared = new SharedText(
+      {
+        push: async (edit) => {
+          if (!lost) return owner.push(edit)
+          lost = false
+          if (arrives) await owner.push(edit)
+          throw Object.assign(new Error('lost'), { code: 'unavailable' })
+        },
+      },
+      undefined,
+      1
+    )
+    owner.join('ann', shared)
+    insert(shared, 4, ' sent')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    for (let turn = 0; turn < 3; turn += 1) {
+      owner.deliver('ann')
+      await tick()
+    }
+    expect(owner.text.toString()).toBe('Text sent')
+    expect(shared.text.toString()).toBe('Text sent')
+    expect(shared.at).toBeDefined()
+  })
+
+  test('an edit the owner took but had not stored is sent again when it comes back without it', async () => {
+    const owner = new Owner('Text')
+    const shared = new SharedText({ push: (edit) => owner.push(edit) })
+    owner.join('ann', shared)
+    const view = editor(shared)
+    for (const text of [' one', ' two']) {
+      const changes = ChangeSet.of({ from: view.text.length, insert: text }, view.text.length)
+      view.text = changes.apply(view.text)
+      shared.edit(changes)
+      await tick()
+      owner.deliver('ann')
+    }
+    expect(shared.saved).toBe(false)
+    const next = new Owner('Text')
+    owner.push = next.push
+    next.join('ann', shared)
+    await tick()
+    next.deliver('ann')
+    expect(view.text.toString()).toBe('Text one two')
+    expect(next.text.toString()).toBe('Text one two')
+  })
+
   test('others’ cursors are placed after the edits made here', async () => {
     const shared = new SharedText({ push: () => new Promise(() => {}) })
     const seen: number[] = []

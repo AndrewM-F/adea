@@ -15,7 +15,18 @@ export function focusWithAttention(element: HTMLElement | null | undefined): voi
   element.scrollIntoView?.({ block: 'nearest' })
 }
 
-/** `focusWithAttention` after the element mounts: for a field shown by the click that wants it. */
+/**
+ * `focusWithAttention` after the element mounts: for a field shown by the click that wants it.
+ * The move lands a frame later, so it gives way to a field the person has reached by then: taking
+ * focus back would close the list they opened, or split what they type over two fields.
+ */
 export function focusWithAttentionOnMount(element: HTMLElement): void {
-  queueMicrotask(() => requestAnimationFrame(() => focusWithAttention(element)))
+  const before = document.activeElement
+  queueMicrotask(() =>
+    requestAnimationFrame(() => {
+      const focused = document.activeElement
+      if (focused !== before && focused?.matches('input, textarea, select')) return
+      focusWithAttention(element)
+    })
+  )
 }

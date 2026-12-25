@@ -1,0 +1,593 @@
+// The desktop's Pi Roam owner with a stand-in for Roam's command line, its sign-in and the bridge.
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+import { createDesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
+import { observeUserSessionWrites } from '../shell/src/desktop-session-writes'
+import { createRoamRoutes } from '../shell/src/local-agent/roam-routes'
+import { placeRoamBridge } from '../shell/src/pi-device/roam-bridge-file'
+import { createRoamOwner, roamRight, roamScope } from '../shell/src/pi-device/roam-owner'
+import { roamReleaseCommand, type StagedRoamRelease } from '../shell/src/pi-device/roam-release'
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'roam-owner-test-')))
+const signIns: unknown[] = []
+const server = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  fetch: async (request) => {
+    signIns.push(await request.json())
+    return Response.json({ token: 'credential' })
+  },
+})
+const release = {
+  releaseRoot: join(root, 'release'),
+  layout: 'cli',
+} as unknown as StagedRoamRelease
+const [node, cli] = roamReleaseCommand(
+  process.platform as 'linux' | 'darwin',
+  release.releaseRoot,
+  release.layout
+)
+for (const file of [node, cli]) mkdirSync(dirname(file), { recursive: true })
+symlinkSync(process.execPath, node)
+writeFileSync(
+  cli,
+  `if (process.argv[2] === 'stop') require('node:fs').appendFileSync(process.argv.at(-1) + '/cli', 'stop\\n')
+else console.log('http://127.0.0.1:${server.port}/_pi-roam/sign-in/owner/#owner-token')`
+)
+// Writes down everything it is told; `refuse` in its folder names a step that it refuses.
+const source = join(root, 'bridge.mjs')
+writeFileSync(
+  source,
+  `import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+const send = (value) => process.stdout.write(JSON.stringify(value) + '\\n')
+const lines = createInterface({ input: process.stdin })
+let at, watched
+lines.on('close', () => { appendFileSync('told', 'closed\\n'); process.exit(0) })
+lines.on('line', (text) => {
+  appendFileSync('told', text + '\\n')
+  const { open, id, op, input } = JSON.parse(text)
+  if (open) at = open.nativeWorkspaceId
+  if (open) return send({ ready: { protocol: 1 } })
+  if (!id) return
+  if (existsSync('refuse') && [op, op + ' ' + at].includes(readFileSync('refuse', 'utf8'))) return send({ id, error: { code: 'forbidden' } })
+  if (op === 'die') process.exit(1)
+  if (op === 'gone') send({ id: watched, error: { code: 'not_found' } })
+  if (op === 'roam.watchPlace') return (watched = id), send({ id, event: {} })
+  send({ id, ok: op === 'roam.makePlace' ? { workspace: 'place of ' + input.folder.split(/[\\\\/]/).at(-1) } : null })
+})
+`
+)
+const STEPS = ['modelTools.prepare', 'agentMessages.prepare', 'placeTools.prepare']
+const never = new AbortController().signal
+const owners: ReturnType<typeof createRoamOwner>[] = []
+afterEach(async () => {
+  for (const owner of owners.splice(0)) await owner.close()
+})
+afterAll(async () => {
+  await server.stop(true)
+  rmSync(root, { recursive: true, force: true })
+})
+
+/** The stand-in names a place after the folder that the owner gives each workspace. */
+const placeOf = (workspaceId: string) =>
+  `place of ${createHash('sha256').update(workspaceId).digest('hex').slice(0, 16)}`
+
+function setup(
+  startMs?: number,
+  renewMs?: number,
+  right: Partial<ReturnType<typeof roamRight>> = {}
+) {
+  const dataDir = mkdtempSync(join(root, 'data-'))
+  const instance = join(dataDir, 'roam', 'default')
+  mkdirSync(instance, { recursive: true })
+  const asked = {
+    wanted: true,
+    workspaceId: 'w' as string | undefined,
+    offline: false,
+    cap: 50,
+    /** Limits for the next reads, before `cap`. */
+    caps: [] as number[],
+    starts: true,
+    /** What a renewal of the right to run does; one that is `never` gets no answer. */
+    renew: undefined as (() => void) | 'never' | undefined,
+  }
+  const events: string[] = []
+  const renewals = { count: 0 }
+  const scope = () =>
+    asked.workspaceId
+      ? { accountId: 'a', workspaceId: asked.workspaceId, runtimeNodeId: 'n' }
+      : undefined
+  const owner = createRoamOwner({
+    dataDir,
+    profile: null,
+    runtime: {
+      status: () => ({ state: 'ready' }),
+      cancel: () => {},
+      ensure: async (input) => {
+        events.push(input?.reinstall ? 'reinstall' : 'install')
+        if (asked.offline) throw Object.assign(new Error('offline'), { code: 'offline' })
+        return release
+      },
+    },
+    bridge: (staged) => placeRoamBridge({ source, dataDir, release: staged }),
+    host: () => {
+      const bound = { generation: 'g', port: server.port, scope: (right.scope ?? scope)() } as never
+      return {
+        currentHost: () => bound,
+        refresh: async () => (asked.starts ? bound : undefined),
+        start: async () => {
+          events.push('start')
+          await Bun.sleep(20)
+          return asked.starts ? bound : undefined
+        },
+        // Like the real one, it can't tell what a Roam that never got ready is doing.
+        stop: async () => events.push('stop') > 0 && asked.starts,
+        dispose: () => {},
+      }
+    },
+    wanted: () => asked.wanted,
+    scope,
+    renew: async () => {
+      renewals.count += 1
+      if (asked.renew === 'never') await new Promise(() => {})
+      else asked.renew?.()
+    },
+    ...(renewMs === undefined ? {} : { renewMs }),
+    ...right,
+    capUsd: () => asked.caps.shift() ?? asked.cap,
+    ...(startMs === undefined ? {} : { startMs }),
+  })
+  owners.push(owner)
+  const told = () => {
+    const file = join(instance, 'told')
+    return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : []
+  }
+  const ops = () => told().flatMap((line) => /"op":"([^"]+)"/.exec(line)?.[1] ?? [])
+  const reach = async (state: string) => {
+    for (let tries = 0; tries < 500 && owner.status().state !== state; tries += 1)
+      await Bun.sleep(10)
+    expect(owner.status().state).toBe(state as never)
+  }
+  /** What the last bridge was opened for, and every request it was sent, in order. */
+  const last = () => {
+    const lines = told().map((line) => (line === 'closed' ? {} : JSON.parse(line)))
+    const from = lines.findLastIndex((line) => line.open)
+    return {
+      place: lines[from]?.open.nativeWorkspaceId as string,
+      ops: lines.slice(from + 1).flatMap((line) => (line.op ? [line.op as string] : [])),
+    }
+  }
+  /** How often the instance was stopped by command, without a launch to check. */
+  const halts = () =>
+    existsSync(join(instance, 'cli'))
+      ? readFileSync(join(instance, 'cli'), 'utf8').trim().split('\n').length
+      : 0
+  return { renewals, halts, owner, asked, events, told, ops, last, reach, instance }
+}
+
+test('while it is off nothing is installed, started or answered', async () => {
+  const { owner, asked, events } = setup()
+  asked.wanted = false
+  await owner.apply()
+  expect(owner.status()).toEqual({ on: false, state: 'off' })
+  asked.wanted = true
+  asked.workspaceId = undefined
+  await owner.apply()
+  expect(owner.status()).toEqual({ on: false, state: 'off' })
+  expect(events).toEqual([])
+  expect(owner.session('w')).toBeUndefined()
+})
+
+test('every start-up step passes before a chat is answered', async () => {
+  const { owner, ops, told, reach, instance } = setup()
+  await owner.apply()
+  expect(await owner.session('w')?.call('sessions.list', {}, never)).toEqual({
+    error: { code: 'unavailable', reason: 'starting' },
+  })
+  await reach('ready')
+  expect(ops().slice(0, 4)).toEqual(['roam.makePlace', ...STEPS])
+  expect(signIns).toContainEqual({ token: 'owner-token' })
+  const opened = told().flatMap((line) => (line.includes('"open"') ? [JSON.parse(line).open] : []))
+  expect(opened.at(-1)).toMatchObject({
+    credential: 'credential',
+    nativeWorkspaceId: placeOf('w'),
+    authority: 'own_account',
+    spend: { capUsd: 50 },
+    stop: [cli, 'stop', '--wait', '10', '--dir', instance],
+    claim: join(instance, 'adea-bridge'),
+    takeOver: true,
+  })
+  expect(opened[0].takeOver).toBeUndefined()
+  expect(await owner.session('w')?.call('sessions.list', {}, never)).toEqual({ ok: null })
+  expect(owner.session('other')).toBeUndefined()
+})
+
+test('a refused start-up step keeps every agent off until a retry passes it', async () => {
+  const { owner, reach, instance, events } = setup()
+  writeFileSync(join(instance, 'refuse'), 'agentMessages.prepare')
+  await owner.apply()
+  await reach('failed')
+  expect(owner.status()).toEqual({ on: true, state: 'failed', code: 'prepare_failed' })
+  expect(await owner.session('w')?.call('conversation.send', {}, never)).toMatchObject({
+    error: { code: 'unavailable' },
+  })
+  rmSync(join(instance, 'refuse'))
+  owner.control('reinstall')
+  await reach('ready')
+  // Once when the step was refused, and once more before its files are replaced.
+  expect(events).toEqual(['install', 'stop', 'stop', 'reinstall'])
+})
+
+test('a workspace mapped later passes every step itself before a chat is answered', async () => {
+  const { owner, asked, reach, last } = setup()
+  await owner.apply()
+  await reach('ready')
+  expect(last().place).toBe(placeOf('w'))
+  asked.workspaceId = 'v'
+  expect(owner.session('v')).toBeUndefined()
+  await owner.apply()
+  expect(await owner.session('v')?.call('conversation.send', {}, never)).toMatchObject({
+    error: { code: 'unavailable' },
+  })
+  await reach('ready')
+  await owner.session('v')?.call('conversation.send', {}, never)
+  const { place, ops } = last()
+  expect(place).toBe(placeOf('v'))
+  expect(ops.filter((op) => op !== 'roam.watchPlace')).toEqual([...STEPS, 'conversation.send'])
+})
+
+test('a step that fails in a workspace mapped later keeps agents off there, and Roam ends', async () => {
+  const { owner, asked, reach, instance, last, told } = setup()
+  await owner.apply()
+  await reach('ready')
+  writeFileSync(join(instance, 'refuse'), `agentMessages.prepare ${placeOf('v')}`)
+  asked.workspaceId = 'v'
+  await owner.apply()
+  await reach('failed')
+  expect(owner.status().code).toBe('prepare_failed')
+  expect(await owner.session('v')?.call('conversation.send', {}, never)).toMatchObject({
+    error: { code: 'unavailable' },
+  })
+  expect(last()).toEqual({ place: placeOf('v'), ops: STEPS.slice(0, 2) })
+  // The end of its input, without `keep`, is what makes the bridge stop every run and Roam.
+  for (let tries = 0; tries < 500 && told().at(-1) !== 'closed'; tries += 1) await Bun.sleep(10)
+  expect(told().at(-1)).toBe('closed')
+})
+
+test('a failed download says why, and trying again goes on', async () => {
+  const { owner, asked, reach } = setup()
+  asked.offline = true
+  await owner.apply()
+  await reach('failed')
+  expect(owner.status().code).toBe('offline')
+  asked.offline = false
+  expect(owner.control('retry').on).toBe(true)
+  await reach('ready')
+})
+
+test('a slow first start is still starting, and gets ready when Roam answers', async () => {
+  const { owner, asked, events, reach } = setup()
+  asked.starts = false
+  void owner.apply()
+  for (let tries = 0; tries < 500 && events.filter((one) => one === 'start').length < 2; tries += 1)
+    await Bun.sleep(10)
+  expect(owner.status().state).toBe('starting')
+  asked.starts = true
+  await reach('ready')
+})
+
+test('a start that reaches its limit says so once and leaves no Roam behind', async () => {
+  const { owner, asked, events, halts, reach } = setup(1)
+  asked.starts = false
+  void owner.apply()
+  await reach('failed')
+  expect(owner.status()).toEqual({ on: true, state: 'failed', code: 'start_failed' })
+  for (let tries = 0; tries < 500 && halts() < 2; tries += 1) await Bun.sleep(10)
+  expect(halts()).toBe(2)
+  await Bun.sleep(1_200)
+  expect(events.filter((one) => one === 'start')).toHaveLength(1)
+  asked.starts = true
+  await owner.retry()
+  await reach('ready')
+})
+
+test('turning it off while Roam is still starting stops that Roam', async () => {
+  const { owner, asked, events, halts, reach } = setup()
+  asked.starts = false
+  void owner.apply()
+  for (let tries = 0; tries < 500 && !events.includes('start'); tries += 1) await Bun.sleep(5)
+  asked.wanted = false
+  await owner.apply()
+  await reach('off')
+  expect(halts()).toBeGreaterThan(0)
+})
+
+test('a limit changed while a bridge is opening counts before a chat is answered', async () => {
+  const { owner, asked, told, reach } = setup()
+  asked.caps = [50, 50]
+  asked.cap = 5
+  await owner.apply()
+  await reach('ready')
+  expect(told().findLast((line) => line.includes('"open"'))).toContain('"capUsd":5,')
+})
+
+test('a bridge whose place is gone does not stay behind its replacement', async () => {
+  const { owner, ops, told, reach } = setup()
+  await owner.apply()
+  await reach('ready')
+  await owner.session('w')?.call('gone', {}, never)
+  const opens = () => ops().filter((op) => op === 'roam.watchPlace').length
+  for (let tries = 0; tries < 500 && opens() < 2; tries += 1) await Bun.sleep(10)
+  expect(opens()).toBe(2)
+  // One bridge made the place, one lost it: both were told to end.
+  expect(told().filter((line) => line === '{"keep":true}')).toHaveLength(2)
+})
+
+test('a bridge that dies is replaced, and a new limit hands over without a stop', async () => {
+  const { owner, asked, told, ops, reach, events } = setup()
+  await owner.apply()
+  await reach('ready')
+  const opens = () => ops().filter((op) => op === 'roam.watchPlace').length
+  const after = async (count: number) => {
+    for (let tries = 0; tries < 500 && opens() < count; tries += 1) await Bun.sleep(10)
+    await reach('ready')
+    expect(opens()).toBe(count)
+  }
+  await owner.session('w')?.call('die', {}, never)
+  await after(2)
+  asked.cap = 5
+  owner.limitChanged()
+  await after(3)
+  expect(told()).toContain('{"keep":true}')
+  expect(told().findLast((line) => line.includes('"open"'))).toContain('"capUsd":5')
+  expect(events).not.toContain('stop')
+})
+
+test('another workspace gets its own place, and turning it off stops Roam', async () => {
+  const { owner, asked, reach, instance, events, told } = setup()
+  await owner.apply()
+  await reach('ready')
+  asked.workspaceId = 'v'
+  await owner.apply()
+  await reach('ready')
+  expect(owner.session('w')).toBeUndefined()
+  const places = JSON.parse(readFileSync(join(instance, 'adea-places.json'), 'utf8')) as object
+  expect(Object.keys(places)).toEqual(['w', 'v'])
+  asked.wanted = false
+  await owner.apply()
+  expect(owner.status()).toEqual({ on: false, state: 'off' })
+  expect(events.filter((event) => event === 'stop')).toHaveLength(2)
+  expect(told().at(-1)).toBe('closed')
+})
+
+test('a run in the personal workspace ends when a shared one opens, which gets no Roam', async () => {
+  const { owner, asked, reach, events, told } = setup()
+  await owner.apply()
+  await reach('ready')
+  const ended = new Promise((resolve) =>
+    owner.session('w')?.watch('conversation.watch', {}, { event: () => {}, end: resolve })
+  )
+  asked.workspaceId = undefined
+  await owner.apply()
+  await ended
+  expect(owner.session('w')).toBeUndefined()
+  expect(owner.session('shared')).toBeUndefined()
+  expect(owner.status()).toEqual({ on: false, state: 'off' })
+  expect(events.filter((event) => event === 'stop')).toHaveLength(1)
+  expect(told().at(-1)).toBe('closed')
+})
+
+test('a right to run that lapses with no event lets nobody in and ends what runs', async () => {
+  const { owner, asked, reach, told } = setup()
+  await owner.apply()
+  await reach('ready')
+  asked.workspaceId = undefined
+  expect(owner.session('w')).toBeUndefined()
+  await reach('off')
+  expect(told().at(-1)).toBe('closed')
+})
+
+test('a right to run that comes with no event starts Roam at the next look', async () => {
+  const { owner, asked, reach } = setup()
+  asked.workspaceId = undefined
+  await owner.apply()
+  expect(owner.control('status')).toEqual({ on: false, state: 'off' })
+  asked.workspaceId = 'w'
+  owner.control('status')
+  await reach('ready')
+})
+
+test('a right that only lapsed is renewed before anything ends', async () => {
+  const { owner, asked, events, reach } = setup()
+  await owner.apply()
+  await reach('ready')
+  asked.workspaceId = undefined
+  asked.renew = () => {
+    asked.workspaceId = 'w'
+  }
+  expect(owner.session('w')).toBeUndefined()
+  await owner.apply()
+  expect(owner.status()).toEqual({ on: true, state: 'ready' })
+  expect(owner.session('w')).toBeDefined()
+  expect(events).not.toContain('stop')
+})
+
+test('the right is renewed in time, and one that was taken away ends what runs', async () => {
+  const { owner, asked, renewals, reach } = setup(undefined, 30)
+  await owner.apply()
+  await reach('ready')
+  for (let tries = 0; tries < 500 && renewals.count < 2; tries += 1) await Bun.sleep(10)
+  expect(renewals.count).toBeGreaterThan(1)
+  expect(owner.status().state).toBe('ready')
+  asked.renew = () => {
+    asked.workspaceId = undefined
+  }
+  await reach('off')
+  asked.renew = () => {
+    asked.workspaceId = 'w'
+  }
+  await reach('ready')
+  asked.wanted = false
+  await owner.apply()
+  const { count } = renewals
+  await Bun.sleep(100)
+  expect(renewals.count).toBe(count)
+})
+
+test('a quit does not wait for a renewal that gets no answer', async () => {
+  const { owner, asked, renewals, events, reach } = setup()
+  await owner.apply()
+  await reach('ready')
+  asked.workspaceId = undefined
+  asked.renew = 'never'
+  void owner.apply()
+  for (let tries = 0; tries < 500 && renewals.count === 0; tries += 1) await Bun.sleep(5)
+  const from = performance.now()
+  await owner.close()
+  expect(performance.now() - from).toBeLessThan(8_000)
+  expect(events).toContain('stop')
+})
+
+test('the shell runs Roam in the personal workspace until the sign-out, as its entry wires it', async () => {
+  const workspaceId = '00000000-0000-4000-8000-0000000000a1'
+  const session = {
+    credential: 'c'.repeat(43),
+    sessionId: 'sess-0000-0000-0000-0001',
+    expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+  }
+  const saved = { session: session as typeof session | null, writing: Promise.resolve() }
+  let pending = false
+  const store = observeUserSessionWrites(
+    {
+      flushed: () => saved.writing,
+      saveUserSession: () => {},
+      clearUserSession: () => {
+        saved.session = null
+      },
+    } as never,
+    // The entry's own line for a clear, which the last check below holds it to.
+    ({ change }) => {
+      if (change === 'cleared') void owner.apply()
+    }
+  )
+  const dataDir = mkdtempSync(join(root, 'identity-'))
+  const open = () =>
+    createDesktopIdentityAuthority({
+      dataDir,
+      readSession: () => {
+        if (pending) throw new Error('credential store operation pending')
+        return saved.session
+      },
+      verifier: {
+        verifySession: async () => [workspaceId],
+        listWorkspaces: async () => [{ id: workspaceId, personal: true }],
+        verifyNodeEligibility: async () => {},
+      },
+    })
+  const identity = open()
+  await identity.selectWorkspace({ workspaceId, credential: { kind: 'desktop', session } })
+  // A launch after more than a day: the saved membership has lapsed.
+  const file = join(dataDir, 'dev-runtime', 'identity', 'memberships.json')
+  writeFileSync(
+    file,
+    readFileSync(file, 'utf8').replaceAll(/("expiresAt":\s*")[^"]+/g, '$12026-01-01T00:00:00.000Z')
+  )
+  expect(identity.personalWorkspace()).toBe(false)
+  const { owner, reach, events } = setup(
+    undefined,
+    undefined,
+    roamRight(identity, () => true)
+  )
+  await owner.apply()
+  await reach('ready')
+  pending = true
+  expect(await owner.session(workspaceId)?.call('sessions.list', {}, never)).toEqual({ ok: null })
+  pending = false
+  expect(events).not.toContain('stop')
+  store.clearUserSession()
+  await reach('off')
+  expect(events).toContain('stop')
+  const entry = readFileSync(join(import.meta.dir, '../shell/src/bun/index.ts'), 'utf8')
+  expect(entry).toContain('...roamRight(identity, roamTurnedOn)')
+  expect(entry).toContain("if (write.change === 'cleared') void roamOwner?.apply()")
+})
+
+test('an account workspace runs here only when it is personal and Roam was turned on', () => {
+  const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
+  const allowed = (kind: string, personal: boolean, turnedOn: boolean) =>
+    roamScope(
+      { identityKind: () => kind, personalWorkspace: () => personal, currentScope: () => scope },
+      () => turnedOn
+    ) === scope
+  expect(allowed('guest', false, false)).toBe(true)
+  expect(allowed('device', true, true)).toBe(true)
+  expect(allowed('device', true, false)).toBe(false)
+  expect(allowed('device', false, true)).toBe(false)
+  expect(allowed('cloud', false, true)).toBe(false)
+})
+
+test('a window that asks while Roam stops to start again waits for it', async () => {
+  const { owner, asked, reach } = setup()
+  await owner.apply()
+  await reach('ready')
+  asked.wanted = false
+  owner.control('apply')
+  await Promise.resolve()
+  expect(owner.status().state).toBe('stopping')
+  expect(owner.session('w')).toBeUndefined()
+  asked.wanted = true
+  owner.control('apply')
+  // `off` would end every view of the window for good.
+  expect(await owner.session('w')?.call('sessions.list', {}, never)).toEqual({
+    error: { code: 'unavailable', reason: 'starting' },
+  })
+  expect(owner.session('other')).toBeUndefined()
+  await reach('ready')
+  asked.wanted = false
+  await owner.apply()
+  expect(owner.session('w')).toBeUndefined()
+})
+
+test('places that cannot be read are never replaced by new ones', async () => {
+  const { owner, reach, instance, ops } = setup()
+  writeFileSync(join(instance, 'adea-places.json'), 'not json')
+  await owner.apply()
+  await reach('failed')
+  expect(owner.status().code).toBe('places_unreadable')
+  expect(ops()).toEqual([])
+})
+
+test('Settings asks through the window route, also while no chat runs in Roam', async () => {
+  const { owner, asked } = setup()
+  asked.wanted = false
+  const routes = createRoamRoutes({ session: owner.session, host: owner.control })
+  const ask = async (action: string) => {
+    const answer = await routes.handle('w', ['host'], 'POST', { action })
+    return answer.handled ? answer.body : undefined
+  }
+  expect(await ask('status')).toEqual({ ok: { on: false, state: 'off' } })
+  expect(await ask('remove')).toEqual({ error: { code: 'invalid' } })
+})
+
+test('the bridge that runs is always the one that shipped', () => {
+  const dataDir = mkdtempSync(join(root, 'data-'))
+  const file = placeRoamBridge({ source, dataDir, release })
+  writeFileSync(file, 'changed')
+  expect(placeRoamBridge({ source, dataDir, release })).toBe(file)
+  expect(readFileSync(file, 'utf8')).toBe(readFileSync(source, 'utf8'))
+  expect(existsSync(join(dirname(file), 'node_modules', '@earendil-works', 'pi-roam'))).toBe(true)
+})

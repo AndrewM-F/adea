@@ -35,6 +35,8 @@ export type WorkspaceSearch = {
   devProject?: string
   devSession?: string
   message?: string
+  /** The Pi Roam view shown beside its session: `<session>` or `<session>/<thing>`. */
+  roam?: string
   roomDesigner?: string
   scene?: 'home' | 'work'
   spawn?: string

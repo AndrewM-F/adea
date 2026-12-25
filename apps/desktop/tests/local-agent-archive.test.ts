@@ -113,6 +113,14 @@ async function converse(on: Machine) {
   return { store, channel, message }
 }
 
+/** Moves what is only in the log into the store. The writer of `converse` stays open until it is
+ * collected, and its close would do so in the middle of a test. */
+function settle({ dataDir }: Machine) {
+  const store = new Database(localAgentStorePath(dataDir))
+  store.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  store.close()
+}
+
 const texts = (body: any) => body.value.messages.map((each: any) => [each.id, each.text])
 
 describe('old conversations on this machine', () => {
@@ -174,6 +182,7 @@ describe('old conversations on this machine', () => {
     const on = machine()
     const { store } = await converse(on)
     store.close()
+    settle(on)
     const path = localAgentStorePath(on.dataDir)
     const before = readFileSync(path)
     const archive = archiveOf(on)
@@ -196,17 +205,59 @@ describe('old conversations on this machine', () => {
     // Still only in the store's write-ahead log, since the writer is open.
     message('late', {})
     expect((await read(archive, '/messages/late')).status).toBe(404)
-    archive.refresh()
+    await read(archive, '/channels')
     expect((await read(archive, '/messages/late')).status).toBe(200)
     expect(copies()).toHaveLength(1)
     expect(copies()).not.toEqual([made!])
     store.close()
   })
 
+  test('show what changed later at the next look, with several reads at once', async () => {
+    const on = machine()
+    const { store, message } = await converse(on)
+    const archive = archiveOf(on, { lookMs: 0 })
+    await read(archive, '/channels')
+    await Bun.sleep(60)
+    for (const id of ['late', 'later']) {
+      message(id, {})
+      await Bun.sleep(5)
+      const answers = await Promise.all(
+        ['/channels', `/messages/${id}`, `/messages/${id}`].map((path) => read(archive, path))
+      )
+      expect(answers.map(({ status }) => status)).toEqual([200, 200, 200])
+      await Bun.sleep(300)
+    }
+    store.close()
+  })
+
+  test('do not hold the app up while a long history is copied', async () => {
+    const on = machine()
+    const { store, message } = await converse(on)
+    // Enough for a copy that is hashed in pieces.
+    const text = 'x'.repeat(200_000)
+    for (let at = 0; at < 150; at += 1)
+      message(`long-${at}`, { bodyStatus: null, mentions: [{ kind: 'user', userId: text }] })
+    store.close()
+    let longest = 0
+    let last = performance.now()
+    const timer = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+    }, 1)
+    const archive = archiveOf(on)
+    expect((await read(archive, '/channels')).status).toBe(200)
+    const settled = longest
+    clearInterval(timer)
+    expect(settled).toBeLessThan(1_000)
+    // Known now: a second look at the same copy hashes nothing.
+    expect((await read(archiveOf(on), '/messages/note')).status).toBe(200)
+  })
+
   test('are not copied again by reading a store that nobody has open', async () => {
     const on = machine()
     const { store } = await converse(on)
     store.close()
+    settle(on)
     const folder = join(on.dataDir, 'local-agent', 'archive')
     await read(archiveOf(on), '/channels')
     const made = readdirSync(folder).toSorted()

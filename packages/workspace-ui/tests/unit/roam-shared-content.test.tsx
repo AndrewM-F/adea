@@ -284,3 +284,267 @@ test('the panel lists boards, makes one and goes back', async () => {
   expect(fake.watching('canvas.watchBoard')).toBe(false)
   expect(text()).toContain('Board')
 })
+
+/** Presses, moves and lets go on the board, in its own units. */
+const surface = () => {
+  const svg = document.querySelector<SVGSVGElement>('svg[role="group"]')!
+  svg.setPointerCapture = () => {}
+  return async (type: 'down' | 'move' | 'up' | 'cancel', x: number, y: number) => {
+    const event = new Event(`pointer${type}`, { bubbles: true })
+    svg.dispatchEvent(Object.assign(event, { button: 0, pointerId: 1, clientX: x, clientY: y }))
+    await promisesSettled()
+  }
+}
+const bo = { kind: 'person', person: 'bo' }
+const viewer = (tab: string, by: object) => ({
+  tab,
+  by,
+  name: 'Bo',
+  viewport: { x: 0, y: 0, w: 1, h: 1 },
+  cursor: null,
+  since: 0,
+})
+const openBoard = async (fake: ReturnType<typeof fakeRoam>, ...put: BoardItem[]) => {
+  await show(() => board(fake, true))
+  fake.push('canvas.watchBoard', access(true, true, true))
+  fake.push('canvas.watchBoard', items(...put))
+  fake.push('canvas.watchBoard', { kind: 'here', here: [viewer('t', bo)] })
+  await promisesSettled()
+}
+const places = () =>
+  [...document.querySelectorAll('svg[role="group"] text')].map((one) => one.outerHTML)
+const drawn = () => document.querySelectorAll('svg[role="group"] g[opacity]').length
+const second = () => places().find((one) => one.includes('Second'))
+const field = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Text on the board"]')
+
+test('a board that comes back says who is here again and drops what was half drawn', async () => {
+  const fake = fakeRoam()
+  await openBoard(fake)
+  const style = { color: 'red', stroke: 'thin', fill: 'none' }
+  const sketch = { kind: 'stroke', item: 's', style, points: [0, 0, 9, 9] }
+  fake.push('canvas.watchBoard', { kind: 'motion', motion: { ...sketch, who: bo } })
+  await promisesSettled()
+  expect(drawn()).toBe(1)
+  const before = fake.made('canvas.look').length
+  fake.push('canvas.watchBoard', access(true, true, true))
+  fake.push('canvas.watchBoard', items())
+  await promisesSettled()
+  expect(fake.made('canvas.look').length).toBeGreaterThan(before)
+  expect(drawn()).toBe(0)
+})
+
+test('a drag given up is taken back for the others too', async () => {
+  const fake = fakeRoam()
+  await openBoard(fake, { ...item('a', ''), body: { kind: 'rect' } })
+  const pointer = surface()
+  await pointer('down', 10, 10)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  await pointer('move', 60, 10)
+  await pointer('up', 10, 10)
+  await pointer('down', 10, 10)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  await pointer('move', 80, 10)
+  await pointer('cancel', 80, 10)
+  const told = fake.made('canvas.sketch').map(({ sketch }) => sketch as { placements: object[] })
+  expect(told.map(({ placements }) => placements[0])).toMatchObject([
+    { x: 50 },
+    { x: 0 },
+    { x: 70 },
+    { x: 0 },
+  ])
+
+  button('Rectangle')!.click()
+  await promisesSettled()
+  await pointer('down', 0, 0)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  await pointer('move', 60, 60)
+  await pointer('move', 1, 1)
+  await pointer('up', 1, 1)
+  expect(fake.made('canvas.sketch').at(-1)).toMatchObject({ sketch: { kind: 'cancel' } })
+})
+
+test('what someone dragged goes back to its place when they leave', async () => {
+  const fake = fakeRoam()
+  await openBoard(fake, item('a', 'Ship it'))
+  const still = places()
+  const placements = [{ item: 'a', x: 500, y: 0, w: 200, h: 26, rotation: 0 }]
+  fake.push('canvas.watchBoard', {
+    kind: 'motion',
+    motion: { kind: 'transform', placements, who: bo },
+  })
+  await promisesSettled()
+  expect(places()).not.toEqual(still)
+  fake.push('canvas.watchBoard', { kind: 'here', here: [] })
+  await promisesSettled()
+  expect(places()).toEqual(still)
+})
+
+test('an item selected while another one is being moved stays where it is', async () => {
+  const fake = fakeRoam({ 'canvas.change': () => new Promise(() => {}) })
+  await openBoard(fake, item('a', 'First'), { ...item('b', 'Second'), y: 300 })
+  const still = second()
+  const pointer = surface()
+  await pointer('down', 10, 10)
+  await pointer('move', 110, 10)
+  await pointer('up', 110, 10)
+  await pointer('down', 10, 310)
+  expect(second()).toBe(still)
+})
+
+test('text that Roam did not take stays in its field', async () => {
+  const fake = fakeRoam({
+    'canvas.add': () => {
+      throw new RoamError('unavailable')
+    },
+    'canvas.change': () => {
+      throw new RoamError('unavailable')
+    },
+  })
+  await openBoard(fake, item('a', 'Ship it'))
+  const pointer = surface()
+  const write = async (words: string) => {
+    field()!.value = words
+    field()!.dispatchEvent(new Event('input', { bubbles: true }))
+    await promisesSettled()
+    field()!.dispatchEvent(new Event('blur'))
+    await promisesSettled()
+  }
+  button('Text')!.click()
+  await promisesSettled()
+  await pointer('down', 300, 300)
+  await pointer('up', 300, 300)
+  await write('A long thought')
+  expect(field()?.value).toBe('A long thought')
+
+  button('Show as a list')!.click()
+  await promisesSettled()
+  const words = document.querySelector<HTMLInputElement>('[aria-label="Text to add"]')!
+  words.value = 'Next'
+  words.dispatchEvent(new Event('input', { bubbles: true }))
+  await promisesSettled()
+  words.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await promisesSettled()
+  expect(words.value).toBe('Next')
+})
+
+test('an undo that failed can be tried again', async () => {
+  let away = true
+  const fake = fakeRoam({
+    'canvas.erase': (input: { items: string[] }) => input.items,
+    'canvas.restore': (input: { items: string[] }) => {
+      if (away) throw new RoamError('unavailable')
+      return input.items
+    },
+  })
+  await openBoard(fake, item('a', 'Ship it'))
+  button('Show as a list')!.click()
+  await promisesSettled()
+  button('Erase Ship it')!.click()
+  await promisesSettled()
+  button('Undo')!.click()
+  await promisesSettled()
+  away = false
+  button('Undo')!.click()
+  await promisesSettled()
+  expect(fake.made('canvas.restore')).toHaveLength(2)
+})
+
+test('a board sent again after no answer is the same request', async () => {
+  const fake = fakeRoam({
+    'canvas.send': () => {
+      throw new RoamError('unavailable')
+    },
+  })
+  await openBoard(fake, item('a', 'Ship it'))
+  const note = document.querySelector<HTMLInputElement>('[aria-label="Note to the agent"]')!
+  const send = async (words: string) => {
+    note.value = words
+    note.dispatchEvent(new Event('input', { bubbles: true }))
+    await promisesSettled()
+    note.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await promisesSettled()
+  }
+  await send('Check this')
+  await send('Check this')
+  await send('Check that')
+  const [first, again, third] = fake.made('canvas.send').map(({ requestId }) => requestId)
+  expect(again).toBe(first)
+  expect(third).not.toBe(first)
+})
+
+test('a widget started again still hears of the shared state', async () => {
+  const fake = fakeRoam({ 'widgets.page': () => ({ version: 1, html: PAGE }) })
+  await show(() => (
+    <WidgetView roam={fake.roam as never} workspace="w" widget="x" name="Chart" agentRuns={false} />
+  ))
+  fake.push('widgets.watchWidget', newest(1))
+  await promisesSettled()
+  button('Run widget')!.click()
+  await promisesSettled()
+  button('Start again')!.click()
+  await promisesSettled()
+  const holder = document.querySelector('iframe')!.contentWindow!
+  const posted: { kind?: string }[] = []
+  holder.postMessage = ((message: object) => void posted.push(message)) as never
+  const say = (data: object) =>
+    window.dispatchEvent(new MessageEvent('message', { data, source: holder as never }))
+  say({ kind: 'adea.widget-holder-ready' })
+  say({ channel: 'pi.html-widgets', kind: 'ready' })
+  fake.push('widgets.watchWidget', { kind: 'state', state: { value: { n: 1 }, revision: 1 } })
+  await promisesSettled()
+  expect(posted.map(({ kind }) => kind)).toContain('state')
+})
+
+test('a machine that went away during a lost connection leaves the previews', async () => {
+  const fake = fakeRoam()
+  await show(() => <PortPreviews roam={fake.roam as never} workspace="w" openPreview={() => {}} />)
+  const may = { kind: 'access', live: true, ports: 'p', manage: true }
+  fake.push('ports.watchPorts', may)
+  fake.push('ports.watchPorts', machine())
+  fake.push('ports.watchPorts', machine({ machine: 'n', name: 'Old box' }))
+  await promisesSettled()
+  expect(text()).toContain('Old box')
+  // The watch starts over with whole values: only what is there is told again.
+  fake.push('ports.watchPorts', may)
+  fake.push('ports.watchPorts', machine())
+  await promisesSettled()
+  expect(text()).toContain('Build box')
+  expect(text()).not.toContain('Old box')
+})
+
+test('a list that could not be read is not called empty', async () => {
+  const fake = fakeRoam()
+  await show(() => (
+    <RoamSharedContent
+      roam={fake.roam as never}
+      workspace="w"
+      person="me"
+      agentRuns={false}
+      openPreview={() => {}}
+    />
+  ))
+  fake.end('canvas.watchBoards', new RoamError('forbidden'))
+  await promisesSettled()
+  expect(text()).not.toContain('No boards yet')
+  expect(text()).toContain("Boards aren't shared with you")
+})
+
+const pressDelete = async (on: Element) => {
+  on.dispatchEvent(
+    Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), { key: 'Delete' })
+  )
+  await promisesSettled()
+}
+
+test('the keys work while the focus is on the region around the board, not on a control', async () => {
+  const fake = fakeRoam({ 'canvas.erase': () => null })
+  await openBoard(fake, item('a', 'First'))
+  const pointer = surface()
+  await pointer('down', 10, 10)
+  await pointer('up', 10, 10)
+  await pressDelete(document.querySelector('button')!)
+  expect(fake.made('canvas.erase')).toEqual([])
+  // The app's main region has the focus after a press inside it.
+  await pressDelete(document.querySelector('svg[role="group"]')!.parentElement!)
+  expect(fake.made('canvas.erase')).toEqual([{ workspace: 'w', board: 'b', items: ['a'] }])
+})

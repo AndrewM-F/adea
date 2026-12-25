@@ -60,7 +60,8 @@ export function downloadMarkdown(name: string, markdown: string): void {
   setTimeout(() => URL.revokeObjectURL(href), 1000)
 }
 
-/** A comment written here and not sent. `quote` is the text it was written on. */
+/** A comment written here and not sent. `quote` is the text it was written on; without one it is
+ * about the whole document. */
 export type CommentDraft = Readonly<{
   id: string
   text: string
@@ -71,7 +72,7 @@ export type CommentDraft = Readonly<{
 
 type Mapping = Readonly<{ mapPos(position: number, assoc?: number): number }>
 
-/** The drafts after a change; one whose text is gone is about the whole document from then on. */
+/** The drafts after a change. One whose text is gone keeps its quote and has no place any more. */
 export function mapDrafts(
   drafts: readonly CommentDraft[],
   changes: Mapping
@@ -86,11 +87,12 @@ export function mapDrafts(
   })
 }
 
-export const toComment = ({ text, from, to }: CommentDraft): RoamDocumentComment =>
-  from === undefined || to === undefined ? { text } : { from, to, text }
-
-/** One line of what a comment is about. */
-export function quoteOf(text: string, max = 120): string {
-  const line = text.replaceAll(/\s+/g, ' ').trim()
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+/** Roam tells the agent that the text of a comment without a place was deleted, so one about the
+ * whole document names all of it. */
+export const toComment = (
+  { text, quote, from, to }: CommentDraft,
+  length: number
+): RoamDocumentComment => {
+  if (quote === undefined && length > 0) return { from: 0, to: length, text }
+  return from === undefined || to === undefined ? { text } : { from, to, text }
 }

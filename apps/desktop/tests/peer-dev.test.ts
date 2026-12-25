@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { RelayDeviceError } from '@adea-ai/api-client/relay-device-fetch'
+import { createPeerRoamConnection } from '../../../packages/api-client/src/roam-peer'
+import type { RoamCallOp, RoamConnection, RoamWatchOp } from '@adea-ai/types/roam'
 import {
   generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
@@ -265,6 +267,61 @@ describe('Dev work on a directly paired machine', () => {
     ])
     expect(b.seen[1]!.caller).toMatchObject({ peerLabel: 'Laptop', access: 'full' })
     expect(b.log.join('\n')).toContain('"Laptop" ran dev.session.create here')
+  })
+
+  test('Pi Roam answers over the direct route, with no relay, account or other server', async () => {
+    let emit: (value: unknown) => void = () => undefined
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'Server B',
+      dispatch: () => Promise.reject(new Error('Roam never reaches the Dev Runtime')),
+      roam: () => ({
+        call: async (op, value) => ({ ok: { op, value } }),
+        watch(_op, _value, { event }) {
+          emit = event
+          event('first')
+          return () => undefined
+        },
+      }),
+    })
+    cleanups.push(() => host.detach())
+    const b = await machine(52, host)
+    const session = await openDirectMachineSession((await b.pairApp()).record)
+    expect((await session.dev(ask('peer.hello'))).body).toMatchObject({ roam: true })
+    const roam = createPeerRoamConnection({
+      send: async (request) => ({ kind: 'answered', ...(await session.dev(request)) }),
+    }) as unknown as RoamConnection<{
+      echo: RoamCallOp & { input: unknown; output: unknown }
+      count: RoamWatchOp & { input: unknown; event: string }
+    }>
+    expect(await roam.call('echo', 'hello')).toEqual({ op: 'echo', value: 'hello' })
+    const seen: string[] = []
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const stop = roam.watch(
+      'count',
+      {},
+      {
+        onEvent(event) {
+          seen.push(event)
+          if (seen.length === 1) emit('second')
+          else resolve()
+        },
+      }
+    )
+    await promise
+    stop()
+    expect(seen).toEqual(['first', 'second'])
+    // The call is in the machine's log; following events does not fill it.
+    expect(b.log.filter((line) => line.includes('peer.roam'))).toHaveLength(1)
+
+    const viewer = await openDirectMachineSession((await b.pairApp({ access: 'view' })).record)
+    expect((await viewer.dev(ask('peer.hello'))).body).not.toHaveProperty('roam')
+    expect(
+      await refusal(viewer.dev(ask('peer.roam', { kind: 'call', id: 'a', op: 'echo' })))
+    ).toEqual({
+      status: 403,
+      code: 'CONTROL_GRANT_VIEW_ONLY',
+    })
   })
 
   test('a view grant lists and reads but cannot start sessions or type', async () => {

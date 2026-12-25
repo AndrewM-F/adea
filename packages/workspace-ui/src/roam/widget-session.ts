@@ -25,17 +25,23 @@ import { WIDGET_STATE_MODULE } from './widget-state-module'
 const ERRORS_MAX = 20
 /** Changes on their way at once; a widget in a loop is refused past it. */
 const CHANGES_MAX = 32
+/** After the person refused a send, the widget can't ask again for this long: twice as long after
+ * each further refusal, up to the limit, until they allow one. */
+const REFUSED_MS = 5_000
+const REFUSED_LIMIT_MS = 5 * 60_000
 
 export type WidgetPhase = 'loading' | 'running' | 'unsupported' | 'failed'
 /** A value the widget asks to send to the agent. */
 export type WidgetSendRequest = Readonly<{ id: string; json: string }>
+
+type FrameSize = Readonly<{ width: number; height: number; visible: boolean }>
 
 export type WidgetSession = Readonly<{
   /** A message event of the holder frame. */
   received(data: unknown): void
   /** An event of the widget's watch, so the frame shows the shared state and who is here. */
   event(event: WidgetEvent): void
-  seen(size: Readonly<{ width: number; height: number; visible: boolean }>): void
+  seen(size: FrameSize): void
   answerSend(id: string, allowed: boolean): Promise<void>
   stop(): void
 }>
@@ -55,6 +61,7 @@ export function createWidgetSession(options: {
   onPhase(phase: WidgetPhase): void
   onSendRequest(request: WidgetSendRequest | undefined): void
   onRevoked(): void
+  now?(): number
 }): WidgetSession {
   const { roam, workspace, widget, version, frame } = options
   const at = { workspace, widget }
@@ -67,9 +74,16 @@ export function createWidgetSession(options: {
   let shownPresence: string | undefined
   let presenceJson: string | undefined
   let claimed = false
+  let presenting = false
+  let presentAgain = false
+  let lastSeen: FrameSize | undefined
   let asking: WidgetSendRequest | undefined
+  const now = options.now ?? (() => performance.now())
+  let refusals = 0
+  let quietUntil = 0
   const events = new Map<'state' | 'present', WidgetEvent>()
   const asked = new Set<string>()
+  const answered = new Set<string>()
   let pendingAsks: readonly WidgetAsk[] = []
   const reported = new Set<string>()
 
@@ -113,11 +127,21 @@ export function createWidgetSession(options: {
     }
   }
 
+  const claim = (seen: FrameSize) =>
+    lossy(
+      roam.call('widgets.seen', { ...link, seen }).then(() => {
+        if (claimed || stopped) return
+        claimed = true
+        void present()
+      })
+    )
+
   const stopFrame = roam.watch('widgets.watchFrame', link, {
     onEvent(event) {
       if (event.kind === 'access') {
-        // Roam forgot this frame while it was away: it is told again with the next size.
-        if (!event.live) claimed = false
+        // Roam forgot this frame while it was away, or while the bridge was.
+        claimed = false
+        if (event.live && lastSeen) claim(lastSeen)
         return
       }
       if (!listening) return void (pendingAsks = event.asks)
@@ -148,6 +172,17 @@ export function createWidgetSession(options: {
     } finally {
       changing -= 1
     }
+  }
+  /** One at a time, then the latest: a widget may tell its presence at every pointer move. */
+  const present = async () => {
+    if (!claimed || stopped || presenceJson === undefined) return
+    // Also with the same value: Roam may have forgotten the frame since.
+    if (presenting) return void (presentAgain = true)
+    presenting = true
+    presentAgain = false
+    await roam.call('widgets.present', { ...link, json: presenceJson }).catch(() => {})
+    presenting = false
+    if (presentAgain) void present()
   }
   const report = (error: WidgetErrorReport) => {
     const key = `${error.kind}:${error.text}`
@@ -180,15 +215,16 @@ export function createWidgetSession(options: {
         case 'error':
           return report(message.report)
         case 'answer':
-          if (asked.has(message.answer.id))
-            lossy(roam.call('widgets.answer', { ...link, answer: message.answer }))
-          return
+          if (!asked.has(message.answer.id) || answered.has(message.answer.id)) return
+          answered.add(message.answer.id)
+          return lossy(roam.call('widgets.answer', { ...link, answer: message.answer }))
         case 'presence':
           presenceJson = message.json
-          if (claimed) lossy(roam.call('widgets.present', { ...link, json: message.json }))
-          return
+          return void present()
         case 'send':
           if (asking) return refuseSend(message.id, 'Another send is waiting for an answer')
+          if (now() < quietUntil)
+            return refuseSend(message.id, 'The person did not send the last one. Ask again later')
           asking = { id: message.id, json: message.json }
           return options.onSendRequest(asking)
       }
@@ -200,21 +236,20 @@ export function createWidgetSession(options: {
     },
     seen(seen) {
       if (stopped) return
-      lossy(
-        roam.call('widgets.seen', { ...link, seen }).then(() => {
-          if (claimed || stopped) return
-          claimed = true
-          if (presenceJson !== undefined)
-            lossy(roam.call('widgets.present', { ...link, json: presenceJson }))
-        })
-      )
+      lastSeen = seen
+      claim(seen)
     },
     async answerSend(id, allowed) {
       if (asking?.id !== id) return
       const { json } = asking
       asking = undefined
       options.onSendRequest(undefined)
-      if (!allowed) return refuseSend(id, 'The person did not send it')
+      if (!allowed) {
+        quietUntil = now() + Math.min(REFUSED_MS * 2 ** refusals, REFUSED_LIMIT_MS)
+        refusals += 1
+        return refuseSend(id, 'The person did not send it')
+      }
+      refusals = 0
       try {
         await roam.call('widgets.send', { ...at, version, json, requestId: `${frame}-${id}` })
         if (!stopped) tell({ kind: 'sent', id, ok: true })

@@ -6,6 +6,7 @@
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { closeSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import type {
   ChannelBinding,
@@ -1777,13 +1778,15 @@ export type LocalAgentStore = ReturnType<typeof openLocalAgentStore>
 // second local writer or a live database path. None of the create/migrate/WAL
 // setup above runs here.
 const ARCHIVE_CHUNK = 4 * 1024 * 1024
+/** A copy up to this size is hashed at once, in a few hundredths of a second. */
+const ARCHIVE_WARM_BYTES = 16 * 1024 * 1024
 /** A file changed this recently could change again without its times showing it. */
 const ARCHIVE_SETTLED_MS = 2_000
 // Every read checks the copy before and after. A file whose identity, size and times are unchanged
 // has unchanged bytes, so a long history is hashed once, not twice for each page.
 const digests = new Map<string, Readonly<{ stat: string; sha256: string }>>()
 
-export function archiveDigest(path: string): string {
+function archiveFile(path: string) {
   const stat = lstatSync(path, { bigint: true })
   if (!stat.isFile() || stat.nlink !== 1n || realpathSync(path) !== path)
     throw new Error('legacy_archive_unavailable')
@@ -1792,6 +1795,49 @@ export function archiveDigest(path: string): string {
       throw new Error('legacy_archive_unavailable')
   }
   const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+  const settlesIn = Number(stat.ctimeMs) + ARCHIVE_SETTLED_MS + 1 - Date.now()
+  return { identity, settlesIn, size: Number(stat.size) }
+}
+
+/** A rollback-journal snapshot doesn't create or recover WAL sidecars on read. */
+function assertArchiveHead(chunk: Buffer, size: number): void {
+  if (
+    chunk.subarray(0, 16).toString('ascii') !== 'SQLite format 3\0' ||
+    size < 100 ||
+    chunk[18] !== 1 ||
+    chunk[19] !== 1
+  )
+    throw new Error('legacy_archive_unavailable')
+}
+
+/** Hashes a large copy in pieces, so that the synchronous checks of a read find it known and the
+ * app never stands still for it. */
+export async function warmArchiveDigest(path: string): Promise<void> {
+  let { identity, settlesIn, size } = archiveFile(path)
+  if (size <= ARCHIVE_WARM_BYTES || digests.get(path)?.stat === identity) return
+  if (settlesIn > 0) {
+    await new Promise((settled) => setTimeout(settled, settlesIn))
+    ;({ identity, settlesIn } = archiveFile(path))
+  }
+  const hash = createHash('sha256')
+  const chunk = Buffer.allocUnsafe(ARCHIVE_CHUNK)
+  const file = await open(path, 'r')
+  try {
+    for (let first = true; ; first = false) {
+      const { bytesRead } = await file.read(chunk, 0, ARCHIVE_CHUNK, null)
+      if (first) assertArchiveHead(chunk, bytesRead)
+      if (bytesRead === 0) break
+      hash.update(chunk.subarray(0, bytesRead))
+    }
+  } finally {
+    await file.close()
+  }
+  if (settlesIn <= 0 && archiveFile(path).identity === identity)
+    digests.set(path, { stat: identity, sha256: hash.digest('hex') })
+}
+
+export function archiveDigest(path: string): string {
+  const { identity, settlesIn } = archiveFile(path)
   const known = digests.get(path)
   if (known?.stat === identity) return known.sha256
   digests.delete(path)
@@ -1801,15 +1847,7 @@ export function archiveDigest(path: string): string {
   try {
     for (let first = true; ; first = false) {
       const size = readSync(file, chunk, 0, ARCHIVE_CHUNK, null)
-      // A rollback-journal snapshot doesn't create or recover WAL sidecars on read.
-      if (
-        first &&
-        (chunk.subarray(0, 16).toString('ascii') !== 'SQLite format 3\0' ||
-          size < 100 ||
-          chunk[18] !== 1 ||
-          chunk[19] !== 1)
-      )
-        throw new Error('legacy_archive_unavailable')
+      if (first) assertArchiveHead(chunk, size)
       if (size === 0) break
       hash.update(chunk.subarray(0, size))
     }
@@ -1817,8 +1855,7 @@ export function archiveDigest(path: string): string {
     closeSync(file)
   }
   const sha256 = hash.digest('hex')
-  if (Date.now() - Number(stat.ctimeMs) > ARCHIVE_SETTLED_MS)
-    digests.set(path, { stat: identity, sha256 })
+  if (settlesIn <= 0) digests.set(path, { stat: identity, sha256 })
   return sha256
 }
 

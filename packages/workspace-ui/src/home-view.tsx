@@ -26,7 +26,7 @@ import {
   untrack,
   type Accessor,
 } from 'solid-js'
-import { Dynamic } from '@solidjs/web'
+import { Dynamic, type JSX } from '@solidjs/web'
 import {
   balanceHomeLayout,
   formatHomeClock,
@@ -75,6 +75,8 @@ export type HomeViewProps = {
   /** The widgets Home offers (the apps' `widgets`), in the order Customize lists new ones. */
   widgets: readonly HomeWidgetEntry[]
   userName?: string
+  /** What still has to be set up, above the widgets; draws nothing when there is nothing to do. */
+  setup?: () => JSX.Element
 }
 
 const storage = () => (typeof window === 'undefined' ? undefined : window.localStorage)
@@ -817,6 +819,13 @@ export function HomeView(props: HomeViewProps) {
             </div>
           </header>
 
+          <Show when={!focusMode() && props.setup}>
+            {(setup) => (
+              <div class="mt-5 shrink-0 empty:hidden min-[900px]:max-w-3xl">
+                <Loading fallback={null}>{setup()()}</Loading>
+              </div>
+            )}
+          </Show>
           <Show
             when={!focusMode()}
             fallback={<p class="mt-6 text-sm opacity-80">Approvals still notify you.</p>}

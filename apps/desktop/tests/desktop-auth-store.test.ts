@@ -16,6 +16,7 @@ import {
   describeSavedSignIn,
   prepareDesktopAuthStore,
   createSecretsKeychainPort,
+  createPlatformKeychainPort,
   createSystemKeychainPort,
   DESKTOP_AUTH_ACCOUNTS,
   DESKTOP_AUTH_SERVICE,
@@ -359,6 +360,46 @@ describe('desktop auth store: system keychain port (injected runner)', () => {
       '-a',
       'desktop-user-session',
     ])
+  })
+
+  test('a named keychain is the only one used, and never falls back once it is gone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-named-keychain-'))
+    try {
+      const keychain = join(dir, 'job.keychain-db')
+      writeFileSync(keychain, '')
+      const seen: string[][] = []
+      const port = createSystemKeychainPort({
+        keychain,
+        runSecurity: (args) => {
+          seen.push(args)
+          return Buffer.from('value\n', 'utf8')
+        },
+      })
+      port.set('any', 'value')
+      port.get('any')
+      port.delete('any')
+      expect(seen.map((args) => [args[0], args.at(-1)])).toEqual([
+        ['add-generic-password', keychain],
+        ['find-generic-password', keychain],
+        ['delete-generic-password', keychain],
+      ])
+
+      // `security` itself would write to the default keychain here.
+      rmSync(keychain)
+      for (const run of [
+        () => port.set('any', 'value'),
+        () => port.get('any'),
+        () => port.delete('any'),
+      ])
+        expect(run).toThrow('credential store unavailable (no_writable_keychain)')
+      expect(seen).toHaveLength(3)
+
+      expect(() => createSystemKeychainPort({ keychain: 'job.keychain-db' })).toThrow('absolute')
+      if (process.platform !== 'darwin')
+        expect((await createPlatformKeychainPort({ keychain })).problem).not.toBeNull()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

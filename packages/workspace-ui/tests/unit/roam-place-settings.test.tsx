@@ -10,6 +10,7 @@ const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 const { RoamPlaceSettingsPanel } = await import('../../src/roam/place-settings')
+const { roamRefusalText } = await import('../../src/roam/place-model')
 const { chooseRoamPlace, chosenRoamPlace, roamPlaceHash } =
   await import('../../src/roam/place-link')
 const { currentSettingsHash } = await import('../../src/settings-section')
@@ -28,6 +29,7 @@ const button = (label: string, root: ParentNode = document) =>
   [...root.querySelectorAll('button')].find(
     (each) => (each.getAttribute('aria-label') ?? each.textContent?.trim()) === label
   )
+const refusedFor = (reason: string) => roamRefusalText(new RoamError('forbidden', reason))
 const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
 
 async function open(place: string, fake = fakeRoamPlaces()) {
@@ -58,6 +60,7 @@ async function open(place: string, fake = fakeRoamPlaces()) {
 }
 
 const BASH = 'Coding tools: Run commands'
+const MANAGE = 'Coding tools: Change these tools'
 
 describe('Roam place settings', () => {
   test('a project shows what is in effect and where each part comes from', async () => {
@@ -89,6 +92,11 @@ describe('Roam place settings', () => {
     view.toggle(BASH)!.click()
     await until(() => view.toggle(BASH)?.checked === false, 'the tool off')
     expect(view.nodes.get('root')!.tools.get('coding')!.get('bash')).toBe(true)
+    // Roam never lets agents change their own tools again once a person stopped it.
+    view.toggle(MANAGE)!.click()
+    await until(() => view.toggle(MANAGE)?.checked === false, 'agents not changing them')
+    expect(view.toggle(MANAGE)!.disabled).toBe(true)
+    expect(view.toggle(BASH)!.disabled).toBe(false)
     view.button('Use the ones above')!.click()
     await view.answer('Go back')
     await until(() => view.toggle(BASH)?.checked === true, 'the tools from above')
@@ -197,6 +205,53 @@ describe('Roam place settings', () => {
       () => view.host.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value === 'Shop',
       'the old name'
     )
+  })
+
+  test('a refusal for the money says so, not that the person lacks permission', () => {
+    expect(refusedFor('spend_limit_reached')).toContain('spending limit is reached')
+    expect(refusedFor('workspace_spend_unavailable')).toContain('workspace pays')
+    expect(refusedFor('spend_not_counted')).toContain('What was spent isn’t known')
+  })
+
+  test('a name typed while another change is saving goes to its own project', async () => {
+    const view = await open('shop')
+    await until(() => Boolean(view.toggle('Skills')), 'the settings')
+    const saving = Promise.withResolvers<void>()
+    const { call } = view.roam
+    view.roam.call = (async (op: never, input: never) => {
+      if (op === 'places.switchSetting') await saving.promise
+      return call(op, input)
+    }) as typeof call
+    view.toggle('Skills')!.click()
+    await promisesSettled()
+    view.type('Name', 'Store')
+    await promisesSettled()
+    view.pick('Settings for', 'docs')
+    const name = () => view.host.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value
+    await until(() => name() === 'Handbook', 'the other project')
+    saving.resolve()
+    await until(() => view.nodes.get('shop')!.name === 'Store', 'the name')
+    expect(view.nodes.get('docs')!.name).toBe('Handbook')
+  })
+
+  test('a folder typed while another change is saving goes to its own project', async () => {
+    const view = await open('shop')
+    await until(() => Boolean(view.toggle('Skills')), 'the settings')
+    const saving = Promise.withResolvers<void>()
+    const { call } = view.roam
+    view.roam.call = (async (op: never, input: never) => {
+      if (op === 'places.switchSetting') await saving.promise
+      return call(op, input)
+    }) as typeof call
+    view.toggle('Skills')!.click()
+    await promisesSettled()
+    view.type('Folder', '/work/store')
+    await promisesSettled()
+    view.pick('Settings for', 'docs')
+    const name = () => view.host.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value
+    await until(() => name() === 'Handbook', 'the other project')
+    saving.resolve()
+    await until(() => view.nodes.get('shop')!.defaults!.folder === '/work/store', 'the folder')
   })
 
   test('a link opens its place, also after a rename, and a stale one opens the top', async () => {

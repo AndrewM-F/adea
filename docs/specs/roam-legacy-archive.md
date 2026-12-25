@@ -40,7 +40,7 @@ Adea responsibilities where no native equivalent is qualified.
   selects the archive source using the local Agent dispatcher's reserved
   `/v1/workspaces/<original-workspace>/legacy-archive/<original-route>` namespace; the
   remainder of the historical URL, including query cursors, is unchanged. Only a host-injected
-  bound reader can serve it. The desktop's reader is described below. The dispatcher rejects aliases,
+  bound reader can serve it. The desktop supplies one on every start (below). The dispatcher rejects aliases,
   mutations and unavailable sources locally; it never retries them through the live or native
   service. No renderer or public hosted API is enabled by this seam.
   A later consumer must not retry an unavailable local archive via the network.

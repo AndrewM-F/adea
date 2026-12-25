@@ -1,0 +1,151 @@
+import { notify } from '@adea-ai/app-ui/lib/notify'
+import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import { Switch } from '@adea-ai/ui/components/ui/switch'
+import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+
+const HELP =
+  'Pi Roam runs your own chats on this computer, with your own provider keys. Turning it off stops every chat that is working. Your chats stay on this computer.'
+
+const CHIPS: Readonly<
+  Record<RoamHostStatus['state'], Readonly<{ label: string; tone: StatusTone }>>
+> = {
+  off: { label: 'Off', tone: 'neutral' },
+  installing: { label: 'Installing', tone: 'pending' },
+  starting: { label: 'Starting', tone: 'pending' },
+  ready: { label: 'Running', tone: 'success' },
+  stopping: { label: 'Stopping', tone: 'pending' },
+  failed: { label: 'Not running', tone: 'warning' },
+}
+
+/** What went wrong and what helps, for the codes a person can do something about. */
+const REASONS: Readonly<Record<string, string>> = {
+  offline: 'Couldn’t download Pi Roam. Connect to the internet and try again.',
+  download_failed: 'Couldn’t download Pi Roam. Try again later.',
+  verification_failed: 'The download was damaged, so nothing was installed. Try again.',
+  disk_full: 'There isn’t enough free space. Free about 1 GB and try again.',
+  in_use: 'Pi Roam’s files are in use. Restart Adea and try again.',
+  unsupported: 'Pi Roam isn’t available for this computer.',
+  stop_unconfirmed: 'Adea couldn’t confirm that every chat stopped. Try again.',
+  places_unreadable: 'Adea couldn’t read which chats belong to this workspace.',
+}
+const OTHER_REASON = 'Pi Roam couldn’t start. Try again, or reinstall it.'
+
+const megabytes = (bytes: number) => Math.round(bytes / 1_000_000)
+
+/** Asked for, but this workspace's chats stay where they are. */
+const ELSEWHERE =
+  'This workspace is shared, so its chats don’t use Pi Roam yet. Chats in your personal workspace and in this computer’s own workspace do.'
+
+export function roamHostText(status: RoamHostStatus): string | undefined {
+  const { state, code, phase, receivedBytes, totalBytes } = status
+  if (state === 'failed') return REASONS[code ?? ''] ?? OTHER_REASON
+  if (state === 'starting') return 'The first start can take a few minutes. You can keep working.'
+  if (state !== 'installing') return undefined
+  if (phase === 'unpacking' || phase === 'verifying')
+    return 'Downloaded. Unpacking can take a few minutes. You can keep working.'
+  if (phase === 'downloading' && totalBytes)
+    return `${megabytes(receivedBytes ?? 0)} of ${megabytes(totalBytes)} MB. You can keep working.`
+  return undefined
+}
+
+/** Settings › Machines, "Pi Roam": the switch, how it is doing, and what to do when it failed. */
+export function RoamHostSection(props: {
+  enabled: boolean
+  /** Saves the choice; resolves once it is on disk, or with false when that failed. */
+  onEnabledChange: (enabled: boolean) => Promise<unknown>
+  host: (action: RoamHostAction) => Promise<RoamHostStatus>
+}) {
+  const [status, setStatus] = createSignal<RoamHostStatus>()
+  const [busy, setBusy] = createSignal(false)
+  /** No Roam here can answer for this workspace. */
+  const [elsewhere, setElsewhere] = createSignal(false)
+  const ask = async (action: RoamHostAction) => {
+    try {
+      setStatus(await props.host(action))
+      setElsewhere(false)
+    } catch (error) {
+      setElsewhere((error as { code?: unknown }).code === 'off')
+      setStatus(undefined)
+    }
+  }
+  let timer: ReturnType<typeof setInterval> | undefined
+  createEffect(
+    () => {
+      const now = status()
+      return !now || now.state === (now.on ? 'ready' : 'off')
+    },
+    (settled) => {
+      // Faster while something is under way; slowly otherwise, as Roam can also end by itself.
+      timer = setInterval(() => void ask('status'), settled ? 10_000 : 1_000)
+      return () => clearInterval(timer)
+    }
+  )
+  onCleanup(() => clearInterval(timer))
+  void ask('status')
+
+  const act = async (action: RoamHostAction, before?: () => Promise<unknown>) => {
+    setBusy(true)
+    try {
+      const saved = await before?.()
+      // Also when it failed: Roam follows what is on disk, whichever choice that is.
+      await ask(action)
+      if (saved === false) throw new Error('not_saved')
+    } catch {
+      notify('error', 'Couldn’t change it. Try again.', { key: 'roam-host' })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const failed = () => status()?.state === 'failed'
+  const text = () => {
+    const now = status()
+    // While a choice is being saved the status is still the one from before it.
+    if (props.enabled && !busy() && (elsewhere() || (now && !now.on && now.state === 'off')))
+      return ELSEWHERE
+    return now && roamHostText(now)
+  }
+  return (
+    <SettingsSection title="Pi Roam" help={HELP}>
+      <SettingsRow label="Run my chats with Pi Roam" description={text()}>
+        <div class="flex items-center gap-2">
+          <Show when={status()}>
+            {(now) => (
+              <StatusChip
+                tone={CHIPS[now().state].tone}
+                label={CHIPS[now().state].label}
+                data-roam-status={now().state}
+              />
+            )}
+          </Show>
+          <Switch
+            checked={props.enabled}
+            disabled={busy()}
+            onChange={(enabled) => void act('apply', () => props.onEnabledChange(enabled))}
+            aria-label="Run my chats with Pi Roam"
+            children={false}
+          />
+        </div>
+      </SettingsRow>
+      <Show when={props.enabled && failed() && status()?.code !== 'unsupported'}>
+        <SettingsRow label="Pi Roam isn’t running">
+          <div class="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy()}
+              onClick={() => void act('reinstall')}
+            >
+              Reinstall
+            </Button>
+            <Button size="sm" disabled={busy()} onClick={() => void act('retry')}>
+              Try again
+            </Button>
+          </div>
+        </SettingsRow>
+      </Show>
+    </SettingsSection>
+  )
+}

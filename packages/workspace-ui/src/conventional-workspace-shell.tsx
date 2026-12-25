@@ -1,5 +1,4 @@
 import type { RoamConnection } from '@adea-ai/types/roam/core'
-import type { RoamCommandOps } from '@adea-ai/types/roam/commands'
 import type { RoamSearchOps } from '@adea-ai/types/roam/search'
 import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { createApiClient } from '@adea-ai/api-client'
@@ -53,7 +52,9 @@ import {
   newConversationDraftAfterStart,
   newConversationTitle,
 } from './new-conversation-model'
-import { createRoamHost } from './roam/session-host'
+import type { RoamAgentOps } from './roam/areas'
+import { RoamRouteProvider, type RoamRoute } from './roam/route'
+import { createRoamHost, type RoamOpened } from './roam/session-host'
 import { createPendingOpenings, openingRetryDraft } from './pending-openings'
 import { WorkspaceError } from './workspace-states'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
@@ -61,8 +62,6 @@ import { useViewActive, ViewActiveProvider } from './view-active'
 import { createWorkspaceReadRecovery } from './workspace-read-recovery'
 import { searchResultOpensAgentView } from './search-result-view'
 import type { SearchResult } from './workspace-utility-dialogs'
-import { createShortcutSync } from './roam/commands/shortcut-sync'
-import type { RoamSearchTarget } from './roam/search/roam-search'
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceView } from './workspace-view-toggle'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -96,6 +95,9 @@ const SyncedSurface = lazy(() =>
 )
 const RoamPane = lazy(() =>
   import('./roam/roam-pane').then((module) => ({ default: module.RoamPane }))
+)
+const RoamShellLink = lazy(() =>
+  import('./roam/shell-link').then((module) => ({ default: module.RoamShellLink }))
 )
 const RoamSessionList = lazy(() =>
   import('./roam/session-list').then((module) => ({ default: module.RoamSessionList }))
@@ -165,15 +167,8 @@ export function ConventionalWorkspaceShell(props: {
    */
   onBootstrapFallbackChange?: (fallback: boolean) => void
   onViewChange?: (view: WorkspaceView) => void
-  /**
-   * This workspace's Roam, when it is in use: search covers its sessions, and the person's
-   * shortcuts are kept with it.
-   */
-  roam?: Readonly<{
-    connection: RoamConnection<RoamSearchOps & RoamCommandOps>
-    person: string
-    onOpenResult: (target: RoamSearchTarget) => void
-  }>
+  /** The part of the host's address that names a Roam view, while Roam is on. */
+  roamRoute?: RoamRoute
   reviewMachineApprovals?: (
     workspaceId: string
   ) => import('./machine-picker').MachineApprovalReview | undefined
@@ -189,7 +184,6 @@ export function ConventionalWorkspaceShell(props: {
   // False while the host keeps this view mounted behind another one.
   const active = useViewActive()
   const controller = useWorkspaceController(services()?.client)
-  createShortcutSync(() => props.roam)
   // On the desktop, this machine's lead takes the board's queued tasks (task-agent-runner.ts).
   const taskRunnerEnabled = () =>
     services()?.app?.platform === 'desktop' && Boolean(services()?.client)
@@ -308,10 +302,8 @@ export function ConventionalWorkspaceShell(props: {
   const chatActive = () => active() && chatShown()
   const boardActive = () => active() && !chatShown()
   const roamHost = createRoamHost({
-    client: controller.client,
+    roam: () => services()?.roam as unknown as RoamConnection<RoamAgentOps> | undefined,
     workspaceId: () => controller.workspaceId,
-    active: chatActive,
-    settings: () => services()?.settings,
     onAsked: () => showRoam(),
   })
   const setSurface = (surface: 'agents' | 'conversation' | 'synced' | 'tasks') => {
@@ -328,6 +320,10 @@ export function ConventionalWorkspaceShell(props: {
   const showRoam = () => {
     setNewConversation(false)
     setSurface('conversation')
+  }
+  const openRoam = (opened: RoamOpened) => {
+    showRoam()
+    roamHost.open(opened)
   }
   // On the desktop the shell reads the sync log with this machine's own key; the browser reads it
   // with its approved relay session.
@@ -569,15 +565,13 @@ export function ConventionalWorkspaceShell(props: {
         event.target instanceof HTMLElement &&
         Boolean(event.target.closest('[role="dialog"]'))
       const editable = editableTarget && !targetInClosingDialog
+      // A Pi Roam session is drawn over the conversation, which stays selected.
+      const shownChannel = roamHost.opened() ? null : controller.selectedChannel
       if (!event.defaultPrevented && matchShortcut(event, 'app.search')) {
         event.preventDefault()
         setDialog('search')
       }
-      if (
-        matchShortcut(event, 'agent.search-conversation') &&
-        controller.selectedChannel &&
-        !editable
-      ) {
+      if (matchShortcut(event, 'agent.search-conversation') && shownChannel && !editable) {
         event.preventDefault()
         setDialog('conversation-search')
       }
@@ -585,11 +579,11 @@ export function ConventionalWorkspaceShell(props: {
         event.preventDefault()
         void controller.readStateActions.markAllRead()
       }
-      if (matchShortcut(event, 'agent.mark-unread') && controller.selectedChannel) {
+      if (matchShortcut(event, 'agent.mark-unread') && shownChannel) {
         event.preventDefault()
         void controller.readStateActions.markChannel({
           action: 'unread',
-          channelId: controller.selectedChannel.id,
+          channelId: shownChannel.id,
         })
       }
       if (matchShortcut(event, 'agent.focus-composer')) {
@@ -726,7 +720,7 @@ export function ConventionalWorkspaceShell(props: {
       return
     }
     if (result.kind === 'roam-session' || result.kind === 'roam-message') {
-      props.roam?.onOpenResult(result.target)
+      openRoam({ kind: 'session', ...result.target })
       return
     }
     if (result.kind === 'channel') return selectChannel(result.id)
@@ -846,8 +840,7 @@ export function ConventionalWorkspaceShell(props: {
                         client={controller.client}
                         workspaceId={controller.workspaceId!}
                         onOpen={(opened) => {
-                          showRoam()
-                          roamHost.open(opened)
+                          openRoam(opened)
                           close()
                         }}
                       />
@@ -1203,7 +1196,8 @@ export function ConventionalWorkspaceShell(props: {
 
         <section id="workspace-main" class="conventional-main" tabindex={-1}>
           <Show
-            when={!failedWorkspaceRead() && !recoveringWorkspaceRead()}
+            // A Pi Roam conversation needs none of these reads, so it stays open, with what is typed.
+            when={roamHost.opened() || (!failedWorkspaceRead() && !recoveringWorkspaceRead())}
             fallback={
               <Show
                 when={!recoveringWorkspaceRead()}
@@ -1232,11 +1226,13 @@ export function ConventionalWorkspaceShell(props: {
                     >
                       <Show when={roamHost.opened()} fallback={chatPane()}>
                         <Loading fallback={<LoadingBar label="Opening the conversation" />}>
-                          <RoamPane
-                            host={roamHost}
-                            client={controller.client}
-                            workspaceId={controller.workspaceId!}
-                          />
+                          <RoamRouteProvider value={() => props.roamRoute}>
+                            <RoamPane
+                              host={roamHost}
+                              client={controller.client}
+                              workspaceId={controller.workspaceId!}
+                            />
+                          </RoamRouteProvider>
                         </Loading>
                       </Show>
                     </div>
@@ -1266,6 +1262,11 @@ export function ConventionalWorkspaceShell(props: {
             </Show>
           </Show>
         </section>
+        <Show when={roamHost.roam()}>
+          <Loading fallback={null}>
+            <RoamShellLink host={roamHost} route={props.roamRoute} onOpen={openRoam} />
+          </Loading>
+        </Show>
         <Loading fallback={null}>
           {/* Dialogs mount only while their id is active. Rendering every
                   lazy dialog unconditionally asks the browser for each chunk on
@@ -1286,7 +1287,7 @@ export function ConventionalWorkspaceShell(props: {
               open
               privateContent={services()?.privateContent}
               projects={controller.projects}
-              roam={props.roam?.connection}
+              roam={roamHost.roam() as unknown as RoamConnection<RoamSearchOps> | undefined}
               scopeChannelId={
                 dialog() === 'conversation-search' ? controller.selectedChannel?.id : undefined
               }

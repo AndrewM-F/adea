@@ -90,6 +90,8 @@ export default {
       // The device Pi host at the pin in src/pi-device/pi-host-pin.json, downloaded from its
       // Control Plane release and digest-checked by apps/desktop/scripts; empty while unpinned.
       'build/pi-host': 'pi-host',
+      // Pi Roam's bridge, built from the source pinned in src/pi-device/roam-bridge-pin.json.
+      'build/roam-bridge': 'roam-bridge',
       // The pinned Voice helpers for dictation and read aloud (scripts/stage-shell.mjs,
       // voice-helpers.lock.json). Empty where none are published: the app reports voice
       // unavailable.

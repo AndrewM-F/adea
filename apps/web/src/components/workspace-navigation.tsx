@@ -20,6 +20,10 @@ import {
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
 import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamInboxOps, RoamRequestSource } from '@adea-ai/types/roam/inbox'
+import type { RoamSetupOps } from '@adea-ai/types/roam/setup'
+import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import { useNavigate, useSearch } from '@tanstack/solid-router'
 import type {
   AgentHqApiClient,
@@ -364,6 +368,12 @@ const CharacterDesignerWorkspace = lazyComponent(() =>
 const RoomDesignerWorkspace = lazyComponent(
   () => import('./room-designer-entry').then(({ RoomDesignerEntry }) => RoomDesignerEntry),
   { loading: () => <WorkspaceEntryLoading /> }
+)
+
+// Setting Roam up, above Home's widgets; draws nothing while Roam is off.
+const RoamHomeSetup = lazyComponent(
+  () => import('@adea-ai/workspace-ui/roam/home-setup').then((module) => module.RoamHomeSetup),
+  { ssr: false }
 )
 
 // A prompt link's review (adea#398); its chunk loads only when a link opens.
@@ -1631,7 +1641,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // previous value even while the address still carries it. Merge the address
   // too, and run the writes in order so two patches in one tick both land.
   let searchNavigation: Promise<unknown> = Promise.resolve()
-  const applySearch = (patch: Partial<WorkspaceSearch>) => {
+  const applySearch = (patch: Partial<WorkspaceSearch>, replace = true) => {
     searchNavigation = searchNavigation
       .catch(() => undefined)
       .then(() =>
@@ -1640,7 +1650,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           // Carry the hash through: a search update must not drop a deep link such
           // as `#settings/privacy-data` while the dialog it opened is mounting.
           hash: window.location.hash.replace(/^#/, ''),
-          replace: true,
+          replace,
         })
       )
     return searchNavigation
@@ -2217,6 +2227,22 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         if (resolveWorkspaceApp(railPreferences(), id)?.id === id) changeApp(id)
         else openAppLibrary()
       },
+      get setup() {
+        const workspaceId = props.activeWorkspace?.id
+        if (!workspaceId || !props.services.roam) return undefined
+        return () => (
+          <RoamHomeSetup
+            roam={
+              props.services.roam as unknown as
+                | RoamConnection<RoamSetupOps & RoamSpendOps>
+                | undefined
+            }
+            workspaceId={workspaceId}
+            onConnectProvider={() => openSettings('machine-providers')}
+            onShowAgent={() => changeApp('agent')}
+          />
+        )
+      },
       hostFor: (appId) => {
         const app = findApp(appId)
         return app ? hostForApp(app) : undefined
@@ -2340,6 +2366,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       },
       onBootstrapFallbackChange: setAgentShellBootstrapFallback,
       onViewChange: (nextView) => changeView(nextView),
+      roamRoute: {
+        view: () => currentSearch().roam,
+        setView: (roam, { replace }) => void applySearch({ roam }, replace),
+      },
       get leadApprovals() {
         return { canDecide: viewerOwnsWorkspace(), alwaysAllow: leadAlwaysAllow() }
       },
@@ -2518,6 +2548,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
   const [homeLead, setHomeLead] = createSignal<readonly HomeLeadWait[]>([])
   const [notificationsOpen, setNotificationsOpen] = createSignal(false)
+  const openRoamRequest = async (from: RoamRequestSource) => {
+    const workspaceId = props.activeWorkspace?.id
+    if (!workspaceId) return
+    const { openRoamSession } = await import('@adea-ai/workspace-ui/roam/session-host')
+    openRoamSession(workspaceId, { session: from.session, conversation: from.conversation })
+    changeView('agent')
+  }
   // Home's sessions (running, recent) have been read with Home open, and separately its pull
   // requests: each widget draws its rows as its own source lands, not when the slowest does.
   const [homeDevFull, setHomeDevFull] = createSignal(false)
@@ -3467,6 +3504,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead(), homeMemory()))
           }
           onOpenChange={setNotificationsOpen}
+          roam={props.services.roam as unknown as RoamConnection<RoamInboxOps> | undefined}
+          onOpenRequest={(from) => void openRoamRequest(from)}
         />
       )
     },

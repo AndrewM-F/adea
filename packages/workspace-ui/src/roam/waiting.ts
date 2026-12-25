@@ -1,6 +1,6 @@
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamInboxOps } from '@adea-ai/types/roam/inbox'
-import { createEffect, createSignal } from 'solid-js'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 
 /**
  * How many requests wait for this person, kept current across their devices. Undefined until
@@ -8,7 +8,8 @@ import { createEffect, createSignal } from 'solid-js'
  */
 export function createRoamWaiting(roam: () => RoamConnection<RoamInboxOps> | undefined) {
   const [waiting, setWaiting] = createSignal<number>()
-  createEffect(roam, (connection) => {
+  // A memo: the host's services are made again on every read, with the same connection in them.
+  createEffect(createMemo(roam), (connection) => {
     setWaiting(undefined)
     return connection?.watch(
       'inbox.watch',

@@ -1,0 +1,315 @@
+/*
+ * The composer of an open Roam session: what may be sent, with which model and in which folder, all
+ * as Roam says it stands. The draft is this window's own and stays while it is open.
+ */
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import type { RoamConversationTarget } from '@adea-ai/types/roam/conversation'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamSessionAgent } from '@adea-ai/types/roam/sessions'
+import {
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
+import { Dynamic } from '@solidjs/web'
+import { createEffect, createMemo, createSignal, For, Loading, Show, untrack } from 'solid-js'
+
+import { createCommandScope } from './commands/command-scope'
+import { ROAM_COMPOSER_ITEMS, type RoamComposerItem, type RoamAgentOps } from './areas'
+import {
+  EMPTY_DRAFT,
+  returnedDraft,
+  RoamComposer,
+  type RoamDraft,
+  type RoamMessage,
+  type RoamUnanswered,
+} from './conversation-composer'
+import type { RoamConversationState } from './conversation-store'
+import { modelOf, readRoamChoices, RoamModelControl } from './session-controls'
+import { followRoamOp } from './session-follow'
+import { roamFailure, runFailure, spendBlocked, spendWords } from './session-words'
+
+/** What was typed and not sent, by conversation. It is gone when the window closes. */
+const drafts = new Map<string, RoamDraft>()
+/** Beside a draft: what may have arrived already. Sent again, it keeps its request id. */
+const unanswered = new Map<string, RoamUnanswered>()
+const unansweredIn = (key: string): RoamUnanswered => {
+  const kept = unanswered.get(key) ?? {}
+  unanswered.set(key, kept)
+  return kept
+}
+
+export type RoamSessionComposerProps = Readonly<{
+  roam: RoamConnection<RoamAgentOps>
+  target: RoamConversationTarget
+  state: RoamConversationState
+  agent: RoamSessionAgent | undefined
+  self: string | undefined
+  items?: readonly RoamComposerItem[]
+}>
+
+export function RoamSessionComposer(props: RoamSessionComposerProps) {
+  const key = createMemo(() => `${props.target.session}:${props.target.conversation}`)
+  const [changed, setChanged] = createSignal(0)
+  const draft = () => {
+    changed()
+    return drafts.get(key()) ?? EMPTY_DRAFT
+  }
+  const setDraft = (next: RoamDraft, at = untrack(key)) => {
+    if (next.text || next.mentions.length) drafts.set(at, next)
+    else drafts.delete(at)
+    setChanged((count) => count + 1)
+  }
+  const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(notice, { key: 'roam-session-composer' })
+  const attempt = async (doing: string, work: () => Promise<unknown>) => {
+    setNotice(undefined)
+    try {
+      await work()
+    } catch (error) {
+      setNotice(roamFailure(error, doing))
+    }
+  }
+
+  const choices = readRoamChoices(
+    () => props.roam,
+    () => props.target.session
+  )
+  const choice = followRoamOp(
+    () => props.roam,
+    'sessions.choice',
+    () => ({ ...props.target })
+  )
+  const spend = followRoamOp(
+    () => props.roam,
+    'spend.watch',
+    () => ({})
+  )
+  const session = createMemo(() => props.target.session)
+  const roam = createMemo(() => props.roam)
+  const command = createCommandScope(() => ({ roam: roam(), session: session() }))
+  const maySend = createMemo(() => command({ tick: 'send' }))
+  const mayStop = createMemo(() => command({ tick: 'stop' }).available)
+  const location = () => {
+    const { agent } = props
+    if (!agent) return undefined
+    const sub = [...agent.subagents, ...agent.archivedSubagents].find(
+      ({ conversation }) => conversation === props.target.conversation
+    )
+    return (sub ? sub.location : agent.location) ?? undefined
+  }
+  const model = () => choice.value()?.model ?? undefined
+  const sendRefused = () => {
+    const send = maySend()
+    return send.available ? undefined : send.reason
+  }
+  const blocked = () => {
+    const ended = spend.ended()
+    if (ended && ended !== true && ended.reason) return roamFailure(ended, 'send here')
+    return (
+      spendBlocked(spend.value()) ??
+      (choice.value()?.archived
+        ? 'This agent is archived. Restore it to write to it.'
+        : undefined) ??
+      (choice.value() && !model() ? 'Choose a model first.' : undefined) ??
+      sendRefused()
+    )
+  }
+
+  // Messages a stop took out of the queue go back into the draft of the window that stopped it.
+  const taking = new Set<string>()
+  let stopped: string | undefined
+  const take = async (item: number) => {
+    const { target, state } = props
+    const at = key()
+    const id = `${at}:${item}`
+    const returned = state.returned?.find((each) => each.item === item)
+    if (!returned || taking.has(id)) return
+    taking.add(id)
+    try {
+      const { taken } = await props.roam.call('conversation.take', { ...target, item })
+      if (taken) setDraft(returnedDraft(drafts.get(at) ?? EMPTY_DRAFT, returned), at)
+    } catch (error) {
+      setNotice(roamFailure(error, 'take this message back'))
+    } finally {
+      taking.delete(id)
+    }
+  }
+  createEffect(
+    () => props.state.returned,
+    (returned) => {
+      if (stopped !== untrack(key)) return
+      for (const { item } of returned ?? []) void take(item)
+    }
+  )
+
+  // What went wrong while the person was here. A failure from before is in the transcript.
+  let seen: string | undefined
+  const failing = createMemo(
+    () => {
+      const { live, entries } = props.state
+      if (!live) return undefined
+      const last = entries.at(-1)
+      const shown = last?.type === 'answer' && (last.stop === 'error' || last.stop === 'aborted')
+      return {
+        at: key(),
+        failure: live.failure && !shown ? runFailure(live.failure) : undefined,
+      }
+    },
+    // Every word of an answer changes the state; only a change here may touch the notice.
+    { equals: (a, b) => a?.at === b?.at && a?.failure === b?.failure }
+  )
+  createEffect(failing, (now) => {
+    if (!now) return
+    const first = seen !== now.at
+    seen = now.at
+    setNotice(first ? undefined : now.failure)
+  })
+
+  const send = async (message: RoamMessage) => {
+    stopped = undefined
+    const at = key()
+    const { text } = draft()
+    await props.roam.call('conversation.send', {
+      ...props.target,
+      parts: message.parts,
+      whenBusy: message.whenBusy,
+      requestId: message.requestId,
+    })
+    // Also when the person went to another conversation meanwhile.
+    if (drafts.get(at)?.text === text) setDraft(EMPTY_DRAFT, at)
+  }
+  const configure = () => props.agent?.may.configure === true
+  const compactions = () => props.state.live?.compactions ?? []
+  const usage = () => {
+    const figures = props.state.figures
+    const set = model()
+    if (!figures || !set) return undefined
+    const window = modelOf(choices.models(), set)?.contextWindow
+    return {
+      model: { providerId: set.provider, modelId: set.model },
+      ...(figures.context === undefined ? {} : { used: figures.context }),
+      ...(window ? { total: window } : {}),
+      ...(figures.spent.cost > 0
+        ? { cost: { amount: figures.spent.cost.toFixed(6), currency: 'USD' } }
+        : {}),
+    }
+  }
+
+  return (
+    // Its own field for each conversation: files that were added to one never go with another.
+    <Show when={key()} keyed>
+      {(at) => (
+        <RoamComposer
+          roam={props.roam}
+          conversationKey={at}
+          unanswered={unansweredIn(at)}
+          draft={draft()}
+          onDraftChange={(next) => setDraft(next)}
+          onSend={send}
+          onStop={
+            mayStop()
+              ? async () => {
+                  stopped = key()
+                  await props.roam.call('conversation.stop', { ...props.target })
+                }
+              : undefined
+          }
+          working={props.state.live?.working ?? false}
+          blocked={blocked()}
+          queue={props.state.queue}
+          returned={props.state.returned}
+          self={props.self}
+          onWithdraw={(item) =>
+            void attempt('take this message back', async () => {
+              const { result } = await props.roam.call('conversation.withdraw', {
+                ...props.target,
+                item,
+              })
+              if (result === 'gone') setNotice('The agent already took this message.')
+            })
+          }
+          onTake={(item) => void take(item)}
+          workspace={() => props.target.session}
+          location={location}
+          usage={usage()}
+          menuItems={
+            <>
+              <Show when={spend.value()}>
+                {(now) => (
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Your own key</DropdownMenuLabel>
+                    <DropdownMenuItem disabled>
+                      <span class="max-w-64 text-xs whitespace-normal">{spendWords(now())}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                )}
+              </Show>
+              <Show when={props.state.may?.compact}>
+                <Show
+                  when={compactions()[0]}
+                  fallback={
+                    <DropdownMenuItem
+                      disabled={blocked() !== undefined}
+                      onSelect={() =>
+                        void attempt('summarize this conversation', () =>
+                          props.roam.call('conversation.compact', { ...props.target })
+                        )
+                      }
+                    >
+                      Summarize for the model
+                    </DropdownMenuItem>
+                  }
+                >
+                  {(running) => (
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        void attempt('stop summarizing', () =>
+                          props.roam.call('conversation.cancelCompaction', {
+                            ...props.target,
+                            task: running().task,
+                          })
+                        )
+                      }
+                    >
+                      Stop summarizing
+                    </DropdownMenuItem>
+                  )}
+                </Show>
+              </Show>
+            </>
+          }
+          controls={
+            <>
+              <RoamModelControl
+                choices={choices}
+                value={model()}
+                spend={spend.value()}
+                onChange={
+                  configure()
+                    ? (next) =>
+                        void attempt('change the model', () =>
+                          props.roam.call('sessions.setModel', { ...props.target, model: next })
+                        )
+                    : undefined
+                }
+              />
+              <For each={props.items ?? ROAM_COMPOSER_ITEMS}>
+                {(item) => (
+                  <Loading fallback={null}>
+                    <Dynamic
+                      component={item.component}
+                      roam={props.roam}
+                      session={props.target.session}
+                      conversation={props.target.conversation}
+                    />
+                  </Loading>
+                )}
+              </For>
+            </>
+          }
+        />
+      )}
+    </Show>
+  )
+}

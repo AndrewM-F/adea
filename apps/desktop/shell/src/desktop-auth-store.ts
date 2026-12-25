@@ -22,7 +22,7 @@
 // and only then retired. Any failure leaves the legacy file untouched.
 import { createDecipheriv } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import {
   decodeDesktopAuthorizationAttempt,
@@ -127,23 +127,40 @@ function storeFailure(error: KeychainAccessError): Error {
  * The production macOS adapter. The platform check happens per call, not at
  * construction, so building the command surface on a non-darwin host is inert
  * and only an auth-store access fails closed. Tests inject `runSecurity`.
+ *
+ * `keychain` names one keychain file instead of the person's default and search list. It is for
+ * a process that has no login keychain, such as a CI job with a keychain of its own; the app
+ * never passes it.
  */
 export function createSystemKeychainPort(options?: {
   runSecurity?: SecurityCommandRunner
   service?: string
+  keychain?: string
 }): DesktopAuthKeychainPort {
   const service = options?.service ?? DESKTOP_AUTH_SERVICE
+  const keychain = options?.keychain
+  if (keychain !== undefined && !isAbsolute(keychain))
+    throw new Error('the named keychain must be an absolute path')
   const injected = options?.runSecurity
   const runSecurity = securityCommand(injected)
 
-  const runClassified = (args: string[], input?: Buffer): SecurityRun =>
-    !injected && process.platform !== 'darwin'
-      ? {
-          ok: false,
-          reason: 'unavailable_executable',
-          message: 'the OS credential store is unavailable on this platform',
-        }
-      : runSecurity(args, input)
+  const runClassified = (args: string[]): SecurityRun => {
+    if (!injected && process.platform !== 'darwin')
+      return {
+        ok: false,
+        reason: 'unavailable_executable',
+        message: 'the OS credential store is unavailable on this platform',
+      }
+    if (keychain === undefined) return runSecurity(args)
+    // `security` writes to the default keychain when the named one is gone, so check first.
+    if (!existsSync(keychain))
+      return {
+        ok: false,
+        reason: 'no_writable_keychain',
+        message: 'the named keychain does not exist',
+      }
+    return runSecurity([...args, keychain])
+  }
 
   return {
     delete(account) {
@@ -363,15 +380,21 @@ export async function createSecretsKeychainPort(options: {
  */
 export async function createPlatformKeychainPort(options?: {
   service?: string
+  /** macOS only: see `createSystemKeychainPort`. Elsewhere a port that names one is unavailable. */
+  keychain?: string
   accounts?: readonly string[]
   onWriteFailure?: (problem: KeyringProblem) => void
 }): Promise<DesktopAuthKeychainPort & Readonly<{ problem: KeyringProblem | null }>> {
   if (process.platform === 'darwin') {
     return Object.assign(
-      createSystemKeychainPort(options?.service ? { service: options.service } : undefined),
+      createSystemKeychainPort({
+        ...(options?.service ? { service: options.service } : {}),
+        ...(options?.keychain === undefined ? {} : { keychain: options.keychain }),
+      }),
       { problem: null }
     )
   }
+  if (options?.keychain !== undefined) return unavailableSecretsPort('keyring_unknown')
   const runtime = (globalThis as typeof globalThis & { Bun?: { secrets?: BunSecretsApi } }).Bun
   return createSecretsKeychainPort({
     secrets: runtime?.secrets,

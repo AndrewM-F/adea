@@ -12,8 +12,10 @@ const { locationText, machineErrorCopy, parseSshAddress, sshAddressText } =
   await import('../../src/roam/machines-model')
 const { RoamMachinesSettings } = await import('../../src/roam/machines-settings')
 const { RoamLocationPill } = await import('../../src/roam/location-pill')
-const { diagnosticsSummary, durationText, RoamDiagnosticsPanel } =
+const { diagnosticsSummary, durationText, RoamRunDetails } =
   await import('../../src/roam/diagnostics-panel')
+
+const { MachineSettings } = await import('../../src/machine-settings')
 
 const disposers: Array<() => void> = []
 
@@ -172,10 +174,43 @@ test('a move that fails says so and keeps the folder dialog open', async () => {
   await settle()
   await type(0, '/nope')
   await press('Work here')
-  expect(sent).toEqual([
+  expect(sent.filter(([op]) => op !== 'sessions.folders')).toEqual([
     ['machines.select', { session: 'x', location: { machine: 's', folder: '/nope' }, retry: true }],
   ])
   expect(document.body.textContent).toContain('Nothing was changed.')
+})
+
+const refused = (reason: string) =>
+  machineErrorCopy(Object.assign(new Error('x'), { code: 'unsupported', reason }))
+test('says what to do when this computer cannot use SSH', () => {
+  expect(refused('windows')).toBe('SSH machines aren’t available on Windows yet.')
+  expect(refused('ssh')).toBe('This computer has no SSH client. Install OpenSSH, then try again.')
+})
+
+const page = (roam?: never) => () => (
+  <MachineSettings
+    section="machines"
+    local={{ load: async () => ({}), save: async () => {} } as never}
+    localExecutionMode={null}
+    onSelectSection={() => {}}
+    {...(roam ? { roam } : {})}
+  />
+)
+const shown = () => document.body.textContent?.includes('Machines agents work on')
+
+describe('Settings › Machines', () => {
+  test('shows the machines agents work on while Roam is on', async () => {
+    const { roam } = connection({}, { 'machines.watch': [DEVICE] })
+    await mount(page(roam))
+    for (let round = 0; round < 50 && !shown(); round++) await settle()
+    expect(shown()).toBe(true)
+  })
+  test('shows nothing of Roam while it is off', async () => {
+    await mount(page())
+    for (let round = 0; round < 10; round++) await settle()
+    expect(document.body.textContent).toContain('Your machines')
+    expect(shown()).toBe(false)
+  })
 })
 
 describe('run details', () => {
@@ -199,11 +234,9 @@ describe('run details', () => {
     before: null,
   } as const
 
-  test('nothing is read until the person opens them', async () => {
+  test('lists each step without its content', async () => {
     const { roam, watched } = connection({}, { 'diagnostics.watch': details })
-    await mount(() => <RoamDiagnosticsPanel roam={roam} session="x" />)
-    expect(watched).toEqual([])
-    await press('Show')
+    await mount(() => <RoamRunDetails roam={roam} session="x" />)
     expect(watched).toEqual(['diagnostics.watch'])
     expect(document.querySelector('[data-roam-span="tool"]')?.textContent).toBe(
       'bashFailed14\u00a0ms'
@@ -212,5 +245,7 @@ describe('run details', () => {
   test('counts every token once', () => {
     expect(diagnosticsSummary(details)).toBe('400 tokens in (75% cached), 20 out')
     expect(durationText(61_000)).toBe('1\u00a0min\u00a01\u00a0s')
+    expect(durationText(119_700)).toBe('2\u00a0min\u00a00\u00a0s')
+    expect(durationText(59_990)).toBe('1\u00a0min\u00a00\u00a0s')
   })
 })

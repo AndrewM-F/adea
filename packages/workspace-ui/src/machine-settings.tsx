@@ -53,6 +53,8 @@ import {
   type ExecutionMode,
   type ExecutionModeCapability,
 } from '@adea-ai/types/execution-mode'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamMachineOps } from '@adea-ai/types/roam/machines'
 import { harnessInstallCommand } from '@adea-ai/types/harness-catalog'
 import { LOCAL_FOLDER_HOST_ID, sshFolderHostId } from '@adea-ai/types/machine-host'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
@@ -112,6 +114,11 @@ const SshMachineGrantsSettings = lazy(() =>
   }))
 )
 
+// The machines Pi Roam works on, loaded only where Roam is on.
+const RoamMachinesSettings = lazy(() =>
+  import('./roam/machines-settings').then((module) => ({ default: module.RoamMachinesSettings }))
+)
+
 export type MachineSettingsProps = {
   section: MachineScopedSettingsSection
   runtime?: DevRuntimeService
@@ -147,6 +154,8 @@ export type MachineSettingsProps = {
    */
   pairedMachines?: (parts: YourMachinesParts) => JSX.Element
   onSelectSection: (section: Section) => void
+  /** Pi Roam's machines, below Your machines. Left out while Roam is off. */
+  roam?: RoamConnection<RoamMachineOps>
 }
 
 /**
@@ -320,6 +329,13 @@ export function MachineSettings(props: MachineSettingsProps) {
             )}
           </Show>
         </Loading>
+        <Show when={props.roam}>
+          {(roam) => (
+            <Loading fallback={<LoadingSkeleton label="Reading machines" count={2} />}>
+              <RoamMachinesSettings roam={roam()} />
+            </Loading>
+          )}
+        </Show>
       </Show>
       <Show when={props.section === 'machine-execution' && selectedId()} keyed>
         {(_id) => (

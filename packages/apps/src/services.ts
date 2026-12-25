@@ -76,6 +76,7 @@ export type AgentWorkspaceService = Readonly<{
     | 'onOpenSettingsSection'
     | 'onBootstrapFallbackChange'
     | 'onViewChange'
+    | 'roamRoute'
     | 'services'
     | 'workspaceHost'
   > &
@@ -139,6 +140,8 @@ export type HomeService = Readonly<{
   openApproval(approvalId: string): void
   openRow(widget: string, rowId: string): void
   open(destination: HomeDestination): void
+  /** What still has to be set up, above the widgets. */
+  setup: (() => JSX.Element) | undefined
   /** The host an app's widget runs under (its own host, as in its views). */
   hostFor(appId: string): AppHost | undefined
 }>

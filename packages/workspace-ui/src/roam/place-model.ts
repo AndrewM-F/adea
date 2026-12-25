@@ -138,6 +138,16 @@ export function roamRefusalText(error: unknown): string {
   const { code, reason } = error instanceof RoamError ? error : { code: 'failed', reason: '' }
   if (reason === 'setByFile') return 'A file sets this. Change it there.'
   if (reason === 'setAbove') return 'This is set above. Change it there.'
+  if (reason === 'manageStaysOff')
+    return 'Agents can’t be allowed to change these tools again here.'
+  // Moving or restoring a project can let its agents go on, so it waits for the same things a run does.
+  if (reason === 'workspace_spend_unavailable')
+    return 'This workspace pays for its chats, so projects can’t be moved or restored here.'
+  if (reason === 'spend_limit_reached')
+    return 'Your spending limit is reached. Raise it in Settings to move or restore projects.'
+  // For a moment after connecting, and always for somebody who is not an owner of this Roam.
+  if (reason === 'spend_not_counted')
+    return 'What was spent isn’t known here, so projects can’t be moved or restored now.'
   switch (code) {
     case 'forbidden':
       return 'You don’t have permission to change this.'

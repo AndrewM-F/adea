@@ -2,6 +2,7 @@ import {
   isShortcutChanged,
   isShortcutOff,
   resetShortcuts,
+  sameChord,
   setShortcutChord,
   setShortcutPlatform,
   shortcutBindings,
@@ -181,4 +182,17 @@ test('a command is offered only with the right it uses, and in the state it need
     reason: 'The agent is not working.',
   })
   expect(commandAvailability({ ...member, working: true }, stop).available).toBe(true)
+})
+
+test('two shortcuts given the same keys on two computers do not both run', async () => {
+  const { roam, start, tell } = account({ [`adea.linux.${UNREAD}`]: { add: ['alt+x'] } })
+  setShortcutChord(READ, ALT_X)
+  const stop = start()
+  await tell()
+  expect([READ, UNREAD].filter((id) => sameChord(shortcutEntry(id).chord, ALT_X))).toHaveLength(1)
+  // The two computers do not go on correcting each other.
+  const sent = roam.calls.length
+  await tell()
+  expect(roam.calls).toHaveLength(sent)
+  stop()
 })

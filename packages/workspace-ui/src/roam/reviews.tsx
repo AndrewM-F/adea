@@ -12,6 +12,7 @@ import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type {
   RoamChangedFile,
   RoamChangedFiles,
+  RoamReviewAnchor,
   RoamReviewComment,
   RoamReviewOps,
   RoamReviewPlace,
@@ -27,6 +28,7 @@ import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { ChevronDown, ChevronRight, Folder, RefreshCw } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
 
+import { roamLeft } from './left'
 import { roamActionFailed, roamProblem } from './roam-problem'
 import { ReviewComposer, ReviewThreadCard } from './review-thread'
 import {
@@ -90,15 +92,22 @@ function FileReview(props: {
   startOpen: boolean
   queue: ReturnType<typeof createReadQueue>
 }) {
-  const [open, setOpen] = createSignal(untrack(() => props.startOpen))
   const [all, setAll] = createSignal(false)
-  const [composing, setComposing] = createSignal<DiffAnchor>()
+  /** The comment being written, on its line as that was read. Its text outlives the diff's rows. */
+  type Composing = { anchor: RoamReviewAnchor; text: string }
+  const left = untrack(() => roamLeft<Composing>(`comment:${props.session}:${props.file.path}`))
+  const [composing, setComposing] = createSignal(left.get())
+  const writing = (now: Composing | undefined) => {
+    left.set(now)
+    setComposing(now)
+  }
+  const [open, setOpen] = createSignal(untrack(() => props.startOpen || left.get() !== undefined))
   const patch = createRead(
     () => (open() && !props.file.binary ? props.located : undefined),
     ({ at, range }, signal) =>
-      props.queue(() => {
+      props.queue(async () => {
         signal.throwIfAborted()
-        return props.roam.call(
+        const read = await props.roam.call(
           'reviews.patch',
           {
             session: props.session,
@@ -109,13 +118,16 @@ function FileReview(props: {
           },
           { signal }
         )
+        return { ...read, at, range }
       })
   )
   const text = createMemo(() => {
     const read = patch()
     return read.kind === 'ready' ? read.value : undefined
   })
-  const rows = createMemo(() => parsePatch(hunksOf(text()?.text ?? '')))
+  // A refresh that finds the same changes keeps the rows, and with them a reply being written.
+  const hunks = createMemo(() => hunksOf(text()?.text ?? ''))
+  const rows = createMemo(() => parsePatch(hunks()))
   const count = createMemo(() =>
     props.threads.reduce((total, thread) => total + 1 + thread.replies.length, 0)
   )
@@ -143,22 +155,41 @@ function FileReview(props: {
     return { at, outdated }
   })
   const composingAt = createMemo(() => {
-    const at = composing()
-    return at && anchorKey(at)
+    const now = composing()
+    const place = now && placeOf(now.anchor, shown())
+    return place && anchorKey(place)
   })
-  const comment = async (at: DiffAnchor, body: string): Promise<boolean> => {
-    const { at: place, range } = props.located
-    const anchor = anchorFor(props.file.path, at, rows(), range)
-    if (!anchor) return false
+  const compose = (at: DiffAnchor) => {
+    const read = text()
+    const anchor = read && anchorFor(props.file.path, at, rows(), read.range)
+    if (anchor) writing({ anchor, text: '' })
+  }
+  const comment = async (anchor: RoamReviewAnchor, body: string): Promise<boolean> => {
+    const { at } = text() ?? props.located
     try {
-      await props.roam.call('reviews.comment', { session: props.session, at: place, anchor, body })
-      setComposing(undefined)
+      await props.roam.call('reviews.comment', { session: props.session, at, anchor, body })
+      writing(undefined)
       return true
     } catch (error) {
       notifyError(roamActionFailed(error, 'The comment was not added'), { key: 'roam-review' })
       return false
     }
   }
+  const composer = (line: number) => (
+    <Show when={composing()}>
+      {(now) => (
+        <ReviewComposer
+          label={`Comment on ${props.file.path} line ${line}`}
+          placeholder="What should the agent change?"
+          action="Add comment"
+          initial={untrack(now).text}
+          onText={(written) => (now().text = written)}
+          onCancel={() => writing(undefined)}
+          onSave={(body) => comment(now().anchor, body)}
+        />
+      )}
+    </Show>
+  )
   const annotate = (anchor: DiffAnchor | undefined) => {
     if (!anchor) return null
     const key = anchorKey(anchor)
@@ -172,15 +203,7 @@ function FileReview(props: {
                 <ReviewThreadCard roam={props.roam} session={props.session} thread={thread()} />
               )}
             </For>
-            <Show when={composingAt() === key}>
-              <ReviewComposer
-                label={`Comment on ${props.file.path} line ${anchor.line}`}
-                placeholder="What should the agent change?"
-                action="Add comment"
-                onCancel={() => setComposing(undefined)}
-                onSave={(body) => comment(anchor, body)}
-              />
-            </Show>
+            <Show when={composingAt() === key}>{composer(anchor.line)}</Show>
           </div>
         </div>
       </Show>
@@ -237,6 +260,12 @@ function FileReview(props: {
             </For>
           </div>
         </Show>
+        <Show when={text() && composing() && !composingAt()}>
+          <div class="flex flex-col gap-2 border-b border-border p-3">
+            <p class="text-sm text-muted-foreground">The line you are writing about has changed.</p>
+            {composer(composing()!.anchor.line)}
+          </div>
+        </Show>
         <Switch>
           <Match when={props.file.binary}>
             <p class="p-3 text-sm text-muted-foreground">This file isn't text.</p>
@@ -260,7 +289,7 @@ function FileReview(props: {
               rows={shown()}
               layout="unified"
               commentable
-              onComment={setComposing}
+              onComment={compose}
               annotate={annotate}
             />
             <Show when={rows().length > shown().length}>
@@ -287,8 +316,19 @@ function FileReview(props: {
 }
 
 /** The changes a Roam session made in its repository, with comments on their lines. */
-export function RoamReviews(props: { roam: Roam; session: string }) {
+export function RoamReviews(props: {
+  roam: Roam
+  session: string
+  /** Read again each time this changes. */
+  runs?: number
+}) {
   const [turn, setTurn] = createSignal(0)
+  createEffect(
+    () => props.runs,
+    (runs, before) => {
+      if (before !== undefined && runs !== before) setTurn((now) => now + 1)
+    }
+  )
   const [choice, setChoice] = createSignal('all')
   const [comments, setComments] = createSignal<readonly RoamReviewComment[]>([])
   const [folders, setFolders] = createSignal<ReadonlySet<string>>(new Set())

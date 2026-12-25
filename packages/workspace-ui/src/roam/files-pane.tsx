@@ -53,10 +53,12 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  untrack,
 } from 'solid-js'
 
 import { fileErrorText, sendFile, wasCancelled, type FilesPlace } from './file-transfer'
 import { RoamFileViewer } from './file-viewer'
+import { roamLeft } from './left'
 
 const PAGE = 200
 const SEARCH_DELAY_MS = 150
@@ -73,19 +75,29 @@ const endedText = (why: unknown) =>
     : fileErrorText(why)
 
 type Row = Readonly<{ path: string; label: string; kind: RoamFileEntry['kind']; size?: number }>
-type Conflict = Readonly<{ file: File; place: FilesPlace; folder: string }>
+type Conflict = Readonly<{ name: string; folder: string; answer(replace: boolean): void }>
 
 export function RoamFilesPane(props: {
   roam: RoamConnection<RoamFilesOps>
   /** The project or session whose files these are; the mapped workspace without it. */
   workspace?: string
-  /** The folder to open first, when the person reaches it. */
+  /** The machine to open first, when it is one of these. */
+  machine?: string
+  /** The folder to open first, when the person reaches it. With a machine: the folder there. */
   folder?: string
   onMention?: (part: RoamMentionPart) => void
+  /** Read again each time this changes. */
+  runs?: number
 }) {
   const [machines, setMachines] = createSignal<readonly RoamMachine[]>()
   const [ended, setEnded] = createSignal<string>()
-  const [chosen, setChosen] = createSignal<string>()
+  /** Where the person was in these files, for as long as this window is open. */
+  type Where = Readonly<{ machine: string; folder: string | undefined; open: string | undefined }>
+  // An agent working elsewhere, such as a subagent, starts at its own place.
+  const left = untrack(() =>
+    roamLeft<Where>(['files', props.workspace, props.machine, props.folder].join(':'))
+  )
+  const [chosen, setChosen] = createSignal(left.get()?.machine)
   const [reach, setReach] = createSignal<RoamReach>()
   /** Undefined shows the folders a reader has, when there are several. */
   const [folder, setFolder] = createSignal<string>()
@@ -101,6 +113,12 @@ export function RoamFilesPane(props: {
   const [error, setError] = createSignal<string>()
   const [picker, setPicker] = createSignal<HTMLInputElement>()
   createNoticeToast(error, { key: 'roam-files-error' })
+  createEffect(
+    () => props.runs,
+    (runs, before) => {
+      if (before !== undefined && runs !== before) setReads((now) => now + 1)
+    }
+  )
   const uploads = new AbortController()
   onCleanup(() => uploads.abort())
 
@@ -126,7 +144,7 @@ export function RoamFilesPane(props: {
   const machine = createMemo(() => {
     const all = machines() ?? []
     return (
-      all.find((each) => each.machine === chosen()) ??
+      all.find((each) => each.machine === (chosen() ?? props.machine)) ??
       all.find((each) => each.status === 'ready') ??
       all[0]
     )
@@ -141,13 +159,18 @@ export function RoamFilesPane(props: {
   })
 
   createEffect(
-    () => ({ at: place(), via: roam(), wanted: props.folder }),
+    () => ({
+      at: place(),
+      via: roam(),
+      wanted: props.machine === undefined || props.machine === ready() ? props.folder : undefined,
+    }),
     ({ at, via, wanted }) => {
       setReach(undefined)
       setFolder(undefined)
       setOpen(undefined)
       setQuery('')
       if (!at) return
+      setEnded(undefined)
       let started = false
       return via.watch('files.reach', at, {
         onEvent(next) {
@@ -156,9 +179,13 @@ export function RoamFilesPane(props: {
           started = true
           const allowed = (path: string) =>
             next.access === 'use' || next.folders.some((each) => within(each, path))
+          const was = left.get()
+          const back = was?.machine === at.machine ? was : undefined
+          if (back?.open !== undefined && allowed(back.open)) setOpen(back.open)
+          const start = back?.folder ?? wanted
           setFolder(
-            wanted !== undefined && allowed(wanted)
-              ? wanted
+            start !== undefined && allowed(start)
+              ? start
               : next.access === 'use'
                 ? (next.home ?? '/')
                 : next.folders[0]
@@ -236,6 +263,16 @@ export function RoamFilesPane(props: {
         clearTimeout(timer)
         controller.abort()
       }
+    }
+  )
+
+  createEffect(
+    () => {
+      const at = reach() && ready()
+      return at === undefined ? undefined : { machine: at, folder: folder(), open: open() }
+    },
+    (now) => {
+      if (now) left.set(now)
     }
   )
 
@@ -328,7 +365,14 @@ export function RoamFilesPane(props: {
       (listing() === undefined || listing()?.kind === 'reading'))
 
   const canUpload = () => reach()?.access === 'use' && folder() !== undefined
-  const send = async (file: File, at: FilesPlace, into: string, replace: boolean) => {
+  /** False once the pane is gone, so nothing after it is sent. */
+  const send = async (
+    file: File,
+    at: FilesPlace,
+    into: string,
+    replace: boolean
+  ): Promise<boolean> => {
+    let taken = false
     setUploading(file.name)
     try {
       await sendFile(
@@ -345,15 +389,19 @@ export function RoamFilesPane(props: {
         { signal: uploads.signal }
       )
       setReads((now) => now + 1)
-      return true
     } catch (failure) {
-      if (failure instanceof RoamError && failure.code === 'conflict' && !replace)
-        setConflict({ file, place: at, folder: into })
-      else if (!wasCancelled(failure)) setError(`${file.name}: ${fileErrorText(failure)}`)
-      return false
+      if (wasCancelled(failure)) return false
+      taken = failure instanceof RoamError && failure.code === 'conflict' && !replace
+      if (!taken) setError(`${file.name}: ${fileErrorText(failure)}`)
     } finally {
       setUploading(undefined)
     }
+    if (!taken) return true
+    const agreed = await new Promise<boolean>((answer) =>
+      setConflict({ name: file.name, folder: into, answer })
+    )
+    setConflict(undefined)
+    return agreed ? send(file, at, into, true) : true
   }
   const upload = async (files: readonly File[]) => {
     const at = place()
@@ -426,6 +474,7 @@ export function RoamFilesPane(props: {
           <Match when={place() !== undefined && open() !== undefined ? open() : undefined}>
             {(path) => (
               <RoamFileViewer
+                runs={props.runs}
                 roam={props.roam}
                 place={place()!}
                 path={path()}
@@ -614,14 +663,14 @@ export function RoamFilesPane(props: {
       <AlertDialog
         open={conflict() !== undefined}
         onOpenChange={(next: boolean) => {
-          if (!next) setConflict(undefined)
+          if (!next) conflict()?.answer(false)
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Replace this file?</AlertDialogTitle>
             <AlertDialogDescription>
-              {`${conflict()?.file.name ?? 'This file'} is already in ${nameOf(conflict()?.folder ?? '')}. Replacing it cannot be undone.`}
+              {`${conflict()?.name ?? 'This file'} is already in ${nameOf(conflict()?.folder ?? '')}. Replacing it cannot be undone.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -632,11 +681,7 @@ export function RoamFilesPane(props: {
               as={Button}
               type="button"
               variant="destructive"
-              onClick={() => {
-                const now = conflict()
-                setConflict(undefined)
-                if (now) void send(now.file, now.place, now.folder, true)
-              }}
+              onClick={() => conflict()?.answer(true)}
             >
               Replace
             </AlertDialogAction>

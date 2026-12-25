@@ -1,6 +1,6 @@
 /** What a session shares beside its conversation: boards, widgets and private previews. */
 import type { RoamCanvasOps } from '@adea-ai/types/roam/canvas'
-import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamConnection, RoamError } from '@adea-ai/types/roam/core'
 import type { RoamPortsOps } from '@adea-ai/types/roam/ports'
 import type { RoamWidgetOps } from '@adea-ai/types/roam/widgets'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -10,12 +10,13 @@ import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { AppWindow, ArrowLeft, PenTool, Plus } from '@lucide/solid'
+import { AppWindow, ArrowLeft, LockKeyhole, PenTool, Plus } from '@lucide/solid'
 import { createMemo, createSignal, For, onSettled, Show, type Accessor } from 'solid-js'
 
 import { BoardView } from './board-view'
 import { PortPreviews } from './port-previews'
 import { roamNotice } from './roam-notice'
+import { roamProblem } from './roam-problem'
 import { WidgetView } from './widget-view'
 
 export type RoamSharedOps = RoamCanvasOps & RoamWidgetOps & RoamPortsOps
@@ -39,17 +40,20 @@ export function RoamSharedContent(props: RoamSharedContentProps) {
   const [widgets, setWidgets] = createSignal<readonly Row[]>()
   const [open, setOpen] = createSignal<Row & { kind: 'board' | 'widget' }>()
   const [creating, setCreating] = createSignal(false)
+  const [ended, setEnded] = createSignal<
+    Readonly<Partial<Record<'boards' | 'widgets', Readonly<{ error?: RoamError }>>>>
+  >({})
 
   onSettled(() => {
     const at = { workspace: props.workspace }
     const stops = [
       props.roam.watch('canvas.watchBoards', at, {
         onEvent: (rows) => setBoards(rows.map(({ board, name }) => ({ id: board, name }))),
-        onEnd: () => setBoards((before) => before ?? []),
+        onEnd: (error) => setEnded((before) => ({ ...before, boards: { error } })),
       }),
       props.roam.watch('widgets.watchWidgets', at, {
         onEvent: (rows) => setWidgets(rows.map(({ widget, name }) => ({ id: widget, name }))),
-        onEnd: () => setWidgets((before) => before ?? []),
+        onEnd: (error) => setEnded((before) => ({ ...before, widgets: { error } })),
       }),
     ]
     return () => {
@@ -79,9 +83,26 @@ export function RoamSharedContent(props: RoamSharedContentProps) {
   const list = (which: 'boards' | 'widgets', empty: () => ReturnType<typeof EmptyState>) => {
     const shown: Accessor<{ rows: readonly Row[] | undefined; kind: 'board' | 'widget' }> = () =>
       listing()[which]
+    const problem = () => {
+      const end = ended()[which]
+      return end && roamProblem(end.error, which === 'boards' ? 'Boards' : 'Widgets')
+    }
     return (
       <div class="relative min-h-0 flex-1 overflow-y-auto p-2">
-        <Show when={shown().rows} fallback={<LoadingBar label={`Reading the ${which}`} />}>
+        <Show
+          when={shown().rows}
+          fallback={
+            <Show when={problem()} fallback={<LoadingBar label={`Reading the ${which}`} />}>
+              {(why) => (
+                <EmptyState
+                  icon={<LockKeyhole aria-hidden="true" />}
+                  title={why().title}
+                  detail={why().detail}
+                />
+              )}
+            </Show>
+          }
+        >
           {(rows) => (
             <For each={rows()} fallback={empty()}>
               {(row) => (

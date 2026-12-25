@@ -26,13 +26,13 @@ import { ArrowLeft, Download, MessageSquarePlus, X } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
 import { For, Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 
+import { quoteOf } from './document-comments'
 import {
   documentProblem,
   downloadMarkdown,
   endedForGood,
   isStale,
   mapDrafts,
-  quoteOf,
   toComment,
   type CommentDraft,
   type RoamDocumentsConnection,
@@ -73,6 +73,9 @@ export function RoamDocumentView(props: {
   let reopenTimer: ReturnType<typeof setTimeout> | undefined
   let stop: (() => void) | undefined
   let over = false
+  let left: ((lost?: boolean) => void) | undefined
+  /** The comments last sent and the id they went under. */
+  let request: Readonly<{ id: string; drafts: string }> | undefined
 
   const sayWhere = () => {
     if (selectTimer !== undefined || !selection) return
@@ -101,6 +104,7 @@ export function RoamDocumentView(props: {
       setMarkdown(text.text.toString())
       setWritable(text.writable)
       setSaved(text.saved)
+      if (text.saved) left?.()
       if (text.at) sayWhere()
     },
     refused: (reason) =>
@@ -116,8 +120,12 @@ export function RoamDocumentView(props: {
         if (event.kind === 'opened') setReady(true)
       },
       onEnd: (error) => {
-        if (over) return
+        if (over) return left?.(error !== undefined)
         stop = undefined
+        if (error?.code === 'unsupported') {
+          setEnded('This version of Pi Roam cannot open documents here.')
+          return
+        }
         if (!error || endedForGood(error)) {
           setWritable(false)
           setCursors([])
@@ -144,16 +152,25 @@ export function RoamDocumentView(props: {
     clearTimeout(reopenTimer)
     const leave = async () => {
       const late = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), CLOSE_MS))
-      if ((await Promise.race([text.settled(), late])) === 'late')
+      // A stopped watch takes what Roam has not stored with it, so the end is waited for.
+      const stored = new Promise<'late' | undefined>((resolve) => {
+        left = (lost) => resolve(lost ? 'late' : undefined)
+      })
+      const out = await Promise.race([text.settled(), late])
+      const session = text.at?.session
+      if (session) await connection.call('documents.close', { session }).catch(() => undefined)
+      if (out === 'late' || (!text.saved && (await Promise.race([stored, late])) === 'late'))
         notifyWarning('The last edits to a document may not be saved.', {
           key: 'roam-document-close',
         })
-      const session = text.at?.session
-      if (session) await connection.call('documents.close', { session }).catch(() => undefined)
       stop?.()
+      text.stop()
     }
     if (unsaved) void leave()
-    else stop?.()
+    else {
+      stop?.()
+      text.stop()
+    }
   })
 
   const attach = async (parent: HTMLElement) => {
@@ -182,21 +199,18 @@ export function RoamDocumentView(props: {
       },
       onSelect: (anchor, head) => {
         selection = { anchor, head }
-        lastSelection = selection
-        setSelected(anchor !== head)
+        setSelected({ from: Math.min(anchor, head), to: Math.max(anchor, head) })
         sayWhere()
       },
     })
     mirror.setPeerCursors(untrack(cursors))
   }
-  let lastSelection = { anchor: 0, head: 0 }
-  const [selected, setSelected] = createSignal(false)
+  const [selected, setSelected] = createSignal({ from: 0, to: 0 })
   createEffect(writable, (value) => mirror?.setEditable(value))
 
   const selectedRange = () => {
-    if (mode() !== 'edit' || !selected()) return undefined
-    const from = Math.min(lastSelection.anchor, lastSelection.head)
-    const to = Math.max(lastSelection.anchor, lastSelection.head)
+    const { from, to } = selected()
+    if (mode() !== 'edit' || from === to) return undefined
     const quote = text.text.sliceString(from, to)
     return quote.trim() ? { from, to, quote: quoteOf(quote) } : undefined
   }
@@ -245,14 +259,14 @@ export function RoamDocumentView(props: {
             value={mode()}
             onChange={(value: string | null) => {
               if (value !== 'read' && value !== 'edit') return
-              setSelected(false)
+              setSelected({ from: 0, to: 0 })
               setMode(value)
             }}
           >
             <ToggleGroupItem value="read">Read</ToggleGroupItem>
             <ToggleGroupItem value="edit">{writable() ? 'Edit' : 'Source'}</ToggleGroupItem>
           </ToggleGroup>
-          <Show when={props.mayComment && writable()}>
+          <Show when={props.mayComment && writable() && markdown()}>
             <ActionButton
               type="button"
               variant="ghost"
@@ -282,11 +296,11 @@ export function RoamDocumentView(props: {
       <Show
         when={ready()}
         fallback={
-          <Show when={!ended()}>
-            <div class="p-4">
+          <div class="p-4">
+            <Show when={!ended()} fallback={<EmptyDescription>{ended()}</EmptyDescription>}>
               <LoadingSkeleton label="Opening the document" count={5} />
-            </div>
-          </Show>
+            </Show>
+          </div>
         }
       >
         <Show
@@ -327,18 +341,19 @@ export function RoamDocumentView(props: {
           }
           onRemove={(id) => setDrafts((last) => last.filter((draft) => draft.id !== id))}
           send={async () => {
-            // The same id for every try, so the agent never gets a comment twice.
-            const requestId = crypto.randomUUID()
             for (let tries = 0; ; tries += 1) {
               await text.settled()
               const where = text.at
               if (!where) continue
               const sending = untrack(drafts)
+              // The same id for every try, by hand too, so the agent never gets a comment twice.
+              const which = sending.map(({ id }) => id).join(' ')
+              if (request?.drafts !== which) request = { id: crypto.randomUUID(), drafts: which }
               try {
                 await connection.call('documents.comment', {
                   ...where,
-                  requestId,
-                  comments: sending.map(toComment),
+                  requestId: request.id,
+                  comments: sending.map((draft) => toComment(draft, text.text.length)),
                 })
                 const sent = new Set(sending.map(({ id }) => id))
                 setDrafts((last) => last.filter(({ id }) => !sent.has(id)))
@@ -401,7 +416,9 @@ function CommentPanel(props: {
               <li class="flex min-w-0 items-start gap-1">
                 <div class="min-w-0 flex-1">
                   <p class="m-0 truncate text-xs text-muted-foreground">
-                    {draft().from === undefined ? 'Whole document' : `“${draft().quote ?? ''}”`}
+                    {draft().quote === undefined
+                      ? 'Whole document'
+                      : `“${draft().quote}”${draft().from === undefined ? ' (deleted)' : ''}`}
                   </p>
                   <p class="m-0 text-sm wrap-anywhere whitespace-pre-wrap">{draft().text}</p>
                 </div>

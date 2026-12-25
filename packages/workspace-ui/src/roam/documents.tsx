@@ -21,9 +21,10 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/compon
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Ellipsis, FileText, Plus, Search } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
-import { For, Loading, Show, createEffect, createMemo, createSignal, lazy } from 'solid-js'
+import { For, Loading, Show, createEffect, createMemo, createSignal, lazy, untrack } from 'solid-js'
 
 import { documentProblem, downloadMarkdown, type RoamDocumentsConnection } from './documents-model'
+import { roamLeft } from './left'
 
 const RoamDocumentView = lazy(() =>
   import('./document-view').then((module) => ({ default: module.RoamDocumentView }))
@@ -38,6 +39,8 @@ type Asking =
   | Readonly<{ kind: 'rename'; row: RoamDocumentRow }>
   | Readonly<{ kind: 'remove'; row: RoamDocumentRow }>
 
+type Opened = Readonly<{ document: string; name: string }>
+
 export function RoamDocuments(props: {
   connection: RoamDocumentsConnection
   /** The Roam place to show; the one this Adea workspace maps to when left out. */
@@ -45,22 +48,30 @@ export function RoamDocuments(props: {
 }): JSX.Element {
   const [list, setList] = createSignal<RoamDocumentList>()
   const [problem, setProblem] = createSignal<string>()
-  const [opened, setOpened] = createSignal<Readonly<{ document: string; name: string }>>()
+  const [opened, setOpened] = createSignal<Opened>()
+  const left = createMemo(() => roamLeft<Opened>(`document:${props.workspace ?? ''}`))
+  const open = (next: Opened | undefined) => {
+    left().set(next)
+    setOpened(next)
+  }
   const [query, setQuery] = createSignal('')
   const [asking, setAsking] = createSignal<Asking>()
 
+  // Told again and unchanged, they must not close the open document.
+  const connection = createMemo(() => props.connection)
+  const workspace = createMemo(() => props.workspace)
   createEffect(
-    () => [props.connection, props.workspace] as const,
-    ([connection, workspace]) => {
+    () => [connection(), workspace()] as const,
+    ([roam, place]) => {
       setList(undefined)
       setProblem(undefined)
-      setOpened(undefined)
+      setOpened(untrack(left).get())
       setQuery('')
       let stop: (() => void) | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
       let over = false
       const watch = () => {
-        stop = connection.watch('documents.list', workspace === undefined ? {} : { workspace }, {
+        stop = roam.watch('documents.list', place === undefined ? {} : { workspace: place }, {
           onEvent: (value) => {
             setProblem(undefined)
             setList(value)
@@ -93,7 +104,7 @@ export function RoamDocuments(props: {
       .toSorted((a, b) => a.name.localeCompare(b.name))
   })
   // A rename by anyone shows in the open document's title too.
-  const openedName = (shown: Readonly<{ document: string; name: string }>) =>
+  const openedName = (shown: Opened) =>
     list()?.documents.find(({ document }) => document === shown.document)?.name ?? shown.name
 
   const download = async (row: RoamDocumentRow) => {
@@ -159,7 +170,7 @@ export function RoamDocuments(props: {
                           row={row()}
                           mayRename={list()?.mayRename ?? false}
                           mayRemove={list()?.mayRemove ?? false}
-                          onOpen={() => setOpened({ document: row().document, name: row().name })}
+                          onOpen={() => open({ document: row().document, name: row().name })}
                           onDownload={() => void download(row())}
                           onRename={() => setAsking({ kind: 'rename', row: row() })}
                           onRemove={() => setAsking({ kind: 'remove', row: row() })}
@@ -186,7 +197,7 @@ export function RoamDocuments(props: {
               at={at(shown.document)}
               name={openedName(shown)}
               mayComment={list()?.inSession ?? false}
-              onBack={() => setOpened(undefined)}
+              onBack={() => open(undefined)}
             />
           </Loading>
         )}
@@ -203,7 +214,7 @@ export function RoamDocuments(props: {
                   ...place,
                   name,
                 })
-                setOpened({ document, name })
+                open({ document, name })
               } else if (ask.kind === 'rename') {
                 await props.connection.call('documents.rename', { ...at(ask.row.document), name })
               } else await props.connection.call('documents.remove', at(ask.row.document))

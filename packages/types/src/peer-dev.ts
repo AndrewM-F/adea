@@ -36,6 +36,12 @@ export const PEER_DEV_OCTY_RELAY_SCHEMA_VERSION = 3
 export const PEER_DEV_MAX_ENVELOPE = 256 * 1024
 /** The most bytes one request's JSON body may have once opened. */
 export const PEER_DEV_MAX_BODY_BYTES = 64 * 1024
+/** The same for `peer.roam`, whose messages and file pieces are larger than a Dev command. */
+export const PEER_ROAM_MAX_BODY_BYTES = 144 * 1024
+/** The most bytes of answers or events one `peer.roam` answer holds: it is sealed as one piece. */
+export const PEER_ROAM_MAX_ANSWER_BYTES = 900 * 1024
+/** The file bytes one `peer.roam` request can carry once they are base64. */
+export const PEER_ROAM_FILE_CHUNK_BYTES = 96 * 1024
 /** A preview chunk, before encoding inside the authenticated Dev envelope. */
 export const PEER_PREVIEW_MAX_CHUNK_BYTES = 24 * 1024
 /** A file read window that fits in a sealed envelope after base64 encoding. */
@@ -175,6 +181,9 @@ export const PEER_DEV_OPERATIONS = {
   // The machine's latest usage-limit rows (adea#403, peer-usage-limits.ts): plan usage and the
   // verified account digest only, never a credential, so one account on two machines shows once.
   'peer.usage.limits': 'read',
+  // The machine's Pi Roam (adea#472, roam-routes.ts), only for the devices of the person it belongs
+  // to: conversations are theirs, and a run there is paid by them, so it needs `full`.
+  'peer.roam': 'operate',
   // Folder sync (adea#317, folder-sync.ts): only for a pair that machine accepted from this one,
   // inside that pair's folder. Reading a folder's files is as much as running in it, so every
   // step needs `full`; a grant narrowed to `view` stops the pair at its next request.
@@ -267,7 +276,7 @@ export function parsePeerResource(value: unknown): PeerResourceBinding | undefin
 
 /**
  * A request as the machine reads it, or undefined: unknown keys, an operation not listed, a body
- * that is not an object or is larger than PEER_DEV_MAX_BODY_BYTES are all refused.
+ * that is not an object or is larger than its operation may send are all refused.
  */
 export function parsePeerDevRequest(value: unknown): PeerDevRequest | undefined {
   if (!isRecord(value)) return undefined
@@ -275,7 +284,8 @@ export function parsePeerDevRequest(value: unknown): PeerDevRequest | undefined 
   if (Object.keys(value).some((key) => !allowed.has(key))) return undefined
   if (value.v !== 1 || !isPeerDevOperation(value.operation) || !isRecord(value.body))
     return undefined
-  if (peerJsonBytes(value.body) > PEER_DEV_MAX_BODY_BYTES) return undefined
+  const most = value.operation === 'peer.roam' ? PEER_ROAM_MAX_BODY_BYTES : PEER_DEV_MAX_BODY_BYTES
+  if (peerJsonBytes(value.body) > most) return undefined
   let resource: PeerResourceBinding | undefined
   if (value.resource !== undefined) {
     resource = parsePeerResource(value.resource)
@@ -353,6 +363,8 @@ export type PeerHello = Readonly<{
   sandboxSessions?: true
   /** The machine answers `peer.usage.limits` (adea#403). */
   usageLimits?: true
+  /** Pi Roam is in use there, and this device may use it (`peer.roam`). */
+  roam?: true
 }>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -378,6 +390,7 @@ export function parsePeerHello(value: unknown): PeerHello | undefined {
     ...(value.worktreeSessions === true ? { worktreeSessions: true as const } : {}),
     ...(value.sandboxSessions === true ? { sandboxSessions: true as const } : {}),
     ...(value.usageLimits === true ? { usageLimits: true as const } : {}),
+    ...(value.roam === true ? { roam: true as const } : {}),
   }
 }
 

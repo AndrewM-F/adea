@@ -1,5 +1,12 @@
+import type { RoamModelToolsOps } from '@adea-ai/types/roam/model-tools'
+import type { RoamProviderOps } from '@adea-ai/types/roam/providers'
+import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary, WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
+import type { RoamAgentMessagesOps } from '@adea-ai/types/roam/agent-messages'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamMcpOps } from '@adea-ai/types/roam/mcp'
+import type { RoamPromptOps } from '@adea-ai/types/roam/prompts'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -50,11 +57,24 @@ const ConnectionsPane = lazy(() =>
 const ProvidersPane = lazy(() =>
   import('./control-plane-catalog').then((module) => ({ default: module.ProvidersPane }))
 )
+const RoamAgentMessagesSetting = lazy(() =>
+  import('./roam/agent-messages-setting').then((module) => ({
+    default: module.RoamAgentMessagesSetting,
+  }))
+)
 const RuntimeNodesPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.RuntimeNodesPane }))
 )
 const OctySettings = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.OctySettings }))
+)
+const RoamProviderSettings = lazy(() =>
+  import('./roam/provider-settings').then((module) => ({ default: module.RoamProviderSettings }))
+)
+const RoamModelToolsSettings = lazy(() =>
+  import('./roam/model-tools-settings').then((module) => ({
+    default: module.RoamModelToolsSettings,
+  }))
 )
 // Octy's access on each machine (adea#313), over this computer's runtime.
 const OctyMachinesSettings = lazy(() =>
@@ -73,9 +93,17 @@ const WorkspaceMachinesPane = lazy(() =>
   }))
 )
 
+// People and groups of a workspace that runs on Pi Roam (adea#463).
+const RoamPeopleSettings = lazy(() =>
+  import('./roam/people-settings').then((module) => ({ default: module.RoamPeopleSettings }))
+)
 // Pi Roam's settings for a project (adea#466): drawn only where the host serves a Roam.
 const RoamPlaceSettingsPanel = lazy(() =>
   import('./roam/place-settings').then((module) => ({ default: module.RoamPlaceSettingsPanel }))
+)
+// Pi Roam's MCP servers, instructions and skills for the workspace; only while its chats run on Roam.
+const RoamWorkspaceTools = lazy(() =>
+  import('./roam/workspace-tools').then((module) => ({ default: module.RoamWorkspaceTools }))
 )
 
 /** The Machines pages a workspace's Overrides send the person to. */
@@ -140,6 +168,13 @@ export function WorkspaceSettingsSectionBody(props: {
             </Loading>
           )}
         </Show>
+        <Show when={props.services?.roam} keyed>
+          {(roam) => (
+            <Loading>
+              <RoamPeopleSettings roam={roam} place="" />
+            </Loading>
+          )}
+        </Show>
         <Show when={!hosted() && props.services?.homeBackup}>
           {(service) => <HomeBackupSettings service={service()} workspaceId={props.workspace.id} />}
         </Show>
@@ -198,9 +233,16 @@ export function WorkspaceSettingsSectionBody(props: {
       <Show when={props.open && props.section === 'overrides'}>
         <Show when={props.services?.roam}>
           {(roam) => (
-            <Loading fallback={<LoadingSkeleton label="Loading project settings" count={3} />}>
-              <RoamPlaceSettingsPanel roam={roam()} />
-            </Loading>
+            <>
+              <Loading fallback={<LoadingSkeleton label="Loading project settings" count={3} />}>
+                <RoamPlaceSettingsPanel roam={roam()} />
+              </Loading>
+              <Loading fallback={<LoadingSkeleton label="Loading agent tools" count={3} />}>
+                <RoamWorkspaceTools
+                  roam={roam() as unknown as RoamConnection<RoamMcpOps & RoamPromptOps>}
+                />
+              </Loading>
+            </>
           )}
         </Show>
         <Loading fallback={<LoadingBar label="Loading provider keys" />}>
@@ -269,6 +311,15 @@ export function MachineProvidersBody(props: {
   const client = () => props.client ?? props.services?.client
   return (
     <>
+      <Show when={props.services?.roam}>
+        {(roam) => (
+          <Loading fallback={<LoadingSkeleton label="Loading providers" count={2} />}>
+            <RoamProviderSettings
+              connection={roam() as unknown as RoamConnection<RoamProviderOps & RoamSpendOps>}
+            />
+          </Loading>
+        )}
+      </Show>
       <Loading fallback={<LoadingBar label="Loading providers" />}>
         <ProvidersPane
           client={client()}
@@ -345,6 +396,24 @@ export function MachineOctyBody(props: {
                 </Loading>
               )}
             />
+            <Show when={props.services?.roam}>
+              {(roam) => (
+                <RoamModelToolsSettings
+                  connection={roam() as unknown as RoamConnection<RoamModelToolsOps>}
+                />
+              )}
+            </Show>
+          </Loading>
+        )}
+      </Show>
+      <Show when={props.services?.roam}>
+        {(roam) => (
+          <Loading fallback={<LoadingSkeleton label="Loading agent messages" />}>
+            <SettingsSection title="Agent messages">
+              <RoamAgentMessagesSetting
+                roam={roam() as unknown as RoamConnection<RoamAgentMessagesOps>}
+              />
+            </SettingsSection>
           </Loading>
         )}
       </Show>
