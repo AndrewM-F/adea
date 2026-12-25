@@ -85,8 +85,13 @@ terminals. The same flag is available on `adea service install --listen --dev-ru
 `--listen=lan` and `--listen=all` have the usual direct-listener meanings. The
 `--secret-store` setting applies to serve and Dev Runtime.
 
-The direct pairing route checks every request against the direct-pair grants.
-It dispatches admitted requests in process through the same Dev Runtime and owner approval
+Two routes reach it. The direct pairing route checks every request against the direct-pair
+grants. On a machine signed in to a workspace, the account relay route takes the sealed Dev
+requests of the account's other machines, browsers and phones, and checks each against the
+grant the operator gave that session (`adea sessions approve`). Without `--dev-runtime` a
+headless machine refuses Dev requests from the relay.
+
+Serve dispatches admitted requests in process through the same Dev Runtime and owner approval
 verifier as the desktop. The server's durable device-local Dev identity and state live
 under `<CLI data dir>/dev-host`. Herdr Core uses a session derived from that directory,
 which keeps the server's terminals apart from the desktop's. Existing desktop-linked

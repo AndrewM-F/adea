@@ -957,7 +957,8 @@ describe('adea serve', () => {
               },
             },
           })) as unknown as typeof fetch
-    const serveWith = async (runtime: string | undefined) => {
+    const accountDev: Array<unknown> = []
+    const serveWith = async (runtime: string | undefined, headlessDev = false) => {
       const dataDir = scratch()
       const bundle = join(dataDir, 'pi-host.js')
       writeFileSync(bundle, 'console.log("pi-host")')
@@ -981,9 +982,22 @@ describe('adea serve', () => {
             hosts.push(input)
             return { stop: () => true, ready: () => true, recheck: () => undefined }
           },
-          relay: () => ({ stop: () => {} }),
+          relay: (input) => {
+            accountDev.push(input.peerDev)
+            return { stop: () => {} }
+          },
           keyring: async () => 'published',
         },
+        ...(headlessDev
+          ? {
+              listen: 'all' as const,
+              startDevRuntime: () => ({
+                dispatch: async () => ({ status: 200, body: {} }),
+                dispatchAccount: async () => ({ status: 200, body: {} }),
+                stop: async () => {},
+              }),
+            }
+          : {}),
       })
       try {
         expect(await handle.reconcile()).toBe('running')
@@ -1005,6 +1019,11 @@ describe('adea serve', () => {
     const plain = await serveWith(undefined)
     expect(plain).toHaveLength(1)
     expect(plain[0]!.runtime).toBeUndefined()
+    // A phone or browser of the account reaches this machine's Dev Runtime over the relay only
+    // where one runs: without it the request goes on to the Pi host, which refuses it (adea#407).
+    expect(accountDev).toEqual([undefined, undefined])
+    await serveWith(undefined, true)
+    expect(accountDev[2]).toBeFunction()
   })
 
   test('enrolls this machine with public keys and a proof only: no secret reaches Adea', async () => {
