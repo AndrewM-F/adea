@@ -30,7 +30,10 @@ export const admitMachineRoute = (request: Request, workspaceId: string, pathIsV
         )
       : undefined
     const resolution = yield* resolveWorkspaceRoutePrincipal(request, companion?.desktopSessionRead)
-    const membership = companion?.for(resolution.principal)?.membership
+    const held = companion?.for(resolution.principal)
+    const membership = held?.membership
+    // The workspace's Control Plane scope, when the session's own statement read it.
+    const scope = held?.scope ?? undefined
     const invoke = yield* authorizeWorkspaceRoute(
       resolution,
       'runtime.invoke',
@@ -41,12 +44,12 @@ export const admitMachineRoute = (request: Request, workspaceId: string, pathIsV
       Effect.as(true),
       Effect.catchTag('WorkspaceRouteUnavailable', () => Effect.succeed(false))
     )
-    if (invoke) return { resolution, groupScoped: false }
+    if (invoke) return { resolution, groupScoped: false, scope }
     yield* authorizeWorkspaceRoute(resolution, 'workspace.read', workspaceId, true, membership)
     const database = yield* (yield* RequestDatabase).client
     const inGroup = yield* Effect.promise(() =>
       admittedToAnyGroup(database, workspaceId, resolution.principal.userId)
     )
     if (!inGroup) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-    return { resolution, groupScoped: true }
+    return { resolution, groupScoped: true, scope }
   })

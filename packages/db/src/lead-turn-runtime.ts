@@ -229,8 +229,14 @@ export function readLeadTurnRuntime(
     ? withAuthorizedLeadTurn(database, workspaceId, intentId, principal, true, (tx, intent) =>
         readStoredRuntime(tx, intent)
       )
-    : withHistoricalLeadTurn(database, workspaceId, intentId, principal, purpose, (tx, intent) =>
-        readStoredRuntime(tx, intent)
+    : withHistoricalLeadTurn(
+        database,
+        workspaceId,
+        intentId,
+        principal,
+        purpose,
+        async (_tx, intent, _message, _cpWorkspaceId, _channel, runtime) =>
+          runtime ? summary(runtime, intent.messageId) : undefined
       )
 }
 /**
@@ -313,9 +319,9 @@ export function readLeadTurnStatusRecord(
     intentId,
     principal,
     'read',
-    async (tx, intent, _message, controlPlaneWorkspaceId) => ({
+    async (tx, intent, _message, controlPlaneWorkspaceId, _channel, runtime) => ({
       authority: leadTurnAuthority(workspaceId, intent, controlPlaneWorkspaceId),
-      runtime: await readStoredRuntime(tx, intent),
+      runtime: runtime ? summary(runtime, intent.messageId) : undefined,
       refusals: (await retainedLeadPublicationRefusals(tx, [intent.id])).get(intent.id) ?? [],
     })
   )

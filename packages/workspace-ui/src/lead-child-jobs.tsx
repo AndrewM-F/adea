@@ -3,6 +3,7 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { RefreshCw } from '@lucide/solid'
+import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import {
@@ -39,7 +40,9 @@ export function leadChildJobsObserved(
 /**
  * A live lead's child jobs are read every 5 s while its view is the one shown, in a hidden or
  * covered window too: reading every third tick there (!648) showed a child `running` 14 s after the
- * control plane had it, then only every 30 s (re-run of row 2, 2026-11-27 Mac cert).
+ * control plane had it, then only every 30 s (re-run of row 2, 2026-11-27 Mac cert). Only once nobody
+ * has touched the app for ten minutes does it read every 30 s: a child that starts or ends is still
+ * read at once then, through the lead's own events (`observed`).
  */
 export const LEAD_CHILD_JOBS_POLL_MS = 5_000
 
@@ -121,7 +124,7 @@ export function LeadChildJobs(props: {
   const following = createMemo(() => props.live || leadChildrenUnsettled(read()))
   createEffect(following, (live) => {
     if (!live) return
-    const timer = setInterval(tick, LEAD_CHILD_JOBS_POLL_MS)
+    const timer = setInterval(slowerWhenIdle(tick), LEAD_CHILD_JOBS_POLL_MS)
     document.addEventListener('visibilitychange', readIfShown)
     return () => {
       clearInterval(timer)

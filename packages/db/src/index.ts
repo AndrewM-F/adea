@@ -473,6 +473,7 @@ export {
   admittedToAnyGroup,
   groupMemberLeadTurn,
   holdsRuntimeInvoke,
+  relayMachineOf,
   runtimeNodeIdsOwnedBy,
   runtimeNodeOwner,
   runtimeNodeOwnerBySigningKey,

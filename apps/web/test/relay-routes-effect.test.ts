@@ -144,14 +144,35 @@ mock.module('@adea-ai/db', () => ({
       runtimeNodeRefId: has('boundElsewhere') ? 'other-device' : 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
     }
   }),
+  // A poll (status, children, progress) reads the turn once and hands it to the service.
+  readLeadTurnStatusRecord: through(
+    realDb,
+    'readLeadTurnStatusRecord',
+    async (...args: unknown[]) => {
+      record('readLeadTurnStatusRecord', args.slice(1))
+      failing('bindRead')
+      return {
+        authority: {},
+        refusals: [],
+        runtime: {
+          runtimeNodeRefId: has('boundElsewhere')
+            ? 'other-device'
+            : 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+        },
+      }
+    }
+  ),
   // Every machine here is a workspace machine whose owner may run work (#388).
   runtimeNodeOwner: through(realDb, 'runtimeNodeOwner', async () => undefined),
   holdsRuntimeInvoke: through(realDb, 'holdsRuntimeInvoke', async () => true),
-  readRuntimeNode: through(realDb, 'readRuntimeNode', async (...args: unknown[]) => {
-    record('readRuntimeNode', args.slice(1))
-    failing('readNode')
-    if (has('nodeRevoked')) return { ...NODE, pairingState: 'revoked' }
-    return NODE
+  relayMachineOf: through(realDb, 'relayMachineOf', async (...args: unknown[]) => {
+    record('relayMachineOf', args.slice(1))
+    if (has('nodeMissing')) return undefined
+    return {
+      deviceId: NODE.controlPlaneRuntimeNodeRefId,
+      owner: undefined,
+      pairingState: has('nodeRevoked') ? 'revoked' : 'paired',
+    }
   }),
   retainLeadPublicationRefusal: through(
     realDb,
@@ -1349,6 +1370,7 @@ describe('relay lead-turn step', () => {
     })
     expect(await snapshot(progress)).toMatchObject({ body: { events: [] }, status: 200 })
     expect(callsNamed('service.progress')[0]!.args[1]).toBe(4)
+    expect(callsNamed('readLeadTurnStatusRecord')).toHaveLength(1)
     const badProgress = await leadStepRoute.POST!({
       request: send('POST', `${path}/progress`, { body: { afterSequence: -1 } }),
       params: stepParams('progress'),
@@ -1645,7 +1667,7 @@ describe('runtime-node envelope relay', () => {
       params: nodeParams,
     })
     expect(await snapshot(foreign)).toMatchObject({ body: invalid, status: 400 })
-    failures.set('readNode', new actualDb.RuntimeNodeError('not_found', 'Node missing'))
+    failures.set('nodeMissing', true)
     const missing = await envelopeRoute.POST!({
       request: send('POST', path, { body: envelope }),
       params: nodeParams,

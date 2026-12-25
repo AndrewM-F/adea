@@ -169,3 +169,26 @@ test('only so many live turns’ records are kept, the most recently read ones',
   // Turn 7 was forgotten to make room, so its record is read again.
   expect(await read(7)).toBe(1)
 })
+
+test('a live turn’s status polls go straight to its machine while its record is recent', async () => {
+  const { calls, client } = adea({ intentId, state: 'running', dispatchId: 'dsp' })
+  client.useMachineLeadTurns('one', machine(calls))
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  try {
+    // Each recorded answer is Adea's newest record, so a steady poll reads Adea's own only once.
+    for (let poll = 0; poll < 10; poll += 1) {
+      await client.getLeadTurnStatus('one', intentId)
+      now += 5_000
+    }
+    expect(calls.filter((call) => call.startsWith('adea:'))).toHaveLength(1)
+    expect(calls.filter((call) => call.startsWith('machine:status'))).toHaveLength(10)
+    // After a pause the record may be old news.
+    now += 60_000
+    await client.getLeadTurnStatus('one', intentId)
+    expect(calls.filter((call) => call.startsWith('adea:'))).toHaveLength(2)
+  } finally {
+    Date.now = realNow
+  }
+})

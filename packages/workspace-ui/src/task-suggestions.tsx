@@ -4,6 +4,7 @@ import { notify } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ChevronDown, Sparkles } from '@lucide/solid'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { For, Show, createSignal, onSettled } from 'solid-js'
 
 import {
@@ -51,8 +52,8 @@ export function TaskSuggestions(props: {
 
   onSettled(() => {
     void refresh()
-    const timer = setInterval(() => void refresh(), REFRESH_MS)
-    return () => clearInterval(timer)
+    // Nobody looking (hidden, or idle for a while) reads nothing; coming back reads at once.
+    return visibleInterval(refresh, REFRESH_MS)
   })
 
   const drop = (messageId: string) =>

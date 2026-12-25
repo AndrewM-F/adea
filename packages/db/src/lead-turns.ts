@@ -1132,13 +1132,26 @@ async function reloadIntentUnderLock(tx: AgentHqTransaction, workspaceId: string
  * run keeps the lead profile it was admitted with (adea-ai/adea#260). Read under the caller's locks.
  */
 async function dispatchedRun(tx: AgentHqTransaction, intentId: string): Promise<boolean> {
+  return wasDispatched(await lockedRuntimeRow(tx, intentId))
+}
+
+type LockedRuntimeRow = typeof leadTurnRuntime.$inferSelect
+
+/** The admission's stored runtime row, held by a share lock until the transaction ends. */
+async function lockedRuntimeRow(
+  tx: AgentHqTransaction,
+  intentId: string
+): Promise<LockedRuntimeRow | undefined> {
   const [row] = await tx
-    .select({ state: leadTurnRuntime.state, dispatchId: leadTurnRuntime.dispatchId })
+    .select()
     .from(leadTurnRuntime)
     .where(eq(leadTurnRuntime.intentId, intentId))
     .for('share')
-  return Boolean(row && (row.dispatchId !== null || row.state === 'dispatch_pending'))
+  return row
 }
+
+const wasDispatched = (row: LockedRuntimeRow | undefined) =>
+  Boolean(row && (row.dispatchId !== null || row.state === 'dispatch_pending'))
 
 /** Trusted server repository boundary. Pins and current audience are held through operation commit. */
 export async function withAuthorizedLeadTurn<T>(
@@ -1249,7 +1262,9 @@ export async function withHistoricalLeadTurn<T>(
     intent: Intent,
     message: typeof messages.$inferSelect,
     controlPlaneWorkspaceId: string,
-    channel: HistoricalLeadTurnChannel
+    channel: HistoricalLeadTurnChannel,
+    /** The stored runtime row this proof read and share-locked; a reader need not read it again. */
+    runtime: LockedRuntimeRow | undefined
   ) => Promise<T>
 ) {
   return database.transaction(async (tx) => {
@@ -1271,11 +1286,8 @@ export async function withHistoricalLeadTurn<T>(
     // it must be visible to everything the operation reports.
     const intent = await reloadIntentUnderLock(tx, workspaceId, scoped)
     // A dispatched run is read, bound and cancelled under the profile it was admitted with.
-    assertHistoricalIntent(
-      intent,
-      access,
-      (await dispatchedRun(tx, intent.id)) ? 'admitted' : 'current'
-    )
+    const runtime = await lockedRuntimeRow(tx, intent.id)
+    assertHistoricalIntent(intent, access, wasDispatched(runtime) ? 'admitted' : 'current')
     await assertGroupTriggerReadable(tx, access, intent.messageId)
     const [message] = await tx
       .select()
@@ -1297,11 +1309,18 @@ export async function withHistoricalLeadTurn<T>(
     // A retained turn on a message the reader cannot see is unavailable, as the message is.
     if ((await filterVisibleMessageRows(tx, [message])).length === 0)
       throw new Error('Lead turn unavailable')
-    return operation(tx, intent, message, workspace.id, {
-      id: access.channel.id,
-      version: access.channel.version,
-      lifecycleState: access.channel.lifecycleState,
-    })
+    return operation(
+      tx,
+      intent,
+      message,
+      workspace.id,
+      {
+        id: access.channel.id,
+        version: access.channel.version,
+        lifecycleState: access.channel.lifecycleState,
+      },
+      runtime
+    )
   })
 }
 

@@ -12,8 +12,8 @@ import {
   retainLeadPublicationRefusal,
   listRuntimeNodesForUser,
   readLeadTurnRuntime,
-  readRuntimeNode,
-  RuntimeNodeError,
+  readLeadTurnStatusRecord,
+  relayMachineOf,
   withCurrentLeadTurnProduct,
 } from '@adea-ai/db'
 import {
@@ -186,31 +186,26 @@ export const handlePiDeviceRelayEnvelopeProgram = (
       if (envelope === null || !fields)
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const database = yield* (yield* RequestDatabase).client
-      const scope = yield* Effect.promise(() =>
-        controlPlaneScopeIds(database, { workspaceId: params.workspaceId })
-      )
+      const scope =
+        admitted.scope ??
+        (yield* Effect.promise(() =>
+          controlPlaneScopeIds(database, { workspaceId: params.workspaceId })
+        ))
       // A node the store no longer has is the same answer as one that was never paired.
-      const read = yield* Effect.promise(() =>
-        readRuntimeNode(database, params.workspaceId, params.runtimeNodeId).then(
-          (node) => ({ node }),
-          (error: unknown) => {
-            if (error instanceof RuntimeNodeError) return null
-            throw error
-          }
-        )
+      const node = yield* Effect.promise(() =>
+        relayMachineOf(database, params.workspaceId, params.runtimeNodeId)
       )
-      if (read === null) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      if (!node) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const reachable = yield* Effect.promise(() =>
         relayMachineAllowed(
           database,
           { resolution, ...(admitted.groupScoped ? { groupScoped: true as const } : {}) },
           params.workspaceId,
-          { runtimeNodeId: params.runtimeNodeId }
+          node.owner
         )
       )
       if (!reachable) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      const node = read.node
-      const targetDeviceId = node.controlPlaneRuntimeNodeRefId
+      const targetDeviceId = node.deviceId
       if (
         !scope ||
         !targetDeviceId ||
@@ -1484,10 +1479,10 @@ async function relayMachineAllowed(
   database: AgentHqDatabase,
   access: Pick<RelayAccess, 'groupScoped' | 'resolution'>,
   workspaceId: string,
-  machine: Readonly<{ runtimeNodeId: string } | { deviceId: string }>
+  /** The paired machine's owner, as `runtimeNodeOwner` or `relayMachineOf` reads it. */
+  owner: string | undefined
 ): Promise<boolean> {
   const userId = access.resolution.principal.userId
-  const owner = await runtimeNodeOwner(database, workspaceId, machine)
   if (access.groupScoped) return owner === userId
   return owner === undefined || owner === userId || holdsRuntimeInvoke(database, workspaceId, owner)
 }
@@ -1506,6 +1501,8 @@ const RELAY_LEAD_TURN_STEPS = [
   'child-cancel',
   'child-publication',
 ] as const
+/** The steps an open window repeats every few seconds while a turn runs. They start nothing. */
+const RELAY_LEAD_TURN_POLLS: ReadonlySet<string> = new Set(['status', 'children', 'progress'])
 const DELEGATION_ID = /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/
 function childrenPage(value: unknown) {
   try {
@@ -1579,12 +1576,26 @@ export const handleLeadTurnRelayProgram = (
       }
       // A turn runs on the machine that prepared it for its whole life. An answer from any other
       // machine is refused, never recorded as this turn's: retrying elsewhere is a new turn.
-      const bound = yield* Effect.promise(() =>
-        readLeadTurnRuntime(database, params.workspaceId, params.intentId, {
-          kind: 'user',
-          userId: scope.userId,
-        }).catch(() => undefined)
-      )
+      //
+      // A poll (status, children, progress) reads the whole turn here, once: the machine's answers
+      // are already in this request, so nothing is awaited between this read and what it answers,
+      // and the runtime starts from it instead of proving the same turn again for each part.
+      const reader = { kind: 'user' as const, userId: scope.userId }
+      const polled = RELAY_LEAD_TURN_POLLS.has(operation)
+      const record = polled
+        ? yield* Effect.promise(() =>
+            readLeadTurnStatusRecord(database, params.workspaceId, params.intentId, reader).catch(
+              () => undefined
+            )
+          )
+        : undefined
+      const bound = polled
+        ? record?.runtime
+        : yield* Effect.promise(() =>
+            readLeadTurnRuntime(database, params.workspaceId, params.intentId, reader).catch(
+              () => undefined
+            )
+          )
       if (bound?.runtimeNodeRefId && bound.runtimeNodeRefId !== attested.deviceId)
         return workspaceJsonResponse(
           { code: 'LEAD_TURN_MACHINE_MISMATCH' },
@@ -1595,7 +1606,9 @@ export const handleLeadTurnRelayProgram = (
       // A member's group turn runs only on a machine they own, and a machine a member paired serves
       // only that member's own turns (#388).
       const machineAllowed = yield* Effect.promise(() =>
-        relayMachineAllowed(database, access, params.workspaceId, { deviceId: attested.deviceId })
+        runtimeNodeOwner(database, params.workspaceId, { deviceId: attested.deviceId }).then(
+          (owner) => relayMachineAllowed(database, access, params.workspaceId, owner)
+        )
       )
       if (!machineAllowed)
         return workspaceJsonResponse(
@@ -1666,16 +1679,18 @@ export const handleLeadTurnRelayProgram = (
             : null
         const payload =
           operation === 'progress'
-            ? afterSequence !== null && (yield* service.progress(scope, afterSequence))
+            ? afterSequence !== null && (yield* service.progress(scope, afterSequence, record))
             : operation === 'children'
-              ? page && (yield* service.children(scope, page))
+              ? page && (yield* service.children(scope, page, record))
               : operation === 'child-target'
                 ? delegationId && (yield* service.childTarget(scope, delegationId))
                 : operation === 'child-cancel'
                   ? delegationId && (yield* service.childCancel(scope, delegationId))
                   : operation === 'child-publication'
                     ? yield* service.publishChildren(scope)
-                    : { leadTurn: yield* service[operation](scope) }
+                    : operation === 'status'
+                      ? { leadTurn: yield* service.status(scope, record) }
+                      : { leadTurn: yield* service[operation](scope) }
         if (!payload) return workspaceInvalidRequestResponse(request)
         const retained = yield* retainRefusals()
         const projected =

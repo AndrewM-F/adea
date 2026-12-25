@@ -167,6 +167,37 @@ export async function runtimeNodeOwner(
   return node?.ownerUserId
 }
 
+/**
+ * What the relay needs to know of one machine before it carries a sealed command there, in one
+ * statement: its Control Plane reference, its pairing, and the owner `runtimeNodeOwner` answers for
+ * it (none once it is no longer paired). Undefined when the workspace has no such machine.
+ */
+export async function relayMachineOf(
+  database: Database,
+  workspaceId: string,
+  runtimeNodeId: string
+): Promise<
+  Readonly<{ deviceId: string | null; owner: string | undefined; pairingState: string }> | undefined
+> {
+  const [node] = await database
+    .select({
+      deviceId: runtimeNodes.controlPlaneRuntimeNodeRefId,
+      ownerUserId: runtimeNodes.ownerUserId,
+      pairingState: runtimeNodes.pairingState,
+      revokedAt: runtimeNodes.revokedAt,
+    })
+    .from(runtimeNodes)
+    .where(and(eq(runtimeNodes.id, runtimeNodeId), eq(runtimeNodes.workspaceId, workspaceId)))
+    .limit(1)
+  if (!node) return undefined
+  const paired = node.pairingState === 'paired' && node.revokedAt === null
+  return {
+    deviceId: node.deviceId,
+    owner: paired ? node.ownerUserId : undefined,
+    pairingState: node.pairingState,
+  }
+}
+
 /** The ids of the workspace's machines the user owns, paired or revoked. */
 export async function runtimeNodeIdsOwnedBy(
   database: Database,
