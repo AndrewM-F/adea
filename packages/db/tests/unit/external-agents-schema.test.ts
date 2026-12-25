@@ -103,25 +103,43 @@ test('migration 0089 creates the binding table with its cascades and one binding
   )
 })
 
-test('a bound agent shows its link, its setup and no group support in a signed-in workspace', () => {
+test('a bound agent shows its link, its setup, its owner and group support in a signed-in workspace', () => {
   for (const provider of ['grok_bot', 'openai_dot'] as const)
-    expect(externalAgentProjection({ provider, state: 'ready', setupDone: true })).toEqual({
+    expect(
+      externalAgentProjection({ provider, state: 'ready', setupDone: true, ownerUserId: 'u-owner' })
+    ).toEqual({
       provider,
       state: 'ready',
       webhookSet: true,
       sharedContext: true,
-      groups: false,
+      groups: true,
+      ownerUserId: 'u-owner',
     })
   expect(
-    externalAgentProjection({ provider: 'grok_bot', state: 'revoked', setupDone: false })
-  ).toMatchObject({ state: 'revoked', webhookSet: false, groups: false })
+    externalAgentProjection({
+      provider: 'grok_bot',
+      state: 'revoked',
+      setupDone: false,
+      ownerUserId: 'u-owner',
+    })
+  ).toMatchObject({ state: 'revoked', webhookSet: false, groups: true })
 })
 
 test('a joined row projects only when the agent has a binding', () => {
   expect(
-    externalAgentProjectionFromJoin({ provider: 'openai_dot', state: 'ready', setupDone: false })
-  ).toMatchObject({ provider: 'openai_dot', state: 'ready', webhookSet: false, groups: false })
+    externalAgentProjectionFromJoin({
+      provider: 'openai_dot',
+      state: 'ready',
+      setupDone: false,
+      ownerUserId: 'u-owner',
+    })
+  ).toMatchObject({ provider: 'openai_dot', state: 'ready', webhookSet: false, groups: true })
   expect(
-    externalAgentProjectionFromJoin({ provider: null, state: null, setupDone: null })
+    externalAgentProjectionFromJoin({
+      provider: null,
+      state: null,
+      setupDone: null,
+      ownerUserId: null,
+    })
   ).toBeUndefined()
 })

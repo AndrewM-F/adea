@@ -591,8 +591,8 @@ A Grok Bot or OpenAI dot linked on a desktop can be a named agent of a signed-in
 `external_agent_bindings` (migration 0089) ties one workspace agent to one of the person's
 relay links: one agent per link, deleted with the agent, the workspace or the link. The agent
 row is pinned to the device lead profile and takes no lead turns. Agent reads project
-`external` for it (`provider`, the link's `state`, `webhookSet`, `sharedContext`, and
-`groups: false`, since only direct chats are carried there for now).
+`external` for it (`provider`, the link's `state`, `webhookSet`, `sharedContext`, `groups`, and
+`ownerUserId`, whose account it answers on).
 
 - `POST /api/v1/workspaces/:ws/external-agent-bindings` `{connectionId, name}` needs
   `workspace.update`, and the caller must own the link, unrevoked and not bound yet.
@@ -601,7 +601,7 @@ row is pinned to the device lead profile and takes no lead turns. Agent reads pr
   owner. It answers 200 `{agent}`.
 - `POST .../channels/:ch/external-replies` `{agentId, replyId, id, bodySealed}` passes the
   message write check. The caller must own the bound, unrevoked link, and the channel must
-  be that agent's `direct_agent` chat. The body must be sealed as `body` for message `id`.
+  be that agent's `direct_agent` chat or a group that asked it (below). The body must be sealed as `body` for message `id`.
   The message is written as the agent under idempotency key
   `external-reply:<connectionId>:<replyId>`. It answers 201 `{message}`. A repeated reply id
   answers 200 with the message first written, even when the desktop sealed it again under
@@ -612,6 +612,27 @@ content key. It opens the person's sealed messages and hands their text to the s
 delivers it to the provider as in signed-out mode. The reply comes back through the relay,
 sealed to that device. The renderer seals it under the workspace content key and posts it.
 The shell then acknowledges the relay, so a restart before the post loses nothing.
+
+### In a group (#388)
+
+A linked agent can be one of a group's agents, and answers beside the group's lead. It never takes
+a lead turn: its addressed turn goes from `claimed` to `dispatching` with no intent, and turn reads
+add `external` (`delivery`, `failureCode`, `late`) from the relay's own record of the delivery.
+
+- **Who can ask.** Only the person who linked it, because it answers on their account and with its
+  one memory. Anyone else's address request reads `unavailable`, and a direct claim is refused with
+  403 `turn_external_not_owner`. Being in the group, or managing the workspace, does not change it.
+- **What the provider receives.** The owner's desktop reads the group's turns and hands over the
+  message that asked the agent with up to 20 earlier messages the owner can read, the group's title
+  and its agents' names. The owner reads "Person" and other people read "Coworker". A group is its
+  own `conv_` reference per agent, so none of the agent's direct chats is ever in it. The provider
+  keeps one memory across chats, which the group header says.
+- **What is posted.** `external-replies` accepts one answer per turn, as a reply to the message that
+  asked. It refuses with 409 `turn_ended` once the turn was cancelled or answered, or once the
+  agent's grant is not the one the turn was claimed under; a person no longer in the group is
+  refused with 404. The desktop then drops the answer. Nothing an agent posts asks another agent.
+- **Steering.** A newer message does not withdraw the turn, because a message handed to a provider
+  cannot be taken back. Cancelling the turn keeps a later answer out of the group.
 
 ## Device-local Home backup
 

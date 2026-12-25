@@ -168,7 +168,12 @@ export function newExternalAgentClaim(): string {
   return randomToken('xac_')
 }
 
-export { externalAgentConversationRef, sha256Hex } from '@adea-ai/types'
+export {
+  externalAgentConversationRef,
+  externalAgentGroupConversationRef,
+  externalAgentGroupDeliveryKey,
+  sha256Hex,
+} from '@adea-ai/types'
 
 // RFC 9180 HPKE, base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM.
 const suite = new CipherSuite({

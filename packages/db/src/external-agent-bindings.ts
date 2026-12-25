@@ -1,17 +1,21 @@
 import {
   DEVICE_LEAD_PROFILE_PIN,
   externalAgentConversationRef,
+  externalAgentGroupConversationRef,
   type AgentSummary,
   type MessageSummary,
   type SealedMessageBody,
   type UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, eq, ne } from 'drizzle-orm'
+import { and, desc, eq, inArray, ne } from 'drizzle-orm'
 
 import { externalProjectionFor, requireProfileManager, summary } from './agents'
 import type { AgentHqDatabase } from './connection'
 import { createMessage, getMessageForUser } from './conversations'
+import { requireGroupUserAdmission } from './conversations/shared'
 import { externalAgentProjection } from './external-agent-projection'
+import { decideGroupPublication } from './group-participation-policy'
+import { admissionForParticipant, loadGroupRoster } from './group-participation-store'
 import {
   agents,
   channels,
@@ -22,7 +26,9 @@ import {
   messages,
   workspaceMemberships,
 } from './schema'
+import { addressedAgentTurns } from './schema/addressed-agent-turns'
 import { appendWorkspaceEvent } from './transactions'
+import { lockWorkspaceMembership } from './workspaces'
 
 /**
  * External agents in a signed-in workspace: a workspace agent bound to one of the person's
@@ -32,14 +38,20 @@ import { appendWorkspaceEvent } from './transactions'
  * server only ever stores sealed bodies. Every call is scoped to the link's owner.
  */
 
-export type ExternalAgentBindingRefusal = 'not_found' | 'already_bound'
+export type ExternalAgentBindingRefusal = 'not_found' | 'already_bound' | 'turn_ended'
 
 /** Refused for a reason the caller answers as itself: a missing link, agent or chat, or a second binding. */
 export class ExternalAgentBindingError extends Error {
   readonly code: ExternalAgentBindingRefusal
 
   constructor(code: ExternalAgentBindingRefusal) {
-    super(code === 'already_bound' ? 'External agent already bound' : 'External agent unavailable')
+    super(
+      code === 'already_bound'
+        ? 'External agent already bound'
+        : code === 'turn_ended'
+          ? 'External agent turn ended'
+          : 'External agent unavailable'
+    )
     this.name = 'ExternalAgentBindingError'
     this.code = code
   }
@@ -115,6 +127,7 @@ export async function bindExternalAgent(
         provider: connection.provider,
         state: connection.state,
         setupDone: binding.setupDone,
+        ownerUserId: principal.userId,
       })
     )
   })
@@ -179,9 +192,9 @@ export type ExternalAgentReplyPost = Readonly<{
 }>
 
 /**
- * Posts a provider's reply as the agent in its direct chat, sealed by the person's desktop under the
- * workspace content key. The caller must own the agent's unrevoked link, and the channel must be
- * that agent's direct chat. A reply id is posted once: a repeat (a desktop that restarted before
+ * Posts a provider's reply as the agent, sealed by the person's desktop under the workspace content
+ * key. The caller must own the agent's unrevoked link, and the channel must be that agent's direct
+ * chat, or a group where the reply answers the agent's own live turn (`postGroupReply`). A reply id is posted once: a repeat (a desktop that restarted before
  * acking the relay, which then re-seals the same text with a fresh nonce) answers the message
  * written the first time instead of failing on the changed body.
  */
@@ -198,7 +211,11 @@ export async function postExternalAgentReply(
   }>
 ): Promise<ExternalAgentReplyPost> {
   const [binding] = await database
-    .select({ connectionId: externalAgentBindings.connectionId })
+    .select({
+      channelAgentId: channels.agentId,
+      channelKind: channels.kind,
+      connectionId: externalAgentBindings.connectionId,
+    })
     .from(externalAgentBindings)
     .innerJoin(
       externalAgentConnections,
@@ -209,8 +226,7 @@ export async function postExternalAgentReply(
       and(
         eq(channels.id, channelId),
         eq(channels.workspaceId, externalAgentBindings.workspaceId),
-        eq(channels.kind, 'direct_agent'),
-        eq(channels.agentId, externalAgentBindings.agentId)
+        inArray(channels.kind, ['direct_agent', 'group'])
       )
     )
     .where(
@@ -222,14 +238,18 @@ export async function postExternalAgentReply(
       )
     )
     .limit(1)
-  if (!binding) throw new ExternalAgentBindingError('not_found')
+  const inGroup = binding?.channelKind === 'group'
+  if (!binding || (!inGroup && binding.channelAgentId !== input.agentId))
+    throw new ExternalAgentBindingError('not_found')
   const idempotencyKey = externalAgentReplyIdempotencyKey(binding.connectionId, input.replyId)
   const repeat = () => repeatedReply(database, workspaceId, channelId, principal, idempotencyKey)
   const earlier = await repeat()
   if (earlier) return earlier
-  const conversationRef = await externalAgentConversationRef(workspaceId, channelId)
+  const conversationRef = inGroup
+    ? await externalAgentGroupConversationRef(workspaceId, channelId, input.agentId)
+    : await externalAgentConversationRef(workspaceId, channelId)
   const [receipt] = await database
-    .select({ id: externalAgentReplies.id })
+    .select({ deliveryKey: externalAgentDeliveries.deliveryKey })
     .from(externalAgentReplies)
     .innerJoin(
       externalAgentDeliveries,
@@ -246,12 +266,18 @@ export async function postExternalAgentReply(
     .limit(1)
   if (!receipt) throw new ExternalAgentBindingError('not_found')
   try {
-    const message = await createMessage(database, workspaceId, channelId, principal, {
+    const reply = {
       id: input.id,
       bodySealed: input.bodySealed,
       idempotencyKey,
-      sender: { kind: 'agent', agentId: input.agentId },
-    })
+      sender: { kind: 'agent' as const, agentId: input.agentId },
+    }
+    const message = inGroup
+      ? await postGroupReply(database, workspaceId, channelId, principal, {
+          deliveryKey: receipt.deliveryKey,
+          reply,
+        })
+      : await createMessage(database, workspaceId, channelId, principal, reply)
     return { message, created: true }
   } catch (error) {
     // Two posts of one reply raced: the other one wrote it, with its own seal of the same text.
@@ -261,6 +287,98 @@ export async function postExternalAgentReply(
     }
     throw error
   }
+}
+
+/**
+ * A provider's answer to one group message (#388): posted as a reply to that message, and recorded
+ * as its turn's one answer, in one transaction. It is refused as `turn_ended` once the turn was
+ * cancelled or answered, and once the agent's place in the group is no longer the one the turn was
+ * claimed under, so a late answer never outlives the membership that allowed it. A person who left
+ * the group is refused as for any group they cannot read.
+ */
+async function postGroupReply(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  input: Readonly<{
+    deliveryKey: string
+    reply: Readonly<{
+      id: string
+      bodySealed: SealedMessageBody
+      idempotencyKey: string
+      sender: Readonly<{ kind: 'agent'; agentId: string }>
+    }>
+  }>
+): Promise<MessageSummary> {
+  const { agentId } = input.reply.sender
+  const parts = /^group:([0-9a-f-]{36}):([0-9a-f-]{36})$/.exec(input.deliveryKey)
+  if (!parts || parts[2] !== agentId) throw new ExternalAgentBindingError('not_found')
+  const triggerMessageId = parts[1]!
+  return database.transaction(async (transaction) => {
+    // The order every group writer takes: membership, channel, then the claim.
+    await lockWorkspaceMembership(transaction, workspaceId, principal.userId, 'authorize')
+    await transaction
+      .select({ id: channels.id })
+      .from(channels)
+      .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
+      .limit(1)
+      .for('update')
+    // The message write checks its sender, which is the agent: the person posting is checked here.
+    await requireGroupUserAdmission(transaction, workspaceId, channelId, principal.userId)
+    const [turn] = await transaction
+      .select()
+      .from(addressedAgentTurns)
+      .where(
+        and(
+          eq(addressedAgentTurns.workspaceId, workspaceId),
+          eq(addressedAgentTurns.channelId, channelId),
+          eq(addressedAgentTurns.triggerMessageId, triggerMessageId),
+          eq(addressedAgentTurns.agentId, agentId),
+          eq(addressedAgentTurns.addresserUserId, principal.userId)
+        )
+      )
+      .orderBy(desc(addressedAgentTurns.dispatchRevision))
+      .limit(1)
+      .for('update')
+    if (!turn) throw new ExternalAgentBindingError('not_found')
+    if (turn.state !== 'claimed' && turn.state !== 'dispatching')
+      throw new ExternalAgentBindingError('turn_ended')
+    const participant = { agentId, kind: 'agent' } as const
+    const now = new Date().toISOString()
+    const decision = decideGroupPublication({
+      admission: admissionForParticipant(
+        await loadGroupRoster(transaction, workspaceId, channelId),
+        participant
+      ),
+      job: {
+        authorization:
+          turn.authGrantId && turn.authRevision
+            ? { grantId: turn.authGrantId, groupId: channelId, revision: turn.authRevision }
+            : null,
+        completedAt: now,
+        jobId: turn.id,
+        participant,
+      },
+      now,
+      publisher: participant,
+    })
+    if (decision.action !== 'publish') throw new ExternalAgentBindingError('turn_ended')
+    const [trigger] = await transaction
+      .select({ deletedAt: messages.deletedAt })
+      .from(messages)
+      .where(eq(messages.id, triggerMessageId))
+      .limit(1)
+    const message = await createMessage(transaction, workspaceId, channelId, principal, {
+      ...input.reply,
+      ...(trigger && !trigger.deletedAt ? { replyToMessageId: triggerMessageId } : {}),
+    })
+    await transaction
+      .update(addressedAgentTurns)
+      .set({ responseMessageId: message.id, state: 'responded' })
+      .where(eq(addressedAgentTurns.id, turn.id))
+    return message
+  })
 }
 
 async function repeatedReply(

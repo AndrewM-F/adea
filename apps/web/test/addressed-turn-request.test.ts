@@ -112,6 +112,16 @@ describe('addressed turn error projection', () => {
     expect(answers.size).toBe(1)
   })
 
+  test('asking an agent someone else linked is refused by name', async () => {
+    const response = addressedTurnErrorResponse(
+      turnError('turn_external_not_owner'),
+      resolution,
+      request
+    )
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ code: 'turn_external_not_owner' })
+  })
+
   test('state conflicts are 409 with their reason, and bad input is 400', async () => {
     for (const reason of ['turn_superseded', 'turn_cancelled', 'turn_budget_exhausted']) {
       const response = addressedTurnErrorResponse(turnError(reason), resolution, request)

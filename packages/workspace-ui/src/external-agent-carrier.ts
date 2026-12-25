@@ -4,12 +4,17 @@
 // hands its text to this machine to deliver, and takes back each answer this machine opened to
 // post as the agent. Any of the person's devices may post the message; this desktop delivers it
 // while the workspace is open on it.
-import type {
-  AgentHqApiClient,
-  ApiExternalAgentHistoryEntry,
-  ApiExternalAgentLink,
+//
+// In a group (#388) the message is handed over only when its turn asks the agent, and the answer is
+// posted only while that turn is live: the server refuses it otherwise, and it is dropped here.
+import {
+  ApiClientError,
+  type AgentHqApiClient,
+  type ApiAddressedTurn,
+  type ApiExternalAgentHistoryEntry,
+  type ApiExternalAgentLink,
 } from '@adea-ai/api-client'
-import type { ChannelSummary, OpenedMessage } from '@adea-ai/types'
+import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
 
 const POLL_MS = 3_000
 /** With nothing linked from this machine the workspace is looked at again rarely. */
@@ -18,6 +23,8 @@ const CHANNELS_REFRESH_MS = 30_000
 const PAGE = 20
 /** A message older than this was never this machine's to deliver (it predates the link). */
 const DELIVER_WITHIN_MS = 24 * 60 * 60 * 1000
+/** A group's turns are read on every this many passes: an answer takes far longer than that. */
+const GROUP_PASSES = 2
 
 type CarrierClient = Pick<
   AgentHqApiClient,
@@ -28,7 +35,14 @@ type CarrierClient = Pick<
   | 'deliverExternalAgentMessage'
   | 'heldExternalAgentReplies'
   | 'postExternalAgentReply'
+  | 'dropExternalAgentReply'
+  | 'listAddressedTurns'
+  | 'cancelAddressedTurn'
+  | 'getMessage'
+  | 'deliverExternalAgentGroupMessage'
 >
+
+type Names = ReadonlyMap<string, Pick<AgentSummary, 'name'>>
 
 /** The messages of one chat page this machine should still hand to its agent, oldest first. */
 export function messagesToDeliver(
@@ -49,10 +63,18 @@ export function messagesToDeliver(
   )
 }
 
-/** What came before `message` in its page, as the agent is shown it. */
+/** Who said a group message, as the provider is told: agents by name, coworkers not by theirs. */
+function groupAuthor(entry: OpenedMessage, ownerUserId: string, agents: Names): string {
+  if (entry.sender.kind === 'agent') return agents.get(entry.sender.agentId)?.name ?? 'Agent'
+  if (entry.sender.kind === 'user' && entry.sender.userId === ownerUserId) return 'Person'
+  return entry.sender.kind === 'user' ? 'Coworker' : 'Adea'
+}
+
+/** What came before `message` in its page, as the agent is shown it; `author` names who, in a group. */
 export function historyBefore(
   page: readonly OpenedMessage[],
-  message: OpenedMessage
+  message: OpenedMessage,
+  author?: (entry: OpenedMessage) => string
 ): ApiExternalAgentHistoryEntry[] {
   return page
     .filter(
@@ -66,7 +88,15 @@ export function historyBefore(
     .map((entry) => ({
       role: entry.sender.kind === 'agent' ? ('agent' as const) : ('person' as const),
       text: entry.bodyText!,
+      ...(author ? { author: author(entry) } : {}),
     }))
+}
+
+const isLive = (turn: ApiAddressedTurn) => turn.state === 'claimed' || turn.state === 'dispatching'
+
+/** Whether an answer can never be posted: its group turn ended, or the person is out of the group. */
+function refusedForGood(error: unknown): boolean {
+  return error instanceof ApiClientError && [403, 404, 409].includes(error.status)
 }
 
 /**
@@ -78,6 +108,10 @@ export function startExternalAgentCarrier(
     client: CarrierClient
     workspaceId: string
     onPosted?: (channelId: string) => void
+    /** The workspace's conversations as the window holds them, so a new group is carried at once. */
+    channels?: () => readonly ChannelSummary[]
+    /** The workspace's agents, to name them to a provider in a group. */
+    agents?: () => readonly AgentSummary[]
     now?: () => number
   }>
 ): () => void {
@@ -127,13 +161,125 @@ export function startExternalAgentCarrier(
     }
   }
 
+  const names = (): Names => new Map((options.agents?.() ?? []).map((agent) => [agent.id, agent]))
+
+  /** Hands one group turn's message over; true once there is nothing left to do for it here. */
+  const deliverTurn = async (
+    channel: ChannelSummary,
+    turn: ApiAddressedTurn,
+    turns: readonly ApiAddressedTurn[]
+  ): Promise<boolean> => {
+    if (now() - Date.parse(turn.createdAt) > DELIVER_WITHIN_MS) return true
+    const { message } = await client.getMessage(workspaceId, turn.triggerMessageId)
+    const giveUp = async () => {
+      await client.cancelAddressedTurn(workspaceId, channel.id, turn.id)
+      return true
+    }
+    if (message.deleted) return giveUp()
+    // Not opened yet (the content key is on its way): read again on a later pass.
+    if (!message.bodyText?.trim()) return false
+    const before = await client.listMessages(workspaceId, channel.id, {
+      beforeSequence: message.sequence,
+      limit: PAGE,
+    })
+    const agents = names()
+    const named = (agentId: string) => agents.get(agentId)?.name ?? 'Agent'
+    try {
+      await client.deliverExternalAgentGroupMessage(workspaceId, {
+        agentId: turn.agentId,
+        channelId: channel.id,
+        messageId: message.id,
+        text: message.bodyText,
+        history: historyBefore(before.messages, message, (entry) =>
+          groupAuthor(entry, turn.addresserUserId, agents)
+        ),
+        group: {
+          title: channel.title,
+          participants: channel.participants.flatMap((participant) =>
+            participant.kind === 'agent' ? [named(participant.agentId)] : []
+          ),
+          addressed: turns
+            .filter((other) => other.triggerMessageId === turn.triggerMessageId)
+            .map((other) => named(other.agentId)),
+        },
+      })
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 413) return giveUp()
+      throw error
+    }
+    return true
+  }
+
+  // Where each group's turns were read to, and the turns after that already handed over. The mark
+  // stops before the first turn still waiting, so that one is read again with its state as it is.
+  const read = new Map<string, { after?: string; done: Set<string> }>()
+
+  const deliverGroup = async (channel: ChannelSummary, linked: ReadonlySet<string>) => {
+    const mark = read.get(channel.id) ?? { done: new Set<string>() }
+    read.set(channel.id, mark)
+    let after = mark.after
+    let waiting = false
+    for (;;) {
+      const page = await client
+        .listAddressedTurns(workspaceId, channel.id, after ? { after } : {})
+        .catch((error: unknown) => {
+          // The turn it was read to is no longer this person's to see: start over next time.
+          if (error instanceof ApiClientError && error.status === 400) read.delete(channel.id)
+          throw error
+        })
+      for (const turn of page.turns) {
+        if (stopped) return
+        const settled =
+          !linked.has(turn.agentId) ||
+          !isLive(turn) ||
+          mark.done.has(turn.id) ||
+          (await deliverTurn(channel, turn, page.turns).catch(() => false))
+        if (!settled) waiting = true
+        if (!waiting) {
+          mark.after = turn.id
+          mark.done.delete(turn.id)
+        } else if (settled) mark.done.add(turn.id)
+      }
+      if (!page.nextAfter) return
+      after = page.nextAfter
+    }
+  }
+
+  const deliverGroups = async (links: readonly ApiExternalAgentLink[]) => {
+    const linked = new Set(links.map((link) => link.agentId))
+    const groups = (options.channels?.() ?? channels).filter(
+      (channel) =>
+        channel.kind === 'group' &&
+        channel.workspaceId === workspaceId &&
+        channel.lifecycleState === 'active' &&
+        channel.participants.some(
+          (participant) => participant.kind === 'agent' && linked.has(participant.agentId)
+        )
+    )
+    for (const channel of groups) {
+      if (stopped) return
+      await deliverGroup(channel, linked).catch(() => {
+        // A group that cannot be read now is read again on a later pass.
+      })
+    }
+  }
+
   const postHeld = async () => {
     for (const reply of await client.heldExternalAgentReplies(workspaceId)) {
       if (stopped) return
-      await client.postExternalAgentReply(workspaceId, reply)
-      options.onPosted?.(reply.channelId)
+      try {
+        await client.postExternalAgentReply(workspaceId, reply)
+        options.onPosted?.(reply.channelId)
+      } catch (error) {
+        // One answer that cannot be posted never holds back the others: it is kept for the next
+        // pass, unless its group no longer takes it.
+        if (reply.group && refusedForGood(error))
+          await client.dropExternalAgentReply(workspaceId, reply.relayReplyId)
+      }
     }
   }
+
+  let passes = 0
 
   const pass = async (): Promise<number> => {
     const links = (await client.signedInExternalAgentLinks(workspaceId)).filter(
@@ -145,6 +291,7 @@ export function startExternalAgentCarrier(
         await deliverNew(link).catch(() => {
           // A chat that cannot be read now is read again on the next pass.
         })
+    if (passes++ % GROUP_PASSES === 0) await deliverGroups(links.filter((link) => link.webhookSet))
     await postHeld().catch(() => {
       // Kept on this machine and by the relay: posted on the next pass.
     })

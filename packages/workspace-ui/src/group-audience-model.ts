@@ -66,6 +66,8 @@ export type AgentChoice = Readonly<{
   key: string
   kind: 'agent'
   name: string
+  /** In the group it keeps its name, but it is not offered to add. */
+  notOffered?: true
   workspaceId: string
   workspaceLabel: string
 }>
@@ -98,10 +100,23 @@ export function agentCode(agentId: string) {
  * `excludeUserId` leaves out the person who is creating or managing, who is never offered as someone to add.
  */
 /** The fields of an Agent the picker reads. A listed foreign candidate carries exactly these. */
-export type AudienceAgent = Pick<AgentSummary, 'id' | 'lifecycleState' | 'name' | 'workspaceId'>
+export type AudienceAgent = Pick<AgentSummary, 'id' | 'lifecycleState' | 'name' | 'workspaceId'> &
+  Pick<Partial<AgentSummary>, 'external'>
+
+/** An agent that lives with a provider is added only by whoever linked it: only they can ask it. */
+function canAdd(agent: AudienceAgent, currentUserId: string | undefined): boolean {
+  const external = agent.external
+  if (!external) return true
+  return (
+    external.groups === true &&
+    external.state !== 'revoked' &&
+    (external.ownerUserId === undefined || external.ownerUserId === currentUserId)
+  )
+}
 
 export function audienceChoices(input: {
   agents: readonly AudienceAgent[]
+  currentUserId?: string
   excludeUserId?: string
   members: readonly WorkspaceMemberSummary[]
   workspaces: readonly WorkspaceSummary[]
@@ -115,6 +130,7 @@ export function audienceChoices(input: {
         key: agentKey(agent.id),
         kind: 'agent' as const,
         name: agent.name,
+        ...(canAdd(agent, input.currentUserId) ? {} : { notOffered: true as const }),
         workspaceId: agent.workspaceId,
         workspaceLabel: workspaceNames.get(agent.workspaceId) ?? UNKNOWN_WORKSPACE,
       })),

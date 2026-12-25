@@ -15,12 +15,14 @@ import { lockWorkspaceMembership } from './workspaces'
 import { inReadSnapshot } from './transactions'
 import { readableChannelMessageIdsForUser, requireChannelAccess } from './conversations'
 import { requireMembership } from './conversations/shared'
+import { externalTurnDeliveries, type ExternalTurnDelivery } from './external-group-turns'
 import { getGroupMessageForUser } from './group-channels'
 import {
   AddressedTurnError,
   cancelAddressedTurn,
   claimAddressedTurn,
   dispatchAddressedTurn,
+  dispatchExternalAddressedTurn,
   loadAddressedTurn,
   loadAddressedTurnReadWindow,
   type AddressedAgentTurn,
@@ -44,6 +46,8 @@ export type AddressedTurnState =
   | 'responded'
   | 'superseded'
   | 'cancelled'
+  /** The provider an external agent lives with refused the message; nothing further will run. */
+  | 'failed'
 
 /** The participant-visible projection of one retained turn. */
 export type AddressedTurnView = Readonly<{
@@ -61,19 +65,23 @@ export type AddressedTurnView = Readonly<{
   depth: number
   budget: Readonly<{ maxDepth: number; maxTurns: number }>
   state: AddressedTurnState
-  /** True once a lead-turn intent was admitted for this claim. */
+  /** True once a lead-turn intent was admitted for this claim, or its message is the provider's. */
   dispatched: boolean
   /** The lead-turn intent, shown only to the addresser who owns it. */
   leadTurnIntentId: string | null
   responseMessageId: string | null
+  /** Present only for an agent that lives with a provider: what became of the message handed to it. */
+  external?: ExternalTurnDelivery
   createdAt: string
   updatedAt: string
 }>
 
 export function addressedTurnView(
   turn: AddressedAgentTurn,
-  reader: UserPrincipalRef
+  reader: UserPrincipalRef,
+  external?: ExternalTurnDelivery
 ): AddressedTurnView {
+  const live = turn.state === 'claimed' || turn.state === 'dispatching'
   return Object.freeze({
     addressedLabel: turn.addressedLabel,
     addresserUserId: turn.addresserUserId,
@@ -83,16 +91,30 @@ export function addressedTurnView(
     channelId: turn.channelId,
     createdAt: turn.createdAt.toISOString(),
     depth: turn.depth,
-    dispatched: turn.intentId !== null,
+    dispatched: turn.intentId !== null || (external !== undefined && turn.state !== 'claimed'),
+    ...(external ? { external: Object.freeze(external) } : {}),
     dispatchRevision: turn.dispatchRevision,
     id: turn.id,
     leadTurnIntentId: turn.addresserUserId === reader.userId ? turn.intentId : null,
     parentTurnId: turn.parentTurnId,
     responseMessageId: turn.responseMessageId,
-    state: turn.state as AddressedTurnState,
+    state: live && external?.delivery === 'failed' ? 'failed' : (turn.state as AddressedTurnState),
     triggerMessageId: turn.triggerMessageId,
     updatedAt: turn.updatedAt.toISOString(),
   })
+}
+
+/** One turn as its reader sees it, with its provider delivery when it has one. */
+async function turnViewFor(
+  database: AgentHqDatabase,
+  turn: AddressedAgentTurn,
+  reader: UserPrincipalRef
+): Promise<AddressedTurnView> {
+  return addressedTurnView(
+    turn,
+    reader,
+    (await externalTurnDeliveries(database, [turn])).get(turn.id)
+  )
 }
 
 type Options = Readonly<{ now?: string }>
@@ -358,7 +380,8 @@ export type AddressGroupTurnResult = Readonly<{
   /** True when this call created the durable claim; false for a converged duplicate. */
   created: boolean
   /**
-   * `admitted`: a lead-turn intent is bound to the claim. `not_lead`: the claim is retained but only the
+   * `admitted`: a lead-turn intent is bound to the claim, or the claim is an external agent's and its
+   * owner's desktop hands it over. `not_lead`: the claim is retained but only the
    * currently resolved group lead can run today, so nothing was dispatched.
    */
   dispatch: 'admitted' | 'not_lead'
@@ -443,11 +466,12 @@ export async function addressGroupTurn(
     coordinatorOptions
   )
   try {
-    await dispatchAddressedTurn(database, workspaceId, principal, claimInput, {
-      ...coordinatorOptions,
-      ...(options.barrier ? { barrier: options.barrier } : null),
-      ...(requestedPayer ? { requestedPayer } : null),
-    })
+    if (!(await dispatchExternalAddressedTurn(database, workspaceId, claim.turn)))
+      await dispatchAddressedTurn(database, workspaceId, principal, claimInput, {
+        ...coordinatorOptions,
+        ...(options.barrier ? { barrier: options.barrier } : null),
+        ...(requestedPayer ? { requestedPayer } : null),
+      })
   } catch (error) {
     if (error instanceof AddressedTurnError && error.reason === 'turn_not_lead') {
       const retained = (await loadAddressedTurn(database, workspaceId, claim.turn.id)) ?? claim.turn
@@ -481,7 +505,7 @@ export async function addressGroupTurn(
   return {
     created: claim.status === 'claimed',
     dispatch: 'admitted',
-    turn: addressedTurnView(retained, principal),
+    turn: await turnViewFor(database, retained, principal),
   }
 }
 
@@ -620,9 +644,10 @@ async function readAddressedTurnPage(
 
   const page = visible.slice(0, limit)
   const more = visible.length > limit
+  const external = await externalTurnDeliveries(database, page)
   return {
     nextAfter: more ? (page.at(-1)?.id ?? null) : null,
-    turns: page.map((turn) => addressedTurnView(turn, principal)),
+    turns: page.map((turn) => addressedTurnView(turn, principal, external.get(turn.id))),
   }
 }
 
@@ -646,6 +671,6 @@ export async function cancelGroupTurn(
   const retained = (await loadAddressedTurn(database, workspaceId, turnId)) ?? turn
   return {
     runtimeCancelRequested: outcome.runtimeCancelRequested,
-    turn: addressedTurnView(retained, principal),
+    turn: await turnViewFor(database, retained, principal),
   }
 }

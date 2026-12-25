@@ -302,9 +302,21 @@ export type ApiHeldExternalAgentReply = Readonly<{
   messageId: string
   replyId: string
   text: string
+  /** Answers a group's turn (#388), which may have ended since. */
+  group?: boolean
 }>
-/** One earlier message handed to an external agent with a new one. */
-export type ApiExternalAgentHistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string }>
+/** One earlier message handed to an external agent with a new one; in a group, `author` said it. */
+export type ApiExternalAgentHistoryEntry = Readonly<{
+  role: 'person' | 'agent'
+  text: string
+  author?: string
+}>
+/** The group a message is handed over from (#388): its name, its agents, and whom it asks. */
+export type ApiExternalAgentGroup = Readonly<{
+  title: string
+  participants: readonly string[]
+  addressed: readonly string[]
+}>
 export type ApiWorkspaceLeadResponse = Readonly<{ lead: AgentSummary | null }>
 
 export type ApiArtifactCreateInput = Readonly<{

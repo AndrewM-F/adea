@@ -98,6 +98,8 @@ function fakeAddressing() {
     canRunLead: () => true,
     needsOwnMachine: () => false,
     everyAgentRuns: () => true,
+    canAsk: () => true,
+    livesWithProvider: (id: string) => id === 'grok',
     sharesMemory: (id: string) => id === 'grok',
     humans: () => [{ key: 'me', label: 'You', self: true }],
     agentAvatar: () => undefined,
@@ -167,6 +169,28 @@ describe('addressing a group on this machine', () => {
     await until(() => root.textContent?.includes('Addressing Grok Bot') === true, 'the address')
     expect(root.textContent).toContain('Each addressed Agent answers once, as itself.')
     expect(root.textContent).not.toContain('Only the group’s lead runs turns')
+  })
+
+  test('a signed-in group offers a linked agent only to whoever linked it', () => {
+    const addressing = {
+      ...fakeAddressing(),
+      canAsk: (id: string) => id !== 'grok',
+      everyAgentRuns: () => false,
+      mode: () => ({ kind: 'single' as const, label: 'Addressing Octy' }),
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(() => <GroupRecipientPicker addressing={addressing} />, root)
+    const toggle = (name: string) =>
+      [...root.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === name
+      )!
+    expect(toggle('Grok Bot').getAttribute('aria-disabled')).toBe('true')
+    expect(toggle('Octy').getAttribute('aria-disabled')).not.toBe('true')
+    expect(root.textContent).toContain(
+      'Grok Bot: Only the person who linked this agent can ask it.'
+    )
+    expect(root.textContent).toContain('The group’s lead and linked agents answer')
   })
 
   test('a member with no machine of their own is offered to connect one, and addresses no one', () => {
@@ -253,6 +277,14 @@ describe('turn states', () => {
       label: 'Not delivered',
       detail: 'Not delivered: the provider is limiting runs right now',
     })
+  })
+
+  test('a cancelled external turn reads cancelled, not as a delivery', () => {
+    expect(
+      turnPresentation(
+        turn({ state: 'cancelled', external: { delivery: 'sent', failureCode: null, late: false } })
+      )
+    ).toMatchObject({ label: 'Cancelled', live: false })
   })
 
   test("a Pi Agent's failed turn says so", () => {

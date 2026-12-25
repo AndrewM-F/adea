@@ -85,6 +85,7 @@ import type {
   ApiAgentMemoryReview,
   ApiExternalAgentConnected,
   ApiExternalAgentDeliveryStatus,
+  ApiExternalAgentGroup,
   ApiExternalAgentHistoryEntry,
   ApiHeldExternalAgentReply,
   ApiExternalAgentLink,
@@ -1873,6 +1874,35 @@ export class AgentHqApiClient {
       input.text,
       input.history
     )
+  }
+
+  /** The same for a group message that asks the agent (#388): once per message and agent. */
+  async deliverExternalAgentGroupMessage(
+    workspaceId: string,
+    input: Readonly<{
+      agentId: string
+      channelId: string
+      messageId: string
+      text: string
+      history: readonly ApiExternalAgentHistoryEntry[]
+      group: ApiExternalAgentGroup
+    }>
+  ): Promise<ApiExternalAgentDeliveryStatus> {
+    return this.externalCall(
+      workspaceId,
+      'deliverToGroup',
+      input.agentId,
+      input.channelId,
+      input.messageId,
+      input.text,
+      input.history,
+      input.group
+    )
+  }
+
+  /** Drops a held answer its group no longer takes: the turn ended, or someone left. */
+  async dropExternalAgentReply(workspaceId: string, relayReplyId: string): Promise<void> {
+    await this.externalCall(workspaceId, 'discard', relayReplyId)
   }
 
   /** Answers this machine opened for a signed-in workspace, waiting to be posted as the agent. */

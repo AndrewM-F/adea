@@ -42,6 +42,7 @@ import {
   audienceLabel,
   canAskGroupAgents,
   roleAllowsGroupAgents,
+  EXTERNAL_NOT_OWNER_COPY,
   LEAD_RUN_NOT_PERMITTED_COPY,
   createAddressingQueue,
   FIRST_DISPATCH_REVISION,
@@ -175,6 +176,13 @@ export type GroupAddressing = Readonly<{
    * than only the group's lead. Such a group is managed from where it lives, not here.
    */
   everyAgentRuns: Accessor<boolean>
+  /**
+   * Whether this person can ask an Agent: one that lives with a provider answers on the account of
+   * whoever linked it, so only they can (the server refuses anyone else).
+   */
+  canAsk: (agentId: string) => boolean
+  /** Whether an Agent lives with a provider and answers there, beside the group's lead. */
+  livesWithProvider: (agentId: string) => boolean
   /** Whether an Agent keeps one memory across every chat it is in (one that lives with a provider). */
   sharesMemory: (agentId: string) => boolean
   turns: Accessor<readonly ApiAddressedTurn[]>
@@ -290,11 +298,15 @@ export function GroupAddressingController(props: {
       !roleAllowsGroupAgents(ownRole()) &&
       needsOwnMachine(props.workspaceId)
   )
+  const canAsk = (agentId: string) => {
+    const owner = context().agents.get(agentId)?.external?.ownerUserId
+    return owner === undefined || owner === props.currentUserId
+  }
   const recipients = createMemo(() => {
     // A member who cannot ask the lead to run addresses no one, so nothing is recorded as "Not started".
     if (canRunLead() === false || ownMachineMissing()) return []
     const present = new Set(roster().map(({ agentId }) => agentId))
-    return chosen().filter((agentId) => present.has(agentId))
+    return chosen().filter((agentId) => present.has(agentId) && canAsk(agentId))
   })
   const mode = createMemo(() =>
     addressingMode(roster().filter(({ agentId }) => recipients().includes(agentId)))
@@ -449,6 +461,8 @@ export function GroupAddressingController(props: {
     addRecipient: (agentId) =>
       setChosen((current) => (current.includes(agentId) ? current : [...current, agentId])),
     everyAgentRuns: () => props.channel.groupTurns === 'every_addressed_agent',
+    canAsk,
+    livesWithProvider: (agentId) => context().agents.get(agentId)?.external !== undefined,
     sharesMemory: (agentId) => context().agents.get(agentId)?.external?.sharedContext === true,
     turns,
   }
@@ -666,7 +680,12 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
           >
             <For each={addressing().roster()}>
               {(agent) => (
-                <ToggleGroupItem value={agent.agentId} variant="outline" size="sm">
+                <ToggleGroupItem
+                  value={agent.agentId}
+                  variant="outline"
+                  size="sm"
+                  disabled={!addressing().canAsk(agent.agentId)}
+                >
                   {agent.label}
                 </ToggleGroupItem>
               )}
@@ -680,8 +699,23 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
             ? 'Agents only answer when addressed. Pick them here or type @ and a name.'
             : addressing().everyAgentRuns()
               ? 'Each addressed Agent answers once, as itself.'
-              : 'Only the group’s lead runs turns today; other Agents are recorded as addressed and nothing starts for them.'}
+              : addressing()
+                    .roster()
+                    .some(({ agentId }) => addressing().livesWithProvider(agentId))
+                ? 'The group’s lead and linked agents answer; other Agents are only recorded as addressed.'
+                : 'Only the group’s lead runs turns today; other Agents are recorded as addressed and nothing starts for them.'}
         </Text>
+        <For
+          each={addressing()
+            .roster()
+            .filter(({ agentId }) => !addressing().canAsk(agentId))}
+        >
+          {(agent) => (
+            <Text variant="caption" tone="muted" data-group-not-askable="">
+              {agent.name ?? agent.label}: {EXTERNAL_NOT_OWNER_COPY}
+            </Text>
+          )}
+        </For>
       </Show>
     </section>
   )

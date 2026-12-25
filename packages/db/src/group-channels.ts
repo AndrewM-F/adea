@@ -643,6 +643,7 @@ export async function postGroupChannelMessageInTransaction<T extends GroupChanne
             'turn_agent_revoked',
             'turn_agent_expired',
             'turn_agent_not_yet_issued',
+            'turn_external_not_owner',
             'turn_budget_exhausted',
             'turn_binding_mismatch',
             'agent_unknown',

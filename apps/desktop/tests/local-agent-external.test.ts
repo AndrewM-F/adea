@@ -8,6 +8,7 @@ import { join } from 'node:path'
 
 import {
   EXTERNAL_AGENT_EVENT_NAME,
+  externalAgentGroupConversationRef,
   sealExternalAgentReply,
   sealExternalAgentSubscription,
   sha256Hex,
@@ -667,6 +668,64 @@ describe('a link made from this machine in a signed-in workspace', () => {
     expect(() =>
       context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-2', 'Follow up?', [])
     ).toThrow('external_agent_revoked')
+  })
+
+  test('a group message goes once per agent, in a conversation of its own, and a refused answer is dropped', async () => {
+    const context = signedInSetup()
+    await context.agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Research Bot' })
+    await context.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    await context.agents.tick()
+    const GROUP = 'c1d2e3f4-5a6b-4c7d-8e9f-0a1b2c3d4e5f'
+    const group = {
+      title: 'Launch',
+      participants: ['Octy', 'Research Bot'],
+      addressed: ['Research Bot'],
+    }
+    const handOver = (messageId: string) =>
+      context.agents.deliverToGroup(
+        CLOUD_WORKSPACE,
+        CLOUD_AGENT,
+        GROUP,
+        messageId,
+        'Do you agree?',
+        [{ role: 'agent', text: 'Looks good', author: 'Octy' }],
+        group
+      )
+    expect(handOver('msg-1').state).toBe('queued')
+    await context.agents.tick()
+    const sent = context.hook.received.at(-1)!
+    expect(sent.body).toMatchObject({
+      conversationRef: await externalAgentGroupConversationRef(CLOUD_WORKSPACE, GROUP, CLOUD_AGENT),
+      group,
+      recentHistory: [{ role: 'agent', text: 'Looks good', author: 'Octy' }],
+      text: 'Do you agree?',
+    })
+    // The agent's direct chat is another conversation, and told nothing about the group.
+    context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-d', 'Between us', [])
+    await context.agents.tick()
+    const direct = context.hook.received.at(-1)!
+    expect(direct.body.conversationRef).not.toBe(sent.body.conversationRef)
+    expect(direct.body).not.toHaveProperty('group')
+    expect(direct.body.recentHistory).toEqual([])
+
+    const sends = context.hook.received.length
+    expect(handOver('msg-1').state).toBe('sent')
+    await context.agents.tick()
+    expect(context.hook.received).toHaveLength(sends)
+
+    await context.answer(sent.body.claim, 'I do.', 'reply-1')
+    await context.agents.tick()
+    const [held] = context.agents.held(CLOUD_WORKSPACE)
+    expect(held).toMatchObject({ channelId: GROUP, group: true, messageId: 'msg-1', text: 'I do.' })
+    // The group no longer takes it: it leaves this machine and the relay, and does not come back.
+    await context.agents.discard(CLOUD_WORKSPACE, held!.relayReplyId)
+    await context.agents.tick()
+    expect(context.agents.held(CLOUD_WORKSPACE)).toEqual([])
+    expect(context.agents.deliveries(CLOUD_WORKSPACE, GROUP)[0]?.state).toBe('cancelled')
+    expect(context.relay.replies.filter((reply) => reply.id === held!.relayReplyId)).toEqual([])
   })
 
   test('a held reply survives restart and a failed acknowledgement without replaying its message', async () => {

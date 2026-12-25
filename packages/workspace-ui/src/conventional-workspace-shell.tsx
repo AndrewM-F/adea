@@ -394,7 +394,12 @@ export function ConventionalWorkspaceShell(props: {
     ([client, workspaceId]) => {
       if (!workspaceId || client.hasLocalAgent(workspaceId)) return
       if (!client.canLinkExternalAgents(workspaceId)) return
-      return startExternalAgentCarrier({ client, workspaceId })
+      return startExternalAgentCarrier({
+        client,
+        workspaceId,
+        channels: () => untrack(() => controller.channels),
+        agents: () => untrack(() => controller.agents),
+      })
     }
   )
 
