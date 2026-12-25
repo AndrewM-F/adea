@@ -54,6 +54,7 @@ import { admitMachineRoute } from './group-member-machine-route'
 import { leadIntentEvidence, readFenceEnvelope } from './lead-product-reader'
 import { leadTurnDependencies } from './lead-turn-composition'
 import { createLeadTurnProductEffect } from './lead-turn-product'
+import { notifyAfterResponse, notifyLeadTurn } from './push/notify'
 import { leadTurnChildrenQuery } from './lead-turn-children'
 import {
   attestedLeadAnswersEffect,
@@ -1321,6 +1322,16 @@ export const handlePiDeviceRelaySessionApprovalsProgram = (
         )
       }
       if (created.status !== 201) return yield* Effect.fail(new RelayServiceUnavailable())
+      const approval = parsePiRelaySessionApproval(yield* settledStep(() => created.clone().json()))
+      if (approval)
+        notifyAfterResponse([
+          {
+            userId: access.resolution.principal.userId,
+            kind: 'device_request',
+            eventKey: `device:${approval.requestId}`,
+            link: { workspaceId: params.workspaceId },
+          },
+        ])
       return workspaceJsonResponse(
         yield* settledStep(() => created.json()),
         access.resolution,
@@ -1719,6 +1730,7 @@ export const handleLeadTurnRelayProgram = (
             () => now
           ),
           runtimeNodeRefId: attested.deviceId,
+          notify: notifyLeadTurn,
         })
       )
       const page = operation === 'children' ? childrenPage(body.page) : null

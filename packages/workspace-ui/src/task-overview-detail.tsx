@@ -4,6 +4,16 @@ import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { TaskFollowUp, TaskFollowUpCommand } from '@adea-ai/types'
 import { createNoticeToast, dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   InputGroup,
@@ -139,6 +149,8 @@ export function TaskOverviewDetail(props: {
   onComplete: (item: TaskOverviewItem) => Promise<unknown>
   /** Reopens a resolved task (adea#444); without it a resolved task has no Reopen. */
   onReopen?: (item: TaskOverviewItem) => Promise<unknown>
+  /** Cancels an open task, after the person confirms; without it there is no Cancel task. */
+  onCancel?: (item: TaskOverviewItem) => Promise<unknown>
   /** Schedules or cancels one of the task's follow-ups; without it the task shows them read-only. */
   onFollowUp?: (item: TaskOverviewItem, command: TaskFollowUpCommand) => Promise<unknown>
   /** The reply being typed, and whether it is on its way; kept by the owner across tasks. */
@@ -147,8 +159,13 @@ export function TaskOverviewDetail(props: {
   sending: boolean
   onReply: (item: TaskOverviewItem, text: string) => Promise<unknown>
   onOpenConversation?: (channelId: string) => void
-  onOpenSession?: (runtimeSessionId: string) => void
+  /** `deviceId` is the machine that ran it, as its relay device, when the turn names one. */
+  onOpenSession?: (runtimeSessionId: string, deviceId?: string) => void
   renderAgentPane?: (runtimeSessionId: string) => JSX.Element
+  /** What the task produced, under its subtasks (`TaskResults`). */
+  results?: JSX.Element
+  /** Finger-sized controls, for a phone or tablet. */
+  touch?: boolean
   /** Dictation for the reply box; without it there is no microphone. */
   voice?: VoiceClient
 }) {
@@ -381,6 +398,24 @@ export function TaskOverviewDetail(props: {
     }
   }
 
+  // A job the lead spun off is cancelled as a job, below its chat.
+  const cancellable = () => Boolean(props.onCancel) && !job() && props.item.status !== 'resolved'
+  const [confirmingCancel, setConfirmingCancel] = createSignal(false)
+  const cancelTask = async () => {
+    setConfirmingCancel(false)
+    if (completing() || !props.onCancel) return
+    setCompleting(true)
+    setFailure(null)
+    try {
+      await props.onCancel(props.item)
+      void refresh()
+    } catch {
+      setFailure('This task could not be cancelled. Try again.')
+    } finally {
+      setCompleting(false)
+    }
+  }
+
   const followUp = async (command: TaskFollowUpCommand) => {
     if (!props.onFollowUp) return
     setFailure(null)
@@ -434,6 +469,14 @@ export function TaskOverviewDetail(props: {
       props.projectName ? `#${props.projectName}` : undefined,
     ].filter(Boolean)
 
+  /** What was asked for, unless it only repeats the title. */
+  const details = () => {
+    const { objective, title } = props.item.task
+    return objective?.trim() === title.trim() ? undefined : objective
+  }
+
+  const touchTarget = () => (props.touch ? 'comfortable' : undefined)
+
   return (
     <div class="flex min-h-0 flex-1 flex-col" data-task-detail={props.item.id}>
       <header class="flex items-center gap-1 px-2 py-2">
@@ -441,6 +484,7 @@ export function TaskOverviewDetail(props: {
           type="button"
           variant="ghost"
           size="icon-sm"
+          touchTarget={touchTarget()}
           tooltip="All tasks"
           aria-label="All tasks"
           onClick={() => props.onBack()}
@@ -458,6 +502,7 @@ export function TaskOverviewDetail(props: {
           type="button"
           variant="ghost"
           size="icon-sm"
+          touchTarget={touchTarget()}
           tooltip="Previous task"
           aria-label="Previous task"
           disabled={!props.position.onPrevious}
@@ -469,6 +514,7 @@ export function TaskOverviewDetail(props: {
           type="button"
           variant="ghost"
           size="icon-sm"
+          touchTarget={touchTarget()}
           tooltip="Next task"
           aria-label="Next task"
           disabled={!props.position.onNext}
@@ -481,6 +527,7 @@ export function TaskOverviewDetail(props: {
             as={ActionButton}
             variant="ghost"
             size="icon-sm"
+            touchTarget={touchTarget()}
             tooltip="Task options"
             aria-label="Task options"
           >
@@ -496,7 +543,9 @@ export function TaskOverviewDetail(props: {
             </Show>
             <Show when={props.onOpenSession && turn() && leadDevSessionId(turn()!)}>
               {(sessionId) => (
-                <DropdownMenuItem onSelect={() => props.onOpenSession?.(sessionId())}>
+                <DropdownMenuItem
+                  onSelect={() => props.onOpenSession?.(sessionId(), turn()?.runtimeNodeRefId)}
+                >
                   Open in Dev
                 </DropdownMenuItem>
               )}
@@ -518,8 +567,37 @@ export function TaskOverviewDetail(props: {
             <Show when={props.onReopen && taskReopenTarget(props.item.task)}>
               <DropdownMenuItem onSelect={() => void reopen()}>Reopen</DropdownMenuItem>
             </Show>
+            <Show when={cancellable()}>
+              <DropdownMenuItem onSelect={() => setConfirmingCancel(true)}>
+                Cancel task
+              </DropdownMenuItem>
+            </Show>
           </DropdownMenuContent>
         </DropdownMenu>
+        <AlertDialog open={confirmingCancel()} onOpenChange={setConfirmingCancel}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Cancel this task?</AlertDialogTitle>
+              <AlertDialogDescription>
+                The agent stops working on “{props.item.title}”. What it already did stays, and you
+                can reopen the task later.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel as={Button} type="button" variant="outline">
+                Keep task
+              </AlertDialogCancel>
+              <AlertDialogAction
+                as={Button}
+                type="button"
+                variant="destructive"
+                onClick={() => void cancelTask()}
+              >
+                Cancel task
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </header>
 
       <Show
@@ -576,9 +654,9 @@ export function TaskOverviewDetail(props: {
                 >
                   {props.item.title}
                 </h3>
-                <Show when={props.item.task.objective}>
+                <Show when={details()}>
                   {(objective) => (
-                    <p class="m-0 line-clamp-4 text-sm whitespace-pre-wrap text-muted-foreground">
+                    <p class="m-0 line-clamp-4 text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground">
                       {objective()}
                     </p>
                   )}
@@ -643,7 +721,9 @@ export function TaskOverviewDetail(props: {
                           fallback={
                             (props.item.task.lifecycleState === 'queued' &&
                               props.item.note?.text) ||
-                            'No steps yet. They appear once the agent starts.'
+                            (props.item.status === 'resolved'
+                              ? 'This task ended without any steps.'
+                              : 'No steps yet. They appear once the agent starts.')
                           }
                         >
                           The agent has not shared its steps yet.
@@ -752,6 +832,8 @@ export function TaskOverviewDetail(props: {
                   </ul>
                 </section>
               </Show>
+
+              {props.results}
             </div>
           )
         }
@@ -825,6 +907,7 @@ export function TaskOverviewDetail(props: {
           <Button
             variant="secondary"
             class="self-start"
+            touchTarget={touchTarget()}
             disabled={completing()}
             onClick={() => void complete()}
           >
@@ -843,7 +926,11 @@ export function TaskOverviewDetail(props: {
               <InputGroupTextarea
                 class="max-h-32 min-h-6"
                 rows={1}
-                placeholder="Reply to task"
+                placeholder={
+                  channelId() || props.item.status === 'resolved'
+                    ? 'Reply to task'
+                    : 'Reply once the agent starts'
+                }
                 aria-label="Reply to task"
                 value={props.draft}
                 disabled={!channelId()}
@@ -870,7 +957,8 @@ export function TaskOverviewDetail(props: {
                 <ActionButton
                   type="submit"
                   variant="default"
-                  size="icon-xs"
+                  size={props.touch ? 'icon-sm' : 'icon-xs'}
+                  touchTarget={touchTarget()}
                   class="ms-auto"
                   tooltip="Send reply"
                   aria-label="Send reply"

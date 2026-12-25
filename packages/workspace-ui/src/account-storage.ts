@@ -305,6 +305,35 @@ export type AccountStorageEnvironment = Readonly<{
 
 let signedInAs: string | undefined
 
+/** Whether everything this device keeps was already claimed for `principalId`. */
+export function accountStorageIsFor(
+  principalId: string,
+  storage: KeyStore | undefined = localStore()
+): boolean {
+  return (
+    !storage ||
+    (read(storage, ACCOUNT_STORAGE_OWNER_KEY) === principalId &&
+      read(storage, ACCOUNT_SEALED_OWNER_KEY) === principalId)
+  )
+}
+
+/**
+ * Makes this device's browser storage `principalId`'s, deleting another account's. Resolves once
+ * another account's sealed stores, its relay keys among them, are gone.
+ */
+export async function claimAccountStorage(
+  principalId: string,
+  environment: AccountStorageEnvironment = {}
+): Promise<void> {
+  const storage = environment.storage ?? localStore()
+  adoptAccountStorage(principalId, storage)
+  if (!storage) return
+  const sealedOwner = read(storage, ACCOUNT_SEALED_OWNER_KEY)
+  if (sealedOwner === principalId) return
+  write(storage, ACCOUNT_SEALED_OWNER_KEY, principalId)
+  if (sealedOwner) await deleteSealedAccountDatabases(environment.databases ?? indexedDatabases())
+}
+
 /**
  * Keeps browser storage to the account the app is signed in to. Call it whenever the account, or
  * whether one is signed in, may have changed, before views read their stored state.
@@ -318,14 +347,7 @@ export function reconcileAccountStorage(
     const principalId = state.principalId
     if (signedInAs === principalId) return
     signedInAs = principalId
-    adoptAccountStorage(principalId, storage)
-    if (!storage) return
-    const sealedOwner = read(storage, ACCOUNT_SEALED_OWNER_KEY)
-    if (sealedOwner !== principalId) {
-      write(storage, ACCOUNT_SEALED_OWNER_KEY, principalId)
-      if (sealedOwner)
-        void deleteSealedAccountDatabases(environment.databases ?? indexedDatabases())
-    }
+    void claimAccountStorage(principalId, { ...environment, ...(storage ? { storage } : {}) })
     return
   }
   if (state.authenticated || state.principalId === undefined) return

@@ -1,15 +1,28 @@
 import { createApiClient } from '@adea-ai/api-client'
 
+import { offlineStore } from './offline/current'
+import { createOfflineFetch } from './offline/fetch'
+import { readAgain, reportOffline, reportOnline } from './offline/status'
+
 type RemoteClient = ReturnType<typeof createApiClient>
 
 let client: RemoteClient | undefined
 
 /**
  * The one API client the remote access pages share. Connecting a workspace's machine registers its
- * relay on the client, so every page has to read and decide through the same instance.
+ * relay on the client, so every page has to read and decide through the same instance. Without a
+ * network its reads answer with what this account kept here (`offline/fetch`).
  */
 export function remoteClient(): RemoteClient {
-  client ??= createApiClient()
+  client ??= createApiClient({
+    fetchImpl: createOfflineFetch({
+      fetch: (url, init) => fetch(url, init),
+      store: offlineStore(),
+      onOnline: reportOnline,
+      onOffline: reportOffline,
+      onNewer: readAgain,
+    }) as typeof fetch,
+  })
   return client
 }
 

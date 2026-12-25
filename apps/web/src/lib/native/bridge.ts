@@ -1,3 +1,4 @@
+import type { PushPlugin } from './push'
 import { backAction, deepLinkPath, nativeShell } from './shell'
 
 /** The parts of the app's plugins this client calls. Each stays behind `nativeShell()`. */
@@ -19,11 +20,13 @@ type HapticsPlugin = { impact(options: { style: 'LIGHT' }): Promise<void> }
 // Loaded only inside the app: a browser never fetches the bridge.
 // Capacitor registers a plugin once. The holder object matters: a plugin answers any property,
 // `then` included, so a promise must never settle with the plugin itself.
-let loading: Promise<{ app: AppPlugin; haptics: HapticsPlugin }> | undefined
-const plugins = () =>
+let loading: Promise<{ app: AppPlugin; haptics: HapticsPlugin; push: PushPlugin }> | undefined
+/** The app's plugins. Call only when `nativeShell()` says this app supports them. */
+export const plugins = () =>
   (loading ??= import('@capacitor/core').then(({ registerPlugin }) => ({
     app: registerPlugin<AppPlugin>('App'),
     haptics: registerPlugin<HapticsPlugin>('Haptics'),
+    push: registerPlugin<PushPlugin>('PushNotifications'),
   })))
 
 /** A light tap under the finger. Nothing in a browser, and nothing when the device has it off. */

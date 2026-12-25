@@ -9,6 +9,7 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { authRequestEffect } from '../../../../server/effect/auth-handler'
 
 import { applicationAccountDeletion } from '../../../../server/account-deletion'
+import { endSessionPush } from '../../../../server/push/session-ended'
 import { durablePasswordHasher } from '../../../../server/password-hasher'
 import { workerBindings } from '../../../../server/worker-bindings'
 import { AuthDeliveryService, authDeliveryLayer } from '../../../../server/effect/auth-delivery'
@@ -35,6 +36,7 @@ function proxy(method: RouteMethod) {
             delivery,
             databaseConnectionString,
             ...(passwordHasher ? { passwordHasher } : {}),
+            sessionEnded: endSessionPush(() => client),
           })
         }).pipe(Effect.provide(Layer.mergeAll(authDatabaseLayer, authDeliveryLayer)))
       ),

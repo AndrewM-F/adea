@@ -318,3 +318,70 @@ html[data-window-layers][data-window-inactive] [data-home-ground='color'] {
     transparent
   );
 }
+
+/* On Octy's pages every control answers a finger across at least 44px, at the size it is drawn.
+   Neighbours closer than that share the space between them. In the base layer, so a component that
+   places itself or draws its own ::before keeps it. */
+@layer base {
+  @media (any-pointer: coarse) {
+    html:has([data-octy-shell]) :where(button, [role='button'], a[data-slot]) {
+      position: relative;
+    }
+
+    html:has([data-octy-shell]) :where(button, [role='button'], a[data-slot])::before {
+      position: absolute;
+      inset: min(0px, calc((100% - var(--spacing) * 11) / 2));
+      content: '';
+    }
+  }
+}
+
+/* The shared appearance and voice panels, on an Octy page. The page already names itself and has
+   its own margins, and a phone or large text leaves no room for a control beside its label. */
+[data-octy-shell] [aria-label='Appearance'] > header :is(svg, h3) {
+  display: none;
+}
+
+[data-octy-shell] [data-voice-settings] [data-slot='settings-section'] {
+  padding-inline: 0;
+}
+
+[data-octy-shell] [data-slot='settings-row-control'] > div {
+  flex-wrap: wrap;
+}
+
+@container (width < 24rem) {
+  [data-octy-shell] [data-font-settings-row],
+  [data-octy-shell] [data-font-settings-row] > :last-child {
+    flex-wrap: wrap;
+  }
+
+  [data-octy-shell] [data-font-settings-row] > :last-child {
+    flex: 1 0 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* Large text: what sits beside a row's name goes below it, so the name keeps its room. */
+@container (width < 18rem) {
+  [data-octy-shell] [data-slot='item'] {
+    flex-wrap: wrap;
+  }
+
+  [data-octy-shell] [data-slot='item-trailing'] {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  [data-octy-shell] [data-slot='settings-row-control'] [data-slot='badge'] {
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Octy's top bar is taller by the notch, so its toasts start lower by as much. */
+html:has([data-octy-shell]) [data-slot='toast-list'] {
+  margin-top: env(safe-area-inset-top, 0px);
+}

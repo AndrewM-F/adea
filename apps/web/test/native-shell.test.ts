@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { installChoice } from '../src/lib/install'
+import { noticeIdOf } from '../src/lib/native/push'
 import { backAction, deepLinkPath, nativeShell } from '../src/lib/native/shell'
 import { appLinkAssociation } from '../src/start/app-links'
 
@@ -12,8 +13,10 @@ describe('the Octy app shell', () => {
     expect(nativeShell(`${IPHONE} OctyShell/1 (production)`)).toEqual({
       bridge: 1,
       channel: 'production',
+      push: false,
       supported: true,
     })
+    expect(nativeShell('OctyShell/1 (dev; push)')?.push).toBe(true)
     expect(nativeShell('OctyShell/0 (dev)')?.supported).toBe(false)
     expect(nativeShell(IPHONE)).toBeUndefined()
     expect(nativeShell('OctyShell/1 (other)')).toBeUndefined()
@@ -38,6 +41,18 @@ describe('the Octy app shell', () => {
       'not a link',
     ])
       expect(deepLinkPath(link, ORIGIN)).toBeNull()
+  })
+
+  test('takes only a notice id from a notification', () => {
+    const noticeId = '0b5e1c1e-7b1f-4c58-9d35-6c1e2a3f4b5d'
+    expect(noticeIdOf({ data: { noticeId, path: '/settings' } })).toBe(noticeId)
+    for (const notice of [
+      undefined,
+      {},
+      { data: { noticeId: '/home' } },
+      { data: { noticeId: 1 } },
+    ])
+      expect(noticeIdOf(notice)).toBeUndefined()
   })
 
   test('back closes what is open, then goes back, and leaves from Home', () => {

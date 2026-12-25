@@ -4,6 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <!-- The build's web address: scripts/write-offline-page.ts fills in each app's copy. -->
+    <meta name="octy-origin" content="" />
     <title>Octy</title>
     <style>
       :root {
@@ -54,7 +56,6 @@
         font-weight: 600;
       }
     </style>
-    <script src="origin.js"></script>
   </head>
   <body>
     <main>
@@ -64,9 +65,20 @@
     </main>
     <script>
       // Shown by the app when the web client cannot load. It holds no plugins and no account data.
-      const openOcty = () => location.replace(globalThis.octyOrigin)
+      const origin = document.querySelector('meta[name="octy-origin"]').content
+      const openOcty = () => location.replace(origin)
       document.querySelector('button').addEventListener('click', openOcty)
-      addEventListener('online', openOcty)
+      // A device can be online while Octy is not, so ask for Octy itself instead of the network.
+      const openWhenReachable = () => {
+        if (document.visibilityState === 'visible')
+          fetch(origin, { method: 'HEAD', mode: 'no-cors', cache: 'no-store' }).then(
+            openOcty,
+            () => undefined
+          )
+      }
+      addEventListener('online', openWhenReachable)
+      document.addEventListener('visibilitychange', openWhenReachable)
+      setInterval(openWhenReachable, 10_000)
     </script>
   </body>
 </html>

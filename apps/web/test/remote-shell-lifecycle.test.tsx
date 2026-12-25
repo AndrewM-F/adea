@@ -1,14 +1,14 @@
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-GlobalRegistrator.register({ url: 'http://localhost/dev' })
+GlobalRegistrator.register({ url: 'http://localhost/machines' })
 
 const { render } = await import('@solidjs/web')
 const { createEffect, createSignal } = await import('solid-js')
 const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } =
   await import('@tanstack/solid-router')
 const { RemoteShell } = await import('../src/components/remote/remote-shell')
-const { DevPage } = await import('../src/components/remote/dev-page')
+const { MachinesPage } = await import('../src/components/remote/machines-page')
 const { useRemoteShell } = await import('../src/components/remote/shell/remote-shell-context')
 
 // The pages' reads have no server here; what is under test is setting them up and taking them down.
@@ -37,17 +37,17 @@ async function waitFor(read: () => boolean, message: string) {
   }
 }
 
-async function open(page: () => ReturnType<typeof DevPage>) {
+async function open(page: () => ReturnType<typeof MachinesPage>) {
   const root = createRootRoute()
   const route = createRoute({
     getParentRoute: () => root,
-    path: '/dev',
+    path: '/machines',
     component: () => <RemoteShell>{page()}</RemoteShell>,
     errorComponent: ({ error }) => <p>Page crashed: {String(error)}</p>,
   })
   const router = createRouter({
     routeTree: root.addChildren([route]),
-    history: createMemoryHistory({ initialEntries: ['/dev'] }),
+    history: createMemoryHistory({ initialEntries: ['/machines'] }),
   })
   await router.load()
   const host = document.createElement('div')
@@ -75,11 +75,11 @@ test('a page can mark its place in the navigation from an effect', async () => {
   expect(document.body.textContent).not.toContain('Page crashed')
 })
 
-test('the Dev sessions page opens and stops its timers when it closes', async () => {
+test('the Machines page opens and stops its timers when it closes', async () => {
   const stopped = spyOn(globalThis, 'clearInterval')
-  await open(() => <DevPage />)
+  await open(() => <MachinesPage />)
   await waitFor(
-    () => document.body.textContent?.includes('Your Dev sessions') === true,
+    () => document.querySelector('[aria-label="Refresh"]') !== null,
     'the page did not open'
   )
   await new Promise((resolve) => setTimeout(resolve, 50))

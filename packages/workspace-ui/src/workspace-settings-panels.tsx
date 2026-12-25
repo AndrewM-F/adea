@@ -550,6 +550,9 @@ export function PairedMachinesBody(props: {
         createRecoveryKey={relay()?.createRecoveryKey}
         useRecoveryKey={relay()?.useRecoveryKey}
         selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
+        phoneOrigin={
+          props.services?.selfRelaySession ? props.services.guestShares?.linkOrigin : undefined
+        }
         frame={props.frame}
         thisNodeId={props.thisNodeId}
         thisDevice={relay()?.thisDevice}

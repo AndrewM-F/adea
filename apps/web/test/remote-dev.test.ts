@@ -5,7 +5,6 @@ import { describe, expect, test } from 'bun:test'
 import type { LocalRuntimeSession, TerminalRecord } from '@adea-ai/types/dev-runtime'
 import {
   isStale,
-  plainTerminalText,
   RemoteDevError,
   remoteDevApprovals,
   remoteDevCheckouts,
@@ -71,23 +70,6 @@ describe('sessions', () => {
   test('an exited terminal is not offered for output or Stop', () => {
     const rows = remoteDevSessions([session('s')], [terminal('t', 's', { state: 'exited' })])
     expect(rows[0]!.terminal).toBeUndefined()
-  })
-})
-
-describe('terminal output', () => {
-  const ESC = String.fromCharCode(27)
-  const BEL = String.fromCharCode(7)
-  test('drops colours, titles, hyperlinks and clipboard writes', () => {
-    const raw =
-      `${ESC}[1;32mok${ESC}[0m\n` +
-      `${ESC}]0;title${BEL}${ESC}]52;c;ZXZpbA==${BEL}` +
-      `${ESC}]8;;https://evil.test${ESC}\\link${ESC}]8;;${ESC}\\\n`
-    expect(plainTerminalText(raw)).toBe('ok\nlink\n')
-  })
-  test('a carriage return redraws the line and hidden controls vanish', () => {
-    expect(plainTerminalText('50%\r100%\r\ndone' + String.fromCharCode(0) + '\n')).toBe(
-      '100%\ndone\n'
-    )
   })
 })
 
@@ -173,8 +155,15 @@ describe('remote control of a session', () => {
         tree('new', { lifecycle: 'creating' }),
       ])
     ).toEqual([
-      { worktreeId: 'api', projectId: 'p', repoId: 'r', label: 'API service' },
-      { worktreeId: 'web', projectId: 'p', repoId: 'r', label: 'web', branch: 'main' },
+      { worktreeId: 'api', projectId: 'p', repoId: 'r', label: 'API service', primary: false },
+      {
+        worktreeId: 'web',
+        projectId: 'p',
+        repoId: 'r',
+        label: 'web',
+        primary: false,
+        branch: 'main',
+      },
     ])
   })
 

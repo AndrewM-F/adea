@@ -105,6 +105,20 @@ export function createDesktopSignInUrl(authorizationUrl: URL) {
   return signInUrl
 }
 
+/**
+ * Where sign-in continues, with the fragment the page was opened with. The worker sends a signed-out
+ * visitor here and the browser carries the fragment along: a pairing code or a prompt link that the
+ * server never sees.
+ */
+export function withOpenedFragment(
+  returnTo: string,
+  win: Readonly<{ location: Readonly<{ hash: string }> }> = window
+): string {
+  if (returnTo.startsWith('/api/') || returnTo.includes('#')) return returnTo
+  const hash = (win as { __ADEA_INITIAL_HASH__?: string }).__ADEA_INITIAL_HASH__
+  return `${returnTo}${hash ?? win.location.hash}`
+}
+
 export function normalizeDesktopAuthorizationReturnTo(value: string | null | undefined) {
   if (!value?.startsWith('/') || value.startsWith('//')) return null
   try {

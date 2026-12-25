@@ -31,7 +31,7 @@ export function NativeApp(props: { children: JSX.Element }) {
 
 function UpdateApp() {
   return (
-    <main class="bg-background flex min-h-dvh flex-col items-center justify-center">
+    <main class="bg-background flex min-h-dvh flex-col items-center justify-center pt-safe pb-safe">
       <EmptyState
         title="Update Octy"
         detail="This version of the app no longer works. Install the latest one to continue."

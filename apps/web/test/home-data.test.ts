@@ -38,7 +38,14 @@ const memory = (state: string) =>
   }) as unknown as CortanaProposalView
 
 const task = (id: string, lifecycleState: TaskSummary['lifecycleState'], updatedAt: string) =>
-  ({ id, title: `Task ${id}`, lifecycleState, updatedAt }) as unknown as TaskSummary
+  ({
+    conversation: {},
+    id,
+    lifecycleState,
+    priority: 'normal',
+    title: `Task ${id}`,
+    updatedAt,
+  }) as unknown as TaskSummary
 
 const dev: HomeDevSnapshot = {
   running: [{ id: 's1', title: 'Usage store refactor', status: 'Working' }],
@@ -210,7 +217,7 @@ describe('Needs you after the person looked', () => {
 })
 
 describe('rows', () => {
-  test('open tasks only, in progress first then newest', () => {
+  test('open tasks only, worded and ordered as the Tasks list', () => {
     expect(
       openTaskRows([
         task('a', 'created', '2026-11-13T09:00:00Z'),
@@ -219,9 +226,9 @@ describe('rows', () => {
         task('d', 'queued', '2026-11-13T10:00:00Z'),
       ]).map((row) => [row.id, row.status])
     ).toEqual([
-      ['c', 'In progress'],
-      ['d', 'Queued'],
-      ['a', 'To do'],
+      ['c', 'Working'],
+      ['d', 'On hold'],
+      ['a', 'On hold'],
     ])
   })
 

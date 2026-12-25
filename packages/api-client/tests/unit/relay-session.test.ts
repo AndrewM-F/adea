@@ -210,7 +210,10 @@ test('after pinning, a session refuses another primary device, an older keyring 
   server.state.keyring = await primary.keyring(3, [entry])
   const asked = await session.approval()
   if (asked.state !== 'confirm_primary') throw new Error('unreachable')
+  // No code to show before a person confirmed one.
+  expect(await session.workspaceCode()).toBeNull()
   await session.trustPrimary(asked.keyring)
+  expect(await session.workspaceCode()).toBe(asked.primaryFingerprint)
   expect(store.record?.primary?.revision).toBe(3)
 
   // Adea hands over a keyring signed by a device it controls: refused, never re-pinned.

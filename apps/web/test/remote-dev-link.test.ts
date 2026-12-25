@@ -5,6 +5,7 @@ import {
   parseRemoteDevTarget,
   remoteDevAlerts,
   remoteDevSessionHref,
+  remoteDevTargetOf,
 } from '../src/lib/remote-dev-link'
 
 const target = {
@@ -26,10 +27,19 @@ const read = (sessionId: string, need?: string) => ({
 })
 
 describe('a link to a session’s sheet', () => {
-  test('round-trips through the page’s query', () => {
+  test('is a page under its machine, read back strictly', () => {
     const href = remoteDevSessionHref(target)
-    expect(href.startsWith('/dev?')).toBe(true)
-    expect(parseRemoteDevTarget(href.slice('/dev'.length))).toEqual(target)
+    const [, section, workspaceId, deviceId, sessionId] = href.split('/').map(decodeURIComponent)
+    expect(section).toBe('machines')
+    const params = { workspaceId: workspaceId!, deviceId: deviceId!, sessionId: sessionId! }
+    expect(remoteDevTargetOf(params)).toEqual(target)
+    expect(remoteDevTargetOf({ ...params, workspaceId: 'x' })).toBeUndefined()
+    expect(remoteDevTargetOf({ ...params, deviceId: 'ssh:studio' })).toBeUndefined()
+    expect(remoteDevTargetOf({ ...params, sessionId: 'has space' })).toBeUndefined()
+  })
+
+  test('an older link still names its session', () => {
+    expect(parseRemoteDevTarget(query({}))).toEqual(target)
   })
 
   test('anything else in the query opens nothing', () => {

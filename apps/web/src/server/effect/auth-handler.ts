@@ -32,7 +32,8 @@ export function authRequestEffect(
           tracked.delivery,
           consumer.databaseConnectionString,
           consumer.accountDeletion,
-          consumer.passwordHasher
+          consumer.passwordHasher,
+          consumer.sessionEnded
         )
       )
       const response = yield* Effect.exit(

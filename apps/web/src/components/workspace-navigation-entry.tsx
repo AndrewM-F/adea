@@ -104,6 +104,9 @@ function WebNavigationEntry(props: {
       onSignOut: async () => {
         const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
         await createAuthClientAdapter().signOut()
+        await import('../lib/offline/account')
+          .then(({ clearOfflineAccount }) => clearOfflineAccount())
+          .catch(() => undefined)
         signOutAccountStorage()
         window.location.assign('/')
       },

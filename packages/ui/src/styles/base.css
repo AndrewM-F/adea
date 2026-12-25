@@ -156,6 +156,14 @@
   }
 }
 
+/* Toggles that take a touch, marked on their parent: what Button's `touchTarget` does for a button. */
+@media (any-pointer: coarse) {
+  [data-touch-target='comfortable'] > :is([data-slot='toggle-group-item'], [data-slot='toggle']) {
+    min-inline-size: var(--control-height-2xl);
+    min-block-size: var(--control-height-2xl);
+  }
+}
+
 @utility shimmer {
   --_spread: var(--shimmer-spread, calc(3ch + 40px));
   --_base: currentColor;

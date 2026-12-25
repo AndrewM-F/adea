@@ -25,20 +25,30 @@ The Capacitor CLI needs Node 24 or later. Android builds need JDK 21 and the And
 37). The Android emulator reaches this computer at `http://10.0.2.2:<port>`.
 
 `sync` writes the chosen build's id, name and version to files Gradle and Xcode read (not committed),
+puts its web address into each app's copy of the offline page,
 and rewrites the plugin paths Capacitor generates so no versioned Bun cache path is committed.
 
 ## What the app may do
 
 - It opens one origin. Plugins answer that origin only, and any other link opens in the browser.
-- Plugins: `app` (links, Android's back button) and `haptics`. Camera, files, microphone and sharing
+- Plugins: `app` (links, Android's back button), `haptics` and `push-notifications`. Camera, files, microphone and sharing
   use the web's own controls, with the permission texts declared here.
 - Sign-in is Octy's own page on that origin, so there is no OAuth redirect to protect. The session is
   an HttpOnly cookie in the app's private storage, and Android backups are off.
 - Links open Octy's own pages only (`deepLinkPath` in `apps/web/src/lib/native/shell.ts`).
 
+## Notifications
+
+A notification carries a notice id and fixed text, never a path or a message (`noticeIdOf` in
+`apps/web/src/lib/native/push.ts`). iOS uses Apple's service: `dev` builds in Xcode's Debug
+configuration use the sandbox, `preview` and `production` builds in Release use production. Android
+uses Firebase: put `google-services.json` in `android/app` (not committed) before `sync`. Without it
+the build works and notifications are off.
+
 ## Versions
 
-The app adds `OctyShell/<bridge version> (<channel>)` to its user agent. Raise `BRIDGE_VERSION` when a
+The app adds `OctyShell/<bridge version> (<channel>)`, with `; push` when the build can register for
+notifications, to its user agent. Raise `BRIDGE_VERSION` when a
 plugin is added or changes. The web client asks for an update when the app is older than its
 `MIN_BRIDGE_VERSION`, so raise that only after the stores carry the new app.
 

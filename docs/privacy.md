@@ -92,6 +92,14 @@ when you click it. `install` means an installer you started downloads from it. R
 | `agent-sim.adea-ai.workers.dev`             | fetch   | The hosted Virtual view engine, when you open the Virtual view.                                                                                                                                                        |
 | `api.resend.com`                            | fetch   | The Adea cloud sends sign-in and password-reset email through it.                                                                                                                                                      |
 | `api.telegram.org`                          | fetch   | On macOS, uses the bot token to verify the bot and, while the connection is enabled, read updates and send correlated plain-text replies to the authorized private chat.                                               |
+| `fcm.googleapis.com`                        | fetch   | Octy notifications you turn on: the Adea cloud asks Google to wake your browser (Chrome) or Android phone. Sends its address and, on Android, one fixed sentence and a random id.                                      |
+| `updates.push.services.mozilla.com`         | fetch   | Octy notifications you turn on in Firefox. The Adea cloud sends your browser's address there and an empty message.                                                                                                     |
+| `web.push.apple.com`                        | fetch   | Octy notifications you turn on in Safari. The Adea cloud sends your browser's address there and an empty message.                                                                                                      |
+| `notify.windows.com`                        | fetch   | Octy notifications you turn on in Edge, at one of its subdomains. The Adea cloud sends your browser's address there and an empty message.                                                                              |
+| `api.push.apple.com`                        | fetch   | Octy notifications you turn on in the iPhone app: the phone's address, one fixed sentence and a random id.                                                                                                             |
+| `api.sandbox.push.apple.com`                | fetch   | The same, for development builds of the iPhone app.                                                                                                                                                                    |
+| `oauth2.googleapis.com`                     | fetch   | The Adea cloud signs in as itself before it asks Google to wake an Android phone. Nothing about you is sent.                                                                                                           |
+| `www.googleapis.com`                        | link    | The name of the permission that sign-in asks for; never requested.                                                                                                                                                     |
 | `t.me`                                      | link    | Opens the selected Telegram bot with a one-time pairing code when you click Pair in Telegram.                                                                                                                          |
 | `api.slack.com`                             | link    | Opens Slack’s app creation page with the settings for your own bot filled in, when you click Create the Slack app.                                                                                                     |
 | `slack.com`                                 | fetch   | On macOS, uses your Slack app’s bot and app-level tokens to verify the bot, open Socket Mode, read the paired direct message and send correlated plain-text replies there.                                             |
@@ -204,6 +212,34 @@ What remains are the Worker's own console diagnostics, such as an error code, a 
 request id, which Cloudflare keeps for its standard retention so an operator can see why a request
 failed. What the hosting providers log at the network edge is described in the
 [Privacy Policy](https://adea.dev/privacy-policy/).
+
+## Notifications on your phone or browser
+
+Octy's notifications are off until you turn them on, on each device. A notification never carries
+your work: a browser is woken with an empty message, and a phone gets one fixed sentence, such as "A
+task needs your approval.", and a random id. No title, name, message, path or machine reaches
+Apple, Google, Microsoft or Mozilla. Opening one asks Adea where it leads, which checks your account
+and access again. The Adea cloud keeps (`packages/db/src/schema/push.ts`):
+
+- For each device: the address its push service gave it, which kinds you chose, and quiet hours with
+  their time zone. Turning notifications off, signing out or deleting the account removes it, and
+  so does a push service that says the address is gone.
+- For each notification: its kind, the ids it leads to, and when. It opens for a day and is
+  deleted a week later, so the same event seen late sends nothing.
+
+While you are signed in, the desktop app tells the Adea cloud that work on that computer needs you
+or ended: only the kind and a hash that stops a second notification, no name, path or text
+(`apps/desktop/shell/src/notifications/phone-activity-destination.ts`).
+
+## What Octy keeps for when you are offline
+
+So that Octy opens without a network, a phone or browser keeps the lists and conversations you last
+read, for up to 30 days, plus unfinished drafts and messages that have not been sent
+(`apps/web/src/lib/offline/`). They are encrypted with a key the browser will not export, so a copy
+of the stored files is not readable; a person who can use your unlocked browser profile can still
+open Octy there. Approvals, sign-ins, keys and which machines are online are never kept. A session
+that ended removes what you read and holds drafts and unsent messages for the same account. Signing
+out deletes all of it, and another account signing in deletes it before it can show.
 
 ## Agents connected from a provider
 

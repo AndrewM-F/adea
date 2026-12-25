@@ -16,6 +16,8 @@ export type ChoiceGroupProps<Value extends string> = {
   onChange(value: Value): void
   disabled?: boolean
   size?: 'xs' | 'sm' | 'md'
+  /** For a touch screen: each option is at least 44px high there. */
+  touchTarget?: 'comfortable'
 }
 
 /**
@@ -30,6 +32,7 @@ export function ChoiceGroup<Value extends string>(props: ChoiceGroupProps<Value>
   return (
     <ToggleGroup
       attached
+      data-touch-target={props.touchTarget}
       aria-label={props['aria-label']}
       value={props.value}
       disabled={props.disabled}

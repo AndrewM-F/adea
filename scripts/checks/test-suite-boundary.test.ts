@@ -493,8 +493,11 @@ describe('test suite boundaries', () => {
     // These keep the dev server: dev-add-project and workspace-updates count the dev server's own
     // module requests, and the other four still fail on the bundled build (font loads, a duplicate
     // Source control region, a missing branch tree item) until each is looked at on its own.
+    // machines-and-sessions swaps one module for a simulated machine by its dev-server URL, which a
+    // bundled build has no request for.
     const devServerOnly = new Set([
       'apps/web/e2e/dev-add-project.spec.ts',
+      'apps/web/e2e/machines-and-sessions.spec.ts',
       'apps/web/e2e/workspace-updates.spec.ts',
       'apps/web/e2e/chat-transcript-composition.spec.ts',
       'apps/web/e2e/source-control-app.spec.ts',

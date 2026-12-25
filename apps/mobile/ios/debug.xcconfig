@@ -1,3 +1,4 @@
 CAPACITOR_DEBUG = true
 // The build's id, name, link scheme and version, from `bun run channel` (src/channels.ts).
 #include "channel.xcconfig"
+OCTY_APS_ENVIRONMENT = development

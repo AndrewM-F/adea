@@ -60,6 +60,8 @@ export type WorkspacePrincipalResolution = Readonly<{
   email?: string | null
   expiresAt?: Date
   principal: UserPrincipalRef
+  /** The browser's or phone app's own sign-in; absent for desktop sessions and guests. */
+  sessionId?: string
   sessionRotated: boolean
   temporary: boolean
 }>
@@ -238,6 +240,7 @@ function resolvePrincipalEffect(
             clearTemporaryCredential: true,
             email: authentication.profile.email ?? null,
             principal: claimed,
+            sessionId: authentication.session.id,
             sessionRotated: false,
             temporary: false,
           })
@@ -252,6 +255,7 @@ function resolvePrincipalEffect(
             clearTemporaryCredential: Boolean(credential),
             email: authentication.profile.email ?? null,
             principal,
+            sessionId: authentication.session.id,
             sessionRotated: false,
             temporary: false,
           })

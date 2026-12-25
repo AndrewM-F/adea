@@ -1,6 +1,7 @@
 import { ApiClientError } from '@adea-ai/api-client'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
+import { onReconnect } from '../../lib/offline/refetch'
 import { createSignal, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Ellipsis, Laptop, RefreshCw } from '@lucide/solid'
@@ -14,6 +15,7 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 
+import { pollWhileVisible } from '../../lib/remote-dev-watch'
 import {
   loadRemoteMachines,
   RemoteSignedOutError,
@@ -23,8 +25,9 @@ import {
   type RemoteMachine,
   type RemoteMachineState,
 } from '../../lib/remote-machines'
+import { SignedOut } from './signed-out'
 
-const STATE: Record<RemoteMachineState, { tone: StatusTone; label: string }> = {
+export const MACHINE_STATE: Record<RemoteMachineState, { tone: StatusTone; label: string }> = {
   online: { tone: 'success', label: 'Online' },
   offline: { tone: 'neutral', label: 'Offline' },
   unpaired: { tone: 'unknown', label: 'Unpaired' },
@@ -34,32 +37,28 @@ const STATE: Record<RemoteMachineState, { tone: StatusTone; label: string }> = {
 /** The longest machine name Adea keeps (the rename route refuses more). */
 const MACHINE_NAME_MAX = 120
 
-/** The account's machines, read once per page visit. Both Today and Machines use it. */
+const MACHINES_REFRESH_MS = 60_000
+
+/** The account's machines and which are reachable, kept fresh while the page is on screen. */
 export function useRemoteMachines() {
   const [machines, { refetch }] = createAsyncResource(loadRemoteMachines)
+  pollWhileVisible(refetch, () => machines.loading, MACHINES_REFRESH_MS)
   return { machines, refetch }
 }
 
-/**
- * One machine row in an `ItemGroup`: name, where it runs, and whether it is reachable now. With
- * `onChanged`, a machine that is not revoked also offers Rename and Revoke.
- */
-export function MachineRow(props: {
-  machine: RemoteMachine
-  detail?: boolean
-  onChanged?: () => void
-}) {
-  const [open, setOpen] = createSignal(false)
-  const state = () => STATE[props.machine.state]
+/** One machine row in an `ItemGroup`: its name, what it is, and whether it is reachable now. */
+export function MachineRow(props: { machine: RemoteMachine }) {
+  const state = () => MACHINE_STATE[props.machine.state]
   const description = () => {
     const { machine } = props
-    const parts = [machine.platform, machine.softwareVersion && `v${machine.softwareVersion}`]
-    if (props.detail) parts.push(machine.workspaceName)
-    if (machine.state !== 'online') {
-      const seen = seenAgo(machine.lastSeenAt)
-      if (seen) parts.push(`seen ${seen}`)
-    }
-    return parts.filter(Boolean).join(' · ')
+    const seen = machine.state === 'online' ? null : seenAgo(machine.lastSeenAt)
+    return [
+      machine.platform,
+      machine.softwareVersion && `v${machine.softwareVersion}`,
+      seen && `seen ${seen}`,
+    ]
+      .filter(Boolean)
+      .join(' · ')
   }
   return (
     <ItemGroupEntry
@@ -67,32 +66,42 @@ export function MachineRow(props: {
       size="lg"
       media={<Laptop aria-hidden="true" />}
       trailing={
-        <div class="flex items-center gap-1">
-          <StatusChip tone={state().tone} label={state().label} />
-          <Show when={props.onChanged && props.machine.state !== 'revoked'}>
-            <ActionButton
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Actions for ${props.machine.name}`}
-              tooltip="Rename or revoke"
-              onClick={() => setOpen(true)}
-            >
-              <Ellipsis aria-hidden="true" />
-            </ActionButton>
-          </Show>
-        </div>
+        <StatusChip class="@max-[18rem]:hidden" tone={state().tone} label={state().label} />
       }
     >
       <ItemTitle>{props.machine.name}</ItemTitle>
-      <ItemDescription>{description()}</ItemDescription>
+      <ItemDescription>
+        {/* Large text leaves no room beside the name, so the state moves below it. */}
+        <span class="hidden @max-[18rem]:inline">{state().label} · </span>
+        {description()}
+      </ItemDescription>
+    </ItemGroupEntry>
+  )
+}
+
+/** Rename and Revoke for one machine, behind one button. A revoked machine has neither. */
+export function MachineActionsButton(props: { machine: RemoteMachine; onChanged: () => void }) {
+  const [open, setOpen] = createSignal(false)
+  return (
+    <Show when={props.machine.state !== 'revoked'}>
+      <ActionButton
+        variant="ghost"
+        size="icon-sm"
+        touchTarget="comfortable"
+        aria-label={`Actions for ${props.machine.name}`}
+        tooltip="Rename or revoke"
+        onClick={() => setOpen(true)}
+      >
+        <Ellipsis aria-hidden="true" />
+      </ActionButton>
       <Show when={open()}>
         <MachineActions
           machine={props.machine}
           onClose={() => setOpen(false)}
-          onChanged={() => props.onChanged?.()}
+          onChanged={() => props.onChanged()}
         />
       </Show>
-    </ItemGroupEntry>
+    </Show>
   )
 }
 
@@ -219,19 +228,9 @@ export function MachinesState(props: {
   return (
     <Switch>
       <Match when={props.machines.error instanceof RemoteSignedOutError}>
-        <EmptyState
-          announceAs="alert"
-          title="Signed out"
-          detail="Sign in again to see your machines."
-          actionLabel="Sign in"
-          action={() =>
-            window.location.assign(
-              `/auth/sign-in?returnTo=${encodeURIComponent(window.location.pathname)}`
-            )
-          }
-        />
+        <SignedOut detail="Sign in again to see your machines." />
       </Match>
-      <Match when={props.machines.error}>
+      <Match when={props.machines.error && !props.machines.latest}>
         <EmptyState
           announceAs="alert"
           title="Can't load your machines"
@@ -257,10 +256,13 @@ export function MachinesState(props: {
 
 /** A quiet refresh control for a page header. */
 export function RefreshButton(props: { onRefresh: () => void; busy: boolean }) {
+  // Without a network the page shows what it had, so it asks again once the server is back.
+  onReconnect(() => props.onRefresh())
   return (
     <ActionButton
       variant="ghost"
       size="icon-sm"
+      touchTarget="comfortable"
       aria-label="Refresh"
       tooltip="Check again"
       busy={props.busy}

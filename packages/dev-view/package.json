@@ -120,6 +120,13 @@
       "development": "./src/terminal/terminal-pane.tsx",
       "import": "./dist/terminal/terminal-pane.js"
     },
+    "./remote-terminal": {
+      "types": "./dist/terminal/remote-terminal-view.d.ts",
+      "solid": "./src/terminal/remote-terminal-view.tsx",
+      "development": "./src/terminal/remote-terminal-view.tsx",
+      "import": "./dist/terminal/remote-terminal-view.js",
+      "default": "./dist/terminal/remote-terminal-view.js"
+    },
     "./chat": {
       "types": "./dist/chat/index.d.ts",
       "solid": "./src/chat/index.ts",

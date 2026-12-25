@@ -1,9 +1,10 @@
 import type { Page } from '@playwright/test'
 import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { expect, test } from './helpers/app-harness-test'
-import { approveBrowser } from './helpers/approved-browser'
+import { approveBrowser, signedInSession } from './helpers/approved-browser'
 
 // Octy, the site octy.ink serves to a signed-in browser: the worker gate as the dev server
 // answers it, and the Approvals, Home and Agents journeys over mocked Adea routes. The machine that
@@ -95,7 +96,7 @@ async function mockWorkspace(page: Page) {
   await page.route(`${base}/channels/*/messages**`, (route) =>
     route.fulfill(json({ messages: [] }))
   )
-  for (const part of ['agents', 'tasks'])
+  for (const part of ['agents', 'projects', 'tasks'])
     await page.route(`${base}/${part}`, (route) => route.fulfill(json([])))
   // A conversation asks who owns the workspace, since only they decide Octy's approvals.
   await page.route(`${base}/members`, (route) => route.fulfill(json({ members: [] })))
@@ -108,6 +109,14 @@ async function mockWorkspace(page: Page) {
     )
   })
   await page.route(`${base}/read-state`, (route) => route.fulfill(json({ readState: [] })))
+  // An open conversation asks once whether guest links are on.
+  await page.route(`${base}/channels/*/guest-shares`, (route) =>
+    route.fulfill(json({ shares: [] }))
+  )
+  // Its main machine is paired, so a browser it has not approved can ask it.
+  await page.route(`${base}/runtime-nodes`, (route) =>
+    route.fulfill(json({ nodes: [{ pairingState: 'paired' }] }))
+  )
   await page.route(`${base}/relay/presence`, (route) =>
     route.fulfill(
       json({ machines: [{ deviceId: 'primary-machine', online: true, lastSeenAt: timestamp }] })
@@ -143,7 +152,7 @@ async function approved(page: Page) {
   // This harness models the same active account as the approved relay session.
   // Leave the real signed-out worker gate and separate auth fixtures unchanged.
   await page.route('**/api/auth/get-session', (route) =>
-    route.fulfill(json({ user: { id: userId }, session: { id: 'remote-approval-fixture' } }))
+    route.fulfill(json(signedInSession(userId)))
   )
   await approveBrowser(page, {
     workspaceId: workspace.id,
@@ -168,8 +177,10 @@ test.describe('the worker gate', () => {
   test('sends a signed-out visitor on every Octy page straight to sign-in', async ({ request }) => {
     for (const path of [
       '/home',
+      '/home/usage',
       '/approvals',
       '/agents',
+      '/agents/new',
       '/agents/workspace-remote/chn-octy',
       '/tasks',
       '/machines',
@@ -284,7 +295,66 @@ test.describe('approvals', () => {
     await open(page, '/home', machineEvents())
     const needsYou = page.getByRole('list', { name: 'Needs you' })
     await expect(needsYou.getByRole('listitem')).toHaveCount(2)
-    await expect(page.getByRole('list', { name: 'Machines' })).toContainText('Main machine')
+    await expect(needsYou.getByRole('link').first()).toHaveAttribute('href', '/approvals')
+  })
+})
+
+/** One of the workspace's own agents, as the agent list serves it. */
+const agent = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  workspaceId: workspace.id,
+  name,
+  lifecycleState: 'active',
+  presentationMetadata: {},
+  profile: {
+    id: DEVICE_LEAD_PROFILE_PIN.profileId,
+    state: 'available',
+    version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+  },
+  projectId: null,
+  revision: 0,
+  updatedAt: timestamp,
+  createdAt: timestamp,
+  ...extra,
+})
+const octy = agent('agent-lead', 'Octy', { isWorkspaceLead: true })
+
+test.describe('home', () => {
+  test('is arranged for this device and stays that way', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockWorkspace(page)
+    await page.route(`**/api/v1/workspaces/${workspace.id}/agents`, (route) =>
+      route.fulfill(json([octy]))
+    )
+    await approved(page)
+    await open(page, '/home', machineEvents())
+    await expect(page.getByRole('region', { name: 'Usage', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Customize' }).click()
+    const widgets = page.getByRole('list', { name: 'Widgets on Home' })
+    await expect(widgets.getByRole('listitem').first()).toContainText('Octy briefing')
+
+    await widgets.getByRole('button', { name: 'Move Octy briefing later' }).click()
+    await expect(widgets.getByRole('listitem').first()).toContainText('Task activity')
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Octy briefing, 2 of 7' })
+    ).toBeAttached()
+    await widgets.getByRole('button', { name: 'Remove Usage' }).click()
+    await expect(widgets.getByRole('listitem')).toHaveCount(6)
+
+    // Held by its grip, a widget goes where it is let go.
+    const grip = widgets.getByRole('button', { name: 'Reorder Machines' })
+    const from = (await grip.boundingBox())!
+    const to = (await widgets.getByRole('listitem').first().boundingBox())!
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 })
+    await page.mouse.up()
+    await expect(widgets.getByRole('listitem').first()).toContainText('Machines')
+    await page.getByRole('button', { name: 'Done' }).click()
+
+    await open(page, '/home', machineEvents())
+    await expect(page.getByRole('region', { name: 'Machines', exact: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Usage', exact: true })).toHaveCount(0)
   })
 })
 
@@ -379,7 +449,7 @@ test.describe('agents', () => {
       route.fulfill(json({ canManage: false, connections: [] }))
     )
     await page.route('**/api/auth/get-session', (route) =>
-      route.fulfill(json({ user: { id: userId }, session: { id: 'fixture' } }))
+      route.fulfill(json(signedInSession(userId)))
     )
     await page.route(`${base}/read-state/channels/chn-octy`, (route) =>
       route.fulfill(json({ readState: [] }))
@@ -598,7 +668,8 @@ test.describe('agents', () => {
     await drawer.getByRole('searchbox', { name: 'Search conversations' }).fill('launch')
     await expect(recent.getByRole('listitem')).toHaveCount(1)
     await drawer.getByRole('searchbox', { name: 'Search conversations' }).fill('')
-    await drawer.getByRole('button', { name: 'Pin Launch plan' }).click()
+    await drawer.getByRole('button', { name: 'Options for Launch plan' }).click()
+    await page.getByRole('menuitem', { name: 'Pin' }).click()
     await expect(drawer.getByRole('list', { name: 'Pinned' })).toContainText('Launch plan')
 
     await recent.getByRole('link', { name: 'Octy' }).click()
@@ -621,5 +692,346 @@ test.describe('agents', () => {
     await expect(page.getByRole('heading', { name: 'Tasks', level: 1, exact: true })).toBeVisible()
     await tabs.getByRole('link', { name: 'Agents' }).click()
     await expect(composer).toHaveValue('Half a thought')
+  })
+
+  test('a new conversation is made with its first message and sent once', async ({
+    page,
+    consoleGuard,
+  }) => {
+    consoleGuard.expect({
+      why: 'the workspace mock aborts the event stream; the page reads conversations by request',
+      message: /^Failed to load resource: net::ERR_FAILED$/,
+    })
+    consoleGuard.expect({
+      why: 'the fixture machine is offline, so it answers no model command',
+      status: 409,
+      url: /\/runtime-nodes\/[^/]+\/relay$/,
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockWorkspace(page)
+    const base = `**/api/v1/workspaces/${workspace.id}`
+    await page.route(`${base}/agents`, (route) =>
+      route.fulfill(json([agent('agent-scout', 'Scout'), octy]))
+    )
+    await page.route(`${base}/runtime-nodes/*/relay`, (route) =>
+      route.fulfill({ ...json({ code: 'RELAY_DEVICE_OFFLINE', queued: false }), status: 409 })
+    )
+    const made: Array<{ agentId: string; mode: string }> = []
+    const topic = {
+      ...channel('chn-new', 'Scout', 'direct_agent', timestamp),
+      agentId: 'agent-scout',
+    }
+    await page.route(channelList, (route) => {
+      if (route.request().method() !== 'POST')
+        return route.fulfill(json(made.length ? [topic] : []))
+      const input = route.request().postDataJSON() as { agentId: string; mode: string }
+      made.push({ agentId: input.agentId, mode: input.mode })
+      return route.fulfill(json({ channel: topic, participants: [] }))
+    })
+    await page.route(`${base}/read-state/channels/chn-new`, (route) =>
+      route.fulfill(json({ readState: [] }))
+    )
+    const sent: unknown[] = []
+    await page.route(`${base}/channels/chn-new/messages**`, (route) => {
+      if (route.request().method() !== 'POST') return route.fulfill(json({ messages: [] }))
+      const incoming = route.request().postDataJSON()
+      sent.push(incoming)
+      return route.fulfill(
+        json({
+          message: {
+            id: incoming.messageId,
+            bodySealed: incoming.bodySealed,
+            workspaceId: workspace.id,
+            channelId: 'chn-new',
+            sender: { kind: 'user', userId },
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            sequence: 1,
+            version: 1,
+            mentions: [],
+            artifactIds: [],
+            deleted: false,
+          },
+        })
+      )
+    })
+    await approved(page)
+    await open(page, '/agents/new')
+    await page.getByRole('button', { name: 'New conversation' }).click()
+    const picker = page.getByRole('dialog', { name: 'Talk to' })
+    await picker.getByRole('searchbox', { name: 'Search agents and groups' }).fill('sco')
+    await picker
+      .getByRole('list', { name: 'Agents' })
+      .getByRole('button', { name: 'Scout' })
+      .click()
+    await expect(picker).toBeHidden()
+    expect(made).toEqual([])
+
+    const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
+    await composer.fill('Look at the first backup run')
+    await composer.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Scout', level: 1 })).toBeVisible()
+    await expect.poll(() => sent.length).toBe(1)
+    expect(made).toEqual([{ agentId: 'agent-scout', mode: 'new_topic' }])
+    // What leaves the browser is sealed.
+    expect(JSON.stringify(sent)).not.toContain('backup run')
+  })
+
+  for (const [cutAt, title] of [
+    ['sending', 'a first message cut off by the network waits with the ones after it'],
+    ['opening', 'a first message is kept when the network goes before its conversation opens'],
+  ] as const)
+    test(`${title}, and is sent once`, async ({ page, consoleGuard }) => {
+      consoleGuard.expect({
+        why: 'the workspace mock aborts the event stream, and the test cuts the network',
+        message: /^Failed to load resource: net::ERR_/,
+      })
+      consoleGuard.expect({
+        why: 'the fixture machine is offline, so it answers no model command',
+        status: 409,
+        url: /\/runtime-nodes\/[^/]+\/relay$/,
+      })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await mockWorkspace(page)
+      const base = `**/api/v1/workspaces/${workspace.id}`
+      await page.route(`${base}/agents`, (route) =>
+        route.fulfill(json([agent('agent-scout', 'Scout'), octy]))
+      )
+      await page.route(`${base}/runtime-nodes/*/relay`, (route) =>
+        route.fulfill({ ...json({ code: 'RELAY_DEVICE_OFFLINE', queued: false }), status: 409 })
+      )
+      const topic = {
+        ...channel('chn-new', 'Scout', 'direct_agent', timestamp),
+        agentId: 'agent-scout',
+      }
+      let made = 0
+      let back = false
+      await page.route(channelList, (route) => {
+        if (route.request().method() !== 'POST')
+          return route.fulfill(
+            json(made ? [topic, channel('chn-launch', 'Launch', 'dm', timestamp)] : [])
+          )
+        made += 1
+        return route.fulfill(json({ channel: topic, participants: [] }))
+      })
+      type Sent = { messageId: string; bodySealed: unknown }
+      const tried: Sent[] = []
+      const stored: Sent[] = []
+      await page.route(`${base}/channels/chn-new/messages**`, (route) => {
+        if (route.request().method() !== 'POST') return route.fulfill(json({ messages: [] }))
+        const incoming = route.request().postDataJSON() as Sent
+        stored.push(incoming)
+        return route.fulfill(
+          json({
+            message: {
+              id: incoming.messageId,
+              bodySealed: incoming.bodySealed,
+              workspaceId: workspace.id,
+              channelId: 'chn-new',
+              sender: { kind: 'user', userId },
+              createdAt: timestamp,
+              updatedAt: timestamp,
+              sequence: stored.length,
+              version: 1,
+              mentions: [],
+              artifactIds: [],
+              deleted: false,
+            },
+          })
+        )
+      })
+      await page.route(`${base}/read-state/channels/chn-new`, (route) =>
+        route.fulfill(json({ readState: [] }))
+      )
+      // Everything fails while the network is gone, from the moment the test says on.
+      let online = true
+      await page.route('**/api/**', (route) => {
+        const message = route.request().url().includes('/chn-new/messages')
+        if (route.request().method() === 'POST' && message) {
+          tried.push(route.request().postDataJSON() as Sent)
+          if (cutAt === 'sending' && tried.length === 1) online = false
+        }
+        if (made && cutAt === 'opening' && !stored.length && !back) online = false
+        return online ? route.fallback() : route.abort('internetdisconnected')
+      })
+      await approved(page)
+      await open(page, '/agents/new')
+      await page.getByRole('button', { name: 'New conversation' }).click()
+      await page
+        .getByRole('dialog', { name: 'Talk to' })
+        .getByRole('button', { name: 'Scout' })
+        .click()
+
+      const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
+      const waiting = page.getByRole('list', { name: 'Waiting to send' }).getByRole('listitem')
+      await composer.fill('Look at the first backup run')
+      await composer.press('Enter')
+      if (cutAt === 'opening') {
+        await expect(page.getByText("Can't load this conversation")).toBeVisible()
+      } else {
+        await expect(waiting).toHaveText([/Look at the first backup run/])
+        await expect(composer).toHaveValue('')
+        await composer.fill('Then compare it with the second')
+        await composer.press('Enter')
+        await expect(waiting).toHaveText([/first backup run/, /compare it with the second/])
+      }
+      expect(stored).toEqual([])
+
+      back = true
+      online = true
+      await page.evaluate(() => window.dispatchEvent(new Event('online')))
+      const count = cutAt === 'opening' ? 1 : 2
+      await expect.poll(() => stored.length, { timeout: 15_000 }).toBe(count)
+      await expect(page.getByRole('heading', { name: 'Scout', level: 1 })).toBeVisible()
+      await expect(waiting).toHaveCount(0)
+      expect(stored).toHaveLength(count)
+      expect(made).toBe(1)
+      // The same ids as when they were first tried, so a lost answer could never post one twice.
+      const ids = (sent: readonly Sent[]) => sent.map(({ messageId }) => messageId)
+      expect(new Set(ids(stored)).size).toBe(count)
+      expect(ids(stored)).toEqual(ids(tried).slice(0, count))
+    })
+
+  test('Agents opened by its own address goes back to the last conversation', async ({
+    page,
+    consoleGuard,
+  }) => {
+    consoleGuard.expect({
+      why: 'the workspace mock aborts the event stream; the page reads conversations by request',
+      message: /^Failed to load resource: net::ERR_FAILED$/,
+    })
+    await mockWorkspace(page)
+    await page.route(`**/api/v1/workspaces/${workspace.id}/relay/keyring`, (route) =>
+      route.fulfill(json({ keyring: null }))
+    )
+    const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
+    await open(page, `/agents/${workspace.id}/chn-octy`)
+    await expect(composer).toBeVisible()
+    await open(page, '/agents')
+    await expect(page.getByRole('heading', { name: 'Octy', level: 1 })).toBeVisible()
+    await composer.fill('Still here')
+    await expect(composer).toHaveValue('Still here')
+  })
+
+  test('a conversation is saved as a file and shared with a guest', async ({
+    page,
+    consoleGuard,
+  }) => {
+    consoleGuard.expect({
+      why: 'the workspace mock aborts the event stream',
+      message: /^Failed to load resource: net::ERR_FAILED$/,
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockWorkspace(page)
+    const base = `**/api/v1/workspaces/${workspace.id}`
+    await page.route(`${base}/channels/chn-launch/messages**`, (route) =>
+      route.fulfill(
+        json({
+          messages: [
+            {
+              artifactIds: [],
+              bodyStatus: { kind: 'lead_child', role: 'verifier', state: 'completed' },
+              channelId: 'chn-launch',
+              createdAt: timestamp,
+              deleted: false,
+              id: 'message-1',
+              mentions: [],
+              sender: { kind: 'agent', agentId: 'octy' },
+              sequence: 1,
+              updatedAt: timestamp,
+              version: 1,
+              workspaceId: workspace.id,
+            },
+          ],
+        })
+      )
+    )
+    await page.route(`${base}/read-state/channels/chn-launch`, (route) =>
+      route.fulfill(json({ readState: [] }))
+    )
+    const sent: Record<string, unknown>[] = []
+    await page.route(`${base}/channels/chn-launch/guest-shares`, (route) => {
+      if (route.request().method() === 'GET') return route.fulfill(json({ shares: [] }))
+      sent.push(route.request().postDataJSON())
+      return route.fulfill(
+        json({
+          share: {
+            id: '11111111-1111-4111-8111-111111111111',
+            allowFeedback: false,
+            createdAt: timestamp,
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            openCount: 0,
+          },
+          token: 'A'.repeat(43),
+        })
+      )
+    })
+    await open(page, `/agents/${workspace.id}/chn-launch`)
+
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Save a copy' }).click()
+    const file = await download
+    expect(file.suggestedFilename()).toBe('Launch-plan.md')
+    const copy = await readFile((await file.path())!, 'utf8')
+    expect(copy).toMatch(/^# Launch plan\n\n\*\*Agent\*\* · /)
+
+    await page.getByRole('button', { name: 'Share with a guest' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'New guest link' }).click()
+    await dialog.getByRole('textbox', { name: 'Your name, as the guest sees it' }).fill('Sam')
+    await dialog.getByRole('button', { name: 'Make link' }).click()
+    await expect(dialog.getByRole('textbox', { name: 'Guest link' })).toHaveValue(
+      new RegExp(`^${new URL(page.url()).origin}/guest#11111111-`)
+    )
+    // The server gets the sealed copy alone, never the words.
+    expect(sent).toHaveLength(1)
+    expect(Object.keys(sent[0]!).toSorted()).toEqual(['allowFeedback', 'lifetime', 'sealed'])
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/share.png` })
+  })
+
+  test('a conversation is renamed and marked unread from its row', async ({ page }) => {
+    await mockWorkspace(page)
+    const base = `**/api/v1/workspaces/${workspace.id}`
+    let title = 'Launch plan'
+    let unread = false
+    await page.route(channelList, (route) =>
+      route.fulfill(json([channel('chn-launch', title, 'project', timestamp)]))
+    )
+    await page.route(`${base}/channels/chn-launch`, (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      title = (route.request().postDataJSON() as { title: string }).title
+      return route.fulfill(
+        json({ channel: channel('chn-launch', title, 'project', timestamp), participants: [] })
+      )
+    })
+    const readState = () => ({
+      channelId: 'chn-launch',
+      workspaceId: workspace.id,
+      lastReadSequence: 0,
+      latestTopLevelSequence: 0,
+      manuallyUnread: unread,
+      threadUnreadCount: 0,
+      threads: [],
+      topLevelUnreadCount: 0,
+      unread,
+    })
+    await page.route(`${base}/read-state`, (route) =>
+      route.fulfill(json({ readState: [readState()] }))
+    )
+    await page.route(`${base}/read-state/channels/chn-launch`, (route) => {
+      unread = true
+      return route.fulfill(json({ readState: readState() }))
+    })
+    await open(page, '/agents')
+    const row = page.getByRole('list', { name: 'Recent' }).getByRole('listitem')
+    await row.getByRole('button', { name: 'Options for Launch plan' }).click()
+    await page.getByRole('menuitem', { name: 'Rename' }).click()
+    const rename = page.getByRole('dialog')
+    await rename.getByRole('textbox').fill('Release plan')
+    await rename.getByRole('textbox').press('Enter')
+    await expect(row).toContainText('Release plan')
+    await row.getByRole('button', { name: 'Options for Release plan' }).click()
+    await page.getByRole('menuitem', { name: 'Mark unread' }).click()
+    await expect(row).toContainText('Unread')
   })
 })

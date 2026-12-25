@@ -98,6 +98,16 @@ second identity. A different signing key in the same workspace is a different
 node, which is how a second laptop stays distinguishable. A revoked node refuses
 to resume and must be paired deliberately as a new identity.
 
+**A phone or browser pairs as a device of the account, not as a runtime node.** A machine that
+approves devices shows a QR code in Settings › Machines. It holds a link to `/machines/pair` on the
+Octy site whose fragment carries the workspace id, the workspace code (the fingerprint of its first
+machine's key) and an expiry of 10 minutes (`packages/types/src/phone-pairing.ts`). It holds no
+secret: a scanned link only lets the browser check that it asks the right workspace, and the same
+code can be typed instead. The browser makes its own relay key and asks for approval. It trusts the
+workspace's keyring only when that keyring's first fingerprint equals the scanned or typed code, and
+a machine still has to approve the browser after comparing its code. An expired, foreign or altered
+link is refused before any request.
+
 **Challenges are single-use and short-lived.** Consumption is atomic; an
 `UPDATE ... WHERE consumed_at IS NULL` that refuses a second consumer even under
 concurrency, and is bound to purpose, kind, and (where the purpose names one)

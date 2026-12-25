@@ -126,6 +126,11 @@
       "development": "./src/peer-dev-answer.ts",
       "import": "./dist/peer-dev-answer.js"
     },
+    "./phone-pairing": {
+      "types": "./dist/phone-pairing.d.ts",
+      "development": "./src/phone-pairing.ts",
+      "import": "./dist/phone-pairing.js"
+    },
     "./prompt-link": {
       "types": "./dist/prompt-link.d.ts",
       "development": "./src/prompt-link.ts",
@@ -225,6 +230,11 @@
       "types": "./dist/notification-preferences.d.ts",
       "development": "./src/notification-preferences.ts",
       "import": "./dist/notification-preferences.js"
+    },
+    "./push": {
+      "types": "./dist/push.d.ts",
+      "development": "./src/push.ts",
+      "import": "./dist/push.js"
     },
     "./desktop-permissions": {
       "types": "./dist/desktop-permissions.d.ts",

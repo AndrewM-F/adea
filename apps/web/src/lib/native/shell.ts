@@ -12,16 +12,26 @@ import { isRemoteDocumentPath, movedRemotePath } from '../remote-navigation'
  */
 const MIN_BRIDGE_VERSION = 1
 
-export type NativeShell = Readonly<{ bridge: number; channel: string; supported: boolean }>
+export type NativeShell = Readonly<{
+  bridge: number
+  channel: string
+  push: boolean
+  supported: boolean
+}>
 
 /** The app this page runs in, or nothing in a browser. */
 export function nativeShell(
   userAgent: string = globalThis.navigator?.userAgent ?? ''
 ): NativeShell | undefined {
-  const match = /\bOctyShell\/(\d{1,6}) \((dev|preview|production)\)/.exec(userAgent)
+  const match = /\bOctyShell\/(\d{1,6}) \((dev|preview|production)(; push)?\)/.exec(userAgent)
   if (!match) return undefined
   const bridge = Number(match[1])
-  return { bridge, channel: match[2]!, supported: bridge >= MIN_BRIDGE_VERSION }
+  return {
+    bridge,
+    channel: match[2]!,
+    push: match[3] !== undefined,
+    supported: bridge >= MIN_BRIDGE_VERSION,
+  }
 }
 
 const APP_SCHEMES = new Set(['octy:', 'octy-preview:', 'octy-dev:'])

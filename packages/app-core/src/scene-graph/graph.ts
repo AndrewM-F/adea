@@ -31,7 +31,7 @@ import {
  * - `agent`: a durable agent. The workspace lead is the Pi durable assistant (Octy).
  * - `conversation`: an Agent view left-sidebar conversation: 1:1 (`direct_agent`), `group` or
  *   `project`. Its agent participants are links.
- * - `thread`: a per-session thread inside a conversation (the Agent view right sidebar).
+ * - `thread`: a message's reply thread inside a conversation (never a Task).
  * - `turn`: one lead turn, keyed by its admission intent. Its runtime session is an attribute.
  * - `child_job`: a job a lead turn delegated, keyed by its delegation id.
  * - `task`: a workspace task, under its assigned agent when it has one.

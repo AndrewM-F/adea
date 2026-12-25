@@ -1,6 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import {
   settledData,
+  useCancelTaskMutation,
   useCompleteTaskMutation,
   useCreateTaskMutation,
   useProjectListQuery,
@@ -46,6 +47,7 @@ export function useAgentTasksSource(
   const createTask = useCreateTaskMutation(client, writeWorkspace)
   const queueTask = useQueueTaskMutation(client, writeWorkspace)
   const completeTask = useCompleteTaskMutation(client, writeWorkspace)
+  const cancelTask = useCancelTaskMutation(client, writeWorkspace)
   const reviewTask = useReviewTaskMutation(client, writeWorkspace)
   const followUp = useSetTaskFollowUpMutation(client, writeWorkspace)
   // A reply whose answer was lost keeps its key, so trying it again cannot start a second turn.
@@ -98,6 +100,8 @@ export function useAgentTasksSource(
     },
     complete: (task) =>
       completeTask.mutateAsync({ command: command('complete', task.version), taskId: task.id }),
+    cancel: (task) =>
+      cancelTask.mutateAsync({ command: command('cancel', task.version), taskId: task.id }),
     reopen: (task) => {
       const target = taskReopenTarget(task)
       if (!target) return Promise.reject(new Error('This task can’t be reopened.'))

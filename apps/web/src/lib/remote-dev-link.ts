@@ -1,9 +1,6 @@
-// Links into one Dev session's sheet on the remote Dev page (adea#407), and the alerts that carry
-// them. A link names a workspace, a machine and a session, never what the session holds; the page
-// opens the sheet only for a session that machine listed to this browser, so a link grants nothing.
-
-/** The page the links open. */
-export const REMOTE_DEV_PATH = '/dev'
+// Links to machines and their Dev sessions (adea#407, adea#429), and the alerts that carry them. A
+// link names a workspace, a machine and a session, never what the session holds; the page shows a
+// session only when that machine lists it to this browser, so a link grants nothing.
 
 export type RemoteDevTarget = Readonly<{
   workspaceId: string
@@ -17,17 +14,32 @@ const MACHINE = /^account:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 /** A session id as the Dev Runtime mints it: printable, no spaces, bounded. */
 const SESSION = /^[\x21-\x7e]{1,256}$/
 
-/** The link to a session's sheet, as a same-origin path. */
-export function remoteDevSessionHref(target: RemoteDevTarget): string {
-  const search = new URLSearchParams({
-    workspace: target.workspaceId,
-    machine: target.machineId,
-    session: target.sessionId,
-  })
-  return `${REMOTE_DEV_PATH}?${search.toString()}`
+/** A machine's page, as a same-origin path. `machineId` is `account:` and its runtime node id. */
+export function remoteMachineHref(workspaceId: string, machineId: string): string {
+  return `/machines/${encodeURIComponent(workspaceId)}/${encodeURIComponent(machineId.replace(/^account:/, ''))}`
 }
 
-/** The session a page's query names, or undefined for anything else, read strictly. */
+/** The link to one session's page, as a same-origin path. */
+export function remoteDevSessionHref(target: RemoteDevTarget): string {
+  return `${remoteMachineHref(target.workspaceId, target.machineId)}/${encodeURIComponent(target.sessionId)}`
+}
+
+/** The session a session page's path parameters name, read strictly. */
+export function remoteDevTargetOf(params: {
+  workspaceId: string
+  deviceId: string
+  sessionId: string
+}): RemoteDevTarget | undefined {
+  const machineId = `account:${params.deviceId}`
+  if (!UUID.test(params.workspaceId) || !MACHINE.test(machineId)) return undefined
+  if (!SESSION.test(params.sessionId)) return undefined
+  return { workspaceId: params.workspaceId, machineId, sessionId: params.sessionId }
+}
+
+/**
+ * The session an older link's query names (`/dev?workspace=…&machine=…&session=…`), or undefined for
+ * anything else, read strictly. `/dev` sends it on to the session's page.
+ */
 export function parseRemoteDevTarget(search: string): RemoteDevTarget | undefined {
   const params = new URLSearchParams(search)
   const keys = [...params.keys()]
@@ -66,7 +78,7 @@ const needKey = (read: RemoteDevNeedRead) =>
 /**
  * The sessions that started waiting on the person since the last read. The first read only
  * remembers, so opening the page never alerts for what was already waiting. The words name the
- * session and the machine; what the agent asked stays in the sheet, behind the browser's session.
+ * session and the machine; what the agent asked stays on the page, behind the browser's session.
  */
 export function remoteDevAlerts(
   previous: ReadonlySet<string> | undefined,

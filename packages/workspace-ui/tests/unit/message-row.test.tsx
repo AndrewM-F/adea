@@ -258,6 +258,15 @@ test('a linked task opens from the row', () => {
   expect(opened).toEqual(['task-1'])
 })
 
+test('a sealed body this device cannot open says so instead of an empty bubble', () => {
+  const root = mount({
+    message: message({ bodyText: undefined, bodySealed: {} as MessageSummary['bodySealed'] }),
+  })
+  expect(root.querySelector('[data-slot="bubble"]')?.textContent).toBe(
+    'Can’t be read on this device'
+  )
+})
+
 test('a body without plain text is passed to the private content reader', async () => {
   let reads = 0
   const root = mount({

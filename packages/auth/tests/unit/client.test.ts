@@ -178,6 +178,40 @@ describe('Better Auth browser client adapter', () => {
     expect(signedOut).toBe(true)
   })
 
+  test('lists where the account is signed in without any session token or address', async () => {
+    const client = fakeClient({
+      listSessions: async () => ({
+        data: [
+          {
+            id: 'older',
+            token: 'other-token',
+            userAgent: 'Safari',
+            createdAt: new Date('2026-12-01T00:00:00Z'),
+            updatedAt: '2026-12-02T00:00:00.000Z',
+          },
+          { id: 'newer', token: 'third-token', updatedAt: new Date('2026-12-20T00:00:00Z') },
+          Object.assign(
+            { id: session.id, token: session.token, userAgent: 'Chrome' },
+            { ipAddress: '192.0.2.4' }
+          ),
+        ],
+        error: null,
+      }),
+    })
+    const listed = await createAuthClientAdapter(client).listSignIns()
+    expect(listed).toEqual([
+      { id: session.id, current: true, userAgent: 'Chrome' },
+      { id: 'newer', current: false, lastActiveAt: '2026-12-20T00:00:00.000Z' },
+      {
+        id: 'older',
+        current: false,
+        userAgent: 'Safari',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastActiveAt: '2026-12-02T00:00:00.000Z',
+      },
+    ])
+  })
+
   test('a successful credential call with no established session is refused', async () => {
     const client = fakeClient({ getSession: async () => ({ data: null, error: null }) })
     const failure = await capture(

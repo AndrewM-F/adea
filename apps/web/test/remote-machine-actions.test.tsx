@@ -6,7 +6,8 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { ApiClientError } = await import('@adea-ai/api-client')
-const { MachineRow } = await import('../src/components/remote/remote-machines-view')
+const { MachineActionsButton, MachineRow } =
+  await import('../src/components/remote/remote-machines-view')
 const { remoteClient } = await import('../src/lib/remote-client')
 
 type Machine = Parameters<typeof MachineRow>[0]['machine']
@@ -66,20 +67,20 @@ function button(name: string): HTMLButtonElement | null {
   )
 }
 
-function mount(props: Parameters<typeof MachineRow>[0]) {
+function mount(props: Parameters<typeof MachineActionsButton>[0]) {
   const host = document.createElement('div')
   document.body.append(host)
-  dispose = render(() => <MachineRow {...props} />, host)
+  dispose = render(() => <MachineActionsButton {...props} />, host)
 }
 
-test('renames a machine from its row and refreshes the list', async () => {
+test('renames a machine and refreshes what lists it', async () => {
   const calls: unknown[][] = []
   const rename = spyOn(remoteClient(), 'renameRuntimeNode').mockImplementation(async (...args) => {
     calls.push(args)
   })
   restores.push(() => rename.mockRestore())
   let changed = 0
-  mount({ machine: machine(), detail: true, onChanged: () => (changed += 1) })
+  mount({ machine: machine(), onChanged: () => (changed += 1) })
 
   button('Actions for Studio VPS')!.click()
   ;(await waitFor(() => button('Rename'), 'no Rename')).click()
@@ -107,7 +108,7 @@ test('revokes only after the confirmation, and says why a refusal failed', async
   })
   restores.push(() => revoke.mockRestore())
   let changed = 0
-  mount({ machine: machine(), detail: true, onChanged: () => (changed += 1) })
+  mount({ machine: machine(), onChanged: () => (changed += 1) })
 
   button('Actions for Studio VPS')!.click()
   ;(await waitFor(() => button('Revoke'), 'no Revoke')).click()
@@ -128,12 +129,13 @@ test('revokes only after the confirmation, and says why a refusal failed', async
   ])
 })
 
-test('a revoked machine, or a row without onChanged, offers no actions', () => {
-  mount({ machine: machine({ state: 'revoked' }), detail: true, onChanged: () => {} })
+test('a revoked machine says so and offers no actions', () => {
+  const revoked = machine({ state: 'revoked' })
+  mount({ machine: revoked, onChanged: () => {} })
   expect(button('Actions for Studio VPS')).toBeNull()
-  expect(document.body.textContent).toContain('Revoked')
   dispose?.()
-  document.body.innerHTML = ''
-  mount({ machine: machine() })
-  expect(button('Actions for Studio VPS')).toBeNull()
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <MachineRow machine={revoked} />, host)
+  expect(document.body.textContent).toContain('Revoked')
 })

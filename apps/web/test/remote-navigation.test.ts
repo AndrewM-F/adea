@@ -11,6 +11,7 @@ import {
   movedRemotePath,
   readLastConversation,
   remoteDestinationFor,
+  remoteSettingsPath,
   writeLastConversation,
 } from '../src/lib/remote-navigation'
 import { visibleViewport } from '../src/lib/remote-viewport'
@@ -25,6 +26,15 @@ function memoryStore(initial: Record<string, string> = {}) {
 }
 
 describe('Octy paths', () => {
+  test('a desktop Settings link opens the page that answers it here', () => {
+    expect(remoteSettingsPath('#settings/machines')).toBe('/machines/pair')
+    expect(remoteSettingsPath('settings/machine-providers')).toBe('/connections/providers')
+    expect(remoteSettingsPath('#settings/machine-octy')).toBe('/connections/providers')
+    expect(remoteSettingsPath('#settings/appearance')).toBe('/settings')
+    for (const hash of ['', '#w=wsp_1&c=AB', '#settings/', '#settings/a/b'])
+      expect(remoteSettingsPath(hash)).toBeNull()
+  })
+
   test('earlier paths lead to the current pages, and nothing else moves', () => {
     expect(movedRemotePath('/today')).toBe('/home')
     expect(movedRemotePath('/today/')).toBe('/home')

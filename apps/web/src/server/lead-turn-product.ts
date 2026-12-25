@@ -1,6 +1,6 @@
 import { Cause, Effect } from 'effect'
 import { runEffectPromise, settledStep } from './effect/promise-boundary'
-import type { AgentHqDatabase } from '@adea-ai/db'
+import type { AgentHqDatabase, LeadTurnPushFact } from '@adea-ai/db'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
   readLeadPublicationRefusals,
@@ -33,7 +33,19 @@ export type LeadTurnProductDependencies = Readonly<{
   ) => Promise<LeadPreparedSelection>
   /** The machine whose signed answers this request carries; a turn it prepares is bound to it. */
   runtimeNodeRefId?: string
+  /** Told what the machine reported, for the person's phones and browsers (adea#431). */
+  notify?: (workspaceId: string, intentId: string, facts: readonly LeadTurnPushFact[]) => void
 }>
+/** The turn states a person is told about. A finished turn is told by its reply instead. */
+const NOTIFIED_STATES = {
+  awaiting_input: 'awaiting_input',
+  failed: 'failed',
+  timed_out: 'failed',
+} as const
+/** The same for a job the turn spun off, whose finish has no reply of its own to announce it. */
+const NOTIFIED_JOB_STATES = { ...NOTIFIED_STATES, completed: 'ready_for_review' } as const
+const notified = <States extends object>(states: States, state: string) =>
+  Object.hasOwn(states, state) ? states[state as keyof States] : undefined
 const principal = (
   scope: Readonly<{
     userId: string
@@ -76,14 +88,21 @@ export function createLeadTurnProductEffect(
           principal(scope),
           pin
         ),
-      observe: (scope, value) =>
-        observeLeadTurnRuntime(
+      observe: async (scope, value) => {
+        const stored = await observeLeadTurnRuntime(
           database,
           scope.workspaceId,
           scope.intentId,
           principal(scope),
           value
-        ),
+        )
+        const kind = notified(NOTIFIED_STATES, stored.state)
+        if (kind)
+          dependencies.notify?.(scope.workspaceId, scope.intentId, [
+            { kind, eventKey: `lead:${scope.intentId}:${stored.attemptId}:${kind}` },
+          ])
+        return stored
+      },
       recover: (scope, bound) =>
         recoverLeadTurnRuntimeBinding(
           database,
@@ -94,8 +113,8 @@ export function createLeadTurnProductEffect(
         ),
       cancelRequested: (scope) =>
         requestLeadTurnCancellation(database, scope.workspaceId, scope.intentId, principal(scope)),
-      publish: (scope, bound, body, check) =>
-        publishLeadTurnResult(
+      publish: async (scope, bound, body, check) => {
+        const messageId = await publishLeadTurnResult(
           database,
           scope.workspaceId,
           scope.intentId,
@@ -103,7 +122,12 @@ export function createLeadTurnProductEffect(
           bound,
           body,
           check
-        ),
+        )
+        dependencies.notify?.(scope.workspaceId, scope.intentId, [
+          { kind: 'reply', eventKey: `reply:${messageId}` },
+        ])
+        return messageId
+      },
     },
   })
   // Control-plane-reported execution observation, attached fail-soft to
@@ -313,8 +337,8 @@ export function createLeadTurnProductEffect(
       const page = observed.childObservations
       if (page.availability === 'available' && page.children.length > 0)
         yield* Effect.catchCause(
-          settledStep(() =>
-            recordLeadJobTasks(
+          settledStep(async () => {
+            const changed = await recordLeadJobTasks(
               database,
               scope.workspaceId,
               principal(scope),
@@ -327,7 +351,18 @@ export function createLeadTurnProductEffect(
                 ...(child.title ? { title: child.title } : {}),
               }))
             )
-          ),
+            if (!changed) return
+            dependencies.notify?.(
+              scope.workspaceId,
+              scope.intentId,
+              page.children.flatMap(({ delegationId, childExecutionId, state }) => {
+                const kind = notified(NOTIFIED_JOB_STATES, state)
+                return kind
+                  ? [{ kind, delegationId, eventKey: `job:${childExecutionId}:${kind}` }]
+                  : []
+              })
+            )
+          }),
           (cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.void)
         )
       return observed

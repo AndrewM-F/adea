@@ -34,7 +34,19 @@ export type PasswordResetCompletion = Readonly<{
   token: string
 }>
 
+/** One browser or app signed in to the account, without anything that could be used to be it. */
+export type AuthSignIn = Readonly<{
+  id: string
+  /** This browser's own session. */
+  current: boolean
+  userAgent?: string
+  createdAt?: string
+  lastActiveAt?: string
+}>
+
 export type AuthClientAdapter = AuthAdapter & {
+  /** Where the account is signed in, this browser first, then the most recently used. */
+  listSignIns(): Promise<readonly AuthSignIn[]>
   resendVerificationEmail(input: VerificationEmailRequest): Promise<void>
   /** Asks for a reset link. It resolves the same way whether or not the address has an account. */
   requestPasswordReset(input: PasswordResetRequest): Promise<void>
@@ -49,6 +61,32 @@ export type AuthClientAdapter = AuthAdapter & {
 }
 
 export type AccountDeletionRequest = Readonly<{ password: string }>
+
+type ListedSession = {
+  id: string
+  token: string
+  userAgent?: string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+}
+
+function isoTime(value: Date | string | undefined): string | undefined {
+  const time = value === undefined ? Number.NaN : new Date(value).getTime()
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined
+}
+
+/** Names each field it passes on, so a session token or an address never leaves the adapter. */
+function signIn(listed: ListedSession, currentId: string | undefined): AuthSignIn {
+  const createdAt = isoTime(listed.createdAt)
+  const lastActiveAt = isoTime(listed.updatedAt) ?? createdAt
+  return {
+    id: listed.id,
+    current: listed.id === currentId,
+    ...(listed.userAgent ? { userAgent: listed.userAgent } : {}),
+    ...(createdAt ? { createdAt } : {}),
+    ...(lastActiveAt ? { lastActiveAt } : {}),
+  }
+}
 
 type CredentialPayload = {
   token?: unknown
@@ -74,7 +112,7 @@ export type BetterAuthBrowserClient = {
   getSession(options?: {
     query?: { disableCookieCache?: boolean; disableRefresh?: boolean }
   }): Promise<{ data: ProviderSessionInput | null; error: unknown }>
-  listSessions(): AuthResponse<Array<{ id: string; token: string }>>
+  listSessions(): AuthResponse<Array<ListedSession>>
   revokeSession(input: { token: string }): AuthResponse<unknown>
   sendVerificationEmail(input: { email: string; callbackURL?: string }): CredentialCallResult
   requestPasswordReset(input: { email: string; redirectTo?: string }): CredentialCallResult
@@ -168,6 +206,17 @@ export function createAuthClientAdapter(
 
   return {
     ...adapter,
+    listSignIns: async () => {
+      const [listed, current] = await Promise.all([client.listSessions(), client.getSession()])
+      if (listed.error || !listed.data) throw browserProviderError(listed.error)
+      return listed.data
+        .map((entry) => signIn(entry, current.data?.session?.id))
+        .toSorted(
+          (left, right) =>
+            Number(right.current) - Number(left.current) ||
+            (right.lastActiveAt ?? '').localeCompare(left.lastActiveAt ?? '')
+        )
+    },
     requestPasswordReset: (input) =>
       resultlessCall(() =>
         client.requestPasswordReset({ email: input.email, redirectTo: input.redirectTo })

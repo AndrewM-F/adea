@@ -532,6 +532,9 @@ export function createLeadTurnViewController(options: {
       update({
         machineQueuedUntil: null,
         notice: leadTurnQueueExpiredCopy(chosenMachineName(workspaceId)),
+        // The browser forgets an expired command once it says so: the turn keeps the reason.
+        setupFailure:
+          view.turn && unprepared(view.turn) ? 'RELAY_INTENT_EXPIRED' : (view.setupFailure ?? null),
       })
     }
   }

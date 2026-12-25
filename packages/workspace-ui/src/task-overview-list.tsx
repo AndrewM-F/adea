@@ -45,6 +45,8 @@ export function TaskOverviewList(props: {
   onOpen: (item: TaskOverviewItem) => void
   /** The row menu's actions (right-click a row); without them a row has no menu. */
   rowActions?: TaskRowActions
+  /** Whose task a row is (its agent, its workspace), where the list spans more than one. */
+  context?: (item: TaskOverviewItem) => string | undefined
   /** Shown in place of the groups when both are empty. */
   empty?: JSX.Element
 }) {
@@ -62,6 +64,7 @@ export function TaskOverviewList(props: {
             selectedId={props.selectedId}
             onOpen={props.onOpen}
             rowActions={props.rowActions}
+            context={props.context}
           />
         </Show>
         <Show when={props.groups.resolved.length > 0}>
@@ -74,6 +77,7 @@ export function TaskOverviewList(props: {
             selectedId={props.selectedId}
             onOpen={props.onOpen}
             rowActions={props.rowActions}
+            context={props.context}
           />
         </Show>
       </div>
@@ -90,6 +94,7 @@ function TaskOverviewGroup(props: {
   selectedId?: string
   onOpen: (item: TaskOverviewItem) => void
   rowActions?: TaskRowActions
+  context?: (item: TaskOverviewItem) => string | undefined
 }) {
   const id = () => `task-group-${props.label.toLowerCase()}`
   // Opening Tasks, or coming back to it, mounted every row of a long list at once.
@@ -126,6 +131,7 @@ function TaskOverviewGroup(props: {
                     <TaskOverviewRow
                       item={item()}
                       now={props.now}
+                      context={props.context?.(item())}
                       selected={item().id === props.selectedId}
                       onOpen={() => props.onOpen(item())}
                     />
@@ -140,6 +146,7 @@ function TaskOverviewGroup(props: {
                       <TaskOverviewRow
                         item={item()}
                         now={props.now}
+                        context={props.context?.(item())}
                         selected={item().id === props.selectedId}
                         onOpen={() => props.onOpen(item())}
                       />
@@ -212,6 +219,8 @@ function TaskRowMenu(props: {
 export function TaskOverviewRow(props: {
   item: TaskOverviewItem
   now: number
+  /** Whose task it is, between its status and its update. */
+  context?: string
   selected?: boolean
   onOpen: () => void
 }) {
@@ -245,6 +254,7 @@ export function TaskOverviewRow(props: {
           </span>
           <span class="min-w-0 truncate text-xs text-muted-foreground">
             <span class={TASK_STATUS_TEXT[props.item.status]}>{label()}</span>
+            <Show when={props.context}>{(context) => <> · {context()}</>}</Show>
             <Show when={props.item.update}>{(update) => <> · {update()}</>}</Show>
           </span>
         </span>

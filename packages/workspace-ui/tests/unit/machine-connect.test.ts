@@ -374,7 +374,7 @@ test("another machine's sessions are read on that machine, and an offline one is
       machine,
       session: session('pending'),
     })
-  ).rejects.toThrow('RELAY_SESSION_NOT_APPROVED')
+  ).rejects.toMatchObject({ code: 'RELAY_SESSION_NOT_APPROVED' })
   expect(posted).toHaveLength(1)
 })
 

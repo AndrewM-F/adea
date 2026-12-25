@@ -6,6 +6,8 @@ import {
   publishOctyHostWriter,
   subscribeMachineChoice,
 } from '@adea-ai/workspace-ui/machine-selection'
+import { accountSettled } from './offline/account'
+import { onServerBack } from './offline/status'
 import { remoteClient, remoteUserId } from './remote-client'
 
 /** The browser's access to a workspace's machines. */
@@ -13,6 +15,16 @@ export type RemoteWorkspaceAccess = 'connected' | 'needs_approval' | 'no_machine
 
 type Workspace = Readonly<{ id: string; isPersonal?: boolean; canDelete?: boolean }>
 type ConnectMachine = typeof import('@adea-ai/workspace-ui/machine-relay').connectMachine
+
+/** Whether the workspace has a paired machine; when the server does not say, it may. */
+async function hasMachine(client: AgentHqApiClient, workspaceId: string): Promise<boolean> {
+  try {
+    const { nodes } = await client.listRuntimeNodes(workspaceId)
+    return nodes.some(({ pairingState }) => pairingState === 'paired')
+  } catch {
+    return true
+  }
+}
 
 /** One route per workspace, shared by Chat and Approvals. Changing the choice fences it at once. */
 export function createRemoteWorkspaceConnector(input: {
@@ -22,6 +34,8 @@ export function createRemoteWorkspaceConnector(input: {
   connect: ConnectMachine
   /** The signed-in person, so a member without `runtime.invoke` runs on their own machine. */
   userId?: () => Promise<string | undefined>
+  /** Resolves once this browser holds no other person's keys. */
+  ready?: () => Promise<unknown>
 }) {
   type Flight = Readonly<{
     deviceId: string | null
@@ -47,6 +61,7 @@ export function createRemoteWorkspaceConnector(input: {
     const current = () =>
       flights.get(workspace.id) === flight && input.chosenMachine(workspace.id) === deviceId
     const result = Promise.resolve().then(async (): Promise<RemoteWorkspaceAccess> => {
+      await input.ready?.()
       const client = input.client()
       const canManage = Boolean(workspace.isPersonal || workspace.canDelete)
       const connection = await input.connect({
@@ -66,7 +81,9 @@ export function createRemoteWorkspaceConnector(input: {
         machines: connection.machines,
         choice: connection.choice,
       })
-      if (!connection.historyOpens) return 'needs_approval'
+      // An account that never paired a machine has none that could approve this browser.
+      if (!connection.historyOpens)
+        return (await hasMachine(client, workspace.id)) ? 'needs_approval' : 'no_machine'
       if (!connection.choice?.machine) return 'no_machine'
       if (canManage) {
         // The standalone hosted conversation does not mount the desktop machine connection.
@@ -98,7 +115,12 @@ export function createRemoteWorkspaceConnector(input: {
     return result
   }
 
-  return { connect, invalidate }
+  /** Drops every route, so each workspace connects again to what its machines are now. */
+  const invalidateAll = () => {
+    for (const workspaceId of flights.keys()) invalidate(workspaceId)
+  }
+
+  return { connect, invalidate, invalidateAll }
 }
 
 const remoteConnector = createRemoteWorkspaceConnector({
@@ -106,9 +128,12 @@ const remoteConnector = createRemoteWorkspaceConnector({
   chosenMachine,
   publishMachineSelection,
   userId: remoteUserId,
+  ready: accountSettled,
   connect: async (input) =>
     (await import('@adea-ai/workspace-ui/machine-relay')).connectMachine(input),
 })
 subscribeMachineChoice(remoteConnector.invalidate)
 
 export const connectRemoteWorkspace = remoteConnector.connect
+// What a workspace connected to without the server came from what is kept here.
+onServerBack(remoteConnector.invalidateAll)

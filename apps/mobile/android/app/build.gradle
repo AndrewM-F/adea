@@ -21,7 +21,7 @@ android {
         versionCode channel['OCTY_BUILD'].toInteger()
         versionName channel['OCTY_VERSION']
         resValue 'string', 'app_name', channel['OCTY_APP_NAME']
-        manifestPlaceholders = [octyScheme: channel['OCTY_SCHEME'], octyHost: channel['OCTY_HOST']]
+        manifestPlaceholders = [octyScheme: channel['OCTY_SCHEME'], octyHost: channel['OCTY_HOST'], octyCleartext: channel['OCTY_CLEARTEXT']]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

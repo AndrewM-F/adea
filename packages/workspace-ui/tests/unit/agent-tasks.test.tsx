@@ -145,6 +145,49 @@ test('tasks are grouped: what needs the person first, resolved folded away', asy
   await until(() => row('done') !== null, 'the resolved task')
 })
 
+/** Picks a menu item the way a mouse does: press, release, then the click the release makes. */
+const choose = (item: HTMLElement) => {
+  for (const type of ['pointerdown', 'pointerup'])
+    item.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0 }))
+  item.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+}
+
+const menuItem = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent?.trim() === name
+  )
+
+test('This conversation only leaves the open conversation’s tasks', async () => {
+  const { tasks } = source([task({ id: 'here' }), task({ id: 'there' })])
+  mount({ tasks, channelId: 'c-here' })
+  await until(() => row('there') !== null, 'the list')
+  const trigger = document.querySelector<HTMLElement>('[aria-label^="Sort and filter"]')!
+  choose(trigger)
+  await until(
+    () => document.querySelector('[data-task-conversation-scope]') !== null,
+    'the filter menu'
+  )
+  choose(document.querySelector<HTMLElement>('[data-task-conversation-scope]')!)
+  await until(() => row('there') === null && row('here') !== null, 'the scoped list')
+})
+
+test('Cancel task asks first, then cancels the open task', async () => {
+  const cancelled: string[] = []
+  const { tasks } = source([task({ id: 'a', title: 'Ship it' })])
+  mount({ tasks: { ...tasks, cancel: async (entry: TaskSummary) => cancelled.push(entry.id) } })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await until(() => buttonNamed('Task options') !== undefined, 'the task')
+  choose(buttonNamed('Task options')!)
+  await until(() => menuItem('Cancel task') !== undefined, 'Cancel task')
+  choose(menuItem('Cancel task')!)
+  await shows('Cancel this task?')
+  expect(cancelled).toEqual([])
+  buttonNamed('Cancel task')!.click()
+  await until(() => cancelled.length === 1, 'the cancel')
+  expect(cancelled).toEqual(['a'])
+})
+
 test('search narrows by title and the chips filter by status', async () => {
   const { tasks } = source([
     task({ id: 'a', title: 'Fix the tooltip' }),
@@ -1594,17 +1637,6 @@ test('Automations opens full size from its own control and stays so across tab s
   buttonNamed('Collapse automations to the sidebar')!.click()
   await until(() => !aside().hasAttribute('data-expanded'), 'back to the sidebar')
 })
-
-/** Picks a menu item the way a mouse does: press, release, then the click the release makes. */
-const choose = (item: HTMLElement) => {
-  for (const type of ['pointerdown', 'pointerup'])
-    item.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0 }))
-  item.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
-}
-const menuItem = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-    (item) => item.textContent?.trim() === name
-  )
 
 test('a resolved task reopens from its options menu (adea#444)', async () => {
   const { tasks, calls } = source([task({ id: 'done', lifecycleState: 'completed' })])

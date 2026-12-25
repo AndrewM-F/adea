@@ -5,7 +5,7 @@ import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { NativeSessionInventoryDiagnostic } from '../../../packages/workspace-ui/src/native-session-inventory-diagnostic'
 import { createWorkspaceSelectionAuthorityGuard } from '../src/lib/workspace-selection-authority'
-import { openThreadSessionWithFallback } from '../src/lib/workspace-thread-session'
+import { openAgentSessionWithFallback } from '../src/lib/workspace-agent-session'
 import {
   observeProvider,
   recordWorkspaceViewMount,
@@ -45,8 +45,8 @@ export function WorkspaceNavigation(props: {
   })
   // Solid 2 effects take a tracked compute and an untracked apply.
   createEffect(() => props.services.nativeSessionInventoryDiagnostics, observeProvider)
-  const openThreadSession = (runtimeSessionId: string) =>
-    openThreadSessionWithFallback({
+  const openTaskSession = (runtimeSessionId: string) =>
+    openAgentSessionWithFallback({
       authority: selectionAuthority.capture(),
       isCurrentAuthority: selectionAuthority.isCurrent,
       runtimeSessionId,
@@ -68,14 +68,14 @@ export function WorkspaceNavigation(props: {
       ) : null}
       {!props.account.authenticated &&
       new URLSearchParams(window.location.search).get('flow') === 'guest-claim' ? (
-        <Button type="button" onClick={() => void openThreadSession('held-agent-session')}>
+        <Button type="button" onClick={() => void openTaskSession('held-agent-session')}>
           Queue guest agent-session read
         </Button>
       ) : null}
       {new URLSearchParams(window.location.search).get('flow') === 'workspace-switch' &&
       props.activeWorkspace.id !== rotationWorkspaceB.id ? (
         <>
-          <Button type="button" onClick={() => void openThreadSession('held-agent-session')}>
+          <Button type="button" onClick={() => void openTaskSession('held-agent-session')}>
             Open held A session
           </Button>
           <Button

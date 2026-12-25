@@ -1,13 +1,16 @@
-import { For, Show } from 'solid-js'
+import { createEffect, For, Show } from 'solid-js'
 import { CircleCheck } from '@lucide/solid'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemGroup } from '@adea-ai/ui/components/ui/item'
+import { useRouter } from '@tanstack/solid-router'
 import { RelaySessionPanel } from '@adea-ai/workspace-ui/relay-session-panel'
 
+import { previousRemotePage } from '../../lib/remote-back'
 import { remoteClient } from '../../lib/remote-client'
 import { ApprovalRow, ApprovalsState, useRemoteApprovals } from './remote-approvals-view'
 import { RefreshButton } from './remote-machines-view'
 import { RemotePage, RemoteSection } from './shell/remote-page'
+import { useRemoteShell } from './shell/remote-shell-context'
 
 /**
  * Approvals (Octy Mobile A1–A3, A6–A8). Every effect a running agent waits on, across the
@@ -16,10 +19,19 @@ import { RemotePage, RemoteSection } from './shell/remote-page'
  */
 export function ApprovalsPage() {
   const { approvals, refetch } = useRemoteApprovals()
+  const { setNavBadge } = useRemoteShell()
+  createEffect(
+    () => approvals.latest && approvals.latest.approvals.length > 0,
+    (waiting) => {
+      if (waiting !== undefined) setNavBadge('home', waiting)
+    }
+  )
+  // A task or a conversation sends people here to approve this browser: the way back is there.
+  const from = previousRemotePage(useRouter().history.location.state)
   return (
     <RemotePage
       title="Approvals"
-      back="/home"
+      back={from ?? '/home'}
       actions={<RefreshButton busy={approvals.loading} onRefresh={() => void refetch()} />}
     >
       <ApprovalsState approvals={approvals} refetch={() => void refetch()}>
@@ -33,9 +45,12 @@ export function ApprovalsPage() {
               <Show when={read().approvals.length > 0}>
                 <RemoteSection title="Waiting" count={read().approvals.length}>
                   <ItemGroup listLabel="Waiting for approval">
-                    <For each={read().approvals}>
+                    <For
+                      each={read().approvals}
+                      keyed={({ dispatchId, approvalId }) => `${dispatchId}:${approvalId}`}
+                    >
                       {(approval) => (
-                        <ApprovalRow approval={approval} onDecided={() => void refetch()} />
+                        <ApprovalRow approval={approval()} onDecided={() => void refetch()} />
                       )}
                     </For>
                   </ItemGroup>
@@ -54,13 +69,13 @@ export function ApprovalsPage() {
                   detail="Requests show here when one wakes."
                 />
               </Show>
-              <For each={waiting()}>
+              <For each={waiting()} keyed={(workspace) => workspace.workspaceId}>
                 {(workspace) => (
-                  <div class="-mx-5 -mt-5 mb-1">
+                  <div class="-mt-5 mb-1 *:px-0 **:data-[slot=settings-row-label]:shrink">
                     <RelaySessionPanel
                       client={remoteClient()}
-                      workspaceId={workspace.workspaceId}
-                      title={workspace.workspaceName}
+                      workspaceId={workspace().workspaceId}
+                      title={workspace().workspaceName}
                     />
                   </div>
                 )}

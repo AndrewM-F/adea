@@ -222,7 +222,7 @@ import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
 import { createWorkspaceSelectionAuthorityGuard } from '../lib/workspace-selection-authority'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
 import { watchPromptLinks } from '../lib/prompt-link-host'
-import { openThreadSessionWithFallback } from '../lib/workspace-thread-session'
+import { openAgentSessionWithFallback } from '../lib/workspace-agent-session'
 import {
   legacyDirectoryIntentRouteKey,
   normalizeLegacyDirectorySearch,
@@ -695,7 +695,8 @@ const relayApprovalLabel = (count: number) =>
   `${cornerBadgeLabel(count)} ${count === 1 ? 'request' : 'requests'} waiting`
 
 const TASKS_OPEN_STORAGE_KEY = 'adea:agent-tasks-open:v1'
-/** The open state kept while the sidebar was called Threads; read until it is toggled again. */
+/** The open state kept while the sidebar was called Threads; read until it is toggled again.
+ * Remove with the other `threads` keys in v0.180 (docs/specs/tasks.md). */
 const LEGACY_TASKS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
 /**
  * The toast stack's focus shortcut until the shortcut registry loads, Alt+Shift+T: plain Alt+T
@@ -2331,8 +2332,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   }
   // Tasks opens a lead's or child's session: the host's Octy session view when it has one,
   // otherwise (or if that read fails) the usual Dev deep link.
-  const openThreadSession = (runtimeSessionId: string) => {
-    void openThreadSessionWithFallback({
+  const openTaskSession = (runtimeSessionId: string) => {
+    void openAgentSessionWithFallback({
       authority: selectionAuthority(),
       isCurrentAuthority: isCurrentSelectionAuthority,
       runtimeSessionId,
@@ -2515,7 +2516,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     ),
     get onOpenSession() {
       return resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
-        ? (runtimeSessionId: string) => openThreadSession(runtimeSessionId)
+        ? (runtimeSessionId: string) => openTaskSession(runtimeSessionId)
         : undefined
     },
     onClose: () => {

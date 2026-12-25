@@ -32,7 +32,8 @@ export type ShellIdentity = Readonly<{
   origin: string
   host: string
   cleartext: boolean
-  userAgent: string
+  /** Names the bridge to the web client, which reads it before it calls a plugin. */
+  userAgent: (push: boolean) => string
 }>
 
 function shellOrigin(channel: Channel, webUrl: string | undefined): URL {
@@ -64,8 +65,16 @@ export function shellIdentity(
     origin: url.origin,
     host: url.hostname,
     cleartext: url.protocol === 'http:',
-    userAgent: `OctyShell/${BRIDGE_VERSION} (${channel})`,
+    userAgent: (push) => `OctyShell/${BRIDGE_VERSION} (${channel}${push ? '; push' : ''})`,
   }
+}
+
+const OFFLINE_ORIGIN = /<meta name="octy-origin" content="[^"]*" \/>/
+
+/** The offline page with the web address it reopens. An origin holds nothing HTML has to escape. */
+export function offlinePage(html: string, origin: string): string {
+  if (!OFFLINE_ORIGIN.test(html)) throw new Error('The offline page has no octy-origin to fill in')
+  return html.replace(OFFLINE_ORIGIN, `<meta name="octy-origin" content="${origin}" />`)
 }
 
 /** The stores need a whole number that only grows: 1.24.3 becomes 1024003. */

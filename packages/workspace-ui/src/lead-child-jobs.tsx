@@ -1,7 +1,8 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { cn } from '@adea-ai/ui/lib/utils'
+import type { TaskSummary } from '@adea-ai/types'
 import { RefreshCw } from '@lucide/solid'
 import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
@@ -11,6 +12,7 @@ import {
   leadChildCancelMessage,
   leadChildJobRows,
   leadChildStateLabel,
+  type LeadChildJobRow,
   type LeadChildJobsPort,
   type LeadChildJobsRead,
 } from './lead-child-jobs-state'
@@ -20,6 +22,8 @@ import {
   leadChildSharedRead,
   readLeadChildren,
 } from './lead-child-reads'
+import { taskJobSignal, taskOverviewStatus } from './task-overview-model'
+import { TASK_STATUS_TEXT, TaskStatusRing } from './task-status-ring'
 import { useViewActive } from './view-active'
 import { subagentProgress } from './agent-subtask-handoff'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
@@ -209,6 +213,12 @@ export function LeadChildJobs(props: {
   )
 }
 
+/** A job reads as its Task does in the Tasks list: the same ring and colour. */
+const childTaskStatus = (state: LeadChildJobRow['state']) =>
+  state === 'completed' || state === 'cancelled'
+    ? 'resolved'
+    : taskOverviewStatus('in_progress', taskJobSignal({ state } as TaskSummary['job']))
+
 function LeadChildJobsBlock(props: {
   notStarted: string | undefined
   available: Extract<LeadChildJobsRead, { availability: 'available' }> | undefined
@@ -251,8 +261,11 @@ function LeadChildJobsBlock(props: {
               <For each={leadChildJobRows(value().children, pending())}>
                 {(row) => (
                   <li class="flex min-h-7 flex-wrap items-center gap-2">
+                    <TaskStatusRing kind={childTaskStatus(row.state)} size="sm" />
                     <span class="text-sm">{row.role}</span>
-                    <Badge variant="outline">{leadChildStateLabel(row.state)}</Badge>
+                    <span class={cn('text-xs', TASK_STATUS_TEXT[childTaskStatus(row.state)])}>
+                      {leadChildStateLabel(row.state)}
+                    </span>
                     <Show when={props.onOpenSession && row.runtimeSessionId}>
                       {(runtimeSessionId) => (
                         <Button

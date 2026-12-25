@@ -120,6 +120,12 @@ export function firstLine(text: string | undefined): string | undefined {
   return line ? line.replace(/^#+\s*/, '') : undefined
 }
 
+/** A task's first line of details, unless they only repeat its title. */
+const taskDetails = (task: TaskSummary) => {
+  const line = firstLine(task.objective)
+  return line === task.title.trim() ? undefined : line
+}
+
 /**
  * A job the lead spun off carries its own state, which sharpens an In progress task the way a
  * lead turn does for a board task. The conversation it came from is the main chat, whose turns
@@ -262,7 +268,7 @@ export function taskOverviewItem(
       ? 'The agent stopped. Open the task to decide what happens next.'
       : status === 'needs_input'
         ? 'Waiting on you'
-        : firstLine(task.objective))
+        : taskDetails(task))
   return {
     id: task.id,
     title: task.title,

@@ -9,6 +9,10 @@ import type {
   RelaySessionApprovalState,
 } from '@adea-ai/api-client/relay-session'
 
+/** This session is not approved, or was removed: carries its code, so a refused send can say so. */
+const sessionNotApproved = () =>
+  Object.assign(new Error('RELAY_SESSION_NOT_APPROVED'), { code: 'RELAY_SESSION_NOT_APPROVED' })
+
 export type MachineRelaySession = ReturnType<typeof createRelaySession>
 type AuthorizedSenderKeyring = Extract<RelaySessionApprovalState, { state: 'approved' }>['keyring']
 
@@ -229,7 +233,7 @@ async function machineCall(input: {
     // the newest.
     keyring: async (urgent?: boolean) => {
       const current = await input.session.approval(urgent)
-      if (current.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
+      if (current.state !== 'approved') throw sessionNotApproved()
       keyringRevision = current.keyring.revision
       return current.keyring
     },
@@ -288,7 +292,7 @@ async function syncedLibraryFor(input: {
     signingKey: () => input.session.signingKey(),
     keyring: async () => {
       const current = await input.session.approval()
-      if (current.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
+      if (current.state !== 'approved') throw sessionNotApproved()
       return current.keyring
     },
     contentKeys: () => input.session.contentKeys(),
@@ -547,7 +551,7 @@ export async function readMachineSessions(input: {
 }) {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   const approval = (await session.pinned()) ? await session.approval() : null
-  if (approval?.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
+  if (approval?.state !== 'approved') throw sessionNotApproved()
   const [{ call }, { createRelayMachineSessions }] = await Promise.all([
     machineCall({ ...input, session }),
     import('@adea-ai/api-client/relay-sessions'),

@@ -355,7 +355,7 @@ test('an unprepared turn names what is missing, never a bare "model connection u
     'Nothing ran. This window isn’t connected to the workspace’s machine yet.'
   )
   expect(setupText(unpreparedTurn('RUNTIME_UNAVAILABLE'), 'RELAY_SESSION_NOT_APPROVED')).toContain(
-    'hasn’t approved this window'
+    'approved this window, or it was removed'
   )
   expect(
     setupText(unpreparedTurn('RUNTIME_UNAVAILABLE'), 'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED')

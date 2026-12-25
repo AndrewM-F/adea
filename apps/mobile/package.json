@@ -13,6 +13,7 @@
     "typecheck": "bun check -p tsconfig.json",
     "test": "bun test test/*.test.ts",
     "capacitor:copy:before": "node scripts/write-channel.ts",
+    "capacitor:copy:after": "node scripts/write-offline-page.ts",
     "capacitor:sync:after": "node ../../scripts/tooling/normalize-mobile-android-settings.ts",
     "capacitor:update:after": "node ../../scripts/tooling/normalize-mobile-android-settings.ts"
   },
@@ -21,7 +22,8 @@
     "@capacitor/app": "9.0.2",
     "@capacitor/core": "9.2.0",
     "@capacitor/haptics": "9.0.0",
-    "@capacitor/ios": "9.2.0"
+    "@capacitor/ios": "9.2.0",
+    "@capacitor/push-notifications": "9.0.2"
   },
   "devDependencies": {
     "@capacitor/cli": "9.2.0",

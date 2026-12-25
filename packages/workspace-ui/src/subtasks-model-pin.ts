@@ -15,7 +15,8 @@ import { createSignal } from 'solid-js'
  */
 
 const STORAGE_PREFIX = 'adea.subtasks-model-pin.'
-/** The key this pin had while child jobs were called Threads; read until a new pick replaces it. */
+/** The key this pin had while child jobs were called Threads; read until a new pick replaces it.
+ * Remove in v0.180 (docs/specs/tasks.md). */
 const LEGACY_STORAGE_PREFIX = 'adea.threads-model-pin.'
 
 const [pins, setPins] = createSignal<Readonly<Record<string, ApiModelChoice | null>>>({})

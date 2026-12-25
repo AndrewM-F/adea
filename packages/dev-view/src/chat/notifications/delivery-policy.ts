@@ -4,10 +4,13 @@
 // with a stable source id, so a replayed fact is recognised by its id, never re-decided as new.
 import {
   agentNotificationChoices,
+  quietHoursActive,
+  wallClockMinutes,
   type AgentNotificationEvent,
   type NotificationPreferenceValues,
-  type QuietHours,
 } from '@adea-ai/types/notification-preferences'
+
+export { quietHoursActive, wallClockMinutes }
 
 export type ActivityKind =
   | 'awaiting_approval'
@@ -123,38 +126,6 @@ function optedIn(event: ActivityEvent, preferences: DeliveryContext['preferences
   if (!choices[choice]) return false
   // A healthy finish interrupts only for work the person started; Octy's own follow-ups stay quiet.
   return event.kind !== 'completed' || event.startedByPerson === true
-}
-
-function clockMinutes(value: string): number {
-  const [hours, minutes] = value.split(':').map(Number)
-  return (hours ?? 0) * 60 + (minutes ?? 0)
-}
-
-/** The wall-clock minute of the day in `timeZone`, DST included; an unknown zone reads as UTC. */
-export function wallClockMinutes(now: Date, timeZone: string): number {
-  let parts: Intl.DateTimeFormatPart[]
-  try {
-    parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: timeZone || 'UTC',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(now)
-  } catch {
-    return now.getUTCHours() * 60 + now.getUTCMinutes()
-  }
-  const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0) % 24
-  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? 0)
-  return hour * 60 + minute
-}
-
-/** Whether quiet hours hold at `now`. A window whose end is before its start runs overnight. */
-export function quietHoursActive(quiet: QuietHours, now: Date, systemTimeZone: string): boolean {
-  if (!quiet.enabled || quiet.from === quiet.to) return false
-  const minute = wallClockMinutes(now, quiet.timeZone || systemTimeZone)
-  const from = clockMinutes(quiet.from)
-  const to = clockMinutes(quiet.to)
-  return from < to ? minute >= from && minute < to : minute >= from || minute < to
 }
 
 /**

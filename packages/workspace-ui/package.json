@@ -81,6 +81,20 @@
       "import": "./dist/plugins.js",
       "default": "./dist/plugins.js"
     },
+    "./plugin-logo": {
+      "types": "./dist/plugin-logo.d.ts",
+      "solid": "./src/plugin-logo.tsx",
+      "development": "./src/plugin-logo.tsx",
+      "import": "./dist/plugin-logo.js",
+      "default": "./dist/plugin-logo.js"
+    },
+    "./workspace-voice-settings": {
+      "types": "./dist/workspace-voice-settings.d.ts",
+      "solid": "./src/workspace-voice-settings.tsx",
+      "development": "./src/workspace-voice-settings.tsx",
+      "import": "./dist/workspace-voice-settings.js",
+      "default": "./dist/workspace-voice-settings.js"
+    },
     "./roam/documents": {
       "types": "./dist/roam/documents.d.ts",
       "solid": "./src/roam/documents.tsx",
@@ -351,6 +365,55 @@
       "development": "./src/agent-tasks-source.ts",
       "import": "./dist/agent-tasks-source.js",
       "default": "./dist/agent-tasks-source.js"
+    },
+    "./task-overview-model": {
+      "types": "./dist/task-overview-model.d.ts",
+      "solid": "./src/task-overview-model.ts",
+      "development": "./src/task-overview-model.ts",
+      "import": "./dist/task-overview-model.js",
+      "default": "./dist/task-overview-model.js"
+    },
+    "./task-overview-list": {
+      "types": "./dist/task-overview-list.d.ts",
+      "solid": "./src/task-overview-list.tsx",
+      "development": "./src/task-overview-list.tsx",
+      "import": "./dist/task-overview-list.js",
+      "default": "./dist/task-overview-list.js"
+    },
+    "./task-overview-detail": {
+      "types": "./dist/task-overview-detail.d.ts",
+      "solid": "./src/task-overview-detail.tsx",
+      "development": "./src/task-overview-detail.tsx",
+      "import": "./dist/task-overview-detail.js",
+      "default": "./dist/task-overview-detail.js"
+    },
+    "./task-results": {
+      "types": "./dist/task-results.d.ts",
+      "solid": "./src/task-results.tsx",
+      "development": "./src/task-results.tsx",
+      "import": "./dist/task-results.js",
+      "default": "./dist/task-results.js"
+    },
+    "./task-reopen": {
+      "types": "./dist/task-reopen.d.ts",
+      "solid": "./src/task-reopen.ts",
+      "development": "./src/task-reopen.ts",
+      "import": "./dist/task-reopen.js",
+      "default": "./dist/task-reopen.js"
+    },
+    "./task-signals": {
+      "types": "./dist/task-signals.d.ts",
+      "solid": "./src/task-signals.ts",
+      "development": "./src/task-signals.ts",
+      "import": "./dist/task-signals.js",
+      "default": "./dist/task-signals.js"
+    },
+    "./task-status-ring": {
+      "types": "./dist/task-status-ring.d.ts",
+      "solid": "./src/task-status-ring.tsx",
+      "development": "./src/task-status-ring.tsx",
+      "import": "./dist/task-status-ring.js",
+      "default": "./dist/task-status-ring.js"
     },
     "./agent-tasks-layout": {
       "types": "./dist/agent-tasks-layout.d.ts",
@@ -659,6 +722,69 @@
       "development": "./src/home-settings.ts",
       "import": "./dist/home-settings.js",
       "default": "./dist/home-settings.js"
+    },
+    "./task-overview-model": {
+      "types": "./dist/task-overview-model.d.ts",
+      "solid": "./src/task-overview-model.ts",
+      "development": "./src/task-overview-model.ts",
+      "import": "./dist/task-overview-model.js",
+      "default": "./dist/task-overview-model.js"
+    },
+    "./agent-view-surface": {
+      "types": "./dist/agent-view-surface.d.ts",
+      "solid": "./src/agent-view-surface.ts",
+      "development": "./src/agent-view-surface.ts",
+      "import": "./dist/agent-view-surface.js",
+      "default": "./dist/agent-view-surface.js"
+    },
+    "./new-conversation": {
+      "types": "./dist/new-conversation.d.ts",
+      "solid": "./src/new-conversation.tsx",
+      "development": "./src/new-conversation.tsx",
+      "import": "./dist/new-conversation.js",
+      "default": "./dist/new-conversation.js"
+    },
+    "./new-conversation-model": {
+      "types": "./dist/new-conversation-model.d.ts",
+      "solid": "./src/new-conversation-model.ts",
+      "development": "./src/new-conversation-model.ts",
+      "import": "./dist/new-conversation-model.js",
+      "default": "./dist/new-conversation-model.js"
+    },
+    "./pending-openings": {
+      "types": "./dist/pending-openings.d.ts",
+      "solid": "./src/pending-openings.ts",
+      "development": "./src/pending-openings.ts",
+      "import": "./dist/pending-openings.js",
+      "default": "./dist/pending-openings.js"
+    },
+    "./workspace-model": {
+      "types": "./dist/workspace-model.d.ts",
+      "solid": "./src/workspace-model.ts",
+      "development": "./src/workspace-model.ts",
+      "import": "./dist/workspace-model.js",
+      "default": "./dist/workspace-model.js"
+    },
+    "./conversation-read-state": {
+      "types": "./dist/conversation-read-state.d.ts",
+      "solid": "./src/conversation-read-state.ts",
+      "development": "./src/conversation-read-state.ts",
+      "import": "./dist/conversation-read-state.js",
+      "default": "./dist/conversation-read-state.js"
+    },
+    "./workspace-utility-dialogs": {
+      "types": "./dist/workspace-utility-dialogs.d.ts",
+      "solid": "./src/workspace-utility-dialogs.tsx",
+      "development": "./src/workspace-utility-dialogs.tsx",
+      "import": "./dist/workspace-utility-dialogs.js",
+      "default": "./dist/workspace-utility-dialogs.js"
+    },
+    "./agent-avatars": {
+      "types": "./dist/agent-avatars.d.ts",
+      "solid": "./src/agent-avatars.tsx",
+      "development": "./src/agent-avatars.tsx",
+      "import": "./dist/agent-avatars.js",
+      "default": "./dist/agent-avatars.js"
     }
   },
   "scripts": {
@@ -685,7 +811,8 @@
     "@jsquash/webp": "1.5.0",
     "@lucide/solid": "1.92.0",
     "@solidjs/web": "2.0.5",
-    "solid-js": "2.0.5"
+    "solid-js": "2.0.5",
+    "uqr": "0.1.3"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",

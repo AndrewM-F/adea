@@ -60,7 +60,7 @@ export const accountRouteMapping =
     routeFailureResponse(error, request)
 
 /** The desktop guard, against the trusted origins of the runtime configuration. */
-function guard(request: Request) {
+export function guard(request: Request) {
   return Effect.gen(function* () {
     const config = yield* RuntimeConfig
     const rejected = rejectUntrustedDesktopWorkspaceRequest(
@@ -188,7 +188,7 @@ export function accountSummaryProgram(request: Request): AccountProgram {
  * The profile routes: only a signed-in account has one. A guest (temporary) session is refused
  * with 403, never 401, so a client that asks by mistake keeps its guest session.
  */
-function accountPrincipal(request: Request) {
+export function accountPrincipal(request: Request) {
   return Effect.gen(function* () {
     const resolution = yield* principal(request)
     if (resolution.temporary) return yield* Effect.fail(new WorkspaceRouteForbidden())

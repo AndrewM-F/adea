@@ -75,7 +75,19 @@ export function movedRemotePath(pathname: string): string | null {
   return conversation ? `/agents${conversation[1]}` : null
 }
 
-export type ConversationRef = Readonly<{ workspaceId: string; channelId: string }>
+/** Where a desktop Settings section (`#settings/<section>`) is answered here; `null` for no such hash. */
+export function remoteSettingsPath(hash: string): string | null {
+  const name = /^#?settings\/([a-z-]+)$/.exec(hash)?.[1]
+  if (!name) return null
+  if (name === 'machines') return '/machines/pair'
+  if (name === 'machine-providers' || name === 'machine-octy') return '/connections/providers'
+  return '/settings'
+}
+
+export type ConversationRef = Readonly<{
+  workspaceId: string
+  channelId: string
+}>
 
 const CONVERSATION_PATH = /^\/agents\/([^/]+)\/([^/]+)\/?$/
 

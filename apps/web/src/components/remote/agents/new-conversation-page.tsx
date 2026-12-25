@@ -1,0 +1,179 @@
+import { createMemo, createSignal, Match, Switch } from 'solid-js'
+import { useNavigate } from '@tanstack/solid-router'
+import { useAgentListQuery, useArtifactListQuery, useProjectListQuery } from '@adea-ai/data'
+import { AgentHqQueryProvider } from '@adea-ai/data/provider'
+import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import {
+  NewConversationSurface,
+  type NewConversationStart,
+} from '@adea-ai/workspace-ui/new-conversation'
+import {
+  NEW_CONVERSATION_DRAFT,
+  newConversationDraftAfterStart,
+  newConversationTitle,
+} from '@adea-ai/workspace-ui/new-conversation-model'
+import { DEFAULT_DIRECT_TITLE } from '@adea-ai/workspace-ui/workspace-model'
+
+import { createAsyncResource } from '@adea-ai/state/async-resource'
+import { onReconnect } from '../../../lib/offline/refetch'
+import { loadRemoteAgents, remoteOpenings } from '../../../lib/remote-chat'
+import { remoteClient } from '../../../lib/remote-client'
+import { RemoteSignedOutError } from '../../../lib/remote-machines'
+import { RemotePage } from '../shell/remote-page'
+import { useRemoteShell } from '../shell/remote-shell-context'
+import { AgentPicker } from './agent-picker'
+import { useWorkspaceAccess } from './workspace-access'
+
+type Chosen = Readonly<{ workspaceId?: string; agentId?: string }>
+
+/**
+ * New conversation on a phone or the web: the same surface the desktop app opens. The title picks
+ * who it is with, across workspaces. Nothing is made until the first message is sent; that message
+ * then travels to the conversation's own page, which sends it.
+ */
+export function NewConversationPage(props: Chosen) {
+  return (
+    <AgentHqQueryProvider worksOffline>
+      <NewConversation workspaceId={props.workspaceId} agentId={props.agentId} />
+    </AgentHqQueryProvider>
+  )
+}
+
+function NewConversation(props: Chosen) {
+  const client = remoteClient()
+  const navigate = useNavigate()
+  const { refetchConversations, lastConversation } = useRemoteShell()
+  const [everyone, { refetch }] = createAsyncResource(loadRemoteAgents)
+  onReconnect(refetch)
+  const [picking, setPicking] = createSignal(false)
+
+  /** The agent asked for, else the lead of the workspace last used here, else the first one. */
+  const chosen = createMemo(() => {
+    const all = everyone.latest ?? []
+    return (
+      all.find(
+        (entry) => entry.workspaceId === props.workspaceId && entry.agent.id === props.agentId
+      ) ??
+      all.find(
+        (entry) => entry.workspaceId === (props.workspaceId ?? lastConversation()?.workspaceId)
+      ) ??
+      all[0]
+    )
+  })
+  const workspaceId = () => chosen()?.workspaceId
+  const { ready } = useWorkspaceAccess(workspaceId, () => true)
+  const agents = useAgentListQuery(client, workspaceId)
+  const artifacts = useArtifactListQuery(client, workspaceId)
+  const projects = useProjectListQuery(client, workspaceId)
+  const draft = useWorkspaceState((state) => state.drafts[NEW_CONVERSATION_DRAFT] ?? '')
+
+  async function start(workspace: string, started: NewConversationStart) {
+    const { submission } = started
+    const known = everyone.latest?.find(
+      (entry) => entry.workspaceId === workspace && entry.agent.id === started.agentId
+    )
+    // The composer keeps one key for an unchanged message, so sending it again after a lost answer
+    // finds the conversation already made instead of making a second one.
+    const { channel } = await client.createDirectAgentTopic(workspace, {
+      agentId: started.agentId,
+      idempotencyKey: `topic:${submission.idempotencyKey}`,
+      title: known?.channelId ? newConversationTitle(submission.bodyText) : DEFAULT_DIRECT_TITLE,
+      ...(started.projectId ? { projectId: started.projectId } : {}),
+    })
+    const store = workspaceStore.getState()
+    const next = newConversationDraftAfterStart(
+      true,
+      store.drafts[NEW_CONVERSATION_DRAFT] ?? '',
+      submission.bodyText
+    )
+    if (next !== undefined) store.setDraft(NEW_CONVERSATION_DRAFT, next)
+    remoteOpenings.start({
+      channelId: channel.id,
+      requestedChoices: started.requestedChoices,
+      submission,
+    })
+    refetchConversations()
+    await navigate({
+      to: '/agents/$workspaceId/$channelId',
+      params: { workspaceId: workspace, channelId: channel.id },
+      replace: true,
+    })
+  }
+
+  return (
+    <RemotePage
+      title="New conversation"
+      titleAction={() => setPicking(true)}
+      back="/agents"
+      layout="fill"
+    >
+      <AgentPicker
+        open={picking()}
+        onClose={() => setPicking(false)}
+        current={{ workspaceId: workspaceId(), agentId: chosen()?.agent.id }}
+        onPick={(entry) =>
+          void navigate({
+            to: '/agents/new',
+            search: { workspace: entry.workspaceId, agent: entry.agent.id },
+            replace: true,
+          })
+        }
+      />
+      <Switch>
+        <Match when={everyone.error instanceof RemoteSignedOutError}>
+          <EmptyState
+            announceAs="alert"
+            title="Signed out"
+            detail="Sign in again to start a conversation."
+            actionLabel="Sign in"
+            action={() => window.location.assign('/auth/sign-in?returnTo=%2Fagents%2Fnew')}
+          />
+        </Match>
+        <Match when={(everyone.error && !everyone.latest) || agents.isError}>
+          <EmptyState
+            announceAs="alert"
+            title="Can’t load your agents"
+            detail="Check your connection and try again."
+            actionLabel="Try again"
+            action={() => {
+              refetch()
+              void agents.refetch()
+            }}
+          />
+        </Match>
+        <Match when={everyone.latest?.length === 0}>
+          <EmptyState
+            title="No agents yet"
+            detail="Open ADEA on your computer once to set up Octy."
+          />
+        </Match>
+        <Match when={!everyone.latest || agents.isPending || !ready()}>
+          <div class="p-4">
+            <LoadingSkeleton label="Loading your agents" count={3} />
+          </div>
+        </Match>
+        <Match when={workspaceId()} keyed>
+          {(workspace) => (
+            <div class="min-h-0 flex-1 overflow-y-auto">
+              <NewConversationSurface
+                agents={agents.data ?? []}
+                artifacts={artifacts.data ?? []}
+                client={client}
+                draft={draft()}
+                initialAgentId={chosen()?.agent.id}
+                onDraftChange={(value) =>
+                  workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, value)
+                }
+                onStart={(started) => start(workspace, started)}
+                projects={projects.data ?? []}
+                workspaceId={workspace}
+              />
+            </div>
+          )}
+        </Match>
+      </Switch>
+    </RemotePage>
+  )
+}

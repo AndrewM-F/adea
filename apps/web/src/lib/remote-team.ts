@@ -72,7 +72,15 @@ export function remoteTeams(workspaces: readonly WorkspaceTeamInput[]): RemoteTe
     )
 }
 
-/** Loads every workspace's agents and people. A list that cannot be read shows empty. */
+/** What a refused list shows instead: `undefined`, unless the session ended. */
+const unread = (error: unknown): undefined => {
+  if (error instanceof ApiClientError && error.status === 401) throw error
+}
+
+/**
+ * Loads every workspace's agents and people. A list that cannot be read shows empty; when none
+ * could be, that is a failure and not an account with nobody in it.
+ */
 export async function loadRemoteTeams(): Promise<RemoteTeam[]> {
   const client = remoteClient()
   try {
@@ -82,16 +90,24 @@ export async function loadRemoteTeams(): Promise<RemoteTeam[]> {
     const listed = await Promise.all(
       workspaces.map(async (workspace) => {
         const [agents, members] = await Promise.all([
-          client.listAgents(workspace.id).catch(() => [] as readonly AgentSummary[]),
+          client.listAgents(workspace.id).catch(unread),
           client
             .listWorkspaceMembers(workspace.id)
             .then((answer) => answer.members)
-            .catch(() => [] as readonly WorkspaceMemberSummary[]),
+            .catch(unread),
         ])
         return { workspace, agents, members }
       })
     )
-    return remoteTeams(listed)
+    if (listed.length > 0 && listed.every(({ agents, members }) => !agents && !members))
+      throw new Error('No workspace answered')
+    return remoteTeams(
+      listed.map(({ workspace, agents, members }) => ({
+        workspace,
+        agents: agents ?? [],
+        members: members ?? [],
+      }))
+    )
   } catch (error) {
     if (error instanceof ApiClientError && error.status === 401)
       throw new RemoteSignedOutError('Signed out')

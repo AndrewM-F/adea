@@ -220,6 +220,29 @@ describe('sign-in form submit', () => {
     ])
   })
 
+  test('a pairing code scanned while signed out comes back after signing in', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(() => <SignInForm returnTo="/machines/pair" loadAuthClient={loadFake} />, container)
+    )
+    const assign = spyOn(window.location, 'assign').mockImplementation(() => {})
+    window.location.hash = '#v=1&w=workspace&c=code&e=1'
+    try {
+      typeInto(field(container, 'email'), 'person@example.test')
+      typeInto(field(container, 'password'), 'correct-horse-1')
+      submitButton(container).click()
+      await settle()
+
+      expect(assign).toHaveBeenCalledWith('/machines/pair#v=1&w=workspace&c=code&e=1')
+      // The code itself is never sent.
+      expect(attempts).toMatchObject([{ callbackURL: '/machines/pair' }])
+    } finally {
+      window.location.hash = ''
+      assign.mockRestore()
+    }
+  })
+
   test('a failure before the request releases pending and shows a message', async () => {
     const container = mount()
     typeInto(field(container, 'email'), 'person@example.test')

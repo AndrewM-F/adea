@@ -26,7 +26,7 @@ export function RemotePage(
   return (
     <div class={cn('flex min-w-0 flex-1', { 'min-h-0': fill() })}>
       <main
-        class={cn('mx-auto flex w-full min-w-0 flex-1 flex-col', {
+        class={cn('@container mx-auto flex w-full min-w-0 flex-1 flex-col', {
           'min-h-0': fill(),
           'px-4 pt-2 pb-6 md:px-8 md:pt-8': !fill(),
           'max-w-3xl': !fill() && !props.wide,
@@ -34,7 +34,9 @@ export function RemotePage(
         })}
       >
         <Show when={props.actions}>
-          {(actions) => <div class="mb-4 flex items-center justify-end gap-2">{actions()}</div>}
+          {(actions) => (
+            <div class="mb-4 flex flex-wrap items-center justify-end gap-2">{actions()}</div>
+          )}
         </Show>
         {props.children}
       </main>
@@ -52,10 +54,12 @@ export function RemotePage(
 /** A section label above a list, with the list's size beside it. */
 export function RemoteSection(props: { title: string; count?: number; children: JSX.Element }) {
   return (
-    <section class="mb-6 flex flex-col gap-2">
-      <h2 class="text-muted-foreground flex items-center gap-1.5 text-xs font-semibold">
-        {props.title}
-        {props.count !== undefined ? <span class="font-medium">{props.count}</span> : null}
+    <section class="mb-6 flex min-w-0 flex-col gap-2">
+      <h2 class="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs font-semibold">
+        <span class="truncate" title={props.title}>
+          {props.title}
+        </span>
+        {props.count !== undefined ? <span class="shrink-0 font-medium">{props.count}</span> : null}
       </h2>
       {props.children}
     </section>

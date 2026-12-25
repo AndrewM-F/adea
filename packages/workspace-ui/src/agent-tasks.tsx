@@ -164,6 +164,8 @@ export type AgentTasksSource = Readonly<{
   /** Adds a task the lead picks up (created, then queued for Octy). */
   create?: (input: Readonly<{ title: string; projectId?: string }>) => Promise<unknown>
   complete: (task: TaskSummary) => Promise<unknown>
+  /** Cancels an open task; without it there is no Cancel task. */
+  cancel?: (task: TaskSummary) => Promise<unknown>
   /** Reopens a resolved task, back to the state it left (adea#444); without it there is no Reopen. */
   reopen?: (task: TaskSummary) => Promise<unknown>
   /** Schedules or cancels one of the task's one-off follow-up checks. */
@@ -432,6 +434,13 @@ export function AgentTasks(props: {
     return list
   })
   const [query, setQuery] = createSignal<TaskOverviewQuery>(DEFAULT_TASK_OVERVIEW_QUERY)
+  // Only the open conversation's tasks: its own, and the jobs its lead spun off.
+  const [conversationOnly, setConversationOnly] = createSignal(false)
+  const scopedChannel = () => (conversationOnly() ? props.channelId : null)
+  const scopedItems = () => {
+    const channel = scopedChannel()
+    return channel ? items().filter((item) => item.channelId === channel) : items()
+  }
   const projects = () => props.tasks?.projects?.() ?? []
   // The picker can only name (and clear) a project the workspace has: one that was archived, or
   // belongs to the workspace just left, filters nothing.
@@ -442,7 +451,7 @@ export function AgentTasks(props: {
   const groups = createMemo(() => {
     const { projectId: _chosen, ...rest } = query()
     const projectId = projectFilter()
-    return groupTaskOverview(items(), projectId ? { ...rest, projectId } : rest)
+    return groupTaskOverview(scopedItems(), projectId ? { ...rest, projectId } : rest)
   })
   const [importantOpen, setImportantOpen] = createSignal(true)
   const [resolvedOpen, setResolvedOpen] = createSignal(false)
@@ -671,7 +680,8 @@ export function AgentTasks(props: {
     props.onClose()
   }
 
-  const filterChanged = () => query().statuses.size > 0 || query().sort !== 'priority'
+  const filterChanged = () =>
+    query().statuses.size > 0 || query().sort !== 'priority' || Boolean(scopedChannel())
 
   // The lead's Background work card: its automations here are the ones this computer runs. It is
   // given what Settings' card is (what a pause holds, the next start), and its hold marks the tab.
@@ -825,6 +835,17 @@ export function AgentTasks(props: {
           </Show>
         </DropdownMenuTrigger>
         <DropdownMenuContent hideArrow class="w-56">
+          <Show when={props.channelId}>
+            <DropdownMenuCheckboxItem
+              checked={conversationOnly()}
+              data-task-conversation-scope=""
+              onSelect={(event) => event.preventDefault()}
+              onChange={() => setConversationOnly((only) => !only)}
+            >
+              This conversation only
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+          </Show>
           <DropdownMenuGroup>
             <DropdownMenuLabel>Sort by</DropdownMenuLabel>
             <DropdownMenuRadioGroup
@@ -1167,6 +1188,9 @@ export function AgentTasks(props: {
       onComplete={(open) => props.tasks!.complete(open.task)}
       {...(props.tasks?.reopen
         ? { onReopen: (open: TaskOverviewItem) => props.tasks!.reopen!(open.task) }
+        : {})}
+      {...(props.tasks?.cancel
+        ? { onCancel: (open: TaskOverviewItem) => props.tasks!.cancel!(open.task) }
         : {})}
       {...(props.tasks?.followUp
         ? {

@@ -7,6 +7,8 @@ import {
   desktopAuthorizationCodes,
   desktopSessions,
   projectMembers,
+  pushDevices,
+  pushNotices,
   runtimeNodeChallenges,
   runtimeNodes,
   agentMemory,
@@ -251,6 +253,9 @@ export async function deleteAccountForAuthIdentity(
       .where(and(eq(authIdentities.userId, userId), isNull(authIdentities.revokedAt)))
     // The profile name and photo go with the account, not with its disabled row.
     await transaction.delete(userProfiles).where(eq(userProfiles.userId, userId))
+    // Phones and browsers stop being notified, and what they were told about goes.
+    await transaction.delete(pushDevices).where(eq(pushDevices.userId, userId))
+    await transaction.delete(pushNotices).where(eq(pushNotices.userId, userId))
     // What any Agent remembers about this person is theirs alone, and goes with the account.
     await transaction.delete(agentMemory).where(eq(agentMemory.ownerUserId, userId))
     await transaction

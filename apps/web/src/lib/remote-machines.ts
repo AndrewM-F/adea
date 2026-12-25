@@ -125,6 +125,10 @@ export async function revokeRemoteMachine(machine: RemoteMachine): Promise<void>
 /** Thrown when the session ended while the page was open: the page offers sign-in again. */
 export class RemoteSignedOutError extends Error {}
 
+/** Whether a read failed because the session ended. */
+export const isSignedOut = (error: unknown): boolean =>
+  error instanceof RemoteSignedOutError || (error instanceof ApiClientError && error.status === 401)
+
 async function readPresence(workspaceId: string): Promise<PiDeviceRelayPresence[]> {
   try {
     const response = await fetch(
