@@ -1208,7 +1208,8 @@ const MAX_CONTENT_KEY_WRAPS_BYTES = 256 * 1024
 /**
  * Keeps the wraps of the workspace content key that a manager device published (PUT), and hands
  * one recipient its own wraps (GET). Each wrap is sealed to its recipient and signed by a manager
- * device, which the recipient checks, so this route can neither read a key nor hand out its own.
+ * device, which the relay object and the recipient both check, so this route can neither read a
+ * key nor hand out its own.
  */
 export const handlePiDeviceRelayContentKeysProgram = (
   request: Request,
@@ -1263,6 +1264,15 @@ export const handlePiDeviceRelayContentKeysProgram = (
           access.resolution,
           request,
           { status: 409 }
+        )
+      // Not signed by a manager of the stored keyring for a key it lists. A manager whose keyring
+      // moved on meanwhile reads the newest one and publishes again on its next round.
+      if (kept.status === 403)
+        return workspaceJsonResponse(
+          { code: 'RELAY_CONTENT_KEY_WRAPS_REFUSED' },
+          access.resolution,
+          request,
+          { status: 403 }
         )
       if (kept.status === 400) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       if (kept.status !== 204) return yield* Effect.fail(new RelayServiceUnavailable())

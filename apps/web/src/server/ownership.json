@@ -26,6 +26,7 @@
   "background-task.ts": "promise-legacy",
   "bounded-request-body.ts": "promise-legacy",
   "channel-message-post.ts": "boundary-route-helper",
+  "content-key-wrap-check.ts": "promise-legacy",
   "content-ref-input.ts": "promise-legacy",
   "content-ref-request.ts": "promise-legacy",
   "control-plane-admin-request.ts": "promise-legacy",

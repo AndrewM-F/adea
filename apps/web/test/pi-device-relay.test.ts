@@ -27,6 +27,13 @@ import {
   type RelayNamespace,
 } from '../src/server/pi-device-relay'
 import { handlePiDeviceRelayConnect } from '../src/server/pi-device-relay-connect'
+import {
+  contentKeyRelay,
+  keyHolder,
+  managedKeyring,
+  primaryKeyring,
+  signedWrap,
+} from './helpers/content-key-relay'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const runtimeNodeRefId = `rnr_${'2'.repeat(26)}`
@@ -573,60 +580,40 @@ test('a session reads the stored keyring, and the fingerprint is stable and long
 })
 
 test('the relay keeps the newest content-key wraps per recipient and hands each its own', async () => {
-  const stored = new Map<string, unknown>()
-  const relayState = {
-    ...state(),
-    storage: memoryStorage(stored),
-  }
-  const hub = new PiDeviceRelayHub(relayState, 1_000, () => 0)
-  const workspace = 'wsp_content'
-  const session = `spk_${'a'.repeat(32)}`
-  const device = `dpk_${'b'.repeat(32)}`
-  const wrap = (recipientKeyId: string, ckv: number, extra: Record<string, unknown> = {}) => ({
-    wrapVersion: 1,
-    workspaceId: workspace,
-    ckv,
-    recipientKeyId,
-    ciphertext: `sealed-${recipientKeyId}-${ckv}`,
-    ...extra,
-  })
-  const publish = (body: unknown, target = workspace) =>
-    handleRelayObjectRequest(
-      hub,
-      new Request(`https://pi-device-relay.invalid/content-keys?workspace=${target}`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }),
-      accept
-    )
-  const read = async (recipient: string) => {
-    const answer = await handleRelayObjectRequest(
-      hub,
-      new Request(`https://pi-device-relay.invalid/content-keys?recipient=${recipient}`),
-      accept
-    )
-    return answer.status === 200
-      ? ((await answer.json()) as { wraps: unknown[] }).wraps
-      : answer.status
-  }
+  const { hub, keep, publish, read } = contentKeyRelay()
+  const primary = await keyHolder('rnr_01JABCDEF0123456789ABCDEFH')
+  const member = await keyHolder()
+  const session = member.signing.keyId
+  const device = primary.signing.keyId
+  const keyring = await primaryKeyring(primary, 1, [member.entry])
+  await keep(keyring)
+  const wrap = (recipient: typeof member, ckv: number) =>
+    signedWrap(keyring, primary, recipient, ckv)
 
-  expect((await publish({ wraps: [wrap(session, 1), wrap(device, 1)] })).status).toBe(204)
-  for (let ckv = 2; ckv <= 10; ckv += 1)
-    expect((await publish({ wraps: [wrap(session, ckv)] })).status).toBe(204)
+  const own = await wrap(primary, 1)
+  expect(await publish([await wrap(member, 1), own])).toBe(204)
+  for (let ckv = 2; ckv <= 10; ckv += 1) expect(await publish([await wrap(member, ckv)])).toBe(204)
   // A republished version replaces the earlier wrap of that version.
-  await publish({ wraps: [wrap(session, 10, { ciphertext: 'rewrapped' })] })
-  const own = (await read(session)) as { ckv: number; ciphertext: string }[]
-  expect(own.map((entry) => entry.ckv)).toEqual([10, 9, 8, 7, 6, 5, 4, 3])
-  expect(own[0]!.ciphertext).toBe('rewrapped')
-  expect(await read(device)).toEqual([wrap(device, 1)])
+  const rewrapped = await wrap(member, 10)
+  expect(await publish([rewrapped])).toBe(204)
+  const kept = await read(session)
+  expect(kept.map((entry) => entry.ckv)).toEqual([10, 9, 8, 7, 6, 5, 4, 3])
+  expect(kept[0]).toEqual(rewrapped)
+  expect(await read(device)).toEqual([own])
   expect(await read(`spk_${'c'.repeat(32)}`)).toEqual([])
   // Wraps for another workspace, malformed recipients and bad versions are refused whole.
-  expect((await publish({ wraps: [wrap(session, 11)] }, 'wsp_other')).status).toBe(400)
-  expect((await publish({ wraps: [wrap('server-key', 11)] })).status).toBe(400)
-  expect((await publish({ wraps: [wrap(session, 0)] })).status).toBe(400)
-  expect((await publish({ wraps: [] })).status).toBe(400)
-  expect((await read(session)) as unknown[]).toHaveLength(8)
-  expect(await read('not-a-key')).toBe(400)
+  const next = await wrap(member, 11)
+  expect(await publish([{ ...next, workspaceId: 'wsp_other' }])).toBe(400)
+  expect(await publish([{ ...next, recipientKeyId: 'server-key' }])).toBe(400)
+  expect(await publish([{ ...next, ckv: 0 }])).toBe(400)
+  expect(await publish([])).toBe(400)
+  expect(await read(session)).toEqual(kept)
+  const malformed = await handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/content-keys?recipient=not-a-key'),
+    accept as never
+  )
+  expect(malformed.status).toBe(400)
 })
 
 test('a command for an offline machine waits for that machine only and is delivered once, in order', async () => {
@@ -1438,7 +1425,6 @@ test('a signed device denial is scoped to one request and survives automatic enr
 
 const keyringText = (revision: number, issuedAt = 'a') =>
   JSON.stringify({ workspaceId, revision, issuedAt })
-const readerWrap = (ckv: number) => ({ recipientKeyId: 'spk_reader', ckv, wrap: { ckv } })
 
 test('the relay never stores a lower keyring or a second one at a revision it holds', async () => {
   const stored = new Map<string, unknown>()
@@ -1539,17 +1525,20 @@ test('a machine that must walk from an older keyring is handed each kept revisio
 })
 
 test('under a version 2 keyring a new content key version is kept only when named', async () => {
-  const stored = new Map<string, unknown>()
-  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => 0)
-  const wrap = readerWrap
+  const { keep, publish } = contentKeyRelay()
+  const primary = await keyHolder('rnr_01JABCDEF0123456789ABCDEFH')
+  const reader = await keyHolder()
   // A version 1 keyring (one signer): an older desktop may still start a version unnamed.
-  await hub.publishKeyring(JSON.stringify({ keyringVersion: 1, workspaceId, revision: 3 }), 3, 0)
-  expect(await hub.publishContentKeyWraps([wrap(1)])).toBe(true)
+  const first = await primaryKeyring(primary, 1, [reader.entry])
+  await keep(first)
+  expect(await publish([await signedWrap(first, primary, reader, 1)])).toBe(204)
   // Several managers: a new version only with `creates`, so two never share a number.
-  await hub.publishKeyring(JSON.stringify({ keyringVersion: 2, workspaceId, revision: 4 }), 4, 3)
-  expect(await hub.publishContentKeyWraps([wrap(2)])).toBe(false)
-  expect(await hub.publishContentKeyWraps([wrap(2)], 2)).toBe(true)
+  const second = await managedKeyring(first, primary, [primary], [primary.entry, reader.entry])
+  await keep(second)
+  const wrap = (ckv: number) => signedWrap(second, primary, reader, ckv)
+  expect(await publish([await wrap(2)])).toBe(412)
+  expect(await publish([await wrap(2)], 2)).toBe(204)
   // Re-wrapping a kept version needs no name.
-  expect(await hub.publishContentKeyWraps([wrap(1)])).toBe(true)
-  expect(await hub.publishContentKeyWraps([wrap(3)], 2)).toBe(false)
+  expect(await publish([await wrap(1)])).toBe(204)
+  expect(await publish([await wrap(3)], 2)).toBe(412)
 })

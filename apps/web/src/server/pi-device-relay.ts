@@ -1,4 +1,4 @@
-import { Cause, Deferred, Effect, Exit, Fiber } from 'effect'
+import { Cause, Deferred, Effect, Exit, Fiber, Semaphore } from 'effect'
 import { keepAliveUntil } from './background-task'
 import { runEffectPromise, settledStep } from './effect/promise-boundary'
 import { createSyncRateLimiter } from './device-sync-rate-limit'
@@ -174,6 +174,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   >()
   /** Each machine's delivery of its queued commands, one at a time, so none runs twice or early. */
   readonly #drains = new Map<string, Deferred.Deferred<number>>()
+  /** Content-key publications run one at a time: each checks signatures between its read and write. */
+  readonly #contentKeyPublication = Semaphore.makeUnsafe(1)
   constructor(
     readonly state: RelayState<Socket>,
     readonly timeoutMs: number = PI_DEVICE_RELAY_TIMEOUT_MS,
@@ -387,37 +389,55 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
   /**
    * Keeps the wraps of the workspace content key the manager devices published, the newest
-   * versions for each recipient. Each wrap is sealed to its recipient and signed by a manager,
-   * which the recipient checks; the relay can neither open one nor make one.
+   * versions for each recipient. Each wrap is sealed to its recipient and signed by a manager;
+   * the relay can neither open one nor make one, and keeps only those a current manager of the
+   * stored keyring signed for a key that keyring lists. `refused` when any is not, or when there is
+   * no keyring to check against; `taken` when another manager started the version first.
    */
   publishContentKeyWrapsEffect(
     wraps: readonly PiRelayContentKeyWrap[],
     creates?: number
-  ): Effect.Effect<boolean> {
-    return Effect.gen({ self: this }, function* () {
-      const stored = yield* this.#contentKeyWrapsEffect()
-      // A manager that starts a new version names it: only the first to start a version above every
-      // one kept may, so two managers never hand out two different keys under one version number.
-      // Once the keyring has several managers (version 2), a new version is taken only so named.
-      const newest = Math.max(
-        0,
-        ...Object.values(stored).flatMap((kept) => kept.map((entry) => Number(entry.ckv)))
-      )
-      if (creates !== undefined) {
-        if (creates <= newest || wraps.some((wrap) => wrap.ckv > creates)) return false
-      } else if (wraps.some((wrap) => wrap.ckv > newest)) {
-        const keyring = yield* this.storedKeyringEffect()
-        if (keyring !== undefined && keyringVersion(keyring) === 2) return false
-      }
-      for (const { recipientKeyId, ckv, wrap } of wraps) {
-        const kept = (stored[recipientKeyId] ?? []).filter((entry) => entry.ckv !== ckv)
-        stored[recipientKeyId] = [wrap, ...kept]
-          .toSorted((left, right) => Number(right.ckv) - Number(left.ckv))
-          .slice(0, PI_RELAY_CONTENT_KEY_VERSIONS)
-      }
-      yield* settledStep(async () => this.state.storage?.put(CONTENT_KEYS_KEY, stored))
-      return true
-    })
+  ): Effect.Effect<'kept' | 'taken' | 'refused'> {
+    return this.#contentKeyPublication.withPermit(
+      Effect.gen({ self: this }, function* () {
+        // The contract schemas it checks with load here, not when the Worker starts.
+        const { newestSignedVersion, publishableWraps, wrapCheckKeyring } = yield* settledStep(
+          () => import('./content-key-wrap-check')
+        )
+        const keyring = wrapCheckKeyring(yield* this.storedKeyringEffect())
+        if (!keyring) return 'refused'
+        const stored = yield* this.#contentKeyWrapsEffect()
+        // A wrap sent again just as it is kept changes nothing, so it is not checked again.
+        const changed = wraps.filter(({ recipientKeyId, ckv, wrap }) => {
+          const kept = stored[recipientKeyId]?.find((entry) => entry.ckv === ckv)
+          return kept === undefined || JSON.stringify(kept) !== JSON.stringify(wrap)
+        })
+        if (!(yield* settledStep(() => publishableWraps(changed, keyring)))) return 'refused'
+        // A manager that starts a new version names it: only the first to start a version above
+        // every one kept may, so two managers never hand out two different keys under one version
+        // number. Once the keyring has several managers (version 2), a new version is taken only so
+        // named. A wrap no manager signed, stored before the relay checked them, takes no number.
+        const newest = yield* settledStep(() =>
+          newestSignedVersion(Object.values(stored).flat(), keyring)
+        )
+        if (creates !== undefined) {
+          if (creates <= newest || wraps.some((wrap) => wrap.ckv > creates)) return 'taken'
+        } else if (keyring.keyringVersion === 2 && wraps.some((wrap) => wrap.ckv > newest))
+          return 'taken'
+        if (changed.length === 0) return 'kept'
+        // Those unsigned newer versions would also hold the places of real ones, so they go now.
+        for (const [recipientKeyId, kept] of Object.entries(stored))
+          stored[recipientKeyId] = kept.filter((entry) => Number(entry.ckv) <= newest)
+        for (const { recipientKeyId, ckv, wrap } of changed) {
+          const kept = (stored[recipientKeyId] ?? []).filter((entry) => entry.ckv !== ckv)
+          stored[recipientKeyId] = [wrap, ...kept]
+            .toSorted((left, right) => Number(right.ckv) - Number(left.ckv))
+            .slice(0, PI_RELAY_CONTENT_KEY_VERSIONS)
+        }
+        yield* settledStep(async () => this.state.storage?.put(CONTENT_KEYS_KEY, stored))
+        return 'kept'
+      })
+    )
   }
   /** One recipient's wraps, newest version first. */
   contentKeyWrapsEffect(recipientKeyId: string): Effect.Effect<readonly Record<string, unknown>[]> {
@@ -1357,9 +1377,8 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
       const creates = asked === null ? undefined : Number(asked)
       if (creates !== undefined && !(Number.isSafeInteger(creates) && creates >= 1))
         return new Response(null, { status: 400 })
-      return new Response(null, {
-        status: (yield* hub.publishContentKeyWrapsEffect(wraps, creates)) ? 204 : 412,
-      })
+      const outcome = yield* hub.publishContentKeyWrapsEffect(wraps, creates)
+      return new Response(null, { status: { kept: 204, taken: 412, refused: 403 }[outcome] })
     }
     if (url.pathname === '/content-keys' && request.method === 'GET') {
       const recipient = url.searchParams.get('recipient')
@@ -1455,17 +1474,6 @@ function keyringSignerDevice(text: string): string | undefined {
   return undefined
 }
 /** A keyring's revision, read for ordering only; 0 when the text is not a keyring. */
-/** The stored keyring's version (1 for one signer, 2 for managers); 0 when it has none. */
-function keyringVersion(text: string): number {
-  try {
-    const value = JSON.parse(text) as {
-      keyringVersion?: unknown
-    } | null
-    return typeof value?.keyringVersion === 'number' ? value.keyringVersion : 0
-  } catch {
-    return 0
-  }
-}
 export function keyringRevision(text: string): number {
   try {
     const value: unknown = JSON.parse(text)
