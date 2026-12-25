@@ -664,6 +664,15 @@ agent's profile, because only the paired person sees the replies. The Pi host om
 retrieved context and host tools. Each turn uses the existing model and budget authority.
 Removing the binding prevents new admission and withholds replies still in flight.
 
+While `roamTurns` is on, a new connection's conversation runs in this computer's Pi Roam instead,
+with the model new Roam chats start with. Its session is closed before each message: it takes
+nothing from the workspace but that model's provider, it is private, and it gets no memory server,
+so its agent has no tools and no other session's agent can read it or write to it. If Roam shows
+that anything else still applies there, nothing is sent and the turn fails. A connection stays on
+the engine its conversation began on. One whose agent has its own model begins on the Pi host,
+as does every one in a workspace that pays for its Roam chats: Roam answers chat apps only on
+the person's own keys.
+
 A signed-in workspace's agents can be reached the same way from a desktop in it (#493). The
 connection belongs to that account in that workspace. Its bot token, delivery metadata and
 conversation stay on the computer that made it and never reach the hosted service, so the

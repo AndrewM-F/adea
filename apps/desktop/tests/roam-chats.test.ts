@@ -89,6 +89,15 @@ test('two messages at once wait for the same memory', async () => {
   expect(seen.slice(0, 2)).toEqual(['mcp.watch', 'mcp.add'])
 })
 
+test('a session that people outside write to gets no memory', async () => {
+  const { chats, seen } = setup()
+  const ask = { session: { id: 'chat-1' }, text: 'hello', requestId: 'one' }
+  await chats.turns(HOME, { memory: false })!.call('sessions.ask', ask, signal())
+  expect(seen).toEqual(['sessions.ask'])
+  await chats.turns(HOME)!.call('sessions.ask', ask, signal())
+  expect(seen).toEqual(['sessions.ask', 'mcp.watch', 'mcp.add', 'sessions.ask'])
+})
+
 test('reading a chat starts no server and attaches nothing', async () => {
   const { chats, seen } = setup()
   await chats.session(HOME)!.call('conversation.entries', send('chat-1'), signal())
