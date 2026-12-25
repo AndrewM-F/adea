@@ -141,7 +141,7 @@ test('a link opens its session once, keeps the open conversation and can be foll
   const at = address('s1/doc')
   const [opened, open] = createSignal<RoamOpened | undefined>()
   const made: RoamOpened[] = []
-  const host = { roam: () => roam, opened, open } as unknown as RoamHost
+  const host = { roam: () => roam, needsYou: () => new Set(), opened, open } as unknown as RoamHost
   show(() => (
     <RoamShellLink
       host={host}

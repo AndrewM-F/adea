@@ -21,6 +21,8 @@ export function EarlierConversationsList(props: {
   client: Pick<AgentHqApiClient, 'readLegacyArchive'>
   workspaceId: string
   selected: string | undefined
+  /** A conversation the list above has is not listed twice. */
+  listed?: (id: string) => boolean
   onOpen: (item: RoamListItem) => void
 }) {
   const [listed, setListed] = createSignal<readonly EarlierConversationSummary[]>()
@@ -50,9 +52,10 @@ export function EarlierConversationsList(props: {
     }
   )
 
+  const earlier = createMemo(() => listed()?.filter(({ id }) => !props.listed?.(id)))
   const found = createMemo(() => {
     const wanted = search().trim().toLocaleLowerCase()
-    return (listed() ?? []).filter(({ title }) => title.toLocaleLowerCase().includes(wanted))
+    return (earlier() ?? []).filter(({ title }) => title.toLocaleLowerCase().includes(wanted))
   })
 
   return (
@@ -65,7 +68,7 @@ export function EarlierConversationsList(props: {
       }
     >
       <Show
-        when={listed()}
+        when={earlier()}
         fallback={<LoadingSkeleton label="Loading earlier conversations" count={2} />}
       >
         {(all) => (

@@ -213,4 +213,33 @@ describe('Your machines', () => {
       root.remove()
     }
   })
+
+  test('a list that did not load says so clear of the card’s edge', async () => {
+    const client = {
+      listRuntimeNodes: async () => {
+        throw Object.assign(new Error('unavailable'), { status: 503 })
+      },
+    } as unknown as AgentHqApiClient
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => (
+        <AgentHqQueryProvider>
+          <RuntimeNodesPane client={client} workspaceId="workspace-offline" />
+        </AgentHqQueryProvider>
+      ),
+      root
+    )
+    const notice = () =>
+      [...root.querySelectorAll('[role="status"]')].find(
+        ({ textContent }) => textContent?.trim() === 'Host discovery unavailable.'
+      )
+    try {
+      await until(() => notice() !== undefined, 'the notice')
+      expect(notice()!.className).toMatch(/\bm-4\b/)
+    } finally {
+      dispose()
+      root.remove()
+    }
+  })
 })

@@ -11,7 +11,7 @@ import type {
 } from '@adea-ai/types/roam/sessions'
 import { ChatEmpty, ChatHeader } from '@adea-ai/ui/components/composites/chat'
 import { ConversationPane } from '@adea-ai/ui/components/conversation'
-import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 
 import type { RoamAgentOps } from './areas'
 import {
@@ -23,6 +23,7 @@ import {
 import {
   firstModel,
   readRoamChoices,
+  RoamFoldingPill,
   RoamLocationControl,
   RoamModelControl,
 } from './session-controls'
@@ -34,6 +35,8 @@ const NEW_FOLDER = 'New empty folder'
 const FOLDER_WAIT_MS = 30_000
 /** What was typed and not sent. As in a session, it stays while the window is open. */
 const drafts = new WeakMap<object, RoamDraft>()
+/** The starts whose text is in it. */
+const added = new WeakSet<object>()
 
 /** The first folder Roam says the session works in. */
 function folderOf(roam: RoamConnection<RoamAgentOps>, session: string): Promise<RoamLocation> {
@@ -59,6 +62,8 @@ function folderOf(roam: RoamConnection<RoamAgentOps>, session: string): Promise<
 
 export function RoamNewSession(props: {
   roam: RoamConnection<RoamAgentOps>
+  /** Why it was opened: its text is added to the message once. */
+  start?: Readonly<{ text?: string }>
   /** The first message was taken. */
   onMade: (made: RoamCreatedSession) => void
 }) {
@@ -79,6 +84,15 @@ export function RoamNewSession(props: {
     )
     showDraft(next)
   }
+  createEffect(
+    () => props.start,
+    (start) => {
+      if (!start?.text || added.has(start)) return
+      added.add(start)
+      const { text, ...rest } = untrack(draft)
+      setDraft({ ...rest, text: [text.trimEnd(), start.text].filter(Boolean).join('\n\n') })
+    }
+  )
   const [picked, setPicked] = createSignal<RoamModelChoice>()
   const [folder, setFolder] = createSignal<RoamLocation>()
   const [made, setMade] = createSignal<RoamCreatedSession & { location?: RoamLocation }>()
@@ -213,24 +227,26 @@ export function RoamNewSession(props: {
                   )
                 }}
               />
-              <RoamLocationControl
-                roam={props.roam}
-                choices={choices}
-                value={made()?.location ?? folder()}
-                none={NEW_FOLDER}
-                onNone={made() ? undefined : () => setFolder(undefined)}
-                onChange={(next) => {
-                  setFolder(next)
-                  setMade((now) => now && { ...now, location: next })
-                  change('folder', ({ session, conversation }) =>
-                    props.roam.call('sessions.moveLocation', {
-                      session,
-                      conversation,
-                      location: next,
-                    })
-                  )
-                }}
-              />
+              <RoamFoldingPill below="36rem">
+                <RoamLocationControl
+                  roam={props.roam}
+                  choices={choices}
+                  value={made()?.location ?? folder()}
+                  none={NEW_FOLDER}
+                  onNone={made() ? undefined : () => setFolder(undefined)}
+                  onChange={(next) => {
+                    setFolder(next)
+                    setMade((now) => now && { ...now, location: next })
+                    change('folder', ({ session, conversation }) =>
+                      props.roam.call('sessions.moveLocation', {
+                        session,
+                        conversation,
+                        location: next,
+                      })
+                    )
+                  }}
+                />
+              </RoamFoldingPill>
             </>
           }
         />

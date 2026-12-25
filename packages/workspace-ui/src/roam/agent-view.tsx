@@ -25,25 +25,36 @@ import {
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Ellipsis, Maximize2, Minimize2 } from '@lucide/solid'
 import { Dynamic } from '@solidjs/web'
-import { createEffect, createMemo, createSignal, For, Loading, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  For,
+  Loading,
+  Show,
+  untrack,
+} from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
+import { offerSessionCommands } from './commands/session-commands'
 import { eventForEntry } from './conversation-events'
 import { createRoamConversationStore, type RoamConversationState } from './conversation-store'
 import { RoamTranscript } from './conversation-transcript'
 import { RoamAgentsMenu } from './session-agents'
 import { RoamSessionComposer, type RoamSessionComposerProps } from './session-composer'
 import { followRoamOp } from './session-follow'
-import { roamFailure } from './session-words'
+import { ROAM_NEEDS_YOU, roamFailure } from './session-words'
 import { type RoamAgentOps, ROAM_SIDE_VIEWS, type RoamSideView } from './areas'
 import { RoamSessionRequests } from './session-requests'
 
 type Status = Readonly<{ tone: StatusTone; label: string }>
 
-export function roamStatus(state: RoamConversationState): Status {
+export function roamStatus(state: RoamConversationState, needsYou = false): Status {
   if (state.status === 'opening') return { tone: 'pending', label: 'Opening' }
   if (state.status === 'waiting') return { tone: 'warning', label: 'Reconnecting' }
   if (state.status === 'ended') return { tone: 'danger', label: 'Not connected' }
+  if (needsYou) return ROAM_NEEDS_YOU
   if (state.live?.retry) return { tone: 'warning', label: 'Trying again' }
   if (state.live?.working) return { tone: 'pending', label: 'Working' }
   if (state.live?.compactions.length) return { tone: 'pending', label: 'Summarizing' }
@@ -71,6 +82,8 @@ export function RoamAgentView(props: {
   /** The conversation the session opens on, as `sessions.list` names it. */
   conversation: string
   title: string
+  /** An agent of the session waits for an answer of this person. */
+  needsYou?: boolean
   /** An entry to show, such as a search result. */
   entry?: number
   /** The view beside the conversation that a link asks for. */
@@ -94,6 +107,39 @@ export function RoamAgentView(props: {
   const [expanded, setExpanded] = createSignal(false)
   /** The view has the conversation's place; that stays mounted under it, out of reach. */
   const filled = () => expanded() && side()?.fills === true
+  // Focus goes with the person: into a view they open, whose button may give way to it, and from
+  // there back to the message field.
+  let panel: HTMLElement | undefined
+  let entering = false
+  const show = (id: string | undefined) => {
+    entering = id !== undefined
+    setOpened(id)
+  }
+  createEffect(side, (view) => {
+    if (!view || !entering) return
+    entering = false
+    // After a menu that opened it has given focus back to its button.
+    const timer = setTimeout(() => {
+      if (!panel?.contains(document.activeElement)) panel?.querySelector('button')?.focus()
+    })
+    return () => clearTimeout(timer)
+  })
+  const leave = () => {
+    const field = panel
+      ?.closest('[data-roam-session]')
+      ?.querySelector<HTMLElement>('[data-roam-composer] textarea')
+    show(undefined)
+    // The conversation may have been out of reach under the view until now.
+    flush()
+    field?.focus()
+  }
+  const onPanelKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+    // A field, an editor and a terminal have their own use for it.
+    if ((event.target as Element).closest('input, textarea, select, [contenteditable]')) return
+    event.preventDefault()
+    leave()
+  }
   // A subagent opened here, until the view shows another session or is sent to a conversation.
   const [subagent, setSubagent] = createSignal(() => {
     void props.session
@@ -192,7 +238,19 @@ export function RoamAgentView(props: {
     }
   )
 
-  const status = () => roamStatus(state())
+  /** The words of a reply that go into the next message. */
+  const [quote, setQuote] = createSignal<Readonly<{ text: string }>>()
+  offerSessionCommands(
+    () => props.title,
+    () =>
+      views().map(({ id, title }) => ({
+        id: `view:${id}`,
+        label: `Open ${title.toLowerCase()}`,
+        run: () => show(id),
+      }))
+  )
+
+  const status = () => roamStatus(state(), props.needsYou)
   const component = (view: RoamSideView) => (
     // Made again for another session: a view may hold what it opened in the one before.
     <Show when={props.session} keyed>
@@ -275,7 +333,7 @@ export function RoamAgentView(props: {
                         aria-label={view.title}
                         aria-pressed={opened() === view.id ? 'true' : 'false'}
                         tooltip={view.title}
-                        onClick={() => setOpened((now) => (now === view.id ? undefined : view.id))}
+                        onClick={() => show(opened() === view.id ? undefined : view.id)}
                       >
                         <Dynamic component={view.icon} />
                       </ActionButton>
@@ -298,7 +356,7 @@ export function RoamAgentView(props: {
                     <DropdownMenuContent hideArrow>
                       <For each={views()}>
                         {(view) => (
-                          <DropdownMenuItem onSelect={() => setOpened(view.id)}>
+                          <DropdownMenuItem onSelect={() => show(view.id)}>
                             <Dynamic component={view.icon} aria-hidden="true" />
                             {view.title}
                           </DropdownMenuItem>
@@ -328,6 +386,8 @@ export function RoamAgentView(props: {
             state={state()}
             agent={agent.value()}
             self={self()}
+            title={props.title}
+            quote={quote()}
           />
         </div>
       }
@@ -342,6 +402,10 @@ export function RoamAgentView(props: {
                   ? 'md:absolute md:inset-0'
                   : '@max-2xl/roam-view:absolute @max-2xl/roam-view:inset-0'
               }
+              ref={(element: HTMLElement) => {
+                panel = element
+                element.addEventListener('keydown', onPanelKeyDown)
+              }}
             >
               <DetailPanelHeader
                 title={view.title}
@@ -364,7 +428,11 @@ export function RoamAgentView(props: {
                   </Show>
                 }
                 dismissLabel={`Close ${view.title.toLowerCase()}`}
-                onDismiss={() => setOpened(undefined)}
+                onDismiss={() => {
+                  // By touch the message field would bring up the keyboard.
+                  if (document.activeElement?.matches(':focus-visible')) leave()
+                  else show(undefined)
+                }}
               />
               <Show
                 when={view.fills}
@@ -397,6 +465,7 @@ export function RoamAgentView(props: {
           state={state()}
           self={self()}
           onLoadOlder={async () => store?.loadOlder()}
+          onQuote={(text) => setQuote({ text })}
         />
         <RoamSessionRequests
           roam={props.roam as unknown as RoamConnection<RoamInboxOps>}

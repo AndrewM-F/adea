@@ -13,6 +13,9 @@ const MAX_LINE = 8 * 1024 * 1024
 const READY_MS = 120_000
 /** Longer than the bridge takes to stop every run and then Roam. */
 const EXIT_MS = 75_000
+/** How long a bridge may look for its Roam. One that came back at once is found again; one that
+ * started again may be on another port, which only a new target knows. */
+const LOST_MS = 3_000
 
 type RoamBridgeTarget = Readonly<{
   /** The release's own Node and the bridge file. */
@@ -76,6 +79,7 @@ export function createRoamBridgeProcess(
     /** The bridge's own reason for ending; `signed_out` needs a new sign-in. */
     onClosed?: (code: string) => void
     readyMs?: number
+    lostMs?: number
   }>
 ): RoamSession &
   Readonly<{
@@ -135,6 +139,11 @@ export function createRoamBridgeProcess(
     let reason: string | undefined
     let parts: Buffer[] = []
     let size = 0
+    let lost: ReturnType<typeof setTimeout> | undefined
+    const found = () => {
+      clearTimeout(lost)
+      lost = undefined
+    }
 
     const line = (bytes: Buffer) => {
       const frame = record(JSON.parse(bytes.toString('utf8')))
@@ -144,7 +153,11 @@ export function createRoamBridgeProcess(
       else if (farewell) {
         reason = String(farewell.code)
         options.onClosed?.(reason)
-      } else if (frame) take(next, frame)
+      } else if (frame?.connection === 'reconnecting')
+        // What Roam still runs goes on: the next bridge takes it over.
+        lost ??= setTimeout(() => lose(next, undefined, true), options.lostMs ?? LOST_MS)
+      else if (frame?.connection === 'connected') found()
+      else if (frame) take(next, frame)
     }
     child.stdout?.on('data', (chunk: Buffer) => {
       let from = 0
@@ -168,6 +181,7 @@ export function createRoamBridgeProcess(
     // Writing to a process that just ended fails here; its end is handled below.
     child.stdin?.on('error', () => {})
     const over = () => {
+      found()
       children.delete(child)
       ready.resolve(false)
       lose(next, reason)

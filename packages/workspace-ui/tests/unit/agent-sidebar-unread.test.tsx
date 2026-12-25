@@ -88,3 +88,43 @@ test('a read-state refresh updates unread badges in place and moves the selectio
   await until(() => row('Support').getAttribute('aria-current') === 'page', 'the new selection')
   expect(row('Launch').getAttribute('aria-current')).toBeNull()
 })
+
+const action = () =>
+  [...document.querySelectorAll('button')].find((each) =>
+    each.textContent?.includes('Mark all read')
+  )!
+
+test('Mark all read is offered when only a conversation of another kind is unread', async () => {
+  const [more, setMore] = createSignal(false)
+  let marked = 0
+  dispose = render(
+    () => (
+      <AgentSidebar
+        view="agent"
+        activeWorkspace={undefined}
+        host={{} as never}
+        agents={[]}
+        channelBusy={false}
+        mobileOpen
+        navigation={{ directAgentChannels: [], groupChannels: [], projects: [] }}
+        readState={[]}
+        moreUnread={more()}
+        selectedChannelId={null}
+        onArchiveChannel={async () => undefined}
+        onCreateConversation={() => undefined}
+        onMarkAllRead={() => void (marked += 1)}
+        onMarkChannelUnread={async () => undefined}
+        onOpenAgents={() => undefined}
+        onRenameChannel={async () => undefined}
+        onSelectChannel={() => undefined}
+        onToggleMobile={() => undefined}
+      />
+    ),
+    document.body
+  )
+  await until(() => action()?.disabled === true, 'nothing to mark')
+  setMore(true)
+  await until(() => !action().disabled, 'something to mark')
+  action().click()
+  await until(() => marked === 1, 'the mark')
+})

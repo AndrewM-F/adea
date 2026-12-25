@@ -16,6 +16,7 @@ import { createEffect, createMemo, createSignal, For, Loading, Show, untrack } f
 import { ROAM_LIST_SECTIONS, type RoamListSection } from './areas'
 import type { RoamHost, RoamOpened } from './session-host'
 import { RoamArchivedDialog, RoamSessionMenu } from './session-row-menu'
+import { ROAM_NEEDS_YOU } from './session-words'
 
 const STATUS: Readonly<
   Record<Exclude<RoamSessionRow['status'], 'idle'>, Readonly<{ tone: StatusTone; label: string }>>
@@ -24,19 +25,23 @@ const STATUS: Readonly<
   working: { tone: 'pending', label: 'Working' },
   unread: { tone: 'info', label: 'Unread' },
 }
+const rowStatus = (status: RoamSessionRow['status'], needsYou: boolean) =>
+  needsYou ? ROAM_NEEDS_YOU : status === 'idle' ? undefined : STATUS[status]
 
 /** The newest first, by what last happened in each. */
 export const byActivity = (sessions: readonly RoamSessionRow[]): RoamSessionRow[] =>
   sessions.toSorted((a, b) => Math.max(b.touchedAt, b.madeAt) - Math.max(a.touchedAt, a.madeAt))
 
 export function RoamSessionList(props: {
-  host: Pick<RoamHost, 'roam' | 'sessions' | 'opened'>
+  host: Pick<RoamHost, 'roam' | 'sessions' | 'needsYou' | 'opened'>
   client: AgentHqApiClient
   workspaceId: string
   onOpen: (opened: RoamOpened) => void
+  /** Whether Agent view's own list has this conversation, so that no section lists it again. */
+  listed?: (id: string) => boolean
   sections?: readonly RoamListSection[]
 }) {
-  const { roam, sessions, opened } = untrack(() => props.host)
+  const { roam, sessions, needsYou, opened } = untrack(() => props.host)
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set())
   const [archive, setArchive] = createSignal(false)
   // What this machine serves is not read from a signal, so a change of it asks again.
@@ -143,7 +148,7 @@ export function RoamSessionList(props: {
                 data-conventional-nav-item=""
                 active={session() === row().id}
                 trailing={
-                  <Show when={row().status !== 'idle' && STATUS[row().status as 'failed']}>
+                  <Show when={rowStatus(row().status, needsYou().has(row().id))}>
                     {(status) => <StatusChip compact tone={status().tone} label={status().label} />}
                   </Show>
                 }
@@ -174,6 +179,7 @@ export function RoamSessionList(props: {
                 client={props.client}
                 workspaceId={props.workspaceId}
                 selected={selectedIn(section.id)}
+                listed={props.listed}
                 onOpen={(item) => props.onOpen({ kind: 'section', section: section.id, item })}
               />
             </Loading>

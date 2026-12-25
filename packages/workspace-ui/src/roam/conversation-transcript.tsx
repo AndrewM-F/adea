@@ -30,6 +30,7 @@ export function RoamTranscript(props: {
   state: RoamConversationState
   self: string | undefined
   onLoadOlder: () => Promise<void>
+  onQuote?: (text: string) => void
 }) {
   const detail = useOutputDetail('agent')
   const events = createMemo(() => {
@@ -71,6 +72,7 @@ export function RoamTranscript(props: {
         loadingOlder={props.state.older === 'loading'}
         historyFailed={props.state.older === 'failed'}
         onLoadOlder={props.onLoadOlder}
+        onQuote={props.onQuote}
       />
       <Show when={refused()}>
         <div class="mx-auto flex w-full max-w-3xl shrink-0 justify-center px-4 py-2">

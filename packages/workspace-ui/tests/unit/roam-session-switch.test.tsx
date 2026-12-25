@@ -18,7 +18,7 @@ const { RoamAgentView } = await import('../../src/roam/agent-view')
 const { RoamPane } = await import('../../src/roam/roam-pane')
 const { createRoamHost } = await import('../../src/roam/session-host')
 const { RoamShellLink } = await import('../../src/roam/shell-link')
-const { createRoamRequests, createRoamWaiting, requestNeed } =
+const { createRoamRequests, createRoamRuns, createRoamWaiting, requestNeed, sessionRun } =
   await import('../../src/roam/waiting')
 const { fakeRoam, settle } = await import('./roam-fake')
 const { until } = await import('./until')
@@ -130,6 +130,7 @@ const hostWith = (roam: RoamConnection<RoamAgentOps>, first?: RoamOpened) => {
       ended: () => undefined,
       retry: () => {},
     },
+    needsYou: () => new Set(),
     opened,
     open,
   } as unknown as RoamHost
@@ -253,6 +254,84 @@ test('the open session stays when the workspace is read again', async () => {
   expect(watches.length).toBe(started)
 })
 
+/** The view as a new page builds it. The page's own storage is what stays from one to the next. */
+const page = async (sessions: readonly string[], workspaceId = 'w1', mayReopen = true) => {
+  const { roam, live } = connect()
+  let asked = 0
+  const { host, dispose } = createRoot((end) => ({
+    dispose: end,
+    host: createRoamHost({
+      roam: () => roam,
+      workspaceId: () => workspaceId,
+      onAsked: () => {
+        asked += 1
+        host.open(undefined)
+      },
+      mayReopen: () => mayReopen,
+    }),
+  }))
+  await settle()
+  const answer = async () => {
+    live('sessions.list')[0]!.handlers.onEvent({ sessions: sessions.map((id) => row(id)) })
+    flush()
+    await settle()
+  }
+  return { host, answer, close: dispose, asked: () => asked }
+}
+const leave = async (...opened: RoamOpened[]) => {
+  sessionStorage.clear()
+  const first = await page(['s1', 's2'])
+  await first.answer()
+  for (const each of opened) first.host.open(each)
+  flush()
+  first.close()
+}
+
+test('a reload opens the open conversation again, once Roam has listed it', async () => {
+  await leave({ kind: 'session', session: 's2', conversation: '7', side: 'files' })
+  const second = await page(['s1', 's2'])
+  mounted.push(second.close)
+  expect(second.host.opened()).toBe(undefined)
+  await second.answer()
+  expect(second.host.opened()).toEqual({ kind: 'session', session: 's2', conversation: '7' })
+  expect(second.asked()).toBe(1)
+  // Closed by the person, it stays closed.
+  second.host.open(undefined)
+  flush()
+  const third = await page(['s1', 's2'])
+  mounted.push(third.close)
+  await third.answer()
+  expect(third.host.opened()).toBe(undefined)
+})
+
+const afterReload = async (...view: Parameters<typeof page>) => {
+  const { host, answer, close } = await page(...view)
+  mounted.push(close)
+  await answer()
+  return host.opened()
+}
+
+test('a reload opens nothing that is gone, was left, or belongs elsewhere', async () => {
+  const s1: RoamOpened = { kind: 'session', session: 's1' }
+  await leave(s1)
+  expect(await afterReload(['s2'])).toBe(undefined)
+  await leave(s1)
+  expect(await afterReload(['s1'], 'w2')).toBe(undefined)
+  await leave(s1)
+  expect(await afterReload(['s1'], 'w1', false)).toBe(undefined)
+  await leave(s1, { kind: 'new' })
+  expect(await afterReload(['s1'])).toBe(undefined)
+})
+
+test('a reload takes nobody away from what they began meanwhile', async () => {
+  await leave({ kind: 'session', session: 's1' })
+  const { host, answer, close } = await page(['s1'])
+  mounted.push(close)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }))
+  await answer()
+  expect(host.opened()).toBe(undefined)
+})
+
 test('the count of waiting requests stays while the same Roam is told again', async () => {
   const { roam } = connect()
   const [services, setServices] = createSignal({ roam })
@@ -265,6 +344,57 @@ test('the count of waiting requests stays while the same Roam is told again', as
   setServices({ roam })
   flush()
   expect(waiting()).toBe(1)
+})
+
+test('a session needs the person while a request of it can be answered by them', async () => {
+  let rows: RoamRequest[] = [
+    { ...question, from: { session: 's1', conversation: '1' } },
+    { ...question, request: 'r2', canAnswer: false, from: { session: 's2', conversation: '1' } },
+  ]
+  const { roam, live } = fakeRoam<RoamInboxOps>(
+    { 'inbox.list': () => ({ rows }) },
+    ({ op, handlers }) => {
+      if (op === 'inbox.watch') handlers.onEvent({ waiting: 1, more: false })
+    }
+  )
+  const { host, dispose } = createRoot((end) => ({
+    dispose: end,
+    host: createRoamHost({ roam: () => roam as never, workspaceId: () => 'w1', onAsked: () => {} }),
+  }))
+  mounted.push(dispose)
+  await until(() => host.needsYou().size > 0, 'the request')
+  expect([...host.needsYou()]).toEqual(['s1'])
+  rows = []
+  live('inbox.watch')[0]!.handlers.onEvent({ waiting: 0, more: false })
+  await until(() => host.needsYou().size === 0, 'the answer')
+})
+
+test('Mark all read reads every session with something new up to its newest answer', async () => {
+  let rows = [
+    { ...row('s1', 7), status: 'unread' },
+    { ...row('s2', 5), status: 'working' },
+    row('s3', 3),
+  ]
+  const { roam, made, live } = fakeRoam<RoamAgentOps>(
+    { 'sessions.markRead': () => ({}) },
+    ({ op, handlers }) => {
+      if (op === 'sessions.list') handlers.onEvent({ sessions: rows })
+    }
+  )
+  const { host, dispose } = createRoot((end) => ({
+    dispose: end,
+    host: createRoamHost({ roam: () => roam, workspaceId: () => 'w1', onAsked: () => {} }),
+  }))
+  mounted.push(dispose)
+  await until(() => host.hasUnread(), 'the unread session')
+  await host.markAllRead()
+  expect(made.filter(({ op }) => op === 'sessions.markRead').map(({ input }) => input)).toEqual([
+    { session: 's1', answeredAt: 7 },
+    { session: 's2', answeredAt: 5 },
+  ])
+  rows = [row('s1', 7)]
+  live('sessions.list')[0]!.handlers.onEvent({ sessions: rows })
+  await until(() => !host.hasUnread(), 'nothing unread')
 })
 
 test('Home lists what waits for the person, and drops what was answered', async () => {
@@ -296,6 +426,35 @@ test('Home lists what waits for the person, and drops what was answered', async 
   setOn(false)
   flush()
   expect(live('inbox.watch')).toHaveLength(0)
+})
+
+test('Home lists the sessions that work, while they do', async () => {
+  const { roam, live } = fakeRoam<RoamAgentOps>({}, ({ handlers }) =>
+    handlers.onEvent({
+      sessions: [
+        { ...row('s1'), busy: 1 },
+        { ...row('s2'), busy: 0 },
+      ],
+    })
+  )
+  const { runs, dispose } = createRoot((end) => ({
+    dispose: end,
+    runs: createRoamRuns(() => roam),
+  }))
+  mounted.push(dispose)
+  await until(() => runs().length === 1, 'the run')
+  expect(runs().map(sessionRun)).toEqual([
+    {
+      id: 'roam-session:s1',
+      title: 's1',
+      detail: 'Pi Roam',
+      status: 'Working',
+      tone: 'accent',
+      live: true,
+    },
+  ])
+  live('sessions.list')[0]!.handlers.onEvent({ sessions: [{ ...row('s1'), busy: 0 }] })
+  await until(() => runs().length === 0, 'the end of the run')
 })
 
 test('a link to a session that is gone leaves the address once another one is opened', async () => {

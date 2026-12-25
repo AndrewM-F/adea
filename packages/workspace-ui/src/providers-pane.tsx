@@ -62,7 +62,7 @@ import {
   ComboboxItem,
   ComboboxTrigger,
 } from '@adea-ai/ui/components/ui/combobox'
-import { ChevronDown, Ellipsis, KeyRound, LogIn, Plus, Trash2 } from '@lucide/solid'
+import { Ellipsis, KeyRound, LogIn, Plus, Trash2 } from '@lucide/solid'
 import { useQueryClient } from '@tanstack/solid-query'
 import {
   For,
@@ -986,9 +986,7 @@ function AddProviderDialog(props: {
               >
                 <ComboboxControl class="w-full">
                   <ComboboxInput id="provider-picker" placeholder="Search providers" />
-                  <ComboboxTrigger aria-label="Show providers">
-                    <ChevronDown aria-hidden="true" />
-                  </ComboboxTrigger>
+                  <ComboboxTrigger aria-label="Show providers" />
                 </ComboboxControl>
                 <ComboboxContent />
               </Combobox>

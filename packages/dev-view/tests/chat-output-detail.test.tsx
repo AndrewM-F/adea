@@ -192,3 +192,45 @@ describe('output detail', () => {
     }
   })
 })
+
+test('a finished reply can be quoted, whole or the selected part', async () => {
+  const quoted: string[] = []
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ChatTranscript
+        events={events}
+        resetKey="session-1:1"
+        inline
+        onQuote={(text) => quoted.push(text)}
+      />
+    ),
+    host
+  )
+  try {
+    await flush()
+    const quote = host.querySelector<HTMLElement>('button[aria-label="Quote"]')!
+    quote.click()
+    const words = [...host.querySelectorAll('*')].find(
+      (element) =>
+        element.childElementCount === 0 && element.textContent?.trim() === 'All tests pass now.'
+    )!.firstChild!
+    const range = document.createRange()
+    range.setStart(words, 4)
+    range.setEnd(words, 14)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+    quote.click()
+    expect(quoted).toEqual(['Looking around first.\n\nAll tests pass now.', 'tests pass'])
+  } finally {
+    window.getSelection()!.removeAllRanges()
+    dispose()
+    host.remove()
+  }
+  // Without a message field to take it there is no such action.
+  const plain = draw('detailed')
+  await flush()
+  expect(plain.host.querySelector('button[aria-label="Quote"]')).toBeNull()
+  plain.dispose()
+})

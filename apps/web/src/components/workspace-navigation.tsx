@@ -21,7 +21,8 @@ import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
 import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
-import type { RoamInboxOps, RoamRequestSource } from '@adea-ai/types/roam/inbox'
+import type { RoamInboxOps } from '@adea-ai/types/roam/inbox'
+import type { RoamSessionOps } from '@adea-ai/types/roam/sessions'
 import type { RoamSetupOps } from '@adea-ai/types/roam/setup'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import { useNavigate, useSearch } from '@tanstack/solid-router'
@@ -259,7 +260,12 @@ import {
 import { ADEA_SOURCE_URL, adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
 import { homeOpensOnLaunch } from '@adea-ai/workspace-ui/home-settings'
-import { createRoamRequests, requestNeed } from '@adea-ai/workspace-ui/roam/waiting'
+import {
+  createRoamRequests,
+  createRoamRuns,
+  requestNeed,
+  sessionRun,
+} from '@adea-ai/workspace-ui/roam/waiting'
 import { workspaceSurface } from '../lib/workspace-surface'
 import {
   homeAnswer,
@@ -2223,11 +2229,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       answer: (approvalId, choiceId) => answerHome(approvalId, choiceId),
       openApproval: (id) => {
         const request = homeRequests().find((each) => requestNeed(each).id === id)
-        if (request?.from) void openRoamRequest(request.from)
+        if (request?.from) void openRoamChat(request.from)
         else if (request) changeView('agent')
         else openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead(), homeMemory()))
       },
-      openRow: (widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev())),
+      openRow: (widget, id) => {
+        const run = homeRuns().find((each) => sessionRun(each).id === id)
+        if (run) void openRoamChat({ session: run.id })
+        else openHomeTarget(homeRowOpen(widget, id, homeDev()))
+      },
       open: (destination) => {
         if (destination === 'providers') {
           openSettings('machine-providers')
@@ -2571,16 +2581,21 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
   const [homeLead, setHomeLead] = createSignal<readonly HomeLeadWait[]>([])
   const [notificationsOpen, setNotificationsOpen] = createSignal(false)
-  const openRoamRequest = async (from: RoamRequestSource) => {
+  const openRoamChat = async (target: { session: string; conversation?: string }) => {
     const workspaceId = props.activeWorkspace?.id
     if (!workspaceId) return
     const { openRoamSession } = await import('@adea-ai/workspace-ui/roam/session-host')
-    openRoamSession(workspaceId, { session: from.session, conversation: from.conversation })
+    openRoamSession(workspaceId, { session: target.session, conversation: target.conversation })
     changeView('agent')
   }
   const homeRequests = createRoamRequests(() =>
     homeOpen()
       ? (props.services.roam as unknown as RoamConnection<RoamInboxOps> | undefined)
+      : undefined
+  )
+  const homeRuns = createRoamRuns(() =>
+    homeOpen()
+      ? (props.services.roam as unknown as RoamConnection<RoamSessionOps> | undefined)
       : undefined
   )
   // Home's sessions (running, recent) have been read with Home open, and separately its pull
@@ -2796,7 +2811,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // The notifications read Pi Roam's requests themselves, so only Home gets them here.
   const homeLiveData = createMemo(() => {
     const data = homeShellData()
-    return { ...data, approvals: [...homeRequests().map(requestNeed), ...data.approvals] }
+    return {
+      ...data,
+      approvals: [...homeRequests().map(requestNeed), ...data.approvals],
+      running: [...homeRuns().map(sessionRun), ...(data.running ?? [])],
+    }
   })
   /** Which Home widgets still wait on their own first read; the rest draw at once. */
   const homePending = createMemo((): string[] => {
@@ -3529,7 +3548,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           }
           onOpenChange={setNotificationsOpen}
           roam={props.services.roam as unknown as RoamConnection<RoamInboxOps> | undefined}
-          onOpenRequest={(from) => void openRoamRequest(from)}
+          onOpenRequest={(from) => void openRoamChat(from)}
         />
       )
     },

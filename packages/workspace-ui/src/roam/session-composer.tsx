@@ -12,9 +12,19 @@ import {
   DropdownMenuLabel,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Dynamic } from '@solidjs/web'
-import { createEffect, createMemo, createSignal, For, Loading, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  For,
+  Loading,
+  Show,
+  untrack,
+} from 'solid-js'
 
 import { createCommandScope } from './commands/command-scope'
+import { offerSessionCommands, type SessionCommand } from './commands/session-commands'
 import { ROAM_COMPOSER_ITEMS, type RoamComposerItem, type RoamAgentOps } from './areas'
 import {
   EMPTY_DRAFT,
@@ -25,7 +35,7 @@ import {
   type RoamUnanswered,
 } from './conversation-composer'
 import type { RoamConversationState } from './conversation-store'
-import { modelOf, readRoamChoices, RoamModelControl } from './session-controls'
+import { modelOf, readRoamChoices, RoamFoldingPill, RoamModelControl } from './session-controls'
 import { followRoamOp } from './session-follow'
 import { roamFailure, runFailure, spendBlocked, spendWords } from './session-words'
 
@@ -46,7 +56,18 @@ export type RoamSessionComposerProps = Readonly<{
   agent: RoamSessionAgent | undefined
   self: string | undefined
   items?: readonly RoamComposerItem[]
+  /** The session's name, for its commands in the workspace search. */
+  title?: string
+  /** Words of a reply to answer; each new one goes into the draft once. */
+  quote?: Readonly<{ text: string }>
 }>
+
+const quoted = (text: string) =>
+  text
+    .trim()
+    .split('\n')
+    .map((line) => `> ${line}`.trimEnd())
+    .join('\n')
 
 export function RoamSessionComposer(props: RoamSessionComposerProps) {
   const key = createMemo(() => `${props.target.session}:${props.target.conversation}`)
@@ -182,8 +203,47 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
     // Also when the person went to another conversation meanwhile.
     if (drafts.get(at)?.text === text) setDraft(EMPTY_DRAFT, at)
   }
-  const configure = () => props.agent?.may.configure === true
+  createEffect(
+    () => props.quote,
+    (quote) => {
+      if (!quote) return
+      const at = untrack(key)
+      const now = drafts.get(at) ?? EMPTY_DRAFT
+      const text = [now.text.trimEnd(), quoted(quote.text)].filter(Boolean).join('\n\n')
+      setDraft({ ...now, text: `${text}\n\n` }, at)
+      // Once the field has the words, so that the caret stands after them.
+      queueMicrotask(() => {
+        flush()
+        const field = document.getElementById(`composer-${at}`) as HTMLTextAreaElement | null
+        field?.focus()
+        field?.setSelectionRange(field.value.length, field.value.length)
+      })
+    }
+  )
+
+  const stop = async () => {
+    stopped = key()
+    await props.roam.call('conversation.stop', { ...props.target })
+  }
+  const compact = () =>
+    void attempt('summarize this conversation', () =>
+      props.roam.call('conversation.compact', { ...props.target })
+    )
   const compactions = () => props.state.live?.compactions ?? []
+  const mayCompact = () =>
+    props.state.may?.compact === true && compactions().length === 0 && blocked() === undefined
+  offerSessionCommands(
+    () => props.title ?? 'this session',
+    () => {
+      const offered: SessionCommand[] = []
+      if (mayStop() && props.state.live?.working)
+        offered.push({ id: 'stop', label: 'Stop the agent', run: () => void attempt('stop', stop) })
+      if (mayCompact())
+        offered.push({ id: 'compact', label: 'Summarize for the model', run: compact })
+      return offered
+    }
+  )
+  const configure = () => props.agent?.may.configure === true
   const usage = () => {
     const figures = props.state.figures
     const set = model()
@@ -210,14 +270,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
           draft={draft()}
           onDraftChange={(next) => setDraft(next)}
           onSend={send}
-          onStop={
-            mayStop()
-              ? async () => {
-                  stopped = key()
-                  await props.roam.call('conversation.stop', { ...props.target })
-                }
-              : undefined
-          }
+          onStop={mayStop() ? stop : undefined}
           working={props.state.live?.working ?? false}
           blocked={blocked()}
           queue={props.state.queue}
@@ -252,14 +305,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
                 <Show
                   when={compactions()[0]}
                   fallback={
-                    <DropdownMenuItem
-                      disabled={blocked() !== undefined}
-                      onSelect={() =>
-                        void attempt('summarize this conversation', () =>
-                          props.roam.call('conversation.compact', { ...props.target })
-                        )
-                      }
-                    >
+                    <DropdownMenuItem disabled={blocked() !== undefined} onSelect={compact}>
                       Summarize for the model
                     </DropdownMenuItem>
                   }
@@ -286,6 +332,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
             <>
               <RoamModelControl
                 choices={choices}
+                working={props.state.live?.working ?? false}
                 value={model()}
                 spend={spend.value()}
                 onChange={
@@ -297,18 +344,20 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
                     : undefined
                 }
               />
-              <For each={props.items ?? ROAM_COMPOSER_ITEMS}>
-                {(item) => (
-                  <Loading fallback={null}>
-                    <Dynamic
-                      component={item.component}
-                      roam={props.roam}
-                      session={props.target.session}
-                      conversation={props.target.conversation}
-                    />
-                  </Loading>
-                )}
-              </For>
+              <RoamFoldingPill below={props.state.live?.working ? '42rem' : '36rem'}>
+                <For each={props.items ?? ROAM_COMPOSER_ITEMS}>
+                  {(item) => (
+                    <Loading fallback={null}>
+                      <Dynamic
+                        component={item.component}
+                        roam={props.roam}
+                        session={props.target.session}
+                        conversation={props.target.conversation}
+                      />
+                    </Loading>
+                  )}
+                </For>
+              </RoamFoldingPill>
             </>
           }
         />
