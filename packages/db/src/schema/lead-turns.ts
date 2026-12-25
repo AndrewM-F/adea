@@ -10,6 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { SealedMessageBody } from '@adea-ai/types'
 import type { RequestedRoleModelSelections } from '../lead-model-selections'
 import { agents } from './agents'
 import { channels, messages } from './conversations'
@@ -19,7 +20,8 @@ import { appSchema } from './schema'
 import { workspaces } from './workspaces'
 
 /**
- * Immutable, server-owned admission intent. Contains references only, never model auth or bodies.
+ * Immutable, server-owned admission intent. Contains references only, never model auth or a readable
+ * body. A message has one intent per Agent it asked.
  * The `rollback_fence*` columns are the only post-admission fields. They are set together, once,
  * by the rollback fence (M18.01.3, #1220) and never cleared. Each is nullable so pre-fence readers
  * and writers remain compatible, and a CHECK keeps the attribution all-or-nothing (REQ 154).
@@ -55,6 +57,17 @@ export const leadTurnIntents = appSchema.table(
     ).$type<RequestedRoleModelSelections>(),
     /** The funding source the person asked to pay with; null leaves the payer to the selection. */
     requestedFundingSource: text('requested_funding_source'),
+    /**
+     * A group message's prompt sealed again, by the person who asked, for an Agent that is not the
+     * group's lead. A machine takes one turn per prompt message id, and seals the answer to that id,
+     * so this turn has an id of its own there. Null: the turn runs under its message's own id.
+     * Cleared with the message's body when the message is deleted.
+     */
+    promptSealed: jsonb('prompt_sealed').$type<SealedMessageBody>(),
+    /** The id that prompt is sealed under, on its own so that readers need not load the prompt. */
+    promptMessageId: uuid('prompt_message_id').generatedAlwaysAs(
+      sql`(prompt_sealed->>'messageId')::uuid`
+    ),
     /** Structured handoff target: exact direct session, never prose. Null for legacy admissions. */
     handoffTargetSessionId: text('handoff_target_session_id'),
     handoffTargetGeneration: integer('handoff_target_generation'),
@@ -78,7 +91,8 @@ export const leadTurnIntents = appSchema.table(
     ...timestampColumns(),
   },
   (table) => [
-    unique('lead_turn_intents_message_unique').on(table.messageId),
+    unique('lead_turn_intents_message_agent_unique').on(table.messageId, table.agentId),
+    unique('lead_turn_intents_prompt_message_unique').on(table.promptMessageId),
     unique('lead_turn_intents_dispatch_key_unique').on(table.dispatchKey),
     check(
       'lead_turn_intents_dispatch_key_valid',
@@ -123,6 +137,10 @@ export const leadTurnIntents = appSchema.table(
           sql` and `
         )}
       )`
+    ),
+    check(
+      'lead_turn_intents_prompt_sealed_valid',
+      sql`${table.promptSealed} is null or (jsonb_typeof(${table.promptSealed}) = 'object' and (${table.promptSealed}->>'field') is not distinct from 'prompt' and (${table.promptSealed}->>'messageId') is distinct from ${table.messageId}::text and ${table.handoffTargetSessionId} is null)`
     ),
     check(
       'lead_turn_intents_requested_funding_source_valid',

@@ -798,6 +798,24 @@ test('a group turn’s context is composed by this session and handed beside the
   expect(asked).toEqual([{ intentId, messageId: 'trigger-1' }])
   expect(besides).toEqual([{ conversationRef, context: '{"schemaVersion":"lead-context/v1"}' }])
 
+  // A group's other Agent runs under an id of its own; the context is read from what asked it.
+  const askedAgent = createRelayLeadTurn({
+    request: async <T>(path: string, init: RequestInit): Promise<T> => {
+      const read = await request<Record<string, unknown>>(path, init)
+      return (
+        path.endsWith('/relay-intent') ? { ...read, triggerMessageId: 'asked-by' } : read
+      ) as T
+    },
+    workspaceId,
+    lead: lead as never,
+    leadContext: async (target) => {
+      expect(target).toEqual({ intentId, messageId: 'asked-by' })
+      return 'for-ada'
+    },
+  })
+  await askedAgent.prepare(intentId)
+  expect(besides.pop()).toEqual({ conversationRef, context: 'for-ada' })
+
   // Without a conversation reference there is no session to carry a context, so none is asked for.
   const plain = createRelayLeadTurn({
     request: adea().request,

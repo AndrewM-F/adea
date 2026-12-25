@@ -1,12 +1,19 @@
 // No `server-only` marker: Bun-run unit tests import this pure module directly (same pattern as
 // conversation-response). It parses and projects; it grants nothing.
+import { isSealedMessageBody, type SealedMessageBody } from '@adea-ai/types'
+
 import { isConversationUuid } from './conversation-request'
 import { conversationErrorResponse } from './conversation-response'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 
-/** The most a turn request can legitimately weigh; anything larger is refused unread. */
-export const ADDRESSED_TURN_BODY_LIMIT = 1024
+/**
+ * The most a turn request can legitimately weigh; anything larger is refused unread. It may carry the
+ * message's prompt sealed again for the Agent it asks, so it is held to a message's own limit.
+ */
+export const ADDRESSED_TURN_BODY_LIMIT = 2 * 1024 * 1024
+/** A cancel carries no input at all. */
+export const ADDRESSED_TURN_CANCEL_BODY_LIMIT = 1024
 
 type RequestedFundingSource = 'byo_api' | 'external_subscription' | 'hq_managed'
 
@@ -14,6 +21,8 @@ export type AddressedTurnRequestBody = Readonly<{
   agentId: string
   dispatchRevision: number
   parentTurnId: string | null
+  /** The message's prompt sealed again for this Agent, unopened here; the database checks it fits. */
+  promptSealed?: SealedMessageBody
   /** The addresser's payer pick for the lead turn this admits; the database stores and enforces it. */
   requestedPayer?: Readonly<{ fundingSource: RequestedFundingSource }>
   triggerMessageId: string
@@ -23,6 +32,7 @@ const BODY_KEYS = new Set([
   'agentId',
   'dispatchRevision',
   'parentTurnId',
+  'promptSealed',
   'requestedPayer',
   'triggerMessageId',
 ])
@@ -62,10 +72,19 @@ export function parseAddressedTurnBody(value: unknown): AddressedTurnRequestBody
   const requestedPayer =
     body.requestedPayer === undefined ? undefined : parseRequestedPayer(body.requestedPayer)
   if (requestedPayer === null) return null
+  const promptSealed = body.promptSealed
+  if (
+    promptSealed !== undefined &&
+    (!isSealedMessageBody(promptSealed) ||
+      promptSealed.field !== 'prompt' ||
+      !isConversationUuid(promptSealed.messageId))
+  )
+    return null
   return {
     agentId: body.agentId,
     dispatchRevision: body.dispatchRevision,
     parentTurnId: typeof body.parentTurnId === 'string' ? body.parentTurnId : null,
+    ...(promptSealed ? { promptSealed } : {}),
     ...(requestedPayer ? { requestedPayer } : {}),
     triggerMessageId: body.triggerMessageId,
   }

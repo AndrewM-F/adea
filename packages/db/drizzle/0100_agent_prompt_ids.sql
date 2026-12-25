@@ -1,0 +1,2 @@
+ALTER TABLE "app"."lead_turn_intents" ADD COLUMN "prompt_message_id" uuid GENERATED ALWAYS AS ((prompt_sealed->>'messageId')::uuid) STORED;--> statement-breakpoint
+ALTER TABLE "app"."lead_turn_intents" ADD CONSTRAINT "lead_turn_intents_prompt_message_unique" UNIQUE("prompt_message_id");

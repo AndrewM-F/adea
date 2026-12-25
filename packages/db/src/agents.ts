@@ -100,6 +100,13 @@ export function summary(
     createdAt: row.createdAt.toISOString(),
     id: row.id,
     isWorkspaceLead: row.isWorkspaceLead,
+    // The same rule in SQL is `runsOnDevice`, which decides.
+    ...(!row.isWorkspaceLead &&
+    !external &&
+    !row.projectId &&
+    row.profileId === DEVICE_LEAD_PROFILE_PIN.profileId
+      ? { runsLeadTurns: true }
+      : {}),
     lifecycleState: row.lifecycleState,
     name: row.name,
     presentationMetadata: Object.freeze(row.presentationMetadata as Record<string, string>),

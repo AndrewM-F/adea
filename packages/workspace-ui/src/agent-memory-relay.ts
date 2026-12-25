@@ -7,13 +7,20 @@ import type {
   RelayMemoryProposalsSeal,
 } from '@adea-ai/api-client/relay-lead-turn'
 
+import { askedAgent } from './group-lead-context-source'
+
 /** How much of an Agent's memory a turn carries, in characters (as on a desktop). */
 const TURN_MEMORY_MAX_CHARS = 8_000
 const FACT_MAX_CHARS = 2_000
 
 export type AgentMemoryRelayClient = Pick<
   AgentHqApiClient,
-  'getMessage' | 'getChannel' | 'listAgentMemory' | 'proposeAgentMemory'
+  | 'getMessage'
+  | 'getChannel'
+  | 'listAddressedTurns'
+  | 'listAgentMemory'
+  | 'listAgents'
+  | 'proposeAgentMemory'
 >
 
 type Channel = Awaited<ReturnType<AgentHqApiClient['getChannel']>>['channel']
@@ -25,6 +32,33 @@ export function turnAgentOf(channel: Channel): string | undefined {
     participant.kind === 'agent' ? [participant.agentId] : []
   )
   return agents.length === 1 ? agents[0] : (channel.agentId ?? undefined)
+}
+
+/** Who an Agent the person created is, as this computer's own chats say it. */
+export function agentIdentityInstructions(name: string): string {
+  const own = name.replace(/\s+/g, ' ').trim()
+  return own ? `You are ${own}, an agent the person created in ADEA. Answer as ${own}.` : ''
+}
+
+/** Leads met in this session: Octy's own profile says who it is, so its chats read nothing more. */
+const knownLeads = new Set<string>()
+
+/** The identity an Agent's direct chat carries; empty for the lead, and when it cannot be read. */
+async function identityOf(
+  client: Pick<AgentHqApiClient, 'listAgents'>,
+  workspaceId: string,
+  agentId: string
+): Promise<string> {
+  if (knownLeads.has(agentId)) return ''
+  try {
+    const agent = (await client.listAgents(workspaceId)).find(({ id }) => id === agentId)
+    if (!agent) return ''
+    if (!agent.isWorkspaceLead) return agentIdentityInstructions(agent.name)
+    knownLeads.add(agentId)
+  } catch {
+    // The turn runs without it.
+  }
+  return ''
 }
 
 /** The instructions that carry what the Agent keeps about this person, oldest first. */
@@ -72,10 +106,19 @@ export function withAgentMemoryContext(input: {
       if (message.sender.kind !== 'user') return undefined
       const { channel } = await input.client.getChannel(input.workspaceId, message.channelId)
       if (channel.kind === 'group' || !channel.agentId) return undefined
-      const { memory } = await input.client.listAgentMemory(input.workspaceId, channel.agentId)
-      const instructions = agentMemoryInstructions(
-        memory.filter((entry) => !entry.unreadable).map((entry) => entry.text)
-      )
+      const { agentId } = channel
+      const [identity, kept] = await Promise.all([
+        identityOf(input.client, input.workspaceId, agentId),
+        input.client
+          .listAgentMemory(input.workspaceId, agentId)
+          .then(({ memory }) =>
+            agentMemoryInstructions(
+              memory.filter((entry) => !entry.unreadable).map((entry) => entry.text)
+            )
+          )
+          .catch(() => undefined),
+      ])
+      const instructions = [identity, kept].filter(Boolean).join('\n\n')
       return instructions
         ? JSON.stringify({ schemaVersion: 'lead-context/v1', instructions })
         : undefined
@@ -101,6 +144,8 @@ export async function fileAgentMemoryProposals(input: {
   }>
   intentId: string
   messageId: string
+  /** The message that asked, when the turn ran under an id of its own. */
+  triggerMessageId?: string
   seal: RelayMemoryProposalsSeal
 }): Promise<number> {
   const turnKey = `${input.workspaceId}:${input.intentId}`
@@ -111,9 +156,15 @@ export async function fileAgentMemoryProposals(input: {
   ])
   const proposals = memoryProposalsOf(plaintext).slice(0, 5)
   if (!proposals.length) return 0
-  const { message } = await input.client.getMessage(input.workspaceId, input.messageId)
+  const { message } = await input.client.getMessage(
+    input.workspaceId,
+    input.triggerMessageId ?? input.messageId
+  )
   const { channel } = await input.client.getChannel(input.workspaceId, message.channelId)
-  const agentId = turnAgentOf(channel)
+  // A group's other Agent ran this one; the lead's own turn is the group's lead's.
+  const agentId = input.triggerMessageId
+    ? await askedAgent(input.client, input.workspaceId, channel, input.intentId)
+    : turnAgentOf(channel)
   if (!agentId) return 0
   const filed = await input.client.proposeAgentMemory(
     input.workspaceId,

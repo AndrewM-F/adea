@@ -752,7 +752,7 @@ describe('canonical loaders over a chainable select surface', () => {
   // fakeDatabase stand-in.
   const tables = {
     admissions: [admissionRow, agentRow],
-    agents: [{ id: 'agt_doc' }],
+    agents: [{ id: 'agt_doc', isWorkspaceLead: true, runsOnDevice: true, workspaceId: 'wsp_adea' }],
     audience: [audienceRow],
     enlistment: [enlistmentRow],
     sharing: [sharingRow],

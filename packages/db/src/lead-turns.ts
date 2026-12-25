@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
-import type { UserPrincipalRef } from '@adea-ai/types'
+import { isSealedMessageBody, type SealedMessageBody, type UserPrincipalRef } from '@adea-ai/types'
 import {
   and,
   asc,
@@ -60,6 +60,12 @@ import {
   workspaces,
 } from './schema'
 import { leadPublicationRefusals } from './schema/lead-publication-refusals'
+import {
+  leadTurnIntentColumns,
+  runsOnDevice,
+  takesDirectTurns,
+  type LeadTurnIntentRow,
+} from './turn-agents'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
 import { leadTurnIntents } from './schema/lead-turns'
 import { addressedAgentTurns } from './schema/addressed-agent-turns'
@@ -67,7 +73,7 @@ import { addressedAgentTurns } from './schema/addressed-agent-turns'
 export { parseHandoffTarget, type HandoffTarget }
 
 type Database = AgentHqDatabase | AgentHqTransaction
-type Intent = typeof leadTurnIntents.$inferSelect
+type Intent = LeadTurnIntentRow
 type Input = Omit<
   Parameters<typeof createMessage>[4],
   | 'sender'
@@ -82,6 +88,12 @@ type Input = Omit<
   /** The payer the person picked before the turn; prepare refuses any other disclosed funding. */
   requestedPayer?: RequestedPayer
 }
+
+/** Whether an Agent takes turns on a machine at all, whatever its lifecycle or project. */
+const runsTurns = sql<boolean>`(${agents.isWorkspaceLead} or ${runsOnDevice})`
+
+/** A group's other Agent an intent asked; undefined for the lead's own turn. */
+const askedAgentOf = (intent: Intent) => (intent.promptMessageId ? intent.agentId : undefined)
 
 /** Trusted wall time for lead boundaries; tests inject a deterministic clock. */
 const liveLeadClock = () => new Date().toISOString()
@@ -119,7 +131,9 @@ async function lockAuthority(
   // When provided, the resolved lead must equal the expected addressed
   // Agent INSIDE this same transaction: a lead change racing admission
   // denies instead of launching a different Agent.
-  expectedAgentId?: string
+  expectedAgentId?: string,
+  // A group's other Agent this turn asked, when the turn carries its own prompt for it.
+  askedAgentId?: string
 ) {
   const [workspace] = await tx
     .select({ id: workspaces.id })
@@ -196,7 +210,10 @@ async function lockAuthority(
   }
   const groupLeadAgentId =
     channel.kind === 'group' && !channel.agentId
-      ? await resolveGroupLeadAgentId(tx, workspaceId, channelId, now, { forUpdate: true })
+      ? await resolveGroupLeadAgentId(tx, workspaceId, channelId, now, {
+          forUpdate: true,
+          ...(askedAgentId ? { askedAgentId } : {}),
+        })
       : null
   const leadAgentId = channel.kind === 'direct_agent' ? channel.agentId : groupLeadAgentId
   if (!leadAgentId) throw new Error('Lead turn unavailable')
@@ -211,10 +228,9 @@ async function lockAuthority(
     .where(
       and(
         eq(agents.id, leadAgentId),
+        // A group's Agent was resolved above, by the same rules.
         ...(channel.kind === 'group' ? [] : [eq(agents.workspaceId, workspaceId)]),
-        eq(agents.isWorkspaceLead, true),
-        eq(agents.lifecycleState, 'active'),
-        isNull(agents.projectId)
+        takesDirectTurns()
       )
     )
     .for('share')
@@ -310,7 +326,8 @@ async function assertGroupLeadFreshness(
   channelId: string,
   principal: UserPrincipalRef,
   authority: Readonly<{ agentId: string }>,
-  clock: () => string
+  clock: () => string,
+  askedAgentId?: string
 ): Promise<void> {
   const [channel] = await tx
     .select({ kind: channels.kind })
@@ -330,6 +347,7 @@ async function assertGroupLeadFreshness(
     throw new Error('Lead turn unavailable')
   const leadAgentId = await resolveGroupLeadAgentId(tx, workspaceId, channelId, now, {
     forUpdate: true,
+    ...(askedAgentId ? { askedAgentId } : {}),
   })
   if (leadAgentId !== authority.agentId) throw new Error('Lead turn unavailable')
 }
@@ -401,9 +419,15 @@ export async function createLeadTurn(
     // newly requested target has another recoverable intent of its own.
     // Check before target recovery can return that unrelated receipt.
     const [keyed] = await tx
-      .select({ messageId: messages.id, intent: leadTurnIntents })
+      .select({ messageId: messages.id, intent: leadTurnIntentColumns })
       .from(messages)
-      .leftJoin(leadTurnIntents, eq(leadTurnIntents.messageId, messages.id))
+      .leftJoin(
+        leadTurnIntents,
+        and(
+          eq(leadTurnIntents.messageId, messages.id),
+          eq(leadTurnIntents.agentId, authority.agentId)
+        )
+      )
       .where(
         and(
           eq(messages.workspaceId, workspaceId),
@@ -484,9 +508,14 @@ export async function createLeadTurn(
     // rolls back the message, the intent and the event with zero rows.
     await assertGroupLeadFreshness(tx, workspaceId, channelId, principal, authority, clock)
     const [existing] = await tx
-      .select()
+      .select(leadTurnIntentColumns)
       .from(leadTurnIntents)
-      .where(eq(leadTurnIntents.messageId, message.id))
+      .where(
+        and(
+          eq(leadTurnIntents.messageId, message.id),
+          eq(leadTurnIntents.agentId, authority.agentId)
+        )
+      )
     if (existing) {
       assertPinned(existing, authority)
       assertSameModelSelections(existing, requestedModelSelections, requestedFundingSource)
@@ -537,7 +566,7 @@ async function findTargetIntent(
   targetGeneration: number
 ): Promise<Intent | undefined> {
   const [retained] = await tx
-    .select({ intent: leadTurnIntents })
+    .select({ intent: leadTurnIntentColumns })
     .from(leadTurnIntents)
     .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
     .where(
@@ -585,7 +614,7 @@ async function findLatestTargetIntent(
   targetSessionId: string
 ): Promise<Intent | undefined> {
   const [retained] = await tx
-    .select({ intent: leadTurnIntents })
+    .select({ intent: leadTurnIntentColumns })
     .from(leadTurnIntents)
     .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
     .where(
@@ -816,7 +845,8 @@ async function lockHistoricalChannel(
   channelId: string,
   principal: UserPrincipalRef,
   access: HistoricalLeadTurnAccess,
-  claimHolderUserId: string | null
+  claimHolderUserId: string | null,
+  askedAgentId?: string
 ): Promise<HistoricalAccess> {
   const [channel] = await tx
     .select({
@@ -863,7 +893,10 @@ async function lockHistoricalChannel(
       workspaceId,
       channelId,
       principal,
-      requireAudienceMemberships
+      requireAudienceMemberships,
+      liveLeadClock,
+      undefined,
+      askedAgentId
     )
     return { lifecycleState: 'active', channel: summary, authority }
   }
@@ -927,11 +960,25 @@ export async function admitAddressedLeadTurn(
      * terminal claim with a live uncancelled intent.
      */
     claim?: Readonly<{ id: string }>
+    /**
+     * The message's prompt sealed again by the asker for `expectedAgentId`, when that Agent is not
+     * the group's lead: the turn runs under this seal's message id. The first one stored is kept.
+     */
+    promptSealed?: SealedMessageBody
   }>,
   options: Readonly<{ clock?: () => string }> = {}
 ): Promise<{ leadTurn: ReturnType<typeof receipt>; triggerMessageId: string }> {
   const requestedModelSelections = parseRequestedRoleModelSelections(input.requestedModelSelections)
   const requestedFundingSource = parseRequestedPayer(input.requestedPayer)?.fundingSource ?? null
+  const promptSealed = input.promptSealed
+  if (
+    promptSealed &&
+    (!isSealedMessageBody(promptSealed) ||
+      promptSealed.field !== 'prompt' ||
+      promptSealed.messageId === input.triggerMessageId)
+  )
+    throw new Error('Invalid lead turn')
+  const askedAgentId = promptSealed ? input.expectedAgentId : undefined
   const clock = options.clock ?? liveLeadClock
   return database.transaction(async (tx) => {
     // Canonical lock order: CHANNEL before claims, everywhere. The human
@@ -998,10 +1045,11 @@ export async function admitAddressedLeadTurn(
       principal,
       true,
       clock,
-      input.expectedAgentId
+      input.expectedAgentId,
+      askedAgentId
     )
     const [trigger] = await tx
-      .select({ id: messages.id })
+      .select({ id: messages.id, bodySealed: messages.bodySealed })
       .from(messages)
       .where(
         and(
@@ -1014,11 +1062,38 @@ export async function admitAddressedLeadTurn(
       .limit(1)
       .for('share')
     if (!trigger) throw new Error('Lead turn unavailable')
-    await assertGroupLeadFreshness(tx, workspaceId, channelId, principal, authority, clock)
+    // The second seal is of this message, for the same workspace's machines.
+    if (promptSealed && trigger.bodySealed?.workspaceId !== promptSealed.workspaceId)
+      throw new Error('Lead turn unavailable')
+    // Its id is new: one that names a message, or another turn's prompt (a unique index), would
+    // make the machine refuse that other turn.
+    if (promptSealed) {
+      const [taken] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.id, promptSealed.messageId))
+        .limit(1)
+      if (taken) throw new Error('Lead turn unavailable')
+    }
+    const ofThisAgent = and(
+      eq(leadTurnIntents.messageId, trigger.id),
+      eq(leadTurnIntents.agentId, authority.agentId)
+    )
+    const fresh = () =>
+      assertGroupLeadFreshness(
+        tx,
+        workspaceId,
+        channelId,
+        principal,
+        authority,
+        clock,
+        askedAgentId
+      )
+    await fresh()
     const [existing] = await tx
-      .select()
+      .select(leadTurnIntentColumns)
       .from(leadTurnIntents)
-      .where(eq(leadTurnIntents.messageId, trigger.id))
+      .where(ofThisAgent)
     if (existing) {
       assertPinned(existing, authority)
       assertSameModelSelections(existing, requestedModelSelections, requestedFundingSource)
@@ -1039,7 +1114,7 @@ export async function admitAddressedLeadTurn(
           .returning({ id: addressedAgentTurns.id })
         if (!rebound[0]) throw new Error('Lead turn unavailable')
       }
-      await assertGroupLeadFreshness(tx, workspaceId, channelId, principal, authority, clock)
+      await fresh()
       return { leadTurn: receipt(existing), triggerMessageId: trigger.id }
     }
     const id = randomUUID()
@@ -1051,6 +1126,7 @@ export async function admitAddressedLeadTurn(
         dispatchKey: `lead-turn:${id}`,
         requestedModelSelections: requestedModelSelections ?? null,
         requestedFundingSource,
+        promptSealed: promptSealed ?? null,
         messageId: trigger.id,
         workspaceId,
         channelId,
@@ -1059,7 +1135,7 @@ export async function admitAddressedLeadTurn(
       .returning()
     const intent =
       inserted ??
-      (await tx.select().from(leadTurnIntents).where(eq(leadTurnIntents.messageId, trigger.id)))[0]
+      (await tx.select(leadTurnIntentColumns).from(leadTurnIntents).where(ofThisAgent))[0]
     if (!intent) throw new Error('Lead turn unavailable')
     assertPinned(intent, authority)
     // A concurrent first admission won the insert: it must have asked for the same choices.
@@ -1082,7 +1158,7 @@ export async function admitAddressedLeadTurn(
         .returning({ id: addressedAgentTurns.id })
       if (!bound[0]) throw new Error('Lead turn unavailable')
     }
-    await assertGroupLeadFreshness(tx, workspaceId, channelId, principal, authority, clock)
+    await fresh()
     return { leadTurn: receipt(intent), triggerMessageId: trigger.id }
   })
 }
@@ -1124,11 +1200,17 @@ export async function getLeadTurnForUser(
       .for('share')
     if (!liveMessage) throw new Error('Lead turn unavailable')
     const [intent] = await tx
-      .select()
+      .select(leadTurnIntentColumns)
       .from(leadTurnIntents)
       .where(
         and(eq(leadTurnIntents.messageId, messageId), eq(leadTurnIntents.workspaceId, workspaceId))
       )
+      // A group message may have asked several Agents: the lead's turn stands for the message.
+      .orderBy(
+        sql`(${leadTurnIntents.promptMessageId} is not null)`,
+        asc(leadTurnIntents.createdAt)
+      )
+      .limit(1)
     if (!intent) return null
     // A dispatched run is read, bound and cancelled under the profile it was admitted with.
     assertHistoricalIntent(
@@ -1149,7 +1231,7 @@ export async function getLeadTurnForUser(
  */
 async function reloadIntentUnderLock(tx: AgentHqTransaction, workspaceId: string, scoped: Intent) {
   const [current] = await tx
-    .select()
+    .select(leadTurnIntentColumns)
     .from(leadTurnIntents)
     .where(and(eq(leadTurnIntents.id, scoped.id), eq(leadTurnIntents.workspaceId, workspaceId)))
   if (
@@ -1209,12 +1291,21 @@ export async function withAuthorizedLeadTurn<T>(
 ) {
   return database.transaction(async (tx) => {
     const [scoped] = await tx
-      .select()
+      .select(leadTurnIntentColumns)
       .from(leadTurnIntents)
       .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
     if (!scoped || (mutation && scoped.actorUserId !== principal.userId))
       throw new Error('Lead turn unavailable')
-    const authority = await lockAuthority(tx, workspaceId, scoped.channelId, principal, mutation)
+    const authority = await lockAuthority(
+      tx,
+      workspaceId,
+      scoped.channelId,
+      principal,
+      mutation,
+      liveLeadClock,
+      undefined,
+      askedAgentOf(scoped)
+    )
     // The row above was read before the authority lock was granted, so a rollback fence committed
     // while this transaction waited is not in it. Everything below uses the row read under the lock.
     const intent = await reloadIntentUnderLock(tx, workspaceId, scoped)
@@ -1304,7 +1395,7 @@ export async function withHistoricalLeadTurn<T>(
 ) {
   return database.transaction(async (tx) => {
     const [scoped] = await tx
-      .select()
+      .select(leadTurnIntentColumns)
       .from(leadTurnIntents)
       .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
     if (!scoped || (purpose === 'cancel' && scoped.actorUserId !== principal.userId))
@@ -1315,7 +1406,8 @@ export async function withHistoricalLeadTurn<T>(
       scoped.channelId,
       principal,
       purpose,
-      scoped.actorUserId
+      scoped.actorUserId,
+      askedAgentOf(scoped)
     )
     // Reload under the channel lock: a rollback fence committed while this transaction waited for
     // it must be visible to everything the operation reports.
@@ -1384,7 +1476,7 @@ export async function readDirectLeadTurnAtOnce(
   )
   const [row] = await database
     .select({
-      intent: leadTurnIntents,
+      intent: leadTurnIntentColumns,
       runtime: leadTurnRuntime,
       agent: agents,
       channelVersion: channels.version,
@@ -1425,9 +1517,7 @@ export async function readDirectLeadTurnAtOnce(
       and(
         eq(agents.id, channels.agentId),
         eq(agents.workspaceId, workspaces.id),
-        eq(agents.isWorkspaceLead, true),
-        eq(agents.lifecycleState, 'active'),
-        isNull(agents.projectId)
+        takesDirectTurns()
       )
     )
     .innerJoin(
@@ -1507,7 +1597,7 @@ async function readGroupLeadTurnAtOnce(
 ) {
   const [row] = await database
     .select({
-      intent: leadTurnIntents,
+      intent: leadTurnIntentColumns,
       runtime: leadTurnRuntime,
       controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
       sequence: messages.sequence,
@@ -1637,9 +1727,7 @@ export function directDispatchedTurnProof(
           eq(agents.id, leadTurnIntents.agentId),
           eq(agents.controlPlaneAgentId, leadTurnIntents.controlPlaneAgentId),
           eq(agents.workspaceId, workspaces.id),
-          eq(agents.isWorkspaceLead, true),
-          eq(agents.lifecycleState, 'active'),
-          isNull(agents.projectId)
+          takesDirectTurns()
         )
       )
       .innerJoin(
@@ -1669,8 +1757,8 @@ export function directDispatchedTurnProof(
  * The `bind` proof of `withHistoricalLeadTurn` for a dispatched turn in an active group, as the
  * condition of the one statement that records what its machine observed. In a group `bind` asks what
  * an effect does (`lockAuthority` with every audience member still in the workspace), of the turn's
- * own actor: their admission in force, the one effective lead the turn is pinned to, and the version,
- * visibility and audience it was admitted with. One statement sees one instant of the database, so a
+ * own actor: their admission in force, the one effective lead (or the other Agent they asked) the turn
+ * is pinned to, and the version, visibility and audience it was admitted with. One statement sees one instant of the database, so a
  * revocation orders before or after it.
  *
  * It only ever says yes, and only where the full proof would: a group in a project, a turn on a
@@ -1721,7 +1809,15 @@ export function groupDispatchedTurnProof(
         and(
           eq(agents.id, leadTurnIntents.agentId),
           eq(agents.controlPlaneAgentId, leadTurnIntents.controlPlaneAgentId),
-          eq(agents.isWorkspaceLead, true),
+          or(
+            eq(agents.isWorkspaceLead, true),
+            // Another Agent the person asked, with a prompt of its own (`askedAgentOf`).
+            and(
+              isNotNull(leadTurnIntents.promptMessageId),
+              eq(agents.workspaceId, workspaces.id),
+              runsOnDevice
+            )
+          ),
           eq(agents.lifecycleState, 'active'),
           isNull(agents.projectId)
         )
@@ -1748,7 +1844,7 @@ export function groupDispatchedTurnProof(
           sql`not exists (select 1 from ${channelParticipants} where ${inGroup} and ${channelParticipants.userId} is not null and not exists (select 1 from ${workspaceMemberships} audience_member where audience_member.workspace_id = ${channels.workspaceId} and audience_member.user_id = ${channelParticipants.userId}))`,
           sql`exists (select 1 from ${groupAdmissions} where ${admitted} and ${groupAdmissions.userId} = ${principal.userId} and ${admissionInForceCondition('user', now)})`,
           sql`exists (select 1 from ${groupAdmissions} where ${admitted} and ${groupAdmissions.agentId} = ${agents.id} and ${admissionInForceCondition('agent', now)})`,
-          sql`not exists (select 1 from ${groupAdmissions} where ${admitted} and ${groupAdmissions.agentId} <> ${agents.id} and exists (select 1 from ${agents} other_lead where other_lead.id = ${groupAdmissions.agentId} and other_lead.is_workspace_lead))`
+          sql`(not ${agents.isWorkspaceLead} or ${agents.workspaceId} = ${workspaces.id} or not exists (select 1 from ${groupAdmissions} where ${admitted} and ${groupAdmissions.agentId} <> ${agents.id} and exists (select 1 from ${agents} other_lead where other_lead.id = ${groupAdmissions.agentId} and other_lead.is_workspace_lead)))`
         )
       )
   )
@@ -1773,8 +1869,8 @@ export async function getLatestLeadTurnForChannel(
 }
 
 /**
- * Whether a channel is the reader's own active direct conversation with an Agent that is not the
- * workspace lead. Only the lead takes lead turns, so that conversation has none to list. Anything
+ * Whether a channel is the reader's own active direct conversation with an Agent that takes no turns
+ * on a machine (one that lives with a provider, say), so that conversation has none to list. Anything
  * else (an outsider, a hidden project's topic, a task or group channel) is refused as before.
  */
 async function isOwnDirectConversationWithoutLead(
@@ -1784,7 +1880,7 @@ async function isOwnDirectConversationWithoutLead(
   principal: UserPrincipalRef
 ): Promise<boolean> {
   const [row] = await tx
-    .select({ projectId: channels.projectId, isWorkspaceLead: agents.isWorkspaceLead })
+    .select({ projectId: channels.projectId, takesTurns: runsTurns })
     .from(channels)
     .innerJoin(
       workspaces,
@@ -1816,7 +1912,7 @@ async function isOwnDirectConversationWithoutLead(
         isNull(channels.taskId)
       )
     )
-  if (!row || row.isWorkspaceLead) return false
+  if (!row || row.takesTurns) return false
   if (!row.projectId) return true
   const scope = await resolveProjectAccessScope(tx, workspaceId, principal.userId)
   return !!scope && canReadProject(scope, row.projectId)
@@ -1909,11 +2005,12 @@ export async function recentDirectLeadTurnsAtOnce(
     ? await database
         .select({
           agent: agents,
+          takesTurns: runsTurns,
           channelId: channels.id,
           channelVersion: channels.version,
           channelVisibility: channels.visibility,
           controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
-          intent: leadTurnIntents,
+          intent: leadTurnIntentColumns,
           participants: sql<
             readonly string[]
           >`(select coalesce(jsonb_agg(case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end), '[]'::jsonb) from ${channelParticipants} where ${channelParticipants.workspaceId} = ${channels.workspaceId} and ${channelParticipants.channelId} = ${channels.id})`,
@@ -1981,15 +2078,15 @@ export async function recentDirectLeadTurnsAtOnce(
   >()
   const left = new Set<string>()
   const unproven = new Set<string>()
-  for (const { agent, channelId, intent, projectId, sequence, ...row } of rows) {
+  for (const { agent, channelId, intent, projectId, sequence, takesTurns, ...row } of rows) {
     if (left.has(channelId)) continue
     const audience = row.participants.toSorted()
     const runtime = row.runtime ?? undefined
     const readable = () => {
       if (!audience.includes(`user:${principal.userId}`)) return false
       if (projectId && !(scope && canReadProject(scope, projectId))) return false
-      // Only the lead takes lead turns: the reader's own chat with another Agent lists none.
-      if (!agent.isWorkspaceLead) return allowOwnDirectWithoutLead
+      // The reader's own chat with an Agent that takes no turns lists none.
+      if (!takesTurns) return allowOwnDirectWithoutLead
       if (
         agent.lifecycleState !== 'active' ||
         agent.projectId ||
@@ -2034,8 +2131,7 @@ export async function recentDirectLeadTurnsAtOnce(
     const { controlPlaneWorkspaceId, refused } = row
     const entry = proven.get(channelId) ?? { controlPlaneWorkspaceId, turns: [] }
     proven.set(channelId, entry)
-    if (intent && agent.isWorkspaceLead)
-      entry.turns.push({ intent, refused, runtime, sequence: sequence! })
+    if (intent && takesTurns) entry.turns.push({ intent, refused, runtime, sequence: sequence! })
   }
   // It waits behind nothing: an ended turn is not where its conversation is.
   for (const channelId of unproven)
@@ -2516,7 +2612,7 @@ export async function proveHistoricalLeadTurnReads(
   const intents = new Map(
     (
       await tx
-        .select()
+        .select(leadTurnIntentColumns)
         .from(leadTurnIntents)
         .where(and(eq(leadTurnIntents.workspaceId, workspaceId), inArray(leadTurnIntents.id, ids)))
     ).map((intent) => [intent.id, intent])

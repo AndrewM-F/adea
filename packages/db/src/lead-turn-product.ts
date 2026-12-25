@@ -12,6 +12,7 @@ import { leadTurnIntents } from './schema/lead-turns'
 import { agents } from './schema/agents'
 import { channels } from './schema/conversations'
 import { workspaces } from './schema/workspaces'
+import { hostMessageId } from './turn-agents'
 
 /**
  * Private canonical product evidence. This is not runtime, funding or transport authority.
@@ -36,8 +37,13 @@ export type CurrentLeadTurnProduct = Readonly<{
   conversationProjectId: string | null
   /** Whether the conversation is a group, whose readers may each see a different part of it. */
   inGroup: boolean
+  /** Whether the turn is one of a group's other Agents, not its lead. */
+  ownPrompt: boolean
   audience: readonly string[]
+  /** The id the prompt is sealed for, which names the turn on its machine. */
   messageId: string
+  /** The message that asked; the same as `messageId` except for a group's other Agents. */
+  triggerMessageId: string
   messageVersion: number
   actorUserId: string
   agentId: string
@@ -102,7 +108,16 @@ export async function withCurrentLeadTurnProduct<T>(
           .from(channels)
           .where(eq(channels.id, intent.channelId))
           .limit(1)
-        const sealedPrompt = leadSealedPrompt(message)
+        // Only this hand-over needs the prompt itself; the intent row leaves it out.
+        const [own] = intent.promptMessageId
+          ? await _locked
+              .select({ promptSealed: leadTurnIntents.promptSealed })
+              .from(leadTurnIntents)
+              .where(eq(leadTurnIntents.id, intent.id))
+          : []
+        const sealedPrompt = intent.promptMessageId
+          ? ownSealedPrompt(own?.promptSealed ?? null, message)
+          : leadSealedPrompt(message)
         if (
           !agent ||
           !channel ||
@@ -135,8 +150,10 @@ export async function withCurrentLeadTurnProduct<T>(
             channelVisibility: intent.channelVisibility as 'workspace' | 'participants',
             conversationProjectId: channel.projectId,
             inGroup: channel.kind === 'group',
+            ownPrompt: intent.promptMessageId !== null,
             audience: Object.freeze([...intent.audience]),
-            messageId: message.id,
+            messageId: hostMessageId(intent),
+            triggerMessageId: message.id,
             messageVersion: message.version,
             actorUserId: intent.actorUserId,
             agentId: intent.agentId,
@@ -173,6 +190,17 @@ export function readCurrentLeadTurnProduct(
     intentId,
     async (product) => product
   )
+}
+
+/** The message's prompt as sealed again for one turn. */
+function ownSealedPrompt(
+  own: SealedMessageBody | null,
+  message: Readonly<{ id: string; bodySealed: SealedMessageBody | null }>
+): SealedMessageBody | undefined {
+  // The message must still be a prompt that asked: its own seal says so.
+  return leadSealedPrompt(message) && own && isSealedMessageBody(own) && own.field === 'prompt'
+    ? own
+    : undefined
 }
 
 /**

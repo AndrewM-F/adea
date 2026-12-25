@@ -55,11 +55,13 @@ type RelayLeadHandover = Readonly<{
    * session there.
    */
   conversationRef?: string
+  /** The message that asked, when the turn runs under an id of its own (a group's other Agent). */
+  triggerMessageId?: string
 }>
 /**
  * Composes a turn's `lead-context/v1` JSON on this session, from what its person may read: for a
  * group turn, the group's recent messages and who is in it (see `composeGroupLeadContext`). The
- * prompt's message id names the conversation; undefined leaves the context out.
+ * message that asked names the conversation; undefined leaves the context out.
  */
 export type RelayLeadContextSource = (
   turn: Readonly<{ intentId: string; messageId: string }>
@@ -81,7 +83,13 @@ const besideOf = (
       : {}),
     ...(handover.conversationRef ? { conversationRef: handover.conversationRef } : {}),
     ...(leadContext && messageId && handover.conversationRef
-      ? { leadContext: () => leadContext({ intentId: handover.intent.intentId, messageId }) }
+      ? {
+          leadContext: () =>
+            leadContext({
+              intentId: handover.intent.intentId,
+              messageId: handover.triggerMessageId ?? messageId,
+            }),
+        }
       : {}),
   }
 }
@@ -296,7 +304,14 @@ export function createRelayLeadTurn(options: {
    * status read (field `memory-proposals` under the turn's prompt message), for the person's review.
    */
   onMemoryProposals?: (
-    input: Readonly<{ intentId: string; messageId: string; seal: RelayMemoryProposalsSeal }>
+    input: Readonly<{
+      intentId: string
+      /** The id the seal is bound to. */
+      messageId: string
+      /** The message that asked, when it is another. */
+      triggerMessageId?: string
+      seal: RelayMemoryProposalsSeal
+    }>
   ) => Promise<unknown> | unknown
   /**
    * Records every poll, changed or not: for a record kept on this computer, which costs no hosted
@@ -700,7 +715,14 @@ export function createRelayLeadTurn(options: {
         const seal = memoryProposals
         // Filed beside the turn, never in its way: a filing that fails is tried at the next read.
         void Promise.resolve()
-          .then(() => options.onMemoryProposals!({ intentId, messageId: current.messageId, seal }))
+          .then(() =>
+            options.onMemoryProposals!({
+              intentId,
+              messageId: current.messageId,
+              ...(current.triggerMessageId ? { triggerMessageId: current.triggerMessageId } : {}),
+              seal,
+            })
+          )
           .catch(() => undefined)
       }
       return recorded

@@ -58,6 +58,26 @@ describe('addressed turn body', () => {
       expect(parseAddressedTurnBody({ ...valid, requestedPayer })).toBeNull()
   })
 
+  test('takes the message’s prompt sealed again for the Agent, and no other seal', () => {
+    const promptSealed = {
+      workspaceId: 'wsp_1',
+      messageId: '0b7d9f6e-3f5a-4c0e-9d6a-1f2e3d4c5b6a',
+      field: 'prompt',
+      ckv: 1,
+      nonce: 'n'.repeat(16),
+      ciphertext: 'c2VhbGVk',
+    }
+    expect(parseAddressedTurnBody({ ...valid, promptSealed })).toMatchObject({ promptSealed })
+    for (const bad of [
+      null,
+      'text',
+      { ...promptSealed, field: 'body' },
+      { ...promptSealed, messageId: 'not-a-message' },
+      { ...promptSealed, bodyText: 'readable' },
+    ])
+      expect(parseAddressedTurnBody({ ...valid, promptSealed: bad })).toBeNull()
+  })
+
   test('refuses malformed ids and revisions', () => {
     for (const bad of [
       { agentId: 'x' },

@@ -112,6 +112,20 @@ export function groupParticipants(input: {
   return roster
 }
 
+/**
+ * Why an Agent of a signed-in group stays silent when it is asked, or null when it answers: the lead,
+ * an Agent that lives with a provider and one that runs on this workspace's machines all do.
+ */
+export function silentAgentReason(agent: AgentSummary | undefined, workspaceId: string) {
+  if (!agent || agent.workspaceId !== workspaceId)
+    return 'It belongs to another workspace, so it can’t answer here.'
+  if (agent.lifecycleState !== 'active') return 'It is not active, so it can’t answer.'
+  if (agent.isWorkspaceLead || agent.external || agent.runsLeadTurns) return null
+  return agent.projectId
+    ? 'It works only in its project, so it can’t answer in a group.'
+    : 'Its profile doesn’t run on your machines, so it can’t answer.'
+}
+
 export type AddressingMode = Readonly<{
   kind: 'none' | 'single' | 'several'
   label: string

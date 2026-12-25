@@ -28,13 +28,22 @@ const group = {
 function fakeClient(
   channel: object,
   memory: { text: string; unreadable?: boolean }[] = [],
-  calls: unknown[][] = []
+  calls: unknown[][] = [],
+  agents: object[] = []
 ) {
   return {
     getMessage: async (_workspaceId: string, messageId: string) => ({
       message: { id: messageId, channelId: (channel as Channel).id, sender: { kind: 'user' } },
     }),
     getChannel: async () => ({ channel }),
+    listAgents: async () => {
+      calls.push(['agents'])
+      return agents
+    },
+    listAddressedTurns: async () => ({
+      nextAfter: null,
+      turns: [{ agentId: 'agt_3', leadTurnIntentId: 'int_asked' }],
+    }),
     listAgentMemory: async (_workspaceId: string, agentId: string) => {
       calls.push(['list', agentId])
       return { memory, proposals: [] }
@@ -44,6 +53,15 @@ function fakeClient(
       return 1
     },
   } as unknown as AgentMemoryRelayClient
+}
+
+/** The instructions the direct chat of `agent` carries. */
+async function instructionsFor(agent: object, calls: unknown[][]) {
+  const context = await withAgentMemoryContext({
+    client: fakeClient({ ...direct, agentId: 'agt_named' }, [], calls, [agent]),
+    workspaceId: 'ws_1',
+  })({ messageId: 'msg_1' } as never)
+  return context && (JSON.parse(context) as { instructions: string }).instructions
 }
 
 describe('signed-in Agent memory on the relay (adea#440)', () => {
@@ -70,7 +88,7 @@ describe('signed-in Agent memory on the relay (adea#440)', () => {
     const context = JSON.parse((await source({ messageId: 'msg_1' } as never))!)
     expect(context.schemaVersion).toBe('lead-context/v1')
     expect(context.instructions).toContain('- Prefers tea')
-    expect(calls).toEqual([['list', 'agt_1']])
+    expect(calls).toEqual([['agents'], ['list', 'agt_1']])
 
     const groupCalls: unknown[][] = []
     const inGroup = withAgentMemoryContext({
@@ -79,6 +97,41 @@ describe('signed-in Agent memory on the relay (adea#440)', () => {
     })
     expect(await inGroup({ messageId: 'msg_2' } as never)).toBeUndefined()
     expect(groupCalls).toEqual([])
+  })
+
+  test('an Agent the person created is told its name; the lead is read once and told nothing', async () => {
+    expect(await instructionsFor({ id: 'agt_named', name: ' Ada\n' }, [])).toBe(
+      'You are Ada, an agent the person created in ADEA. Answer as Ada.'
+    )
+    const lead = { id: 'agt_named', name: 'Octy', isWorkspaceLead: true }
+    const calls: unknown[][] = []
+    expect(await instructionsFor(lead, calls)).toBeUndefined()
+    expect(await instructionsFor(lead, calls)).toBeUndefined()
+    expect(calls.filter(([name]) => name === 'agents')).toHaveLength(1)
+  })
+
+  test('what a group’s other Agent proposed is filed for it, from the message that asked', async () => {
+    const calls: unknown[][] = []
+    const read: string[] = []
+    const client = fakeClient({ ...group, agentId: 'agt_2' }, [], calls)
+    const filed = await fileAgentMemoryProposals({
+      client: {
+        ...client,
+        getMessage: async (workspaceId, messageId) => {
+          read.push(messageId)
+          return client.getMessage(workspaceId, messageId)
+        },
+      },
+      workspaceId: 'ws_files',
+      content: { openField: async () => JSON.stringify([{ key: 'tea', text: 'Prefers tea' }]) },
+      intentId: 'int_asked',
+      messageId: 'msg_host',
+      triggerMessageId: 'msg_asked_by',
+      seal: { ckv: 1, nonce: 'n', ciphertext: 'c' },
+    })
+    expect(filed).toBe(1)
+    expect(read).toEqual(['msg_asked_by'])
+    expect(calls[0]!.slice(0, 3)).toEqual(['propose', 'ws_files', 'agt_3'])
   })
 
   test('a completed turn files its opened proposals once', async () => {

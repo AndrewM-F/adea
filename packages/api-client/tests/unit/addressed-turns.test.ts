@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { AgentHqApiClient } from '../../src'
+import { AgentHqApiClient, MachineNotConnectedError } from '../../src'
+import { machineContent, sealed } from '../fixtures/machine-content'
 
 function clientRecording() {
   const seen: Request[] = []
@@ -49,6 +50,27 @@ test('a sender reads an explicit request by exact message selector', async () =>
   expect(seen[0]!.method).toBe('GET')
   expect(url.pathname).toBe('/api/v1/workspaces/ws/channels/ch/turns')
   expect(url.searchParams.get('requestMessageId')).toBe('message/1')
+})
+
+test('a message’s prompt is sealed again under an id of its own for each Agent', async () => {
+  const seen: string[] = []
+  const client = new AgentHqApiClient({
+    baseUrl: '/api',
+    fetchImpl: async (input) => {
+      seen.push(String(input))
+      return Response.json({ message: { id: 'm1', bodySealed: sealed('m1', 'Ask Ada') } })
+    },
+  })
+  // Without the workspace's key nothing can be sealed, and nothing is read.
+  await expect(client.sealAgentPrompt('ws', 'm1')).rejects.toBeInstanceOf(MachineNotConnectedError)
+  expect(seen).toEqual([])
+  client.useMachineContent('ws', machineContent)
+  const [ada, ben] = [
+    await client.sealAgentPrompt('ws', 'm1'),
+    await client.sealAgentPrompt('ws', 'm1'),
+  ]
+  expect(ada).toEqual(sealed(ada.messageId, 'Ask Ada'))
+  expect(new Set(['m1', ada.messageId, ben.messageId]).size).toBe(3)
 })
 
 const respond = (body: unknown) =>
