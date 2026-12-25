@@ -1,8 +1,9 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  createBootClient,
   HEAD_ORDER_SCRIPT,
   insertHeadScripts,
   serveDesktopClient,
@@ -227,4 +228,86 @@ test('answers a missing hashed asset 404 instead of the document', async () => {
     client
   )
   expect(missing.status).toBe(404)
+})
+
+const starting = await mkdtemp(join(tmpdir(), 'starting-desktop-client-'))
+await mkdir(join(starting, 'assets'), { recursive: true })
+await writeFile(
+  join(starting, 'index.html'),
+  '<html><head><meta name="a"></head><body>b</body></html>'
+)
+await writeFile(join(starting, 'assets/app-1.js'), 'app()')
+afterAll(() => rm(starting, { recursive: true, force: true }))
+const windowDocument = { 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' }
+
+describe('while the shell is starting', () => {
+  const start = () => {
+    const boot = Promise.withResolvers<void>()
+    let made = 0
+    const serve = createBootClient({
+      clientRoot: starting,
+      ready: boot.promise,
+      isWindowDocument: (request) => request.headers.get('sec-fetch-dest') === 'document',
+      launchScript: () => `token=${++made}`,
+    })
+    const get = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
+      serve(new Request(`http://localhost${path}`, { headers, method }))
+    return { boot, get }
+  }
+
+  test('sends the built files at once', async () => {
+    const { get } = start()
+    expect(await (await get('/assets/app-1.js'))?.text()).toBe('app()')
+    expect((await get('/assets/app-2.js'))?.status).toBe(404)
+  })
+
+  test('sends the window document at once and holds its launch script until the boot is done', async () => {
+    const { boot, get } = start()
+    const document = await get('/', windowDocument)
+    expect(document?.headers.get('cache-control')).toBe('no-store')
+    const html = await document!.text()
+    const address =
+      /<script src="(\/__adea\/launch\.js\?document=[\w-]{36})"><\/script><script src="\/__adea\/bridge\.js"><\/script><\/head><body>b<\/body>/
+    const launch = address.exec(html)?.[1]
+    expect(launch).toBeDefined()
+
+    const own = { 'sec-fetch-dest': 'script', 'sec-fetch-site': 'same-origin' }
+    let sent = false
+    const script = get(launch!, own).then((response) => {
+      sent = true
+      return response
+    })
+    await Bun.sleep(5)
+    expect(sent).toBe(false)
+    boot.resolve()
+    const response = await script
+    expect(await response?.text()).toBe('token=1')
+    expect(response?.headers.get('cache-control')).toBe('no-store')
+    // The engine may ask twice (preload, then parse); the page still gets the one bootstrap.
+    expect(await (await get(launch!, own))?.text()).toBe('token=1')
+
+    // Nothing but the window's own script element is given it.
+    for (const headers of [
+      {},
+      { ...own, 'sec-fetch-site': 'cross-site' },
+      { ...own, 'sec-fetch-dest': 'empty' },
+    ])
+      expect((await get(launch!, headers))?.status).toBe(404)
+    expect((await get('/__adea/launch.js?document=guess', own))?.status).toBe(404)
+  })
+
+  for (const [name, path, headers, method] of [
+    ['the bridge', '/__adea/bridge.js', {}, 'GET'],
+    ['a cloud call', '/api/session', {}, 'GET'],
+    ['an installed app', '/__apps/notes/1/index.js', {}, 'GET'],
+    ['a page request without fetch metadata', '/', {}, 'GET'],
+    ['a framed page', '/', { 'sec-fetch-dest': 'iframe' }, 'GET'],
+    ['another window', '/?window=2', windowDocument, 'GET'],
+    ['a framed file', '/assets/app-1.js', { 'sec-fetch-dest': 'iframe' }, 'GET'],
+    ['a write', '/assets/app-1.js', {}, 'POST'],
+  ] as const) {
+    test(`leaves ${name} for the finished shell`, async () => {
+      expect(await start().get(path, headers, method)).toBeUndefined()
+    })
+  }
 })

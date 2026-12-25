@@ -73,6 +73,15 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure> {
     yield* hostSync(() =>
       writeFileSync(join(clientRoot, DESKTOP_TARGET_FILE), serializeDesktopTarget(target))
     )
+    const preloadStatus = yield* runStepEffect(
+      'bun',
+      ['scripts/desktop/desktop-preloads.ts', 'apps/web/dist-desktop/client'],
+      { cwd: repositoryRoot }
+    )
+    if (preloadStatus !== 0) {
+      process.exitCode = preloadStatus
+      return
+    }
     const simStatus = yield* runStepEffect(
       'node',
       ['scripts/checks/check-desktop-sim-payload.ts', '--client', 'apps/web/dist-desktop/client'],

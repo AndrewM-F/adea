@@ -65,6 +65,65 @@ export async function serveDesktopClient(
   })
 }
 
+/** Folders that hold only the client's own built files, the same for every launch. */
+const STATIC_CLIENT_PATH = /^\/(?:assets|fonts|themes)\/[\w./-]+\.(?:js|css|woff2?|ttf|wasm)$/
+
+/** The script a document sent during the boot waits for (createBootClient). */
+export const BOOT_LAUNCH_PATH = '/__adea/launch.js'
+
+/**
+ * Serves the window while the shell is still starting. The browser engine asks for its first
+ * document long before the credential stores, the updater and the Dev Runtime host are ready, and
+ * none of them has a say in the client's built files, so holding those back only made the window
+ * start loading them later.
+ *
+ * The first document goes out whole, so the engine opens its page, fetches the client and compiles
+ * it while the boot runs. The values only the finished shell knows (`launchScript`: the one-time
+ * launch bootstrap and the sign-in callback) follow in a script at the end of its head, which the
+ * page stops at, ahead of the bridge and the app's own scripts, until `ready` resolves.
+ *
+ * That script is as private as the inline one it replaces: its address carries a random id that
+ * only a document load of the app window receives, and only that window's origin may load it.
+ */
+export function createBootClient(options: {
+  clientRoot: string
+  ready: Promise<void>
+  /** Whether this document load is the app window's own (it may hold the launch bootstrap). */
+  isWindowDocument: (request: Request) => boolean
+  launchScript: () => string
+}): (request: Request) => Promise<Response | undefined> {
+  const { clientRoot, ready } = options
+  // One script per document sent, made once: the bootstrap in it is single-use.
+  const launches = new Map<string, Promise<string>>()
+  return async (request) => {
+    if (request.method !== 'GET') return undefined
+    const url = new URL(request.url)
+    const dest = request.headers.get('sec-fetch-dest')
+    if (url.pathname === BOOT_LAUNCH_PATH) {
+      const script = launches.get(url.searchParams.get('document') ?? '')
+      const allowed = dest === 'script' && request.headers.get('sec-fetch-site') === 'same-origin'
+      if (!script || !allowed)
+        return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
+      return new Response(await script, {
+        headers: { 'content-type': 'text/javascript', 'cache-control': 'no-store' },
+      })
+    }
+    if (STATIC_CLIENT_PATH.test(url.pathname))
+      return dest === 'iframe' || dest === 'frame'
+        ? undefined
+        : await serveDesktopClient(request, clientRoot)
+    if (url.pathname !== '/' || url.search || !options.isWindowDocument(request)) return undefined
+    return serveDesktopClient(request, clientRoot, (html) => {
+      const id = crypto.randomUUID()
+      launches.set(id, ready.then(options.launchScript))
+      return insertHeadScripts(
+        html,
+        `<script src="${BOOT_LAUNCH_PATH}?document=${id}"></script><script src="/__adea/bridge.js"></script>`
+      )
+    })
+  }
+}
+
 /**
  * Adds the shell's own scripts to a served document, last in its `<head>`. Solid hydrates the
  * prerendered document shell by walking `<head>` from its first child, so a node put ahead of

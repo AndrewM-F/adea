@@ -8,7 +8,12 @@ import {
 } from '../app-packages/host'
 import { allowOpaqueFrame, isFramedPageRequest } from '../app-packages/frame'
 import { defaultPersonalAppsRoot } from '../app-packages/personal-apps'
-import { insertHeadScripts, serveDesktopClient } from '../client-assets'
+import {
+  BOOT_LAUNCH_PATH,
+  createBootClient,
+  insertHeadScripts,
+  serveDesktopClient,
+} from '../client-assets'
 import {
   proxyClientDevRequest,
   resolveClientDevOrigin,
@@ -358,6 +363,12 @@ const CLIENT_ROOT =
   (existsSync(join(import.meta.dir, '../client'))
     ? join(import.meta.dir, '../client')
     : join(import.meta.dir, '../../../../web/dist-desktop/client'))
+// The developer app (`bun run desktop:live`): the UI comes from a Vite dev server
+// instead of the built client. Refused for a release build.
+const CLIENT_DEV_ORIGIN = resolveClientDevOrigin(
+  process.env.ADEA_CLIENT_DEV_URL,
+  isReleaseDesktopBuild(CLIENT_ROOT)
+)
 // A named profile (ADEA_PROFILE, desktop-profile.ts) refuses to start on the default data directory.
 assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
 // ADEA_DATA_DIR, else the platform's per-user data directory (desktop-profile.ts), the same
@@ -462,11 +473,24 @@ function presentDesktopShellWindow(): void {
 // The window starts here, before the credential store, the updater and the Dev Runtime host:
 // the browser engine takes a second or more to start and request its first document, and the
 // rest of the boot runs in that time. The loopback server binds now so the window has an origin
-// to load, and it holds every request until the boot below has finished (bootComplete, at the
-// end of this module).
+// to load. Until the boot below has finished (bootComplete, at the end of this module) it sends
+// only the client's built files (createBootClient) and holds every other request.
 let bootComplete: () => void = () => {}
 const bootReady = new Promise<void>((resolve) => {
   bootComplete = resolve
+})
+let booted = false
+// The gateway exists before the Dev Runtime host does: from then on the page can run its own code,
+// up to its first call to the shell.
+let gatewayComplete: () => void = () => {}
+const gatewayReady = new Promise<void>((resolve) => {
+  gatewayComplete = resolve
+})
+const bootClient = createBootClient({
+  clientRoot: CLIENT_ROOT,
+  ready: gatewayReady,
+  isWindowDocument: shouldInjectBootstrap,
+  launchScript: () => launchScript(gateway.bootstrapToken()),
 })
 // Electrobun activates a BrowserWindow by default. Focus events keep this
 // presentation signal current without polling or querying the OS.
@@ -510,10 +534,16 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
       async fetch(request, bunServer) {
         const url = new URL(request.url)
         startupRequest(url.pathname)
-        // The server and window start before the rest of the boot (see bootReady); every route
-        // below needs the composed shell.
-        await bootReady
         try {
+          // The server and window start before the rest of the boot (see bootReady). The client's
+          // built files need none of it; every route below needs the composed shell.
+          if (!CLIENT_DEV_ORIGIN && (!booted || url.pathname === BOOT_LAUNCH_PATH)) {
+            // The document's launch script waits for the boot, which can outlast the idle timeout.
+            bunServer.timeout(request, 120)
+            const early = await bootClient(request)
+            if (early) return allowOpaqueFrame(request, early)
+          }
+          await (url.pathname === '/__adea/bridge.js' ? gatewayReady : bootReady)
           // Everything under /__adea/* — bridge script, guarded invoke,
           // handshake, events, and the authenticated full-duplex channel —
           // is the M10 boundary's surface.
@@ -783,12 +813,6 @@ const packagedManifest = loadPackagedManifestForEntry(import.meta.dir)
 // The cloud origin the loopback `/api` proxy forwards to: the one the client
 // was built for, from the target record next to it (see cloud-proxy.ts).
 const CLOUD_ORIGIN = resolveCloudOrigin(CLIENT_ROOT)
-// The developer app (`bun run desktop:live`): the UI comes from a Vite dev server
-// instead of the built client. Refused for a release build.
-const CLIENT_DEV_ORIGIN = resolveClientDevOrigin(
-  process.env.ADEA_CLIENT_DEV_URL,
-  isReleaseDesktopBuild(CLIENT_ROOT)
-)
 // The sign-in callback this app receives. The developer app registers `adea-dev://`
 // (electrobun.config.ts), so its sign-in never lands in an installed Adea. A release
 // build always uses `adea://`.
@@ -896,6 +920,52 @@ const accountlessQualificationKeychain = (): DesktopAuthKeychainPort & { problem
   delete: refuseRoamQualificationCredential,
   problem: null,
 })
+// Chat-app bot tokens: one Keychain item per binding on macOS; on Linux one Secret Service item
+// holding them all (token-store.ts), since Bun.secrets reads only accounts declared at boot. Windows
+// stays off: Credential Manager caps an item at 2.5 KB, which eight Slack bindings can pass. Without
+// a store the gateway is off and the Channels rows say this computer is not supported.
+const messagingService = isolatedCredentialServiceName(
+  'com.adea.desktop.messaging',
+  ACTIVE_DESKTOP_PROFILE
+)
+async function createLegacyMessagingSecrets() {
+  return process.platform === 'darwin'
+    ? createSystemKeychainPort({ service: messagingService })
+    : process.platform === 'linux'
+      ? await createPlatformKeychainPort({
+          service: messagingService,
+          accounts: [MESSAGING_TOKENS_ACCOUNT],
+          onWriteFailure: (problem) =>
+            shellLog(`desktop shell: the OS keyring refused a messaging token write (${problem})`),
+        }).then((port) => {
+          if (port.problem === null) return createMessagingTokenStore(port)
+          shellLog(
+            `desktop shell: messaging is off, the OS keyring is unavailable (${port.problem})`
+          )
+          return undefined
+        })
+      : undefined
+}
+function openUsageLimitKeys() {
+  return createPlatformKeychainPort({
+    service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
+    accounts: USAGE_LIMIT_PROVIDERS,
+    onWriteFailure: (problem) =>
+      shellLog(`desktop shell: the OS keyring refused a usage key write (${problem})`),
+  })
+}
+// Opened here, beside the sign-in store below, so the OS keyring answers for all of them at the same
+// time; each is awaited where it is used.
+const openingUsageLimitKeys = agentOwner === 'roam' ? undefined : openUsageLimitKeys()
+const openingMessagingSecrets = agentOwner === 'roam' ? undefined : createLegacyMessagingSecrets()
+// The keys of links to agents that live with a provider (a Grok Bot, an OpenAI dot).
+const openingExternalAgentSecrets =
+  agentOwner === 'roam'
+    ? undefined
+    : createExternalAgentSecrets(
+        isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
+        shellLog
+      )
 const authKeychain =
   agentOwner === 'roam'
     ? accountlessQualificationKeychain()
@@ -1237,41 +1307,8 @@ const directMachines = createDeviceDirectMachines(
 const machineProviderKeys = createDeviceMachineProviderKeys(DATA_DIR, credentialStore, () =>
   opaqueId('crd', Date.now())
 )
-// Chat-app bot tokens: one Keychain item per binding on macOS; on Linux one Secret Service item
-// holding them all (token-store.ts), since Bun.secrets reads only accounts declared at boot. Windows
-// stays off: Credential Manager caps an item at 2.5 KB, which eight Slack bindings can pass. Without
-// a store the gateway is off and the Channels rows say this computer is not supported.
-const messagingService = isolatedCredentialServiceName(
-  'com.adea.desktop.messaging',
-  ACTIVE_DESKTOP_PROFILE
-)
-async function createLegacyMessagingSecrets() {
-  return process.platform === 'darwin'
-    ? createSystemKeychainPort({ service: messagingService })
-    : process.platform === 'linux'
-      ? await createPlatformKeychainPort({
-          service: messagingService,
-          accounts: [MESSAGING_TOKENS_ACCOUNT],
-          onWriteFailure: (problem) =>
-            shellLog(`desktop shell: the OS keyring refused a messaging token write (${problem})`),
-        }).then((port) => {
-          if (port.problem === null) return createMessagingTokenStore(port)
-          shellLog(
-            `desktop shell: messaging is off, the OS keyring is unavailable (${port.problem})`
-          )
-          return undefined
-        })
-      : undefined
-}
-const messagingSecrets = agentOwner === 'roam' ? undefined : await createLegacyMessagingSecrets()
-// The keys of links to agents that live with a provider (a Grok Bot, an OpenAI dot).
-const externalAgentSecrets =
-  agentOwner === 'roam'
-    ? undefined
-    : await createExternalAgentSecrets(
-        isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
-        shellLog
-      )
+const messagingSecrets = await openingMessagingSecrets
+const externalAgentSecrets = await openingExternalAgentSecrets
 function createLegacyLocalAgent() {
   return createDeviceLocalAgent({
     dataDir: DATA_DIR,
@@ -1343,15 +1380,7 @@ try {
 // Pasted keys (OpenCode, a Cursor cookie) live in the OS credential store, never in a file. An
 // isolated run (a named profile or its own data directory) keeps them under its own service, so it
 // never reads, replaces or deletes a key the default install saved.
-const usageLimitKeys =
-  agentOwner === 'roam'
-    ? accountlessQualificationKeychain()
-    : await createPlatformKeychainPort({
-        service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
-        accounts: USAGE_LIMIT_PROVIDERS,
-        onWriteFailure: (problem) =>
-          shellLog(`desktop shell: the OS keyring refused a usage key write (${problem})`),
-      })
+const usageLimitKeys = (await openingUsageLimitKeys) ?? accountlessQualificationKeychain()
 // Separate provider sign-ins a harness can run under (adea#403): each a config home ADEA owns, signed
 // in by the tool's own browser flow. Never the machine's own sign-in, which stays the default.
 const providerProfiles = createProviderProfiles({
@@ -1736,6 +1765,7 @@ const gateway = createChannelGateway({
   invoke,
   shellOrigin: SHELL_ORIGIN,
 })
+gatewayComplete()
 
 announcePromptLink = () => gateway.publish(DESKTOP_PROMPT_LINK_EVENT, null)
 
@@ -2079,6 +2109,8 @@ function recomposeHost(scope = identity.currentScope()): void {
   presentedRuntimeSession.revalidateAfterComposition()
   attachSupervisionEventSink(host)
 }
+// Composing the host keeps this thread busy for a while: answer the window's waiting requests first.
+await new Promise<void>((resolve) => setImmediate(resolve))
 recomposeHost()
 
 async function assertWorkspaceIdle(scope: ReturnType<typeof identity.currentScope>) {
@@ -2613,6 +2645,19 @@ function shouldInjectBootstrap(request: Request): boolean {
   return (secFetchSite === 'none' || secFetchSite === 'same-origin') && secFetchDest === 'document'
 }
 
+/** What the page must know before the bridge script runs. */
+function launchScript(bootstrap: string | undefined, windowId?: string): string {
+  const values = {
+    ...(bootstrap ? { __ADEA_LAUNCH_BOOTSTRAP__: bootstrap } : {}),
+    ...(bootstrap && windowId ? { __ADEA_APP_WINDOW__: windowId } : {}),
+    // The page starts sign-in with this app's own callback (see AUTH_CALLBACK_URL).
+    ...(agentOwner === 'roam' ? {} : { __ADEA_DESKTOP_AUTH_CALLBACK__: AUTH_CALLBACK_URL }),
+  }
+  return Object.entries(values)
+    .map(([name, value]) => `window.${name}=${JSON.stringify(value)}`)
+    .join(';')
+}
+
 function injectBridge(html: string, request: Request): string {
   if (html.includes('/__adea/bridge.js')) return html
   // The one-time launch bootstrap rides only this injected script tag: it is
@@ -2623,17 +2668,16 @@ function injectBridge(html: string, request: Request): string {
   const windowId = popOut !== undefined && appWindows.isOpen(popOut) ? popOut : undefined
   const bootstrap = shouldInjectBootstrap(request)
     ? windowId
-      ? `<script>window.__ADEA_LAUNCH_BOOTSTRAP__=${JSON.stringify(gateway.windowBootstrapToken(windowId))};window.__ADEA_APP_WINDOW__=${JSON.stringify(windowId)}</script>`
-      : `<script>window.__ADEA_LAUNCH_BOOTSTRAP__=${JSON.stringify(gateway.bootstrapToken())}</script>`
-    : ''
-  // The page starts sign-in with this app's own callback (see AUTH_CALLBACK_URL).
-  const callback =
-    agentOwner === 'roam'
-      ? ''
-      : `<script>window.__ADEA_DESKTOP_AUTH_CALLBACK__=${JSON.stringify(AUTH_CALLBACK_URL)}</script>`
-  return insertHeadScripts(html, `${bootstrap}${callback}<script src="/__adea/bridge.js"></script>`)
+      ? gateway.windowBootstrapToken(windowId)
+      : gateway.bootstrapToken()
+    : undefined
+  return insertHeadScripts(
+    html,
+    `<script>${launchScript(bootstrap, windowId)}</script><script src="/__adea/bridge.js"></script>`
+  )
 }
 
+booted = true
 bootComplete()
 startupMark('boot-ready')
 // The pop-outs open at the last quit, in this workspace, come back beside the main window.
