@@ -2712,6 +2712,23 @@ function createLegacyPiDevice() {
     ...(roamChats ? { roamHistory: () => roamChats.history } : {}),
     // Dev work the person's other machines ask of this one through the relay (adea#315).
     peerDevHost: () => host?.accountPeerDev,
+    ...(roamChats
+      ? {
+          roamGroups: {
+            on: (workspaceId) =>
+              roamTurnsOn() &&
+              identity.personalWorkspace() &&
+              identity.currentScope().workspaceId === workspaceId,
+            turns: (workspaceId) =>
+              createRoamTurns({
+                dir: join(DATA_DIR, 'roam-relay', 'runs', workspaceId),
+                session: roamChats.turns,
+                current: () => workspaceId,
+                log: shellLog,
+              }),
+          },
+        }
+      : {}),
     // Researcher children read the workspace's project folders, read-only (workspace-folders.ts).
     workspaceFolders: () =>
       host?.projectSession && host.roots

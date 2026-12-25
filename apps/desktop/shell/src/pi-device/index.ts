@@ -78,6 +78,8 @@ import { deriveLocalPiDevicePairing } from './local-pairing'
 import { pairPiDevice, PiDevicePairingError, type PiDevicePairing } from './pairing'
 import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
+import { createRoamRelay } from './roam-relay'
+import type { RoamTurns } from '../local-agent/roam-turns'
 import {
   answerRelaySessionApprovals,
   approvedOwnSessionManager,
@@ -416,6 +418,11 @@ export function createPiDeviceManager(
      * `PEER_DEV_HOST_OFFLINE`, and without the option they reach the host, which refuses them.
      */
     peerDevHost?: () => PeerDevHost | undefined
+    /** This computer's Pi Roam for the turns of signed-in groups (roam-relay.ts), by ADEA workspace. */
+    roamGroups?: Readonly<{
+      on: (workspaceId: string) => boolean
+      turns: (workspaceId: string) => RoamTurns
+    }>
     /**
      * The workspace's project folders, which the host's researcher children may read (read-only).
      * Read every few seconds while the manager runs; without it the host shares no folders.
@@ -997,6 +1004,28 @@ export function createPiDeviceManager(
           },
         })
       : undefined
+    const contentKeys = async () =>
+      (await keptSyncContentKeys({
+        ...keyringInput,
+        recipientKeyId: [...(await ownKeys)][0]!,
+        keyringStatePath,
+        headers: () => desktopHeaders(keyringInput),
+        wrapsPath: hostContentKeyWrapsPath(options.dataDir, pairing),
+      })?.()) ?? []
+    const { roamGroups } = options
+    const roam = roamGroups
+      ? createRoamRelay({
+          dir: join(options.dataDir, 'roam-relay', pairing.controlPlaneWorkspaceId),
+          turns: roamGroups.turns(workspaceId),
+          on: () => roamGroups.on(workspaceId),
+          workspaceId: pairing.controlPlaneWorkspaceId,
+          deviceId: pairing.runtimeNodeRefId,
+          principalId: pairing.relay.principalId,
+          relaySecrets: identity.relaySecrets,
+          keyring: () => storedRelayKeyring(keyringStatePath, pairing),
+          contentKeys,
+        })
+      : undefined
     const relay = startRelay({
       cloudOrigin: options.cloudOrigin,
       pairing,
@@ -1013,6 +1042,7 @@ export function createPiDeviceManager(
       },
       // This machine's own say over who may command it, on top of the keyring the host verifies.
       ...(peerDev ? { peerDev } : {}),
+      ...(roam ? { roam } : {}),
       gate: createAccountControlGate({
         store: controlGrants,
         workspaceId: pairing.controlPlaneWorkspaceId,
@@ -1273,14 +1303,7 @@ export function createPiDeviceManager(
         recheck: () => host.recheck(),
         signedIn: Object.freeze({
           sessionId: session.sessionId,
-          contentKeys: async () =>
-            (await keptSyncContentKeys({
-              ...keyringInput,
-              recipientKeyId: [...(await ownKeys)][0]!,
-              keyringStatePath,
-              headers: () => desktopHeaders(keyringInput),
-              wrapsPath: hostContentKeyWrapsPath(options.dataDir, pairing),
-            })?.()) ?? [],
+          contentKeys,
         }),
       }),
       host,

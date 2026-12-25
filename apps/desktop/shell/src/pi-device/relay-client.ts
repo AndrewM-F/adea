@@ -35,6 +35,7 @@ import {
 import { signPiDeviceAssertion } from './assertion'
 import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
+import type { RoamRelay } from './roam-relay'
 
 /** Connect assertions live four minutes; the next socket opens a minute before expiry. */
 export const RELAY_ASSERTION_LIFETIME_MS = 240_000
@@ -98,6 +99,11 @@ export type RelayClientOptions = Readonly<{
    * which does not know the request.
    */
   peerDev?: (envelope: string) => Promise<Readonly<{ status: number; body: unknown }>>
+  /**
+   * The turns of signed-in groups that run in this computer's Pi Roam (roam-relay.ts). It answers an
+   * envelope about one of them, and leaves every other one (`undefined`) to the Pi host.
+   */
+  roam?: RoamRelay
 }>
 
 /** A Dev request's schema version from an envelope's public header; undefined for anything else. */
@@ -141,10 +147,19 @@ async function answerPeerDevEnvelope(
   frame: Extract<PiDeviceRelayFrame, { envelope: string }>,
   peerDev: NonNullable<RelayClientOptions['peerDev']>
 ): Promise<PiDeviceRelayResponse> {
-  const answer = await peerDev(frame.envelope).catch(() => ({
-    status: 503,
-    body: { code: 'PEER_DEV_HOST_OFFLINE' },
-  }))
+  return answeredHere(
+    frame,
+    await peerDev(frame.envelope).catch(() => ({
+      status: 503,
+      body: { code: 'PEER_DEV_HOST_OFFLINE' },
+    }))
+  )
+}
+
+function answeredHere(
+  frame: PiDeviceRelayFrame,
+  answer: Readonly<{ status: number; body: unknown }>
+): PiDeviceRelayResponse {
   const body = JSON.stringify(answer.body ?? null)
   if (body.length > PI_DEVICE_RELAY_MAX_ENVELOPE)
     return { type: 'response', id: frame.id, status: 502, body: '' }
@@ -319,7 +334,17 @@ export function startPiDeviceRelay(options: RelayClientOptions): PiDeviceRelay {
         }
         if (peerDev && frame.type !== 'keyring')
           return { ...(await answerPeerDevEnvelope(frame, peerDev)), gated: true as const }
-        return answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
+        if (options.roam && frame.type !== 'keyring') {
+          // One that failed here may have started its turn, so it never goes to the host as well.
+          const answer = await options.roam.answer(frame.envelope).catch(() => ({
+            status: 503,
+            body: { code: 'RELAY_UNAVAILABLE' },
+          }))
+          if (answer) return { ...answeredHere(frame, answer), gated: true as const }
+        }
+        const answer = await answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
+        if (frame.type === 'keyring' && answer.status < 300) options.roam?.keyring(frame.keyring)
+        return answer
       })
       if (frame.type === 'keyring') keyringBarrier = answering.catch(() => undefined)
       void answering

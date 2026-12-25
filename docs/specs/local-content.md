@@ -766,10 +766,36 @@ context are kept here (`local-agent/roam-group.ts`).
   stopped or failed turn was told is told again, since it may never have arrived.
 - **Stopping.** `POST channels/:ch/turns/:id/cancel` stops one agent, and the next one goes on.
   `POST channels/:ch/turns/cancel` stops the whole group. A stopped turn is never sent afterwards.
-- **Members.** Such a group has one person, its owner. Members' limits stay with signed-in groups,
-  which do not run on Pi Roam yet.
+- **Members.** Such a group has one person, its owner. Members' limits belong to signed-in groups,
+  below.
 
 Tests: `tests/roam-group.test.ts`.
+
+### A signed-in group on Pi Roam (#460)
+
+The window seals every step of a signed-in turn to the machine through Adea's relay, and Adea takes
+only answers that machine signed. With `roamTurns` on, the desktop app opens an envelope before the Pi
+host gets it and answers the steps of a turn that runs in Roam, signed as the same machine
+(`pi-device/roam-relay.ts`). The window, the server and the database are unchanged. Every other
+envelope goes to the Pi host as it came. With the setting off, and no such turn kept, nothing is
+opened.
+
+- **Which turns.** Those of a group whose only person is the owner of this computer, in their own
+  personal workspace. The text the window seals beside the prompt says who is in the group. What does
+  not read exactly like it goes to the Pi host, as do direct chats and turns with a chosen model.
+- **One engine for each conversation.** Where the agent has answered on the Pi host before, the
+  conversation stays there. One that leaves Roam, because another person joined or the setting was
+  turned off, stays with the Pi host too. A turn that already runs in Roam is still answered from
+  there.
+- **Checks.** The same as the Pi host's: the newest keyring this machine verified, an envelope runs
+  once, a sender starts turns only as themselves, an events page is read only by the message whose
+  turn it is, and an intent has an age limit.
+- **Order.** The agents answer side by side, as on the Pi host: the window writes what each one reads
+  before it starts.
+- **Not yet.** Groups with other people, and following up a running turn.
+
+Tests: `tests/roam-relay.test.ts`, which runs the window's own client on one side and Adea's own checks
+on the other.
 
 ## Device-local Home backup
 
