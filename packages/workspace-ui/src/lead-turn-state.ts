@@ -40,6 +40,8 @@ export type LeadTurnView = Readonly<{
   funding: ProjectedModelFunding | null
   loading: boolean
   busy: boolean
+  /** The turn just moved, and its payer has not been read since: nothing to report about it yet. */
+  payerUnread?: boolean
   cursor: number
   notice: string | null
   requiresNewAdmission: boolean
@@ -401,7 +403,8 @@ export function leadFundingBinding(
  * already under way was admitted with its payer: a read the app could not make right now is not a
  * block, so it shows no payer line, while a named reason still says itself. Neither is a payer that
  * is being read at this moment: every re-read used to flash "Payer authorization unavailable" and
- * take back the person's confirmation of the same payer.
+ * take back the person's confirmation of the same payer. A turn that just started can read as ready
+ * until its next read, so its payer is not reported before then either.
  */
 export function leadTurnFunding(input: {
   workspaceId: string
@@ -409,6 +412,7 @@ export function leadTurnFunding(input: {
   funding: ProjectedModelFunding | null
   loading: boolean
   busy: boolean
+  payerUnread?: boolean
   now: number
 }): ProjectedModelFunding | null {
   const { turn } = input
@@ -432,7 +436,7 @@ export function leadTurnFunding(input: {
           }
         )
   if (
-    (leadTurnFollowed(turn.state) || input.loading || input.busy) &&
+    (leadTurnFollowed(turn.state) || input.loading || input.busy || input.payerUnread) &&
     funding.state === 'blocked' &&
     funding.reasonCode === 'READINESS_UNAVAILABLE'
   )
@@ -578,6 +582,7 @@ export function createLeadTurnViewController(options: {
     update({
       turn,
       funding: null,
+      payerUnread: true,
       lastRefusal: refusalOf(turn),
       hostUnreachable: false,
       providerUnreachable: false,
@@ -740,7 +745,7 @@ export function createLeadTurnViewController(options: {
             { workspaceId: scope.workspaceId, ...binding },
             { current: true, now: now() }
           )
-          update({ funding })
+          update({ funding, payerUnread: false })
         } catch (error) {
           if (!current(scope)) return
           console.info('ADEA lead turn: funding read failed', {
@@ -748,13 +753,14 @@ export function createLeadTurnViewController(options: {
             workspaceId: scope.workspaceId,
             intentId: view.turn?.intentId ?? null,
           })
-          update({ funding: null })
+          update({ funding: null, payerUnread: false })
         }
       } else if (view.funding) update({ funding: null })
       readFailures = 0
       if (view.notice === LEAD_TURN_READ_FAILED_COPY) update({ notice: null })
     } catch (error) {
       if (current(scope)) {
+        if (view.payerUnread) update({ payerUnread: false })
         readFailures += 1
         lastReadFailure = {
           at: new Date(now()).toISOString(),

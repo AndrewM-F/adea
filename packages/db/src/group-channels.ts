@@ -66,6 +66,7 @@ import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { createLeadTurn } from './lead-turns'
 import {
   AddressedTurnError,
+  cancelTurnsOfRemovedMembers,
   claimAddressedTurn,
   requestPendingSupersededTurnCancellations,
   supersedeAddressedTurns,
@@ -1006,6 +1007,11 @@ export type GroupRosterBarrier = Readonly<{
   afterAgentLock?: () => Promise<void>
 }>
 
+const peopleOf = (admissions: readonly GroupAdmission[]) =>
+  admissions.flatMap(({ participant }) =>
+    participant.kind === 'agent' ? [] : [participant.userId]
+  )
+
 /**
  * Roster-rewrite core inside the caller's transaction. Holds the channel row
  * lock across the frontier read and the admission writes; a barrier hook
@@ -1109,6 +1115,15 @@ export async function setGroupChannelParticipantsInTransaction(
     await transaction
       .insert(groupAdmissions)
       .values(roster.map((admission) => admissionInsert(workspaceId, channelId, admission)))
+  // An answer to someone who left is never posted, so their live turns end here instead of reading
+  // "Dispatched" to everyone else for good.
+  const staying = new Set(peopleOf(roster))
+  await cancelTurnsOfRemovedMembers(
+    transaction,
+    workspaceId,
+    channelId,
+    peopleOf(stored).filter((userId) => !staying.has(userId))
+  )
   const [updated] = await transaction
     .update(channels)
     .set({ updatedAt: new Date(), version: channel.version + 1 })
@@ -1146,7 +1161,8 @@ export async function revokeGroupGrant(
   principal: UserPrincipalRef,
   input: Readonly<{ grantId: string; kind: GroupGrantKind; revokedAt: string }>
 ): Promise<{ revoked: boolean }> {
-  return database.transaction(async (transaction) => {
+  let removedUserId: string | undefined
+  const result = await database.transaction(async (transaction) => {
     await requireGroupManagementAuthority(transaction, workspaceId, principal)
     const [channel] = await transaction
       .select({ id: channels.id })
@@ -1172,6 +1188,13 @@ export async function revokeGroupGrant(
         )
       )
       .returning({ id: table.id })
+    if (revoked && input.kind === 'audience') {
+      const [grant] = await transaction
+        .select({ userId: groupAudienceGrants.userId })
+        .from(groupAudienceGrants)
+        .where(eq(groupAudienceGrants.id, revoked.id))
+      removedUserId = grant?.userId
+    }
     if (revoked) return { revoked: true }
     const [existing] = await transaction
       .select({ id: table.id })
@@ -1187,6 +1210,11 @@ export async function revokeGroupGrant(
     if (!existing) throw new Error('Grant unavailable')
     return { revoked: false }
   })
+  // After the commit, holding nothing: a revocation never waits for the channel lock, and this
+  // statement takes only the claims it ends.
+  if (removedUserId)
+    await cancelTurnsOfRemovedMembers(database, workspaceId, channelId, [removedUserId])
+  return result
 }
 
 /**

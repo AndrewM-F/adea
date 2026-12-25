@@ -964,6 +964,59 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
     expect(await intentCount(f)).toBe(0)
   })
 
+  T('taking a person out of the group ends their live turns, and nobody else’s', async () => {
+    for (const remove of ['revoke', 'roster'] as const) {
+      const f = await fixture()
+      const own = await f.post(f.member, 'lead, please answer')
+      const theirs = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
+        agentId: f.lead.id,
+        dispatchRevision: 1,
+        triggerMessageId: own.id,
+      })
+      const ours = await address(f, f.lead.id)
+      if (remove === 'revoke')
+        await revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
+          grantId: 'gra_member',
+          kind: 'audience',
+          revokedAt: new Date().toISOString(),
+        })
+      else {
+        const [channel] = await connection.db
+          .select({ version: schema.channels.version })
+          .from(schema.channels)
+          .where(eq(schema.channels.id, f.channelId))
+        await setGroupChannelParticipantsWithGrants(
+          connection.db,
+          f.workspace.id,
+          f.channelId,
+          f.owner,
+          {
+            candidates: groupCreationCandidatesFromGrants(f.workspace.id, {
+              audienceGrants: [
+                audience(f.channelId, f.owner, 'gra_owner'),
+                audience(f.channelId, f.outsider, 'gra_outsider'),
+              ],
+              enlistmentGrants: [
+                enlistment(f.channelId, f.lead.id, f.workspace.id, 'gra_lead'),
+                enlistment(f.channelId, f.helper.id, f.workspace.id, 'gra_helper'),
+              ],
+            }),
+            expectedVersion: channel!.version,
+            now: new Date().toISOString(),
+          }
+        )
+      }
+      const states = new Map(
+        (await loadAddressedTurns(connection.db, f.workspace.id, f.channelId)).map((turn) => [
+          turn.id,
+          turn.state,
+        ])
+      )
+      expect(states.get(theirs.turn.id)).toBe('cancelled')
+      expect(['claimed', 'dispatching']).toContain(states.get(ours.turn.id)!)
+    }
+  })
+
   T("a member's late result after their removal is held, never published", async () => {
     const f = await fixture()
     const own = await f.post(f.member, 'lead, please answer')

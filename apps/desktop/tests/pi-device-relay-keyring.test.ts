@@ -360,6 +360,7 @@ describe('manager device session approvals', () => {
         requestedAt: '2026-10-30T21:59:00.000Z',
         expiresAt: '2026-10-30T22:09:00.000Z',
       })
+      let danaRole = 'member'
       const sent: Array<{ url: string; method: string; body?: string }> = []
       const contentKeys = contentKeyStore()
       const fetchImpl = (async (url: string, init: RequestInit) => {
@@ -370,7 +371,7 @@ describe('manager device session approvals', () => {
           return Response.json({
             members: [
               { displayName: 'Andrew', role: 'owner', userId: 'user-1' },
-              { displayName: 'Dana', role: 'member', userId: 'member-2' },
+              { displayName: 'Dana', role: danaRole, userId: 'member-2' },
             ],
           })
         if (init.method === 'GET')
@@ -505,6 +506,28 @@ describe('manager device session approvals', () => {
         )
       ).toBeNull()
 
+      // The colleague becomes an admin and asks again: a person approves, and the same key is no
+      // longer limited to reading.
+      danaRole = 'admin'
+      prompts.length = 0
+      expect(await answer()).toEqual({ approved: 1, declined: 2 })
+      expect(prompts.map((prompt) => [prompt.memberName, prompt.access])).toEqual([
+        ['Andrew', 'commands'],
+        ['Dana', 'commands'],
+      ])
+      const widened = JSON.parse(readFileSync(statePath, 'utf8'))
+      expect(widened.revision).toBe(6)
+      expect(
+        widened.entries.map((entry: { principalId: string; scope?: string }) => [
+          entry.principalId,
+          entry.scope,
+        ])
+      ).toEqual([
+        ['user:user-1', undefined],
+        ['user:user-1', undefined],
+        ['user:member-2', undefined],
+      ])
+
       // The colleague leaves the workspace: their key is revoked and the content key rotates.
       sent.length = 0
       const departedFetch = (async (url: string, init: RequestInit) => {
@@ -531,7 +554,7 @@ describe('manager device session approvals', () => {
         })
       expect(await departures()).toEqual({ revoked: 1 })
       const revoked = JSON.parse(readFileSync(statePath, 'utf8'))
-      expect(revoked.revision).toBe(6)
+      expect(revoked.revision).toBe(7)
       expect(
         revoked.entries.map((entry: { principalId: string; revokedAt?: string }) => [
           entry.principalId,
@@ -562,7 +585,7 @@ describe('manager device session approvals', () => {
         })
       expect(await revokeBrowser()).toEqual({ revoked: 1 })
       const removed = JSON.parse(readFileSync(statePath, 'utf8'))
-      expect(removed.revision).toBe(7)
+      expect(removed.revision).toBe(8)
       expect(removed.entries[1].revokedAt).toBe('2026-10-30T22:06:00.000Z')
       expect(JSON.parse(readFileSync(contentKeyStatePath(statePath), 'utf8')).ckv).toBe(3)
       expect(await revokeBrowser()).toEqual({ revoked: 0 })

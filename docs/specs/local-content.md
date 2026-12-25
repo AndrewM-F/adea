@@ -347,6 +347,9 @@ Only workspace owners and admins ask a group's agents; plain members read and wr
 sender keyring lists a member's session with the `content` scope, which no machine takes commands
 from, and has no such scope for a machine, so a manager denies a member's machine without asking
 its person. Letting members ask on their own machine needs a reviewed change to that rule.
+A member who becomes an owner or admin asks again from the same browser; once a person approves it,
+the same key is listed without that limit. A browser whose key was removed asks with a new key,
+because a removed key is never listed again.
 A direct conversation that becomes a group loses its name, which came from a message the new members
 cannot read.
 
@@ -375,6 +378,8 @@ What keeps a removed group member out today is the server, not the key:
   at decision time, and a late result is published only after the publication
   re-checks (actor admission, the agent's retained grant binding) pass; a result
   that fails them is held, never published.
+- Taking a person out of the group ends their live turns there, so nobody keeps seeing them as
+  running. The run itself stays theirs, on their own machine.
 
 The limitation: removing someone from a group who stays in the workspace does
 not rotate the content key. They keep the key versions they already held, so

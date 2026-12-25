@@ -17,6 +17,7 @@ import {
   publishOctyHostWriter,
   publishSyncedLibrary,
   subscribeMachineChoice,
+  subscribeRelayAccess,
 } from './machine-selection'
 import { createMembershipHintFlight } from './membership-hint-flight'
 import { publishAccountPeerLink } from './account-peer-link'
@@ -200,6 +201,14 @@ export function createMachineConnection(options: {
   )
   const queryClient = useQueryClient()
   const [route, setRoute] = createSignal(0)
+  // A browser approved while the page is open got its content key after the page connected: without
+  // connecting again its messages stayed blank until a reload.
+  onCleanup(
+    subscribeRelayAccess((workspaceId) => {
+      if (options.workspaceId() === workspaceId && !options.client.hasLocalAgent(workspaceId))
+        setRoute((count) => count + 1)
+    })
+  )
   // Bumped when a workspace starts or stops being served by this machine (a desktop that opens
   // device-local while the cloud is slow, then signs in), so every effect below runs again on the
   // workspace's new route. The client has already dropped the old route's drivers by then. Written

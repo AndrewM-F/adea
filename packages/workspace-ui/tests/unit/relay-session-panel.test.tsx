@@ -5,6 +5,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { RelaySessionPanel } = await import('../../src/relay-session-panel')
+const { subscribeRelayAccess } = await import('../../src/machine-selection')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -20,7 +21,7 @@ const button = (label: string) =>
   [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === label)
 
 test('a browser asks its devices, compares codes, and then runs Octy end to end', async () => {
-  const keyring = { revision: 2 } as never
+  const keyring = { revision: 2, entries: [] } as never
   let state: 'pending' | 'confirm_primary' | 'approved' = 'pending'
   const asked: string[] = []
   const trusted: unknown[] = []
@@ -77,7 +78,7 @@ test('the desktop app hides the section once it approved itself, and keeps it un
     identity: async () => ({ keyId: 'k', publicKey: 'p', fingerprint: 'ABCD-EFGH-JKMN-PQRS' }),
     approval: async () => {
       reads += 1
-      return state === 'approved' ? { state, keyring: {} as never } : { state }
+      return state === 'approved' ? { state, keyring: { entries: [] } as never } : { state }
     },
     requestApproval: async () => ({}) as never,
     trustPrimary: async () => {},
@@ -110,4 +111,57 @@ test('the desktop app hides the section once it approved itself, and keeps it un
   const waiting = mount()
   await until(() => waiting.textContent!.includes('This app'), 'the section kept')
   expect(button('Ask my machines')).toBeDefined()
+})
+
+test("a member's browser reads as read only, and can ask again once they may run Octy", async () => {
+  let role = 'member'
+  let scope: 'content' | undefined = 'content'
+  const asked: string[] = []
+  const session = {
+    identity: async () => ({ keyId: 'k', publicKey: 'p', fingerprint: 'ABCD-EFGH-JKMN-PQRS' }),
+    approval: async () => ({
+      state: 'approved' as const,
+      keyring: { entries: [{ senderKeyId: 'k', principalId: 'user:dana', scope }] } as never,
+    }),
+    requestApproval: async (label: string) => {
+      asked.push(label)
+      return {} as never
+    },
+    trustPrimary: async () => {},
+  }
+  const client = {
+    listWorkspaceMembers: async () => ({ members: [{ userId: 'dana', role }] }),
+  } as never
+  const mount = () => {
+    dispose?.()
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(
+      () => <RelaySessionPanel client={client} workspaceId="w" session={async () => session} />,
+      root
+    )
+    return root
+  }
+  const member = mount()
+  await until(() => member.textContent!.includes('Read only'), 'the read-only state')
+  expect(member.textContent).not.toContain('This browser can run Octy')
+  expect(button('Ask my machines')).toBeUndefined()
+
+  // Promoted: their browser still holds the old entry, so it offers to ask again.
+  role = 'admin'
+  const opened: string[] = []
+  const unsubscribe = subscribeRelayAccess((workspaceId) => opened.push(workspaceId))
+  const promoted = mount()
+  await until(() => button('Ask my machines') !== undefined, 'the ask button')
+  expect(opened).toEqual([])
+  scope = undefined
+  button('Ask my machines')!.click()
+  await until(
+    () => promoted.textContent!.includes('This browser can run Octy on your machines.'),
+    'the wider approval'
+  )
+  expect(asked).toEqual(['Browser'])
+  // The pages already open connect again, without a reload.
+  expect(opened).toEqual(['w'])
+  unsubscribe()
 })

@@ -112,11 +112,13 @@ export async function approveOwnRelaySession(input: {
  * still unknown there is no copy: the panel shows a spinner instead of loading text.
  */
 export function relayApprovalCopy(
-  state: RelaySessionApprovalState['state'] | 'unknown'
+  state: RelaySessionApprovalState['state'] | 'read_only' | 'unknown'
 ): string | undefined {
   switch (state) {
     case 'approved':
       return 'This browser can run Octy on your machines.'
+    case 'read_only':
+      return 'This browser opens your conversations. Only workspace owners and admins can run Octy.'
     case 'confirm_primary':
       return 'Approved. Check the code matches, then confirm.'
     case 'revoked':
