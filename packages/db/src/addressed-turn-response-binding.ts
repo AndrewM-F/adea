@@ -8,8 +8,8 @@ import { addressedAgentTurns } from './schema/addressed-agent-turns'
  * (M15.02, adea-ai/adea#1179), inside the publication transaction that holds the intent's canonical locks.
  * The claim row is the one slot per (message, Agent, revision), so a replayed publication converges on the
  * same response. Only live claims (`claimed`, `dispatching`) move: a turn a newer human message superseded
- * or an addresser cancelled keeps that terminal state, and the published message stays ordinary channel
- * history. The claim is matched by the intent bound at dispatch, never by Agent or channel alone.
+ * or an addresser cancelled keeps that terminal state, and its late answer is withheld before this runs
+ * (`publishLeadTurnResult`). The claim is matched by the intent bound at dispatch, never by Agent or channel alone.
  */
 export async function bindAddressedTurnResponse(
   transaction: AgentHqTransaction,

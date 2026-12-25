@@ -13,7 +13,11 @@ import {
   revokeGroupGrant,
   setGroupChannelParticipantsWithGrants,
 } from '../../src/group-channels'
-import { claimAddressedTurn, loadAddressedTurns } from '../../src/group-turn-coordinator'
+import {
+  claimAddressedTurn,
+  loadAddressedTurns,
+  supersedeAddressedTurns,
+} from '../../src/group-turn-coordinator'
 import {
   addressGroupTurn,
   cancelGroupTurn,
@@ -1555,23 +1559,51 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
     }
   )
 
-  T(
-    'a superseded or cancelled turn keeps that state when its answer is published later',
-    async () => {
-      const f = await fixture()
-      const cancelled = await address(f, f.lead.id)
-      const publishCancelled = await complete(f, cancelled.turn.leadTurnIntentId!)
-      await cancelGroupTurn(connection.db, f.workspace.id, f.channelId, f.owner, cancelled.turn.id)
-      const messageId = await publishCancelled()
-      const [row] = await connection.db
-        .select()
-        .from(schema.addressedAgentTurns)
-        .where(eq(schema.addressedAgentTurns.id, cancelled.turn.id))
-      // The answer is ordinary channel history; the dead turn neither revives nor records it.
-      expect(row).toMatchObject({ responseMessageId: null, state: 'cancelled' })
-      expect(messageId).toBeString()
-    }
-  )
+  T('a withdrawn turn keeps its state and its late answer stays out of the group', async () => {
+    const f = await fixture()
+    const answers = () =>
+      connection.db
+        .select({ id: schema.messages.id })
+        .from(schema.messages)
+        .where(
+          and(eq(schema.messages.channelId, f.channelId), eq(schema.messages.senderKind, 'agent'))
+        )
+    const { turn } = await address(f, f.lead.id)
+    const publish = await complete(f, turn.leadTurnIntentId!)
+    await supersedeAddressedTurns(connection.db, f.workspace.id, f.channelId, f.owner)
+    // Nothing more comes of a turn the group was told is withdrawn, however often it is retried.
+    await expect(publish()).rejects.toThrow('PUBLICATION_WITHHELD')
+    await expect(publish()).rejects.toThrow('PUBLICATION_WITHHELD')
+    const [row] = await connection.db
+      .select()
+      .from(schema.addressedAgentTurns)
+      .where(eq(schema.addressedAgentTurns.id, turn.id))
+    expect(row).toMatchObject({ responseMessageId: null, state: 'superseded' })
+    expect(await answers()).toHaveLength(0)
+  })
+
+  T('an answer is posted while another request for the same message is still live', async () => {
+    const f = await fixture()
+    const first = await address(f, f.lead.id)
+    const publish = await complete(f, first.turn.leadTurnIntentId!)
+    const second = await address(f, f.lead.id, 2)
+    expect(second.turn.leadTurnIntentId).toBe(first.turn.leadTurnIntentId)
+    await cancelGroupTurn(connection.db, f.workspace.id, f.channelId, f.owner, first.turn.id)
+    const messageId = await publish()
+    const rows = await connection.db
+      .select()
+      .from(schema.addressedAgentTurns)
+      .where(eq(schema.addressedAgentTurns.intentId, first.turn.leadTurnIntentId!))
+    expect(new Map(rows.map((row) => [row.id, [row.state, row.responseMessageId]]))).toEqual(
+      new Map([
+        [first.turn.id, ['cancelled', null]],
+        [second.turn.id, ['responded', messageId]],
+      ])
+    )
+    // Withdrawing after the answer was posted changes nothing.
+    await supersedeAddressedTurns(connection.db, f.workspace.id, f.channelId, f.owner)
+    expect(await publish()).toBe(messageId)
+  })
 
   T(
     'a database error during replay surfaces as an error and never drops a turn from a page',

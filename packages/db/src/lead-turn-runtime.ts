@@ -678,6 +678,8 @@ export class GroupPublicationHoldError extends Error {
 type AddressedTurnPublication = Readonly<{
   channelId: string
   job: GroupCompletedJob
+  /** Every claim that carries the intent was withdrawn: superseded by a newer message or cancelled. */
+  withdrawn: boolean
 }>
 
 /**
@@ -751,6 +753,7 @@ async function loadAddressedTurnPublication(
       // claim happened to be read first.
       participant: { agentId: intent.agentId, kind: 'agent' },
     },
+    withdrawn: claims.every(({ state }) => state === 'superseded' || state === 'cancelled'),
   }
 }
 
@@ -809,7 +812,9 @@ export async function assertAddressedTurnClaimsPublishable(
   now: string
 ): Promise<void> {
   const current = await loadAddressedTurnPublication(transaction, workspaceId, intentId)
-  if (current) await assertAddressedTurnPublication(transaction, workspaceId, current, now)
+  if (!current) return
+  await assertAddressedTurnPublication(transaction, workspaceId, current, now)
+  if (current.withdrawn) throw new Error('PUBLICATION_WITHHELD')
 }
 
 /**
@@ -982,6 +987,9 @@ export async function publishLeadTurnResult(
             )
             return row.publishedMessageId
           }
+          // The asker withdrew the turn (a newer message, or Cancel) before its answer was posted:
+          // the group was told nothing further comes of it, so a late answer stays out.
+          if (current?.withdrawn) throw new Error('PUBLICATION_WITHHELD')
           // In a group several people can ask agents at once, so an addressed turn's answer names
           // the message it answers. Readers who cannot read that trigger get the reference
           // redacted by the shared group history projection, never the trigger itself.
