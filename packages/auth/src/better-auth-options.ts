@@ -121,10 +121,6 @@ export function createBetterAuthOptions({
             // Every page reads the session, and people behind one address share a limit.
             customRules: { '/get-session': false as const },
           },
-          // The address is for the limits only; it is not kept on the session row.
-          databaseHooks: {
-            session: { create: { before: async () => ({ data: { ipAddress: '' } }) } },
-          },
         }
       : {}),
     advanced: {
@@ -148,10 +144,18 @@ export function createBetterAuthOptions({
     },
     baseURL: config.baseUrl,
     database,
-    ...(sessionEnded
+    ...(limitedBy || sessionEnded
       ? {
           databaseHooks: {
-            session: { delete: { after: ({ id }: { id: string }) => sessionEnded(id) } },
+            session: {
+              // The address is for the limits only; it is not kept on the session row.
+              ...(limitedBy
+                ? { create: { before: async () => ({ data: { ipAddress: '' } }) } }
+                : {}),
+              ...(sessionEnded
+                ? { delete: { after: ({ id }: { id: string }) => sessionEnded(id) } }
+                : {}),
+            },
           },
         }
       : {}),

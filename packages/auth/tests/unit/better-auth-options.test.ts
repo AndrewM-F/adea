@@ -41,6 +41,15 @@ function optionsAt(baseUrl: string, clientAddressHeader?: string) {
   })
 }
 
+const hostedHooks = (hooks: { sessionEnded?: (id: string) => Promise<void> }) =>
+  createBetterAuthOptions({
+    config: readBetterAuthConfig(base),
+    database,
+    delivery: createRecordingAuthDelivery().delivery,
+    clientAddressHeader: 'x-host-address',
+    ...hooks,
+  }).databaseHooks?.session
+
 describe('shared Better Auth options', () => {
   test('carry the configured origin, secret, session lifetimes and secure cookie policy', () => {
     const { options } = optionsFor({ AUTH_SESSION_EXPIRES_IN_SECONDS: '3600' })
@@ -83,6 +92,43 @@ describe('shared Better Auth options', () => {
     expect(hosted.advanced?.ipAddress?.ipAddressHeaders).toEqual(['x-host-address'])
     expect(optionsAt('http://localhost:3000', 'x-host-address').rateLimit).toBeUndefined()
     expect(optionsAt(origin).rateLimit).toBeUndefined()
+  })
+
+  test('the caller address stays off the session row, also when ended sessions are reported', async () => {
+    const ended: string[] = []
+    const session = { ipAddress: '203.0.113.9' } as never
+    const reported = hostedHooks({
+      sessionEnded: async (id) => {
+        ended.push(id)
+      },
+    })
+    for (const hooks of [hostedHooks({}), reported])
+      expect(await hooks?.create?.before?.(session, null)).toEqual({ data: { ipAddress: '' } })
+    await reported?.delete?.after?.({ id: 'session-one' } as never, null)
+    expect(ended).toEqual(['session-one'])
+    expect(optionsAt(origin).databaseHooks).toBeUndefined()
+  })
+
+  test('a password reset and an account deletion reach the application by account id', async () => {
+    const reset: string[] = []
+    const options = createBetterAuthOptions({
+      config: readBetterAuthConfig(base),
+      database,
+      delivery: createRecordingAuthDelivery().delivery,
+      passwordReset: async ({ subject }) => {
+        reset.push(subject)
+      },
+      accountDeletion: async ({ subject }) =>
+        subject === 'sole-owner' ? { code: 'OWNS_WORKSPACE', message: 'Hand it over first' } : null,
+    })
+    await options.emailAndPassword?.onPasswordReset?.({ user: { id: 'member' } } as never)
+    expect(reset).toEqual(['member'])
+    const remove = options.user?.deleteUser?.beforeDelete
+    await expect(remove?.({ id: 'sole-owner' } as never)).rejects.toMatchObject({
+      status: 'CONFLICT',
+      body: { code: 'OWNS_WORKSPACE' },
+    })
+    expect(await remove?.({ id: 'member' } as never)).toBeUndefined()
   })
 
   test('mirror the verification requirement into sign-up behaviour', () => {

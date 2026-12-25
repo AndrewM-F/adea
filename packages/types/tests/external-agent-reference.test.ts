@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test'
 
-import { externalAgentConversationRef, sha256Hex } from '../src/external-agent-reference'
+import {
+  externalAgentConversationRef,
+  externalAgentGroupConversationRef,
+  externalAgentGroupDeliveryKey,
+  sha256Hex,
+} from '../src/external-agent-reference'
 
 test('uses the canonical SHA-256 hex representation', async () => {
   expect(await sha256Hex('abc')).toBe(
@@ -14,4 +19,14 @@ test('conversation references are stable and scoped to both workspace and channe
   expect(await externalAgentConversationRef('workspace-a', 'channel-b')).toBe(reference)
   expect(await externalAgentConversationRef('workspace-c', 'channel-b')).not.toBe(reference)
   expect(await externalAgentConversationRef('workspace-a', 'channel-c')).not.toBe(reference)
+})
+
+test("a group is a conversation of its own for each agent, apart from the agent's direct chats", async () => {
+  const first = await externalAgentGroupConversationRef('workspace-a', 'group-b', 'agent-c')
+  expect(first).toMatch(/^conv_[0-9a-f]{64}$/)
+  expect(await externalAgentGroupConversationRef('workspace-a', 'group-b', 'agent-d')).not.toBe(
+    first
+  )
+  expect(await externalAgentConversationRef('workspace-a', 'group-b')).not.toBe(first)
+  expect(externalAgentGroupDeliveryKey('message-e', 'agent-c')).toBe('group:message-e:agent-c')
 })
