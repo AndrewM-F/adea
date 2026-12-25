@@ -458,6 +458,11 @@ set -e ADEA_PROMPT_MODE
  * has loaded before this runs (-NoExit -Command); the wrapper keeps their prompt function and calls
  * it in shell prompt mode. The command start (C) comes from PSReadLine's history handler, chained
  * to the one already set; without PSReadLine the shell still reports its folder and prompts.
+ * On Windows, PSReadLine redraws the line after nearly every character it reads and knows no
+ * bracketed paste, so a command sent whole took a few hundred milliseconds and a multi-line one ran
+ * line by line. The text between two Ctrl+Alt+Shift+F12 keys goes into its buffer in one step; the
+ * S event says "insert" when that key is bound. PSReadLine reads ahead into a private queue that no
+ * public call reaches: when it cannot be found the key stays unbound and text is typed as before.
  * Written without backticks or non-ASCII text so it reads the same in every PowerShell.
  */
 const PWSH_INIT = sh`# Adea shell integration. Your own profile has already loaded unchanged.
@@ -592,10 +597,39 @@ if ($global:__adea_key) {
    }
   }
  } catch { }
+ $global:__adea_insert = ''
+ if ($env:OS -eq 'Windows_NT') {
+  try {
+   $__adea_flags = [Reflection.BindingFlags]'NonPublic,Static,Instance'
+   $__adea_type = [Microsoft.PowerShell.PSConsoleReadLine]
+   $__adea_line = $__adea_type.GetField('_singleton', $__adea_flags).GetValue($null)
+   $global:__adea_keys = $__adea_type.GetField('_queuedKeys', $__adea_flags).GetValue($__adea_line)
+   if ($null -ne $global:__adea_keys) {
+    Set-PSReadLineKeyHandler -Chord 'Ctrl+Alt+Shift+F12' -BriefDescription 'AdeaInsert' -Description 'Inserts the text ADEA sends up to the next such key' -ScriptBlock {
+     param($key, $arg)
+     $text = New-Object System.Text.StringBuilder
+     $quiet = [Diagnostics.Stopwatch]::StartNew()
+     while ($quiet.ElapsedMilliseconds -lt 2000) {
+      if ($global:__adea_keys.Count -gt 0) { $next = $global:__adea_keys.Dequeue() }
+      elseif ([Console]::KeyAvailable) { $next = [Console]::ReadKey($true) }
+      else { [Threading.Thread]::Sleep(0); continue }
+      $code = [int]$next.KeyChar
+      if ($code -eq 0) { break }
+      if ($code -eq 13) { $code = 10 }
+      [void]$text.Append([char]$code)
+      $quiet.Restart()
+     }
+     if ($text.Length -gt 0) { [Microsoft.PowerShell.PSConsoleReadLine]::Insert($text.ToString()) }
+    }
+    $global:__adea_insert = ';insert'
+   }
+  } catch { }
+  Remove-Variable -Name __adea_flags, __adea_type, __adea_line -ErrorAction SilentlyContinue
+ }
  $global:__adea_shell = 'pwsh'
  if ($PSVersionTable.PSEdition -ne 'Core') { $global:__adea_shell = 'powershell' }
- __adea_emit S ($global:__adea_shell + ';' + $global:__adea_mode)
- Remove-Variable -Name __adea_shell -Scope Global -ErrorAction SilentlyContinue
+ __adea_emit S ($global:__adea_shell + ';' + $global:__adea_mode + $global:__adea_insert)
+ Remove-Variable -Name __adea_shell, __adea_insert -Scope Global -ErrorAction SilentlyContinue
 }
 `
 

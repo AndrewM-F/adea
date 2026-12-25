@@ -13,7 +13,8 @@ import type { IDecoration, IMarker, Terminal } from '@xterm/xterm'
 import { isPromptContextField, type PromptContext, type PromptContextField } from './prompt-context'
 
 export type ShellEvent =
-  | { kind: 'S'; shell: string; promptMode: string }
+  /** `inserts`: the shell takes a whole command between two INSERT_KEY sequences. */
+  | { kind: 'S'; shell: string; promptMode: string; inserts?: true }
   | { kind: 'A' }
   | { kind: 'C'; command: string }
   | { kind: 'D'; exitCode: number }
@@ -30,6 +31,16 @@ export type ShellEvent =
    */
   | { kind: 'F'; program: string }
 
+/** Ctrl+Alt+Shift+F12: the PowerShell wrapper inserts the text between two of these in one step. */
+const INSERT_KEY = '\x1b[24;8~'
+
+/** What the command input writes to the terminal to run `command`. */
+export function commandPayload(command: string, inserts: boolean): string {
+  if (inserts) return `${INSERT_KEY}${command}${INSERT_KEY}\r`
+  // A multi-line command goes in as one bracketed paste so the shell runs it as typed.
+  return command.includes('\n') ? `\x1b[200~${command}\x1b[201~\r` : `${command}\r`
+}
+
 /** Parses the body of one OSC 6974 sequence (`<kind>;<payload>`). */
 export function parseShellEvent(data: string): ShellEvent | null {
   const separator = data.indexOf(';')
@@ -37,8 +48,8 @@ export function parseShellEvent(data: string): ShellEvent | null {
   const payload = separator < 0 ? '' : data.slice(separator + 1)
   switch (kind) {
     case 'S': {
-      const [shell = '', promptMode = ''] = payload.split(';')
-      return { kind, shell, promptMode }
+      const [shell = '', promptMode = '', extra] = payload.split(';')
+      return { kind, shell, promptMode, ...(extra === 'insert' ? { inserts: true as const } : {}) }
     }
     case 'A':
       return { kind }
@@ -141,7 +152,7 @@ export type BlockTracker = {
   nodeVersion(): string | undefined
   /** The prompt context the wrapper last reported (environments, git status, cluster, …). */
   context(): PromptContext
-  shell(): { shell: string; promptMode: string } | undefined
+  shell(): { shell: string; promptMode: string; inserts: boolean } | undefined
   dispose(): void
 }
 
@@ -158,7 +169,7 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
   let branch: string | undefined
   let nodeVersion: string | undefined
   let context: PromptContext = {}
-  let shell: { shell: string; promptMode: string } | undefined
+  let shell: { shell: string; promptMode: string; inserts: boolean } | undefined
   let selected: number | undefined
   let framesVisible = true
 
@@ -271,7 +282,11 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
       // Blocks live on the normal screen; a full-screen program's events still update state.
       switch (event.kind) {
         case 'S':
-          shell = { shell: event.shell, promptMode: event.promptMode }
+          shell = {
+            shell: event.shell,
+            promptMode: event.promptMode,
+            inserts: event.inserts === true,
+          }
           return false
         case 'P':
           cwd = event.cwd

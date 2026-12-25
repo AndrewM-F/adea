@@ -410,7 +410,8 @@ describe.skipIf(!powershell)('PowerShell wrapper in a real PowerShell', () => {
     }))
     expect(output).not.toContain('6973')
     expect(events[0]!.kind).toBe('S')
-    expect(events[0]!.payload).toMatch(/^(pwsh|powershell);adea$/)
+    // `insert` needs PSReadLine on Windows, which a shell without a console may not load.
+    expect(events[0]!.payload).toMatch(/^(pwsh|powershell);adea(;insert)?$/)
     expect(events.filter((event) => event.kind === 'A')).toHaveLength(3)
     expect(events.filter((event) => event.kind === 'C').map((event) => event.payload)).toEqual([
       'child exits 3',

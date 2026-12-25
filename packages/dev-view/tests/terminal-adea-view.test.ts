@@ -33,6 +33,7 @@ import {
 } from '../src/terminal/toolbar-preferences'
 import {
   blockMarkdown,
+  commandPayload,
   createBlockTracker,
   displayPath,
   folderName,
@@ -342,6 +343,12 @@ describe('shell events and formatting', () => {
     expect(parseShellEvent('P;\\\\nas\\share')).toEqual({ kind: 'P', cwd: '\\\\nas\\share' })
     expect(parseShellEvent('P;C:work')).toBeNull()
     expect(parseShellEvent('S;zsh;adea')).toEqual({ kind: 'S', shell: 'zsh', promptMode: 'adea' })
+    expect(parseShellEvent('S;powershell;adea;insert')).toEqual({
+      kind: 'S',
+      shell: 'powershell',
+      promptMode: 'adea',
+      inserts: true,
+    })
     expect(parseShellEvent('A;')).toEqual({ kind: 'A' })
     expect(parseShellEvent('Q;')).toBeNull()
     expect(parseShellEvent('N;v24.22.2')).toEqual({ kind: 'N', version: 'v24.22.2' })
@@ -697,4 +704,11 @@ describe('launch defaults on a typed agent command', () => {
     expect(withLaunchDefaults('agy', new Map())).toBe('agy')
     expect(withLaunchDefaults('pi', BYPASS)).toBe('pi')
   })
+})
+
+test('a command goes to PowerShell in one piece and to other shells as typed', () => {
+  expect(commandPayload('git status', false)).toBe('git status\r')
+  expect(commandPayload('one\ntwo', false)).toBe('\x1b[200~one\ntwo\x1b[201~\r')
+  expect(commandPayload('git status', true)).toBe('\x1b[24;8~git status\x1b[24;8~\r')
+  expect(commandPayload('one\ntwo', true)).toBe('\x1b[24;8~one\ntwo\x1b[24;8~\r')
 })
