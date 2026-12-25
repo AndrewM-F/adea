@@ -36,14 +36,6 @@ export type TaskOverviewStatus =
   | 'on_hold'
   | 'resolved'
 
-export const TASK_OVERVIEW_STATUSES: readonly TaskOverviewStatus[] = [
-  'needs_input',
-  'ready_for_review',
-  'working',
-  'on_hold',
-  'resolved',
-]
-
 /** The four a person filters by; Resolved has its own group. */
 export const TASK_OVERVIEW_FILTERS: readonly Exclude<TaskOverviewStatus, 'resolved'>[] = [
   'needs_input',

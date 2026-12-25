@@ -7,33 +7,6 @@ export type NodeProof = Pick<
   'health' | 'pairingState' | 'lastProofAt'
 >
 
-/** Registration and signed relay approval are separate observations. */
-export function runtimeNodeApproval(
-  node: Pick<
-    ApiRuntimeNodeConnectionsResponse['node'],
-    'pairingState' | 'controlPlaneRuntimeNodeRefId'
-  >,
-  machine: RelayMachine | undefined,
-  denied = false
-): Readonly<{ label: string; variant: 'outline' | 'secondary' | 'destructive' }> {
-  if (node.pairingState === 'revoked') return { label: 'Revoked', variant: 'destructive' }
-  const state = machine?.deviceId === node.controlPlaneRuntimeNodeRefId ? machine?.state : undefined
-  if (denied && (state === undefined || state === 'not_approved'))
-    return { label: 'Denied', variant: 'destructive' }
-  switch (state) {
-    case undefined:
-      return { label: 'Paired · approval status unavailable', variant: 'outline' }
-    case 'online':
-      return { label: 'Approved and online', variant: 'secondary' }
-    case 'offline':
-      return { label: 'Approved · offline', variant: 'secondary' }
-    case 'not_approved':
-      return { label: 'Paired, waiting for approval', variant: 'outline' }
-    case 'revoked':
-      return { label: 'Revoked', variant: 'destructive' }
-  }
-}
-
 /**
  * A machine's status in one chip, as Your machines shows it: online or offline once approved, or
  * why it cannot run work yet. `off` dims the row and its mark.

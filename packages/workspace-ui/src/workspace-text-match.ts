@@ -1,9 +1,5 @@
 import type { AgentSummary, ConversationParticipantRef } from '@adea-ai/types'
 
-export function fuzzySearchMatch(candidate: string, query: string) {
-  return fuzzyMatcher(query)(candidate.toLocaleLowerCase())
-}
-
 /**
  * A subsequence matcher for one query, over text that is already lower-cased. Lower-casing the
  * query once per keystroke and each candidate once per list (not once per keystroke) is what keeps

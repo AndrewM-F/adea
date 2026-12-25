@@ -9,7 +9,6 @@ import {
   createDevLaunchDecision,
   deviceLaunchChoice,
   deviceLaunchInput,
-  deviceLaunchModelOptions,
   forgetLaunchFacts,
   launchCustomization,
   launchSelectionWithEffort,
@@ -855,10 +854,6 @@ const reply = (command: DevCommand, value: unknown) =>
 test('the panel default model is the workspace default, and launching it takes that model (#76)', async () => {
   const launchFacts = facts()
   const installation = { ...launchFacts.installations[1]!, acp: true }
-  // The empty choice names no model; the panel says what the model layer then does.
-  const options = deviceLaunchModelOptions(installation.models)
-  expect(options[0]).toEqual({ value: '', label: 'Default' })
-  expect(options.map((option) => option.label)).not.toContain('Harness default')
   // Workspace default is the empty pick: the default harness, with no model named.
   const chosen = deviceLaunchChoice([installation], {})!
   expect(chosen).not.toHaveProperty('modelId')

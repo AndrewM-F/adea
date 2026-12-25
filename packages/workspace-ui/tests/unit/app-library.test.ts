@@ -8,7 +8,7 @@ import {
 } from '../../src/app-library'
 import { workspaceAppActivation as platformReexport } from '../../src/platform'
 import type { WorkspacePlugin } from '../../src/platform'
-import { appCategoryCounts, defaultPluginFilter, filterWorkspacePlugins } from '../../src/plugins'
+import { defaultPluginFilter, filterWorkspacePlugins } from '../../src/plugins'
 
 function plugin(overrides: Partial<WorkspacePlugin>): WorkspacePlugin {
   return {
@@ -103,18 +103,6 @@ describe('app library filters', () => {
         type: 'skills',
       }).map((entry) => entry.id)
     ).toEqual(['plugin:test:skill'])
-  })
-
-  test('category counts follow the canonical order and omit empty categories', () => {
-    const counts = appCategoryCounts([
-      plugin({ id: 'a', category: 'Developer Tools' }),
-      plugin({ id: 'b', category: 'Developer Tools' }),
-      plugin({ id: 'c', category: 'Finance' }),
-    ])
-    expect(counts).toEqual([
-      { category: 'Developer Tools', count: 2 },
-      { category: 'Finance', count: 1 },
-    ])
   })
 })
 

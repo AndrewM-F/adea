@@ -7,7 +7,7 @@ import {
   projectWorkspaceNavigation,
   reconcileWorkspaceChannelSelection,
 } from '../../src/workspace-model'
-import { fuzzySearchMatch, parseAgentMentions } from '../../src/workspace-text-match'
+import { fuzzyMatcher, parseAgentMentions } from '../../src/workspace-text-match'
 
 const project = (id: string, sortOrder: number): ProjectSummary => ({
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -152,9 +152,9 @@ describe('conventional workspace projection', () => {
   })
 
   test('fuzzy-matches command palette destinations without changing navigation ownership', () => {
-    expect(fuzzySearchMatch('Mark all conversations read', 'macr')).toBe(true)
-    expect(fuzzySearchMatch('Workspace settings', 'wset')).toBe(true)
-    expect(fuzzySearchMatch('Engineering', 'zz')).toBe(false)
+    expect(fuzzyMatcher('macr')('mark all conversations read')).toBe(true)
+    expect(fuzzyMatcher('wset')('workspace settings')).toBe(true)
+    expect(fuzzyMatcher('zz')('engineering')).toBe(false)
   })
 
   test('maps typed Agent mentions onto canonical Agent principals', () => {

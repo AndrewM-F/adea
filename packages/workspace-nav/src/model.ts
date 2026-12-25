@@ -253,9 +253,6 @@ export const navGroupModes: readonly Readonly<{
   description: string
 }>[] = sidebarGroupModes.map((mode) => ({ mode, ...navGroupModeCopy[mode] }))
 
-/** The grouping a sidebar shows before the user picks one. */
-export const defaultNavGroupMode: NavGroupMode = 'project'
-
 /** A leaf outside its project's tree carries the project's name with it. */
 export type NavLeafEntry = Readonly<{
   leaf: NavLeaf

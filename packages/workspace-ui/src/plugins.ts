@@ -538,20 +538,6 @@ export function filterWorkspacePlugins(
   )
 }
 
-/**
- * Counts per category in canonical order, omitting empty categories — the
- * App Library rail's data (KiroCrew `categoryCounts` composition over the
- * verified Adea catalog).
- */
-export function appCategoryCounts(
-  plugins: readonly WorkspacePlugin[]
-): readonly { category: WorkspacePluginCategory; count: number }[] {
-  return groupWorkspacePlugins(plugins).map((group) => ({
-    category: group.category,
-    count: group.plugins.length,
-  }))
-}
-
 export function groupWorkspacePlugins(plugins: readonly WorkspacePlugin[]) {
   const preferred = new Map<string, number>(
     workspacePluginCategoryOrder.map((category, index) => [category, index])

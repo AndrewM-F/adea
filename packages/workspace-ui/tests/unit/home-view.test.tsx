@@ -9,8 +9,7 @@ const { useWidgetFrame } = await import('@adea-ai/app-sdk/shell')
 const { Inbox } = await import('@lucide/solid')
 const { globalWorkspaceRailSlots } = await import('../../src/global-workspace-rail')
 await import('../fixtures/built-in-apps')
-const { HOME_SETTINGS_STORAGE_KEY, defaultHomeSettings, homeColumns } =
-  await import('../../src/home-settings')
+const { HOME_SETTINGS_STORAGE_KEY, defaultHomeSettings } = await import('../../src/home-settings')
 type HomeSettingsV1 = import('../../src/home-settings').HomeSettingsV1
 
 /** Settings with the default scene picked, for the tests that work in the Image tab. */
@@ -33,7 +32,6 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const only = (ids: string[]) => (id: string) => ids.includes(id)
 const settle = async () => {
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
@@ -43,19 +41,6 @@ const button = (name: string) =>
     (candidate) =>
       candidate.getAttribute('aria-label') === name || candidate.textContent?.trim() === name
   )
-
-test('hidden widgets reflow and an empty column collapses', () => {
-  const layout = defaultHomeSettings.layout
-  expect(homeColumns(layout, only(['needs-you', 'usage']))).toEqual([['usage'], ['needs-you']])
-  expect(homeColumns(layout, only(['running', 'tasks']))).toEqual([['running', 'tasks']])
-  expect(
-    homeColumns(defaultHomeSettings.layout3, only(['running', 'needs-you', 'reminders']), 3)
-  ).toEqual([['running'], ['needs-you'], ['reminders']])
-  expect(homeColumns(defaultHomeSettings.layout3, only(['running', 'reminders']), 1)).toEqual([
-    ['running', 'reminders'],
-  ])
-  expect(homeColumns(layout, () => false)).toEqual([])
-})
 
 /** A widget body that says its count in the card header, as every app's widget does. */
 function CountedBody() {

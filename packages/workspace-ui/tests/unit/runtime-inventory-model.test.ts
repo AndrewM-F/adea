@@ -6,7 +6,6 @@ import {
   nodeProofState,
   runtimeInventoryLoadNotice,
   runtimeInspectionState,
-  runtimeNodeApproval,
   runtimeNodeStatus,
 } from '../../src/runtime-inventory-model'
 
@@ -105,36 +104,6 @@ test('inventory errors use fixed actionable text without exposing server content
   expect(runtimeInventoryLoadNotice({ status: 500, message: 'secret canary' })).not.toContain(
     'canary'
   )
-})
-
-test('machine approval matches the registered device and preserves a revocation', () => {
-  const node = { pairingState: 'paired', controlPlaneRuntimeNodeRefId: 'device-a' } as const
-  const machine = {
-    runtimeNodeId: 'node-a',
-    deviceId: 'device-a',
-    name: 'Desk',
-    manager: true,
-    state: 'online',
-    lastSeenAt: null,
-  } as const
-  expect(runtimeNodeApproval(node, machine).label).toBe('Approved and online')
-  expect(runtimeNodeApproval(node, { ...machine, state: 'offline' }).label).toBe(
-    'Approved · offline'
-  )
-  expect(runtimeNodeApproval(node, { ...machine, state: 'not_approved' }).label).toBe(
-    'Paired, waiting for approval'
-  )
-  expect(runtimeNodeApproval(node, { ...machine, state: 'revoked' }).label).toBe('Revoked')
-  expect(runtimeNodeApproval({ ...node, pairingState: 'revoked' }, machine).label).toBe('Revoked')
-  expect(runtimeNodeApproval(node, { ...machine, deviceId: 'device-b' }).label).toBe(
-    'Paired · approval status unavailable'
-  )
-  expect(runtimeNodeApproval(node, undefined).label).toBe('Paired · approval status unavailable')
-  expect(runtimeNodeApproval(node, { ...machine, state: 'not_approved' }, true).label).toBe(
-    'Denied'
-  )
-  expect(runtimeNodeApproval(node, machine, true).label).toBe('Approved and online')
-  expect(runtimeNodeApproval(node, { ...machine, state: 'revoked' }, true).label).toBe('Revoked')
 })
 
 const presence = (state: string) => ({ deviceId: 'rnr_1', state }) as never
