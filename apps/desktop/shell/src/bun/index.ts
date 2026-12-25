@@ -48,6 +48,7 @@ import {
 import { appWindowIdOf, createAppWindows, type AppWindowFrame } from '../app-windows'
 import { createPickerRunner, createWindowCaptureHost } from '../window-capture'
 import { electrobunDisplays, electrobunGlobalShortcuts } from '../app-window-native'
+import { createWindowEventRate, electrobunWindowEventTimer } from '../linux-window-events'
 import { createMacPermissionService } from '../desktop-permissions'
 import { envPath } from '../env-path'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
@@ -719,16 +720,21 @@ const windowOpacity = createWindowOpacityHost({
   log: (line) => console.error(`desktop shell: ${line}`),
 })
 void windowOpacity.refresh()
+// Linux: read window events less often while no Adea window has the focus.
+const windowEventRate = createWindowEventRate(electrobunWindowEventTimer(shellLog))
+windowEventRate.setFocused(false)
 nativeWindow.on('focus', () => {
   lastFocusedAppWindow = 'main'
   desktopWindowFocused = true
   windowOpacity.setFocused(true)
+  windowEventRate.setFocused(true)
   // A session waiting on this machine's approval shows as soon as the person is back (adea#292).
   wakeRelayApprovals()
 })
 nativeWindow.on('blur', () => {
   desktopWindowFocused = false
   windowOpacity.setFocused(false)
+  windowEventRate.setFocused(false)
 })
 // Expose the window to the deep-link receiver so a callback surfaces it.
 desktopShellWindow = nativeWindow
@@ -1463,11 +1469,13 @@ const appWindows = createAppWindows({
       lastFocusedAppWindow = id
       desktopWindowFocused = true
       windowOpacity.setFocused(true)
+      windowEventRate.setFocused(true)
       wakeRelayApprovals()
     })
     window.on('blur', () => {
       desktopWindowFocused = false
       windowOpacity.setFocused(false)
+      windowEventRate.setFocused(false)
     })
     window.on('close', () => appWindows.closed(id))
     // Electrobun reports moves and resizes with the new frame where it can; a shell that does not

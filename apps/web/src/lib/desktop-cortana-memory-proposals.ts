@@ -9,6 +9,7 @@ import {
   type CortanaProposalView,
 } from '@adea-ai/workspace-ui/cortana-add-on'
 import { invoke } from './desktop-bridge'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 
 const STATE_POLL_MS = 5_000
 
@@ -56,18 +57,7 @@ export function useDesktopCortanaMemoryProposals(): Accessor<
   }
   onSettled(() => {
     void read()
-    // A hidden window skips its reads and reads once when it shows again.
-    const timer = setInterval(() => {
-      if (document.visibilityState !== 'hidden') void read()
-    }, STATE_POLL_MS)
-    const onVisibility = () => {
-      if (document.visibilityState !== 'hidden') void read()
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
+    return visibleInterval(read, STATE_POLL_MS)
   })
   return service
 }
