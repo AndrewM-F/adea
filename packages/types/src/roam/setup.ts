@@ -16,6 +16,8 @@ export type RoamSetupStatus = Readonly<{
   workspace: string
   /** The provider list has been read in full. Until then an empty list says nothing. */
   ready: boolean
+  /** New chats here are paid by the workspace, unless the person picks a model of their own. */
+  workspacePays?: boolean
   providers: readonly Readonly<{ provider: string; name: string }>[]
   /** Why nothing saved on that computer opens now. An older bridge doesn't tell. */
   vault?: RoamVaultProblem | null

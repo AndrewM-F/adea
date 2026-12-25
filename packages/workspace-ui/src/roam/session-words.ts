@@ -22,10 +22,11 @@ export const ROAM_BLOCKED: Readonly<Record<string, string>> = {
     'ADEA can’t count what is spent here, so nothing can be sent. Only an owner of this Pi Roam gets a count.',
 }
 
-export function spendBlocked(spend: RoamSpend | undefined): string | undefined {
+/** `paid`: the workspace pays for the chosen model, so a person's own cap says nothing about it. */
+export function spendBlocked(spend: RoamSpend | undefined, paid = false): string | undefined {
   // This count is on its way. One that never comes ends the watch with `spend_not_counted`.
   if (spend?.state === 'counting') return 'Adding up what was spent. You can send in a moment.'
-  if (spend?.state !== 'reached') return undefined
+  if (spend?.state !== 'reached' || paid) return undefined
   return `Pi Roam spent ${dollars.format(spend.spentUsd)} of the ${dollars.format(spend.capUsd)} spend cap. Raise it in Settings, Octy, to send again.`
 }
 
