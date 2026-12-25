@@ -151,3 +151,44 @@ test('nothing to suggest shows nothing', async () => {
   await settle()
   expect(container.querySelector('section[aria-label="Suggested"]')).toBeNull()
 })
+
+test('a list nobody can see reads nothing, and reads at once when it is shown again', async () => {
+  const { client } = fakeClient([])
+  let reads = 0
+  const listMessages = client.listMessages
+  client.listMessages = async () => {
+    reads += 1
+    return listMessages()
+  }
+  // Runs the 30 s poll by hand.
+  const realSetInterval = globalThis.setInterval
+  let tick: (() => void) | undefined
+  globalThis.setInterval = ((run: () => void, ms: number) => {
+    if (ms === 30_000) tick = run
+    return realSetInterval(() => undefined, 1_000_000)
+  }) as typeof setInterval
+  let visibility = 'visible'
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => visibility,
+  })
+  try {
+    mount(client)
+    await settle()
+    expect(reads).toBe(1)
+    tick!()
+    await settle()
+    expect(reads).toBe(2)
+    visibility = 'hidden'
+    tick!()
+    await settle()
+    expect(reads).toBe(2)
+    visibility = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(reads).toBe(3)
+  } finally {
+    globalThis.setInterval = realSetInterval
+    Reflect.deleteProperty(document, 'visibilityState')
+  }
+})

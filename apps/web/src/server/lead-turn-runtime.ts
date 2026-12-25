@@ -343,6 +343,41 @@ function prepared(value: LeadPreparedSelection, authority: LeadRuntimeAuthority,
     throw new Error('RUNTIME_RESPONSE_INVALID')
   return value
 }
+/**
+ * How long a running turn's stored observation may stand while its machine keeps reporting the same
+ * state. A poll in between answers with the newest instant and writes nothing.
+ */
+export const LEAD_OBSERVATION_REFRESH_MS = 30_000
+/**
+ * The row a poll answers with when the machine reports what is already stored, or null when the
+ * store has to record it: any change of state or binding, a first observation, or a running turn
+ * whose stored instant is older than {@link LEAD_OBSERVATION_REFRESH_MS}. Only the turn's own actor
+ * skips the write; anyone else meets the store's stricter check of who may record it.
+ */
+function unchangedObservation(
+  scope: LeadRuntimeScope,
+  known: Readonly<{ stored: LeadRuntimeStored | undefined; poll?: LeadRuntimeAuthority }>,
+  bound: LeadRuntimeBinding,
+  state: LeadTurnRuntimeState,
+  observedAt: string
+): LeadRuntimeStored | null {
+  const { stored, poll } = known
+  if (
+    !stored?.observedAt ||
+    poll?.originalActorRef !== `user:${scope.userId}` ||
+    stored.state !== state ||
+    stored.dispatchId !== bound.dispatchId ||
+    stored.runtimeSessionId !== bound.runtimeSessionId ||
+    stored.executionId !== bound.executionId ||
+    stored.attemptId !== bound.attemptId
+  )
+    return null
+  // The store never rewrites a finished turn's row; it answers with it.
+  if (['completed', 'failed', 'cancelled', 'timed_out'].includes(state)) return stored
+  const age = Date.parse(observedAt) - Date.parse(stored.observedAt)
+  if (age >= LEAD_OBSERVATION_REFRESH_MS) return null
+  return age > 0 ? { ...stored, observedAt: new Date(observedAt).toISOString() } : stored
+}
 /** A seed is the caller's own read of this scope's turn; any other turn is refused. */
 function seeded(scope: LeadRuntimeScope, seed: LeadRuntimeStatusSeed) {
   if (
@@ -443,6 +478,8 @@ export function createLeadTurnRuntimeEffect(
     held?: LeadRuntimeHeldAuthority,
     known?: Readonly<{
       stored: LeadRuntimeStored | undefined
+      /** A reader's poll, with the authority it was read under: an unchanged answer is not rewritten. */
+      poll?: LeadRuntimeAuthority
     }>
   ) {
     return Effect.gen(function* () {
@@ -455,9 +492,10 @@ export function createLeadTurnRuntimeEffect(
           ? value.status.observedAt
           : now().toISOString()
       if (!Number.isFinite(Date.parse(at))) throw new Error('RUNTIME_RESPONSE_INVALID')
-      const stored = yield* settledStep(() =>
-        store.observe(scope, { ...bound, state, observedAt: at })
-      )
+      const unchanged = known?.poll ? unchangedObservation(scope, known, bound, state, at) : null
+      const stored =
+        unchanged ??
+        (yield* settledStep(() => store.observe(scope, { ...bound, state, observedAt: at })))
       return { bound, stored }
     })
   }
@@ -567,7 +605,10 @@ export function createLeadTurnRuntimeEffect(
           if (prior?.dispatchId) {
             const pinned = prior
             const value = yield* settledStep(() => adapter.status(authority, pinned.dispatchId!))
-            const observed = yield* observation(scope, value, undefined, { stored: pinned })
+            const observed = yield* observation(scope, value, undefined, {
+              stored: pinned,
+              ...(seed ? { poll: authority } : {}),
+            })
             prior = observed.stored
             const answer =
               record(value) &&
@@ -775,9 +816,16 @@ export function createLeadTurnRuntimeEffect(
         )
       })
     },
+    /**
+     * With a seed (the authority and stored row the caller read for `read` in this request, after it
+     * held the machine's answer) the turn is not read again: nothing is awaited in between, so
+     * there is no later authority to recheck. Without one the adapter is a real wait, and the
+     * authority and lineage are rechecked after it.
+     */
     children(
       scope: LeadRuntimeScope,
-      query: ApiLeadTurnChildrenQuery = {}
+      query: ApiLeadTurnChildrenQuery = {},
+      seed?: LeadRuntimeStatusSeed
     ): Effect.Effect<ApiLeadTurnChildrenResponse> {
       const unavailable = (
         reasonCode: Extract<
@@ -789,14 +837,16 @@ export function createLeadTurnRuntimeEffect(
       ): Effect.Effect<ApiLeadTurnChildrenResponse> =>
         Effect.gen(function* () {
           return {
-            leadTurn: yield* projection(scope),
+            leadTurn: seed ? project(seeded(scope, seed), seed.stored) : yield* projection(scope),
             childObservations: { availability: 'unavailable', reasonCode },
           }
         })
       return Effect.gen(function* () {
         const page = leadTurnChildrenQuery(query)
-        const authority = yield* settledStep(() => store.authorize(scope, 'read'))
-        const prior = yield* settledStep(() => store.read(scope))
+        const authority = seed
+          ? seeded(scope, seed)
+          : yield* settledStep(() => store.authorize(scope, 'read'))
+        const prior = seed ? seed.stored : yield* settledStep(() => store.read(scope))
         if (!prior?.dispatchId) return yield* unavailable('NOT_DISPATCHED')
         if (!adapter?.children) return yield* unavailable('ADMISSION_SERVICE_UNAVAILABLE')
         let value: unknown
@@ -812,6 +862,11 @@ export function createLeadTurnRuntimeEffect(
         return yield* Effect.gen(function* () {
           const result = projectLeadTurnChildrenPage(value, page)
           binding(result.binding, authority.intentId, prior)
+          if (seed)
+            return {
+              leadTurn: project(authority, prior),
+              childObservations: { availability: 'available' as const, ...result.page },
+            }
           // Recheck canonical authority and the retained lineage after the awaited CP read.
           const leadTurn = yield* projection(scope)
           const current = yield* settledStep(() => store.authorize(scope, 'read'))
@@ -1158,17 +1213,25 @@ export function createLeadTurnRuntimeEffect(
         )
       })
     },
+    /** A seed has the meaning it has for `children`. */
     progress(
       scope: LeadRuntimeScope,
-      afterSequence = 0
+      afterSequence = 0,
+      seed?: LeadRuntimeStatusSeed
     ): Effect.Effect<ApiLeadTurnProgressResponse> {
+      const current = (reasonCode?: LeadTurnReasonCode) =>
+        seed
+          ? Effect.sync(() => project(seeded(scope, seed), seed.stored, reasonCode))
+          : projection(scope, reasonCode)
       return Effect.gen(function* () {
         if (!Number.isSafeInteger(afterSequence) || afterSequence < 0)
           throw new Error('Invalid lead progress cursor')
-        const authority = yield* settledStep(() => store.authorize(scope, 'read'))
-        const prior = yield* settledStep(() => store.read(scope))
+        const authority = seed
+          ? seeded(scope, seed)
+          : yield* settledStep(() => store.authorize(scope, 'read'))
+        const prior = seed ? seed.stored : yield* settledStep(() => store.read(scope))
         if (!adapter || !prior?.dispatchId)
-          return { leadTurn: yield* projection(scope), events: [], nextSequence: afterSequence }
+          return { leadTurn: yield* current(), events: [], nextSequence: afterSequence }
         return yield* Effect.gen(function* () {
           const value = yield* settledStep(() =>
             adapter.progress(authority, prior.dispatchId!, afterSequence)
@@ -1212,13 +1275,13 @@ export function createLeadTurnRuntimeEffect(
             }
           })
           if (value.nextSequence !== sequence) throw new Error('RUNTIME_RESPONSE_INVALID')
-          return { leadTurn: yield* projection(scope), events, nextSequence: sequence }
+          return { leadTurn: yield* current(), events, nextSequence: sequence }
         }).pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
             return Effect.gen(function* () {
               return {
-                leadTurn: yield* projection(scope, 'RUNTIME_RESPONSE_INVALID'),
+                leadTurn: yield* current('RUNTIME_RESPONSE_INVALID'),
                 events: [],
                 nextSequence: afterSequence,
               }

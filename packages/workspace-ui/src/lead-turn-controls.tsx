@@ -7,6 +7,7 @@ import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
+import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { useMachineNamedEvents } from './approval-machine-name'
 import { useLeadApprovalAuthority } from './lead-approval-authority'
@@ -407,7 +408,7 @@ export function LeadTurnControls(props: {
       void controller.refresh()
   }
   onSettled(() => {
-    const timer = setInterval(tick, 5_000)
+    const timer = setInterval(slowerWhenIdle(tick), 5_000)
     document.addEventListener('visibilitychange', tick)
     return () => {
       clearInterval(timer)

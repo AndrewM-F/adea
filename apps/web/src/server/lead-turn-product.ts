@@ -289,6 +289,10 @@ export function createLeadTurnProductEffect(
     settledStep(() =>
       readLeadTurnStatusRecord(database, scope.workspaceId, scope.intentId, principal(scope))
     )
+  /** What `readRecord` reads; a caller that read it in this request after the machine answered hands it on. */
+  type TurnRecord = Awaited<ReturnType<typeof readLeadTurnStatusRecord>>
+  const seedOf = (record: TurnRecord | undefined) =>
+    record && { authority: record.authority, stored: record.runtime }
   const readTurn = (scope: { workspaceId: string; intentId: string; userId: string }) =>
     Effect.gen(function* () {
       const record = yield* readRecord(scope)
@@ -301,10 +305,11 @@ export function createLeadTurnProductEffect(
    */
   const children = (
     scope: { workspaceId: string; intentId: string; userId: string },
-    query?: Parameters<typeof service.children>[1]
+    query?: Parameters<typeof service.children>[1],
+    record?: TurnRecord
   ) =>
     Effect.gen(function* () {
-      const observed = yield* service.children(scope, query)
+      const observed = yield* service.children(scope, query, seedOf(record))
       const page = observed.childObservations
       if (page.availability === 'available' && page.children.length > 0)
         yield* Effect.catchCause(
@@ -330,6 +335,11 @@ export function createLeadTurnProductEffect(
   return {
     ...service,
     children,
+    progress: (
+      scope: { workspaceId: string; intentId: string; userId: string },
+      afterSequence?: number,
+      record?: TurnRecord
+    ) => service.progress(scope, afterSequence, seedOf(record)),
     /**
      * The turn as a poll reads it now: one transaction reads the turn, and the runtime starts from
      * that read (its seed) instead of reading it again. Without an adapter, or with nothing to
@@ -337,9 +347,9 @@ export function createLeadTurnProductEffect(
      * asks its machine and records the answer, which costs that write; only a publication attempt
      * or a failure reads the turn (and its refusals) again.
      */
-    status: (scope: { workspaceId: string; intentId: string; userId: string }) =>
+    status: (scope: { workspaceId: string; intentId: string; userId: string }, held?: TurnRecord) =>
       Effect.gen(function* () {
-        const record = yield* readRecord(scope)
+        const record = held ?? (yield* readRecord(scope))
         const turn = withRefusalRows(
           service.project(record.authority, record.runtime),
           record.refusals

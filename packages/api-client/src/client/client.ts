@@ -1055,8 +1055,11 @@ export class AgentHqApiClient {
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`,
       init
     )
-    const key = `${workspaceId}:${intentId}`
-    const { leadTurn } = answer
+    this.keepLeadTurnRecord(`${workspaceId}:${intentId}`, answer.leadTurn)
+    return answer
+  }
+
+  private keepLeadTurnRecord(key: string, leadTurn: ApiLeadTurnStatus) {
     const records = this.leadTurnRecords
     const readAt = Date.now()
     // Only a live turn is read again and again; an ended one keeps nothing here.
@@ -1069,7 +1072,6 @@ export class AgentHqApiClient {
         break
       records.delete(old)
     }
-    return answer
   }
 
   /**
@@ -2702,8 +2704,22 @@ export class AgentHqApiClient {
    * whose prepare waits for an offline machine says until when (`machineQueue`).
    */
   async getLeadTurnStatus(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
-    const recorded = await this.recordedLeadTurn(workspaceId, intentId)
     const turns = this.machineLeadTurns.get(workspaceId)
+    const key = `${workspaceId}:${intentId}`
+    const known = this.leadTurnRecords.get(key)
+    // A live turn's last recorded status is Adea's record as of that read, so the next poll asks
+    // the machine at once: Adea records its answer and returns the turn as it then stands.
+    if (turns && known && Date.now() - known.readAt < LEAD_TURN_RECORD_MS) {
+      try {
+        const answer = await turns.status(intentId, known.leadTurn)
+        this.keepLeadTurnRecord(key, answer.leadTurn)
+        return answer
+      } catch (error) {
+        this.leadTurnRecords.delete(key)
+        throw error
+      }
+    }
+    const recorded = await this.recordedLeadTurn(workspaceId, intentId)
     // A prepare queued for an offline machine is collected here, after a reload too.
     return turns && (machineObserves(recorded.leadTurn) || (await turns.queued(intentId)))
       ? turns.status(intentId, recorded.leadTurn)

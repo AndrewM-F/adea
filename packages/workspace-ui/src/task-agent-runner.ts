@@ -59,6 +59,9 @@ const PRIORITY_ORDER: Readonly<Record<TaskSummary['priority'], number>> = {
 }
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 const POLL_MS = 3_000
+/** After this many reads a run is a long one, and is read every {@link LONG_RUN_POLL_MS}. */
+const LONG_RUN_AFTER = 20
+const LONG_RUN_POLL_MS = 10_000
 const RETRY_MS = 30_000
 /**
  * The longest a task that keeps not starting waits between attempts. Each attempt is about five
@@ -492,6 +495,7 @@ export function createTaskAgentRunner(options: {
   /** Follows a dispatched turn to its end, then moves the task to review. */
   async function follow(workspaceId: string, run: Run, epoch: number) {
     let turn: ApiLeadTurnStatus | undefined
+    let reads = 0
     while (live(epoch)) {
       turn = (await options.client.getLeadTurnStatus(workspaceId, run.intentId)).leadTurn
       if (TERMINAL.has(turn.state)) break
@@ -517,7 +521,8 @@ export function createTaskAgentRunner(options: {
         tone: 'progress',
         text: turn.state === 'awaiting_input' ? 'Octy needs your answer.' : 'Octy is working.',
       })
-      await sleep(POLL_MS)
+      reads += 1
+      await sleep(reads > LONG_RUN_AFTER ? LONG_RUN_POLL_MS : POLL_MS)
     }
     if (!live(epoch) || !turn) return
     const task = await latest(workspaceId, run.taskId)

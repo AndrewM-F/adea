@@ -51,6 +51,27 @@ export function pageAttended(): boolean {
   return !hidden() && (!inputTracked || Date.now() - lastInputAt < IDLE_AFTER_MS)
 }
 
+/** Whether nobody has touched the page for {@link IDLE_AFTER_MS}, shown or covered. */
+export function pageIdle(): boolean {
+  trackInput()
+  return inputTracked && Date.now() - lastInputAt >= IDLE_AFTER_MS
+}
+
+/**
+ * `tick`, held to once every `idleMs` while the page is idle. For a poll that has to go on while
+ * nobody is there (a running turn's answer is recorded by the window that follows it), at a pace
+ * that a night of it does not spend the hosted database's daily quota.
+ */
+export function slowerWhenIdle(tick: () => void, idleMs = 30_000): () => void {
+  let last = -Infinity
+  return () => {
+    const now = Date.now()
+    if (pageIdle() && now - last < idleMs) return
+    last = now
+    tick()
+  }
+}
+
 /**
  * Calls `listener` when the page may have become attended or unattended: it is shown or hidden,
  * input arrives after an idle spell, or an idle spell begins. Read {@link pageAttended} in it.

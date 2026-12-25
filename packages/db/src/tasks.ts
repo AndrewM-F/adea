@@ -1125,6 +1125,20 @@ export type LeadJobObservation = Readonly<{
   title?: string
 }>
 
+/** What an observed job changes on its recorded task, or null when the task already says it. */
+function leadJobChange(
+  row: typeof tasks.$inferSelect,
+  job: LeadJobObservation
+): Readonly<{ move: boolean; retitle: boolean }> | null {
+  const target = leadJobLifecycle(job.state)
+  const move = row.lifecycleState !== target && LEAD_JOB_MOVES[row.lifecycleState].includes(target)
+  const retitle =
+    job.title !== undefined &&
+    row.title === leadJobTitle({ role: row.leadRole ?? job.role }) &&
+    row.title !== leadJobTitle(job)
+  return move || retitle || row.leadJobState !== job.state ? { move, retitle } : null
+}
+
 /**
  * Every job the workspace lead spins off is a Task (one per delegation). The first observation
  * records it on the conversation that asked for it; later ones move it along the board as the job
@@ -1142,6 +1156,30 @@ export async function recordLeadJobTasks(
     (job) => TASK_LEAD_JOB_DELEGATION.test(job.delegationId) && TASK_LEAD_JOB_STATES.has(job.state)
   )
   if (observed.length === 0) return 0
+  const recorded = (reader: AgentHqDatabase | AgentHqTransaction) =>
+    reader
+      .select()
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.workspaceId, workspaceId),
+          inArray(
+            tasks.leadDelegationId,
+            observed.map((job) => job.delegationId)
+          )
+        )
+      )
+  // A running turn's jobs are observed every few seconds and seldom change. One read finds that out;
+  // the transaction, with its membership and turn reads, opens only when a task would be written,
+  // and decides again from the rows it reads itself. Nothing this read finds is returned.
+  const before = new Map((await recorded(database)).map((row) => [row.leadDelegationId!, row]))
+  if (
+    observed.every((job) => {
+      const row = before.get(job.delegationId)
+      return row !== undefined && leadJobChange(row, job) === null
+    })
+  )
+    return 0
   return database.transaction(async (transaction) => {
     await requireMembership(transaction, workspaceId, principal)
     const [turn] = await transaction
@@ -1157,20 +1195,7 @@ export async function recordLeadJobTasks(
       .limit(1)
     if (!turn) throw new Error('Task unavailable')
     const existing = new Map(
-      (
-        await transaction
-          .select()
-          .from(tasks)
-          .where(
-            and(
-              eq(tasks.workspaceId, workspaceId),
-              inArray(
-                tasks.leadDelegationId,
-                observed.map((job) => job.delegationId)
-              )
-            )
-          )
-      ).map((row) => [row.leadDelegationId!, row])
+      (await recorded(transaction)).map((row) => [row.leadDelegationId!, row])
     )
     const events: { eventType: WorkspaceEventType; taskId: string; version: number }[] = []
     for (const job of observed) {
@@ -1203,11 +1228,9 @@ export async function recordLeadJobTasks(
           events.push({ eventType: 'task.created', taskId: created.id, version: created.version })
         continue
       }
-      const move =
-        row.lifecycleState !== target && LEAD_JOB_MOVES[row.lifecycleState].includes(target)
-      const retitle =
-        job.title !== undefined && row.title === leadJobTitle({ role: row.leadRole ?? job.role })
-      if (!move && row.leadJobState === job.state && !retitle) continue
+      const change = leadJobChange(row, job)
+      if (!change) continue
+      const { move, retitle } = change
       const title = retitle ? leadJobTitle(job) : row.title
       const followUps = move ? settleTaskFollowUps(row.followUps, target) : undefined
       const [updated] = await transaction

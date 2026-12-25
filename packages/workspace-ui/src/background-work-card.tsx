@@ -12,6 +12,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { CircleHelp, Pause, Play, Unplug } from '@lucide/solid'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { For, Match, Show, Switch, createMemo, createSignal, onSettled } from 'solid-js'
 
 import {
@@ -77,8 +78,7 @@ export function BackgroundWorkCard(props: {
 
   onSettled(() => {
     void refresh()
-    const timer = setInterval(() => void refresh(), REFRESH_MS)
-    return () => clearInterval(timer)
+    return visibleInterval(refresh, REFRESH_MS)
   })
 
   const change = async (state: 'running' | 'paused') => {

@@ -129,3 +129,35 @@ test('an open page nobody has used for ten minutes stops polling until input ret
     Date.now = realNow
   }
 })
+
+test('a poll that must go on while nobody is there slows down once the page is idle', async () => {
+  const { IDLE_AFTER_MS, slowerWhenIdle } = await import('../src/visible-interval')
+  installDocument()
+  const realNow = Date.now
+  // Later than any instant the tests above gave the page's input.
+  let now = realNow() + 24 * 60 * 60_000
+  Date.now = () => now
+  try {
+    globalThis.dispatchEvent(new Event('keydown'))
+    let reads = 0
+    const tick = slowerWhenIdle(() => reads++, 30_000)
+    const poll = (times: number) => {
+      const before = reads
+      for (let index = 0; index < times; index += 1) {
+        now += 5_000
+        tick()
+      }
+      return reads - before
+    }
+    expect(poll(12)).toBe(12)
+    // Covered by another window it keeps its pace; only a long spell without input slows it.
+    setVisibility('hidden')
+    expect(poll(12)).toBe(12)
+    now += IDLE_AFTER_MS
+    expect(poll(12)).toBeLessThanOrEqual(3)
+    globalThis.dispatchEvent(new Event('keydown'))
+    expect(poll(12)).toBe(12)
+  } finally {
+    Date.now = realNow
+  }
+})
