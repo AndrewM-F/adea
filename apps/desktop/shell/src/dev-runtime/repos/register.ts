@@ -596,6 +596,40 @@ export function registerRepoRuntime(input: {
     return updated
   }
 
+  /**
+   * Start a Git repository in a registered plain folder: `git init`, then one empty first commit
+   * so a worktree has something to start from. None of the person's files is added. The commit may
+   * fail (Git has no name yet); the repository is there all the same, and a session in the folder
+   * needs no commit.
+   */
+  async function initializeRecord(stored: RepoRecord): Promise<RepoRecord> {
+    const { canonicalRoot, kind } = await proveRecord(stored)
+    if (kind === 'git')
+      throw new DevAuthorityError('invalid_state', 'the folder already is a Git repository')
+    const enclosing = enclosingGitRoot(canonicalRoot)
+    if (enclosing !== undefined)
+      throw new DevAuthorityError(
+        'invalid_state',
+        `the folder lies in the Git repository ${enclosing}`
+      )
+    const configured = await readGit(canonicalRoot, ['config', '--get', 'init.defaultBranch'])
+    const branch = (configured?.exitCode === 0 && configured.stdout.trim()) || 'main'
+    const init = await git(['init', `--initial-branch=${branch}`], {
+      cwd: canonicalRoot,
+      timeoutMs: 10_000,
+    })
+    if (init.exitCode !== 0)
+      throw new DevAuthorityError(
+        'spawn_failed',
+        `could not start a Git repository: ${init.stderr.trim() || 'git init failed'}`
+      )
+    await git(['commit', '--allow-empty', '--message', 'Initial commit'], {
+      cwd: canonicalRoot,
+      timeoutMs: 30_000,
+    }).catch(() => undefined)
+    return persistProvenFacts(stored, await proveRecord(stored))
+  }
+
   /** Reconcile the primary checkout record, then reply with the DTO. */
   async function reconciled(record: RepoRecord): Promise<Repo> {
     await input.onRepoProven?.(record.id)
@@ -619,6 +653,25 @@ export function registerRepoRuntime(input: {
       credentialRefId: undefined,
       expectedVersion: 1,
     }).then(reconciled)
+  }
+
+  /** The durable record a command names, at the version it expects. */
+  function requireStored(
+    command: DevCommand,
+    body: Readonly<{ repoId?: unknown; expectedVersion?: unknown }>
+  ): RepoRecord {
+    const repoId = body.repoId as string
+    const stored = findRecord(repoId)
+    if (!stored)
+      throw new DevAuthorityError('not_found', 'repository is not registered on this runtime node')
+    if (stored.version !== body.expectedVersion)
+      throw new DevAuthorityError(
+        'stale_version',
+        `repository ${stored.id} moved on: version ${stored.version}`,
+        stored.version
+      )
+    requireRepoResource(command, repoId, stored.version)
+    return stored
   }
 
   const providers: Partial<Record<DevOperation, (command: DevCommand) => unknown>> = {
@@ -714,25 +767,16 @@ export function registerRepoRuntime(input: {
       return provenPromise.then((record) => inspectionFacts(record))
     },
 
+    'dev.repo.initialize': (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.repo.initialize'].request(command.body)
+      return initializeRecord(requireStored(command, body)).then(reconciled)
+    },
+
     'dev.repo.refresh': (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.repo.refresh'].request(command.body)
-      const repoId = body.repoId as string
-      const expectedVersion = body.expectedVersion as number
-      const stored = findRecord(repoId)
-      if (!stored)
-        throw new DevAuthorityError(
-          'not_found',
-          'repository is not registered on this runtime node'
-        )
-      if (stored.version !== expectedVersion)
-        throw new DevAuthorityError(
-          'stale_version',
-          `repository ${stored.id} moved on: version ${stored.version}`,
-          stored.version
-        )
-      requireRepoResource(command, repoId, stored.version)
-      return refreshRecord(stored).then(reconciled)
+      return refreshRecord(requireStored(command, body)).then(reconciled)
     },
 
     // Owner removal (owner request): forget one adopted record. Only the

@@ -635,6 +635,36 @@ describe('desktop session lifecycle', () => {
     expect(stored).toBeNull()
   })
 
+  test("ends the window's own session with Adea when the vault cannot be read", async () => {
+    const ended: unknown[] = []
+    const held = {
+      credential: 'opaque-user-session-credential-0000001',
+      expiresAt: '2030-01-01T00:00:00.000Z',
+      sessionId,
+    }
+    const manager = createDesktopSessionManager({
+      broker: {
+        exchange: async () => {
+          throw new Error('not used')
+        },
+        logout: async (session) => {
+          ended.push(session)
+        },
+        refresh: async (session) => session,
+        revoke: async () => undefined,
+      },
+      vault: {
+        clear: async () => undefined,
+        load: async () => {
+          throw new Error('vault unavailable')
+        },
+        save: async () => undefined,
+      },
+    })
+    await manager.signOut(held).catch(() => undefined)
+    expect(ended).toEqual([held])
+  })
+
   test('attempts to clear the local user session when vault loading fails', async () => {
     let cleared = false
     const manager = createDesktopSessionManager({

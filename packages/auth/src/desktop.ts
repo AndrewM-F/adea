@@ -613,11 +613,12 @@ export function createDesktopSessionManager({
     /**
      * Forgets the sign-in on this computer first, then tells the cloud. A connection that never
      * answers must not keep the account here: closing the app during the wait would leave it
-     * signed in, and the wait would hold up the next sign-in.
+     * signed in, and the wait would hold up the next sign-in. `current` is the session the window
+     * holds, ended with the cloud when the vault cannot say what it saved.
      */
-    signOut(): Promise<void> {
+    signOut(current?: DesktopSession): Promise<void> {
       return serialize(async () => {
-        let stored: DesktopSession | null = null
+        let stored: DesktopSession | null = current ?? null
         try {
           stored = await vault.load()
         } finally {

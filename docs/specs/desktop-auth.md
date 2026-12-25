@@ -559,7 +559,11 @@ the port unavailable until it is reinitialized; a keyring that cannot be read at
 boot also fails closed. An uncertain read never clears a credential. A keyring
 that locked meanwhile reads as empty: a clear that no longer finds what it is
 clearing first proves the keyring takes a write, and fails when it does not, so a
-sign-out never reports a sign-in gone that is only behind the lock. A legacy
+sign-out never reports a sign-in gone that is only behind the lock. A clear of the
+session first writes an empty `desktop-state/signed-out` file, removed once the
+store has forgotten the session or saved a newer one. While it exists the session
+reads as absent and each start asks the store to forget it again, so a refusal can
+not sign the person in at the next start. A legacy
 credential file is retired only after its replacement has been verified in the
 keyring.
 
@@ -616,7 +620,9 @@ keyring.
 - Sign-out clears the saved sign-in first, then asks Adea to end the session and waits at most five
   seconds for the answer, so an unreachable service never holds it up. The window then selects
   the device-local scope (`desktop_identity_use_device_local`): keeping the scope, as a start does,
-  would leave Home on the workspace of the account that just left.
+  would leave Home on the workspace of the account that just left. A start that finds nobody
+  signed in (the saved sign-in was refused for good, or there was none) moves to that scope too,
+  unless a guest workspace holds it or the window is already in use; the next start moves it then.
 - Resetting the account password ends every desktop session of the account and its unused
   authorization codes, together with the web sessions. Each desktop is refused as `revoked`.
 - Sign-out and user-session revocation do **not** delete or revoke the separate

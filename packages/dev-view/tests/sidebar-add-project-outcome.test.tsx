@@ -56,6 +56,9 @@ function mount(options: { refuseImport?: boolean } = {}) {
       case 'dev.repo.inspect':
         proven = git
         return ok({ repo: repo(proven) })
+      case 'dev.repo.initialize':
+        git = proven = true
+        return ok(repo(true))
       case 'dev.worktree.list':
         return ok({
           items: proven
@@ -161,15 +164,42 @@ const newSession = () => {
   flush()
 }
 
+const answer = (label: string) => {
+  const buttons = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')]
+  buttons.find((button) => button.textContent?.trim() === label)!.click()
+  flush()
+}
+
 describe('a project folder without Git', () => {
+  test('a start offers to make it a repository, and then runs in the folder itself', async () => {
+    const view = mount()
+    await settle()
+    newSession()
+    await settle()
+    answer('Start repository')
+    await settle()
+    expect(view.operations).toContain('dev.repo.initialize')
+    expect(view.operations).toContain('dev.session.create')
+    // A worktree would hold none of the files, which are not committed yet.
+    const after = view.operations.slice(view.operations.indexOf('dev.repo.initialize'))
+    expect(after).not.toContain('dev.worktree.create')
+    expect(view.pendingStarts.failures().has(PROJECT)).toBe(false)
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    view.dispose()
+  })
+
   test('a start says it is not a Git repository, and works once it is one', async () => {
     const view = mount()
     await settle()
     newSession()
     await settle()
+    expect(document.body.textContent).toContain('Start a Git repository in Notes?')
+    answer('Cancel')
+    await settle()
     expect(view.pendingStarts.failures().get(PROJECT)).toBe(
-      'Notes is not a Git repository. Run git init in its folder, then try again.'
+      'Notes is not a Git repository, so no session can start in it.'
     )
+    expect(view.operations).not.toContain('dev.repo.initialize')
     expect(view.operations).not.toContain('dev.session.create')
     view.gitInit()
     newSession()

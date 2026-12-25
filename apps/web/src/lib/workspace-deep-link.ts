@@ -20,6 +20,8 @@ type DeepLinkAttemptState = 'switching' | 'settled' | 'failed'
 export type DeepLinkAttempts = Readonly<{
   /** Starts the attempt for `workspace` unless the current attempt already owns that link. */
   start(workspace: string): boolean
+  /** The link names the workspace already open: it is settled, so leaving it later is no switch back. */
+  arrive(workspace: string): void
   /** The link left the URL: the next `?workspace=` is a new attempt. */
   release(): void
   /** The state of the current attempt, when it is for this exact link. */
@@ -53,6 +55,9 @@ export function createDeepLinkAttempts(options: {
           options.consume(attempt.workspace)
       })
       return true
+    },
+    arrive(workspace) {
+      if (current?.workspace !== workspace) current = { state: 'settled', workspace }
     },
     release() {
       current = undefined

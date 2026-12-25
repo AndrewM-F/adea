@@ -26,7 +26,8 @@ export type UserSessionWrite =
 /**
  * The same store, calling `onWritten` after each save or clear of the signed-in session has
  * reached the credential store (at once on a synchronous port, once it flushes otherwise), with the
- * clear's reason. A write the store refused throws as before and announces nothing.
+ * clear's reason. A write the store refused throws as before and announces nothing, unless it was a
+ * clear and the sign-in now reads as gone.
  */
 export function observeUserSessionWrites(
   store: DesktopAuthStore,
@@ -41,8 +42,23 @@ export function observeUserSessionWrites(
           // A listener's failure never fails the write that already happened.
         }
       },
-      () => undefined
+      () => {
+        if (!forgotten(write)) return
+        try {
+          onWritten(write)
+        } catch {
+          // As above.
+        }
+      }
     )
+  }
+  // A store that refused to forget reports it, but the sign-in reads as gone from then on.
+  const forgotten = (write: UserSessionWrite): boolean => {
+    try {
+      return write.change === 'cleared' && store.loadUserSession() === null
+    } catch {
+      return false
+    }
   }
   return Object.freeze({
     ...store,
@@ -51,8 +67,14 @@ export function observeUserSessionWrites(
       announce({ change: 'saved' })
     },
     clearUserSession(reason?: DesktopSessionClearReason) {
-      store.clearUserSession(reason)
-      announce({ change: 'cleared', reason: userSessionClearReason(reason) })
+      const write = { change: 'cleared', reason: userSessionClearReason(reason) } as const
+      try {
+        store.clearUserSession(reason)
+      } catch (error) {
+        if (forgotten(write)) announce(write)
+        throw error
+      }
+      announce(write)
     },
   })
 }

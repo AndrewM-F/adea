@@ -71,6 +71,25 @@ describe('sign-in writes reach the Pi device manager', () => {
     expect(changes).toEqual([])
   })
 
+  test('a clear the store refused still throws, and is announced once the sign-in reads as gone', async () => {
+    const changes: string[] = []
+    const refusing = store()
+    const observed = observeUserSessionWrites(
+      {
+        ...refusing,
+        clearUserSession: () => {
+          refusing.clearUserSession()
+          throw new Error('locked')
+        },
+      },
+      (write) => changes.push(write.change)
+    )
+    observed.saveUserSession({ credential: 'kept' })
+    expect(() => observed.clearUserSession()).toThrow('locked')
+    await tick()
+    expect(changes).toEqual(['saved', 'cleared'])
+  })
+
   test('a clear carries its reason; an unknown one is unspecified', async () => {
     const writes: unknown[] = []
     const observed = observeUserSessionWrites(store(), (write) => writes.push(write))

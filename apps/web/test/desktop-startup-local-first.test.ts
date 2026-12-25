@@ -164,6 +164,31 @@ test('a relaunch with no saved login keeps the local workspace as it is', async 
   expect(opened).toEqual(['local'])
 })
 
+test('only a start that finds nobody signed in reports it', async () => {
+  const session = {
+    credential: 'a'.repeat(43),
+    expiresAt: '2099-01-01T00:00:00.000Z',
+    sessionId: '11111111-1111-4111-8111-111111111111',
+  }
+  const told: string[] = []
+  for (const state of [
+    { status: 'unauthenticated' as const },
+    { status: 'offline' as const, reason: 'network_unavailable' as const },
+    { status: 'authenticated' as const, session },
+  ]) {
+    const { signedIn } = await openDesktopWorkspaceForStartup({
+      requestIsCurrent: () => true,
+      openLocal: async () => true,
+      restore: async () => state,
+      openRestored: async () => undefined,
+      signedOut: async () => void told.push(state.status),
+      retryDelaysMs: [0],
+    })
+    await signedIn
+  }
+  expect(told).toEqual(['unauthenticated'])
+})
+
 test('an offline or failed restore behind the local workspace changes nothing', async () => {
   for (const restore of [
     async () => ({ reason: 'network_unavailable' as const, status: 'offline' as const }),

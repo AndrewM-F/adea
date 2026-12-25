@@ -6591,7 +6591,7 @@ and `archived: false` restores `ready`. All three publish a
 replies decode through the strict `Project` decoder.
 
 `dev.repo.adopt`, `dev.repo.authorize`, `dev.repo.inspect`,
-`dev.repo.refresh`, `dev.repo.remove`, and `dev.repo.list` form the
+`dev.repo.initialize`, `dev.repo.refresh`, `dev.repo.remove`, and `dev.repo.list` form the
 repository registry (a
 companion register owning `dev-runtime/repos/registry.json` with the same atomic fsync+rename store,
 single-scope validation, and corrupt-state fail-closed behavior as the
@@ -6706,7 +6706,13 @@ bookmark is the default — a client never supplies a path),
 `dev.repo.authorize` binds a vault `CredentialRef` chosen from the refs the
 runtime already serves, so secret material never enters the client, and
 `dev.repo.inspect`/`dev.repo.refresh` surface the typed lifecycle verbatim
-(`stale` and `unavailable` render as states, not errors). `dev.repo.remove`
+(`stale` and `unavailable` render as states, not errors). A session needs a
+Git repository, so New session in a plain folder offers to start one there:
+`dev.repo.initialize` runs `git init` in the registered folder and makes one
+empty first commit, adding none of the person's files. It refuses a folder
+that already is a repository or lies in one, and the session that asked for it
+runs in the folder itself, because a worktree would not hold uncommitted
+files. `dev.repo.remove`
 rides the panel's explicit confirm gate on adopted, non-managed rows — the
 confirm copy says the project stays bound and returns to the unregistered
 state — so the owner can undo an adoption the auto-adopt flow chose for
@@ -11063,7 +11069,7 @@ permitted agents or members are added through the existing group audience flow
 so no replacement lead agent or implicit access is created.
 
 Each signed-in user and guest receives exactly one persistent personal workspace,
-initially **Home** with a home icon and the established app defaults. Its persisted
+initially **Home** with a home icon and the established app defaults. A member of somebody else's personal workspace that is still called Home sees “<owner>'s Home”, so no list holds two called Home. Its persisted
 `is_personal` identity is independent of name, logo, accent and Virtual world;
 settings remain editable, and General’s **Move up / Move down** controls persist the member’s own workspace order. The API checks the complete current membership list, and ordering a shared workspace never changes another member’s list. It is the default
 workspace when no explicit workspace is selected, even after reordering. No

@@ -24,6 +24,7 @@ import {
   runtimeNodes,
   tasks,
   projectMembers,
+  userProfiles,
   users,
   workspaceDeletions,
   workspaceMemberships,
@@ -56,11 +57,34 @@ function mayUpdateWorkspace(role: WorkspaceRole): boolean {
   return new Set<WorkspacePermission>(workspaceRolePermissions[role]).has('workspace.update')
 }
 
+const PERSONAL_WORKSPACE_NAME = 'Home'
+
+/** What the owner of a workspace is called: the name in their profile, else their account's. */
+const workspaceOwnerName = sql<
+  string | null
+>`(select coalesce(${userProfiles.displayName}, ${users.displayName}) from ${users} left join ${userProfiles} on ${userProfiles.userId} = ${users.id} where ${users.id} = ${workspaces.ownerUserId})`
+
+/**
+ * Everyone's personal workspace starts out called Home. A member of somebody else's sees whose it
+ * is, so their lists never hold two called Home. A renamed one keeps its name.
+ */
+function memberWorkspaceName(
+  row: typeof workspaces.$inferSelect,
+  userId: string,
+  ownerName: string | null | undefined
+): string {
+  if (!row.isPersonal || row.ownerUserId === userId || row.name !== PERSONAL_WORKSPACE_NAME)
+    return row.name
+  const owner = ownerName?.trim().slice(0, 40)
+  return owner ? `${owner}'s ${row.name}` : `Shared ${row.name}`
+}
+
 function workspaceSummary(
   row: typeof workspaces.$inferSelect,
   sortOrder: number,
   userId: string,
-  role?: WorkspaceRole
+  role?: WorkspaceRole,
+  ownerName?: string | null
 ): WorkspaceSummary {
   const owned = row.ownerUserId === userId
   // An archived workspace keeps its history, links, jobs and artifacts, but it
@@ -78,7 +102,7 @@ function workspaceSummary(
     accent: (row.accent as WorkspaceAccent | null) ?? null,
     id: row.id,
     logo: workspaceLogo(row),
-    name: row.name,
+    name: memberWorkspaceName(row, userId, ownerName),
     scene: row.scene as WorkspaceSceneId,
     sortOrder,
     ...(role === 'member' ? { tasksReadOnly: true as const } : {}),
@@ -318,6 +342,7 @@ async function workspacesForUser(
 ) {
   return transaction
     .select({
+      ownerName: workspaceOwnerName,
       role: workspaceMemberships.role,
       sortOrder: workspaceMemberships.sortOrder,
       workspace: workspaces,
@@ -353,7 +378,8 @@ export async function ensureBootstrapWorkspaces(
   // all be no-ops. Anything else (no root yet, a legacy root to promote, a
   // missing membership) takes the locked path.
   const existing = (await workspacesForUser(database, owner)).map(
-    ({ role, sortOrder, workspace }) => workspaceSummary(workspace, sortOrder, owner.userId, role)
+    ({ ownerName, role, sortOrder, workspace }) =>
+      workspaceSummary(workspace, sortOrder, owner.userId, role, ownerName)
   )
   if (existing.filter((summary) => summary.isPersonal).length === 1) return existing
   return database.transaction(async (transaction) => {
@@ -370,7 +396,7 @@ export async function ensureBootstrapWorkspaces(
             transaction,
             {
               idempotencyKey: personalRootIdempotencyKey,
-              name: 'Home',
+              name: PERSONAL_WORKSPACE_NAME,
               scene: 'home',
               owner,
             },
@@ -392,8 +418,8 @@ export async function ensureBootstrapWorkspaces(
         target: [workspaceMemberships.workspaceId, workspaceMemberships.userId],
       })
     const rows = await workspacesForUser(transaction, owner)
-    const summaries = rows.map(({ role, sortOrder, workspace }) =>
-      workspaceSummary(workspace, sortOrder, owner.userId, role)
+    const summaries = rows.map(({ ownerName, role, sortOrder, workspace }) =>
+      workspaceSummary(workspace, sortOrder, owner.userId, role, ownerName)
     )
     // Fail closed: a bootstrap that cannot show exactly one protected personal
     // root has not provisioned Home, and must not pass a list that omits it.
@@ -627,8 +653,8 @@ export async function listWorkspacesForUser(
   principal: UserPrincipalRef
 ): Promise<WorkspaceSummary[]> {
   const rows = await workspacesForUser(database, principal)
-  return rows.map(({ role, sortOrder, workspace }) =>
-    workspaceSummary(workspace, sortOrder, principal.userId, role)
+  return rows.map(({ ownerName, role, sortOrder, workspace }) =>
+    workspaceSummary(workspace, sortOrder, principal.userId, role, ownerName)
   )
 }
 
@@ -677,8 +703,9 @@ export async function reorderWorkspaces(
             inArray(workspaceMemberships.workspaceId, [...orderedIds])
           )
         )
-    return (await workspacesForUser(transaction, principal)).map(({ role, sortOrder, workspace }) =>
-      workspaceSummary(workspace, sortOrder, principal.userId, role)
+    return (await workspacesForUser(transaction, principal)).map(
+      ({ ownerName, role, sortOrder, workspace }) =>
+        workspaceSummary(workspace, sortOrder, principal.userId, role, ownerName)
     )
   })
 }
@@ -690,6 +717,7 @@ export async function getWorkspaceForUser(
 ): Promise<WorkspaceSummary | null> {
   const [row] = await database
     .select({
+      ownerName: workspaceOwnerName,
       role: workspaceMemberships.role,
       sortOrder: workspaceMemberships.sortOrder,
       workspace: workspaces,
@@ -704,7 +732,9 @@ export async function getWorkspaceForUser(
       )
     )
     .limit(1)
-  return row ? workspaceSummary(row.workspace, row.sortOrder, principal.userId, row.role) : null
+  return row
+    ? workspaceSummary(row.workspace, row.sortOrder, principal.userId, row.role, row.ownerName)
+    : null
 }
 
 export class WorkspaceCleanupRequiredError extends Error {

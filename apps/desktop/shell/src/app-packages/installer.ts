@@ -111,6 +111,8 @@ type StateFile = {
   revokedRemovals?: { id: string; name?: string; reason: string; removedByAdea?: true }[]
   /** Default apps the user removed; never reinstalled by themselves. */
   removedDefaults: string[]
+  /** The list before this one couldn't be read, and the owner was told. */
+  lostListTold?: true
 }
 
 export type InstallRefusal =
@@ -783,6 +785,21 @@ export function createAppInstaller(
     },
     get(id: string): InstalledApp | undefined {
       return isAppId(id) ? readState().apps[id] : undefined
+    },
+    /**
+     * Whether the list of installed apps couldn't be read and apps it named are still to be
+     * installed again. True once per lost list: the owner is told once.
+     */
+    takeLostList(): boolean {
+      if (!existsSync(`${stateFile}.damaged`)) return false
+      const state = readState()
+      if (state.lostListTold) return false
+      const lost =
+        existsSync(packagesRoot) &&
+        safeList(packagesRoot).some((id) => isAppId(id) && !(id in state.apps) && !(id in unusable))
+      state.lostListTold = true
+      writeState(state)
+      return lost
     },
     packageDir,
     dataDir(id: string): string {

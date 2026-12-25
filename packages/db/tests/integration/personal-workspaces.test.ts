@@ -60,6 +60,7 @@ import {
   workspaceEvents,
   workspaceMemberships,
   workspaces,
+  userProfiles,
 } from '../../src/schema'
 import { setProjectVisibility } from '../../src/project-sharing'
 import { createProject } from '../../src/projects'
@@ -327,6 +328,47 @@ describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () =
     expect(
       (await ensureBootstrapWorkspaces(connection.db, principal)).map((workspace) => workspace.id)
     ).toEqual([home!.id, second.id])
+  })
+
+  test("a member of somebody's Home sees whose it is, until it is renamed", async () => {
+    const owner = await guest()
+    const member = await guest()
+    const [ownerHome] = await ensureBootstrapWorkspaces(connection.db, owner.principal)
+    await ensureBootstrapWorkspaces(connection.db, member.principal)
+    await connection.db
+      .update(users)
+      .set({ displayName: 'Ada' })
+      .where(eq(users.id, owner.principal.userId))
+    await connection.db.insert(workspaceMemberships).values({
+      workspaceId: ownerHome!.id,
+      userId: member.principal.userId,
+      role: 'member',
+      sortOrder: 1,
+    })
+    const names = async (principal: typeof member.principal) =>
+      (await listWorkspacesForUser(connection.db, principal)).map(({ name }) => name)
+    expect(await names(member.principal)).toEqual(['Home', "Ada's Home"])
+    expect(await names(owner.principal)).toEqual(['Home'])
+    expect((await getWorkspaceForUser(connection.db, ownerHome!.id, member.principal))?.name).toBe(
+      "Ada's Home"
+    )
+
+    await connection.db
+      .insert(userProfiles)
+      .values({ userId: owner.principal.userId, displayName: 'Countess' })
+    expect(await names(member.principal)).toEqual(['Home', "Countess's Home"])
+    await connection.db
+      .update(users)
+      .set({ displayName: null })
+      .where(eq(users.id, owner.principal.userId))
+    await connection.db.delete(userProfiles).where(eq(userProfiles.userId, owner.principal.userId))
+    expect(await names(member.principal)).toEqual(['Home', 'Shared Home'])
+
+    await updateWorkspace(connection.db, ownerHome!.id, owner.principal, {
+      expectedVersion: ownerHome!.version,
+      update: { name: 'Studio' },
+    })
+    expect(await names(member.principal)).toEqual(['Home', 'Studio'])
   })
 
   test('ordering a shared workspace changes only the caller membership, never another user list', async () => {

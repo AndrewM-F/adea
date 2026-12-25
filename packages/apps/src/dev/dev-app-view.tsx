@@ -2,6 +2,7 @@ import { useAppHost } from '@adea-ai/app-sdk/host'
 // Named imports, never a namespace: a namespace use keeps every barrel export (the DEV-only
 // fixtures among them) in the production Dev entry chunk.
 import { createUnavailableDevRuntimeService, DevWorkspaceEntry } from '@adea-ai/dev-view'
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import type { Component } from 'solid-js'
 
 import '../services'
@@ -51,7 +52,7 @@ export async function loadDevView(): Promise<Component> {
     return (
       <DevWorkspaceEntry
         projects={projects}
-        storage={typeof window === 'undefined' ? undefined : window.localStorage}
+        storage={browserStorage()}
         runtime={runtime}
         toolbarMount={host.toolbarMount()}
         sidebarActionMount={entry?.sidebarActionMount}

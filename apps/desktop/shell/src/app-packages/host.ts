@@ -2285,6 +2285,8 @@ export function createAppPackagesHost(
   }
 
   return Object.freeze({
+    /** Whether the installed apps' list was lost and the owner hasn't been told. */
+    takeLostList: () => installer.takeLostList(),
     state,
     refresh,
     install,
@@ -2441,6 +2443,7 @@ export function appPackagesCommands(
       host.installStaged(stringArg(args, 'token'), grantsFrom(args?.grants)),
     app_packages_discard_staged: (args) => host.discardStaged(stringArg(args, 'token')),
     app_packages_loadable: () => host.loadable(),
+    app_packages_take_lost_list: () => host.takeLostList(),
     app_packages_storage_get: (args) => host.storage.get(stringArg(args, 'id'), args?.key),
     app_packages_storage_set: (args) => {
       host.storage.set(stringArg(args, 'id'), args?.key, args?.value)

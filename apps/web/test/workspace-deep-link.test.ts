@@ -179,3 +179,14 @@ describe('a same-ID revisit', () => {
     expect(consumed).toEqual(['A'])
   })
 })
+
+test('a link to the workspace already open never switches back to it', () => {
+  const { attempts, switches } = harness({ requested: 'A', scoped: true })
+  attempts.arrive('A')
+  // The person picked another workspace while the link still waits for its conversation.
+  expect(attempts.start('A')).toBe(false)
+  expect(switches.calls).toEqual([])
+  // Issued again, the same link is a new attempt.
+  attempts.release()
+  expect(attempts.start('A')).toBe(true)
+})

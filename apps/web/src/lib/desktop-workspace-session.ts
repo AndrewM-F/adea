@@ -121,6 +121,7 @@ export function createStartupRestoreHandoff(options: {
 }) {
   let localWorkspaceUsed = false
   return {
+    localWorkspaceUsed: () => localWorkspaceUsed,
     recordActivity() {
       if (options.isLocalWorkspaceActive()) localWorkspaceUsed = true
     },
@@ -362,6 +363,8 @@ export async function prepareDeviceLocalWorkspace(options: {
   requestIsCurrent(): boolean
   authorizeWorkspace(workspaceId: string): Promise<unknown>
   storedTemporaryCredential: string | null
+  /** Told which identity the shell answered with: `device` holds a hosted workspace's scope. */
+  onSelected?(kind: 'guest' | 'device' | 'cloud'): void
 }): Promise<ReturnType<typeof deviceLocalWorkspace> | undefined> {
   if (!options.requestIsCurrent()) return undefined
   const selected =
@@ -369,6 +372,7 @@ export async function prepareDeviceLocalWorkspace(options: {
       ? await options.selector.selectForStartup()
       : await options.selector.selectDeviceLocal()
   if (!options.requestIsCurrent() || !selected.ok) return undefined
+  options.onSelected?.(selected.kind)
   await options.authorizeWorkspace(selected.scope.workspaceId)
   if (!options.requestIsCurrent()) return undefined
   return deviceLocalWorkspace(selected.scope, options.storedTemporaryCredential)
@@ -433,6 +437,8 @@ export async function openDesktopWorkspaceForStartup(options: {
   openLocal(): Promise<boolean>
   restore(): Promise<import('@adea-ai/auth/desktop').DesktopSessionState>
   openRestored(session?: DesktopSession): Promise<void>
+  /** Nobody is signed in: no sign-in was saved, or Adea refused it for good. */
+  signedOut?(): Promise<void>
   retryDelaysMs?: readonly number[]
   wait?(ms: number): Promise<void>
   /** Resolves when the connection may be back. Absent: the delays are all there is. */
@@ -455,6 +461,7 @@ async function restoreSignInBehindLocal(options: {
   requestIsCurrent(): boolean
   restore(): Promise<import('@adea-ai/auth/desktop').DesktopSessionState>
   openRestored(session?: DesktopSession): Promise<void>
+  signedOut?(): Promise<void>
   retryDelaysMs?: readonly number[]
   wait?(ms: number): Promise<void>
   reconnected?(): Promise<void>
@@ -462,8 +469,8 @@ async function restoreSignInBehindLocal(options: {
   const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
   const delays = options.retryDelaysMs ?? STARTUP_RESTORE_RETRY_MS
   let restored = await options.restore().catch(() => undefined)
-  // Offline: the sign-in is kept but unchecked, so it is checked again a few times. Signed out or
-  // unreadable: the local workspace stays exactly as it is.
+  // Offline: the sign-in is kept but unchecked, so it is checked again a few times.
+  // Unreadable: the local workspace stays exactly as it is.
   for (const delay of delays) {
     if (restored?.status !== 'offline' || !options.requestIsCurrent()) break
     await wait(delay)
@@ -475,6 +482,8 @@ async function restoreSignInBehindLocal(options: {
     if (!options.requestIsCurrent()) return
     restored = await options.restore().catch(() => undefined)
   }
-  if (restored?.status !== 'authenticated' || !options.requestIsCurrent()) return
+  if (!options.requestIsCurrent()) return
+  if (restored?.status === 'unauthenticated') await options.signedOut?.().catch(() => undefined)
+  if (restored?.status !== 'authenticated') return
   await options.openRestored(restored.session).catch(() => undefined)
 }

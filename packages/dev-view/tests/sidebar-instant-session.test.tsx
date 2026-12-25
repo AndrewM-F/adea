@@ -378,6 +378,13 @@ describe('Dev sidebar New session', () => {
       document.querySelector<HTMLElement>('[aria-label="New session in App"]')!.click()
       flush()
       for (let tick = 0; tick < 20; tick += 1) await pause(100)
+      if (!becomesGit && !insideGitRoot) {
+        ;[...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')]
+          .find((button) => button.textContent?.trim() === 'Cancel')!
+          .click()
+        flush()
+        await pause(100)
+      }
       expect(created).toBe(mode === 'local' ? 0 : becomesGit ? 2 : 1)
       expect(operations.includes('dev.session.create')).toBe(becomesGit)
       expect(pendingStarts.failures().get(PROJECT)).toBe(
@@ -385,7 +392,7 @@ describe('Dev sidebar New session', () => {
           ? undefined
           : insideGitRoot
             ? 'App is a folder inside the Git repository /work/mono. Add that folder as a project to start sessions.'
-            : 'App is not a Git repository. Run git init in its folder, then try again.'
+            : 'App is not a Git repository, so no session can start in it.'
       )
       dispose()
     })

@@ -311,7 +311,7 @@ test('a link to a workspace the person cannot open says so and leaves the addres
     route.fulfill({ json: [workWorkspace, homeWorkspace] })
   )
   await openWorkspaceNavigation(page, '/?workspace=workspace-elsewhere&channel=channel-elsewhere')
-  await expect(page.getByText('You can’t open that workspace')).toBeVisible()
+  await expect(page.getByText('You can’t open that workspace').first()).toBeVisible()
   await expect(page).not.toHaveURL(/workspace=|channel=/)
   await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
 })
@@ -365,4 +365,21 @@ test('a link opens where it points when the app starts on Home', async ({ page }
   // Started with no link, it still opens on Home.
   await page.goto('/')
   await expect(page).toHaveURL(/app=home/)
+})
+
+// The link named the workspace already open, so no switch had been recorded for it. Choosing another
+// workspace while its conversation was still loading switched straight back.
+test('a workspace picked while a link still loads stays open', async ({ page }) => {
+  await mockTwoWorkspaceBootstrap(page)
+  const requested = page.waitForRequest((request) =>
+    request.url().includes(`/workspaces/${workWorkspace.id}/channels`)
+  )
+  await page.route(`**/api/v1/workspaces/${workWorkspace.id}/channels**`, () => undefined)
+  await openWorkspaceNavigation(page, `/?workspace=${workWorkspace.id}&channel=channel-slow`)
+  await requested
+  await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
+
+  await switchWorkspaceTo(page, 'Home')
+  await expect(page).not.toHaveURL(/workspace=|channel=/)
+  await expect(workspaceSwitcher(page, 'Home')).toBeVisible()
 })

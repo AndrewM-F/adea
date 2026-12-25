@@ -276,6 +276,56 @@ describe('repository registry (dev.repo.*)', () => {
     }
   }, 60_000)
 
+  test('initialize starts a repository in a plain folder and adds none of its files', async () => {
+    const fix = fixture()
+    try {
+      rmSync(join(fix.checkout, '.git'), { recursive: true })
+      const plain = await adopt(fix)
+      expect(plain.kind).toBe('folder')
+      const initialize = (version: number) =>
+        provider(
+          fix,
+          'dev.repo.initialize'
+        )(repoCommand('dev.repo.initialize', { repoId, expectedVersion: version }, version))
+      await expectCode(() => initialize(99), 'stale_version')
+
+      const started = (await initialize(plain.version)) as Repo
+      expect(started.kind).toBe('git')
+      expect(started.version).toBe(plain.version + 1)
+      expect(git(fix.checkout, ['ls-files']).stdout).toBe('')
+      expect(git(fix.checkout, ['status', '--porcelain']).stdout).toContain('README.md')
+      await expectCode(() => initialize(started.version), 'invalid_state')
+    } finally {
+      fix.cleanup()
+    }
+  }, 60_000)
+
+  test('initialize refuses a folder that lies in a repository', async () => {
+    const fix = fixture()
+    try {
+      rmSync(join(fix.checkout, '.git'), { recursive: true })
+      const plain = await adopt(fix)
+      git(fix.workspace, ['init', '-b', 'main'])
+      await expectCode(
+        () =>
+          provider(
+            fix,
+            'dev.repo.initialize'
+          )(
+            repoCommand(
+              'dev.repo.initialize',
+              { repoId, expectedVersion: plain.version },
+              plain.version
+            )
+          ),
+        'invalid_state'
+      )
+      expect(existsSync(join(fix.checkout, '.git'))).toBe(false)
+    } finally {
+      fix.cleanup()
+    }
+  }, 60_000)
+
   test('adopt proves identity, containment, and canonical git facts durably', async () => {
     const fix = fixture()
     try {
