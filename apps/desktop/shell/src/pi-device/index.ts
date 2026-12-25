@@ -421,6 +421,8 @@ export function createPiDeviceManager(
     /** This computer's Pi Roam for the turns of signed-in groups (roam-relay.ts), by ADEA workspace. */
     roamGroups?: Readonly<{
       on: (workspaceId: string) => boolean
+      /** The open workspace is shared, so its groups' agents only answer. */
+      closed: () => boolean
       turns: (workspaceId: string) => RoamTurns
     }>
     /**
@@ -1018,6 +1020,7 @@ export function createPiDeviceManager(
           dir: join(options.dataDir, 'roam-relay', pairing.controlPlaneWorkspaceId),
           turns: roamGroups.turns(workspaceId),
           on: () => roamGroups.on(workspaceId),
+          closed: roamGroups.closed,
           workspaceId: pairing.controlPlaneWorkspaceId,
           deviceId: pairing.runtimeNodeRefId,
           principalId: pairing.relay.principalId,

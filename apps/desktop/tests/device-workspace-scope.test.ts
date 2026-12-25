@@ -141,8 +141,10 @@ describe('the personal workspace of the signed-in account', () => {
     expect(kinds()).toEqual([false, false])
     await select(WORKSPACE_A)
     expect(kinds()).toEqual([true, false])
+    expect(identity.personalWorkspaceId()).toBe(WORKSPACE_A)
     await select(WORKSPACE_B)
     expect(kinds()).toEqual([false, true])
+    expect(identity.personalWorkspaceId()).toBe(WORKSPACE_A)
     state.session = null
     expect(kinds()).toEqual([false, false])
     state.session = SESSION

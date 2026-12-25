@@ -780,19 +780,30 @@ host gets it and answers the steps of a turn that runs in Roam, signed as the sa
 envelope goes to the Pi host as it came. With the setting off, and no such turn kept, nothing is
 opened.
 
-- **Which turns.** Those of a group whose only person is the owner of this computer, in their own
-  personal workspace. The text the window seals beside the prompt says who is in the group. What does
-  not read exactly like it goes to the Pi host, as do direct chats and turns with a chosen model.
+- **Which turns.** Those of a group. The text the window seals beside the prompt says who is in it.
+  What does not read exactly like it goes to the Pi host, as do direct chats and turns with a chosen
+  model.
+- **With other people, agents only answer.** A group with other people, one somebody else asks in, and
+  every group of a shared workspace runs in a closed session (`local-agent/roam-closed-session.ts`):
+  no tools, files, memory or other chats, checked again before each message. Nothing is sent when it
+  can't be closed. The keys and the model are this computer's owner's, also when another admin asks.
+  Each asker has a session of their own. A conversation that was closed once stays closed, and an open
+  one that gets another person goes on in a new session, which knows nothing of the one before.
+- **A shared workspace.** Roam then runs the place of the owner's personal workspace, once that was
+  set up here, for closed sessions only (`closed` in `pi-device/roam-owner.ts`). The window, phones
+  and backups see no Roam there. A workspace that pays keeps its groups on the Pi host.
 - **One engine for each conversation.** Where the agent has answered on the Pi host before, the
-  conversation stays there. One that leaves Roam, because another person joined or the setting was
-  turned off, stays with the Pi host too. A turn that already runs in Roam is still answered from
+  conversation stays there. One that leaves Roam because the setting was turned off stays with
+  the Pi host too. A turn that already runs in Roam is still answered from
   there.
 - **Checks.** The same as the Pi host's: the newest keyring this machine verified, an envelope runs
   once, a sender starts turns only as themselves, an events page is read only by the message whose
   turn it is, and an intent has an age limit.
 - **Order.** The agents answer side by side, as on the Pi host: the window writes what each one reads
   before it starts.
-- **Not yet.** Groups with other people, and following up a running turn.
+- **Whose turn.** Only its asker can read or stop it. The group's people can follow the answer of a
+  closed one by its message, as on the Pi host.
+- **Not yet.** Following up a running turn.
 
 Tests: `tests/roam-relay.test.ts`, which runs the window's own client on one side and Adea's own checks
 on the other.
