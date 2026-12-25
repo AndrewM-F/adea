@@ -6,59 +6,27 @@
 //   default  no naming: the conversation stays "New conversation" (or its own display name)
 // Nothing here calls a model, so a title is made on the device and never leaves it.
 
+import { createDevicePreference } from '@adea-ai/state/persisted-storage'
+
 export type ThreadTitleStyle = 'typed' | 'tidy' | 'default'
 
 export const THREAD_TITLE_KEY = 'adea:thread-title:v1'
 export const TYPED_TITLE_LIMIT = 80
 export const TIDY_TITLE_LIMIT = 48
 
-type State = { value: ThreadTitleStyle | undefined; listeners: Set<() => void> }
-const STATE_KEY = Symbol.for('adea.dev-view.thread-title-style')
-const state: State = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
-  value: undefined,
-  listeners: new Set<() => void>(),
-}) as State
-
-function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
-
 const asStyle = (value: unknown): ThreadTitleStyle =>
   value === 'tidy' || value === 'default' ? value : 'typed'
 
-export function threadTitleStyle(): ThreadTitleStyle {
-  if (state.value === undefined) {
-    let saved: string | null = null
-    try {
-      saved = storage()?.getItem(THREAD_TITLE_KEY) ?? null
-    } catch {
-      // Unreadable storage means the default.
-    }
-    state.value = asStyle(saved)
-  }
-  return state.value
-}
+const preference = createDevicePreference<ThreadTitleStyle>({
+  key: THREAD_TITLE_KEY,
+  shared: Symbol.for('adea.dev-view.thread-title-style'),
+  parse: asStyle,
+  serialize: (style) => (style === 'typed' ? undefined : style),
+})
 
-export function setThreadTitleStyle(style: ThreadTitleStyle): void {
-  state.value = style
-  try {
-    if (style === 'typed') storage()?.removeItem(THREAD_TITLE_KEY)
-    else storage()?.setItem(THREAD_TITLE_KEY, style)
-  } catch {
-    // The choice still applies for this session.
-  }
-  for (const listener of state.listeners) listener()
-}
-
-/** Calls `listener` after the choice changes; returns the way to stop. */
-export function subscribeThreadTitleStyle(listener: () => void): () => void {
-  state.listeners.add(listener)
-  return () => state.listeners.delete(listener)
-}
+export const threadTitleStyle = preference.get
+export const setThreadTitleStyle = preference.set
+export const subscribeThreadTitleStyle = preference.subscribe
 
 /** The first message as written, cut at the limit. */
 export function typedThreadTitle(text: string): string {

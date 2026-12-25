@@ -31,7 +31,7 @@ import {
   skillsErrorCopy,
   writeLabel,
 } from './skills-model'
-import { createSkillsResource } from './skills-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 
 type Failure = { code?: string; retryAfterMs?: number }
 const failureOf = (error: unknown): Failure =>
@@ -174,7 +174,7 @@ export default function SkillsPlanDialog(props: {
 }) {
   const [choice, setChoice] = createSignal<SkillConflictChoice>()
   const [planOperation, setPlanOperation] = createSignal<string>()
-  const [plan] = createSkillsResource(
+  const [plan] = createAsyncResource(
     () => ({ ...props.request, ...(choice() ? { onConflict: choice() } : {}) }),
     (request) => {
       const id = operationId('plan')

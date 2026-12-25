@@ -7,6 +7,7 @@
  * The choice is kept on this device, per workspace. Every machine is on until it is turned off,
  * so a machine added later shows up in every workspace. This computer is always on.
  */
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
 import { createSignal, flush } from 'solid-js'
 
@@ -29,14 +30,6 @@ export function normalizeWorkspaceMachines(stored: unknown): OffByWorkspace {
   return result
 }
 
-function safeStorage(): Storage | undefined {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
-
 function read(storage: Storage | undefined): OffByWorkspace {
   try {
     const raw = storage?.getItem(workspaceMachinesStorageKey)
@@ -46,7 +39,7 @@ function read(storage: Storage | undefined): OffByWorkspace {
   }
 }
 
-export function createWorkspaceMachines(storage: Storage | undefined = safeStorage()) {
+export function createWorkspaceMachines(storage: Storage | undefined = browserStorage()) {
   let saved = read(storage)
   const [off, setOff] = createSignal<OffByWorkspace>(saved)
   const persist = (next: OffByWorkspace) => {

@@ -34,7 +34,7 @@ import {
   skillsErrorCopy,
 } from './skills-model'
 import type { SkillsTarget } from './skills-pane'
-import { createSkillsResource } from './skills-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 
 type Failure = { code?: string; retryAfterMs?: number }
 const failureOf = (error: unknown): Failure =>
@@ -267,7 +267,7 @@ export default function SkillsInstalledPane(props: {
   onPlan: (request: SkillPlanRequest) => void
 }) {
   const [rescans, setRescans] = createSignal(0)
-  const [snapshot] = createSkillsResource(
+  const [snapshot] = createAsyncResource(
     () => ({ ...props.target, version: props.version, rescans: rescans() }),
     (key) =>
       props.client.inventory({

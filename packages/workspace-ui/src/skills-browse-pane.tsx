@@ -30,7 +30,7 @@ import {
   skillsErrorCopy,
 } from './skills-model'
 import type { SkillsPathSources, SkillsTarget } from './skills-pane'
-import { createSkillsResource } from './skills-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 
 type Failure = { code?: string; retryAfterMs?: number }
 const failureOf = (error: unknown): Failure =>
@@ -261,7 +261,7 @@ export default function SkillsBrowsePane(props: {
     setCooling(true)
     cooldown = setTimeout(() => setCooling(false), ms)
   }
-  const [results, { refetch: searchAgain }] = createSkillsResource(
+  const [results, { refetch: searchAgain }] = createAsyncResource(
     () => (settled().length >= MIN_QUERY ? settled() : undefined),
     async (text) => {
       cancel(searching)

@@ -1,4 +1,4 @@
-import { createAsyncResource } from '../../lib/async-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { For, Match, Switch } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { Link } from '@tanstack/solid-router'

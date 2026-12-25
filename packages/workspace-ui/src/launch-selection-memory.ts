@@ -4,6 +4,7 @@
 // launch only ever sees what the person left selected. Turning "Remember harness and model" off
 // forgets all of it. A level belongs to one harness (Claude Code's "max" means nothing to Codex),
 // so levels are kept per harness and a level the harness no longer takes is dropped on read.
+import { createDevicePreference } from '@adea-ai/state/persisted-storage'
 import { isHarnessEffort } from '@adea-ai/types'
 
 export type RememberedLaunchSelection = Readonly<{ harnessId?: string; modelId?: string }>
@@ -16,22 +17,7 @@ export type LaunchSelectionMemory = Readonly<{
 
 export const LAUNCH_SELECTION_KEY = 'adea:launch-selection:v1'
 
-type State = { value: LaunchSelectionMemory | undefined; listeners: Set<() => void> }
-const STATE_KEY = Symbol.for('adea.workspace-ui.launch-selection-memory')
-const state: State = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
-  value: undefined,
-  listeners: new Set<() => void>(),
-}) as State
-
 const DEFAULT: LaunchSelectionMemory = { remember: true, last: {}, efforts: {} }
-
-function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
 
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : undefined
@@ -66,38 +52,22 @@ export function parseLaunchSelectionMemory(raw: string | null | undefined): Laun
   }
 }
 
-export function launchSelectionMemory(): LaunchSelectionMemory {
-  if (state.value === undefined) {
-    let saved: string | null = null
-    try {
-      saved = storage()?.getItem(LAUNCH_SELECTION_KEY) ?? null
-    } catch {
-      // Unreadable storage means the default.
-    }
-    state.value = parseLaunchSelectionMemory(saved)
-  }
-  return state.value
-}
+const memory = createDevicePreference<LaunchSelectionMemory>({
+  key: LAUNCH_SELECTION_KEY,
+  shared: Symbol.for('adea.workspace-ui.launch-selection-memory'),
+  parse: parseLaunchSelectionMemory,
+  serialize: (value) =>
+    value.remember && value.last.harnessId === undefined && Object.keys(value.efforts).length === 0
+      ? undefined
+      : JSON.stringify(value),
+})
 
-function commit(next: LaunchSelectionMemory): void {
-  state.value = next
-  try {
-    if (
-      next.remember &&
-      next.last.harnessId === undefined &&
-      Object.keys(next.efforts).length === 0
-    )
-      storage()?.removeItem(LAUNCH_SELECTION_KEY)
-    else storage()?.setItem(LAUNCH_SELECTION_KEY, JSON.stringify(next))
-  } catch {
-    // The choice still applies for this session.
-  }
-  for (const listener of state.listeners) listener()
-}
+export const launchSelectionMemory = memory.get
+export const subscribeLaunchSelectionMemory = memory.subscribe
 
 /** Turns remembering on or off. Off forgets the last pick. */
 export function setRememberLaunchSelection(remember: boolean): void {
-  commit(
+  memory.set(
     remember
       ? {
           remember: true,
@@ -112,7 +82,7 @@ export function setRememberLaunchSelection(remember: boolean): void {
 export function rememberLaunchSelection(selection: RememberedLaunchSelection): void {
   const current = launchSelectionMemory()
   if (!current.remember) return
-  commit({
+  memory.set({
     remember: true,
     last: {
       ...(selection.harnessId ? { harnessId: selection.harnessId } : {}),
@@ -127,7 +97,7 @@ export function rememberLaunchEffort(family: string, effort: string | undefined)
   const current = launchSelectionMemory()
   if (!current.remember) return
   const { [family]: _previous, ...others } = current.efforts
-  commit({
+  memory.set({
     ...current,
     efforts: isHarnessEffort(family, effort) ? { ...others, [family]: effort } : others,
   })
@@ -138,10 +108,4 @@ export function rememberedLaunchEffort(family: string | undefined): string | und
   const current = launchSelectionMemory()
   const level = family === undefined ? undefined : current.efforts[family]
   return current.remember && isHarnessEffort(family, level) ? level : undefined
-}
-
-/** Calls `listener` after the memory changes; returns the way to stop. */
-export function subscribeLaunchSelectionMemory(listener: () => void): () => void {
-  state.listeners.add(listener)
-  return () => state.listeners.delete(listener)
 }

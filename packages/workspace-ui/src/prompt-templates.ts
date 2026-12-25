@@ -3,6 +3,8 @@
 // a template is a personal shortcut, not workspace content, so it never reaches a workspace or
 // another member.
 
+import { browserStorage } from '@adea-ai/state/persisted-storage'
+
 export type PromptTemplate = Readonly<{ id: string; title: string; prompt: string }>
 
 export type PromptTemplateInput = Readonly<{ title: string; prompt: string }>
@@ -21,14 +23,6 @@ const state: TemplatesState = ((globalThis as Record<symbol, unknown>)[STATE_KEY
   value: undefined,
   listeners: new Set<() => void>(),
 }) as TemplatesState
-
-function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
 
 /** A template's fields trimmed to their limits; `undefined` when either is empty. */
 export function cleanPromptTemplate(input: PromptTemplateInput): PromptTemplateInput | undefined {
@@ -61,7 +55,7 @@ export function promptTemplates(): readonly PromptTemplate[] {
   if (state.value === undefined) {
     let raw: unknown = []
     try {
-      raw = JSON.parse(storage()?.getItem(PROMPT_TEMPLATES_STORAGE_KEY) ?? '[]')
+      raw = JSON.parse(browserStorage()?.getItem(PROMPT_TEMPLATES_STORAGE_KEY) ?? '[]')
     } catch {
       // Unreadable storage reads as no templates.
     }
@@ -73,8 +67,8 @@ export function promptTemplates(): readonly PromptTemplate[] {
 function save(templates: readonly PromptTemplate[]): void {
   state.value = Object.freeze([...templates])
   try {
-    if (templates.length === 0) storage()?.removeItem(PROMPT_TEMPLATES_STORAGE_KEY)
-    else storage()?.setItem(PROMPT_TEMPLATES_STORAGE_KEY, JSON.stringify(templates))
+    if (templates.length === 0) browserStorage()?.removeItem(PROMPT_TEMPLATES_STORAGE_KEY)
+    else browserStorage()?.setItem(PROMPT_TEMPLATES_STORAGE_KEY, JSON.stringify(templates))
   } catch {
     // The change still applies for this session.
   }

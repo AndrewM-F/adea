@@ -10,7 +10,7 @@
  * button map onto @adea-ai/ui's MessageComposer and ModelSelector, which already do the same job
  * here. React and T3's stores are replaced by Solid and Adea's launch facts. See NOTICE.
  */
-import { createAsyncResource } from '../lib/async-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { createSignal, onSettled, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { FolderOpen, GitBranch, Monitor, SquareTerminal } from '@lucide/solid'

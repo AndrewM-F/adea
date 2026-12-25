@@ -1,4 +1,4 @@
-import { createAsyncResource } from '../../lib/async-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { createSignal, For, Show } from 'solid-js'
 import { ChevronRight, KeyRound, Laptop, SquareTerminal, Trash2 } from '@lucide/solid'
 import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'

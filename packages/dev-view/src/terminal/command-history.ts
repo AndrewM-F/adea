@@ -2,6 +2,7 @@
 // suggestion (the grey rest of a remembered command after the caret). One list per project, shared
 // by every terminal of the project and kept on this device, the way a shell keeps its own history
 // file: a new terminal suggests what was run in the last one.
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { createCurrentSignal } from '../current-signal'
 import { rememberCommand } from './completions'
 
@@ -14,14 +15,6 @@ export const MAX_PROJECTS = 50
 type HistoryStorage = Pick<Storage, 'getItem' | 'setItem'>
 /** Project key to its commands, newest first; the map's order is least recently used first. */
 type Histories = ReadonlyMap<string, readonly string[]>
-
-function browserStorage(): HistoryStorage | undefined {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
 
 /** Reads a stored record, keeping only well-formed string lists. */
 export function parseCommandHistories(raw: string | null | undefined): Histories {

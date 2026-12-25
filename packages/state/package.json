@@ -12,6 +12,18 @@
       "development": "./src/index.ts",
       "import": "./dist/index.js"
     },
+    "./async-resource": {
+      "types": "./dist/async-resource.d.ts",
+      "solid": "./src/async-resource.ts",
+      "development": "./src/async-resource.ts",
+      "import": "./dist/async-resource.js"
+    },
+    "./persisted-storage": {
+      "types": "./dist/persisted-storage.d.ts",
+      "solid": "./src/persisted-storage.ts",
+      "development": "./src/persisted-storage.ts",
+      "import": "./dist/persisted-storage.js"
+    },
     "./visible-interval": {
       "types": "./dist/visible-interval.d.ts",
       "solid": "./src/visible-interval.ts",

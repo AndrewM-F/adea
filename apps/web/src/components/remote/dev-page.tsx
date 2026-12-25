@@ -26,7 +26,7 @@ import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-ch
 import { RelaySessionPanel } from '@adea-ai/workspace-ui/relay-session-panel'
 import type { DiffHunk } from '@adea-ai/types/dev-runtime'
 
-import { createAsyncResource } from '../../lib/async-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { remoteClient } from '../../lib/remote-client'
 import {
   interruptRemoteSession,

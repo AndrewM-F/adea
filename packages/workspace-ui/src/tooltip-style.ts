@@ -1,3 +1,4 @@
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { createSignal } from 'solid-js'
 
 /**
@@ -24,14 +25,6 @@ export const TOOLTIP_STYLE_STORAGE_KEY = 'adea.appearance.tooltip-style.v1'
 export const TOOLTIP_STYLE_EVENT = 'adea:tooltip-style'
 
 type StyleStorage = Pick<Storage, 'getItem' | 'setItem'>
-
-function browserStorage(): StyleStorage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
 
 export const normalizeTooltipStyle = (value: unknown): TooltipStyle =>
   value === 'inverted' ? 'inverted' : DEFAULT_TOOLTIP_STYLE

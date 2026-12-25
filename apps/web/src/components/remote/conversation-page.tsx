@@ -1,4 +1,4 @@
-import { createAsyncResource } from '../../lib/async-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { createEffect, createSignal, Match, onCleanup, Switch } from 'solid-js'
 import { Link } from '@tanstack/solid-router'
 import { ArrowLeft } from '@lucide/solid'

@@ -6,6 +6,8 @@
 // The choice reaches the page from more than one bundle (the chat and the Settings panel), so the
 // state is one shared copy under a global symbol.
 
+import { createDevicePreference } from '@adea-ai/state/persisted-storage'
+
 /**
  * How much of an agent's work a conversation shows. Both views draw the same transcript; only this
  * changes what is in it.
@@ -49,21 +51,6 @@ export function outputDetail(view: OutputDetailView): OutputDetail {
   return view === 'agent' ? preferences.agentDetail : preferences.chatDetail
 }
 
-type State = { value: ChatPreferences | undefined; listeners: Set<() => void> }
-const STATE_KEY = Symbol.for('adea.dev-view.chat-preferences')
-const state: State = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
-  value: undefined,
-  listeners: new Set<() => void>(),
-}) as State
-
-function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
-
 /** Reads a saved value, keeping what is valid and defaulting the rest. */
 export function parseChatPreferences(raw: string | null | undefined): ChatPreferences {
   if (!raw) return DEFAULT_CHAT_PREFERENCES
@@ -83,43 +70,26 @@ export function parseChatPreferences(raw: string | null | undefined): ChatPrefer
   }
 }
 
-export function chatPreferences(): ChatPreferences {
-  if (state.value === undefined) {
-    let saved: string | null = null
-    try {
-      saved = storage()?.getItem(CHAT_PREFERENCES_KEY) ?? null
-    } catch {
-      // Unreadable storage means the defaults.
-    }
-    state.value = parseChatPreferences(saved)
-  }
-  return state.value
-}
-
-export function setChatPreferences(patch: Partial<ChatPreferences>): void {
-  const next = { ...chatPreferences(), ...patch }
-  state.value = next
-  try {
+const preference = createDevicePreference<ChatPreferences>({
+  key: CHAT_PREFERENCES_KEY,
+  shared: Symbol.for('adea.dev-view.chat-preferences'),
+  parse: parseChatPreferences,
+  serialize: (value) => {
     // The default is the absence of a choice, so a person who goes back to it keeps nothing.
     const changed = (Object.keys(DEFAULT_CHAT_PREFERENCES) as (keyof ChatPreferences)[]).filter(
-      (key) => next[key] !== DEFAULT_CHAT_PREFERENCES[key]
+      (key) => value[key] !== DEFAULT_CHAT_PREFERENCES[key]
     )
-    if (changed.length === 0) storage()?.removeItem(CHAT_PREFERENCES_KEY)
-    else
-      storage()?.setItem(
-        CHAT_PREFERENCES_KEY,
-        JSON.stringify(Object.fromEntries(changed.map((key) => [key, next[key]])))
-      )
-  } catch {
-    // The choice still applies for this session.
-  }
-  for (const listener of state.listeners) listener()
-}
+    return changed.length === 0
+      ? undefined
+      : JSON.stringify(Object.fromEntries(changed.map((key) => [key, value[key]])))
+  },
+})
 
-/** Calls `listener` after a preference changes; returns the way to stop. */
-export function subscribeChatPreferences(listener: () => void): () => void {
-  state.listeners.add(listener)
-  return () => state.listeners.delete(listener)
+export const chatPreferences = preference.get
+export const subscribeChatPreferences = preference.subscribe
+
+export function setChatPreferences(patch: Partial<ChatPreferences>): void {
+  preference.set({ ...chatPreferences(), ...patch })
 }
 
 // One formatter each, made on first use: `toLocaleTimeString` with options builds a new one

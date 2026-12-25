@@ -1,3 +1,4 @@
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -39,17 +40,9 @@ export function fittedSidebarSplit(neededPx: number, availablePx: number): numbe
 
 type SplitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-function storage(): SplitStorage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
-
 /** The share the person chose by moving the divider, or undefined while they have not. */
 export function readSidebarSplit(
-  from: Pick<SplitStorage, 'getItem'> | undefined = storage()
+  from: Pick<SplitStorage, 'getItem'> | undefined = browserStorage()
 ): number | undefined {
   try {
     const saved = from?.getItem(SIDEBAR_SPLIT_STORAGE_KEY)
@@ -63,8 +56,9 @@ export function readSidebarSplit(
 
 function writeSidebarSplit(share: number | undefined): void {
   try {
-    if (share === undefined) storage()?.removeItem(SIDEBAR_SPLIT_STORAGE_KEY)
-    else storage()?.setItem(SIDEBAR_SPLIT_STORAGE_KEY, String(Math.round(share * 1000) / 1000))
+    if (share === undefined) browserStorage()?.removeItem(SIDEBAR_SPLIT_STORAGE_KEY)
+    else
+      browserStorage()?.setItem(SIDEBAR_SPLIT_STORAGE_KEY, String(Math.round(share * 1000) / 1000))
   } catch {
     // Blocked or full storage: the split holds for this page load.
   }

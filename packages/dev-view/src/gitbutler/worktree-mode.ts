@@ -4,6 +4,7 @@
 // guess flashed them on every switch into the Dev view for people with worktrees off. The last
 // state is kept here for the page's life, and the mode on the device, so the first frame draws
 // the person's real mode.
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import type { GitButlerState, Scope } from '@adea-ai/types/dev-runtime'
 
 export type WorktreeMode = 'on' | 'off'
@@ -11,14 +12,6 @@ export type WorktreeMode = 'on' | 'off'
 export const WORKTREE_MODE_STORAGE_PREFIX = 'adea.dev.worktree-mode.v1.'
 
 type ModeStorage = Pick<Storage, 'getItem' | 'setItem'>
-
-function browserStorage(): ModeStorage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
 
 const scopeKey = (scope: Scope) => `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}`
 

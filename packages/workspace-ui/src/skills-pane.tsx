@@ -16,7 +16,7 @@ import SkillsBrowsePane from './skills-browse-pane'
 import SkillsInstalledPane from './skills-installed-pane'
 import { skillsErrorCopy } from './skills-model'
 import SkillsPlanDialog from './skills-plan-dialog'
-import { createSkillsResource } from './skills-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 
 export type SkillsClientLoader = () => Promise<SkillsClient | undefined>
 
@@ -47,7 +47,7 @@ export default function SkillsPane(props: {
   /** Folder typeahead and the native picker for the project folder and a local source. */
   paths?: SkillsPathSources
 }) {
-  const [client] = createSkillsResource(async () => {
+  const [client] = createAsyncResource(async () => {
     const loaded = await props.client?.()
     return loaded?.available() ? loaded : null
   })

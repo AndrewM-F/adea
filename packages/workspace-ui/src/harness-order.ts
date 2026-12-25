@@ -1,3 +1,4 @@
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { createSignal, flush } from 'solid-js'
 
 /**
@@ -57,14 +58,6 @@ export function sortByHarnessOrder<T>(
   return items.toSorted((a, b) => rank(a) - rank(b))
 }
 
-function safeStorage(): Storage | undefined {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
-
 function read(storage: Storage | undefined): string[] {
   try {
     const raw = storage?.getItem(harnessOrderStorageKey)
@@ -79,14 +72,14 @@ function read(storage: Storage | undefined): string[] {
  * for a new session. It is saved on the device only: each machine keeps its own, and nothing
  * about it goes to the account.
  */
-export function createHarnessOrder(storage: Storage | undefined = safeStorage()) {
+export function createHarnessOrder(storage: Storage | undefined = browserStorage()) {
   // The order last saved, which the next move builds on: the signal's read lags its write
   // until the flush, so two moves in one turn would otherwise drop the first.
   let saved = read(storage)
   const [order, setOrder] = createSignal(saved)
   // Settings can be open in another window (its own copy of this store): its save reaches this
   // one through the storage event, so the order shown here never lags the one launches use.
-  if (typeof window !== 'undefined' && storage !== undefined && storage === safeStorage()) {
+  if (typeof window !== 'undefined' && storage !== undefined && storage === browserStorage()) {
     window.addEventListener('storage', (event) => {
       if (event.key !== null && event.key !== harnessOrderStorageKey) return
       saved = read(storage)

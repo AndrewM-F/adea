@@ -12,6 +12,7 @@
  * one machine in the directory (#331), so resuming resolves every stored id through the current
  * targets and keeps one entry per machine: a resume never lists a device twice.
  */
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { isExecutionMode, type ExecutionMode } from '@adea-ai/types/execution-mode'
 import {
   isFolderHostId,
@@ -122,14 +123,6 @@ export function parseDevOnboarding(raw: string | null | undefined): DevOnboardin
 }
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>
-
-function browserStorage(): Storage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
 
 export function readDevOnboarding(storage: Storage | undefined = browserStorage()) {
   try {
