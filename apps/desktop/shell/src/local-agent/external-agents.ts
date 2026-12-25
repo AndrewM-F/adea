@@ -650,15 +650,25 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         label: input.label,
         recipientKey: keys.publicKey,
       }).catch(() => undefined)
-      if (!created) throw new ExternalAgentRefusal(503, 'relay_unavailable')
-      if (created.status === 409) throw new ExternalAgentRefusal(409, 'external_agent_limit')
-      if (created.status !== 201 || !isRecord(created.body))
+      if (created?.status === 409) throw new ExternalAgentRefusal(409, 'external_agent_limit')
+      if (created?.status !== 201 || !isRecord(created.body)) {
+        options.log?.(
+          `external agents: Adea did not make a link (${created ? `status ${created.status}` : 'no answer'})`
+        )
         throw new ExternalAgentRefusal(503, 'relay_unavailable')
+      }
       const answer = created.body as ApiExternalAgentConnectionCreated
       const connectionId = answer.connection.id
-      secrets.set(replyKeyAccount(connectionId), keys.privateKey)
       let agentId: string
       try {
+        try {
+          secrets.set(replyKeyAccount(connectionId), keys.privateKey)
+        } catch (error) {
+          options.log?.(
+            `external agents: the credential store refused a link's key (${error instanceof Error ? error.message : 'unknown'})`
+          )
+          throw new ExternalAgentRefusal(503, 'credential_store_unavailable')
+        }
         agentId = await options.createAgent({
           provider: input.provider,
           label: input.label,
@@ -666,11 +676,18 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         })
       } catch (error) {
+        options.log?.(
+          `external agents: linking a ${input.provider} failed (${error instanceof ExternalAgentRefusal ? error.code : 'unexpected'})`
+        )
         // No agent to chat with: the link is taken back, so the person can simply try again.
         await cloud('DELETE', `/api/v1/account/external-agents/${connectionId}`).catch(
           () => undefined
         )
-        secrets.delete(replyKeyAccount(connectionId))
+        try {
+          secrets.delete(replyKeyAccount(connectionId))
+        } catch {
+          // The store that refused the key has none to remove.
+        }
         throw error instanceof ExternalAgentRefusal
           ? error
           : new ExternalAgentRefusal(503, 'relay_unavailable')

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '0f39669292fe6635417061f8fac220ffd703e23c5db24c12f85d7796cc194346'
+export const SOURCE_SHA256 = '3689e5dd8a6bead547efcd1f01f290e85a699c61ccae3563c2e2772f44da9f19'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -93,6 +93,15 @@ export function acceptanceEntryFrom(source: string): string {
 }
 const messagingSecrets = agentOwner === 'roam' ? undefined : await createLegacyMessagingSecrets()`,
     'const messagingSecrets = undefined'
+  )
+  // Links to agents that live with a provider keep their keys in memory too.
+  result = replaceExactlyOnce(
+    result,
+    `await createExternalAgentSecrets(
+        isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
+        shellLog
+      )`,
+    'createAcceptanceMemoryKeychainPort()'
   )
   result = replaceExactlyOnce(
     result,

@@ -16,6 +16,7 @@ import { inventorySkills } from '../dev-runtime/skills/inventory'
 import type { AgentSkillSource } from './agent-profile'
 import { directLeadHost } from './direct-host'
 import type { LocalHostTarget } from './host-session'
+import type { ExternalAgentSecretStore } from './external-agent-secrets'
 import type { ExternalAgentCloud } from './external-agents'
 import {
   createLocalAgent,
@@ -26,9 +27,6 @@ import {
 import type { LocalProjectAuthorization } from './projects'
 import type { ProjectConversationAuthorization } from './project-conversations'
 import { openLocalAgentStore, type LocalAgentStore } from './store'
-
-/** The keychain service each external agent link's reply key and webhook key are kept under. */
-const EXTERNAL_AGENT_SECRETS_SERVICE = 'com.adea.desktop.external-agents'
 
 /** How long one read of the installed skills is reused. */
 const AGENT_SKILLS_CACHE_MS = 30_000
@@ -122,15 +120,14 @@ export function createDeviceLocalAgent(
     deviceHomeHistory?: DeviceHomeHistory
     /** Adea as the signed-in person, for agents that live with a provider; undefined signed out. */
     externalAgentCloud?: () => ExternalAgentCloud | undefined
-    /** The keychain service the links' keys are kept under. */
-    externalAgentSecretsService?: string
+    /** Where the links' keys are kept; without it no agent can be linked from this machine. */
+    externalAgentSecrets?: ExternalAgentSecretStore
     log?: (line: string) => void
     storePath?: string
     /** Background updates for delivery (adea#439). */
     activity?: (event: ActivityEvent) => void
   }>
 ) {
-  const secretsService = options.externalAgentSecretsService ?? EXTERNAL_AGENT_SECRETS_SERVICE
   let scope: LocalContentScope | undefined
   let opened: LocalAgentStore | undefined
   // Opened on first use, so a store that cannot open never stops the app from starting.
@@ -167,17 +164,11 @@ export function createDeviceLocalAgent(
     authorizeProjectConversations: options.authorizeProjectConversations,
     ...(options.activity ? { activity: options.activity } : {}),
     ...(options.log ? { log: options.log } : {}),
-    ...(options.externalAgentCloud
+    ...(options.externalAgentCloud && options.externalAgentSecrets
       ? {
           externalAgents: {
             cloud: options.externalAgentCloud,
-            secrets: {
-              get: (account) =>
-                options.credentialStore.get(secretsService, account)?.toString('utf8'),
-              set: (account, value) =>
-                options.credentialStore.set(secretsService, account, Buffer.from(value, 'utf8')),
-              delete: (account) => options.credentialStore.delete(secretsService, account),
-            },
+            secrets: options.externalAgentSecrets,
             ...(options.log ? { log: options.log } : {}),
           },
         }

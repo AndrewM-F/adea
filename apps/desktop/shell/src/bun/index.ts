@@ -239,6 +239,7 @@ import {
   requestDeveloperStart,
 } from '../developer-handoff'
 import { createDeviceLocalAgent } from '../local-agent'
+import { createExternalAgentSecrets } from '../local-agent/external-agent-secrets'
 import {
   createMessagingTokenStore,
   MESSAGING_TOKENS_ACCOUNT,
@@ -1263,6 +1264,14 @@ async function createLegacyMessagingSecrets() {
       : undefined
 }
 const messagingSecrets = agentOwner === 'roam' ? undefined : await createLegacyMessagingSecrets()
+// The keys of links to agents that live with a provider (a Grok Bot, an OpenAI dot).
+const externalAgentSecrets =
+  agentOwner === 'roam'
+    ? undefined
+    : await createExternalAgentSecrets(
+        isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
+        shellLog
+      )
 function createLegacyLocalAgent() {
   return createDeviceLocalAgent({
     dataDir: DATA_DIR,
@@ -1318,10 +1327,7 @@ function createLegacyLocalAgent() {
         return { status: response.status, body: await response.json().catch(() => null) }
       }
     },
-    externalAgentSecretsService: isolatedCredentialServiceName(
-      'com.adea.desktop.external-agents',
-      ACTIVE_DESKTOP_PROFILE
-    ),
+    ...(externalAgentSecrets ? { externalAgentSecrets } : {}),
     log: shellLog,
     activity: (event) => void activityDelivery.deliver(event),
   })

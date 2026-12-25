@@ -16,7 +16,16 @@ import {
 } from '@adea-ai/api-client/external-agents'
 
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import {
+  createMemoryKeychainPort,
+  createSecretsKeychainPort,
+  createSystemKeychainPort,
+} from '../shell/src/desktop-auth-store'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
+import {
+  EXTERNAL_AGENT_KEYS_ACCOUNT,
+  externalAgentKeysInOneItem,
+} from '../shell/src/local-agent/external-agent-secrets'
 import {
   createExternalAgentRelay,
   type ExternalAgentCloud,
@@ -189,6 +198,7 @@ function setup() {
   const { relay, cloud, answer, subscribe } = fakeRelay()
   const { hook, fetchImpl } = fakeWebhook()
   const credentialStore = createInMemoryVaultKeyStore()
+  const externalAgentSecrets = createMemoryKeychainPort()
   const realFetch = globalThis.fetch
   globalThis.fetch = fetchImpl
   stops.push(() => {
@@ -197,6 +207,7 @@ function setup() {
   const local = createDeviceLocalAgent({
     dataDir: dir,
     credentialStore,
+    externalAgentSecrets,
     host: () => undefined,
     externalAgentCloud: () => (relay.signedIn ? cloud : undefined),
   })
@@ -214,7 +225,18 @@ function setup() {
     await local.externalAgents!.tick()
     await local.externalAgents!.tick()
   }
-  return { local, call, settle, relay, relayCloud: cloud, answer, subscribe, hook, credentialStore }
+  return {
+    local,
+    call,
+    settle,
+    relay,
+    relayCloud: cloud,
+    answer,
+    subscribe,
+    hook,
+    credentialStore,
+    externalAgentSecrets,
+  }
 }
 
 async function linkedGrok(
@@ -243,9 +265,7 @@ describe('connecting an agent that lives with a provider', () => {
       external: { provider: 'grok_bot', state: 'pending', webhookSet: false, sharedContext: true },
     })
     // The reply key went to the keychain; the relay holds only its public half.
-    expect(
-      context.credentialStore.get('com.adea.desktop.external-agents', `${CONNECTION}:reply-key`)
-    ).toBeDefined()
+    expect(context.externalAgentSecrets.get(`${CONNECTION}:reply-key`)).toBeDefined()
     expect(context.relay.recipientKey).toMatch(/^[A-Za-z0-9_-]{43}$/)
 
     const agentId = created.agent.id
@@ -436,9 +456,7 @@ describe('chatting with a linked agent', () => {
     await context.settle()
     const revoked = await context.call('DELETE', `/external-agents/${agentId}`)
     expect(revoked.body.link.state).toBe('revoked')
-    expect(
-      context.credentialStore.get('com.adea.desktop.external-agents', `${CONNECTION}:webhook`)
-    ).toBeUndefined()
+    expect(context.externalAgentSecrets.get(`${CONNECTION}:webhook`)).toBeUndefined()
     const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
       .body.deliveries
     expect(delivery.state).toBe('cancelled')
@@ -541,6 +559,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
       dataDir: dirs[dirs.length - 1]!,
       storePath: ':memory:',
       credentialStore: context.credentialStore,
+      externalAgentSecrets: context.externalAgentSecrets,
       host: () => undefined,
       externalAgentCloud: () => async (method, path, body) => {
         calls.push({ method, path, body })
@@ -731,6 +750,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
       dataDir: dirs[dirs.length - 1]!,
       storePath: ':memory:',
       credentialStore: context.credentialStore,
+      externalAgentSecrets: context.externalAgentSecrets,
       host: () => undefined,
       externalAgentCloud: () => async (method, path, body) =>
         path.startsWith('/api/v1/workspaces/')
@@ -746,6 +766,90 @@ describe('a link made from this machine in a signed-in workspace', () => {
     ).rejects.toMatchObject({ code: 'forbidden' })
     expect(context.relay.revoked).toBe(true)
     expect(local.signedInExternalAgents!.list(CLOUD_WORKSPACE)).toEqual([])
+  })
+})
+
+describe('where a link keeps its keys', () => {
+  const connect = async (
+    externalAgentSecrets: ReturnType<typeof createMemoryKeychainPort>,
+    provider: ExternalAgentProvider = 'grok_bot'
+  ) => {
+    const context = setup()
+    const lines: string[] = []
+    const local = createDeviceLocalAgent({
+      dataDir: dirs[dirs.length - 1]!,
+      storePath: ':memory:',
+      credentialStore: context.credentialStore,
+      externalAgentSecrets,
+      host: () => undefined,
+      log: (line) => lines.push(line),
+      externalAgentCloud: () => async (method, path, body) =>
+        path.startsWith('/api/v1/workspaces/')
+          ? { status: 201, body: { agent: { id: 'agt_bound' } } }
+          : context.relayCloud(method, path, body),
+    })
+    const agents = local.signedInExternalAgents!
+    stops.push(() => agents.stop())
+    return {
+      ...context,
+      agents,
+      lines,
+      linked: agents.connect('wrk_cloud', { provider, label: 'Research Bot' }),
+    }
+  }
+
+  test('links a Grok Bot and a dot with the macOS Keychain adapter', async () => {
+    for (const provider of ['grok_bot', 'openai_dot'] as const) {
+      const items = new Map<string, string>()
+      const keychain = createSystemKeychainPort({
+        service: 'com.adea.desktop.external-agents',
+        runSecurity: (args) => {
+          const account = args[args.indexOf('-a') + 1]!
+          if (args[0] === 'add-generic-password') items.set(account, args.at(-1)!)
+          return Buffer.from(`${items.get(account) ?? ''}\n`)
+        },
+      })
+      const { agents, linked } = await connect(keychain, provider)
+      expect((await linked).agentId).toBe('agt_bound')
+      expect(items.size).toBe(1)
+      if (provider !== 'grok_bot') continue
+      await agents.saveWebhook('wrk_cloud', 'agt_bound', {
+        url: 'https://code.grok.com/webhooks/routines/1',
+        key: 'k'.repeat(64),
+      })
+      expect(items.size).toBe(2)
+    }
+  })
+
+  test('links with a keyring that is read once at boot, and finds the key after a restart', async () => {
+    const items = new Map<string, string>()
+    const open = () =>
+      createSecretsKeychainPort({
+        secrets: {
+          get: async ({ name }) => items.get(name) ?? null,
+          set: async ({ name, value }) => void items.set(name, value),
+          delete: async ({ name }) => items.delete(name),
+        },
+        accounts: [EXTERNAL_AGENT_KEYS_ACCOUNT],
+      })
+    const port = await open()
+    await (
+      await connect(externalAgentKeysInOneItem(port))
+    ).linked
+    await port.flushed()
+    const [account, key] = Object.entries(
+      JSON.parse(items.get(EXTERNAL_AGENT_KEYS_ACCOUNT)!) as Record<string, string>
+    )[0]!
+    expect(externalAgentKeysInOneItem(await open()).get(account)).toBe(key)
+  })
+
+  test('a store that refuses the key takes the link back and says why', async () => {
+    const full = externalAgentKeysInOneItem(createMemoryKeychainPort(), 10)
+    const { linked, relay, lines, agents } = await connect(full)
+    await expect(linked).rejects.toMatchObject({ code: 'credential_store_unavailable' })
+    expect(relay.revoked).toBe(true)
+    expect(agents.list('wrk_cloud')).toEqual([])
+    expect(lines.join('\n')).toContain('no room for another linked agent')
   })
 })
 
