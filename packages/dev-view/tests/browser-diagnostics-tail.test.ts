@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test'
 import {
   advanceDiagnosticsTail,
   DIAGNOSTICS_SHOWN,
-  readDiagnosticsTail,
   type DiagnosticsTail,
 } from '../src/browser/diagnostics-tail'
 
@@ -29,17 +28,15 @@ function host(total: number, pageSize = 500) {
 describe('console tool diagnostics tail', () => {
   test('a short ring is shown whole', async () => {
     const fake = host(3)
-    expect((await readDiagnosticsTail(fake.read)).map((row) => row.id)).toEqual([
-      'diag-1',
-      'diag-2',
-      'diag-3',
-    ])
+    expect((await advanceDiagnosticsTail(undefined, fake.read)).items.map((row) => row.id)).toEqual(
+      ['diag-1', 'diag-2', 'diag-3']
+    )
     expect(fake.cursors).toEqual([undefined])
   })
 
   test('a long ring shows its newest rows, not its oldest', async () => {
     const fake = host(1800)
-    const rows = await readDiagnosticsTail(fake.read)
+    const { items: rows } = await advanceDiagnosticsTail(undefined, fake.read)
     expect(rows).toHaveLength(DIAGNOSTICS_SHOWN)
     expect(rows.at(-1)?.id).toBe('diag-1800')
     expect(rows[0]?.id).toBe(`diag-${1800 - DIAGNOSTICS_SHOWN + 1}`)
@@ -48,7 +45,7 @@ describe('console tool diagnostics tail', () => {
 
   test('the read is bounded even if the host keeps handing out cursors', async () => {
     let reads = 0
-    const rows = await readDiagnosticsTail(async () => {
+    const { items: rows } = await advanceDiagnosticsTail(undefined, async () => {
       reads += 1
       return { items: [{ id: `diag-${reads}` }], nextCursor: String(reads) }
     })
@@ -57,7 +54,7 @@ describe('console tool diagnostics tail', () => {
   })
 
   test('a refused read shows what was read so far', async () => {
-    expect(await readDiagnosticsTail(async () => undefined)).toEqual([])
+    expect((await advanceDiagnosticsTail(undefined, async () => undefined)).items).toEqual([])
   })
 })
 

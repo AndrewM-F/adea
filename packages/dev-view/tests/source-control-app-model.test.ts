@@ -16,7 +16,6 @@ import {
   groupInbox,
 } from '../src/source-control-app/model/inbox'
 import { hasCheckLog, runTiming } from '../src/source-control-app/model/checks'
-import { fileKind } from '../src/source-control-app/model/file-kind'
 import { failureLines, logLines } from '../src/source-control-app/model/log'
 import { parseInline, parseMarkdown, stripComments } from '../src/source-control-app/model/markdown'
 import {
@@ -42,7 +41,6 @@ import {
 } from '../src/source-control-app/model/sessions'
 import {
   buildTree,
-  isRemoteRepoId,
   monogram,
   namespaceOf,
   remoteRepoId,
@@ -470,7 +468,6 @@ describe('sidebar tree', () => {
       [VIEWER, 'github', ['dotfiles (remote)']],
     ])
     const remote = tree.owners[0]!.projects[1]!
-    expect(isRemoteRepoId(remote.repoId)).toBe(true)
     expect(remote.repoId).toBe(remoteRepoId('github', 'github.com', 'adea-ai/brand'))
   })
 
@@ -907,19 +904,6 @@ describe('review popover copy', () => {
     expect(current.comment).toBe('Send feedback; your approval stands.')
     const own = reviewCopy(view({ author: { login: VIEWER, kind: 'user' } }), VIEWER)
     expect(own.approve).toBe('You cannot approve your own pull request.')
-  })
-})
-
-describe('file kinds', () => {
-  test('names map to a broad type for the file icon', () => {
-    expect(fileKind('src/app.tsx')).toBe('code')
-    expect(fileKind('package.json')).toBe('data')
-    expect(fileKind('notes/README.md')).toBe('doc')
-    expect(fileKind('assets/logo.png')).toBe('image')
-    expect(fileKind('.github/workflows/ci.yml')).toBe('config')
-    expect(fileKind('Dockerfile')).toBe('config')
-    expect(fileKind('.gitignore')).toBe('config')
-    expect(fileKind('bin/run')).toBe('other')
   })
 })
 

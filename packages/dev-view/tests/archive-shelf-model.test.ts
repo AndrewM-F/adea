@@ -13,7 +13,6 @@ import {
   requestDelete,
   restoreCompleted,
   SESSION_DELETE_OPERATION,
-  sessionDeleteContractAvailable,
   type ArchiveShelfState,
 } from '../src/sidebar/archive-shelf-model'
 
@@ -106,7 +105,7 @@ describe('archive shelf model', () => {
   })
 
   test('the registry carries the session delete host contract', () => {
-    expect(sessionDeleteContractAvailable(devOperationDefinitions)).toBe(true)
+    expect(SESSION_DELETE_OPERATION in devOperationDefinitions).toBe(true)
     expect(SESSION_DELETE_OPERATION).toBe('dev.session.delete')
   })
 })

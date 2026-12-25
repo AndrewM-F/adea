@@ -6,7 +6,6 @@ import {
   activeEditorPaneTab,
   dropEditorPane,
   editorPaneTabs,
-  firstUnsaved,
   focusEditorPane,
   pruneEditorPanes,
   splitEditorPane,
@@ -71,7 +70,6 @@ describe('editor panes', () => {
     const original = editorPaneTabs(state, 'a').tabs[0]
     expect(requiresEditorDiscard(original)).toBe(true)
     expect(unsavedOnlyIn(state, 'a')?.key).toBe(key('a.ts'))
-    expect(firstUnsaved(state)).toEqual({ leafId: 'a', key: key('a.ts') })
     expect(requiresEditorDiscard(undefined)).toBe(false)
   })
 
@@ -80,8 +78,8 @@ describe('editor panes', () => {
       setEditorTabDirty(openEditorTab(tabs, file('hidden.ts')), key('hidden.ts'), true)
     )
     state = updateEditorPane(state, 'visible', (tabs) => openEditorTab(tabs, file('visible.ts')))
-    expect(firstUnsaved(state, ['visible'])).toBeUndefined()
-    expect(firstUnsaved(state, ['hidden'])).toEqual({ leafId: 'hidden', key: key('hidden.ts') })
+    expect(unsavedOnlyIn(state, 'visible')).toBeUndefined()
+    expect(unsavedOnlyIn(state, 'hidden')?.key).toBe(key('hidden.ts'))
   })
 
   test('closed leaves drop their tabs and the last focused pane moves on', () => {

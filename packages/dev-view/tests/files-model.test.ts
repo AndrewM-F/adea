@@ -11,7 +11,6 @@ import {
   createQuickOpenIndex,
   findNode,
   flattenPaths,
-  markerBadge,
   markerMap,
   mergeListing,
   visibleRows,
@@ -106,11 +105,10 @@ describe('files tree model', () => {
       { path: { relativePath: 'c.ts' }, staged: '?', unstaged: '?', untracked: true },
       { path: { relativePath: 'd.ts' }, staged: '.', unstaged: '.', untracked: false },
     ])
-    expect(markerBadge(markers.get('a.ts'))).toBe('M')
-    expect(markerBadge(markers.get('b.ts'))).toBe('D')
-    expect(markerBadge(markers.get('c.ts'))).toBe('?')
-    expect(markerBadge(markers.get('d.ts'))).toBe('')
-    expect(markerBadge(undefined)).toBe('')
+    expect(markers.get('a.ts')?.staged).toBe('M')
+    expect(markers.get('b.ts')?.unstaged).toBe('D')
+    expect(markers.get('c.ts')?.untracked).toBe(true)
+    expect(markers.get('d.ts')?.untracked).toBe(false)
   })
 
   test('fuzzy quick open matches in-order subsequences and prefers boundaries and filenames', () => {

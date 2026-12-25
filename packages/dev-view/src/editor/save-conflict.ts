@@ -109,18 +109,7 @@ export const CONFLICT_RESOLUTIONS: readonly ConflictResolution[] = [
   },
 ]
 
-export function conflictResolution(
-  action: ConflictResolutionAction
-): ConflictResolution | undefined {
-  return CONFLICT_RESOLUTIONS.find((resolution) => resolution.action === action)
-}
-
 /** The conflict banner names the external-writer case a person can act on. */
 export function conflictBannerCopy(): string {
   return 'Changed on disk since it was opened.'
-}
-
-/** The one-line audit sentence for an overwrite (who consented, to what). */
-export function overwriteAuditCopy(relativePath: string): string {
-  return `Overwrote ${relativePath} over the changed disk copy at your explicit request.`
 }

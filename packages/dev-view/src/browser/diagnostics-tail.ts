@@ -68,12 +68,6 @@ async function readRingFromStart<Item>(
   return { items, taken, epoch }
 }
 
-export async function readDiagnosticsTail<Item>(
-  read: DiagnosticsTailRead<Item>
-): Promise<readonly Item[]> {
-  return (await readRingFromStart(read)).items
-}
-
 /**
  * The tail after the host has added rows: reads only the rows past `previous`, and falls back to the
  * ring's start when there is no `previous` or the rows it holds are no longer where it expects them.

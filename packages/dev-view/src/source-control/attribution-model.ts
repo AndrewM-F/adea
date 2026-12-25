@@ -135,14 +135,6 @@ export function attributeLine(input: {
   return { kind: 'agent', sessions, runs }
 }
 
-export function attributionMatches(
-  attribution: LineAttribution | undefined,
-  filter: AttributionFilter
-): boolean {
-  if (filter === 'all') return true
-  return (attribution?.kind ?? 'unknown') === filter
-}
-
 export function attributionLabel(
   attribution: LineAttribution,
   titleOf: (runtimeSessionId: string) => string | undefined

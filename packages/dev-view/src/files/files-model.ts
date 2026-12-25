@@ -358,15 +358,6 @@ export function markerMap(
   return map
 }
 
-/** A short badge for a status pair: staged wins visually, untracked shows '?'. */
-export function markerBadge(marker: ModificationMarker | undefined): string {
-  if (!marker) return ''
-  if (marker.untracked) return '?'
-  if (marker.staged !== '.') return marker.staged
-  if (marker.unstaged !== '.') return marker.unstaged
-  return ''
-}
-
 /** The children a directory listing reports, keyed by name, for one level. */
 function levelOf(
   nodes: readonly FileTreeNode[],

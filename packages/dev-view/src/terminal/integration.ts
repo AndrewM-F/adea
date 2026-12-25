@@ -65,11 +65,6 @@ export function reduceIntegration(
   }
 }
 
-/** Whether blocks, exit codes, and the authenticated cwd display may render. */
-export function integrationActive(state: IntegrationState): boolean {
-  return state.authenticatedObservation
-}
-
 export function integrationPresentation(state: IntegrationState): IntegrationPresentation {
   if (state.authenticatedObservation) {
     return {

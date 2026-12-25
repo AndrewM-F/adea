@@ -110,21 +110,6 @@ export function resumeReason(run: HarnessRun): RunHistoryRow['resumeReason'] {
   return 'non_terminal'
 }
 
-/**
- * Return the visible window for a virtualized history list. The source rows
- * remain the canonical bounded page; this helper only computes the viewport
- * slice and never creates a second retained collection.
- */
-export function virtualHistoryRows(
-  rows: readonly RunHistoryRow[],
-  options: { start: number; visible: number; overscan?: number }
-): readonly RunHistoryRow[] {
-  const overscan = Math.min(Math.max(options.overscan ?? 8, 0), 50)
-  const start = Math.max(options.start - overscan, 0)
-  const end = Math.min(options.start + Math.max(options.visible, 0) + overscan, rows.length)
-  return rows.slice(start, end)
-}
-
 function stateTone(state: HarnessRun['state']): RunHistoryRow['tone'] {
   switch (state) {
     case 'working':

@@ -95,5 +95,3 @@ export function sidebarMachineIds(
 
 /** The one record the app shares. */
 export const workspaceMachines = createWorkspaceMachines()
-
-export type WorkspaceMachinesStore = ReturnType<typeof createWorkspaceMachines>

@@ -6,7 +6,6 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   createIntegrationState,
-  integrationActive,
   integrationAnnouncement,
   integrationPresentation,
   reduceIntegration,
@@ -61,7 +60,7 @@ describe('integration availability', () => {
     let state = createIntegrationState(['markers', 'cwd', 'history'])
     expect(integrationPresentation(state).status).toBe('pending')
     state = reduceIntegration(state, { type: 'observation' })
-    expect(integrationActive(state)).toBe(true)
+    expect(state.authenticatedObservation).toBe(true)
     const presentation = integrationPresentation(state)
     expect(presentation.status).toBe('active')
     expect(presentation.detail).toContain('Shell integration on')
@@ -78,7 +77,7 @@ describe('integration availability', () => {
     let state = createIntegrationState()
     state = reduceIntegration(state, { type: 'stream-marker' })
     state = reduceIntegration(state, { type: 'stream-cwd' })
-    expect(integrationActive(state)).toBe(false)
+    expect(state.authenticatedObservation).toBe(false)
     const presentation = integrationPresentation(state)
     expect(presentation.status).toBe('unavailable')
     expect(presentation.detail).toContain('unauthenticated')

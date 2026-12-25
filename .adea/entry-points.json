@@ -143,7 +143,6 @@
         "./usage-app": "client",
         "./design-app": "client",
         "./home-sources": "client",
-        "./installed-skills": "client",
         "./skills-client": "client",
         "./editor": "client",
         "./terminal": "client",

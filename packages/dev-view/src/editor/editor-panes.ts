@@ -104,19 +104,6 @@ export function unsavedOnlyIn(state: EditorPanesState, leafId: string): EditorTa
   return editorPaneTabs(state, leafId).tabs.find(requiresEditorDiscard)
 }
 
-/** The first pane and tab holding unsaved edits, to show before closing every pane. */
-export function firstUnsaved(
-  state: EditorPanesState,
-  leafIds?: readonly string[]
-): Readonly<{ leafId: string; key: string }> | undefined {
-  for (const [leafId, tabs] of Object.entries(state.panes)) {
-    if (leafIds && !leafIds.includes(leafId)) continue
-    const tab = tabs.tabs.find((candidate) => candidate.dirty)
-    if (tab) return { leafId, key: tab.key }
-  }
-  return undefined
-}
-
 /** The file in front of the person: the active tab of the editor pane last focused. */
 export function activeEditorPaneTab(state: EditorPanesState): EditorTab | undefined {
   if (state.lastLeafId === undefined) return undefined

@@ -15,13 +15,11 @@ import type { FileIdentity } from '@adea-ai/types/dev-runtime'
 import {
   classifySaveReply,
   conflictBannerCopy,
-  conflictResolution,
   CONFLICT_RESOLUTIONS,
   editorCasAfterOverwritePin,
   editorCasAfterReload,
   editorCasAfterSave,
   initialEditorCas,
-  overwriteAuditCopy,
 } from '../src/editor/save-conflict'
 
 function identity(mtime: string): FileIdentity {
@@ -64,7 +62,7 @@ describe('editor save conflict (terminal + editor concurrent edit)', () => {
   })
 
   test('Reload discards local edits by re-pinning to the disk identity', () => {
-    const record = conflictResolution('reload')
+    const record = CONFLICT_RESOLUTIONS.find(({ action }) => action === 'reload')
     expect(record).toMatchObject({ discardsLocalEdits: true, requiresFreshIdentity: false })
 
     const conflicted = editorCasAfterSave(initialEditorCas(V1), { kind: 'conflict' })
@@ -74,7 +72,7 @@ describe('editor save conflict (terminal + editor concurrent edit)', () => {
   })
 
   test('Overwrite observes a fresh identity before retrying, and the chain continues', () => {
-    const record = conflictResolution('overwrite')
+    const record = CONFLICT_RESOLUTIONS.find(({ action }) => action === 'overwrite')
     expect(record).toMatchObject({ discardsLocalEdits: false, requiresFreshIdentity: true })
 
     // Step one: pin the freshly observed live identity (the terminal's V2).
@@ -122,11 +120,6 @@ describe('editor save conflict (terminal + editor concurrent edit)', () => {
       'reload',
       'overwrite',
     ])
-    expect(conflictResolution('reload')).toBeDefined()
-    expect(conflictResolution('overwrite')).toBeDefined()
-    expect(conflictResolution('save-as')).toBeUndefined()
     expect(conflictBannerCopy()).toContain('Changed on disk')
-    expect(overwriteAuditCopy('src/app.ts')).toContain('src/app.ts')
-    expect(overwriteAuditCopy('src/app.ts')).toContain('explicit')
   })
 })

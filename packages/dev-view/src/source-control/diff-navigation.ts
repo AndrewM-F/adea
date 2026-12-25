@@ -105,8 +105,3 @@ export function diffKeyAction(event: {
   if (event.key === 'Enter') return 'primary'
   return undefined
 }
-
-/** The focused hunk's primary action for the diff's mode. */
-export function primaryDiffAction(mode: 'worktree' | 'staged'): 'stage' | 'unstage' {
-  return mode === 'staged' ? 'unstage' : 'stage'
-}
