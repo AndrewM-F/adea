@@ -1,11 +1,11 @@
 // The workspace spend cap the Pi host enforces on this machine (Settings › Octy › Who pays). The
-// person picks one of a few presets per workspace; the host refuses a lead whose ceiling would take
-// the workspace past it (`PI_LEAD_SPEND_CAP_REACHED`). The choice is one small file in the data
-// directory, read on every reconcile, so a change restarts the host with the new cap. A second copy
-// beside it (`.last`) stands in when the file is damaged or cannot be read, so the cap the person set
-// stays in force; with no copy the default applies. Either way the window says so. A damaged file is
-// set aside before a new choice is saved. No choice is saved over a file that cannot be read just now
-// or over a newer version's.
+// person may pick one of a few presets per workspace; the host refuses a turn that would take the
+// workspace past it (`PI_LEAD_SPEND_CAP_REACHED`). Until then there is no cap. The choice is one
+// small file in the data directory, read on every reconcile, so a change restarts the host with the
+// new cap. A second copy beside it (`.last`) stands in when the file is damaged or cannot be read, so
+// the cap the person set stays in force; with no copy there is no cap. Either way the window says so.
+// A damaged file is set aside before a new choice is saved. No choice is saved over a file that cannot
+// be read just now or over a newer version's.
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -31,7 +31,7 @@ export function piHostSpendCapPath(dataDir: string): string {
 }
 
 export type PiHostSpendCaps = Readonly<{
-  /** The workspace's cap: its pick, or the default. */
+  /** The workspace's pick, or no cap. */
   capUsd: (workspaceId: string) => OctySpendCapUsd
   setCapUsd: (workspaceId: string, capUsd: OctySpendCapUsd) => void
   /**

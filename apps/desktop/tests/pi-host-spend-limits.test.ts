@@ -4,8 +4,6 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
-  PI_HOST_SPEND_ALERT_USD,
-  PI_HOST_SPEND_CAP_USD,
   piHostEnvironment,
   piHostSpendLimits,
   TEST_SPEND_ALERT_ENV,
@@ -14,7 +12,8 @@ import {
 import { defaultDesktopDataDir } from '../shell/src/desktop-profile'
 
 const HOME = '/Users/a'
-const DEFAULTS = { capUsd: '50', alertUsd: '20' }
+/** What the host is told when no cap was picked: an amount no workspace reaches. */
+const DEFAULTS = { capUsd: '1000000', alertUsd: '1000000' }
 const DEFAULT_DIR = defaultDesktopDataDir(HOME, process.platform, {})
 const ISOLATED = { HOME, ADEA_DATA_DIR: '/private/tmp/adea-live-cert/data' }
 
@@ -23,9 +22,7 @@ function limits(env: Record<string, string | undefined>) {
   return { limits: piHostSpendLimits(env, (line) => lines.push(line)), lines }
 }
 
-test('the default limits: a $50 cap, alerting at 40%', () => {
-  expect(PI_HOST_SPEND_CAP_USD).toBe('50')
-  expect(PI_HOST_SPEND_ALERT_USD).toBe('20')
+test('without a picked cap nothing the host does reaches its limits', () => {
   expect(TEST_SPEND_CAP_ENV).toBe('ADEA_TEST_SPEND_CAP_USD')
   expect(TEST_SPEND_ALERT_ENV).toBe('ADEA_TEST_SPEND_ALERT_USD')
   expect(limits({ HOME })).toEqual({ limits: DEFAULTS, lines: [] })
@@ -61,20 +58,20 @@ describe('an isolated data directory honours a lower override', () => {
     ])
   })
 
-  test('a cap below the default alert takes the alert down with it', () => {
-    expect(limits({ ...ISOLATED, [TEST_SPEND_CAP_ENV]: '1' }).limits).toEqual({
-      capUsd: '1',
-      alertUsd: '1',
-    })
+  test('a cap below the picked alert takes the alert down with it', () => {
+    const picked = (cap: string) =>
+      piHostSpendLimits({ ...ISOLATED, [TEST_SPEND_CAP_ENV]: cap }, () => undefined, '50')
+    expect(picked('1')).toEqual({ capUsd: '1', alertUsd: '1' })
+    expect(picked('40')).toEqual({ capUsd: '40', alertUsd: '20' })
     expect(limits({ ...ISOLATED, [TEST_SPEND_CAP_ENV]: '40' }).limits).toEqual({
       capUsd: '40',
-      alertUsd: '20',
+      alertUsd: '40',
     })
   })
 
   test('the alert alone may be lowered', () => {
     expect(limits({ ...ISOLATED, [TEST_SPEND_ALERT_ENV]: '0.000001' }).limits).toEqual({
-      capUsd: '50',
+      capUsd: '1000000',
       alertUsd: '0.000001',
     })
   })
@@ -106,9 +103,13 @@ describe('raising the limits is refused', () => {
     [{ [TEST_SPEND_ALERT_ENV]: '20.5' }, 'may only be lowered'],
     [{ [TEST_SPEND_CAP_ENV]: '1', [TEST_SPEND_ALERT_ENV]: '20.01' }, 'may only be lowered'],
   ])('%p', (override, reason) => {
-    const run = limits({ ...ISOLATED, ...override })
-    expect(run.limits).toEqual(DEFAULTS)
-    expect(run.lines.join('\n')).toContain(reason)
+    const lines: string[] = []
+    const log = (line: string) => lines.push(line)
+    expect(piHostSpendLimits({ ...ISOLATED, ...override }, log, '50')).toEqual({
+      capUsd: '50',
+      alertUsd: '20',
+    })
+    expect(lines.join('\n')).toContain(reason)
   })
 })
 

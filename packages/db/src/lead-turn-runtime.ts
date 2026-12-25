@@ -439,15 +439,39 @@ export function prepareLeadTurnRuntime(
         .from(leadTurnRuntime)
         .where(eq(leadTurnRuntime.intentId, intent.id))
         .for('update')
+      if (!row || row.runtimeNodeRefId !== runtimeNodeRefId)
+        throw new Error('RUNTIME_RESPONSE_INVALID')
+      if (row.attemptId !== selection.attemptId) {
+        // The machine prepares a turn anew only once it has proved the attempt before never
+        // started. The answer that outlasts the kept one is the newer; a started turn keeps its own.
+        if (
+          row.dispatchId !== null ||
+          !['prepared', 'dispatch_pending'].includes(row.state) ||
+          row.executionId === selection.executionId ||
+          Date.parse(selection.expiresAt) <= row.preparationExpiresAt.getTime()
+        )
+          throw new Error('RUNTIME_RESPONSE_INVALID')
+        await tx
+          .update(leadTurnRuntime)
+          .set({
+            state: 'prepared',
+            executionId: selection.executionId,
+            attemptId: selection.attemptId,
+            selectionRef: selection.selectionRef,
+            selectionRevision: selection.selectionRevision,
+            preparationRef: selection.preparationRef,
+            preparationExpiresAt: new Date(selection.expiresAt),
+            ...childAllowanceColumns(selection.childAllowance),
+          })
+          .where(eq(leadTurnRuntime.intentId, intent.id))
+        return
+      }
       if (
-        !row ||
         row.executionId !== selection.executionId ||
-        row.attemptId !== selection.attemptId ||
         row.selectionRef !== selection.selectionRef ||
         row.selectionRevision !== selection.selectionRevision ||
         row.preparationRef !== selection.preparationRef ||
-        row.preparationExpiresAt.getTime() !== Date.parse(selection.expiresAt) ||
-        row.runtimeNodeRefId !== runtimeNodeRefId
+        row.preparationExpiresAt.getTime() !== Date.parse(selection.expiresAt)
       )
         throw new Error('RUNTIME_RESPONSE_INVALID')
     }
@@ -613,13 +637,20 @@ export function recoverLeadTurnRuntimeBinding(
         .from(leadTurnRuntime)
         .where(eq(leadTurnRuntime.intentId, intent.id))
         .for('update')
-      if (!row || (row.state !== 'dispatch_pending' && row.dispatchId === null))
+      if (
+        !row ||
+        (row.dispatchId === null && !['prepared', 'dispatch_pending'].includes(row.state))
+      )
         throw new Error('RUNTIME_RESPONSE_INVALID')
       assertBinding(row, binding)
       if (!row.dispatchId) {
         const [recovered] = await tx
           .update(leadTurnRuntime)
-          .set({ dispatchId: binding.dispatchId, runtimeSessionId: binding.runtimeSessionId })
+          .set({
+            state: 'dispatch_pending',
+            dispatchId: binding.dispatchId,
+            runtimeSessionId: binding.runtimeSessionId,
+          })
           .where(eq(leadTurnRuntime.intentId, intent.id))
           .returning()
         if (!recovered) throw new Error('Lead turn unavailable')

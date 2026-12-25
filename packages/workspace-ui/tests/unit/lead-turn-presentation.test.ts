@@ -72,7 +72,7 @@ test('setup, preparation expiry and truthful cancellation have distinct labels',
     label: 'Expired',
     tone: 'neutral',
     notice: null,
-    detail: 'Expired before it started. Draft kept.',
+    detail: 'Not started in time. Review to try again.',
   })
   expect(leadTurnPresentation(observed({ state: 'prepared' }), true).label).toBe('Ready')
   expect(leadTurnPresentation(observed({ state: 'cancelling' }), true)).toMatchObject({
@@ -472,4 +472,65 @@ test('every machine refusal reads in plain words, never as its code', () => {
     'Nothing ran. The machine’s answer couldn’t be checked.'
   )
   expect(leadTurnMachineRefusalCopy('PI_SOMETHING_NEW')).toBeUndefined()
+})
+
+const failed = (reasonCode?: LeadTurnReasonCode) =>
+  leadTurnPresentation(
+    observed({ state: 'failed', dispatchId: 'dispatch', ...(reasonCode ? { reasonCode } : {}) }),
+    true
+  )
+
+test('a failed turn says why it failed, in words a person can act on', () => {
+  expect(
+    (
+      ['RUN_INTERRUPTED', 'PROVIDER_BUSY', 'PROVIDER_UNREACHABLE', 'SPEND_CAP_REACHED'] as const
+    ).map((reason) => [failed(reason).label, failed(reason).notice])
+  ).toEqual([
+    [
+      'Interrupted',
+      { kind: 'failure', text: 'Octy closed during this reply. Part of it may have run.' },
+    ],
+    [
+      'Model provider busy',
+      {
+        kind: 'failure',
+        text: 'It had too many requests. Wait a few minutes, then send again.',
+      },
+    ],
+    [
+      'Model provider unreachable',
+      {
+        kind: 'failure',
+        text: 'Octy couldn’t get an answer. Send again, or check Settings › Octy.',
+      },
+    ],
+    // Not the refusal before a run, which says that nothing ran.
+    [
+      'Spend limit reached',
+      {
+        kind: 'failure',
+        text: 'Octy stopped at the workspace spend cap. Raise it in Settings › Octy.',
+      },
+    ],
+  ])
+  // Host 10.23.0 names no reason ADEA knows.
+  expect(failed()).toMatchObject({ label: 'Failed', notice: null })
+})
+
+test('a turn that may have been sent never says nothing ran', () => {
+  for (const code of ['PI_LEAD_DISPATCH_CONFLICT', 'LEAD_TURN_MAYBE_SENT'])
+    expect(leadTurnMachineRefusalCopy(code)).toBe(
+      'This turn may already be running. Refresh to check. Don’t resend.'
+    )
+  const lapsed = leadTurnPresentation(
+    observed({ state: 'prepared' }),
+    false,
+    null,
+    false,
+    false,
+    false,
+    'LEAD_TURN_MAYBE_SENT'
+  )
+  expect(lapsed.label).toBe('Expired')
+  expect(lapsed.notice?.text).not.toContain('Nothing ran')
 })

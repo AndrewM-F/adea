@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { piHostBundleRuntime } from '../shell/src/pi-device/pi-runtime.ts'
+import { piHostBundleLeadProfile, piHostBundleRuntime } from '../shell/src/pi-device/pi-runtime.ts'
 import type { HerdrCorePin } from './herdr-core.ts'
 
 const shellRoot = join(dirname(dirname(fileURLToPath(import.meta.url))), 'shell')
@@ -86,20 +86,23 @@ export async function herdrCoreChecksums(
 }
 
 /**
- * The device Pi host: the release asset's sha256 (Control Plane publishes no checksum file), and the
+ * The device Pi host: the release asset's sha256 (Control Plane publishes no checksum file), the
  * Pi durable runtime the asset embeds, which an update to this app is checked against
- * (update-pi-runtime-guard.ts).
+ * (update-pi-runtime-guard.ts), and the lead profile version it serves (local-agent/served-profile.ts).
  */
 export async function piHostChecksum(
   pin: PiHostPin,
   fetchImpl: typeof fetch = fetch
-): Promise<PiHostPin & { sha256: string; piRuntime: string }> {
+): Promise<PiHostPin & { sha256: string; piRuntime: string; leadProfile: string }> {
   if (!/^workspace-v\d+\.\d+\.\d+$/.test(pin.release ?? ''))
     throw new Error('The pi-host pin names no workspace-v* release')
   const bytes = await download(`${PI_HOST_RELEASES}/${pin.release}/pi-host.js`, fetchImpl)
-  const piRuntime = piHostBundleRuntime(bytes.toString('utf8'))
+  const source = bytes.toString('utf8')
+  const piRuntime = piHostBundleRuntime(source)
   if (!piRuntime) throw new Error(`The pi-host bundle from ${pin.release} names no Pi runtime`)
-  return { ...pin, sha256: sha256(bytes), piRuntime }
+  const leadProfile = piHostBundleLeadProfile(source)
+  if (!leadProfile) throw new Error(`The pi-host bundle from ${pin.release} names no lead profile`)
+  return { ...pin, sha256: sha256(bytes), piRuntime, leadProfile }
 }
 
 /** A parsed pin file; which half is populated depends on the pin's name. */

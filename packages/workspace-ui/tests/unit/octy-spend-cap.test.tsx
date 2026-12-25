@@ -47,6 +47,7 @@ test('offers the presets with the cap in force, and a pick goes to this computer
   await settle()
   const menu = select(host)!
   expect([...menu.options].map((option) => option.textContent)).toEqual([
+    'No cap',
     '$25',
     '$50',
     '$100',
@@ -59,6 +60,27 @@ test('offers the presets with the cap in force, and a pick goes to this computer
   await settle()
   expect(sets).toEqual([['wsp-1', '250']])
   expect(select(host)!.value).toBe('250')
+  expect(recordedToasts).toEqual([])
+})
+
+test('no cap is a choice like the others, and shows as one', async () => {
+  const sets: string[] = []
+  const host = mount({
+    piHostSwitch: async () => ({ status: 'running', enabled: true, spendCapUsd: 'none' }),
+    setPiHostSpendCap: async (_workspaceId: string, capUsd: string) => {
+      sets.push(capUsd)
+      return { status: 'host_starting', enabled: true, spendCapUsd: capUsd }
+    },
+  })
+  await settle()
+  const menu = select(host)!
+  expect(menu.selectedOptions[0]!.textContent).toBe('No cap')
+  for (const pick of ['100', 'none']) {
+    menu.value = pick
+    menu.dispatchEvent(new Event('change', { bubbles: true }))
+    await settle()
+  }
+  expect(sets).toEqual(['100', 'none'])
   expect(recordedToasts).toEqual([])
 })
 

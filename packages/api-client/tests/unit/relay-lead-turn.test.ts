@@ -420,7 +420,10 @@ test('any other machine refusal keeps its own code', async () => {
       },
     } as never,
   })
-  expect(await turn.prepare(intentId)).toEqual({ leadTurn: base })
+  expect(await turn.prepare(intentId)).toEqual({
+    leadTurn: base,
+    machineRefusal: 'MODEL_BUDGET_EXHAUSTED',
+  })
 })
 
 const refusingLead = (code: string) =>
@@ -1243,4 +1246,109 @@ test('a completed turn hands its sealed memory proposals to the session once rec
   await turn.status(intentId, current)
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(handed).toEqual([{ intentId, messageId: 'm', seal }])
+})
+
+/** A machine that refuses to prepare a turn again, and what it says when asked for its receipt. */
+function refusedPrepare(
+  code: string,
+  receipt: Record<string, unknown> | null | 'unanswered',
+  recorded: ApiLeadTurnStatus
+) {
+  const steps: string[] = []
+  const turn = createRelayLeadTurn({
+    request: async <T>(path: string) => {
+      if (path.endsWith('/relay-intent'))
+        return {
+          intent: { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+          admittedAt,
+        } as T
+      const step = path.split('/').pop()!
+      steps.push(step)
+      return {
+        leadTurn:
+          step === 'status' ? { ...recorded, state: 'running', dispatchId: 'dsp' } : recorded,
+      } as T
+    },
+    workspaceId,
+    lead: {
+      collectPrepare: async () => null,
+      deliverIntent: async () => {},
+      prepare: async () => {
+        throw new RelayLeadError(code, 409, answer('pi-durable.lead.prepare'))
+      },
+      lookup: async () => {
+        steps.push('lookup')
+        if (receipt === 'unanswered')
+          throw Object.assign(new Error('offline'), { code: 'RELAY_DEVICE_OFFLINE' })
+        return { data: { receipt }, answer: answer('pi-durable.lead.lookup') }
+      },
+      dispatch: async () => {
+        throw new Error('a turn is never sent from its prepare')
+      },
+    } as never,
+  })
+  return { steps, turn }
+}
+const lapsed: ApiLeadTurnStatus = {
+  ...base,
+  preparationRef: 'prep',
+  preparationExpiresAt: admittedAt,
+}
+
+test('a prepare refused because the turn was already sent reads as the turn that runs', async () => {
+  for (const code of [
+    'PI_LEAD_DISPATCH_CONFLICT',
+    'PI_LEAD_DEADLINE_EXPIRED',
+    'PI_LEAD_UNAVAILABLE',
+  ]) {
+    const { steps, turn } = refusedPrepare(code, { dispatchId: 'dsp' }, lapsed)
+    expect(await turn.prepare(intentId)).toEqual({
+      leadTurn: { ...lapsed, state: 'running', dispatchId: 'dsp' },
+    })
+    expect(steps).toEqual(['prepare', 'lookup', 'status'])
+  }
+})
+
+test('a refused prepare with no receipt keeps the refusal; one nobody can check may have been sent', async () => {
+  const none = refusedPrepare('PI_LEAD_UNAVAILABLE', null, lapsed)
+  expect(await none.turn.prepare(intentId)).toEqual({
+    leadTurn: lapsed,
+    machineRefusal: 'PI_LEAD_UNAVAILABLE',
+  })
+  const unknown = refusedPrepare('PI_LEAD_UNAVAILABLE', 'unanswered', lapsed)
+  expect(await unknown.turn.prepare(intentId)).toEqual({
+    leadTurn: lapsed,
+    machineRefusal: 'LEAD_TURN_MAYBE_SENT',
+  })
+  // A turn that was never prepared cannot have been sent.
+  const blocked: ApiLeadTurnStatus = { ...base, state: 'blocked' }
+  const unprepared = refusedPrepare('PI_LEAD_UNAVAILABLE', 'unanswered', blocked)
+  expect((await unprepared.turn.prepare(intentId)).machineRefusal).toBe('PI_LEAD_UNAVAILABLE')
+  // Any other refusal is not asked about.
+  const other = refusedPrepare('PI_LEAD_SPEND_CAP_REACHED', { dispatchId: 'dsp' }, lapsed)
+  expect((await other.turn.prepare(intentId)).machineRefusal).toBe('PI_LEAD_SPEND_CAP_REACHED')
+  expect(other.steps).toEqual(['prepare'])
+})
+
+test('a turn Adea records as failed says why, as its machine told this session', async () => {
+  const failed: ApiLeadTurnStatus = { ...base, state: 'failed', dispatchId: 'dsp' }
+  const read = (code: string, recorded: ApiLeadTurnStatus) =>
+    createRelayLeadTurn({
+      request: async <T>() => ({ leadTurn: recorded }) as T,
+      workspaceId,
+      lead: {
+        status: async () => ({
+          data: { state: 'failed', status: { state: 'failed', error: { code } } },
+          answer: answer('pi-durable.lead.status'),
+        }),
+      } as never,
+    }).status(intentId, { ...failed, state: 'running' })
+  expect((await read('PI_RUN_INTERRUPTED', failed)).leadTurn).toEqual({
+    ...failed,
+    reasonCode: 'RUN_INTERRUPTED',
+  })
+  expect((await read('PI_RUN_FAILED', failed)).leadTurn).toEqual(failed)
+  // A reason Adea recorded itself stands.
+  const changed = { ...failed, reasonCode: 'RUNTIME_CHANGED' as const }
+  expect((await read('PI_RUN_INTERRUPTED', changed)).leadTurn).toEqual(changed)
 })

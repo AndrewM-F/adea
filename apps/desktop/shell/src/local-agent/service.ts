@@ -83,6 +83,7 @@ import {
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import type { MachineProviderKeys } from '../pi-device/machine-provider-keys'
 import type { PiDevicePairing } from '../pi-device/pairing'
+import piHostPin from '../pi-device/pi-host-pin.json'
 import type { Project } from '../../../../../packages/types/src/dev-runtime'
 import { localProjectRequest, type LocalProjectAuthorization } from './projects'
 import {
@@ -128,6 +129,8 @@ import {
   type AgentProfileContext,
   type AgentSkillSource,
 } from './agent-profile'
+import { createServedProfile } from './served-profile'
+import { startPreparedTurn } from './start-prepared'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
 import {
   childCancelOf,
@@ -428,13 +431,6 @@ function isHeld(turn: StoredLeadTurn): boolean {
   return status.state === 'blocked' && status.reasonCode === TURN_HELD && !status.dispatchId
 }
 
-/**
- * The lead profile version a turn's host serves now: this machine's own host serves the built-in
- * pin this app carries. A paired machine runs its own app, whose version this one cannot know.
- */
-const servedProfile = (turn: Pick<StoredLeadTurn, 'host'>) =>
-  turn.host ? {} : { servedProfileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion }
-
 /** A turn its host can never serve again (an upgrade changed what it runs): failed, for good. */
 function isRuntimeChanged(turn: StoredLeadTurn): boolean {
   return turn.status.state === 'failed' && turn.status.reasonCode === RUNTIME_CHANGED
@@ -551,6 +547,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const iso = () => now().toISOString()
   const childDelivery = createDeliveryBackoff(() => now().getTime())
   const keys = new Map<string, Promise<ContentKey>>()
+  const ownHostProfile = createServedProfile(
+    (piHostPin as Readonly<{ leadProfile?: string }>).leadProfile
+  )
+  /** A paired machine runs its own app, whose host's profile this one cannot know. */
+  const servedProfile = (turn: Pick<StoredLeadTurn, 'host'>) => {
+    const servedProfileVersion = turn.host ? undefined : ownHostProfile.current()
+    return servedProfileVersion ? { servedProfileVersion } : {}
+  }
 
   // ---- identity and content -------------------------------------------------------------------
   const contentKey = (workspaceId: string, ckv: number) => {
@@ -1989,6 +1993,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         },
       }
     )
+    if (step === 'prepare' && !turn.host) ownHostProfile.prepared(turn.status as never, next)
     let status = next as Json
     if (publishing) {
       try {
@@ -4562,7 +4567,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (!isSettledTurnState(status.state)) {
       const result =
         status.state === 'prepared'
-          ? await driver.start(intentId, status)
+          ? await startPreparedTurn(driver, intentId, status, () => now().getTime())
           : isRunningTurn(status)
             ? await driver.status(intentId, status)
             : await driver.prepare(intentId)

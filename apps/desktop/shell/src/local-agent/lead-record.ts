@@ -5,6 +5,7 @@
 // word, read as the contract the host answers in.
 import type { RelayLeadAnswer } from '@adea-ai/api-client/relay-lead'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import { leadTurnFailureReason } from '@adea-ai/api-client/lead-turn-observation'
 import { DEVICE_LEAD_UNSERVABLE_REFUSAL_CODES } from '../../../../../packages/types/src/device-lead-profile'
 import { isRecord } from '../is-record'
 
@@ -20,6 +21,7 @@ const STATES = new Set([
   'timed_out',
   'unknown',
 ])
+
 /**
  * The Control Plane's fixed words for why the host left a run `unknown`. Only these cross to the
  * product, and only on an `unknown` status; anything else is dropped.
@@ -106,7 +108,7 @@ const LEAD_UNAVAILABLE = 'PI_LEAD_UNAVAILABLE'
 export const RUNTIME_CHANGED = 'RUNTIME_CHANGED' as const
 
 /** The lead profile version a turn was prepared under, as its host disclosed it on prepare. */
-function preparedProfileVersion(status: ApiLeadTurnStatus): string | undefined {
+export function preparedProfileVersion(status: ApiLeadTurnStatus): string | undefined {
   const allowance = status.childAllowance as unknown
   const profile = isRecord(allowance) && isRecord(allowance.profile) ? allowance.profile : undefined
   return typeof profile?.profileVersionId === 'string' ? profile.profileVersionId : undefined
@@ -290,6 +292,10 @@ export function recordLeadStep(
             ...current,
             state: 'starting',
             dispatchId: receipt.dispatchId,
+            // The run the machine holds, should it be another preparation's than the one kept here.
+            ...(typeof receipt.executionId === 'string' && typeof receipt.attemptId === 'string'
+              ? { executionId: receipt.executionId, attemptId: receipt.attemptId }
+              : {}),
             ...(typeof receipt.runtimeSessionId === 'string'
               ? { runtimeSessionId: receipt.runtimeSessionId }
               : {}),
@@ -303,7 +309,9 @@ export function recordLeadStep(
       const answer = answerFor(answers, 'pi-durable.lead.status')
       if (!answer) return current
       const data = dataOf(answer)
-      if (!data) return refused(current, answer)
+      // A failed turn that says why keeps saying it: a machine that no longer answers changes nothing.
+      if (!data)
+        return current.state === 'failed' && current.reasonCode ? current : refused(current, answer)
       const observed = isRecord(data.status) ? data.status : data
       const state = STATES.has(observed.state as string)
         ? (observed.state as ApiLeadTurnStatus['state'])
@@ -311,6 +319,8 @@ export function recordLeadStep(
       // An answer from before the turn ended, landing after the one that ended it.
       if (SETTLED.has(current.state) && !SETTLED.has(state)) return current
       let next: ApiLeadTurnStatus = available({ ...current, state, observedAt: effects.now() })
+      const failure = leadTurnFailureReason(data)
+      if (failure) return { ...next, reasonCode: failure }
       const output =
         isRecord(observed.result) && isRecord(observed.result.output)
           ? observed.result.output

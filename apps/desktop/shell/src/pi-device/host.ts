@@ -47,18 +47,17 @@ import {
 } from './legacy-host'
 import { recordPiStoreRuntime } from './pi-store-runtime'
 import { piHostSpendAlertUsd } from './spend-cap'
-import { OCTY_DEFAULT_SPEND_CAP_USD } from '../../../../../packages/types/src/octy-spend-cap'
+import {
+  OCTY_DEFAULT_SPEND_CAP_USD,
+  hasSpendCap,
+  spendCapAmount,
+  type OctySpendCapUsd,
+} from '../../../../../packages/types/src/octy-spend-cap'
 import { recordPiHostPid } from './stale-host'
 import type { PiDeviceIdentity } from './identity'
 import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
 import type { PiDevicePairing } from './pairing'
 
-/**
- * The local spend limits a workspace runs with until someone picks another cap in Settings › Octy
- * (spend-cap.ts), enforced by the host itself. The alert is 40% of the cap.
- */
-export const PI_HOST_SPEND_CAP_USD = OCTY_DEFAULT_SPEND_CAP_USD
-export const PI_HOST_SPEND_ALERT_USD = piHostSpendAlertUsd(OCTY_DEFAULT_SPEND_CAP_USD)
 /**
  * A test or certification run on its own data directory may lower the limits above so it can reach
  * them without real spend. Ignored, with a log line, anywhere else.
@@ -68,6 +67,12 @@ export const TEST_SPEND_ALERT_ENV = 'ADEA_TEST_SPEND_ALERT_USD'
 /** A positive amount in dollars with at most six decimals (the host counts microdollars). */
 const SPEND_AMOUNT = /^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const
+/**
+ * A store another host holds is looked at again every second at first: a host whose app was killed
+ * ends moments later, and the app that takes its place must not wait the longest backoff for it.
+ */
+const HELD_QUICK_MS = 15_000
+const HELD_LOOK_MS = 1_000
 /** A launched host not ready within this long is reported not ready; it keeps being polled. */
 export const PI_HOST_READY_TIMEOUT_MS = 30_000
 /** How often a ready host is asked again. */
@@ -105,8 +110,9 @@ export type PiHostOctyMachines = Readonly<{ url: string; token: string }>
 /**
  * Preloaded into the host: once the shell that started it is gone (the host is reparented), it
  * sends itself SIGTERM, so the host's own graceful shutdown closes the store. Never keeps it alive.
+ * The shell names itself, because one that dies while the host loads is no longer its parent here.
  */
-export const PI_HOST_PARENT_GUARD_SOURCE = `const parent = process.ppid
+export const PI_HOST_PARENT_GUARD_SOURCE = `const parent = Number(process.env.PI_HOST_PARENT_PID) || process.ppid
 const guard = setInterval(() => {
   if (process.ppid === parent) return
   clearInterval(guard)
@@ -344,26 +350,28 @@ export type PiHostSpendLimits = Readonly<{ capUsd: string; alertUsd: string }>
 
 /**
  * The spend limits the host runs with: the workspace's chosen cap (Settings › Octy, spend-cap.ts)
- * with its alert at 40%, the defaults when none was chosen, or a lower test override. The override
- * is honoured only when `ADEA_DATA_DIR` names a directory other than the default install's, so it
- * can only ever govern a store an isolated run created. It can only lower the limits: each value
+ * with its alert at 40%, or a lower test override. The host's process requires both amounts, so
+ * without a cap it gets one that no workspace reaches, with the alert at the same amount. The
+ * override is honoured only when `ADEA_DATA_DIR` names a directory other than the default install's,
+ * so it can only ever govern a store an isolated run created. It can only lower the limits: each value
  * must be a positive amount, the cap at most the chosen cap, the alert at most its alert and at most
  * the cap. An alert left unset follows a lower cap down. Anything else is ignored whole and logged.
  */
 export function piHostSpendLimits(
   env: Readonly<Record<string, string | undefined>>,
   log: (line: string) => void = (line) => console.warn(line),
-  /** The workspace's chosen cap, in dollars; the default when absent. */
-  chosenCapUsd?: string
+  /** The workspace's choice; no cap when absent. */
+  chosenCap: OctySpendCapUsd = OCTY_DEFAULT_SPEND_CAP_USD
 ): PiHostSpendLimits {
-  const chosen = chosenCapUsd ?? PI_HOST_SPEND_CAP_USD
-  const defaults = { capUsd: chosen, alertUsd: piHostSpendAlertUsd(chosen) }
+  const chosen = String(spendCapAmount(chosenCap))
+  const capped = hasSpendCap(Number(chosen))
+  const defaults = { capUsd: chosen, alertUsd: capped ? piHostSpendAlertUsd(chosen) : chosen }
   const cap = env[TEST_SPEND_CAP_ENV]
   const alert = env[TEST_SPEND_ALERT_ENV]
   if (!cap && !alert) return defaults
   const ignore = (reason: string) => {
     log(
-      `pi-host: ignoring ${TEST_SPEND_CAP_ENV}/${TEST_SPEND_ALERT_ENV}: ${reason}; spend cap $${defaults.capUsd}, alert $${defaults.alertUsd}`
+      `pi-host: ignoring ${TEST_SPEND_CAP_ENV}/${TEST_SPEND_ALERT_ENV}: ${reason}; ${capped ? `spend cap $${defaults.capUsd}, alert $${defaults.alertUsd}` : 'no spend cap'}`
     )
     return defaults
   }
@@ -427,8 +435,8 @@ export function piHostEnvironment(
     inherited?: Record<string, string | undefined>
     /** Where an ignored or applied test spend override is reported. */
     log?: (line: string) => void
-    /** The workspace's spend cap from Settings › Octy, in dollars; the default when absent. */
-    spendCapUsd?: string
+    /** The workspace's spend cap from Settings › Octy; none when absent. */
+    spendCapUsd?: OctySpendCapUsd
   }>
 ): Record<string, string> {
   const { pairing, cortana } = input
@@ -812,7 +820,7 @@ export function startPiHost(
     /** Octy's machines bridge; sent only to a bundle that takes it (`PiHostBundle.octyMachines`). */
     octyMachines?: PiHostOctyMachines
     /** The workspace's spend cap from Settings › Octy, in dollars (spend-cap.ts). */
-    spendCapUsd?: string
+    spendCapUsd?: OctySpendCapUsd
     /** The executable that runs the bundle; the shell's own Bun by default. */
     runtime?: string
     spawn?: PiHostSpawn
@@ -1043,12 +1051,22 @@ export function startPiHost(
     // This point-in-time rescan cannot prevent a legacy build opening the store afterwards.
     return (await legacyInspection()).status === 'clear'
   }
-  const holdOrRetry = (reason?: string) => {
+  /** Since when a host has held the store, without a launch of ours in between. */
+  let heldSince: number | undefined
+  /** The store is another host's for now: `heldBy` names it. */
+  const holdFor = (heldBy: string) => {
+    heldSince ??= now()
+    holdOrRetry(
+      heldBy,
+      now() - heldSince < HELD_QUICK_MS ? HELD_LOOK_MS : BACKOFF_MS[BACKOFF_MS.length - 1]!
+    )
+  }
+  const holdOrRetry = (reason?: string, ms: number = BACKOFF_MS[BACKOFF_MS.length - 1]!) => {
     if (stopped) return
     if (reason) notReadyReason = reason
     report('store_held')
     // Asked again later: the person may stop it, or it may finish shutting down.
-    timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
+    timer = setTimer(launch, ms)
   }
 
   /** A malformed owner record: refuse, name it, and look again later; never touch it. */
@@ -1182,6 +1200,8 @@ export function startPiHost(
         {
           ...env,
           INSTANCE_ID: instanceId,
+          // The host is this process's direct child: a wrapper in between would end it at once.
+          PI_HOST_PARENT_PID: String(process.pid),
           ...(input.bundle.storeOwnershipProtocol === 1
             ? { PI_HOST_STORE_OWNERSHIP_PROTOCOL: '1' }
             : {}),
@@ -1203,6 +1223,7 @@ export function startPiHost(
       return
     }
     child = current
+    heldSince = undefined
     if (input.bundle.storeOwnershipProtocol !== 1) {
       if (input.pidFile && current.pid) recordPiHostPid(input.pidFile, current.pid)
       if (current.pid)
@@ -1293,10 +1314,10 @@ export function startPiHost(
     void releaseLegacy(inspection).then(
       (clear) => {
         if (stopped) return
-        if (!clear) return holdOrRetry(held)
+        if (!clear) return holdFor(held)
         spawnHost()
       },
-      () => holdOrRetry(held)
+      () => holdFor(held)
     )
   }
 
@@ -1312,10 +1333,10 @@ export function startPiHost(
     void releasePrevious(owner).then(
       (released) => {
         if (stopped) return
-        if (!released) return holdOrRetry(held)
+        if (!released) return holdFor(held)
         inspectBeforeSpawn()
       },
-      () => holdOrRetry(held)
+      () => holdFor(held)
     )
   }
 

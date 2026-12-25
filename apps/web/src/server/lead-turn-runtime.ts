@@ -549,8 +549,24 @@ export function createLeadTurnRuntimeEffect(
       let withheld = false
       const attempt1 = yield* Effect.exit(
         Effect.gen(function* () {
-          if (!prior?.dispatchId && prior?.state === 'dispatch_pending' && adapter.lookup) {
-            const value = yield* settledStep(() => adapter.lookup!(authority))
+          // A prepared turn may have started too, with the machine's answer lost on its way here. A
+          // lookup of one that says nothing leaves it prepared.
+          const pending = prior?.state === 'dispatch_pending'
+          if (
+            prior &&
+            !prior.dispatchId &&
+            (pending || prior.state === 'prepared') &&
+            adapter.lookup
+          ) {
+            const looked = settledStep(() => adapter.lookup!(authority))
+            const value = yield* pending
+              ? looked
+              : looked.pipe(
+                  Effect.catchCause((cause) =>
+                    Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.succeed(undefined)
+                  )
+                )
+            if (value === undefined && !pending) return
             if (
               !record(value) ||
               value.schemaVersion !== 'pi-lead-lookup/v1' ||

@@ -10,6 +10,7 @@ import { readPiHostBundlePin } from '../shell/src/pi-device/index'
 import {
   comparePiRuntime,
   parsePiRuntime,
+  piHostBundleLeadProfile,
   piHostBundleRuntime,
 } from '../shell/src/pi-device/pi-runtime'
 import {
@@ -78,6 +79,15 @@ describe('Pi runtime versions', () => {
       )
     ).toBe(undefined)
     expect(piHostBundleRuntime('nothing here')).toBe(undefined)
+    // The version the host serves, beside the earlier ones it lists and an example of another.
+    const octy = (version: string) =>
+      `profileId: "prf_01K8Z0CTYEAD0000000000000A",\n  profileVersionId: "${version}",\n`
+    const [older, served] = ['D', 'E'].map((letter) => `pfv_01K8Z0CTYEAD0000000000000${letter}`)
+    const example =
+      'profileId: "prf_01JABCDEF0123456789ABCDEFG", profileVersionId: "pfv_01JABCDEF0123456789ABCDEFG"'
+    expect(piHostBundleLeadProfile(`${example}\n${octy(served!)}[\n  "${older}"\n]`)).toBe(served)
+    expect(piHostBundleLeadProfile(octy(served!) + octy(older!))).toBe(undefined)
+    expect(piHostBundleLeadProfile('nothing here')).toBe(undefined)
   })
 
   test('the store record only moves forward', () => {
@@ -101,7 +111,7 @@ describe('Pi runtime versions', () => {
     const committed = JSON.parse(
       readFileSync(join(import.meta.dir, '../shell/src/pi-device/pi-host-pin.json'), 'utf8')
     )
-    expect(readPiHostBundlePin(committed)?.piRuntime).toBe('1.6.0')
+    expect(readPiHostBundlePin(committed)?.piRuntime).toBe('1.10.0')
     expect(readPiHostBundlePin({ ...committed, piRuntime: '1.6' })).toBeNull()
   })
 })

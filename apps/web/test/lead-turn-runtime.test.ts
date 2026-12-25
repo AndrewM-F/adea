@@ -952,6 +952,41 @@ test('progress names why an undecided run stopped, from the fixed cause list onl
   expect(JSON.stringify(progress)).not.toContain('PI_INFERENCE_RECONCILIATION_REQUIRED')
 })
 
+const receiptOf = (receipt: unknown) => ({
+  schemaVersion: 'pi-lead-lookup/v1',
+  workspaceId: authority.controlPlaneWorkspaceId,
+  intentId,
+  receipt,
+})
+
+test('a prepared turn whose machine holds a receipt reads as running; one it cannot check stays prepared', async () => {
+  const started = fixture()
+  await started.service.prepare(scope)
+  started.adapter.lookup = async () => receiptOf({ ...binding, state: 'dispatched' })
+  expect(await started.service.status(scope)).toMatchObject({
+    state: 'running',
+    dispatchId: binding.dispatchId,
+  })
+  expect(started.calls).toContain('recover')
+  expect(started.calls.some((call) => call.startsWith('dispatch:'))).toBe(false)
+
+  for (const lookup of [
+    async () => receiptOf(null),
+    async () => {
+      throw new Error('machine offline')
+    },
+  ]) {
+    const f = fixture()
+    await f.service.prepare(scope)
+    f.adapter.lookup = lookup
+    expect(await f.service.status(scope)).toMatchObject({
+      state: 'prepared',
+      availability: 'available',
+    })
+    expect(f.calls).not.toContain('recover')
+  }
+})
+
 test('missing or expired preparation never persists a start or reaches inference', async () => {
   for (const invalid of [
     { ...selection, preparationRef: undefined },

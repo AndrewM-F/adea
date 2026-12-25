@@ -27,7 +27,11 @@ import {
   type RelayQueuedPrepare,
 } from './relay-lead.js'
 import { isRecord } from './record.js'
-import { LEAD_OBSERVATION_REFRESH_MS, projectLeadTurnProgress } from './lead-turn-observation.js'
+import {
+  LEAD_OBSERVATION_REFRESH_MS,
+  leadTurnFailureReason,
+  projectLeadTurnProgress,
+} from './lead-turn-observation.js'
 import {
   relayPreparationIssue,
   relayPreparationRefusal,
@@ -184,6 +188,18 @@ function messageConflict(error: unknown): RelayLeadError | undefined {
   return new RelayLeadError(LEAD_TURN_MESSAGE_CONFLICT, 409, error.answer)
 }
 
+/** The states of a turn that no machine is known to have started. */
+const UNSTARTED_STATES: ReadonlySet<string> = new Set(['blocked', 'prepared', 'dispatch_pending'])
+/**
+ * Refusals of a prepare that a turn already sent gets too: its start reached the machine and the
+ * answer was lost. The machine's receipt says which it is.
+ */
+const MAYBE_SENT_REFUSALS: ReadonlySet<string> = new Set([
+  'PI_LEAD_DISPATCH_CONFLICT',
+  'PI_LEAD_DEADLINE_EXPIRED',
+  'PI_LEAD_UNAVAILABLE',
+])
+
 /**
  * Adea records a machine's refusal it does not know as "runtime unavailable"; the session that
  * relayed it still knows the machine's own code, so an unprepared turn can say what the machine
@@ -199,7 +215,7 @@ function withMachineRefusal(
     refusal === undefined ||
     !/^[A-Z][A-Z0-9_]{2,63}$/.test(refusal) ||
     turn.dispatchId ||
-    turn.state !== 'blocked' ||
+    !UNSTARTED_STATES.has(turn.state) ||
     turn.reasonCode === 'MODEL_NOT_READY'
   )
     return recorded
@@ -431,6 +447,24 @@ export function createRelayLeadTurn(options: {
   }
 
   /**
+   * The turn as it runs, when the machine holds a receipt for it: a refused prepare then says
+   * nothing about it, and it must not read as never sent. Null when it holds none, undefined when
+   * it does not say.
+   */
+  async function alreadySent(intentId: string): Promise<ApiLeadTurnResponse | null | undefined> {
+    try {
+      const { data, answer } = await within('RELAY_LOOKUP_TIMEOUT', limit.machine, () =>
+        options.lead.lookup(intentId)
+      )
+      if (!isRecord(data.receipt)) return null
+      const recorded = await record(intentId, 'status', [answer])
+      return recorded.leadTurn.dispatchId ? recorded : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
    * Hands the machine the intent and prepares the turn, live. A machine that is offline keeps both
    * as queued commands, for that machine only: nothing moves to another machine.
    */
@@ -464,11 +498,17 @@ export function createRelayLeadTurn(options: {
     // which part (adea#454): Adea's record says only RUNTIME_RESPONSE_INVALID.
     let issue: string | null = null
     let answeredRefusal: string | undefined
+    let refused: string | undefined
     const startedAt = now().getTime()
     const recorded = await within('RELAY_PREPARE_TIMEOUT', limit.machine + limit.adea, () =>
       recordProfileRefusal(intentId, 'prepare', [
         async () => {
-          const result = await options.lead.prepare(intentId, handover.admittedAt)
+          const result = await options.lead
+            .prepare(intentId, handover.admittedAt)
+            .catch((error: unknown) => {
+              if (error instanceof RelayLeadError) refused = error.code
+              throw error
+            })
           answeredRefusal = relayPreparationRefusal(result.data)
           issue = answeredRefusal
             ? null
@@ -491,6 +531,13 @@ export function createRelayLeadTurn(options: {
       reasonCode: turnState.reasonCode ?? null,
       machineRefusal: recorded.machineRefusal ?? null,
     })
+    if (refused !== undefined && MAYBE_SENT_REFUSALS.has(refused)) {
+      const sent = await alreadySent(intentId)
+      if (sent) return sent
+      // Nobody can say whether a turn that was ready to start did: it never reads as "nothing ran".
+      if (sent === undefined && recorded.leadTurn.preparationRef)
+        return withMachineRefusal(recorded, 'LEAD_TURN_MAYBE_SENT')
+    }
     // The machine's own reason comes first: a refusal it answered with names itself, and only an
     // answer that is neither a refusal nor a valid preparation reads as the part Adea could not check.
     if (recorded.machineRefusal) return recorded
@@ -734,7 +781,11 @@ export function createRelayLeadTurn(options: {
           )
           .catch(() => undefined)
       }
-      return recorded
+      // Adea's record keeps only that a turn failed; the session that read the machine knows why.
+      const failure = data && leadTurnFailureReason(data)
+      return failure && turnNow.state === 'failed' && !turnNow.reasonCode
+        ? { ...recorded, leadTurn: { ...turnNow, reasonCode: failure } }
+        : recorded
     },
 
     /** Cancels the turn on the machine. A retry repeats the first request's instant. */

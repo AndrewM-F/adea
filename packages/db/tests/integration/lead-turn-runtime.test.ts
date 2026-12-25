@@ -237,6 +237,57 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
       })
     ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
   })
+  test('a turn that never started takes its machine’s newer attempt, never an older one or a started turn’s', async () => {
+    const f = await fixture()
+    const prepare = (pin: typeof f.pin) =>
+      prepareLeadTurnRuntime(connection.db, f.workspace.id, f.pin.intentId, f.owner.principal, pin)
+    const read = () =>
+      readLeadTurnRuntime(connection.db, f.workspace.id, f.pin.intentId, f.owner.principal)
+    const run = crypto.randomUUID().replaceAll('-', '').slice(1)
+    const renewed = (digit: string, minutes: number) => ({
+      ...f.pin,
+      executionId: `exe_${digit}${run.slice(0, 25).toUpperCase()}`,
+      attemptId: `att_${digit}${run.slice(0, 25).toUpperCase()}`,
+      selectionRef: `msel_${digit}${run}`,
+      preparationRef: `prep_${digit}${run}`,
+      expiresAt: new Date(Date.parse(f.pin.expiresAt) + minutes * 60_000).toISOString(),
+    })
+    await prepare(f.pin)
+    await markLeadTurnDispatchPending(
+      connection.db,
+      f.workspace.id,
+      f.pin.intentId,
+      f.owner.principal,
+      f.pin
+    )
+    const second = renewed('1', 5)
+    await prepare(second)
+    expect(await read()).toMatchObject({
+      state: 'prepared',
+      executionId: second.executionId,
+      attemptId: second.attemptId,
+      selectionRef: second.selectionRef,
+      preparationRef: second.preparationRef,
+      preparationExpiresAt: second.expiresAt,
+    })
+    // The answer it replaced, arriving late, changes nothing.
+    await expect(prepare(f.pin)).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
+    await expect(prepare({ ...renewed('2', 9), executionId: second.executionId })).rejects.toThrow(
+      'RUNTIME_RESPONSE_INVALID'
+    )
+    // Its start reached the machine and the answer was lost: the receipt binds it, still prepared.
+    expect(
+      await recoverLeadTurnRuntimeBinding(
+        connection.db,
+        f.workspace.id,
+        f.pin.intentId,
+        f.owner.principal,
+        { ...f.binding, executionId: second.executionId, attemptId: second.attemptId }
+      )
+    ).toMatchObject({ state: 'dispatch_pending', dispatchId: f.binding.dispatchId })
+    await expect(prepare(renewed('3', 20))).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
+    expect(await read()).toMatchObject({ attemptId: second.attemptId })
+  })
   test('prepare binds the turn to the machine that prepared it; another machine cannot rebind it', async () => {
     const f = await fixture()
     const desk = `rnr_${'1'.repeat(26)}`

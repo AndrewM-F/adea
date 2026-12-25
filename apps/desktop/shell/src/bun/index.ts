@@ -322,7 +322,10 @@ import {
 } from '../dev-runtime/harness/claude-stream-driver'
 import { createPiHostSwitch, piHostSwitchPath } from '../pi-device/host-switch'
 import { createPiHostSpendCaps, piHostSpendCapPath } from '../pi-device/spend-cap'
-import type { OctySpendCapUsd } from '../../../../../packages/types/src/octy-spend-cap'
+import {
+  spendCapAmount,
+  type OctySpendCapUsd,
+} from '../../../../../packages/types/src/octy-spend-cap'
 import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
@@ -1478,7 +1481,7 @@ function createDesktopRoamOwner() {
       placeRoamBridge({ source: shippedRoamBridge(import.meta.dir), dataDir, release }),
     host: (release) => createDesktopRoamHost({ release, identity, clientOnly: false }),
     ...roamRight(identity, roamTurnedOn),
-    capUsd: (workspaceId) => Number(piHostSpendCaps.capUsd(workspaceId)),
+    capUsd: (workspaceId) => spendCapAmount(piHostSpendCaps.capUsd(workspaceId)),
     log: shellLog,
   })
 }

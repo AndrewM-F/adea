@@ -7,6 +7,7 @@ import type {
   ApiLeadTurnProgressResponse,
   ApiLeadTurnResponse,
 } from '@adea-ai/api-client'
+import { leadPreparationShort } from '@adea-ai/api-client/lead-turn-observation'
 import type {
   ApiModelFundingView,
   ApiModelFundingBinding,
@@ -217,6 +218,16 @@ const machineUnanswered = (error: unknown) =>
 /** A turn nothing has prepared or started yet. */
 const unprepared = (turn: ApiLeadTurnStatus) => turn.state === 'blocked' && !turn.dispatchId
 
+/** A prepared turn whose window passed before anything started it: only a new prepare helps it. */
+const lapsedUnstarted = (turn: ApiLeadTurnStatus, now: number) =>
+  turn.state === 'prepared' &&
+  !turn.dispatchId &&
+  /^prep_[a-f0-9]{32}$/.test(turn.preparationRef ?? '') &&
+  Date.parse(turn.preparationExpiresAt ?? '') <= now
+
+/** The machine no longer takes the preparation a start named; nothing was sent. */
+const PREPARATION_STALE = 'PI_LEAD_FUNDING_CONFIRMATION_STALE'
+
 /** A bounded upper-case code, such as `MACHINE_NOT_CONNECTED` or `PI_LEAD_UNAVAILABLE`. */
 const SETUP_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
 
@@ -380,18 +391,28 @@ function usdFromMicrounits(microunits: number): string {
   return `$${whole}.${fraction}`
 }
 
+/**
+ * A lead plan has to name finite ceilings. One without a limit names a million dollars, far beyond
+ * any turn, and that figure must never read as what a turn may cost.
+ */
+const NO_LIMIT_MICROUNITS = 100_000 * 1_000_000
+const unlimitedAllowance = (allowance: Extract<ApiLeadChildAllowance, { state: 'stated' }>) =>
+  allowance.maximumMicrounits >= NO_LIMIT_MICROUNITS
+
 /** Display text for the child allowance. Absent means this control plane did not disclose one. */
 export function leadChildAllowanceText(allowance: ApiLeadChildAllowance | undefined): string {
   if (!allowance) return 'Child allowance: not disclosed by this control plane.'
   if (allowance.state === 'not_stated') return 'Child allowance: not stated by the lead plan.'
+  if (unlimitedAllowance(allowance)) return 'Child allowance: no limit.'
   const tokens = allowance.maximumTokens
   return `Child allowance: up to ${usdFromMicrounits(allowance.maximumMicrounits)} and ${tokens.toLocaleString('en-US')} ${tokens === 1 ? 'token' : 'tokens'} for child executions.`
 }
 
-/** The allowance as a short chip: "$5.00 · 200k tokens", "No allowance set", "Allowance hidden". */
+/** The allowance as a short chip: "$5.00 · 200k tokens", "No limit", "No allowance set", "Allowance hidden". */
 export function leadChildAllowanceChip(allowance: ApiLeadChildAllowance | undefined): string {
   if (!allowance) return 'Allowance hidden'
   if (allowance.state === 'not_stated') return 'No allowance set'
+  if (unlimitedAllowance(allowance)) return 'No limit'
   const tokens = new Intl.NumberFormat('en-US', { notation: 'compact' })
     .format(allowance.maximumTokens)
     .toLowerCase()
@@ -483,11 +504,11 @@ export type LeadTurnPrepareRecord = Readonly<{
   ms?: number
 }>
 
-/** What the last explicit start did: the step that ended it (payer re-read or start) and why. */
+/** What the last explicit start did: the step that ended it (prepare, payer re-read or start) and why. */
 export type LeadTurnStartRecord = Readonly<{
   at: string
   intentId: string
-  step: 'funding' | 'start'
+  step: 'prepare' | 'funding' | 'start'
   code: string
   ms: number
 }>
@@ -505,7 +526,11 @@ export function leadTurnPrepareSkip(
   if (!hasPort) return 'PREPARE_SKIPPED_NO_PORT'
   if (view.requiresNewAdmission) return 'PREPARE_SKIPPED_NEW_ADMISSION'
   if (turn.dispatchId) return 'PREPARE_SKIPPED_DISPATCHED'
-  if (turn.state === 'prepared' && !leadPreparationCurrent(turn, now))
+  if (
+    turn.state === 'prepared' &&
+    !leadPreparationCurrent(turn, now) &&
+    !lapsedUnstarted(turn, now)
+  )
     return 'PREPARE_SKIPPED_PREPARATION_EXPIRED'
   if (turn.state !== 'blocked' && turn.state !== 'prepared')
     return `PREPARE_SKIPPED_STATE_${turn.state.toUpperCase()}`
@@ -617,7 +642,7 @@ export function createLeadTurnViewController(options: {
       hostUnreachable: false,
       providerUnreachable: false,
       payerUnanswered: false,
-      setupFailure: unprepared(turn) ? setupFailure : null,
+      setupFailure: unprepared(turn) || lapsedUnstarted(turn, now()) ? setupFailure : null,
     })
   /** Whether the host's silence is still what the turn reads as: only while nothing prepared it. */
   const unreachableStill = (turn: ApiLeadTurnStatus) =>
@@ -723,7 +748,10 @@ export function createLeadTurnViewController(options: {
         turn: result.leadTurn,
         lastRefusal: carried(result.leadTurn),
         hostUnreachable: unreachableStill(result.leadTurn),
-        setupFailure: unprepared(result.leadTurn) ? (view.setupFailure ?? null) : null,
+        setupFailure:
+          unprepared(result.leadTurn) || lapsedUnstarted(result.leadTurn, now())
+            ? (view.setupFailure ?? null)
+            : null,
         // A turn that is no longer undecided no longer reads as stopped by its provider.
         providerUnreachable:
           Boolean(view.providerUnreachable) && result.leadTurn.state === 'unknown',
@@ -886,8 +914,11 @@ export function createLeadTurnViewController(options: {
       // Any other reason the prepare answered with is kept too: the refresh below reads Adea's
       // plain record, which would hide it behind "didn't hand the turn to the machine" (adea#454).
       const reason = leadTurn.reasonCode
+      // A host that keeps no window open for a turn it never started refuses to prepare it again
+      // without saying why: the window that passed is the reason, and only sending again helps.
+      const lapsed = lapsedUnstarted(turn, now()) && machineRefusal === 'PI_LEAD_UNAVAILABLE'
       const failure =
-        machineRefusal ??
+        (lapsed ? 'PI_LEAD_DEADLINE_EXPIRED' : machineRefusal) ??
         (machineQueue?.state === 'expired'
           ? 'RELAY_INTENT_EXPIRED'
           : unrecorded
@@ -951,85 +982,135 @@ export function createLeadTurnViewController(options: {
     return read(() => options.port.funding(scope, binding))
   }
 
+  /**
+   * Starts the prepared turn with the payer the person confirmed. A preparation about to run out, or
+   * one its machine no longer takes, is prepared again first: only the same payer goes on.
+   */
   async function start(confirmedFunding: ApiModelFundingView) {
-    const turn = view.turn
-    const binding = leadFundingBinding(turn)
+    const shown = view.turn
+    const shownBinding = leadFundingBinding(shown)
     if (
-      !turn ||
-      !binding ||
+      !shown ||
+      !shownBinding ||
       view.busy ||
       view.loading ||
       view.requiresNewAdmission ||
-      !leadPreparationCurrent(turn, now()) ||
+      !leadPreparationCurrent(shown, now()) ||
       confirmedFunding.state !== 'ready' ||
-      turn.availability !== 'available' ||
-      turn.state !== 'prepared' ||
-      turn.dispatchId ||
-      terminal.has(turn.state)
+      shown.availability !== 'available' ||
+      shown.state !== 'prepared' ||
+      shown.dispatchId ||
+      terminal.has(shown.state)
     )
       return
     const scope = capture()
     const displayed = projectModelFunding(
       confirmedFunding,
-      { workspaceId: scope.workspaceId, ...binding },
+      { workspaceId: scope.workspaceId, ...shownBinding },
       { current: true, now: now() }
     )
     if (displayed.state !== 'ready') return
+    const { intentId } = shown
     update({ busy: true, notice: null })
     const startedAt = now()
     let step: LeadTurnStartRecord['step'] = 'funding'
     let lost: unknown
-    const ended = (code: string) =>
-      noteStart({ intentId: turn.intentId, step, code, ms: now() - startedAt })
-    try {
-      // Re-read the exact recorded payer before explicit start. Changed payer,
-      // authorization, model, revision or expiry requires a new disclosure.
-      const result = await startFunding(scope, binding)
-      if (!current(scope)) return ended('START_SUPERSEDED')
-      if (!leadPreparationCurrent(turn, now())) {
-        ended('START_PREPARATION_EXPIRED')
-        update({
-          funding: null,
-          notice: LEAD_TURN_EXPIRED_COPY,
-        })
-        return
-      }
-      const fresh = projectModelFunding(
-        result.funding,
-        { workspaceId: scope.workspaceId, ...binding },
-        { current: true, now: now() }
-      )
-      if (fresh.state !== 'ready' || !sameFundingDisclosure(fresh, displayed)) {
-        ended(
-          fresh.state !== 'ready'
-            ? `START_FUNDING_${fresh.state.toUpperCase()}`
-            : 'START_FUNDING_CHANGED'
-        )
-        update({
-          funding: fresh,
-          requiresNewAdmission: true,
-          notice: LEAD_TURN_NEW_ADMISSION_COPY,
-        })
-        return
-      }
-      step = 'start'
-      const started = await within(
-        'START_TIMEOUT',
+    const ended = (code: string) => noteStart({ intentId, step, code, ms: now() - startedAt })
+    const renew = async (): Promise<boolean> => {
+      step = 'prepare'
+      const answer = await within(
+        'PREPARE_TIMEOUT',
         options.deadlines?.prepareMs ?? LEAD_TURN_PREPARE_TIMEOUT_MS,
-        () => options.port.start(scope, turn.intentId)
+        () => options.port.prepare!(scope, intentId)
       )
-      if (!current(scope)) return ended('START_SUPERSEDED')
-      if (!accepts(started.leadTurn, turn.intentId)) {
+      if (!current(scope)) {
+        ended('START_SUPERSEDED')
+        return false
+      }
+      if (!accepts(answer.leadTurn, intentId)) {
         ended('START_ANSWER_REJECTED')
         fail(undefined, START_FAILED_COPY)
+        return false
+      }
+      accept(answer.leadTurn, answer.machineRefusal ?? null)
+      queue(answer.machineQueue)
+      if (
+        !answer.machineRefusal &&
+        !answer.machineQueue &&
+        answer.leadTurn.state === 'prepared' &&
+        answer.leadTurn.availability === 'available' &&
+        leadPreparationCurrent(answer.leadTurn, now()) &&
+        leadFundingBinding(answer.leadTurn)
+      )
+        return true
+      ended(answer.machineRefusal ?? 'START_NOT_PREPARED')
+      return false
+    }
+    try {
+      if (options.port.prepare && leadPreparationShort(shown, now()) && !(await renew())) return
+      for (let attempt = 0; ; attempt += 1) {
+        step = 'funding'
+        const turn = view.turn!
+        const binding = leadFundingBinding(turn)!
+        // Re-read the exact recorded payer before explicit start. Changed payer,
+        // authorization, model, revision or expiry requires a new disclosure.
+        const result = await startFunding(scope, binding)
+        if (!current(scope)) return ended('START_SUPERSEDED')
+        if (!leadPreparationCurrent(turn, now())) {
+          ended('START_PREPARATION_EXPIRED')
+          update({ funding: null, notice: LEAD_TURN_EXPIRED_COPY })
+          return
+        }
+        const fresh = projectModelFunding(
+          result.funding,
+          { workspaceId: scope.workspaceId, ...binding },
+          { current: true, now: now() }
+        )
+        const confirmed = turn === shown ? displayed : confirmedAgain(displayed, binding, fresh)
+        if (fresh.state !== 'ready' || !sameFundingDisclosure(fresh, confirmed)) {
+          ended(
+            fresh.state !== 'ready'
+              ? `START_FUNDING_${fresh.state.toUpperCase()}`
+              : 'START_FUNDING_CHANGED'
+          )
+          update({
+            funding: fresh,
+            requiresNewAdmission: true,
+            notice: LEAD_TURN_NEW_ADMISSION_COPY,
+          })
+          return
+        }
+        step = 'start'
+        const started = await within(
+          'START_TIMEOUT',
+          options.deadlines?.prepareMs ?? LEAD_TURN_PREPARE_TIMEOUT_MS,
+          () => options.port.start(scope, intentId)
+        )
+        if (!current(scope)) return ended('START_SUPERSEDED')
+        if (!accepts(started.leadTurn, intentId)) {
+          ended('START_ANSWER_REJECTED')
+          fail(undefined, START_FAILED_COPY)
+          return
+        }
+        // The machine said it did not start this one, so preparing it again cannot send it twice.
+        if (
+          attempt === 0 &&
+          options.port.prepare &&
+          !started.leadTurn.dispatchId &&
+          started.machineRefusal === PREPARATION_STALE
+        ) {
+          if (!(await renew())) return
+          continue
+        }
+        ended(
+          started.leadTurn.dispatchId
+            ? 'STARTED'
+            : (started.machineRefusal ??
+                `START_ANSWERED_${String(started.leadTurn.state).toUpperCase()}`)
+        )
+        accept(started.leadTurn, started.machineRefusal ?? null)
         return
       }
-      ended(
-        started.leadTurn.dispatchId
-          ? 'STARTED'
-          : `START_ANSWERED_${String(started.leadTurn.state).toUpperCase()}`
-      )
-      accept(started.leadTurn)
     } catch (error) {
       const refusal = leadTurnRefusalState(error)
       ended(refusal ?? leadTurnSetupFailure(error, 'START_FAILED'))
@@ -1146,6 +1227,35 @@ export function fundingRefreshAt(
   const window = Date.parse(turn?.preparationExpiresAt ?? '')
   if (Number.isFinite(window) && window <= disclosure) return undefined
   return disclosure - FUNDING_REFRESH_MARGIN_MS
+}
+
+type ReadyFunding = Extract<ProjectedModelFunding, { state: 'ready' }>
+
+/**
+ * The payer a person confirmed, as a turn prepared again must state it. That turn has ids of its
+ * own, and a machine's host ends its payer's reference with the preparation's grant
+ * (`payer:<account>/<grant>`): only that ending may differ, and only for the same account.
+ */
+function confirmedAgain(
+  displayed: ReadyFunding,
+  binding: ApiModelFundingBinding,
+  fresh: ProjectedModelFunding
+): ReadyFunding {
+  const account = `payer:${displayed.accountRef}/`
+  const granted =
+    fresh.state === 'ready' &&
+    [displayed, fresh].every(
+      ({ fundingOwner: { ownerRef } }) =>
+        ownerRef.startsWith(account) && !ownerRef.slice(account.length).includes('/')
+    )
+  const { fundingOwner } = displayed
+  return {
+    ...displayed,
+    ...binding,
+    fundingOwner: granted
+      ? { ...fundingOwner, ownerRef: fresh.fundingOwner.ownerRef }
+      : fundingOwner,
+  }
 }
 
 /**
