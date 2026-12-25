@@ -9,6 +9,9 @@
  * It also makes each JUnit `file` repo-relative. Bun writes paths relative to the suite's own
  * workspace (`tests/a.test.ts`), which is not unique across workspaces; fleet qualification names a
  * skipped test by file, so the path has to say which workspace it is in.
+ *
+ * ADEA_UNIT_PART runs one half of the lane, so two jobs can share it: `suites` is every per-workspace
+ * suite, `coverage` is the coverage run. Unset runs both. The two halves together are the whole lane.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -28,10 +31,13 @@ type QualificationSuite = {
   workspace?: string
 }
 
+export type QualificationPart = 'all' | 'suites' | 'coverage'
+
 type QualificationOutcome = { suite: string; passed: boolean }
 
 type QualificationLaneOptions = {
   suites: readonly QualificationSuite[]
+  part?: QualificationPart
   run: (command: string, args: string[]) => number | null
   junitDirectory?: string
   limit?: string
@@ -66,6 +72,13 @@ export function qualificationSuites(directory: string = root): QualificationSuit
   return [...suites, ...extra]
 }
 
+/** The half of the lane ADEA_UNIT_PART names. An unknown name throws, so a typo cannot skip tests. */
+export function qualificationPart(value: string | undefined): QualificationPart {
+  if (value === undefined || value === '' || value === 'all') return 'all'
+  if (value === 'suites' || value === 'coverage') return value
+  throw new Error(`ADEA_UNIT_PART must be all, suites or coverage, not ${JSON.stringify(value)}`)
+}
+
 /** Prefix every workspace-relative `file` attribute with the workspace folder. Idempotent. */
 export function repoRelativeJunit(xml: string, workspace: string | undefined): string {
   if (!workspace) return xml
@@ -82,6 +95,7 @@ export function repoRelativeJunit(xml: string, workspace: string | undefined): s
  */
 export const runQualificationLaneEffect = ({
   suites,
+  part = 'all',
   run,
   junitDirectory,
   limit = '4',
@@ -91,7 +105,7 @@ export const runQualificationLaneEffect = ({
 }: QualificationLaneOptions): Effect.Effect<number, HostOperationFailure> =>
   Effect.gen(function* () {
     const outcomes: QualificationOutcome[] = []
-    for (const suite of suites) {
+    for (const suite of part === 'coverage' ? [] : suites) {
       const name = suite.name
       if (name) {
         log.log(`\n=== ${name} ===`)
@@ -114,24 +128,26 @@ export const runQualificationLaneEffect = ({
         }
       }
     }
-    // The coverage run holds the auth, db and script suites. Its task depends on the suites above only
-    // to order load, so it is started directly: a failed suite must not keep these from running.
-    log.log('\n=== test:coverage ===')
-    const coverageArgs = junitDirectory
-      ? ['--reporter=junit', `--reporter-outfile=${join(junitDirectory, 'unit-coverage.xml')}`]
-      : []
-    const built = yield* hostSync(() =>
-      run(vp, ['run', '--concurrency-limit', limit, 'orch:build'])
-    )
-    const coverage =
-      built === 0
-        ? yield* hostSync(() => run('bun', ['run', 'test:coverage', ...coverageArgs]))
-        : built
-    const coverageReport = junitDirectory ? join(junitDirectory, 'unit-coverage.xml') : undefined
-    const coverageReported =
-      !coverageReport || built !== 0 || (yield* hostSync(() => files.existsSync(coverageReport)))
-    if (!coverageReported) log.log(`no report at ${coverageReport}: counted as failed`)
-    outcomes.push({ suite: 'test:coverage', passed: coverage === 0 && coverageReported })
+    if (part !== 'suites') {
+      // The coverage run holds the auth, db and script suites. Its task depends on the suites above only
+      // to order load, so it is started directly: a failed suite must not keep these from running.
+      log.log('\n=== test:coverage ===')
+      const coverageArgs = junitDirectory
+        ? ['--reporter=junit', `--reporter-outfile=${join(junitDirectory, 'unit-coverage.xml')}`]
+        : []
+      const built = yield* hostSync(() =>
+        run(vp, ['run', '--concurrency-limit', limit, 'orch:build'])
+      )
+      const coverage =
+        built === 0
+          ? yield* hostSync(() => run('bun', ['run', 'test:coverage', ...coverageArgs]))
+          : built
+      const coverageReport = junitDirectory ? join(junitDirectory, 'unit-coverage.xml') : undefined
+      const coverageReported =
+        !coverageReport || built !== 0 || (yield* hostSync(() => files.existsSync(coverageReport)))
+      if (!coverageReported) log.log(`no report at ${coverageReport}: counted as failed`)
+      outcomes.push({ suite: 'test:coverage', passed: coverage === 0 && coverageReported })
+    }
 
     log.log('\nQualification unit lane, every suite:')
     for (const outcome of outcomes) {
@@ -154,6 +170,7 @@ if (import.meta.main) {
     runHostSync(
       runQualificationLaneEffect({
         suites: qualificationSuites(),
+        part: qualificationPart(process.env['ADEA_UNIT_PART']),
         run: (command, args) =>
           spawnSync(command, args, { cwd: root, stdio: 'inherit', env: process.env }).status,
         junitDirectory: process.env['ADEA_JUNIT_DIR'],
