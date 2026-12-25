@@ -2691,23 +2691,28 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
 const exitShell = installShellExit({
   stopOwned: () => {
     roamStopping = true
-    try {
+    // One at a time: a window that is closed already must not keep the rest from stopping.
+    for (const stop of [
       // Pop-outs are remembered for the next start; the capture shortcut is released.
-      appWindows.closeAllForQuit()
-      windowCapture.dispose()
+      () => appWindows.closeAllForQuit(),
+      () => windowCapture.dispose(),
       // Its `gsettings monitor` child would outlive the shell.
-      systemTheme.dispose()
+      () => systemTheme.dispose(),
       // An agent this quit ends is not an agent the person stopped: its step is handed back.
-      automationStepWorker?.stop()
+      () => automationStepWorker?.stop(),
       // A quitting shell stops answering later launches first, so an update's relaunch waits for
       // the port instead of exiting on this window.
-      devControlServer?.close()
-      devControlUiBridge?.close()
-      instanceActivation?.close()
-      localAgent?.messaging?.close()
-    } catch {
-      // A closed window or another owned helper cannot abandon the agent drain.
-      shellLog('desktop shell: UI cleanup unavailable during owned process drain')
+      () => devControlServer?.close(),
+      () => devControlUiBridge?.close(),
+      () => instanceActivation?.close(),
+      () => localAgent?.messaging?.close(),
+    ]) {
+      try {
+        stop()
+      } catch {
+        // A closed window or another owned helper cannot abandon the agent drain.
+        shellLog('desktop shell: UI cleanup unavailable during owned process drain')
+      }
     }
     // App sidecars are asked to stop, and ended if they don't; the quit waits for them.
     const sidecarsStopped = appPackages.terminateOnExit().catch(() => undefined)

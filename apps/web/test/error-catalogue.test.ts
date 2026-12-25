@@ -168,7 +168,7 @@ describe('shared error catalogue', () => {
         status: 503,
         body: {
           code: 'temporarily_unavailable',
-          message: 'Adea is unreachable. Try again shortly.',
+          message: 'ADEA is unreachable. Try again shortly.',
         },
         cacheControl: 'no-store',
       })

@@ -304,6 +304,12 @@ export function EarlierConversation(props: {
             when={loaded()}
             fallback={<LoadingSkeleton label="Loading messages" shape="lines" count={6} />}
           >
+            <Show when={loaded()?.messages.length === 0}>
+              <WorkspaceEmpty
+                title="No messages"
+                detail="Nothing was written in this conversation."
+              />
+            </Show>
             <For each={rows()}>
               {(row) => (
                 <>

@@ -1,9 +1,10 @@
 // The old conversations of this machine, read from a closed copy with nothing else running.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { Database } from 'bun:sqlite'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { constants, Database } from 'bun:sqlite'
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -11,7 +12,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
@@ -119,6 +120,27 @@ function settle({ dataDir }: Machine) {
   const store = new Database(localAgentStorePath(dataDir))
   store.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   store.close()
+}
+
+/** SQLite as macOS builds it: closing the last connection keeps the log's files, unless the
+ * connection was told otherwise. */
+function likeMacos(): Disposable {
+  const { exec, fileControl } = Database.prototype
+  const told = new WeakSet<Database>()
+  const spies = [
+    spyOn(Database.prototype, 'fileControl').mockImplementation(function (
+      this: Database,
+      ...args: any[]
+    ) {
+      told.add(this)
+      return (fileControl as any).apply(this, args)
+    } as never),
+    spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args: any[]) {
+      if (!told.has(this)) this.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 1)
+      return (exec as any).apply(this, args)
+    } as never),
+  ]
+  return { [Symbol.dispose]: () => spies.forEach((spy) => spy.mockRestore()) }
 }
 
 const texts = (body: any) => body.value.messages.map((each: any) => [each.id, each.text])
@@ -351,6 +373,44 @@ describe('old conversations on this machine', () => {
       },
     })
     expect((await read(removing, '/channels')).status).toBe(403)
+  })
+
+  test('open where SQLite keeps the files of its log, as on macOS', async () => {
+    using macos = likeMacos()
+    expect(macos).toBeDefined()
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    const lines: string[] = []
+    const archive = archiveOf(on, { log: (line) => lines.push(line) })
+    const list = await read(archive, '/channels')
+    expect(lines).toEqual([])
+    expect(list.body.value.map((each: any) => each.id)).toEqual(['chat', 'done'])
+    expect(texts((await read(archive, '/channels/chat/messages')).body)).toHaveLength(4)
+    const folder = join(on.dataDir, 'local-agent', 'archive')
+    expect(readdirSync(folder).filter((name) => /-(?:wal|shm)$/.test(name))).toEqual([])
+  })
+
+  test('that were never had are an empty list, also as on macOS', async () => {
+    using macos = likeMacos()
+    expect(macos).toBeDefined()
+    const on = machine()
+    openLocalAgentStore(localAgentStorePath(on.dataDir)).close()
+    const lines: string[] = []
+    const list = await read(archiveOf(on, { log: (line) => lines.push(line) }), '/channels')
+    expect([list.status, list.body.value, lines]).toEqual([200, [], []])
+  })
+
+  test('are absent while their store is only being created', async () => {
+    const on = machine()
+    const path = localAgentStorePath(on.dataDir)
+    mkdirSync(dirname(path))
+    const creating = new Database(path)
+    creating.exec('BEGIN EXCLUSIVE')
+    const lines: string[] = []
+    const list = await read(archiveOf(on, { log: (line) => lines.push(line) }), '/channels')
+    creating.close()
+    expect([list.status, lines]).toEqual([404, []])
   })
 
   test('of a new machine are simply absent, and nothing is made for them', async () => {
