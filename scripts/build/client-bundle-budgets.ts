@@ -1312,7 +1312,8 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // caps that grow leave under 1% of room.
   // The Agent View and folder sync fixes on top: startup 1,432,321 / 521,228; Virtual 155,025 /
   // 61,353; Chat 352,672 / 135,739.
-  total: { rawBytes: 9_995_000, gzipBytes: 3_450_000, fileCount: 905 },
+  // The words and the check that say which spend caps stand in: total 9,992,165 / 3,450,425 / 901.
+  total: { rawBytes: 10_000_000, gzipBytes: 3_455_000, fileCount: 905 },
   startup: { rawBytes: 1_440_000, gzipBytes: 523_500 },
   views: {
     virtual: { rawBytes: 156_000, gzipBytes: 61_900 },

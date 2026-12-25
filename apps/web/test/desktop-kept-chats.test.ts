@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 
-import { showKeptChats } from '../src/lib/desktop-kept-chats'
+import { showKeptChats, showSpendCapStandIn } from '../src/lib/desktop-kept-chats'
 
 const shown: Array<Parameters<typeof toast.show>[0]> = []
 const show = spyOn(toast, 'show').mockImplementation((options) => shown.push(options))
@@ -19,4 +19,15 @@ test('nothing is said when no file was replaced or the shell cannot answer', asy
   await showKeptChats(async () => null)
   await showKeptChats(() => Promise.reject(new Error('unknown command')))
   expect(shown).toHaveLength(0)
+})
+
+test('unreadable spend caps are said, with the cap that applies', async () => {
+  await showSpendCapStandIn(async () => 'last')
+  await showSpendCapStandIn(async () => 'default')
+  await showSpendCapStandIn(async () => null)
+  await showSpendCapStandIn(() => Promise.reject(new Error('unknown command')))
+  expect(shown.map(({ description }) => description)).toEqual([
+    'The last caps you set still apply. Pick a cap in Settings › Octy to save it again.',
+    'A cap of $50 applies until you pick one in Settings › Octy.',
+  ])
 })

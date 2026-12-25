@@ -251,6 +251,20 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('answers what stands in for unreadable spend caps, or null when they are fine', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      expect(await createCommandSurface(dataDir)('pi_spend_cap_stand_in')).toEqual({
+        ok: true,
+        value: null,
+      })
+      const wired = createCommandSurface(dataDir, { spendCapStandIn: () => 'last' })
+      expect(await wired('pi_spend_cap_stand_in')).toEqual({ ok: true, value: 'last' })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('answers the Pi host spend alert, or null before one is reported', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
