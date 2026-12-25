@@ -106,6 +106,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdRelayMachinesRouteImport } from './r
 import { Route as ApiV1WorkspacesWorkspaceIdRelayOctyHostRouteImport } from './routes/api/v1/workspaces/$workspaceId/relay/octy-host'
 import { Route as ApiV1WorkspacesWorkspaceIdRelayPresenceRouteImport } from './routes/api/v1/workspaces/$workspaceId/relay/presence'
 import { Route as ApiV1WorkspacesWorkspaceIdRetentionStatusRouteImport } from './routes/api/v1/workspaces/$workspaceId/retention/status'
+import { Route as ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRouteImport } from './routes/api/v1/workspaces/$workspaceId/roam-spending/ticket'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/index'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
 import { Route as ApiV1WorkspacesWorkspaceIdSyncActionRouteImport } from './routes/api/v1/workspaces/$workspaceId/sync/$action'
@@ -714,6 +715,12 @@ const ApiV1WorkspacesWorkspaceIdRetentionStatusRoute =
     path: '/api/v1/workspaces/$workspaceId/retention/status',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute =
+  ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/roam-spending/ticket',
+    path: '/api/v1/workspaces/$workspaceId/roam-spending/ticket',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute =
   ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/runtime-nodes/',
@@ -1227,6 +1234,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/relay/octy-host': typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
+  '/api/v1/workspaces/$workspaceId/roam-spending/ticket': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
@@ -1391,6 +1399,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/relay/octy-host': typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
+  '/api/v1/workspaces/$workspaceId/roam-spending/ticket': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
@@ -1557,6 +1566,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/relay/octy-host': typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
+  '/api/v1/workspaces/$workspaceId/roam-spending/ticket': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
@@ -1723,6 +1733,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/octy-host'
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
+    | '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
@@ -1887,6 +1898,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/octy-host'
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
+    | '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
@@ -2052,6 +2064,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/octy-host'
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
+    | '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
@@ -2185,6 +2198,7 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute: typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute
   ApiV1WorkspacesWorkspaceIdRelayPresenceRoute: typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   ApiV1WorkspacesWorkspaceIdRetentionStatusRoute: typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
+  ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute: typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   ApiV1WorkspacesWorkspaceIdSyncActionRoute: typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
@@ -2883,6 +2897,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/v1/workspaces/$workspaceId/retention/status'
       fullPath: '/api/v1/workspaces/$workspaceId/retention/status'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/workspaces/$workspaceId/roam-spending/ticket': {
+      id: '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
+      path: '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
+      fullPath: '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/workspaces/$workspaceId/runtime-nodes/': {
@@ -4028,6 +4049,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdRelayPresenceRoute,
   ApiV1WorkspacesWorkspaceIdRetentionStatusRoute:
     ApiV1WorkspacesWorkspaceIdRetentionStatusRoute,
+  ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute:
+    ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute,
   ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute:
     ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute,
   ApiV1WorkspacesWorkspaceIdSyncActionRoute:

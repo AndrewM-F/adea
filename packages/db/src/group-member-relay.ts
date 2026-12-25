@@ -3,7 +3,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { admissionInForce, loadGroupRosters } from './group-participation-store'
-import { channels, workspaceMemberships } from './schema'
+import { channels, users, workspaceMemberships, workspaces } from './schema'
 import { groupAdmissions } from './schema/group-participation'
 import { leadTurnIntents } from './schema/lead-turns'
 import { fingerprintOf } from './runtime-nodes'
@@ -28,6 +28,8 @@ import { runtimeNodeKeys, runtimeNodes } from './schema/runtime-nodes'
  */
 
 type Database = AgentHqDatabase | AgentHqTransaction
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 const liveClock = () => new Date().toISOString()
 
@@ -54,6 +56,32 @@ export async function holdsRuntimeInvoke(
       { findMembership: async () => membership }
     )
   ).allowed
+}
+
+/**
+ * The same question for the workspace a Control Plane id is mapped to: whether the user may still use
+ * that workspace's agents. Nobody signed in stands behind it, so it also checks what a sign-in would:
+ * a disabled user, a deleted workspace and an unknown id all answer false.
+ */
+export async function holdsRuntimeInvokeByControlPlaneId(
+  database: Database,
+  controlPlaneWorkspaceId: string,
+  userId: string
+): Promise<boolean> {
+  if (!UUID.test(userId)) return false
+  const [workspace] = await database
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .innerJoin(users, and(eq(users.id, userId), isNull(users.disabledAt)))
+    .where(
+      and(
+        eq(workspaces.controlPlaneWorkspaceId, controlPlaneWorkspaceId),
+        isNull(workspaces.deletedAt),
+        isNull(workspaces.deletionRequestedAt)
+      )
+    )
+    .limit(1)
+  return workspace !== undefined && holdsRuntimeInvoke(database, workspace.id, userId)
 }
 
 /** Whether the member's admission to this active group is in force now. */

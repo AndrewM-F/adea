@@ -163,7 +163,25 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
 | `CONTROL_PLANE_SIGNING_KEY_ID` | Text binding           | Key id, `^[A-Za-z0-9._:-]{1,128}$`, e.g. `adea-web-signer-2026-10` |
 | `CONTROL_PLANE_SIGNING_ISSUER` | Text binding           | Exactly the Control Plane's `CONTROL_PLANE_SERVICE_AUTH_ISSUER`    |
 
-All three are in the client-bundle denylist (`apps/web/start/client-policy.ts`).
+Workspace-paid Roam chats are off unless all five of these are set. They hold no secret:
+
+| Name                          | Value                                                              |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `ROAM_SPENDING_ORIGIN`        | Root HTTPS origin of the Control Plane that pays for Roam chats    |
+| `ROAM_SPENDING_ISSUER`        | `product.issuer` of that host's `roam-spending/policy.json`        |
+| `ROAM_SPENDING_KEY_ID`        | `product.keyId` of the same file                                   |
+| `ROAM_SPENDING_PUBLIC_KEY`    | Raw Ed25519 public key of its `product-signing-key.pem`, base64url |
+| `ROAM_SPENDING_WORKSPACE_IDS` | The `wsp_` ids it may ask about and pay for, separated by commas   |
+
+With them, a member with `runtime.invoke` gets a ticket of a few minutes from
+`POST /api/v1/workspaces/{id}/roam-spending/ticket`. Each person has one allowance in a workspace for
+each UTC day, on all their computers together. The `chat` amounts and lifetime in that host's
+`roam-spending/policy.json` set its size; Adea's server names the day, so a caller can't open a second
+one. Control Plane asks
+`POST /api/v1/roam-spending/person` whether the person still holds `runtime.invoke`, before each paid
+request. The answer is yes or no and nothing else.
+
+All three signing values are in the client-bundle denylist (`apps/web/start/client-policy.ts`).
 
 ## Provisioning runbook
 
