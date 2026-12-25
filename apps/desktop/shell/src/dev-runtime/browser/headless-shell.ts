@@ -15,6 +15,7 @@ import { dirname, isAbsolute, join, normalize, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { createInflateRaw } from 'node:zlib'
 
+import { downloadPinnedFile, sha256File, type DownloadFetch } from '../../verified-download'
 import pin from './headless-shell-pin.json' with { type: 'json' }
 
 export type HeadlessShellPin = Readonly<{
@@ -121,83 +122,9 @@ export type HeadlessShellProgress = Readonly<{
   totalBytes: number
 }>
 
-/** The part of `fetch` the download uses; injectable for tests. */
-export type HeadlessShellFetch = (
-  url: string,
-  init: { signal: AbortSignal; headers: Record<string, string> }
-) => Promise<
-  Readonly<{ ok: boolean; status: number; url: string; body: ReadableStream<Uint8Array> | null }>
->
+export type HeadlessShellFetch = DownloadFetch
 
 const DOWNLOAD_TIMEOUT_MS = 15 * 60_000
-
-async function sha256File(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
-  return hash.digest('hex')
-}
-
-/**
- * Streams the pinned archive to `part`, resuming from what an earlier attempt left there. Refuses a
- * redirect off the pinned host and anything past the pinned size.
- */
-async function downloadArchive(
-  url: string,
-  part: string,
-  expected: Readonly<{ bytes: number }>,
-  options: Readonly<{
-    host: string
-    fetch: HeadlessShellFetch
-    onProgress?: (progress: HeadlessShellProgress) => void
-  }>
-): Promise<void> {
-  let have = 0
-  try {
-    have = (await stat(part)).size
-  } catch {
-    have = 0
-  }
-  if (have > expected.bytes) {
-    await rm(part, { force: true })
-    have = 0
-  }
-  if (have === expected.bytes) return
-  const response = await options.fetch(url, {
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    headers: have > 0 ? { range: `bytes=${have}-` } : {},
-  })
-  if (!response.body || !(response.ok || response.status === 206)) {
-    await response.body?.cancel().catch(() => undefined)
-    throw new Error(`the browser download failed (HTTP ${response.status})`)
-  }
-  if (new URL(response.url || url).hostname !== options.host) {
-    await response.body.cancel().catch(() => undefined)
-    throw new Error(`the browser download was redirected away from ${options.host}`)
-  }
-  // A server that ignores the range sends the whole archive again.
-  if (response.status !== 206) have = 0
-  const file = await open(part, have > 0 ? 'a' : 'w', 0o600)
-  let received = have
-  let reported = 0
-  try {
-    for await (const chunk of response.body) {
-      received += chunk.byteLength
-      if (received > expected.bytes) throw new Error('the browser download is larger than pinned')
-      await file.write(chunk)
-      if (received - reported >= 512 * 1024 || received === expected.bytes) {
-        reported = received
-        options.onProgress?.({
-          phase: 'downloading',
-          receivedBytes: received,
-          totalBytes: expected.bytes,
-        })
-      }
-    }
-  } finally {
-    await file.close()
-  }
-  if (received !== expected.bytes) throw new Error('the browser download ended early')
-}
 
 type ZipEntry = Readonly<{
   name: string
@@ -352,10 +279,18 @@ export function ensureHeadlessShell(
     const expected = shellPin.platforms[platformName]!
     await mkdir(root, { recursive: true, mode: 0o700 })
     const part = join(root, `${shellPin.version}-${platformName}.zip.part`)
-    await downloadArchive(headlessShellDownloadUrl(shellPin, platformName), part, expected, {
+    await downloadPinnedFile(headlessShellDownloadUrl(shellPin, platformName), part, {
+      label: 'the browser download',
+      bytes: expected.bytes,
       host: shellPin.host,
       fetch: options.fetch ?? (fetch as unknown as HeadlessShellFetch),
-      ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+      onReceived: (receivedBytes) =>
+        options.onProgress?.({
+          phase: 'downloading',
+          receivedBytes,
+          totalBytes: expected.bytes,
+        }),
     })
     options.onProgress?.({
       phase: 'verifying',
