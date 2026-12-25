@@ -1196,6 +1196,16 @@ export async function revokeGroupGrant(
         .from(groupAudienceGrants)
         .where(eq(groupAudienceGrants.id, revoked.id))
       removedUserId = grant?.userId
+      // Together with the revocation, so a connection lost here leaves no turn reading "Dispatched"
+      // for good. It waits for no turn another writer holds: those end right after the commit.
+      if (removedUserId)
+        await cancelTurnsOfRemovedMembers(
+          transaction,
+          workspaceId,
+          channelId,
+          [removedUserId],
+          true
+        )
     }
     if (revoked) return { revoked: true }
     const [existing] = await transaction
@@ -1213,7 +1223,7 @@ export async function revokeGroupGrant(
     return { revoked: false }
   })
   // After the commit, holding nothing: a revocation never waits for the channel lock, and this
-  // statement takes only the claims it ends.
+  // statement takes only the claims it ends, the ones another writer held a moment ago.
   if (removedUserId)
     await cancelTurnsOfRemovedMembers(database, workspaceId, channelId, [removedUserId])
   return result

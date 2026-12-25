@@ -5,6 +5,7 @@ import type { TaskSummary } from '@adea-ai/types'
 
 const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { cancelTaskAndTurn } = await import('../../src/stop-cancelled-task')
+const { taskPrompt } = await import('../../src/task-agent-runner')
 const { until } = await import('./until')
 
 beforeEach(() => GlobalRegistrator.register())
@@ -22,9 +23,14 @@ const task = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as unknown as TaskSummary
 
-function host(turns: readonly { intentId: string; state: string }[], stop = async () => ({})) {
+function host(
+  turns: readonly { intentId: string; state: string; messageId?: string }[],
+  stop = async () => ({}),
+  messages: readonly { id: string; bodyText: string }[] = []
+) {
   const calls: string[] = []
   const client = {
+    listMessages: async () => ({ messages }),
     getChannelLeadTurns: async () => {
       calls.push('read')
       return { leadTurns: turns }
@@ -65,6 +71,30 @@ test('the turn this device started for the task is the one stopped in a shared c
   await cancel(task())
   await until(() => calls.length === 3, 'the stop')
   expect(calls.at(-1)).toBe('stop own')
+})
+
+test('on a device that did not start it, the task’s own turn is found among several', async () => {
+  const turns = [
+    { intentId: 'question', state: 'running', messageId: 'm2' },
+    { intentId: 'work', state: 'running', messageId: 'm1' },
+  ]
+  const messages = [
+    { id: 'm1', bodyText: taskPrompt(task({ title: 'Ship it' })) },
+    { id: 'm2', bodyText: 'What is left?' },
+  ]
+  const found = host(turns, undefined, messages)
+  await found.cancel(task({ title: 'Ship it' }))
+  await until(() => found.calls.length === 3, 'the stop')
+  expect(found.calls.at(-1)).toBe('stop work')
+  const checked = host(turns)
+  await checked.cancel(task({ followUps: [{ id: 'f', intentId: 'work', state: 'fired' }] }))
+  await until(() => checked.calls.length === 3, 'the stop')
+  expect(checked.calls.at(-1)).toBe('stop work')
+  // None is known to be the task's: none is stopped in its place, and the person is told.
+  const unknown = host(turns)
+  await unknown.cancel(task({ title: 'Ship it' }))
+  await until(() => recordedTitles().length === 1, 'the notice')
+  expect(unknown.calls).toEqual(['cancel', 'read'])
 })
 
 test('another turn in a shared conversation is never stopped in place of the task’s own', async () => {

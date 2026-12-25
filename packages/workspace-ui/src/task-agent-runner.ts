@@ -306,6 +306,11 @@ function recordRun(workspaceId: string, run: Run): () => void {
   }
 }
 
+/** Whether a run is on disk. With no storage at all nothing can be kept, and nothing is claimed. */
+const runKept = (workspaceId: string, run: Run) =>
+  !globalThis.localStorage ||
+  storedRuns(workspaceId).some((stored) => stored.intentId === run.intentId)
+
 /** Drops a task's run once it has nothing left to resume. */
 const forget = (workspaceId: string, taskId: string) =>
   saveRuns(
@@ -1576,6 +1581,15 @@ export function createTaskAgentRunner(options: {
       start: command('start', current.version),
     }
     const undo = recordRun(workspaceId, claimed)
+    // Started without a record, the task would stay In progress for good after a reload.
+    if (!runKept(workspaceId, claimed)) {
+      note(task.id, {
+        tone: 'blocked',
+        text: 'This app’s storage is full, so Octy can’t start this task.',
+      })
+      retryLater(task.id)
+      return
+    }
     try {
       current = settle(
         workspaceId,

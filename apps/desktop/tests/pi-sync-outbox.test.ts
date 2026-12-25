@@ -47,9 +47,10 @@ async function desktops() {
       sync: () => running.engine.syncOnce(),
       status: () => running.engine.status(),
       queued: () => running.outbox.list(),
-      restart() {
+      restart(between?: () => void) {
         running.engine.stop()
         running.outbox.close()
+        between?.()
         running = start()
       },
       write(path: string, text: string) {
@@ -95,6 +96,21 @@ describe('desktop sync queue', () => {
     await laptop.sync()
     await primary.sync()
     expect(puts(w.server.log)).toBe(1)
+  })
+
+  test('a damaged queue is kept beside a new one, and its unsent file still goes out', async () => {
+    const { w, primary, laptop } = await desktops()
+    laptop.write('a.txt', 'a')
+    w.server.fault({ action: 'commits', mode: 'drop' })
+    w.server.fault({ action: 'commits', mode: 'drop' })
+    expect((await laptop.sync()).status).toBe('failed')
+    const path = piSyncOutboxPath(laptop.dataDir, workspaceId)
+    laptop.restart(() => writeFileSync(path, 'not a database, but long enough to be read as one'))
+    expect(await laptop.sync()).toEqual({ status: 'synced' })
+    expect(puts(w.server.log)).toBe(1)
+    await primary.sync()
+    expect(primary.read('a.txt')).toBe('a')
+    expect(readdirSync(join(path, '..')).some((name) => name.includes('.corrupt-'))).toBe(true)
   })
 
   test('an edit whose answer was lost does not become two concurrent versions', async () => {

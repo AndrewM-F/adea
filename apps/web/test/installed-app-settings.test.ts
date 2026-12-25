@@ -32,6 +32,14 @@ test('two windows changing different settings of one app keep both', async () =>
   expect(kept.record).toEqual({ name: 'mine', size: 8 })
 })
 
+test('a setting a newer version of the app stored stays', async () => {
+  const { kept, store } = desktopStore({ name: 'old', size: 'huge', later: true })
+  const app = createInstalledAppSettings({ fields: FIELDS, store, onFailure })
+  await app.setSetting('name', 'mine')
+  expect(kept.record).toEqual({ name: 'mine', size: 'huge', later: true })
+  expect(app.settings()).toEqual({ name: 'mine', size: 5 })
+})
+
 test('quick changes in one window all land', async () => {
   const { kept, store } = desktopStore()
   const app = createInstalledAppSettings({ fields: FIELDS, store, onFailure })

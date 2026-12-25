@@ -219,6 +219,8 @@ export const rotationBridge: DesktopShell = {
       case 'pi_spend_cap_stand_in':
         // Startup reads of files that could not be opened; here there are none.
         return null
+      case 'desktop_damaged_settings':
+        return []
       case 'window_opacity_snapshot':
         // This startup read is a host appearance probe, not a workspace operation.
         return {

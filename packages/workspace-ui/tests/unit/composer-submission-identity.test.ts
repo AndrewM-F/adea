@@ -66,13 +66,15 @@ test('a message on its way when the window reloads is still the same message aft
     const first = await load('first-page')
     const input = { channelId: 'topic', bodyText: 'A private plan', artifactIds: [], mentions: [] }
     const key = first.submissionIdentity.key(input)
-    first.leadAttempts.set(key, { choices: '{}', as: 'turn' })
+    // The run it may have joined is asked again after the reload, also once that run has ended.
+    const attempt = { choices: '{}', unsure: { dispatchId: 'run', messageId: 'question' } }
+    first.leadAttempts.set(key, attempt)
     // The person's words are not copied to this storage: the web app keeps drafts sealed.
     expect([...kept.values()].join()).not.toContain('private')
 
     const second = await load('second-page')
     expect(second.submissionIdentity.key(input)).toBe(key)
-    expect(second.leadAttempts.get(key)).toEqual({ choices: '{}', as: 'turn' })
+    expect(second.leadAttempts.get(key)).toEqual(attempt)
     second.submissionIdentity.reset('topic', key)
     second.leadAttempts.settle(key)
 

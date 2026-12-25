@@ -87,7 +87,9 @@ export function readDeviceSyncSetting(stateDir: string): DeviceSyncSetting {
 /** Saves one part of the choice; refused while the saved one cannot be read, so it is not lost. */
 function updateDeviceSyncSetting(stateDir: string, change: Partial<DeviceSyncSetting>): void {
   const path = join(stateDir, FILE)
-  const next = { ...settingOf(readJsonStateForUpdate(path)), ...change }
+  const saved = readJsonStateForUpdate(path)
+  // What a newer version keeps here too stays.
+  const next = { ...saved, ...settingOf(saved), ...change }
   writeFileDurably(path, JSON.stringify(next))
 }
 

@@ -21,7 +21,7 @@
 // decrypted, validated, written to the OS store, read back for exact equality,
 // and only then retired. Any failure leaves the legacy file untouched.
 import { createDecipheriv } from 'node:crypto'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 import {
@@ -38,6 +38,7 @@ import {
 
 import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from './desktop-profile'
 import { loadDeviceKey } from './device-key'
+import { writeFileDurably } from './durable-file'
 import {
   classifyKeyringFailure,
   KeychainAccessError,
@@ -232,6 +233,8 @@ function unavailableSecretsPort(problem: KeyringProblem): SecretsKeychainPort {
  * reads back still fails closed, and no write or delete is ever repeated.
  */
 const KEYRING_READ_RETRY_DELAYS_MS = [50, 200, 500] as const
+/** How often a keyring that refused a write is asked whether it takes one again. */
+const KEYRING_RECOVERY_MS = 30_000
 
 /**
  * The Linux and Windows adapter: the Secret Service (Linux) or Credential Manager (Windows),
@@ -241,8 +244,9 @@ const KEYRING_READ_RETRY_DELAYS_MS = [50, 200, 500] as const
  * here, at boot, and kept in memory. Writes and deletes reach the keyring in order; reads fail
  * closed while they are pending, and memory reflects only confirmed operations. A keyring that is
  * busy for a moment is read again (`KEYRING_READ_RETRY_DELAYS_MS`); a failure that lasts is
- * reported and makes this port unavailable until it is reinitialized, rather than exposing an
- * unconfirmed credential as durable.
+ * reported and makes this port unavailable, rather than exposing an unconfirmed credential as
+ * durable, until the keyring takes a write again and its entries are read back
+ * (`KEYRING_RECOVERY_MS`).
  */
 export async function createSecretsKeychainPort(options: {
   secrets: BunSecretsApi | undefined
@@ -252,6 +256,7 @@ export async function createSecretsKeychainPort(options: {
   onWriteFailure?: (problem: KeyringProblem) => void
   /** Waits before a read is tried again; injected in tests. */
   wait?: (ms: number) => Promise<void>
+  recoverEveryMs?: number
 }): Promise<SecretsKeychainPort> {
   const service = options.service ?? DESKTOP_AUTH_SERVICE
   const { secrets } = options
@@ -304,6 +309,34 @@ export async function createSecretsKeychainPort(options: {
   const assertAvailable = (): void => {
     if (failure) throw failure
   }
+  /** A locked Linux keyring reads as empty and refuses writes: throws while it does. */
+  const takesWrites = async (account: string): Promise<void> => {
+    if (!secrets.delete) throw new Error('keyring delete is unavailable')
+    const check = { service, name: `${account}.unlock-check` }
+    await secrets.set({ ...check, value: 'unlocked' })
+    await secrets.delete(check)
+  }
+  /** Opens the port again once the keyring works, from what the keyring holds by then. */
+  const recover = async (): Promise<void> => {
+    try {
+      await takesWrites(accounts[0]!)
+      const held = new Map<string, string>()
+      for (const account of accounts) {
+        const value = await secrets.get({ service, name: account })
+        if (value) held.set(account, value)
+      }
+      values.clear()
+      for (const [account, value] of held) values.set(account, value)
+      failure = undefined
+    } catch {
+      recoverLater()
+    }
+  }
+  const recoverLater = () =>
+    void setTimeout(
+      () => void pending.then(recover),
+      options.recoverEveryMs ?? KEYRING_RECOVERY_MS
+    ).unref?.()
   const persist = (write: () => Promise<unknown>): void => {
     assertAvailable()
     pendingCount++
@@ -317,6 +350,7 @@ export async function createSecretsKeychainPort(options: {
             new KeychainAccessError('unavailable_executable', 'keyring operation failed')
           )
           options.onWriteFailure?.(classifyKeyringFailure(error))
+          recoverLater()
         }
       } finally {
         pendingCount--
@@ -366,13 +400,9 @@ export async function createSecretsKeychainPort(options: {
       // empty value, so the stale item is left and reported.
       persist(async () => {
         if (!secrets.delete) throw new Error('keyring delete is unavailable')
-        // A locked Linux keyring reads as empty and refuses writes: an entry stored earlier that is
-        // not there any more is only behind the lock while a write is refused.
-        if (values.has(account) && (await secrets.get({ service, name: account })) === null) {
-          const check = { service, name: `${account}.unlock-check` }
-          await secrets.set({ ...check, value: 'unlocked' })
-          await secrets.delete(check)
-        }
+        // An entry stored earlier that is not there any more may only be behind a lock.
+        if (values.has(account) && (await secrets.get({ service, name: account })) === null)
+          await takesWrites(account)
         await secrets.delete({ service, name: account })
         await confirm(account, null)
         values.delete(account)
@@ -554,6 +584,40 @@ export function createDesktopAuthStore(options: {
     return decoded
   }
 
+  // A sign-out the credential store refused (a locked keyring, say) is kept here, so the entry it
+  // still holds never signs the person back in. It names nothing and holds no credential.
+  const signedOutPath = join(stateDir, 'signed-out')
+  let clearedAgain = false
+  /** The session saved since, until the store has it and the mark goes. */
+  let savedSince: string | undefined
+  /** Whether the person signed out and the store could not forget it; asks it once more per run. */
+  function signedOut(account: string): boolean {
+    if (!existsSync(signedOutPath)) return false
+    if (savedSince !== undefined) return port.get(account) !== savedSince
+    if (!clearedAgain) {
+      clearedAgain = true
+      try {
+        port.delete(account)
+        retireAfterWrite(account, undefined, signedOutPath, false)
+      } catch {
+        // Still refused: the mark stays, and the next start asks again.
+      }
+    }
+    return true
+  }
+  const signOut = () => {
+    try {
+      mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+      writeFileDurably(signedOutPath, '', { mode: 0o600 })
+    } catch {
+      // Without room for the mark the store alone decides, as before.
+    }
+    clearedAgain = true
+    savedSince = undefined
+    userSession.clear()
+    retireAfterWrite(DESKTOP_AUTH_ACCOUNTS.userSession, undefined, signedOutPath, false)
+  }
+
   function createEntry<T>(entry: Entry<T>) {
     // The raw stored value from the last read or write, and when; a failed read is never kept.
     let cached: Readonly<{ stored: string | undefined; at: number }> | undefined
@@ -611,13 +675,19 @@ export function createDesktopAuthStore(options: {
     ...(port.flushed ? { flushed: () => port.flushed!() } : {}),
     clearAuthorizationAttempt: () => authorizationAttempt.clear(),
     clearTemporaryWorkspaceCredential: () => temporaryWorkspace.clear(),
-    clearUserSession: () => userSession.clear(),
+    clearUserSession: signOut,
     loadAuthorizationAttempt: () => authorizationAttempt.load(),
     loadTemporaryWorkspaceCredential: () => temporaryWorkspace.load(),
-    loadUserSession: () => userSession.load(),
+    loadUserSession: () =>
+      signedOut(DESKTOP_AUTH_ACCOUNTS.userSession) ? null : userSession.load(),
     saveAuthorizationAttempt: (value) => authorizationAttempt.save(value),
     saveTemporaryWorkspaceCredential: (value) => temporaryWorkspace.save(value),
-    saveUserSession: (value) => userSession.save(value),
+    saveUserSession: (value) => {
+      userSession.save(value)
+      if (!existsSync(signedOutPath)) return
+      savedSince = USER_SESSION_CODEC.encode(value)
+      retireAfterWrite(DESKTOP_AUTH_ACCOUNTS.userSession, savedSince, signedOutPath, false)
+    },
   })
 }
 

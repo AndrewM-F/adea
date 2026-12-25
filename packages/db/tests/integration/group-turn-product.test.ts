@@ -1058,6 +1058,31 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
     }
   })
 
+  T(
+    'a connection lost right after a revocation leaves no turn of that person waiting',
+    async () => {
+      const f = await fixture()
+      const { asked } = await askedBeforeDemotion(f)
+      // The statement after the commit never arrives.
+      const lost = new Proxy(connection.db, {
+        get: (target, property, receiver) =>
+          property === 'update' ? lostWindowRead : Reflect.get(target, property, receiver),
+      })
+      await expect(
+        revokeGroupGrant(lost, f.workspace.id, f.channelId, f.owner, {
+          grantId: 'gra_member',
+          kind: 'audience',
+          revokedAt: new Date().toISOString(),
+        })
+      ).rejects.toThrow('connection terminated unexpectedly')
+      const [turn] = await connection.db
+        .select({ state: schema.addressedAgentTurns.state })
+        .from(schema.addressedAgentTurns)
+        .where(eq(schema.addressedAgentTurns.id, asked.turn.id))
+      expect(turn!.state).toBe('cancelled')
+    }
+  )
+
   T("a member's late result after their removal is held, never published", async () => {
     const f = await fixture()
     const { asked } = await askedBeforeDemotion(f)
@@ -1612,6 +1637,35 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       .where(eq(schema.addressedAgentTurns.id, turn.id))
     expect(row).toMatchObject({ responseMessageId: null, state: 'cancelled' })
     expect(await answers()).toHaveLength(0)
+  })
+
+  T('a cancel that meets the publication waits for it and finds the answer posted', async () => {
+    const f = await fixture()
+    const { turn } = await address(f, f.lead.id)
+    const publish = await complete(f, turn.leadTurnIntentId!)
+    let publishing: Promise<string> | undefined
+    let cancelling: Promise<unknown> | undefined
+    // The held table stops the publication after it read the turn and before it posts the answer.
+    await connection.db.transaction(async (holder) => {
+      await holder.execute(sql`lock table messages in share row exclusive mode`)
+      publishing = publish()
+      expect(await waitsOnLock(connection.db, publishing, 'the held publication')).toBe(true)
+      cancelling = cancelGroupTurn(
+        connection.db,
+        f.workspace.id,
+        f.channelId,
+        f.owner,
+        turn.id
+      ).catch((error: Error) => error)
+      expect(await waitsOnLock(connection.db, cancelling, 'the cancel', 2)).toBe(true)
+    })
+    const messageId = await publishing
+    expect(await cancelling).toBeInstanceOf(Error)
+    const [row] = await connection.db
+      .select()
+      .from(schema.addressedAgentTurns)
+      .where(eq(schema.addressedAgentTurns.id, turn.id))
+    expect(row).toMatchObject({ responseMessageId: messageId, state: 'responded' })
   })
 
   T('an answer finished before a newer message is still posted, once, as a reply', async () => {

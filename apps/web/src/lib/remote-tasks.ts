@@ -413,18 +413,25 @@ export function createRemoteTaskActions(
       )
       const channelId = task.conversation.channelId
       if (!channelId || task.lifecycleState !== 'in_progress') return { stopped: true }
-      const latest = async () =>
-        (await client().getChannelLeadTurns(task.workspaceId, channelId, { limit: 1 })).leadTurns[0]
       const over = ['completed', 'failed', 'cancelled', 'timed_out']
+      const running = async () =>
+        (
+          await client().getChannelLeadTurns(task.workspaceId, channelId, { limit: 5 })
+        ).leadTurns.filter(({ state }) => !over.includes(state))
       try {
-        const turn = await latest()
-        if (!turn || over.includes(turn.state)) return { stopped: true }
+        const turns = await running()
+        if (!turns.length) return { stopped: true }
+        const checks = new Set(task.followUps?.map(({ intentId }) => intentId))
+        const turn =
+          turns.length === 1 ? turns[0] : turns.find(({ intentId }) => checks.has(intentId))
+        // Several run and none is known to be the task's: none is stopped in its place.
+        if (!turn) return { stopped: false }
         try {
           await client().cancelLeadTurn(task.workspaceId, turn.intentId)
         } catch {
           // An agent can take longer to stop than its answer may take: the turn says it is stopping.
-          const now = await latest()
-          return { stopped: !now || now.state === 'cancelling' || over.includes(now.state) }
+          const now = (await running()).find(({ intentId }) => intentId === turn.intentId)
+          return { stopped: !now || now.state === 'cancelling' }
         }
         return { stopped: true }
       } catch {

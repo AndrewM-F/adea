@@ -1246,7 +1246,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
 }
 
 /** A request that never reached Adea: a fetch-level TypeError, or a socket failure Bun names. */
-function isOffline(error: unknown): boolean {
+export function isOffline(error: unknown): boolean {
   if (error instanceof DeviceSyncRequestError) return false
   if (error instanceof TypeError && /fetch|network/i.test(error.message)) return true
   const code = (error as { code?: unknown } | null)?.code

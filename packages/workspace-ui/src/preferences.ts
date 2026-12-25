@@ -100,6 +100,9 @@ export function changeWorkspacePreferences(
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
 export function createBrowserSettingsProvider(
   storage?: Pick<Storage, 'getItem' | 'setItem'>
 ): WorkspaceSettingsProvider {
@@ -114,11 +117,20 @@ export function createBrowserSettingsProvider(
       return undefined
     }
   }
-  const write = (preferences: unknown, saved: unknown) => {
+  /** `changed` names what this save is about; without it, everything this version knows. */
+  const write = (preferences: unknown, saved: unknown, changed?: readonly string[]) => {
     // Settings that do not read are kept aside: this save replaces every one of them.
     if (saved !== null && typeof saved !== 'object') keepDamagedCopy(resolveStorage(), key)
     const normalized = normalizeWorkspacePreferences(preferences)
-    resolveStorage().setItem(key, JSON.stringify(normalized))
+    // A window still open on an older version keeps what a newer one saved: settings it does not
+    // know, and choices it does not know among those it did not change.
+    const chosen = changed
+      ? Object.fromEntries(Object.entries(normalized).filter(([name]) => changed.includes(name)))
+      : normalized
+    resolveStorage().setItem(
+      key,
+      JSON.stringify({ ...normalized, ...(isRecord(saved) ? saved : {}), ...chosen })
+    )
     return normalized
   }
   return Object.freeze({
@@ -133,7 +145,11 @@ export function createBrowserSettingsProvider(
     // On top of what is saved now, so a choice made in another window since stays.
     async update(patch) {
       const saved = parsed()
-      return write(changeWorkspacePreferences(normalizeWorkspacePreferences(saved), patch), saved)
+      return write(
+        changeWorkspacePreferences(normalizeWorkspacePreferences(saved), patch),
+        saved,
+        Object.keys(patch)
+      )
     },
   })
 }

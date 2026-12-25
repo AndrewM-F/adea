@@ -6,9 +6,11 @@
 // and never comes back as a conflict copy of itself.
 import { Database } from 'bun:sqlite'
 import { chmodSync, mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import type { DeviceSyncOutboxStore, QueuedSyncWrite } from '@adea-ai/api-client/device-sync'
+
+import { setAsideStore } from '../../store-good-copy'
 
 export function piSyncOutboxPath(dataDir: string, controlPlaneWorkspaceId: string): string {
   return join(dataDir, 'components', 'pi-sync', `${controlPlaneWorkspaceId}.outbox.sqlite`)
@@ -18,18 +20,47 @@ type Row = { entry_id: string; record: string; blob: Uint8Array | null }
 
 export type PiSyncOutbox = DeviceSyncOutboxStore & Readonly<{ close(): void }>
 
+function openQueue(path: string): Database {
+  const db = new Database(path, { create: true, strict: true })
+  try {
+    chmodSync(path, 0o600)
+    db.run('PRAGMA journal_mode = WAL')
+    db.run('PRAGMA synchronous = FULL')
+    db.run(`CREATE TABLE IF NOT EXISTS outbox (
+      position INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_id TEXT NOT NULL UNIQUE,
+      record TEXT NOT NULL,
+      blob BLOB
+    )`)
+    // Damaged pages open without a word and then fail every read and write.
+    const check = db.query<{ quick_check: string }, []>('PRAGMA quick_check(1)').get()
+    if (check?.quick_check !== 'ok')
+      throw Object.assign(new Error('the sync queue is damaged'), { code: 'SQLITE_CORRUPT' })
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}
+
+/**
+ * Opens the queue. A damaged one is set aside and starts empty, so it never stops sync: a file whose
+ * write was not appended still differs from the log, so the next round sends it again.
+ */
+function openQueueOrNew(path: string): Database {
+  try {
+    return openQueue(path)
+  } catch (error) {
+    const { code } = error as { code?: unknown }
+    if (typeof code !== 'string' || !/^SQLITE_(?:CORRUPT|NOTADB)/.test(code)) throw error
+    console.warn(`[pi-sync] the queue is damaged; moved to ${basename(setAsideStore(path))}`)
+    return openQueue(path)
+  }
+}
+
 export function openPiSyncOutbox(path: string): PiSyncOutbox {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const db = new Database(path, { create: true, strict: true })
-  chmodSync(path, 0o600)
-  db.run('PRAGMA journal_mode = WAL')
-  db.run('PRAGMA synchronous = FULL')
-  db.run(`CREATE TABLE IF NOT EXISTS outbox (
-    position INTEGER PRIMARY KEY AUTOINCREMENT,
-    entry_id TEXT NOT NULL UNIQUE,
-    record TEXT NOT NULL,
-    blob BLOB
-  )`)
+  const db = openQueueOrNew(path)
   const list = db.query<Row, []>('SELECT entry_id, record, blob FROM outbox ORDER BY position')
   const update = db.query('UPDATE outbox SET record = $record, blob = $blob WHERE entry_id = $id')
   const insert = db.query(

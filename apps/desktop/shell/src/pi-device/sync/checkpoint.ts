@@ -15,7 +15,6 @@
 // a key or a byte of content, like the folder state. Every step is idempotent: a crash before the
 // pending record is saved leaves only unreferenced objects (the Control Plane's sweep frees them),
 // and a crash after it resumes at the append or the registration.
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { AuthorizedSenderKeyring } from '@adea-ai/runtime-gateway-protocol/device-relay'
@@ -34,7 +33,7 @@ import {
   type SeqSyncEntry,
 } from '@adea-ai/api-client/synced-library'
 import { codeOf, type PulledLog } from './engine'
-import { createPiSyncStateWriter } from './state'
+import { createPiSyncStateWriter, readLogView } from './state'
 
 /** Versions through 0.139.0 predate this reader. The actual first compatible release is configured after it ships. */
 export const PI_SYNC_CHECKPOINT_READER_FLOOR = '0.140.0'
@@ -153,24 +152,8 @@ type View = {
 
 const emptyView = (): View => ({ version: 1, cursor: 0, entries: [], retired: [] })
 
-function readView(path: string): View {
-  let text: string
-  try {
-    text = readFileSync(path, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyView()
-    throw error
-  }
-  const value = JSON.parse(text) as View
-  if (
-    value?.version !== 1 ||
-    !Number.isSafeInteger(value.cursor) ||
-    !Array.isArray(value.entries) ||
-    !Array.isArray(value.retired)
-  )
-    throw new Error('SYNC_STATE_INVALID')
-  return value
-}
+const isWhole = (view: View) =>
+  Number.isSafeInteger(view.cursor) && Array.isArray(view.entries) && Array.isArray(view.retired)
 
 /** The pulled entries, each with the log seq it was read at. */
 function seqd(pulled: PulledLog): SeqSyncEntry[] {
@@ -204,7 +187,7 @@ export function createPiSyncCheckpointer(
   let waiting = false
   let dirty = false
   let notBefore = Number.NEGATIVE_INFINITY
-  const current = () => (view ??= readView(options.statePath))
+  const current = () => (view ??= readLogView(options.statePath, isWhole, emptyView, log))
   const touched = new Set<string>()
 
   function add(state: View, entries: readonly SeqSyncEntry[]) {

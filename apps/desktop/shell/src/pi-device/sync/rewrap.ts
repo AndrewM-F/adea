@@ -8,7 +8,6 @@
 // per item its namespace and the heads that no later entry replaces, with each put's object and
 // sealed data key. It holds no path and no content. It follows the folder engine's pulls while
 // they are contiguous with it, and reads the log itself only to catch up (its first run included).
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
@@ -18,13 +17,14 @@ import {
   type SyncNamespace,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import type {
-  createDeviceSync,
-  DeviceSyncBase,
-  OpenedSyncEntry,
+import {
+  DeviceSyncRequestError,
+  type createDeviceSync,
+  type DeviceSyncBase,
+  type OpenedSyncEntry,
 } from '@adea-ai/api-client/device-sync'
-import { codeOf } from './engine'
-import { createPiSyncStateWriter } from './state'
+import { codeOf, isOffline } from './engine'
+import { createPiSyncStateWriter, readLogView } from './state'
 
 /** Rewrap entries written per round at most; the rest follow in the next rounds. */
 export const PI_SYNC_REWRAP_BATCH = 64
@@ -56,24 +56,9 @@ export function piSyncHeadsPath(dataDir: string, controlPlaneWorkspaceId: string
   return join(dataDir, 'components', 'pi-sync', `${controlPlaneWorkspaceId}.heads.json`)
 }
 
-function readView(path: string): HeadsView {
-  let text: string
-  try {
-    text = readFileSync(path, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-      return { version: 1, cursor: 0, items: {} }
-    throw error
-  }
-  const value = JSON.parse(text) as HeadsView
-  if (
-    value?.version !== 1 ||
-    !Number.isSafeInteger(value.cursor) ||
-    typeof value.items !== 'object'
-  )
-    throw new Error('SYNC_STATE_INVALID')
-  return value
-}
+const emptyView = (): HeadsView => ({ version: 1, cursor: 0, items: {} })
+const isWhole = (view: HeadsView) =>
+  Number.isSafeInteger(view.cursor) && typeof view.items === 'object' && view.items !== null
 
 /** Folds entries, in log order, onto the view's heads. */
 function fold(view: HeadsView, entries: readonly OpenedSyncEntry[]) {
@@ -111,6 +96,12 @@ function fold(view: HeadsView, entries: readonly OpenedSyncEntry[]) {
   }
 }
 
+/** Whether a failed rewrap says something about every item: no connection, no access, a busy Adea. */
+const stopsEveryItem = (error: unknown) =>
+  isOffline(error) ||
+  (error instanceof DeviceSyncRequestError &&
+    (error.status >= 500 || [401, 403, 408, 429].includes(error.status)))
+
 export function createPiSyncRewrapper(
   options: Readonly<{ statePath: string; log?: (code: string) => void }>
 ) {
@@ -118,7 +109,7 @@ export function createPiSyncRewrapper(
   let view: HeadsView | undefined
   // The furthest log seq the folder engine has read, so the view only reads the log when behind.
   let seen: number | undefined
-  const current = () => (view ??= readView(options.statePath))
+  const current = () => (view ??= readLogView(options.statePath, isWhole, emptyView, log))
   // The view holds every live item in the log, a few MB for 10,000 items, and was written whole
   // with a synchronous fsync after every pull and every rewrap. Now a change only marks it, and
   // each rewrap call writes it once at its end, off the main thread. A change not yet written when
@@ -141,14 +132,20 @@ export function createPiSyncRewrapper(
     }
   }
 
+  // Versions that could not be rewrapped, passed over until every other one had its turn.
+  const failed = new Set<string>()
+
   async function rewrapBatch(state: HeadsView, sync: PiSyncRewrapClient): Promise<boolean> {
     const newest = await sync.contentKeyVersion()
     if (newest === undefined) return false
     let written = 0
+    let tried = 0
     for (const [itemId, item] of Object.entries(state.items))
       for (const head of item.heads) {
         if (head.kind !== 'put' || head.dataKey.ckv >= newest) continue
-        if (written >= PI_SYNC_REWRAP_BATCH) return true
+        if (failed.has(head.entryId)) continue
+        if (tried >= PI_SYNC_REWRAP_BATCH) return written > 0
+        tried += 1
         try {
           const rewrapped = await sync.rewrap(item.namespace, itemId, head)
           head.dataKey = rewrapped.dataKey
@@ -157,9 +154,11 @@ export function createPiSyncRewrapper(
           save()
         } catch (error) {
           log(codeOf(error))
-          return written > 0
+          if (stopsEveryItem(error)) return written > 0
+          failed.add(head.entryId)
         }
       }
+    failed.clear()
     return written > 0
   }
 

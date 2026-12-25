@@ -497,14 +497,16 @@ function checkOutput(fields: readonly OutputField[], value: unknown): OutputValu
 }
 
 /**
- * Reads and removes the output file an agent wrote in the checkout. Only a plain file inside the
- * checkout counts: a link, or a folder that leads elsewhere, is refused without being read.
+ * Reads the output file an agent wrote in the checkout; `remove` deletes it, once its values are
+ * kept. Only a plain file inside the checkout counts: a link, or a folder that leads elsewhere, is
+ * refused without being read.
  */
 function takeOutput(
   root: string,
   claim: Claim & { output: readonly OutputField[] }
-): { output: OutputValues } | { failureCode: string } {
+): { output: OutputValues; remove?: () => void } | { failureCode: string; remove?: () => void } {
   const path = join(root, outputFile(claim))
+  const remove = () => rmSync(path, { force: true })
   let stat: ReturnType<typeof lstatSync>
   let inside: boolean
   try {
@@ -517,21 +519,20 @@ function takeOutput(
   if (!inside) return { failureCode: 'STEP_OUTPUT_INVALID' }
   try {
     if (!stat.isFile() || stat.size > OUTPUT_MAX_BYTES)
-      return { failureCode: 'STEP_OUTPUT_INVALID' }
+      return { failureCode: 'STEP_OUTPUT_INVALID', remove }
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
     let text: string
     try {
-      if (fstatSync(fd).size > OUTPUT_MAX_BYTES) return { failureCode: 'STEP_OUTPUT_INVALID' }
+      if (fstatSync(fd).size > OUTPUT_MAX_BYTES)
+        return { failureCode: 'STEP_OUTPUT_INVALID', remove }
       text = readFileSync(fd, 'utf8')
     } finally {
       closeSync(fd)
     }
     const output = checkOutput(claim.output, JSON.parse(text))
-    return output ? { output } : { failureCode: 'STEP_OUTPUT_INVALID' }
+    return output ? { output, remove } : { failureCode: 'STEP_OUTPUT_INVALID', remove }
   } catch {
-    return { failureCode: 'STEP_OUTPUT_INVALID' }
-  } finally {
-    rmSync(path, { force: true })
+    return { failureCode: 'STEP_OUTPUT_INVALID', remove }
   }
 }
 
@@ -949,22 +950,27 @@ export function createAutomationStepWorker(options: {
           }
         const taken =
           claim.output && root ? takeOutput(root, { ...claim, output: claim.output }) : undefined
-        if (taken && 'failureCode' in taken)
-          return {
-            outcome: 'failed',
-            failureCode: taken.failureCode,
-            summary:
-              taken.failureCode === 'STEP_OUTPUT_MISSING'
-                ? "The agent finished its turn without writing the step's output."
-                : 'The output the agent wrote does not match what the step declares.',
-            outputReference,
-          }
-        return {
-          outcome: 'succeeded',
-          summary: 'The agent finished its turn in a Dev session on this computer.',
-          outputReference,
-          ...(taken ? { output: taken.output } : {}),
-        }
+        const result: StepResult =
+          taken && 'failureCode' in taken
+            ? {
+                outcome: 'failed',
+                failureCode: taken.failureCode,
+                summary:
+                  taken.failureCode === 'STEP_OUTPUT_MISSING'
+                    ? "The agent finished its turn without writing the step's output."
+                    : 'The output the agent wrote does not match what the step declares.',
+                outputReference,
+              }
+            : {
+                outcome: 'succeeded',
+                summary: 'The agent finished its turn in a Dev session on this computer.',
+                outputReference,
+                ...(taken ? { output: taken.output } : {}),
+              }
+        // Kept before its file goes: an app killed in between would run the finished step again.
+        holdResult(result)
+        taken?.remove?.()
+        return result
       }
       if (state === 'failed' || state === 'cancelled' || state === 'disconnected') {
         // The app quitting ends its agents too: that hands the step back, it does not stop the run.
@@ -997,6 +1003,13 @@ export function createAutomationStepWorker(options: {
     } catch {
       // Best effort: without it a killed app leaves the attempt to its lease, as before.
     }
+  }
+
+  /** Keeps how the held attempt ended: what its session does from here on is the person's. */
+  const holdResult = (result: StepResult) => {
+    if (!settings.held) return
+    const { agent: _done, ...held } = settings.held
+    hold({ ...held, result })
   }
 
   /** When a ready host first did not take a lapsed attempt's result. */
@@ -1101,11 +1114,7 @@ export function createAutomationStepWorker(options: {
         return
       }
       result = settled
-      // The step is over: what its session does from here on is the person's.
-      if (settings.held) {
-        const { agent: _done, ...held } = settings.held
-        hold({ ...held, result })
-      }
+      holdResult(result)
       if (result.outcome === 'failed')
         log(
           `run ${claim.runId} step ${claim.stepId} attempt ${claim.attempt} failed: ${result.failureCode ?? 'STEP_FAILED'} (${result.summary})`

@@ -11,6 +11,7 @@ import type { SyncHlc } from '@adea-ai/runtime-gateway-protocol/device-sync'
 import type { OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
 
 import { writeFileDurably, writeFileDurablyAsync } from '../../durable-file'
+import { isNewerFormat, readSaved, setAsideUnusable } from '../../set-aside'
 
 /** A put or delete entry that no other known entry of its item replaces. */
 export type SyncHead = Exclude<OpenedSyncEntry, { kind: 'rewrap' }>
@@ -97,6 +98,31 @@ export function readPiSyncState(path: string): PiSyncState {
   )
     throw new Error('SYNC_STATE_INVALID')
   return value
+}
+
+/**
+ * A view that only repeats what the log says, a fresh one when none exists. A damaged file is set
+ * aside and the log is read again, so it never stops sync; one from a newer version still throws.
+ */
+export function readLogView<View extends { version: 1 }>(
+  path: string,
+  whole: (value: View) => boolean,
+  empty: () => View,
+  log: (code: string) => void
+): View {
+  const text = readSaved(path)
+  if (text === undefined) return empty()
+  let value: View | undefined
+  try {
+    value = JSON.parse(text) as View
+  } catch {
+    // Damaged: set aside below.
+  }
+  if (value?.version === 1 && whole(value)) return value
+  if (isNewerFormat(value?.version, 1)) throw new Error('SYNC_STATE_INVALID')
+  setAsideUnusable(path)
+  log('SYNC_VIEW_SET_ASIDE')
+  return empty()
 }
 
 /**

@@ -58,7 +58,9 @@ export function createInstalledAppSettings(
         let kept = true
         try {
           await read()
-          const next = resolveSettings(fields, { ...stored, [key]: value })
+          const known = resolveSettings(fields, { ...stored, [key]: value })
+          // What another version of the app stored stays: a setting this one lacks, or a value.
+          const next = { ...known, ...stored, [key]: known[key]! }
           await store?.write(next)
           stored = next
         } catch {

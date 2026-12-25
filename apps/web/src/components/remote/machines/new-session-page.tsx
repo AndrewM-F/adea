@@ -12,6 +12,7 @@ import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
+import { createOnce } from '@adea-ai/workspace-ui/kept-request-keys'
 import {
   readRemoteAgents,
   readRemoteCheckouts,
@@ -203,12 +204,17 @@ function StartOn(props: { host: Host; onStarted: (sessionId: string) => void }) 
     const runs: RemoteStartAgent =
       wanted === 'default' || wanted === 'shell' ? wanted : { installationId: wanted }
     void run(async () => {
-      const started = await startRemoteSession(workspaceId, machine, {
+      const wants = {
         checkout,
         agent: runs,
         newWorktree: worktree() && canWorktree(),
         ...(wanted === 'shell' ? {} : { prompt: written }),
-      })
+      }
+      const started = await createOnce(
+        'remote-session',
+        [workspaceId, machine.machineId, { ...wants, checkout: checkout.worktreeId }],
+        (requestKey) => startRemoteSession(workspaceId, machine, { ...wants, requestKey })
+      )
       clearSent(written)
       props.onStarted(started.runtimeSessionId)
     })

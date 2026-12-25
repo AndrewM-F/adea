@@ -683,6 +683,8 @@ export type RemoteStart = Readonly<{
   /** Work in a new worktree of the checkout's repository instead of in the checkout itself. */
   newWorktree?: boolean
   prompt?: string
+  /** The same for a start tried again after a lost answer: the machine then makes one session. */
+  requestKey: string
 }>
 
 /** The terminal a session opens with until the phone's own size reaches it. */
@@ -692,7 +694,8 @@ const START_SIZE = { cols: 80, rows: 24 } as const
 async function createRemoteWorktree(
   link: AccountPeerLink,
   machine: Pick<RemoteDevMachine, 'machineId' | 'name'>,
-  checkout: RemoteDevCheckout
+  checkout: RemoteDevCheckout,
+  requestKey: string
 ): Promise<string> {
   const baseRef = checkout.branch ?? checkout.headSha
   if (!baseRef || !checkout.headSha)
@@ -704,8 +707,9 @@ async function createRemoteWorktree(
       projectId: checkout.projectId,
       repoId: checkout.repoId,
       baseRef,
-      branchName: `adea/session-${crypto.randomUUID()}`,
+      branchName: `adea/session-${requestKey}`,
     },
+    idempotencyKey: `${requestKey}:worktree`,
   })
   if (
     worktree.kind !== 'managed' ||
@@ -734,7 +738,7 @@ export async function startRemoteSession(
   const wanted = start.agent ?? 'default'
   const agent = wanted === 'shell' ? undefined : await launchAgent(workspaceId)
   const worktreeId = start.newWorktree
-    ? await createRemoteWorktree(link, machine, checkout)
+    ? await createRemoteWorktree(link, machine, checkout, start.requestKey)
     : checkout.worktreeId
   const created = await askRemote<RuntimeSession>(link, machine, {
     v: 1,
@@ -745,7 +749,10 @@ export async function startRemoteSession(
       worktreeId,
       ...(start.newWorktree ? { executionMode: 'worktree' } : {}),
     },
+    idempotencyKey: `${start.requestKey}:session`,
   })
+  // An earlier try made this session and started what runs in it; only its answer was lost.
+  if (created.lifecycle !== 'preparing') return { runtimeSessionId: created.id }
   if (!agent) {
     await askRemote(link, machine, {
       v: 1,
