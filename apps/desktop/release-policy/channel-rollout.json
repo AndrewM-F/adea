@@ -91,10 +91,10 @@
       "id": "pacman",
       "name": "Pacman",
       "platform": "linux-x64",
-      "track": "daily",
+      "track": "stable",
       "state": "staged",
       "asset": "Adea-{tag}-linux-x64.tar.zst",
-      "generator": "pacman-repo",
+      "generator": "linux-package-feeds",
       "repository": "https://adea.dev/releases/arch/adea/",
       "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
       "setup": [
@@ -108,15 +108,15 @@
       "uninstall": "sudo pacman -R adea-bin",
       "updates": "manager",
       "waitingOn": [
-        "a publisher in the GitHub-hosted release route (publish_pacman_repo runs only in the GitLab lane)",
-        "Omarchy install and upgrade receipt from the signed repository"
+        "ADEA_PACKAGING_GPG_KEY_B64 confirmed in the linux-package-feeds job",
+        "Omarchy install and upgrade receipt from two Stable releases in the signed repository"
       ]
     },
     {
       "id": "aur",
       "name": "AUR",
       "platform": "linux-x64",
-      "track": "daily",
+      "track": "stable",
       "state": "staged",
       "asset": "Adea-{tag}-linux-x64.tar.zst",
       "generator": "publish-arch",

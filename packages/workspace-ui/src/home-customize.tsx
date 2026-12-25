@@ -61,7 +61,8 @@ function ImageRow(props: {
   theme: HomeTheme
   rotating: boolean
   uploaded: boolean
-  catalogId: string
+  /** The scene Home shows, when it shows one. */
+  catalogId?: string
   uploadUrl?: string
   busy: boolean
   onPick: (id: string) => void
@@ -76,7 +77,7 @@ function ImageRow(props: {
       <ToggleGroup
         variant="outline"
         aria-label="Image"
-        value={props.rotating ? ROTATE : props.uploaded ? UPLOAD : props.catalogId}
+        value={props.rotating ? ROTATE : props.uploaded ? UPLOAD : (props.catalogId ?? null)}
         onChange={(value: string | null) => value && props.onPick(value)}
       >
         <For each={homeCatalogFor(props.theme)}>
@@ -175,8 +176,9 @@ export function HomeCustomizeSheet(props: {
 
   const runner = createHomeUploadRunner({
     convert: (file, onProgress, signal) => convertHomeUpload(file, onProgress, signal),
-    commit: async (blob) => {
-      await writeHomeUpload(blob)
+    commit: async (blob, signal) => {
+      await writeHomeUpload(blob, signal)
+      if (signal.aborted) return
       set({ background: 'upload' })
       props.onUploaded()
     },
@@ -249,7 +251,11 @@ export function HomeCustomizeSheet(props: {
                     rotating={props.settings.background === 'rotate'}
                     uploaded={props.settings.background === 'upload' && props.hasUpload}
                     theme={props.theme}
-                    catalogId={props.settings.catalog[props.theme]}
+                    catalogId={
+                      props.settings.background === 'catalog'
+                        ? props.settings.catalog[props.theme]
+                        : undefined
+                    }
                     uploadUrl={props.hasUpload ? props.uploadUrl : undefined}
                     busy={upload().kind === 'converting'}
                     onUpload={() => input()?.click()}
@@ -299,7 +305,14 @@ export function HomeCustomizeSheet(props: {
                         size="xs"
                         variant="ghost"
                         onClick={async () => {
-                          await clearHomeUpload()
+                          try {
+                            await clearHomeUpload()
+                          } catch {
+                            notifyError('Couldn’t remove your image. Try again.', {
+                              key: 'home-background-upload',
+                            })
+                            return
+                          }
                           set({ background: 'catalog' })
                           props.onUploaded()
                         }}

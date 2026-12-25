@@ -360,6 +360,8 @@ export function HomeView(props: HomeViewProps) {
   exclusiveSideSheet(customizing, () => setCustomizing(false))
   const [focusMode, setFocusMode] = createSignal(false)
   const [uploadUrl, setUploadUrl] = createSignal<string>()
+  // Until the stored upload is read, Home keeps the layout of a picture and paints none.
+  const [uploadRead, setUploadRead] = createSignal(false)
   const theme = useDocumentTheme()
   const now = useNow()
   const today = createMemo(() => focusKey(now()))
@@ -385,8 +387,12 @@ export function HomeView(props: HomeViewProps) {
     editFocus()
   }
 
+  let gone = false
   const loadUpload = async () => {
     const blob = await readHomeUpload()
+    // Nothing would release a URL made after Home was left.
+    if (gone) return
+    setUploadRead(true)
     setUploadUrl((previous) => {
       if (previous) URL.revokeObjectURL(previous)
       return blob ? URL.createObjectURL(blob) : undefined
@@ -394,6 +400,7 @@ export function HomeView(props: HomeViewProps) {
   }
   onSettled(() => void loadUpload())
   onCleanup(() => {
+    gone = true
     const url = uploadUrl()
     if (url) URL.revokeObjectURL(url)
   })
@@ -402,7 +409,7 @@ export function HomeView(props: HomeViewProps) {
       theme: theme(),
       now: now(),
       launchSeed,
-      hasUpload: Boolean(uploadUrl()),
+      hasUpload: !uploadRead() || Boolean(uploadUrl()),
     })
   )
   const imageSrc = () => {

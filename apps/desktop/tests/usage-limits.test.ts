@@ -152,6 +152,14 @@ describe('provider replies', () => {
     ])
   })
 
+  test("ChatGPT: a session log line for one model's separate limit is not the plan's", () => {
+    const primary = { used_percent: 3, window_minutes: 300 }
+    // Codex logs one snapshot per response, the last `limit_id` it was sent.
+    expect(parseCodexRateLimits({ limit_id: 'codex_bengalfox', primary }, NOW)).toEqual([])
+    expect(parseCodexRateLimits({ limit_id: 'codex', primary }, NOW)).toHaveLength(1)
+    expect(parseCodexRateLimits({ limit_id: null, primary }, NOW)).toHaveLength(1)
+  })
+
   test('Claude plan names follow the tier Claude Code records', () => {
     expect(claudePlanName('max', 'default_claude_max_20x')).toBe('Max 20x')
     expect(claudePlanName('max', 'default_claude_max_5x')).toBe('Max 5x')
@@ -696,6 +704,112 @@ describe('the host', () => {
     expect(requests).toHaveLength(1)
   })
 
+  test('a cached reading whose window reset since shows it unused, with no reset time', async () => {
+    let at = NOW
+    const ctx = setup({ now: () => at })
+    write(join(ctx.home, '.codex', 'auth.json'), { tokens: { access_token: 't' } })
+    ctx.replies.set('chatgpt.com', {
+      status: 200,
+      body: {
+        rate_limit: {
+          primary_window: {
+            used_percent: 100,
+            limit_window_seconds: 18_000,
+            reset_at: (NOW + 3_600_000) / 1000,
+          },
+        },
+      },
+    })
+    await ctx.host().read()
+    // Opened again hours later: the saved reading answers first, but its session is long over.
+    at = NOW + 8 * 3_600_000
+    const codex = (await ctx.host().read()).find((a) => a.provider === 'codex')!
+    expect(codex.windows[0]!.usedPercent).toBe(0)
+    expect(codex.windows[0]!.resetsAt).toBeUndefined()
+  })
+
+  test('a new key is read at once, not answered by the old key read still in flight', async () => {
+    const home = tempDir()
+    let key = 'old'
+    let releaseOld = () => {}
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => NOW,
+      findCli: () => undefined,
+      keys: {
+        get: (p) => (p === 'deepseek' ? key : undefined),
+        set: (_p, v) => void (key = v),
+        delete: () => {},
+      },
+      fetch: async (_url, init) => {
+        if (init.headers.Authorization === 'Bearer old') {
+          await new Promise<void>((resolve) => (releaseOld = resolve))
+          return { status: 401, json: async () => ({}) }
+        }
+        return {
+          status: 200,
+          json: async () => ({ balance_infos: [{ currency: 'USD', total_balance: '5' }] }),
+        }
+      },
+    })
+    const first = host.read()
+    await Bun.sleep(0)
+    const changed = host.connect('deepseek', true, 'new')
+    await Bun.sleep(5)
+    releaseOld()
+    await first
+    const row = (await changed).find((a) => a.provider === 'deepseek')!
+    expect(row).toMatchObject({ state: 'ok', balance: { remaining: 5 } })
+    // The old key's late answer does not replace the new one's.
+    expect((await host.read()).find((a) => a.provider === 'deepseek')!.state).toBe('ok')
+  })
+
+  test('a renewal that fails keeps the last good figures', async () => {
+    let at = NOW
+    const ctx = setup({ now: () => at, findCli: () => '/bin/tool' })
+    write(join(ctx.home, '.claude', '.credentials.json'), {
+      claudeAiOauth: { accessToken: 'tok', expiresAt: NOW + 60_000 },
+    })
+    ctx.replies.set('api.anthropic.com', { status: 200, body: { seven_day: { utilization: 40 } } })
+    const limits = ctx.host()
+    await limits.read()
+    at = NOW + 3_600_000
+    expect(
+      (await limits.read({ refresh: true })).find((a) => a.provider === 'claude')
+    ).toMatchObject({ state: 'expired', stale: true })
+    const after = (await limits.renew('claude')).find((a) => a.provider === 'claude')!
+    expect(after).toMatchObject({ state: 'expired', stale: true })
+    expect(after.windows.map((window) => window.usedPercent)).toEqual([40])
+  })
+
+  test('signing in to another account drops the figures of the one before', async () => {
+    const ctx = setup()
+    const signIn = (user: string) =>
+      write(join(ctx.home, '.codex', 'auth.json'), {
+        tokens: { access_token: user, id_token: jwt({ sub: user }) },
+      })
+    signIn('user-a')
+    ctx.replies.set('chatgpt.com', {
+      status: 200,
+      body: { rate_limit: { primary_window: { used_percent: 100, limit_window_seconds: 18_000 } } },
+    })
+    const limits = ctx.host()
+    await limits.read()
+    // The spent account is swapped for another, whose first read fails.
+    signIn('user-b')
+    ctx.replies.set('chatgpt.com', { status: 503 })
+    const failed = (await limits.read()).find((a) => a.provider === 'codex')!
+    expect(failed).toMatchObject({ state: 'error', windows: [] })
+    expect(ctx.requests.at(-1)!.headers.Authorization).toBe('Bearer user-b')
+    // A restart checks the account of a saved reading too.
+    signIn('user-a')
+    expect((await ctx.host().read()).find((a) => a.provider === 'codex')!.windows).toEqual([])
+    expect(ctx.requests.at(-1)!.headers.Authorization).toBe('Bearer user-a')
+  })
+
   test('every OpenCode key is tried; when none is accepted the row says so and takes a new key', async () => {
     const tried: string[] = []
     const accepted = new Set<string>()
@@ -754,6 +868,16 @@ describe('the host', () => {
     expect(requests[0]!.headers.Authorization).toBe('Bearer pasted')
     await host().connect('opencode', true, null)
     expect(keys.has('opencode')).toBe(false)
+  })
+
+  test('a refused pasted Cursor cookie asks for a new cookie, not for the Cursor app', async () => {
+    const ctx = setup()
+    ctx.keys.set('cursor', 'user_1%3A%3Atoken')
+    ctx.replies.set('cursor.com', { status: 401 })
+    expect((await ctx.host().read()).find((a) => a.provider === 'cursor')).toMatchObject({
+      state: 'expired',
+      message: 'Paste a new cursor.com session cookie',
+    })
   })
 
   test('Cursor builds its session cookie from the app token', async () => {
@@ -1077,6 +1201,122 @@ describe('API credit and token-plan providers', () => {
     } finally {
       network.mockRestore()
     }
+  })
+
+  test('MiniMax: the documented reply gives the 5-hour and weekly windows', () => {
+    const pool = {
+      model_name: 'general',
+      current_interval_used_percent: '8%',
+      current_interval_total_percent: '100%',
+      current_interval_status: 1,
+      remains_time: 1_553_506,
+      current_weekly_used_percent: '19%',
+      current_weekly_total_percent: '100%',
+      current_weekly_status: 1,
+      weekly_end_time: NOW + 544_690_664,
+      weekly_remains_time: 544_690_664,
+    }
+    const reply = (over: object) => ({
+      model_remains: [{ ...pool, ...over }],
+      base_resp: { status_code: 0, status_msg: 'success' },
+    })
+    const windows = (over: object) =>
+      parseMiniMaxUsage(reply(over), NOW).windows.map((w) => [w.label, w.usedPercent, w.resetsAt])
+    const weekly = ['Week', 19, new Date(NOW + 544_690_664).toISOString()]
+    // `remains_time` counts milliseconds.
+    expect(windows({})).toEqual([['5-hour', 8, new Date(NOW + 1_553_506).toISOString()], weekly])
+    // Status 3: that window has no limit.
+    expect(windows({ current_interval_status: 3 })).toEqual([weekly])
+  })
+
+  test('MiniMax: a refused key and a key with no plan say so, though the reply is a 200', () => {
+    expect(parseMiniMaxUsage({ base_resp: { status_code: 1016 } }, NOW)).toMatchObject({
+      state: 'expired',
+      message: 'MiniMax no longer accepts this key',
+    })
+    expect(
+      parseMiniMaxUsage({ model_remains: null, base_resp: { status_code: 0 } }, NOW)
+    ).toMatchObject({ state: 'error', message: 'No MiniMax token plan on this key' })
+  })
+
+  test('MiniMax: a refused key does not stop the next one from being read', async () => {
+    const home = tempDir()
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      home,
+      platform: 'linux',
+      env: { MINIMAX_API_KEY: 'good' },
+      now: () => NOW,
+      findCli: () => undefined,
+      keys: { get: (p) => (p === 'minimax' ? 'bad' : undefined), set: () => {}, delete: () => {} },
+      fetch: async (_url, init) => ({
+        status: 200,
+        json: async () =>
+          init.headers.Authorization === 'Bearer good'
+            ? { model_remains: [{ current_weekly_used_percent: '19%' }] }
+            : { base_resp: { status_code: 1016 } },
+      }),
+    })
+    const row = (await host.read()).find((a) => a.provider === 'minimax')!
+    expect(row).toMatchObject({ state: 'ok', windows: [{ label: 'Week', usedPercent: 19 }] })
+  })
+
+  test('DeepSeek shows the currency that holds money when the dollar balance is empty', () => {
+    expect(
+      parseDeepSeekBalance({
+        balance_infos: [
+          { currency: 'CNY', total_balance: '100.00' },
+          { currency: 'USD', total_balance: '0.00' },
+        ],
+      }).balance
+    ).toEqual({ remaining: 100, currency: 'CNY' })
+  })
+
+  test('an accepted OpenRouter key that may not read credits is not called refused', async () => {
+    const home = tempDir()
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => NOW,
+      findCli: () => undefined,
+      keys: { get: (p) => (p === 'openrouter' ? 'k' : undefined), set: () => {}, delete: () => {} },
+      fetch: async (url) =>
+        url.endsWith('/credits')
+          ? { status: 403, json: async () => ({}) }
+          : { status: 200, json: async () => ({ data: { limit: null, usage: 3 } }) },
+    })
+    expect((await host.read()).find((a) => a.provider === 'openrouter')).toMatchObject({
+      state: 'error',
+      message: 'Reading credits needs an OpenRouter management key',
+    })
+  })
+
+  test('a provider key is sent with redirects refused', async () => {
+    const home = tempDir()
+    const redirects: unknown[] = []
+    const stub = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _url: string,
+      init?: RequestInit
+    ) => {
+      redirects.push(init?.redirect)
+      return Response.json({ balance: 1 })
+    }) as unknown as typeof fetch)
+    try {
+      const host = createUsageLimitsHost({
+        stateDir: join(home, 'usage'),
+        home,
+        platform: 'linux',
+        env: {},
+        findCli: () => undefined,
+        keys: { get: (p) => (p === 'kilo' ? 'k' : undefined), set: () => {}, delete: () => {} },
+      })
+      await host.read()
+    } finally {
+      stub.mockRestore()
+    }
+    expect(redirects).toEqual(['error'])
   })
 
   test('does not read harness auth files or provider environment values before Connect', async () => {

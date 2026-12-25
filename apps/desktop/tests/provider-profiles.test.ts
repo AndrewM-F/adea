@@ -351,4 +351,44 @@ describe('usage limits per account', () => {
       'ChatGPT (B)',
     ])
   })
+
+  test('an account is counted by a row that shows it, not by one that is off or has no figures', () => {
+    const base = {
+      provider: 'claude' as const,
+      kind: 'subscription' as const,
+      family: 'claude',
+      label: 'Claude',
+      source: 's',
+      detected: true,
+      connected: true,
+      needsConsent: false,
+      acceptsKey: false,
+      hasKey: false,
+      state: 'ok' as const,
+      windows: [{ id: 'week', label: 'Week', usedPercent: 10 }],
+      identity: 'verified' as const,
+      accountKey: 'k',
+    }
+    const home = { ...base, profileId: 'b', profileLabel: 'Home' }
+    // The first row is turned off: the second is the only one Home can show.
+    expect(
+      markSameAccounts([
+        {
+          ...base,
+          profileId: 'a',
+          profileLabel: 'Work',
+          connected: false,
+          state: 'off',
+          windows: [],
+        },
+        home,
+      ]).map((row) => row.sameAccountAs)
+    ).toEqual([undefined, undefined])
+    // The first row's sign-in expired with nothing kept: the second still has the figures.
+    expect(
+      markSameAccounts([{ ...base, state: 'expired', windows: [] }, home]).map(
+        (row) => row.sameAccountAs
+      )
+    ).toEqual(['Claude (Home)', undefined])
+  })
 })

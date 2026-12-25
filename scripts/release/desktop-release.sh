@@ -219,18 +219,6 @@ publish_arch() { # <tag> <channel>
   say "AUR: $result"
 }
 
-# Build and publish the package and repository database for a release the feed now serves.
-publish_pacman_repo() { # <tag>
-  local framework_dir result
-  framework_dir=$(cd "$(dirname "$cli")/.." && pwd)
-  if [ ! -f "$framework_dir/ci/pacman-repo.sh" ]; then
-    say "pacman: the installed framework has no pacman-repo.sh; skipping until the pin is bumped"
-    return 0
-  fi
-  result=$(bash "$framework_dir/ci/pacman-repo.sh" "$1" "$cli")
-  say "pacman: $result"
-}
-
 if [ "$channel" = stable ]; then
   result=$(bun "$cli/release-promote-cli.js" --local release-config.json "$out")
   say "promotion: $result"
@@ -245,10 +233,9 @@ if [ "$channel" = stable ]; then
   [ -n "$dry" ] || bun "$cli/release-finalize-cli.js" --local release-config.json "$tag"
   upload live
   if [ -n "$dry" ]; then
-    say "dry run: nothing published to the AUR or the pacman repository"
+    say "dry run: nothing published to the AUR"
   elif [ "$platform" = linux-x64 ]; then
     publish_arch "$tag" stable
-    publish_pacman_repo "$tag"
   fi
   exit 0
 fi
@@ -272,10 +259,9 @@ if [ "$channel" = advance ]; then
   merge_held_live "${dirs[@]}" || exit 1
   upload live
   if [ -n "$dry" ]; then
-    say "dry run: nothing published to the AUR or the pacman repository"
+    say "dry run: nothing published to the AUR"
   elif [ "$platform" = linux-x64 ]; then
     publish_arch "$tag" daily
-    publish_pacman_repo "$tag"
   fi
   RELEASE_NOTES="$gate/downloads.md" link_release "$tag"
   say "advanced the Daily to $tag"
@@ -386,6 +372,5 @@ fi
 upload live
 if [ "$platform" = linux-x64 ]; then
   publish_arch "$tag" daily
-  publish_pacman_repo "$tag"
 fi
 link_release "$tag"

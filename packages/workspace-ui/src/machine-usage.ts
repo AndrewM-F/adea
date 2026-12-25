@@ -16,6 +16,7 @@ import {
   parsePeerUsageSnapshot,
   type PeerUsageAccount,
   type PeerUsageSnapshot,
+  type PeerUsageWindow,
 } from '@adea-ai/types/peer-usage-limits'
 
 import type { MachineUsage, UsageLimitAccount } from './platform'
@@ -45,8 +46,15 @@ const MESSAGES: Partial<Record<PeerUsageAccount['state'], string>> = {
   error: 'Could not be read there',
 }
 
+/** A window that reset since it was read shows as unused, as this machine's own do. */
+const resetPassed = (window: PeerUsageWindow, now: number): PeerUsageWindow => {
+  if (!window.resetsAt || Date.parse(window.resetsAt) >= now) return window
+  const { resetsAt: _passed, ...rest } = window
+  return { ...rest, usedPercent: 0 }
+}
+
 /** A row another machine reported, as the pane draws it: read only, with nothing to change. */
-function accountOf(account: PeerUsageAccount): UsageLimitAccount {
+function accountOf(account: PeerUsageAccount, now: number): UsageLimitAccount {
   const message = MESSAGES[account.state]
   return {
     provider: account.provider,
@@ -62,7 +70,7 @@ function accountOf(account: PeerUsageAccount): UsageLimitAccount {
     state: account.state,
     ...(account.plan ? { plan: account.plan } : {}),
     ...(message ? { message } : {}),
-    windows: account.windows,
+    windows: account.windows.map((window) => resetPassed(window, now)),
     ...(account.balance ? { balance: account.balance } : {}),
     ...(account.fetchedAt ? { fetchedAt: account.fetchedAt } : {}),
     ...(account.stale ? { stale: true } : {}),
@@ -136,7 +144,7 @@ export function createMachineUsageReader(input: {
       ...base,
       status: current ? 'current' : 'stale',
       observedAt: snapshot.observedAt,
-      accounts: snapshot.accounts.map(accountOf),
+      accounts: snapshot.accounts.map((account) => accountOf(account, now())),
     }
   }
 

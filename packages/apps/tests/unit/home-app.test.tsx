@@ -328,6 +328,32 @@ test('Usage left draws one centered semicircle per subscription, switches to bar
   expect(readHomeSettings(() => localStorage).usageView).toBe('gauges')
 })
 
+test('Usage left with subscriptions and API credits is one list, and counts only what it hides', async () => {
+  const usage = [
+    { id: 'claude', label: 'Claude · Week', kind: 'subscription' as const, percentLeft: 40 },
+    ...['DeepSeek', 'OpenRouter', 'Moonshot AI', 'Kilo'].map((label) => ({
+      id: label,
+      label,
+      kind: 'api_credits' as const,
+      balanceLabel: '$5.00',
+    })),
+  ]
+  localStorage.setItem(
+    HOME_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ ...defaultHomeSettings, usageView: 'bars' })
+  )
+  dispose = render(() => <Home data={{ usage }} />, document.body)
+  await settle()
+  const widget = card('usage')!
+  // Home measures and fits the rows of one list per card: a second one would never be measured.
+  expect(widget.querySelectorAll('[data-home-list]')).toHaveLength(1)
+  const rows = [...widget.querySelectorAll('[data-home-row]')]
+  expect(rows).toHaveLength(5)
+  const out = rows.filter((row) => row.getAttribute('aria-hidden') === 'true').length
+  expect(out).toBe(2)
+  expect(widget.textContent).toContain(`+${out}`)
+})
+
 test('rows draw a state dot, a reference and a figure, and the header opens the widget’s view', async () => {
   const opened: string[] = []
   dispose = render(

@@ -19,14 +19,28 @@ function open(): Promise<IDBDatabase> {
 
 async function run<T>(
   mode: IDBTransactionMode,
-  action: (store: IDBObjectStore) => IDBRequest<T>
+  action: (store: IDBObjectStore) => IDBRequest<T>,
+  signal?: AbortSignal
 ): Promise<T> {
   const db = await open()
   try {
+    signal?.throwIfAborted()
     return await new Promise<T>((resolve, reject) => {
-      const request = action(db.transaction(STORE, mode).objectStore(STORE))
-      request.addEventListener('success', () => resolve(request.result))
+      const transaction = db.transaction(STORE, mode)
+      const request = action(transaction.objectStore(STORE))
       request.addEventListener('error', () => reject(request.error))
+      // A write that finds no room succeeds as a request and then fails to commit.
+      const stop = () => transaction.abort()
+      signal?.addEventListener('abort', stop)
+      transaction.addEventListener('complete', () => {
+        // A finished transaction throws when it is aborted.
+        signal?.removeEventListener('abort', stop)
+        resolve(request.result)
+      })
+      transaction.addEventListener('abort', () => {
+        signal?.removeEventListener('abort', stop)
+        reject(signal?.aborted ? signal.reason : transaction.error)
+      })
     })
   } finally {
     db.close()
@@ -43,8 +57,9 @@ export async function readHomeUpload(): Promise<Blob | undefined> {
   }
 }
 
-export async function writeHomeUpload(blob: Blob): Promise<void> {
-  await run('readwrite', (store) => store.put(blob, KEY))
+/** Keeps `blob` as the upload; `signal` ends the write and leaves the one from before. */
+export async function writeHomeUpload(blob: Blob, signal?: AbortSignal): Promise<void> {
+  await run('readwrite', (store) => store.put(blob, KEY), signal)
 }
 
 export async function clearHomeUpload(): Promise<void> {

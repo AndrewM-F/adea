@@ -1,3 +1,4 @@
+import { messageStatusText } from '@adea-ai/api-client'
 import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 
 import type { LeadTurnRuntimeState } from '../../../../../packages/api-client/src/lead-turns'
@@ -244,7 +245,7 @@ function transcript(events: readonly RuntimeEvent[]) {
   return lines
 }
 
-const CHAT_TEXT_PART = HOME_BACKUP_TEXT_LIMIT / 2
+const CHAT_TEXT_PART = 64 * 1024
 
 /** A long answer becomes several messages. Redacted first: a cut must never split a secret. */
 function textParts(whole: string): string[] {
@@ -389,7 +390,12 @@ export function createHomeBackup(options: HomeBackupOptions) {
             sender: row.sender.kind,
             // An answer has a seal of its own kind. The copy is sealed again as ordinary text.
             field: row.bodySealed?.field === 'prompt' ? 'prompt' : 'body',
-            body: row.bodySealed && !row.deleted ? await options.open(row.bodySealed) : null,
+            // A recorded status has no sealed body; the copy keeps it in the words it is shown in.
+            body: row.deleted
+              ? null
+              : row.bodySealed
+                ? await options.open(row.bodySealed)
+                : row.bodyStatus && messageStatusText(row.bodyStatus),
           })
         }
         // A chat Roam can't read now is left out and counted, never silently missing.
@@ -516,6 +522,15 @@ export function createHomeBackup(options: HomeBackupOptions) {
           else store.insertChannel(row)
         }
         for (const message of restored) store.insertRestoredMessage(message)
+        // Restored conversations are history: none of them is news to the person.
+        for (const { id: channelId } of data.channels)
+          store.saveReadState({
+            channelId,
+            lastReadSequence: store.latestSequence(channelId),
+            manuallyUnread: false,
+            readAt: null,
+            updatedAt: null,
+          })
         for (const row of data.turns)
           store.insertLeadTurn({
             channelId: row.channelId,

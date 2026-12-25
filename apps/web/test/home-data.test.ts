@@ -357,6 +357,15 @@ describe('subscription usage on Home', () => {
     ])
   })
 
+  test('a window about to reset says a minute, never zero', () => {
+    const resetsAt = new Date(NOW + 20_000).toISOString()
+    const [row] = limitUsage(
+      [account({ windows: [{ id: '5h', label: '5-hour', usedPercent: 50, resetsAt }] })],
+      NOW
+    )
+    expect(row!.resets).toBe('5-hour 50% left, resets in 1 min')
+  })
+
   test('connected subscriptions fill the widget; none leaves its Connect state', () => {
     const limits = [account({ windows: [{ id: '5h', label: '5-hour', usedPercent: 50 }] })]
     expect(homeData({ limits }).usage).toHaveLength(1)

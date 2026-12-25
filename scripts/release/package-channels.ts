@@ -230,7 +230,7 @@ const DESTINATIONS: Record<ChannelId, { publisher: string; credential?: string |
     credential: 'ADEA_PACKAGING_GPG_KEY_B64',
   },
   pacman: {
-    publisher: 'release lane: publish_pacman_repo in scripts/release/desktop-release.sh',
+    publisher: 'linux-package-feeds job: scripts/release/linux-package-feeds.sh',
     credential: 'ADEA_PACKAGING_GPG_KEY_B64',
   },
   aur: {
@@ -318,9 +318,8 @@ export function publishPlanEffect(
         if (summary.phase !== 'published-stable')
           blockedBy.push('the catalog takes only a published Stable')
       }
-      if (channel.id === 'pacman' || channel.id === 'aur')
-        blockedBy.push('published by the release lane, not this script')
-      if (channel.id === 'apt' || channel.id === 'rpm')
+      if (channel.id === 'aur') blockedBy.push('published by the release lane, not this script')
+      if (channel.id === 'apt' || channel.id === 'rpm' || channel.id === 'pacman')
         blockedBy.push('published by the linux-package-feeds job, not this script')
       if (env.ADEA_CHANNELS_PUBLISH !== '1') blockedBy.push('ADEA_CHANNELS_PUBLISH is not 1')
       const credentials = [destination.credential ?? []].flat()

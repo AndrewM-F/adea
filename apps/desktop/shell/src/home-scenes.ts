@@ -4,7 +4,15 @@
 // this server for `/home/<scene>.webp`. The first request downloads that one file from the cloud
 // origin the build targets, checks it, and keeps it on this device; later requests read the copy.
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { join } from 'node:path'
 
 import { downloadToFile } from './app-packages/fetch'
@@ -13,6 +21,7 @@ export const HOME_SCENES_FILE = 'home-scenes.json'
 /** Longest one scene may take to download; the route's idle timeout must outlast it. */
 export const HOME_SCENE_TIMEOUT_MS = 120_000
 
+const PARTIAL = '.partial'
 const ROUTE = /^\/home\/([a-z0-9-]+\.webp)$/
 
 /** The scenes a client build left out, by file name. */
@@ -27,6 +36,16 @@ function readSceneList(clientRoot: string): HomeSceneList {
   }
 }
 
+/** Clears downloads that a quit cut short; a new one starts from nothing under a new name. */
+function clearPartials(directory: string): void {
+  try {
+    for (const name of readdirSync(directory))
+      if (name.endsWith(PARTIAL)) rmSync(join(directory, name), { force: true })
+  } catch {
+    // No scene was ever downloaded, or the folder cannot be read: scenes still work without this.
+  }
+}
+
 const kept = (path: string, bytes: number) => existsSync(path) && statSync(path).size === bytes
 
 export function createHomeScenes(options: {
@@ -37,12 +56,13 @@ export function createHomeScenes(options: {
   fetch?: typeof fetch
 }) {
   const scenes = readSceneList(options.clientRoot)
+  clearPartials(options.directory)
   const downloads = new Map<string, Promise<void>>()
 
   const download = async (name: string, path: string) => {
     const scene = scenes[name]!
     mkdirSync(options.directory, { recursive: true, mode: 0o700 })
-    const partial = join(options.directory, `.${randomUUID()}.partial`)
+    const partial = join(options.directory, `.${randomUUID()}${PARTIAL}`)
     try {
       const result = await downloadToFile(`${options.origin}/home/${name}`, partial, {
         fetch: options.fetch,

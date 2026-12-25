@@ -74,6 +74,14 @@ test('a scene downloads once, for every window that asks, and is kept', async ()
   expect(offline.asked).toEqual([])
 })
 
+test('a download the last run left halfway is cleared, and kept scenes stay', () => {
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, '.0b2c.partial'), 'half')
+  writeFileSync(join(directory, 'abc.webp'), LOOP)
+  open(() => new Response(LOOP))
+  expect(readdirSync(directory)).toEqual(['abc.webp'])
+})
+
 test('a failed, changed or oversized download answers 503, keeps nothing and can be tried again', async () => {
   leaveOutHomeScenes(clientRoot)
   const answers: (() => Response | Promise<Response>)[] = [

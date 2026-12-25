@@ -1678,7 +1678,7 @@ linux-package-feeds:
     - when: never
   before_script:
     - !reference [.adea-linux-tmp, script]
-    - dnf -y -q install awscli2 createrepo_c dpkg git-core gnupg2 libatomic rpm-build rpm-sign tar unzip xz zstd
+    - dnf -y -q install awscli2 createrepo_c dpkg fakeroot git-core gnupg2 libatomic pacman rpm-build rpm-sign tar unzip xz zstd
     - '"$MISE_INSTALL_PATH" --version 2>/dev/null | grep -q "^${MISE_VERSION#v} " || curl -fsSL https://mise.run | sh'
     - export PATH="$(dirname "$MISE_INSTALL_PATH"):$PATH"
     - mise install --yes node bun
@@ -1695,6 +1695,8 @@ linux-package-feeds:
     paths:
       - linux-package-feeds/upload-plan-*.json
       - linux-package-feeds/rpmbuild.log
+      - linux-package-feeds/makepkg.log
+      - linux-package-feeds/arch/adea/x86_64/adea.db*
       - linux-package-feeds/apt/adea/dists/
       - linux-package-feeds/rpm/adea/stable/x86_64/repodata/
 

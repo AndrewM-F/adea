@@ -127,6 +127,56 @@ describe('Pi Roam chats in the Home backup', () => {
     ).toEqual(['said as prompt', 'said as answer', 'said as conclusion:job'])
   })
 
+  test('a message longer than most is copied whole', async () => {
+    const source = home()
+    await source.run('restore', (await home(roam({ old: SAID }).access).run('export')).file)
+    const { channels, messages } = source.store.homeBackupRows(WORKSPACE, 100)
+    const fresh = home()
+    fresh.store.insertChannel(channels[0]!)
+    // Short paths grow when they are redacted, so the copy holds more than was written.
+    const long = 'see /a '.repeat(20_000)
+    fresh.store.insertRestoredMessage({
+      ...messages[0]!,
+      bodySealed: { field: 'body', value: long } as never,
+    })
+    const target = home()
+    await target.run('restore', (await fresh.run('export')).file)
+    const [kept] = target.store.homeBackupRows(WORKSPACE, 100).messages
+    expect((kept!.bodySealed as unknown as { value: string }).value).toBe(
+      long.replaceAll('/a', '[private path]')
+    )
+  })
+
+  test('more messages than a copy holds says so, not that a passphrase is wrong', async () => {
+    const many = (count: number): RoamExcerpt[] =>
+      Array.from({ length: count }, (_, at) => ({ entry: at + 1, role: 'user', text: 'hi' }))
+    const access: RoamHistoryAccess = {
+      ...roam({ a: [], b: [] }).access,
+      transcript: async () => ({ excerpts: many(6_000), next: 6_000, more: false }),
+    }
+    await expect(home(access).run('export')).rejects.toMatchObject({ code: 'too_large' })
+  })
+
+  test('how a helper of the lead ended comes back in words', async () => {
+    const source = home()
+    await source.run('restore', (await home(roam({ old: SAID }).access).run('export')).file)
+    const { channels, messages } = source.store.homeBackupRows(WORKSPACE, 100)
+    const fresh = home()
+    fresh.store.insertChannel(channels[0]!)
+    const { sequence: _s, version: _v, deleted: _d, ...child } = messages[1]!
+    fresh.store.appendMessage({
+      ...child,
+      bodySealed: null,
+      bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'completed' },
+    })
+    const target = home()
+    await target.run('restore', (await fresh.run('export')).file)
+    const [kept] = target.store.homeBackupRows(WORKSPACE, 100).messages
+    expect((kept!.bodySealed as unknown as { value: string } | null)?.value).toBe(
+      'Child researcher completed.'
+    )
+  })
+
   test('a long answer is kept whole, and a secret across the cut is still redacted', async () => {
     const long = `${'word '.repeat(13_105)}sk-live_abcdefgh1234 ${'tail '.repeat(20_000)}end`
     const source = roam({ a: [{ entry: 1, role: 'assistant', text: long, at: AT }] }, 1)
@@ -168,6 +218,29 @@ describe('Pi Roam chats in the Home backup', () => {
     ])
     const off = roamHistoryOf(() => undefined, chats)
     await expect(off.transcript('idle', 0)).rejects.toThrow('ROAM_OFF')
+  })
+
+  test('restored conversations are read history, not news', async () => {
+    const { file } = await home(roam({ a: SAID }).access).run('export')
+    const fresh = home()
+    await fresh.run('restore', file)
+    const { lastReadSequence } = fresh.store.readState('a')
+    expect(fresh.store.unreadCount('a', lastReadSequence, 100)).toBe(0)
+  })
+
+  test('a restore that stops halfway leaves an empty Home that takes the backup again', async () => {
+    const { file } = await home(roam({ a: SAID, b: SAID }).access).run('export')
+    const fresh = home()
+    const { insertRestoredMessage } = fresh.store
+    let written = 0
+    fresh.store.insertRestoredMessage = function (message) {
+      if ((written += 1) === 4) throw new Error('disk')
+      insertRestoredMessage.call(this, message)
+    }
+    await expect(fresh.run('restore', file)).rejects.toThrow('disk')
+    expect(fresh.store.hasHomeBackupData(WORKSPACE)).toBe(false)
+    fresh.store.insertRestoredMessage = insertRestoredMessage
+    expect(await fresh.run('restore', file)).toEqual({ conversations: 2, sessions: 0 } as never)
   })
 
   test('a Home that already has Roam chats refuses a restore', async () => {

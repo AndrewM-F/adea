@@ -94,7 +94,7 @@ test('the check rejects drift between the policies', async () => {
       'apt: commands must use HTTPS',
     ],
     [
-      (p) => void ((p.release.archPackage as { channel: string }).channel = 'stable'),
+      (p) => void ((p.release.archPackage as { channel: string }).channel = 'daily'),
       'pacman: track differs from archPackage.channel',
     ],
     [

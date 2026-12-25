@@ -3,7 +3,7 @@ import { useWidgetFrame } from '@adea-ai/app-sdk/shell'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { homeUsageSections, homeUsageShown } from '@adea-ai/workspace-ui/home-settings'
+import { homeUsageSections } from '@adea-ai/workspace-ui/home-settings'
 import {
   Empty,
   GAUGE_GRID,
@@ -19,6 +19,13 @@ import { createMemo, For, Show } from 'solid-js'
 
 import '../services'
 
+/** One line of the card: a row of gauges, or one bar. */
+type UsageRow = Readonly<{
+  items: readonly (HomeUsage | undefined)[]
+  /** The first API credits row, under the subscriptions. */
+  divided: boolean
+}>
+
 /** Home's Usage left card: how much of each subscription and API credit is left. */
 export function UsageWidget() {
   const home = useService('home')
@@ -27,9 +34,25 @@ export function UsageWidget() {
   const usage = () => home?.data?.usage
   const gauges = () => (store?.settings().usageView ?? 'gauges') === 'gauges'
   const openProviders = () => home?.open('providers')
-  /** Gauges pack a row each; bars take one row per account. */
+  const sections = createMemo(() => homeUsageSections(usage() ?? []))
+  const bars = (credits: boolean) =>
+    (usage() ?? []).flatMap((item) => ((item.kind === 'api_credits') === credits ? [[item]] : []))
+  /**
+   * Subscriptions, then API credits: gauges pack a row each, bars take one row per account. One
+   * list, since Home measures and fits the rows of a card's first list only.
+   */
+  const rows = createMemo((): readonly UsageRow[] => {
+    const subscriptions = gauges() ? sections().subscriptions : bars(false)
+    const credits = gauges() ? sections().apiCredits : bars(true)
+    return [...subscriptions, ...credits].map((items, index) => ({
+      items,
+      divided: index > 0 && index === subscriptions.length,
+    }))
+  })
   const shown = () =>
-    homeUsageShown(store?.settings().usageView ?? 'gauges', usage() ?? [], frame.rows())
+    rows()
+      .slice(0, frame.rows())
+      .reduce((count, row) => count + row.items.filter(Boolean).length, 0)
   frame.header(() => ({
     hidden: hiddenItems(usage()?.length ?? 0, shown()),
     opens: 'Providers',
@@ -68,15 +91,19 @@ export function UsageWidget() {
         </div>
       }
     >
-      {(accounts) => {
-        const sections = createMemo(() => homeUsageSections(accounts()))
-        const hasBoth = () =>
-          sections().subscriptions.length > 0 && sections().apiCredits.length > 0
-        const renderGaugeGrid = (rows: readonly (readonly (HomeUsage | undefined)[])[]) => (
-          <RowList items={rows} visible={frame.rows()} gap="tight">
-            {(row) => (
+      <RowList items={rows()} visible={frame.rows()} gap={gauges() ? 'tight' : 'loose'}>
+        {(row) => (
+          <>
+            <Show when={row.divided}>
+              {/* The bars' own gap is the wider one, so only gauges add to it. */}
+              <hr class={cn('mb-2 border-border/60', { 'mt-1': gauges() })} />
+            </Show>
+            <Show
+              when={gauges()}
+              fallback={<For each={row.items}>{(item) => item && UsageBarRow(item)}</For>}
+            >
               <div class={cn('grid gap-2', GAUGE_GRID[sections().columns])}>
-                <For each={row}>
+                <For each={row.items}>
                   {(gauge) => (
                     <Show when={gauge} fallback={<span aria-hidden="true" />}>
                       {(item) => <UsageGauge usage={item()} onOpen={openProviders} />}
@@ -84,52 +111,10 @@ export function UsageWidget() {
                   )}
                 </For>
               </div>
-            )}
-          </RowList>
-        )
-        return (
-          <Show
-            when={gauges()}
-            fallback={
-              <div class="flex flex-col gap-1">
-                <Show when={sections().subscriptions.length > 0}>
-                  <RowList
-                    items={accounts().filter((item) => item.kind !== 'api_credits')}
-                    visible={frame.rows()}
-                    gap="loose"
-                  >
-                    {UsageBarRow}
-                  </RowList>
-                </Show>
-                <Show when={hasBoth()}>
-                  <hr class="my-1 border-border/60" />
-                </Show>
-                <Show when={sections().apiCredits.length > 0}>
-                  <RowList
-                    items={accounts().filter((item) => item.kind === 'api_credits')}
-                    visible={frame.rows()}
-                    gap="loose"
-                  >
-                    {UsageBarRow}
-                  </RowList>
-                </Show>
-              </div>
-            }
-          >
-            <div class="flex flex-col gap-1">
-              <Show when={sections().subscriptions.length > 0}>
-                {renderGaugeGrid(sections().subscriptions)}
-              </Show>
-              <Show when={hasBoth()}>
-                <hr class="my-1 border-border/60" />
-              </Show>
-              <Show when={sections().apiCredits.length > 0}>
-                {renderGaugeGrid(sections().apiCredits)}
-              </Show>
-            </div>
-          </Show>
-        )
-      }}
+            </Show>
+          </>
+        )}
+      </RowList>
     </Show>
   )
 }

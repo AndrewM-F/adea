@@ -483,6 +483,8 @@ export function parseCodexUsage(body: unknown, now: number): Reading {
 /** A Codex session log's `token_count` event (`payload.rate_limits`). */
 export function parseCodexRateLimits(limits: unknown, now: number): UsageLimitWindow[] {
   if (!isObject(limits)) return []
+  // Codex also logs separately metered limits (one model's own); a missing id is the plan's.
+  if (typeof limits.limit_id === 'string' && limits.limit_id !== 'codex') return []
   const keys = { seconds: ['window_seconds'], minutes: ['window_minutes'] }
   return [
     codexWindow(limits.primary, '5-hour', now, keys),
@@ -632,9 +634,46 @@ export function parseAntigravityUsage(body: unknown): Reading {
   return { state: 'ok', windows }
 }
 
-/** https://api.minimax.io/backend/account/token_plan/remains_percent */
+/**
+ * https://api.minimax.io/backend/account/token_plan/remains_percent, as documented at
+ * platform.minimax.io/docs/m-plan/usage-rules: `model_remains[0]` holds the 5-hour and weekly
+ * windows, percents as `"8%"` and times in milliseconds; a refused key is a 200 with its code.
+ */
 export function parseMiniMaxUsage(body: unknown, now: number): Reading {
   if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  if (isObject(body.base_resp) && numberOf(body.base_resp.status_code) === 1016)
+    return { state: 'expired', message: 'MiniMax no longer accepts this key', windows: [] }
+  const pool = Array.isArray(body.model_remains) ? body.model_remains.find(isObject) : undefined
+  if (pool) {
+    const lane = (id: string, label: string, key: string, end: string, left: string) => {
+      const percent = (value: unknown) =>
+        numberOf(typeof value === 'string' ? value.replace('%', '') : value)
+      const used = percent(pool[`current_${key}_used_percent`])
+      // Status 3: this plan has no such limit.
+      if (used === undefined || numberOf(pool[`current_${key}_status`]) === 3) return []
+      const total = percent(pool[`current_${key}_total_percent`]) || 100
+      const remaining = numberOf(pool[left])
+      const resetsAt =
+        isoOf(pool[end]) ??
+        (remaining !== undefined ? new Date(now + remaining).toISOString() : undefined)
+      return [
+        {
+          id,
+          label,
+          usedPercent: clampPercent((used / total) * 100),
+          ...(resetsAt ? { resetsAt } : {}),
+        },
+      ]
+    }
+    return {
+      state: 'ok',
+      plan: 'Token Plan',
+      windows: [
+        ...lane('5h', '5-hour', 'interval', 'end_time', 'remains_time'),
+        ...lane('week', 'Week', 'weekly', 'weekly_end_time', 'weekly_remains_time'),
+      ],
+    }
+  }
   const data = isObject(body.data) ? body.data : body
   const remains = numberOf(
     first(data, ['remains_percent', 'remaining_percent', 'remain_percent', 'remains'])
@@ -642,7 +681,7 @@ export function parseMiniMaxUsage(body: unknown, now: number): Reading {
   if (remains === undefined)
     return { state: 'error', message: 'No MiniMax token plan on this key', windows: [] }
   const usedPercent = clampPercent(Math.round((100 - remains) * 10) / 10)
-  const resetAfter = numberOf(first(data, ['reset_in_seconds', 'remains_time']))
+  const resetAfter = numberOf(data.reset_in_seconds)
   const resetsAt =
     isoOf(first(data, ['reset_time', 'resets_at', 'end_time'])) ??
     (resetAfter !== undefined ? new Date(now + resetAfter * 1000).toISOString() : undefined)
@@ -664,7 +703,10 @@ export function parseMiniMaxUsage(body: unknown, now: number): Reading {
 export function parseDeepSeekBalance(body: unknown): Reading {
   if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
   const infos = Array.isArray(body.balance_infos) ? body.balance_infos.filter(isObject) : []
-  const picked = infos.find((entry) => entry.currency === 'USD') ?? infos[0]
+  const usd = infos.find((entry) => entry.currency === 'USD')
+  const funded = (entry: Json | undefined) => (numberOf(entry?.total_balance) ?? 0) > 0
+  // Dollars first, unless they are empty and another currency still holds money.
+  const picked = funded(usd) ? usd : (infos.find(funded) ?? usd ?? infos[0])
   if (!picked) return { state: 'error', message: 'DeepSeek returned no balance', windows: [] }
   const total = numberOf(picked.total_balance)
   const currency = typeof picked.currency === 'string' && picked.currency ? picked.currency : 'USD'
@@ -798,7 +840,13 @@ type Cached = {
   failures?: number
   /** The last `ok` reading, while the latest is not. */
   good?: Good
+  /** The verified account the figures belong to, where the provider's ids say. */
+  accountKey?: string
 }
+
+/** Whether a kept reading may stand for the account signed in now; an unknown id proves nothing. */
+const sameAccount = (entry: Readonly<Cached>, accountKey: string | undefined) =>
+  entry.accountKey === undefined || accountKey === undefined || entry.accountKey === accountKey
 
 /** When a reading is due again: soon after a success, backing off while a provider keeps failing. */
 function nextReadAt(entry: Readonly<Cached>): number {
@@ -903,7 +951,7 @@ const defaultFetch: UsageLimitsFetch = async (url, init) => {
   const response = await fetch(url, {
     headers: init.headers,
     signal: init.signal,
-    redirect: init.redirect,
+    ...(init.redirect ? { redirect: init.redirect } : {}),
   })
   return {
     status: response.status,
@@ -1053,6 +1101,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         fetchedAt,
         ...(failures ? { failures } : {}),
         ...(good?.fetchedAt !== undefined ? { good: { ...good, fetchedAt: good.fetchedAt } } : {}),
+        ...(typeof entry.accountKey === 'string' ? { accountKey: entry.accountKey } : {}),
       })
     }
   }
@@ -1424,11 +1473,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         if (windows.length > 0)
           return {
             at,
-            windows: windows.map((window) =>
-              window.resetsAt && Date.parse(window.resetsAt) < now()
-                ? { ...window, usedPercent: 0 }
-                : window
-            ),
+            windows: resetPassed(windows, now()),
           }
       } catch {
         // A torn last line while Codex writes: keep looking.
@@ -1514,7 +1559,11 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     const reply = await getJson('https://cursor.com/api/usage-summary', {
       Cookie: `WorkosCursorSessionToken=${cookie}`,
     })
-    if (reply.body === undefined) return failure(reply.status, 'Open Cursor to renew its sign-in')
+    if (reply.body === undefined)
+      return failure(
+        reply.status,
+        pasted ? 'Paste a new cursor.com session cookie' : 'Open Cursor to renew its sign-in'
+      )
     return parseCursorUsage(reply.body)
   }
 
@@ -1586,8 +1635,10 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     let lastStatus = 500
     for (const key of keys) {
       const reply = await readCredit('minimax', key)
-      if (reply.body !== undefined) return parseMiniMaxUsage(reply.body, now())
-      lastStatus = reply.status
+      const reading = reply.body === undefined ? undefined : parseMiniMaxUsage(reply.body, now())
+      // A refused key is a 200 with its code in the body: the next key may still work.
+      if (reading && reading.state !== 'expired') return reading
+      lastStatus = reading ? 401 : reply.status
     }
     return failure(lastStatus, 'MiniMax no longer accepts this key')
   }
@@ -1610,6 +1661,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     if (keys.length === 0)
       return { state: 'missing', message: 'Add an OpenRouter API key', windows: [] }
     let lastStatus = 500
+    let accepted = false
     for (const key of keys) {
       const keyReply = await readCredit('openrouterKey', key)
       if (keyReply.body !== undefined) {
@@ -1617,11 +1669,19 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         if (limited) return limited
         const creditsReply = await readCredit('openrouterCredits', key)
         if (creditsReply.body !== undefined) return parseOpenRouterCredits(creditsReply.body)
+        // The key itself works; only a management key may read the account's credits.
+        if (creditsReply.status === 401 || creditsReply.status === 403) accepted = true
         lastStatus = creditsReply.status
         continue
       }
       lastStatus = keyReply.status
     }
+    if (accepted)
+      return {
+        state: 'error',
+        message: 'Reading credits needs an OpenRouter management key',
+        windows: [],
+      }
     return failure(lastStatus, 'OpenRouter no longer accepts this key')
   }
 
@@ -1666,7 +1726,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   function fetchProvider(provider: UsageLimitProvider): Promise<Cached> {
     const running = inFlight.get(provider)
     if (running) return running
-    const job = readers[provider]()
+    const { accountKey } = identityFields(provider)
+    const job: Promise<Cached> = readers[provider]()
       .catch((error): Reading => ({
         state: 'error',
         message:
@@ -1677,12 +1738,20 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       }))
       .then((reading) => {
         // The last good windows stay beside a failed read, and a failing provider backs off.
-        const entry = nextCached(cache.get(provider), reading, now())
+        const kept = cache.get(provider)
+        const entry = {
+          ...nextCached(kept && sameAccount(kept, accountKey) ? kept : undefined, reading, now()),
+          ...(accountKey ? { accountKey } : {}),
+        }
+        // A read a new key or sign-in replaced is not kept.
+        if (inFlight.get(provider) !== job) return entry
         cache.set(provider, entry)
         persistCache()
         return entry
       })
-      .finally(() => inFlight.delete(provider))
+      .finally(() => {
+        if (inFlight.get(provider) === job) inFlight.delete(provider)
+      })
     inFlight.set(provider, job)
     return job
   }
@@ -1717,7 +1786,14 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
             windows: [],
           }
         if (!connected) return { ...base, state: 'off', windows: [] }
+        const identity = identityFields(provider)
         let entry = cache.get(provider)
+        // Signed in to another account since: the old one's figures are not this one's.
+        if (entry && !sameAccount(entry, identity.accountKey)) {
+          entry = undefined
+          cache.delete(provider)
+          inFlight.delete(provider)
+        }
         if (!entry || now() >= nextReadAt(entry)) {
           const job = fetchProvider(provider)
           // Due but present: answer now and let the next read pick up the new figures.
@@ -1737,7 +1813,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           ...renewOffer(provider, reading.state),
           ...(plan ? { plan } : {}),
           ...(reading.message ? { message: reading.message } : {}),
-          windows: good ? resetPassed(good.reading.windows, now()) : reading.windows,
+          windows: resetPassed((good?.reading ?? reading).windows, now()),
           ...(balance ? { balance } : {}),
           fetchedAt: new Date(
             good ? good.fetchedAt : readingTime(reading, entry.fetchedAt)
@@ -1745,7 +1821,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           // Figures from a session log are as old as its line: Home says how old.
           ...(good || reading.observedAt !== undefined ? { stale: true } : {}),
           ...basisOf(good?.reading ?? reading),
-          ...identityFields(provider),
+          ...identity,
         }
       })
     )
@@ -1789,7 +1865,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       keychainHas(claudeKeychainService(profile.home)).catch(() => false)
     )
   }
-  function fetchProfile(profile: UsageProfileSource): Promise<Cached> {
+  function fetchProfile(profile: UsageProfileSource, accountKey?: string): Promise<Cached> {
     const running = profileInFlight.get(profile.id)
     if (running) return running
     const reading =
@@ -1799,18 +1875,24 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
             file: profileFile(profile),
             keychain: claudeKeychainService(profile.home),
           })
-    const job = reading
+    const job: Promise<Cached> = reading
       .catch((): Reading => ({
         state: 'error',
         message: "Couldn't reach the provider",
         windows: [],
       }))
       .then((next) => {
-        const entry = nextCached(profileCache.get(profile.id), next, now())
-        profileCache.set(profile.id, entry)
+        const kept = profileCache.get(profile.id)
+        const entry = {
+          ...nextCached(kept && sameAccount(kept, accountKey) ? kept : undefined, next, now()),
+          ...(accountKey ? { accountKey } : {}),
+        }
+        if (profileInFlight.get(profile.id) === job) profileCache.set(profile.id, entry)
         return entry
       })
-      .finally(() => profileInFlight.delete(profile.id))
+      .finally(() => {
+        if (profileInFlight.get(profile.id) === job) profileInFlight.delete(profile.id)
+      })
     profileInFlight.set(profile.id, job)
     return job
   }
@@ -1850,9 +1932,15 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     if (!found)
       return { ...base, state: 'missing', message: 'Signed out: sign in again', windows: [] }
     if (!connected) return { ...base, state: 'off', windows: [] }
+    const accountKey = identity.state === 'verified' ? identity.accountKey : undefined
     let entry = profileCache.get(profile.id)
+    if (entry && !sameAccount(entry, accountKey)) {
+      entry = undefined
+      profileCache.delete(profile.id)
+      profileInFlight.delete(profile.id)
+    }
     if (!entry || now() >= nextReadAt(entry)) {
-      const job = fetchProfile(profile)
+      const job = fetchProfile(profile, accountKey)
       if (!entry || options?.refresh) entry = await job
     }
     const { reading } = entry
@@ -1866,7 +1954,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       state: reading.state,
       ...(plan ? { plan } : {}),
       ...(reading.message ? { message: reading.message } : {}),
-      windows: good ? resetPassed(good.reading.windows, now()) : reading.windows,
+      windows: resetPassed((good?.reading ?? reading).windows, now()),
       fetchedAt: new Date(
         good ? good.fetchedAt : readingTime(reading, entry.fetchedAt)
       ).toISOString(),
@@ -1894,7 +1982,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     const cli = findCli(provider as RenewableProvider)
     if (!cli) throw new Error('cli_not_found')
     const fresh = async () => {
-      cache.delete(provider)
+      // A read that began before the tool ran holds the old sign-in.
+      inFlight.delete(provider)
       return (await fetchProvider(provider)).reading.state
     }
     if (provider === 'claude') {
@@ -1967,6 +2056,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       const stored = readStored()
       writeFile(statePath, { ...stored, profiles: { ...stored.profiles, [profileId]: connected } })
       profileCache.delete(profileId)
+      profileInFlight.delete(profileId)
       return read({ refresh: true })
     }
     if (key !== undefined) {
@@ -1984,6 +2074,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       connected: { ...stored.connected, [provider]: connected },
     })
     cache.delete(provider)
+    // A read still running holds the old key.
+    inFlight.delete(provider)
     persistCache()
     return read({ refresh: true })
   }
@@ -2005,23 +2097,36 @@ function basisOf(reading: Reading): Pick<UsageLimitAccount, 'basis'> {
 }
 
 /**
- * Marks every row whose account an earlier row already shows: the same verified account key, read
- * from the provider's own ids. A row with no verified key is never matched (a display name or an
- * email is not an identity), so it can only be shown on its own, never merged or dropped.
+ * Marks every row whose account another row already shows: the same verified account key, read from
+ * the provider's own ids. The first row with figures shows the account, else the first turned on; a
+ * row that is off or signed out shows nothing, so it neither counts an account nor is counted. A row
+ * with no verified key is never matched (a display name or an email is not an identity), so it can
+ * only be shown on its own, never merged or dropped.
  */
 export function markSameAccounts(
   accounts: readonly UsageLimitAccount[]
 ): readonly UsageLimitAccount[] {
+  const keyOf = (account: UsageLimitAccount) =>
+    account.identity === 'verified' &&
+    account.accountKey &&
+    account.state !== 'off' &&
+    account.state !== 'missing'
+      ? `${account.provider}:${account.accountKey}`
+      : undefined
+  const hasFigures = (account: UsageLimitAccount) =>
+    account.windows.length > 0 || account.balance !== undefined
   const shown = new Map<string, UsageLimitAccount>()
-  return accounts.map((account) => {
-    if (account.identity !== 'verified' || !account.accountKey) return account
-    const key = `${account.provider}:${account.accountKey}`
+  for (const account of accounts) {
+    const key = keyOf(account)
+    if (!key) continue
     const earlier = shown.get(key)
-    if (!earlier) {
-      shown.set(key, account)
-      return account
-    }
-    const name = earlier.profileLabel ? `${earlier.label} (${earlier.profileLabel})` : earlier.label
+    if (!earlier || (!hasFigures(earlier) && hasFigures(account))) shown.set(key, account)
+  }
+  return accounts.map((account) => {
+    const key = keyOf(account)
+    const owner = key ? shown.get(key) : undefined
+    if (!owner || owner === account) return account
+    const name = owner.profileLabel ? `${owner.label} (${owner.profileLabel})` : owner.label
     return { ...account, sameAccountAs: name }
   })
 }
@@ -2057,11 +2162,16 @@ export function createPeerUsageSnapshots(
   }
 }
 
-/** A window that reset since it was read says nothing used since: it shows as unused. */
+/**
+ * A window that reset since it was read says nothing used since: it shows as unused, and with no
+ * reset time, since the next one is unknown until the next read.
+ */
 function resetPassed(windows: readonly UsageLimitWindow[], now: number): UsageLimitWindow[] {
-  return windows.map((window) =>
-    window.resetsAt && Date.parse(window.resetsAt) < now ? { ...window, usedPercent: 0 } : window
-  )
+  return windows.map((window) => {
+    if (!window.resetsAt || Date.parse(window.resetsAt) >= now) return window
+    const { resetsAt: _passed, ...rest } = window
+    return { ...rest, usedPercent: 0 }
+  })
 }
 
 /** `<userId>%3A%3A<token>`: the cookie cursor.com sets, rebuilt from the app's access token. */

@@ -6979,8 +6979,9 @@ share). Any other family refuses `capability_unavailable`.
   (its own token, its own session logs; never refreshed by ADEA) and listed as
   its own row with `profileId`, `profileLabel`, `identity`, `accountKey`,
   `basis` (`provider` | `session_log`) and `fetchedAt`. A row whose verified
-  key an earlier row already shows carries `sameAccountAs`; Home counts it
-  once. A macOS Keychain profile waits for Connect, as the system one does.
+  key another row already shows carries `sameAccountAs`; Home counts it
+  once. The first row with figures shows the account, else the first turned
+  on; a row that is off or signed out takes no part. A macOS Keychain profile waits for Connect, as the system one does.
 - **Client.** Settings › Machines › Providers › Accounts lists, adds, signs in
   and removes profiles (`provider_profiles_*` desktop commands; strict
   decoders in `apps/web/src/lib/desktop-provider-profiles.ts`). The New Thread
@@ -6990,7 +6991,8 @@ share). Any other family refuses `capability_unavailable`.
   with what is left, the tightest window's reset, the reading's age and its
   source (`Reported by <provider>` or `From the last session log`). A window
   at 100% before its reset makes the row `Limit reached`, `Limited until
-  <last such reset>` (or `Limited, no reset time reported`). A row read with
+  <last such reset>` (or `Limited, no reset time reported`); a window that
+  meters one model family alone (`modelFamily`) does not. A row read with
   no window and no balance says `No limits reported` (unknown, never
   unlimited). A profile row whose ids could not be read says `Account not
   verified` and is never merged.

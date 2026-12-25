@@ -86,7 +86,7 @@ function checkSignal(signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
 }
 
-/** The still-image steps, swappable in tests: decode a bitmap, then encode one frame. */
+/** The codec steps, swappable in tests: decode a still's bitmap, and encode one frame of any source. */
 export type HomeStillCodec = Readonly<{
   decode: (
     file: Blob
@@ -119,20 +119,29 @@ async function convertImage(
 
 type ImageDecoderLike = {
   tracks: { ready: Promise<void>; selectedTrack?: { frameCount: number } }
+  completed: Promise<void>
   decode(options: { frameIndex: number }): Promise<{
     image: VideoFrame
   }>
   close(): void
 }
 
-async function convertGif(file: Blob, progress: Progress, signal?: AbortSignal) {
+async function convertGif(
+  file: Blob,
+  progress: Progress,
+  signal?: AbortSignal,
+  codec: HomeStillCodec = browserStillCodec
+) {
   const Decoder = (globalThis as { ImageDecoder?: new (init: object) => ImageDecoderLike })
     .ImageDecoder
   // Without ImageDecoder (older WebKit) a GIF keeps its first frame as a still.
-  if (!Decoder) return convertImage(file, signal)
+  if (!Decoder) return convertImage(file, signal, codec)
   const decoder = new Decoder({ data: file.stream(), type: 'image/gif' })
   try {
     await decoder.tracks.ready
+    // The track is ready from the first bytes; its frame count is whole once all are read.
+    await decoder.completed
+    checkSignal(signal)
     const count = Math.min(decoder.tracks.selectedTrack?.frameCount ?? 1, HOME_UPLOAD_MAX_FRAMES)
     const frames: WebpFrame[] = []
     let size: { width: number; height: number } | undefined
@@ -142,7 +151,7 @@ async function convertGif(file: Blob, progress: Progress, signal?: AbortSignal) 
       try {
         size ??= fitHomeUploadSize(image.displayWidth, image.displayHeight)
         frames.push({
-          webp: await encodeStill(image, size.width, size.height),
+          webp: await codec.encode(image, size.width, size.height),
           // VideoFrame durations are microseconds; browsers treat tiny GIF delays as 100 ms.
           durationMs: Math.max(20, (image.duration ?? 100_000) / 1000),
         })
@@ -176,7 +185,12 @@ function once(target: EventTarget, event: string, signal?: AbortSignal): Promise
   })
 }
 
-async function convertVideo(file: Blob, progress: Progress, signal?: AbortSignal) {
+async function convertVideo(
+  file: Blob,
+  progress: Progress,
+  signal?: AbortSignal,
+  codec: HomeStillCodec = browserStillCodec
+) {
   const url = URL.createObjectURL(file)
   const video = document.createElement('video')
   video.muted = true
@@ -197,10 +211,13 @@ async function convertVideo(file: Blob, progress: Progress, signal?: AbortSignal
     const frames: WebpFrame[] = []
     for (let index = 0; index < count; index++) {
       checkSignal(signal)
+      const at = index / HOME_UPLOAD_FPS
       const seeked = once(video, 'seeked', signal)
-      video.currentTime = index / HOME_UPLOAD_FPS
+      video.currentTime = at
       await seeked
-      frames.push({ webp: await encodeStill(video, size.width, size.height), durationMs: step })
+      // A recorded WebM names no length (`Infinity`) until a seek reaches its end.
+      if (index > 0 && at >= video.duration) break
+      frames.push({ webp: await codec.encode(video, size.width, size.height), durationMs: step })
       progress((index + 1) / count)
     }
     return muxAnimatedWebp(frames, size.width, size.height)
@@ -216,7 +233,7 @@ export async function convertHomeUpload(
   file: File,
   onProgress: Progress = () => {},
   signal?: AbortSignal,
-  stillCodec?: HomeStillCodec
+  codec?: HomeStillCodec
 ): Promise<Blob> {
   const kind = homeUploadKind(file)
   if (!kind) throw new HomeConvertError('Unsupported file')
@@ -226,10 +243,10 @@ export async function convertHomeUpload(
   try {
     bytes =
       kind === 'video'
-        ? await convertVideo(file, onProgress, signal)
+        ? await convertVideo(file, onProgress, signal, codec)
         : kind === 'gif'
-          ? await convertGif(file, onProgress, signal)
-          : await convertImage(file, signal, stillCodec)
+          ? await convertGif(file, onProgress, signal, codec)
+          : await convertImage(file, signal, codec)
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw error instanceof HomeConvertError ? error : new HomeConvertError('Conversion failed')
@@ -256,7 +273,8 @@ export function createHomeUploadRunner(deps: {
     onProgress: (fraction: number) => void,
     signal: AbortSignal
   ) => Promise<Blob>
-  commit: (blob: Blob) => Promise<void>
+  /** Stores the result and switches to it; ends without either once `signal` aborts. */
+  commit: (blob: Blob, signal: AbortSignal) => Promise<void>
   onState: (state: HomeUploadState) => void
 }) {
   let latest = 0
@@ -276,12 +294,18 @@ export function createHomeUploadRunner(deps: {
           own.signal
         )
         if (!current(id, own.signal)) return
-        await deps.commit(blob)
+        await deps.commit(blob, own.signal)
         if (current(id, own.signal)) deps.onState({ kind: 'idle' })
       } catch (error) {
         if (!current(id, own.signal)) return
         if (error instanceof DOMException && error.name === 'AbortError') return
-        deps.onState({ kind: 'failed', message: 'Couldn’t convert. Try a shorter clip.' })
+        const message =
+          error instanceof DOMException && error.name === 'QuotaExceededError'
+            ? 'Not enough storage for this background.'
+            : homeUploadKind(file) === 'image'
+              ? 'Couldn’t convert. Try another image.'
+              : 'Couldn’t convert. Try a shorter clip.'
+        deps.onState({ kind: 'failed', message })
       }
     },
     cancel(): void {

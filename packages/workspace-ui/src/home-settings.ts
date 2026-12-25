@@ -1,6 +1,6 @@
 import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 
-import { homeCatalog, homeCatalogFor, type HomeTheme } from './home-catalog'
+import { homeCatalogFor, type HomeTheme } from './home-catalog'
 
 /**
  * Home's local settings: the background, the widgets and the header. They are
@@ -111,7 +111,6 @@ export type HomeSettingsV1 = Readonly<{
   /** The catalog scene picked for each theme. */
   catalog: Readonly<Record<HomeTheme, string>>
   color: HomeColorId
-  rotate: readonly string[]
   rotation: HomeRotation
   /** 0 to 80, in percent, in steps of 5. */
   dim: number
@@ -145,7 +144,6 @@ export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
     light: homeCatalogFor('light')[0]?.id ?? 'koi-garden',
   }),
   color: 'theme',
-  rotate: Object.freeze(homeCatalog.map((entry) => entry.id)),
   rotation: 'daily',
   dim: 20,
   widgets: Object.freeze({}),
@@ -185,10 +183,6 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
       .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
       .slice(0, MAX_WIDGETS)
   ) as Record<HomeWidgetId, boolean>
-  const catalogIds = homeCatalog.map((entry) => entry.id)
-  const rotate = Array.isArray(r.rotate)
-    ? r.rotate.filter((id): id is string => typeof id === 'string' && catalogIds.includes(id))
-    : [...d.rotate]
   const dim = typeof r.dim === 'number' && Number.isFinite(r.dim) ? r.dim : d.dim
   const catalog = normalizeHomeCatalogPick(r)
   const background = normalizeHomeBackgroundChoice(r, catalog)
@@ -199,7 +193,6 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
     ...background,
     catalog,
     color: normalizeHomeColor(r.color, d.color),
-    rotate: Object.freeze(rotate),
     rotation: pick(r.rotation, ROTATIONS, d.rotation),
     dim: Math.min(80, Math.max(0, Math.round(dim / 5) * 5)),
     widgets: Object.freeze(widgets),
@@ -523,9 +516,7 @@ export function resolveHomeBackground(
     case 'upload':
       return context.hasUpload ? { kind: 'upload' } : themeColor
     case 'rotate': {
-      const pool = homeCatalogFor(context.theme).filter((entry) =>
-        settings.rotate.includes(entry.id)
-      )
+      const pool = homeCatalogFor(context.theme)
       if (pool.length === 0) return themeColor
       const slot = rotationSlot(settings.rotation, context.now, context.launchSeed)
       const entry = pool[Math.abs(slot) % pool.length]!
@@ -650,26 +641,6 @@ export function homeUsageSections<T extends UsageAlignable>(
     apiCredits: chunk(apiCols),
     columns,
   }
-}
-
-/**
- * How many accounts Usage left shows for `rows` visible rows: one per bar, or a full row of gauges
- * each. Subscriptions and API credits are listed apart and each shows that many rows. The header
- * link counts the rest.
- */
-export function homeUsageShown<T extends UsageAlignable>(
-  view: HomeUsageView,
-  items: readonly T[],
-  rows: number
-): number {
-  const sections = homeUsageSections(items)
-  return [sections.subscriptions, sections.apiCredits].reduce((total, section) => {
-    const accounts = (visible: typeof section) => visible.flat().filter(Boolean).length
-    return (
-      total +
-      (view === 'gauges' ? accounts(section.slice(0, rows)) : Math.min(accounts(section), rows))
-    )
-  }, 0)
 }
 
 /** Plan names worth keeping over the provider in a gauge label ("Claude Max" → "Max"). */

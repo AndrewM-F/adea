@@ -29,14 +29,15 @@ test('without the packaging key nothing is staged and the job succeeds', () => {
   expect(result.wrote).toBe(false)
 })
 
-test('both repositories must pin one packaging key before anything is fetched or built', () => {
+test('every repository must pin one packaging key before anything is fetched or built', () => {
   const dir = mkdtempSync(join(tmpdir(), 'linux-package-feeds-policy-'))
-  for (const [name, pin] of [
-    ['unpinned', null],
-    ['different', 'A'.repeat(40)],
+  for (const [name, id, pin] of [
+    ['unpinned', 'rpm', null],
+    ['different', 'rpm', 'A'.repeat(40)],
+    ['pacman', 'pacman', 'A'.repeat(40)],
   ] as const) {
     const policy = rollout()
-    policy.channels.find((row) => row.id === 'rpm')!.keyFingerprint = pin
+    policy.channels.find((row) => row.id === id)!.keyFingerprint = pin
     const path = join(dir, `${name}.json`)
     writeFileSync(path, JSON.stringify(policy))
     const result = run({ ADEA_PACKAGING_GPG_KEY_B64: 'bm90IGEga2V5', ADEA_FEEDS_ROLLOUT: path })

@@ -12,7 +12,7 @@ const MAX_FILE_BYTES = 6 * 1024 * 1024
 
 const failures: Readonly<Record<string, string>> = {
   invalid: 'The passphrase is incorrect or this file is damaged.',
-  version: 'This backup format is unsupported. Update Adea before restoring a newer backup.',
+  version: 'This backup format is unsupported. Update ADEA before restoring a newer backup.',
   passphrase: 'Use a passphrase of at least 12 characters and at most 256 bytes.',
   too_large: 'This backup exceeds the supported size.',
   not_empty: 'Restore is available in a fresh Home profile.',
