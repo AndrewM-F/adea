@@ -18,7 +18,9 @@ const taskBoardModule = createLazyModule(() =>
  * module fetch for the life of the page, so Retry reloads it (the surface, its
  * URL and drafts are persisted) rather than importing again in place.
  */
-export function TaskBoardSurface(props: ComponentProps<typeof TaskBoard>) {
+export function TaskBoardSurface(
+  props: ComponentProps<typeof TaskBoard> & Readonly<{ workspaceId: string }>
+) {
   // A function argument is a compute, so the component is returned from one.
   const [board, setBoard] = createSignal<typeof TaskBoard | undefined>(() =>
     taskBoardModule.current()
@@ -45,7 +47,13 @@ export function TaskBoardSurface(props: ComponentProps<typeof TaskBoard>) {
         </Show>
       }
     >
-      {(Board) => <Dynamic component={Board()} {...props} />}
+      {(Board) => (
+        // Another workspace gets its own board: the filter, the lanes' pages and a New task draft
+        // belong to the workspace they were made in.
+        <Show when={props.workspaceId} keyed>
+          {(_workspaceId) => <Dynamic component={Board()} {...props} />}
+        </Show>
+      )}
     </Show>
   )
 }

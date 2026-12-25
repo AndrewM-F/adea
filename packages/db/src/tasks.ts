@@ -16,19 +16,22 @@ import {
   type TaskSummary,
   type UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, asc, desc, eq, inArray, not } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, not, or } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { attachTaskContentRef } from './content-refs'
+import { requireChannelAccess } from './conversations/channels'
+import { filterVisibleMessageRows } from './message-visibility'
 import {
   canReadProject,
   requireProjectAccessScope,
   requireProjectWrite,
   visibleProjectCondition,
+  visibleTaskCondition,
 } from './project-access'
 import { taskExecutionFromAttempts } from './task-execution'
 import type { WorkspaceEventType } from './event-contract'
-import { appendWorkspaceEvent } from './transactions'
+import { appendWorkspaceEvent, lockWorkspaceEventSequence } from './transactions'
 import {
   agents,
   artifacts,
@@ -124,7 +127,7 @@ async function requireActiveAgent(database: Database, workspaceId: string, agent
 
 /** The two child reads a task summary needs, fetched together. */
 type TaskSummaryReads = Readonly<{
-  dependencies: readonly { id: string }[]
+  dependencies: readonly { id: string; lifecycleState: TaskLifecycleState | null }[]
   executions: readonly {
     attempt: number
     change: (typeof taskExecutionAttempts.$inferSelect)['change']
@@ -148,7 +151,7 @@ async function readTaskSummaryReads(
   const byTask = new Map<
     string,
     {
-      dependencies: { id: string }[]
+      dependencies: { id: string; lifecycleState: TaskLifecycleState | null }[]
       executions: TaskSummaryReads['executions'][number][]
     }
   >()
@@ -159,8 +162,13 @@ async function readTaskSummaryReads(
   // scaled with the workspace's task count.
   const [dependencyRows, attemptRows] = await Promise.all([
     database
-      .select({ id: taskDependencies.dependsOnTaskId, taskId: taskDependencies.taskId })
+      .select({
+        id: taskDependencies.dependsOnTaskId,
+        lifecycleState: tasks.lifecycleState,
+        taskId: taskDependencies.taskId,
+      })
       .from(taskDependencies)
+      .leftJoin(tasks, eq(tasks.id, taskDependencies.dependsOnTaskId))
       .where(
         and(
           eq(taskDependencies.workspaceId, workspaceId),
@@ -203,6 +211,9 @@ async function readTaskSummaryReads(
 
 function summarizeRow(row: TaskRow, reads: TaskSummaryReads): TaskSummary {
   const { dependencies, executions } = reads
+  const archived = dependencies.flatMap(({ id, lifecycleState }) =>
+    lifecycleState === 'archived' ? [id] : []
+  )
   const execution = taskExecutionFromAttempts(
     executions.map((entry) => ({
       attempt: entry.attempt,
@@ -229,6 +240,7 @@ function summarizeRow(row: TaskRow, reads: TaskSummaryReads): TaskSummary {
     createdAt: row.createdAt.toISOString(),
     creator: Object.freeze({ kind: 'user' as const, userId: row.creatorUserId }),
     dependencyIds: Object.freeze(dependencies.map(({ id }) => id)),
+    ...(archived.length ? { archivedDependencyIds: Object.freeze(archived) } : {}),
     ...(execution ? { execution } : {}),
     ...(row.followUps.length
       ? { followUps: Object.freeze(row.followUps.map((entry) => Object.freeze({ ...entry }))) }
@@ -347,25 +359,131 @@ async function runMutation(
   return result
 }
 
+const ARTIFACT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+type TaskConversationInput = Readonly<{
+  channelId?: string | null
+  messageId?: string | null
+  threadRootMessageId?: string | null
+}>
+
+/**
+ * The conversation a task may link: one the person can open. What the task already links stays, so
+ * someone who cannot see it can still save the task.
+ */
+async function requireConversation(
+  database: Database,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  conversation: TaskConversationInput,
+  linkedChannelId?: string | null
+) {
+  const messageIds = [
+    ...new Set(
+      [conversation.messageId, conversation.threadRootMessageId].filter((id): id is string =>
+        Boolean(id)
+      )
+    ),
+  ]
+  const named = messageIds.length
+    ? await database
+        .select({
+          channelId: messages.channelId,
+          id: messages.id,
+          replyToMessageId: messages.replyToMessageId,
+          threadRootMessageId: messages.threadRootMessageId,
+        })
+        .from(messages)
+        .where(and(eq(messages.workspaceId, workspaceId), inArray(messages.id, messageIds)))
+    : []
+  const channelId = conversation.channelId ?? named[0]?.channelId ?? null
+  if (named.length !== messageIds.length || named.some((row) => row.channelId !== channelId))
+    throw new Error('Message unavailable')
+  if (channelId && channelId !== linkedChannelId) {
+    const channel = await requireChannelAccess(database, workspaceId, channelId, principal).catch(
+      (error: unknown) => {
+        // A message named alone answers as an unknown one would.
+        if (!conversation.channelId && String(error).includes('Channel unavailable'))
+          throw new Error('Message unavailable')
+        throw error
+      }
+    )
+    if (channel.lifecycleState !== 'active')
+      throw new Error(conversation.channelId ? 'Channel unavailable' : 'Message unavailable')
+    if ((await filterVisibleMessageRows(database, named)).length !== named.length)
+      throw new Error('Message unavailable')
+  }
+  return {
+    channelId,
+    messageId: conversation.messageId ?? null,
+    threadRootMessageId: conversation.threadRootMessageId ?? null,
+  }
+}
+
+/** The files a task may list: live ones, and of those it does not list yet, ones the person sees. */
+async function requireArtifacts(
+  database: Database,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  artifactRefs: readonly string[],
+  listed: readonly string[] = []
+) {
+  if (!artifactRefs.length) return
+  const scope = await requireProjectAccessScope(
+    database,
+    workspaceId,
+    principal,
+    'Task unavailable'
+  )
+  const visible = visibleTaskCondition(database, artifacts.taskId, scope)
+  const available = await database
+    .select({ id: artifacts.id })
+    .from(artifacts)
+    .where(
+      and(
+        eq(artifacts.workspaceId, workspaceId),
+        eq(artifacts.deletionState, 'active'),
+        inArray(artifacts.id, [...artifactRefs]),
+        visible && listed.length ? or(visible, inArray(artifacts.id, [...listed])) : visible
+      )
+    )
+  if (available.length !== artifactRefs.length) throw new Error('Task Artifact unavailable')
+}
+
 async function validateDependencies(
   database: Database,
   workspaceId: string,
+  principal: UserPrincipalRef,
   taskId: string,
   dependencyIds: readonly string[]
 ) {
   if (new Set(dependencyIds).size !== dependencyIds.length || dependencyIds.includes(taskId))
     throw new Error('Task dependency conflict')
-  if (dependencyIds.length) {
-    const found = await database
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.id, [...dependencyIds])))
-    if (found.length !== dependencyIds.length) throw new Error('Task dependency unavailable')
-  }
   const existing = await database
     .select({ dependsOnTaskId: taskDependencies.dependsOnTaskId, taskId: taskDependencies.taskId })
     .from(taskDependencies)
     .where(eq(taskDependencies.workspaceId, workspaceId))
+  if (dependencyIds.length) {
+    const scope = await requireProjectAccessScope(
+      database,
+      workspaceId,
+      principal,
+      'Task unavailable'
+    )
+    const found = await database
+      .select({ id: tasks.id, projectId: tasks.projectId })
+      .from(tasks)
+      .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.id, [...dependencyIds])))
+    // A task it already waits on stays, though this person may not see that one.
+    const linked = new Set(
+      existing.filter((edge) => edge.taskId === taskId).map((edge) => edge.dependsOnTaskId)
+    )
+    if (
+      found.length !== dependencyIds.length ||
+      found.some((row) => !linked.has(row.id) && !canReadProject(scope, row.projectId))
+    )
+      throw new Error('Task dependency unavailable')
+  }
   const graph = new Map<string, string[]>()
   for (const edge of existing) {
     if (edge.taskId !== taskId)
@@ -418,22 +536,33 @@ export async function createTask(
         }
         const artifactRefs = [...new Set(input.artifactRefs?.map((value) => value.trim()) ?? [])]
         if (artifactRefs.some((value) => !value)) throw new Error('Task Artifact reference invalid')
+        // A new task may also list links and source references, which name no stored file.
+        await requireArtifacts(
+          transaction,
+          workspaceId,
+          principal,
+          artifactRefs.filter((ref) => ARTIFACT_ID.test(ref))
+        )
+        const conversation = await requireConversation(
+          transaction,
+          workspaceId,
+          principal,
+          input.conversation ?? {}
+        )
         const [created] = await transaction
           .insert(tasks)
           .values({
             agentId: input.agentId ?? null,
             artifactRefs,
-            channelId: input.conversation?.channelId ?? null,
+            ...conversation,
             controlPlaneExecutionRef: input.controlPlaneExecutionRef?.trim() || null,
             controlPlaneWorkflowRef: input.controlPlaneWorkflowRef?.trim() || null,
             creatorUserId: principal.userId,
             kind: input.kind ?? 'feature',
-            messageId: input.conversation?.messageId ?? null,
             objective: input.objective?.trim() || null,
             objectiveContentRefId: input.objectiveContentRefId ?? null,
             priority: input.priority ?? 'normal',
             projectId: input.projectId ?? null,
-            threadRootMessageId: input.conversation?.threadRootMessageId ?? null,
             title: input.title.trim(),
             workspaceId,
           })
@@ -447,7 +576,13 @@ export async function createTask(
             created.id,
             'task_objective'
           )
-        await validateDependencies(transaction, workspaceId, created.id, input.dependencyIds ?? [])
+        await validateDependencies(
+          transaction,
+          workspaceId,
+          principal,
+          created.id,
+          input.dependencyIds ?? []
+        )
         if (input.dependencyIds?.length)
           await transaction.insert(taskDependencies).values(
             input.dependencyIds.map((dependsOnTaskId) => ({
@@ -491,11 +626,20 @@ export async function listTasksForUser(
         ...(options.includeArchived ? [] : [not(eq(tasks.lifecycleState, 'archived'))])
       )
     )
-    // The newest tasks: a board past the bound shows what was created last, not the oldest
-    // tasks forever. The page is returned oldest first, as before.
-    .orderBy(desc(tasks.createdAt), desc(tasks.id))
+    // Open work first, then the newest: past the bound, finished tasks give way, so a task still
+    // waiting or running never drops off the board. The page is returned oldest first, as before.
+    .orderBy(
+      inArray(tasks.lifecycleState, ['completed', 'cancelled', 'archived']),
+      desc(tasks.createdAt),
+      desc(tasks.id)
+    )
     .limit(limit)
-    .then((newest) => newest.toReversed())
+    .then((page) =>
+      page.toSorted(
+        (left, right) =>
+          left.createdAt.getTime() - right.createdAt.getTime() || (left.id < right.id ? -1 : 1)
+      )
+    )
   const reads = await readTaskSummaryReads(
     database,
     workspaceId,
@@ -824,9 +968,14 @@ export async function reopenTasksForChannelMessage(
       and(
         eq(tasks.workspaceId, workspaceId),
         eq(tasks.channelId, channelId),
-        eq(tasks.lifecycleState, 'in_review')
+        eq(tasks.lifecycleState, 'in_review'),
+        // A lead's job shares the chat that asked for it; a message there is not about the job.
+        isNull(tasks.leadDelegationId)
       )
     )
+    // Every row is locked before the first event, in one order, so no other task write deadlocks.
+    .orderBy(asc(tasks.id))
+    .for('no key update')
   for (const candidate of candidates) {
     try {
       await runMutation(
@@ -887,7 +1036,15 @@ export async function setTaskDependencies(
     { dependencyIds },
     command,
     async (transaction, row) => {
-      await validateDependencies(transaction, workspaceId, taskId, dependencyIds)
+      // One dependency change at a time per workspace, so two cannot each pass the cycle check on
+      // what the other has not committed. The task row goes first, as in every task write.
+      await transaction
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(eq(tasks.id, row.id))
+        .for('no key update')
+      await lockWorkspaceEventSequence(transaction, workspaceId)
+      await validateDependencies(transaction, workspaceId, principal, taskId, dependencyIds)
       await transaction
         .delete(taskDependencies)
         .where(
@@ -935,20 +1092,7 @@ export async function setTaskArtifactReferences(
     { artifactRefs: normalized },
     command,
     async (transaction, row) => {
-      if (normalized.length) {
-        const availableArtifacts = await transaction
-          .select({ id: artifacts.id })
-          .from(artifacts)
-          .where(
-            and(
-              eq(artifacts.workspaceId, workspaceId),
-              eq(artifacts.deletionState, 'active'),
-              inArray(artifacts.id, normalized)
-            )
-          )
-        if (availableArtifacts.length !== normalized.length)
-          throw new Error('Task Artifact unavailable')
-      }
+      await requireArtifacts(transaction, workspaceId, principal, normalized, row.artifactRefs)
       const [updated] = await transaction
         .update(tasks)
         .set({ artifactRefs: normalized, updatedAt: new Date(), version: row.version + 1 })
@@ -1024,11 +1168,7 @@ export async function setTaskConversationReferences(
   workspaceId: string,
   taskId: string,
   principal: UserPrincipalRef,
-  conversation: Readonly<{
-    channelId?: string | null
-    messageId?: string | null
-    threadRootMessageId?: string | null
-  }>,
+  conversation: TaskConversationInput,
   command: TaskCommand
 ) {
   return mutateExisting(
@@ -1041,38 +1181,17 @@ export async function setTaskConversationReferences(
     { ...conversation },
     command,
     async (transaction, row) => {
-      let channelId = conversation.channelId ?? null
-      if (channelId) {
-        const [channel] = await transaction
-          .select({ id: channels.id })
-          .from(channels)
-          .where(
-            and(
-              eq(channels.id, channelId),
-              eq(channels.workspaceId, workspaceId),
-              eq(channels.lifecycleState, 'active')
-            )
-          )
-          .limit(1)
-        if (!channel) throw new Error('Channel unavailable')
-      }
-      for (const messageId of [conversation.messageId, conversation.threadRootMessageId]) {
-        if (!messageId) continue
-        const [message] = await transaction
-          .select({ channelId: messages.channelId })
-          .from(messages)
-          .where(and(eq(messages.id, messageId), eq(messages.workspaceId, workspaceId)))
-          .limit(1)
-        if (!message || (channelId && message.channelId !== channelId))
-          throw new Error('Message unavailable')
-        channelId ??= message.channelId
-      }
+      const linked = await requireConversation(
+        transaction,
+        workspaceId,
+        principal,
+        conversation,
+        row.channelId
+      )
       const [updated] = await transaction
         .update(tasks)
         .set({
-          channelId,
-          messageId: conversation.messageId ?? null,
-          threadRootMessageId: conversation.threadRootMessageId ?? null,
+          ...linked,
           updatedAt: new Date(),
           version: row.version + 1,
         })
@@ -1105,7 +1224,11 @@ function leadJobChange(
   job: LeadJobObservation
 ): Readonly<{ move: boolean; retitle: boolean }> | null {
   const target = leadJobLifecycle(job.state)
-  const move = row.lifecycleState !== target && LEAD_JOB_MOVES[row.lifecycleState].includes(target)
+  // The same state again is no news: whoever moved the task since keeps it where they put it.
+  const move =
+    row.leadJobState !== job.state &&
+    row.lifecycleState !== target &&
+    LEAD_JOB_MOVES[row.lifecycleState].includes(target)
   const retitle =
     job.title !== undefined &&
     row.title === leadJobTitle({ role: row.leadRole ?? job.role }) &&

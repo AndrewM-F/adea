@@ -475,3 +475,55 @@ test('native command bridge enforces project route and ciphertext ownership afte
   })
   expect(s.network()).toBe(0)
 })
+
+const write = (expectedVersion?: number) => ({
+  idempotencyKey: crypto.randomUUID(),
+  requestId: crypto.randomUUID(),
+  ...(expectedVersion === undefined ? {} : { expectedVersion }),
+})
+
+test('a project task opens in its project chat with no account', async () => {
+  const s = fixture()
+  await project(s)
+  const chat = (await s.client.listChannels(s.workspace))[0]!
+  const { task } = await s.client.createTask(
+    s.workspace,
+    { title: 'Ship it', objective: 'Ship it', projectId: A },
+    write()
+  )
+  const linked = await s.client.setTaskConversationReferences(
+    s.workspace,
+    task.id,
+    { channelId: chat.id },
+    write(task.version)
+  )
+  expect(linked.task.conversation).toEqual({ channelId: chat.id })
+  expect(s.network()).toBe(0)
+})
+
+test('a message in the chat of a task waiting for review puts it back in progress', async () => {
+  const s = fixture()
+  await project(s)
+  const chat = (await s.client.listChannels(s.workspace))[0]!
+  let { task } = await s.client.createTask(
+    s.workspace,
+    { title: 'Ship it', objective: 'Ship it', projectId: A },
+    write()
+  )
+  const link = { channelId: chat.id }
+  task = (
+    await s.client.setTaskConversationReferences(s.workspace, task.id, link, write(task.version))
+  ).task
+  task = (await s.client.startTask(s.workspace, task.id, write(task.version))).task
+  task = (await s.client.reviewTask(s.workspace, task.id, write(task.version))).task
+  const posted = await s.port.request({
+    method: 'POST',
+    path: `/v1/workspaces/${s.workspace}/channels/${chat.id}/messages`,
+    body: { messageId: 'reply', bodySealed: await s.port.content.seal('reply', 'body', 'Not yet') },
+  })
+  expect(posted).toMatchObject({ handled: true, status: 201 })
+  expect((await s.client.getTask(s.workspace, task.id)).task).toMatchObject({
+    lifecycleState: 'in_progress',
+    version: task.version + 1,
+  })
+})

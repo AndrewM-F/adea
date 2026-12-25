@@ -2,7 +2,7 @@ import type { JSX } from '@solidjs/web'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { TaskFollowUp, TaskFollowUpCommand } from '@adea-ai/types'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -29,7 +29,7 @@ import {
   ChevronUp,
   Ellipsis,
 } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
 import { AgentSubtask } from './agent-subtask'
 import { childHandoff, subagentProgress } from './agent-subtask-handoff'
@@ -95,6 +95,12 @@ const RECENT_TURNS = 5
 /** How often an open task with no running turn re-reads its conversation's turns. */
 const IDLE_POLL_MS = 30_000
 
+// Toasted directly: an action may fail after the person has gone on to another task.
+const setFailure = (message: string | null) => {
+  if (message) notifyError(message, { key: 'task-detail-action' })
+  else dismissNotice('task-detail-action')
+}
+
 type TurnsRead =
   | Readonly<{ state: 'loading' }>
   | Readonly<{ state: 'ready'; turns: readonly ApiLeadTurnStatus[] }>
@@ -102,6 +108,7 @@ type TurnsRead =
 
 export type TaskDetailPosition = Readonly<{
   label: string
+  /** Where the task is in its group as listed; -1 when the list leaves it out. */
   index: number
   total: number
   onPrevious?: () => void
@@ -134,6 +141,10 @@ export function TaskOverviewDetail(props: {
   onReopen?: (item: TaskOverviewItem) => Promise<unknown>
   /** Schedules or cancels one of the task's follow-ups; without it the task shows them read-only. */
   onFollowUp?: (item: TaskOverviewItem, command: TaskFollowUpCommand) => Promise<unknown>
+  /** The reply being typed, and whether it is on its way; kept by the owner across tasks. */
+  draft: string
+  onDraft: (text: string) => void
+  sending: boolean
   onReply: (item: TaskOverviewItem, text: string) => Promise<unknown>
   onOpenConversation?: (channelId: string) => void
   onOpenSession?: (runtimeSessionId: string) => void
@@ -329,24 +340,20 @@ export function TaskOverviewDetail(props: {
     return childRows().find(({ row }) => row.delegationId === id) ?? previous
   })
 
-  const [draft, setDraft] = createSignal('')
-  const [sending, setSending] = createSignal(false)
   const [completing, setCompleting] = createSignal(false)
-  const [failure, setFailure] = createSignal<string | null>(null)
-  createNoticeToast(failure, { key: 'task-detail-action' })
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
   const send = async () => {
-    const text = draft().trim()
-    if (!text || sending()) return
-    setSending(true)
+    const text = props.draft.trim()
+    if (!text || props.sending) return
     setFailure(null)
     try {
       await props.onReply(props.item, text)
-      setDraft('')
-      void refresh()
+      if (!closed) void refresh()
     } catch {
       setFailure('Your reply could not be sent. Try again.')
-    } finally {
-      setSending(false)
     }
   }
   const reopen = async () => {
@@ -401,12 +408,23 @@ export function TaskOverviewDetail(props: {
     />
   )
 
+  const [away, setAway] = createSignal(false)
   let heading: HTMLHeadingElement | undefined
   onSettled(() => heading?.focus())
+  // A subtask, or a job once it is read, takes the place of what had the keyboard's focus.
+  let backToTask: HTMLButtonElement | undefined
+  createEffect(
+    () => Boolean(openSubtask()),
+    (shown) => {
+      setAway(false)
+      if (!document.activeElement || document.activeElement === document.body)
+        (shown && !job() ? backToTask : heading)?.focus()
+    },
+    { defer: true }
+  )
 
   // Far from the newest step, a button brings the person back down to it.
   let body: HTMLDivElement | undefined
-  const [away, setAway] = createSignal(false)
   const measureAway = (element: HTMLElement) =>
     setAway(element.scrollHeight - element.scrollTop - element.clientHeight > 160)
 
@@ -430,7 +448,11 @@ export function TaskOverviewDetail(props: {
           <ChevronLeft aria-hidden="true" />
         </ActionButton>
         <span class="min-w-0 flex-1 truncate text-center text-sm text-muted-foreground">
-          {props.position.label} · {props.position.index + 1} of {props.position.total}
+          {props.position.label}
+          <Show when={props.position.index >= 0}>
+            {' '}
+            · {props.position.index + 1} of {props.position.total}
+          </Show>
         </span>
         <ActionButton
           type="button"
@@ -505,7 +527,12 @@ export function TaskOverviewDetail(props: {
         fallback={
           job() ? (
             <div class="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4" data-task-body="">
-              <h3 class="m-0 truncate text-lg font-semibold" title={props.item.title}>
+              <h3
+                ref={(element) => (heading = element)}
+                tabindex={-1}
+                class="m-0 truncate text-lg font-semibold outline-none"
+                title={props.item.title}
+              >
                 {props.item.title}
               </h3>
               <Show
@@ -659,7 +686,9 @@ export function TaskOverviewDetail(props: {
                                 <LeadTurnTranscript
                                   events={transcriptEvents()}
                                   state={progress.state()}
-                                  onAnswerQuestion={answerQuestion}
+                                  onAnswerQuestion={
+                                    leadTurnEnded(turn()) ? undefined : answerQuestion
+                                  }
                                   clampProse
                                 />
                               </div>
@@ -674,7 +703,7 @@ export function TaskOverviewDetail(props: {
                     <LeadTurnTranscript
                       events={transcriptEvents()}
                       state={progress.state()}
-                      onAnswerQuestion={answerQuestion}
+                      onAnswerQuestion={leadTurnEnded(turn()) ? undefined : answerQuestion}
                       clampProse
                     />
                   </Show>
@@ -736,6 +765,7 @@ export function TaskOverviewDetail(props: {
                   size="sm"
                   variant="ghost"
                   class="self-start"
+                  ref={(element: HTMLButtonElement) => (backToTask = element)}
                   onClick={() => setSubtask(undefined)}
                 >
                   <ChevronLeft aria-hidden="true" />
@@ -815,9 +845,10 @@ export function TaskOverviewDetail(props: {
                 rows={1}
                 placeholder="Reply to task"
                 aria-label="Reply to task"
-                value={draft()}
-                disabled={!channelId() || sending()}
-                onInput={(event) => setDraft(event.currentTarget.value)}
+                value={props.draft}
+                disabled={!channelId()}
+                readonly={props.sending}
+                onInput={(event) => props.onDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                     event.preventDefault()
@@ -830,9 +861,9 @@ export function TaskOverviewDetail(props: {
                   {(voice) => (
                     <TaskDictationButton
                       voice={voice()}
-                      draft={draft()}
-                      onDraft={setDraft}
-                      disabled={!channelId() || sending()}
+                      draft={props.draft}
+                      onDraft={props.onDraft}
+                      disabled={!channelId() || props.sending}
                     />
                   )}
                 </Show>
@@ -843,7 +874,7 @@ export function TaskOverviewDetail(props: {
                   class="ms-auto"
                   tooltip="Send reply"
                   aria-label="Send reply"
-                  disabled={!draft().trim() || sending() || !channelId()}
+                  disabled={!props.draft.trim() || props.sending || !channelId()}
                 >
                   <ArrowUp aria-hidden="true" />
                 </ActionButton>

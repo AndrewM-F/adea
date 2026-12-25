@@ -7,6 +7,7 @@ import { createGroupChannel, createMessage } from '../../src/conversations'
 import { createTemporaryUserSession } from '../../src/identity'
 import { createAgent } from '../../src/agents'
 import { createProject } from '../../src/projects'
+import { searchWorkspaceForUser } from '../../src/search'
 import {
   archiveTask,
   assignTask,
@@ -82,6 +83,114 @@ describe.skipIf(!connectionUrl)('durable product Tasks', () => {
     expect(listed).toHaveLength(200)
     // The three oldest fall outside the bound; the task created last is listed, last.
     expect(listed.map((task) => task.id)).toEqual(created.slice(3))
+  })
+
+  test('open work stays listed however many newer tasks were finished', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `task-open-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: `tasks-open-${crypto.randomUUID()}`,
+      name: 'Long-lived board',
+      owner: owner.principal,
+    })
+    const seeded = (index: number, lifecycleState: 'cancelled' | 'completed' | 'queued') => ({
+      createdAt: new Date(Date.UTC(2026, 0, 1) + index * 60_000),
+      creatorUserId: owner.principal.userId,
+      lifecycleState,
+      objective: 'Keep the board current',
+      title: `Task ${index}`,
+      workspaceId: workspace.id,
+    })
+    await connection.db
+      .insert(tasks)
+      .values([
+        seeded(0, 'queued'),
+        ...Array.from({ length: 200 }, (_, index) =>
+          seeded(index + 1, index % 2 ? 'completed' : 'cancelled')
+        ),
+        seeded(201, 'queued'),
+      ])
+    const listed = await listTasksForUser(connection.db, workspace.id, owner.principal)
+    // The two oldest finished tasks give way, and the page still reads oldest first.
+    expect(listed.map((task) => task.title)).toEqual([
+      'Task 0',
+      ...Array.from({ length: 199 }, (_, index) => `Task ${index + 3}`),
+    ])
+  })
+
+  test('two tasks made to wait on each other at once never both do', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `task-cycle-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: `tasks-cycle-${crypto.randomUUID()}`,
+      name: 'Cycle HQ',
+      owner: owner.principal,
+    })
+    for (let round = 0; round < 8; round += 1) {
+      const [left, right] = await Promise.all(
+        ['Left', 'Right'].map((title) =>
+          createTask(
+            connection.db,
+            workspace.id,
+            owner.principal,
+            { objective: title, title },
+            command(`cycle-${title}-${round}`)
+          )
+        )
+      )
+      const outcomes = await Promise.allSettled(
+        [
+          [left!, right!],
+          [right!, left!],
+        ].map(([task, dependency]) =>
+          setTaskDependencies(
+            connection.db,
+            workspace.id,
+            task!.id,
+            owner.principal,
+            [dependency!.id],
+            command(`cycle-${task!.id}`, 1)
+          )
+        )
+      )
+      expect(outcomes.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
+      const refused = outcomes.find((outcome) => outcome.status === 'rejected')
+      expect((refused as PromiseRejectedResult).reason.message).toBe('Task dependency cycle')
+    }
+  })
+
+  test('search leaves out an archived task, as the board does', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `task-search-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: `tasks-search-${crypto.randomUUID()}`,
+      name: 'Search board',
+      owner: owner.principal,
+    })
+    const task = await createTask(
+      connection.db,
+      workspace.id,
+      owner.principal,
+      { objective: 'Watch the sky', title: 'Aurora watch' },
+      command('search-create')
+    )
+    const found = async () =>
+      (await searchWorkspaceForUser(connection.db, workspace.id, owner.principal, 'aurora')).results
+    expect((await found()).map(({ id }) => id)).toEqual([task.id])
+    await archiveTask(
+      connection.db,
+      workspace.id,
+      task.id,
+      owner.principal,
+      command('search-archive', 1)
+    )
+    expect(await found()).toEqual([])
   })
 
   test('persists workspace-scoped task context without requiring execution or a channel', async () => {
@@ -619,6 +728,19 @@ describe.skipIf(!connectionUrl)('durable product Tasks', () => {
       dependencyIds: [dependency.id],
       projectId: project.id,
     })
+    expect(task.archivedDependencyIds).toBeUndefined()
+    // The board leaves an archived task out; the one that depends on it says so.
+    await archiveTask(
+      connection.db,
+      workspace.id,
+      dependency.id,
+      owner.principal,
+      command('dependency-archive', dependency.version)
+    )
+    const listed = await listTasksForUser(connection.db, workspace.id, owner.principal)
+    expect(listed).toMatchObject([
+      { archivedDependencyIds: [dependency.id], dependencyIds: [dependency.id], id: task.id },
+    ])
 
     await connection.db.delete(messages).where(eq(messages.workspaceId, workspace.id))
     await connection.db.delete(artifacts).where(eq(artifacts.workspaceId, workspace.id))

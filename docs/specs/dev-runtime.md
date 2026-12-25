@@ -3611,8 +3611,10 @@ exact `byteLength` (`data`, `video`, `input`, `gesture`, `resize`) followed by
 the raw bytes. `packages/types/src/dev-runtime.ts` owns the canonical-JSON and
 proof-message builders and the canonical-CBOR codec so the client adapter and
 the host MAC byte-identical inputs; the channel MAC is HMAC-SHA256 under a
-256-bit per-channel secret returned exactly once by the handshake and never
-persisted, logged, or exposed to renderer state.
+256-bit per-credential secret returned exactly once by the handshake and never
+persisted, logged, or exposed to renderer state. A page load's own handshake
+reply also carries `windowSecret`, the key that renews its credential
+([desktop-auth.md](desktop-auth.md)); the reply to a renewal does not.
 
 ## Command catalog
 
@@ -7786,8 +7788,8 @@ load the operation registry. Outgoing relay commands remain direction-bound.
 
 Client attach (desktop stream relay): the desktop renderer activates the bulk
 stream through `DevRuntimeService.streams()` without binding a second
-WebSocket — the launch bootstrap is consumed once per page, every handshake
-mints a NEW channel, and grants are caller-channel-bound, so a per-transfer
+WebSocket — the launch bootstrap is consumed once per page, every handshake but
+a credential renewal mints a NEW channel, and grants are caller-channel-bound, so a per-transfer
 WS channel would be refused (`identity_mismatch`) and would evict the page
 channel from `MAX_ACTIVE_CHANNELS`. Instead the injected bridge signs the
 attach proof under its channel secret inside its closure (the secret never

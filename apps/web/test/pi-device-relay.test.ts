@@ -538,7 +538,8 @@ test('sessions ask the primary device for approval; each member sees only their 
   expect((await close('user:alice')).status).toBe(204)
   expect((await close('user:alice')).status).toBe(404)
   // The relay holds a bounded number of unexpired requests, and expired ones fall away.
-  for (let index = 2; index < 16; index += 1) expect((await ask('user:alice')).status).toBe(201)
+  for (let index = 2; index < 16; index += 1)
+    expect((await ask(`user:member-${index}`)).status).toBe(201)
   expect((await ask('user:alice')).status).toBe(429)
   at += 10 * 60_000
   expect((await (await call('GET', 'principal=user:alice')).json()).approvals).toEqual([])

@@ -384,6 +384,15 @@ describe('GET and PATCH /tasks/:taskId', () => {
     })
   })
 
+  test('GET of a task id that is not one is 404 and reads nothing', async () => {
+    const response = await taskRoute.GET!({
+      request: send('GET', '/x'),
+      params: { ...ids, taskId: 'nope' },
+    })
+    expect(response.status).toBe(404)
+    expect(callsNamed('getTaskForUser')).toEqual([])
+  })
+
   test('GET unauthenticated is 401, unauthorized is 404, and a store failure rethrows', async () => {
     expect(
       (await taskRoute.GET!({ request: send('GET', taskPath, { principal: 'none' }), params: ids }))

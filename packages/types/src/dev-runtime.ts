@@ -7437,6 +7437,8 @@ export type DevChannelHandshakeReply = Readonly<
       clientCredentialId: string
       /** Returned exactly once over the loopback; never persisted or logged. */
       clientSecret: string
+      /** The page load's own renewal key; absent when the handshake renews a credential. */
+      windowSecret?: string
       channelGeneration: number
       protocolVersion: string
       serverExpiresAt: string
@@ -7634,13 +7636,15 @@ export function decodeDevChannelHandshakeReply(value: unknown): DevChannelHandsh
         'serverExpiresAt',
         'observedAt',
       ],
-      [],
+      ['windowSecret'],
       'handshake reply'
     )
     for (const key of ['channelId', 'clientCredentialId'] as const)
       if (!uuidPattern.test(stringValue(item[key], `handshake reply.${key}`)))
         fail(`handshake reply.${key}`, 'expected lowercase UUID')
     base64url(item.clientSecret, 'handshake reply.clientSecret', 43, 512)
+    if (item.windowSecret !== undefined)
+      base64url(item.windowSecret, 'handshake reply.windowSecret', 43, 512)
     integerValue(item.channelGeneration, 'handshake reply.channelGeneration', 0)
     stringValue(item.protocolVersion, 'handshake reply.protocolVersion', 1, 32)
     timestamp(item.serverExpiresAt, 'handshake reply.serverExpiresAt')

@@ -76,6 +76,7 @@ import {
   iso,
   mapPortableContent,
   PortableExportError,
+  toPortableFollowUps,
   toPortableParticipant,
   type AgentRow,
   type ArtifactRow,
@@ -508,6 +509,7 @@ async function readRequesterInputs(
           channelId: tasks.channelId,
           createdAt: tasks.createdAt,
           creatorUserId: tasks.creatorUserId,
+          followUps: tasks.followUps,
           id: tasks.id,
           kind: tasks.kind,
           lifecycleState: tasks.lifecycleState,
@@ -558,6 +560,7 @@ async function readRequesterInputs(
       if (!taskWithinByteBound)
         throw new PortableExportError('too_large', 'portable export exceeds the byte bound')
       accountExportLowerBound(readBudget, {
+        ...toPortableFollowUps(task.followUps),
         objective: task.objective,
         title: task.title,
       })

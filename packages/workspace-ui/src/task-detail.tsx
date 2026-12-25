@@ -100,6 +100,8 @@ type SharedProps = Readonly<{
    * while the panel loads; absent, the element focused at setup is used.
    */
   opener?: HTMLElement
+  /** Where focus returns with no opener left, such as a card redrawn in another lane. */
+  returnFocus?: () => HTMLElement | undefined
   privateContent?: PrivateContentResolver
   projects: readonly ProjectSummary[]
   tasks: readonly TaskSummary[]
@@ -137,6 +139,8 @@ type EditProps = SharedProps &
 
 const TITLE_LIMIT = 200
 const OBJECTIVE_LIMIT = 20_000
+/** How many unlinked tasks the dependency list shows; search reaches the rest. */
+const DEPENDENCY_PAGE = 50
 const NONE = ''
 
 type PickerOption = Readonly<{
@@ -184,7 +188,7 @@ function PickerField(
           <SelectItem item={item.item} swatch={item.item.rawValue.swatch}>
             <span class="conventional-task-panel__option">
               <Dynamic component={item.item.rawValue.Icon} />
-              {item.item.rawValue.label}
+              <span class="min-w-0 truncate">{item.item.rawValue.label}</span>
             </span>
           </SelectItem>
         )}
@@ -192,7 +196,7 @@ function PickerField(
         <SelectTrigger class="w-full" aria-labelledby={labelId}>
           <span class="conventional-task-panel__option">
             <Show when={selected()}>{(option) => <Dynamic component={option().Icon} />}</Show>
-            {selected()?.label}
+            <span class="min-w-0 truncate">{selected()?.label}</span>
           </span>
         </SelectTrigger>
         <SelectContent />
@@ -207,6 +211,14 @@ const iconOption = (
   Icon: LucideIcon,
   swatch?: MenuSwatchTone
 ): PickerOption => ({ value, label, Icon: () => <Icon aria-hidden="true" />, swatch })
+
+/** An archived project or agent still holds the task, so its field says so instead of going blank. */
+const missingOption = (
+  id: string | undefined,
+  rows: readonly { key: string }[],
+  label: string,
+  Icon: LucideIcon
+) => (id && !rows.some((row) => row.key === id) ? [iconOption(id, label, Icon)] : [])
 
 const kindPickerOptions = kindOptions.map((option) =>
   iconOption(option.value, option.label, option.Icon, swatchTone(option.badge))
@@ -230,7 +242,6 @@ const priorityPickerOptions = priorityOptions.map((option) =>
 export function TaskPanel(props: CreateProps | EditProps) {
   const editing = () => (props.mode === 'edit' ? props : undefined)
   const initial = props.mode === 'edit' ? props.task : undefined
-  let version = initial?.version ?? 0
   const [title, setTitle] = createSignal(initial?.title ?? '')
   const [objective, setObjective] = createSignal(initial?.objective ?? '')
   const [kind, setKind] = createSignal<TaskSummary['kind']>(initial?.kind ?? 'feature')
@@ -401,6 +412,21 @@ export function TaskPanel(props: CreateProps | EditProps) {
     agentChanged() ||
     projectChanged() ||
     dependenciesChanged()
+  /** The task as the person last knew it: the one opened, then the one a clash told them about. */
+  let known = initial
+  // Someone else changed a field this draft also changes: saving would overwrite their edit.
+  const overwritesNewerEdit = (task: TaskSummary) =>
+    (titleChanged() && task.title !== known?.title) ||
+    (objectiveChanged() &&
+      (task.objective !== known?.objective ||
+        task.objectiveContentRefId !== known?.objectiveContentRefId)) ||
+    (kindChanged() && task.kind !== known?.kind) ||
+    (priorityChanged() && task.priority !== known?.priority) ||
+    (agentChanged() && task.agentId !== known?.agentId) ||
+    (projectChanged() && task.projectId !== known?.projectId) ||
+    (dependenciesChanged() &&
+      JSON.stringify([...task.dependencyIds].toSorted()) !==
+        JSON.stringify([...(known?.dependencyIds ?? [])].toSorted()))
   const titleValid = () => trimmedTitle().length > 0 && trimmedTitle().length <= TITLE_LIMIT
   const canSave = () =>
     !saving() && !props.busy && titleValid() && (props.mode === 'create' || dirty())
@@ -418,6 +444,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
   )
   const projectOptions = createMemo<PickerOption[]>(() => [
     { value: NONE, label: 'No project', Icon: () => <CircleSlash aria-hidden="true" /> },
+    ...missingOption(initial?.projectId, projectRows(), 'Unavailable project', Archive),
     ...projectRows().map((entry) => ({
       value: entry.item().id,
       label: entry.item().name,
@@ -426,6 +453,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
   ])
   const agentOptions = createMemo<PickerOption[]>(() => [
     { value: NONE, label: 'Unassigned', Icon: () => <CircleSlash aria-hidden="true" /> },
+    ...missingOption(initial?.agentId, agentRows(), 'Unavailable agent', Bot),
     ...agentRows().map((entry) => ({
       value: entry.item().id,
       label: entry.item().name,
@@ -433,15 +461,42 @@ export function TaskPanel(props: CreateProps | EditProps) {
     })),
   ])
 
+  // The tasks that wait on this one, directly or through others: linking one would be a cycle,
+  // which the server refuses.
+  const dependents = createMemo(() => {
+    const found = new Set<string>()
+    if (!initial) return found
+    const pending = [initial.id]
+    for (let id = pending.pop(); id; id = pending.pop())
+      for (const task of props.tasks)
+        if (task.dependencyIds.includes(id) && !found.has(task.id)) {
+          found.add(task.id)
+          pending.push(task.id)
+        }
+    return found
+  })
   const dependencyCandidates = createMemo(() =>
     props.tasks.filter(
       (task) =>
         task.id !== initial?.id &&
+        !dependents().has(task.id) &&
         task.lifecycleState !== 'archived' &&
         task.title.toLowerCase().includes(dependencyQuery().trim().toLowerCase())
     )
   )
-  const dependencyRows = keyedRows(dependencyCandidates, (task) => task.id)
+  // Saved links lead, and a page of the rest follows: a large board has thousands of tasks. The
+  // order follows the saved links, so a row stays put when it is pressed.
+  const dependencyPage = createMemo(() => {
+    const saved = new Set(initial?.dependencyIds)
+    const linked = new Set(dependencyIds())
+    const matches = dependencyCandidates()
+    const rest = matches.filter((task) => !saved.has(task.id))
+    return [
+      ...matches.filter((task) => saved.has(task.id)),
+      ...rest.filter((task, index) => index < DEPENDENCY_PAGE || linked.has(task.id)),
+    ]
+  })
+  const dependencyRows = keyedRows(dependencyPage, (task) => task.id)
   const toggleDependency = (taskId: string) =>
     setDependencyIds((ids) =>
       ids.includes(taskId) ? ids.filter((id) => id !== taskId) : [...ids, taskId]
@@ -485,11 +540,18 @@ export function TaskPanel(props: CreateProps | EditProps) {
     return writes
   }
 
+  /** A write can fail after the person left Kanban and this panel with it: the board says so. */
+  const reportTo = (onError: SharedProps['onError']) => (message: string) => {
+    if (disposed) onError?.(message)
+    else setStatus(message)
+  }
+
   const save = async () => {
     if (!canSave() || !validate()) return
     setStatus(null)
     if (props.mode === 'create') {
       setSaving(true)
+      const report = reportTo(props.onError)
       let created = false
       try {
         await props.onCreate({
@@ -501,7 +563,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
         })
         created = true
       } catch (error) {
-        setStatus(taskWriteFailureCopy(error, 'create'))
+        report(taskWriteFailureCopy(error, 'create'))
       } finally {
         setSaving(false)
       }
@@ -511,8 +573,17 @@ export function TaskPanel(props: CreateProps | EditProps) {
       return
     }
     const edit = props
+    // The draft stays open on a clash, and a second Save is the person's choice to replace it.
+    if (overwritesNewerEdit(edit.task)) {
+      known = edit.task
+      edit.onError?.('This task changed elsewhere. Save again to replace that change.')
+      return
+    }
     const writes = pendingWrites(edit)
-    let current: TaskSummary = { ...edit.task, version }
+    // A task moves on while its panel is open (Octy starts it, a card is reviewed), so a save
+    // names its version now.
+    let current: TaskSummary = edit.task
+    const savedTitle = current.title
     // Close through the dialog lifecycle: the writes are optimistic, so the
     // board already shows the result, but the panel must stay mounted until
     // the modal has restored the background (a bare onClose unmounts early and
@@ -525,7 +596,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
       }
     } catch {
       edit.onError?.(
-        `“${edit.task.title}” could not be saved. It may have changed elsewhere; open it and try again.`
+        `“${savedTitle}” could not be saved. It may have changed elsewhere; open it and try again.`
       )
     }
   }
@@ -534,12 +605,12 @@ export function TaskPanel(props: CreateProps | EditProps) {
     const edit = editing()
     if (!edit) return false
     setStatus(null)
+    const report = reportTo(edit.onError)
     try {
-      await action({ ...edit.task, version })
-      version += 1
+      await action(edit.task)
       return true
     } catch (error) {
-      setStatus(taskWriteFailureCopy(error, 'save'))
+      report(taskWriteFailureCopy(error, 'save'))
       return false
     }
   }
@@ -565,7 +636,11 @@ export function TaskPanel(props: CreateProps | EditProps) {
       <SheetContent
         side="end"
         closeLabel={props.mode === 'create' ? 'Close new task' : 'Close task'}
-        restoreFocusRef={() => (restoreFocusTarget?.isConnected ? restoreFocusTarget : undefined)}
+        restoreFocusRef={() =>
+          restoreFocusTarget?.isConnected && restoreFocusTarget !== document.body
+            ? restoreFocusTarget
+            : props.returnFocus?.()
+        }
         onCloseAutoFocus={(event) => {
           // Kobalte has finished closing the dialog and restored the background.
           // A stale dispatch after the board swapped this panel for another
@@ -702,6 +777,10 @@ export function TaskPanel(props: CreateProps | EditProps) {
                     aria-label="Search tasks to link as dependencies"
                     value={dependencyQuery()}
                     disabled={fieldsDisabled()}
+                    // Enter in a form's field submits it: a search would save and close the panel.
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.preventDefault()
+                    }}
                     onInput={(event) => setDependencyQuery(event.currentTarget.value)}
                   />
                   <ul class="conventional-dependency-results">
@@ -728,6 +807,9 @@ export function TaskPanel(props: CreateProps | EditProps) {
                         )
                       }}
                     </For>
+                    <Show when={dependencyCandidates().length > dependencyRows().length}>
+                      <li class="conventional-dependency-results__empty">Search to find more.</li>
+                    </Show>
                     <Show when={!dependencyCandidates().length}>
                       <li class="conventional-dependency-results__empty">
                         {dependencyQuery().trim()
@@ -773,6 +855,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       type="button"
                       variant="default"
                       size="sm"
+                      disabled={fieldsDisabled()}
                       onClick={() => void runLifecycle(edit().onQueue)}
                     >
                       <Play aria-hidden="true" />
@@ -784,6 +867,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       type="button"
                       variant="default"
                       size="sm"
+                      disabled={fieldsDisabled()}
                       onClick={() => void runLifecycle(edit().onStart)}
                     >
                       <Play aria-hidden="true" />
@@ -795,6 +879,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={fieldsDisabled()}
                       onClick={() => void runLifecycle(edit().onReview)}
                     >
                       <Send aria-hidden="true" />
@@ -806,6 +891,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={fieldsDisabled()}
                       onClick={() => void runLifecycle(edit().onComplete)}
                     >
                       <CheckCircle2 aria-hidden="true" />
@@ -815,6 +901,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={fieldsDisabled()}
                       onClick={() => void runLifecycle(edit().onCancel)}
                     >
                       <Square aria-hidden="true" />

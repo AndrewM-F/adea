@@ -19,6 +19,7 @@ import {
   useArtifactBackfill,
   usePrefetchChannelMessages,
   useSettleTask,
+  useTaskQuery,
 } from '@adea-ai/data'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
@@ -41,6 +42,7 @@ import { createOctyProactiveRunner } from './octy-proactive-runner'
 import { startExternalAgentCarrier } from './external-agent-carrier'
 import { setTaskReviewRequired, taskReviewRequired } from './task-review-preference'
 import { TaskBoardSurface } from './task-board-surface'
+import { nextUnlistedTask, type UnlistedTask } from './unlisted-task'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { agentChatChannel, conversationStranded } from './agent-view-surface'
@@ -64,7 +66,7 @@ import { searchResultOpensAgentView } from './search-result-view'
 import type { SearchResult } from './workspace-utility-dialogs'
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceView } from './workspace-view-toggle'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError } from '@adea-ai/app-ui/lib/notify'
 
 // New conversation's empty chat loads when it is opened, off the chat route's static graph.
 const NewConversationSurface = lazy(() =>
@@ -211,6 +213,10 @@ export function ConventionalWorkspaceShell(props: {
     tasks: () => controller.tasks,
     lead: () => controller.agents.find((agent) => agent.isWorkspaceLead),
     review: taskReviewRequired,
+    takesLeadTurns: (channelId) => {
+      const channel = controller.channels.find(({ id }) => id === channelId)
+      return channel && channel.kind === 'direct_agent'
+    },
     refresh: controller.refreshTasks,
     settle: settleTask,
     onNotes: publishTaskRunNotes,
@@ -641,6 +647,29 @@ export function ConventionalWorkspaceShell(props: {
       workspace: query.get('workspace') ?? undefined,
     }
   }
+  // The list holds the workspace's newest tasks; an older one the person opened, or a link names, is
+  // read by itself and joins the board.
+  const unlistedTask = createMemo((previous?: UnlistedTask) => {
+    const query: WorkspaceDeepLink = active() ? deepLinkQuery() : {}
+    const linked =
+      !query.workspace || query.workspace === controller.workspaceId ? query.task : undefined
+    return nextUnlistedTask(
+      previous,
+      linked ?? selectedTaskId() ?? undefined,
+      controller.tasksLoaded ? controller.tasks : undefined
+    )
+  })
+  const unlistedTaskRead = useTaskQuery(
+    services()?.client ?? createApiClient(),
+    () => controller.workspaceId,
+    () => (unlistedTask()?.read ? unlistedTask()?.id : undefined)
+  )
+  const boardTasks = createMemo(() => {
+    const tasks = controller.tasks
+    const task = unlistedTask()?.read ? settledData(unlistedTaskRead)?.task : undefined
+    if (!task || task.id !== unlistedTask()?.id || task.lifecycleState === 'archived') return tasks
+    return tasks.some(({ id }) => id === task.id) ? tasks : [task, ...tasks]
+  })
   const consumeDeepLink = () => {
     if (props.onConsumeDeepLink) {
       props.onConsumeDeepLink()
@@ -659,12 +688,14 @@ export function ConventionalWorkspaceShell(props: {
             query: deepLinkQuery(),
             workspaceId: controller.workspaceId,
             channels: controller.channels,
-            tasks: controller.tasks,
+            channelsLoaded: controller.channelsLoaded,
+            tasks: boardTasks(),
+            taskGone: Boolean(unlistedTask()?.read && unlistedTaskRead.isError),
           }
         : undefined,
     (input) => {
       if (!input) return
-      const { query, workspaceId, channels, tasks } = input
+      const { query, workspaceId, channels, channelsLoaded, tasks, taskGone } = input
       // A link to another workspace the member belongs to (an accepted
       // invitation opens `/?workspace=<id>`) switches to it first; an unknown id
       // is ignored by selectWorkspace.
@@ -672,10 +703,11 @@ export function ConventionalWorkspaceShell(props: {
         controller.selectWorkspace(query.workspace)
         return
       }
-      if (!workspaceId || !channels.length) return
+      if (!workspaceId) return
       if (query.workspace && query.workspace !== workspaceId) return
       const channelId = query.channel
       const taskId = query.task
+      if (channelId && !channelsLoaded) return
       if (!channelId && !taskId && query.workspace) {
         // A workspace-only link has nothing further to select.
       } else if (channelId && channels.some(({ id }) => id === channelId)) {
@@ -686,6 +718,8 @@ export function ConventionalWorkspaceShell(props: {
       } else if (taskId && tasks.some(({ id }) => id === taskId)) {
         workspaceStore.getState().setSelectedTaskId(taskId)
         setSurface('tasks')
+      } else if (taskId && !channelId && taskGone) {
+        notifyError('This task is no longer available', { key: 'task-link' })
       } else return
       // Consume the deep link: it applies once. Leaving the params in the URL
       // would re-select the stale destination every time the channel list
@@ -759,8 +793,9 @@ export function ConventionalWorkspaceShell(props: {
     controller.workspaceQueries.find(({ isLoadingError }) => isLoadingError)
   const recoveringWorkspaceRead = createWorkspaceReadRecovery(() => controller.workspaceQueries)
 
-  const taskBoard = () => (
+  const taskBoard = (handsOver?: () => boolean) => (
     <TaskBoardSurface
+      handsOver={handsOver}
       agents={controller.agents}
       busy={controller.taskBusy}
       onArchive={controller.taskActions.archive}
@@ -772,7 +807,13 @@ export function ConventionalWorkspaceShell(props: {
       onMoveProject={controller.taskActions.moveProject}
       onUpdate={controller.taskActions.update}
       onOpenConversation={(task) =>
-        void controller.taskActions.openConversation(task).then(() => setSurface('conversation'))
+        void controller.taskActions.openConversation(task).then(
+          () => {
+            setNewConversation(false)
+            setSurface('conversation')
+          },
+          () => notifyError('This task has no conversation yet', { key: 'task-conversation' })
+        )
       }
       onQueue={controller.taskActions.queue}
       onReview={controller.taskActions.review}
@@ -783,7 +824,8 @@ export function ConventionalWorkspaceShell(props: {
       review={boardReview()}
       runNote={taskRunner.note}
       selectedTaskId={selectedTaskId()}
-      tasks={controller.tasks}
+      tasks={boardTasks()}
+      workspaceId={controller.workspaceId!}
     />
   )
   // The Agent conversations and the Kanban board share this shell. Each side is built the first
@@ -874,7 +916,10 @@ export function ConventionalWorkspaceShell(props: {
                   <Show
                     when={chatSurface() === 'agents' || stranded()}
                     fallback={
-                      <Show when={chatSurface() === 'synced'} fallback={taskBoard()}>
+                      <Show
+                        when={chatSurface() === 'synced'}
+                        fallback={taskBoard(() => !chatShown())}
+                      >
                         <Loading fallback={<LoadingBar label="Opening Synced" />}>
                           <SyncedSurface
                             library={desktopSynced() ?? syncedLibrary(controller.workspaceId!)}

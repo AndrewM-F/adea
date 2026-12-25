@@ -131,3 +131,44 @@ test('a task schedules a follow-up, fires it once, and drops waiting ones when d
   expect(write('complete', 4, {}).status).toBe(200)
   expect(byJob(store, 7)!.followUps!.map((entry) => entry.state)).toEqual(['fired', 'cancelled'])
 })
+
+const boardOf = (store: LocalAgentStore) => ({
+  store,
+  workspaceId: WORKSPACE,
+  userId: 'me',
+  agentIds: () => ['lead'],
+  projectIds: () => [],
+  channelExists: () => true,
+  now: () => '2026-12-19T00:00:00.000Z',
+})
+
+test('a job read again after it ended leaves its task where the person or a follow-up put it', () => {
+  const store = openLocalAgentStore(':memory:')
+  stores.push(store)
+  const write = (n: number, action: string, body: unknown = {}) => {
+    const task = byJob(store, n)!
+    return localTaskRequest(boardOf(store), [task.id, action], 'POST', body, {
+      'If-Match': String(task.version),
+    }).status
+  }
+  record(store, [job(1, 'failed'), job(2, 'completed')])
+  expect(byJob(store, 1)!.lifecycleState).toBe('cancelled')
+  expect(write(1, 'review')).toBe(200)
+  expect(
+    write(2, 'follow-up', { op: 'schedule', title: 'Check R2', dueAt: '2026-12-19T03:30:00.000Z' })
+  ).toBe(200)
+  const followUpId = byJob(store, 2)!.followUps![0]!.id
+  expect(write(2, 'follow-up', { op: 'fire', followUpId })).toBe(200)
+
+  expect(record(store, [job(1, 'failed'), job(2, 'completed')])).toBe(0)
+  expect(byJob(store, 1)!.lifecycleState).toBe('in_review')
+  expect(byJob(store, 2)!.lifecycleState).toBe('in_progress')
+})
+
+test('a job titled as its role is written once, not on every read', () => {
+  const store = openLocalAgentStore(':memory:')
+  stores.push(store)
+  record(store, [job(1, 'running', 'Researcher job')])
+  expect(record(store, [job(1, 'running', 'Researcher job')])).toBe(0)
+  expect(byJob(store, 1)!.version).toBe(1)
+})

@@ -13,6 +13,8 @@ import {
   PI_DEVICE_RELAY_TIMEOUT_MS,
   PI_RELAY_CONTENT_KEY_VERSIONS,
   PI_RELAY_SESSION_APPROVAL_LIMIT,
+  PI_RELAY_SESSION_APPROVAL_PERSON_LIMIT,
+  RELAY_APPROVALS_PERSON_LIMIT_CODE,
   PI_RELAY_SESSION_APPROVAL_TTL_MS,
   isPiRelaySenderKeyId,
   isPiRelayDeviceDenialSignature,
@@ -432,8 +434,9 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     })
   }
   /**
-   * Holds one session's request for a manager device to approve its signing key. Returns null
-   * when the workspace already has as many unexpired requests as the relay holds. Approving is a
+   * Holds one session's request for a manager device to approve its signing key. Asking again with
+   * the same keys answers the request that still waits. Returns null when the workspace, or this
+   * person alone, already has as many unanswered requests as the relay holds. Approving is a
    * manager device's alone: it signs the key into the keyring after its person compares the key.
    */
   requestSessionApprovalEffect(
@@ -445,23 +448,21 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   ): Effect.Effect<PiRelaySessionApproval | null> {
     return Effect.gen({ self: this }, function* () {
       let waiting = yield* this.#approvalsEffect()
-      const previous =
-        input.deviceId === undefined
-          ? undefined
-          : waiting.find(
-              (approval) =>
-                approval.principalId === input.principalId &&
-                approval.deviceId === input.deviceId &&
-                approval.signingPublicKey === input.signingPublicKey &&
-                approval.encryptionPublicKey === input.encryptionPublicKey
-            )
+      const previous = waiting.find(
+        (approval) =>
+          approval.principalId === input.principalId &&
+          approval.deviceId === input.deviceId &&
+          approval.signingPublicKey === input.signingPublicKey &&
+          approval.encryptionPublicKey === input.encryptionPublicKey
+      )
       if (previous) {
         if (!previous.denialSignature || previous.requestId !== retryRequestId) return previous
         waiting = waiting.filter((approval) => approval !== previous)
       }
+      const unanswered = waiting.filter((approval) => !approval.denialSignature)
       if (
-        waiting.filter((approval) => !approval.denialSignature).length >=
-        PI_RELAY_SESSION_APPROVAL_LIMIT
+        unanswered.length >= PI_RELAY_SESSION_APPROVAL_LIMIT ||
+        atPersonLimit(unanswered, input.principalId)
       )
         return null
       const at = this.now()
@@ -1396,8 +1397,9 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
           { principalId, ...asked },
           url.searchParams.get('retry') ?? undefined
         )
-        return approval
-          ? Response.json(approval, { status: 201 })
+        if (approval) return Response.json(approval, { status: 201 })
+        return atPersonLimit(yield* hub.allSessionApprovalsEffect(), principalId)
+          ? Response.json({ code: RELAY_APPROVALS_PERSON_LIMIT_CODE }, { status: 429 })
           : new Response(null, { status: 429 })
       }
       if (request.method === 'DELETE') {
@@ -1426,6 +1428,13 @@ function answered(
     status: 200,
     headers: { 'content-type': 'application/json' },
   })
+}
+/** Whether one person's own unanswered approval requests already fill their share of the queue. */
+function atPersonLimit(unanswered: readonly PiRelaySessionApproval[], principalId: string) {
+  return (
+    unanswered.filter((approval) => approval.principalId === principalId).length >=
+    PI_RELAY_SESSION_APPROVAL_PERSON_LIMIT
+  )
 }
 function frameId(): string {
   return crypto.randomUUID().replaceAll('-', '')

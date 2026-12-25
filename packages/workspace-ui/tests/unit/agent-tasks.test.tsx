@@ -70,15 +70,17 @@ function source(
   }
   const [list, setList] = createSignal<readonly TaskSummary[]>(tasks)
   const [state, setState] = createSignal(options.state ?? 'ready')
+  const [projects, setProjects] = createSignal(options.projects ?? [])
   return {
     calls,
     setList,
     setState,
+    setProjects,
     tasks: {
       state,
       list: () => (state() === 'ready' ? list() : undefined),
       refresh: () => void (calls.refreshed += 1),
-      projects: () => options.projects ?? [],
+      projects,
       create: async (input: unknown) => void calls.created.push(input),
       complete: async (entry: TaskSummary) => void calls.completed.push(entry.id),
       reopen: async (entry: TaskSummary) => void calls.reopened.push(entry.id),
@@ -169,6 +171,43 @@ test('search narrows by title and the chips filter by status', async () => {
     .querySelector('aside[aria-label="Tasks"]')!
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await until(() => document.querySelector('input[type="search"]') === null, 'search closed')
+  await until(() => document.activeElement === buttonNamed('Search tasks'), 'focus on its button')
+})
+
+const typeIn = (selector: string, value: string) => {
+  const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
+  field.value = value
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  return field
+}
+const pressEscape = () =>
+  document
+    .querySelector('aside[aria-label="Tasks"]')!
+    .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+
+const position = () => document.querySelector('[data-task-detail] header')?.textContent
+const picker = () => document.querySelector<HTMLElement>('[data-task-project-picker]')
+const choice = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+    (item) => item.textContent?.trim() === 'adea'
+  )
+
+test('Escape in a task opened from a search goes back to the search, then closes it', async () => {
+  const { tasks } = source([task({ id: 'a', title: 'Fix the tooltip' }), task({ id: 'b' })])
+  mount({ tasks })
+  await until(() => row('a') !== null, 'the list')
+  buttonNamed('Search tasks')!.click()
+  await until(() => document.querySelector('input[type="search"]') !== null, 'the search field')
+  typeIn('input[type="search"]', 'tooltip')
+  await until(() => row('b') === null, 'the search result')
+  row('a')!.click()
+  await until(() => document.querySelector('[data-task-detail]') !== null, 'the open task')
+  pressEscape()
+  await until(() => document.querySelector('[data-task-detail]') === null, 'the search again')
+  expect(document.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('tooltip')
+  expect(row('b')).toBeNull()
+  pressEscape()
+  await until(() => document.querySelector('input[type="search"]') === null, 'search closed')
 })
 
 const steps = () =>
@@ -237,6 +276,26 @@ test('a finished task is marked done, and a reply goes to its conversation', asy
   expect(calls.replies).toEqual([['a', 'Looks good, ship it']])
 })
 
+test('Next from a task the filters leave out opens the first one shown', async () => {
+  const { tasks } = source([
+    task({ id: 'a' }),
+    task({ id: 'b', lifecycleState: 'in_review' }),
+    task({ id: 'c', lifecycleState: 'in_review' }),
+  ])
+  mount({ tasks })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await until(() => position()?.includes('Important · 3 of 3') === true, 'its place in the list')
+  buttonNamed('Search tasks')!.click()
+  await until(() => buttonNamed('Ready for review') !== undefined, 'the status chips')
+  buttonNamed('Ready for review')!.click()
+  await until(() => row('a') === null, 'the filtered list')
+  expect(position()?.trim()).toBe('Important')
+  buttonNamed('Next task')!.click()
+  await until(() => document.querySelector('[data-task-detail="b"]') !== null, 'the first shown')
+  expect(position()).toContain('Important · 1 of 2')
+})
+
 test('Add a task creates one in the chosen project', async () => {
   const { tasks, calls } = source([], {
     projects: [
@@ -254,6 +313,117 @@ test('Add a task creates one in the chosen project', async () => {
   await until(() => calls.created.length === 1, 'the new task')
   expect(calls.created).toEqual([{ title: 'Polish the tooltips' }])
   await until(() => input.value === '', 'the cleared draft')
+})
+
+test('a project filter ends with its project, and stays clearable on the last one', async () => {
+  const { tasks, calls, setList, setProjects } = source(
+    [task({ id: 'a', projectId: 'p1' }), task({ id: 'b', projectId: 'p2' })],
+    {
+      projects: [
+        { id: 'p1', name: 'adea' },
+        { id: 'p2', name: 'ui' },
+      ],
+    }
+  )
+  mount({ tasks })
+  await until(() => row('b') !== null, 'the list')
+  picker()!.click()
+  await until(() => choice() !== undefined, 'the projects')
+  choice()!.click()
+  await until(() => row('b') === null, 'the filtered list')
+  // Its last sibling archived: the picker still says what the list is filtered by.
+  setProjects([{ id: 'p1', name: 'adea' }])
+  await promisesSettled()
+  expect(picker()?.textContent).toContain('adea')
+  // Another workspace: its tasks show, and a new one is not filed under the project left behind.
+  setProjects([
+    { id: 'q1', name: 'notes' },
+    { id: 'q2', name: 'site' },
+  ])
+  setList([task({ id: 'z' })])
+  await until(() => row('z') !== null, 'the other workspace’s tasks')
+  expect(picker()?.textContent).toContain('All projects')
+  const field = typeIn('input[aria-label="Add a task"]', 'Water the plants') as HTMLInputElement
+  await promisesSettled()
+  field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => calls.created.length === 1, 'the new task')
+  expect(calls.created).toEqual([{ title: 'Water the plants' }])
+})
+
+const replyField = () => document.querySelector<HTMLTextAreaElement>('textarea')
+
+test('a reply stays with its task, and a failure is told after the task was left', async () => {
+  clearRecordedToasts()
+  const { tasks } = source([task({ id: 'a' }), task({ id: 'b' })])
+  const sent: { text: string; done: () => void; fail: (error: Error) => void }[] = []
+  const reply = (_task: TaskSummary, body: string) =>
+    new Promise<void>((done, fail) => sent.push({ text: body, done, fail }))
+  mount({ tasks: { ...tasks, reply } })
+  await until(() => row('a') !== null, 'the list')
+  const open = async (id: string) => {
+    row(id)!.click()
+    await until(() => document.querySelector(`[data-task-detail="${id}"]`) !== null, `task ${id}`)
+  }
+  await open('a')
+  typeIn('textarea', 'half a thought')
+  await promisesSettled()
+  pressEscape()
+  await until(() => replyField() === null, 'the list again')
+  await open('b')
+  expect(replyField()!.value).toBe('')
+  buttonNamed('All tasks')!.click()
+  await until(() => replyField() === null, 'the list again')
+  await open('a')
+  expect(replyField()!.value).toBe('half a thought')
+  // Sent, then left before the answer: reopened, it is still on its way and not sent twice.
+  buttonNamed('Send reply')!.click()
+  await until(() => sent.length === 1, 'the reply')
+  buttonNamed('All tasks')!.click()
+  await until(() => replyField() === null, 'the list again')
+  await open('a')
+  replyField()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await promisesSettled()
+  expect(sent).toHaveLength(1)
+  buttonNamed('All tasks')!.click()
+  await until(() => replyField() === null, 'the list again')
+  sent[0]!.fail(new Error('offline'))
+  await until(
+    () => recordedTitles().includes('Your reply could not be sent. Try again.'),
+    'the failure'
+  )
+  await open('a')
+  expect(replyField()!.value).toBe('half a thought')
+  buttonNamed('Send reply')!.click()
+  await until(() => sent.length === 2, 'the second try')
+  sent[1]!.done()
+  await until(() => replyField()!.value === '', 'the sent reply')
+})
+
+test('adding a task and sending a reply keep the keyboard in their field', async () => {
+  const { tasks } = source([task({ id: 'a' })])
+  const pending: (() => void)[] = []
+  const wait = () => new Promise<void>((done) => pending.push(done))
+  mount({ tasks: { ...tasks, create: wait, reply: wait } })
+  await until(() => row('a') !== null, 'the list')
+  const add = typeIn('input[aria-label="Add a task"]', 'Water the plants') as HTMLInputElement
+  await promisesSettled()
+  add.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => pending.length === 1, 'the task being added')
+  await promisesSettled()
+  // A browser moves focus off a field that is disabled, so it is held read-only instead.
+  expect([add.disabled, add.readOnly]).toEqual([false, true])
+  pending[0]!()
+  await until(() => add.value === '' && !add.readOnly, 'the added task')
+  row('a')!.click()
+  await until(() => document.querySelector('textarea') !== null, 'the open task')
+  const reply = typeIn('textarea', 'Go on') as HTMLTextAreaElement
+  await promisesSettled()
+  buttonNamed('Send reply')!.click()
+  await until(() => pending.length === 2, 'the reply being sent')
+  await promisesSettled()
+  expect([reply.disabled, reply.readOnly]).toEqual([false, true])
+  pending[1]!()
+  await until(() => reply.value === '' && !reply.readOnly, 'the sent reply')
 })
 
 test('loading and unavailable reads say so, and Retry reads again', async () => {
@@ -321,6 +491,25 @@ test('a long list mounts a page of rows and adds the next as its end comes near'
   } finally {
     globalThis.IntersectionObserver = original
   }
+})
+
+test('Open conversation at full size shows the conversation beside the sidebar', async () => {
+  window.localStorage.setItem('adea:agent-tasks-expanded:v1', '1')
+  const opened: string[] = []
+  const { tasks } = source([task({ id: 'a' })])
+  mount({ tasks, onOpenConversation: (channelId) => void opened.push(channelId) })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await until(() => buttonNamed('Task options') !== undefined, 'the open task')
+  buttonNamed('Task options')!.click()
+  await until(() => menuItem('Open conversation') !== undefined, 'its options')
+  menuItem('Open conversation')!.click()
+  await until(() => opened.length === 1, 'the conversation')
+  expect(opened).toEqual(['c-a'])
+  await promisesSettled()
+  expect(document.querySelector('aside[aria-label="Tasks"]')!.hasAttribute('data-expanded')).toBe(
+    false
+  )
 })
 
 test('the conversation open in Agent view marks its task', async () => {
@@ -634,6 +823,26 @@ test('a request whose turn ran out of time is not asked any more', async () => {
   expect(document.querySelector('[aria-label="Waiting for approval"]')).toBeNull()
 })
 
+test('a question whose turn was stopped no longer waits on the person', async () => {
+  const { tasks } = source([task({ id: 'a', lifecycleState: 'in_review' })])
+  const client = {
+    ...quietClient,
+    getChannelLeadTurns: async () => ({
+      leadTurns: [{ intentId: 'i1', state: 'cancelled', dispatchId: 'd1', messageId: 'm1' }],
+    }),
+    leadTurnEvents: () => ({
+      events: async () => ({ events: [questionEvent], nextSeq: 1, complete: true }),
+    }),
+  }
+  mount({ client: client as never, tasks })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await shows('The agent has a question')
+  expect(text().toLowerCase()).not.toContain('waiting on you')
+  // Without a turn to answer, the question is only read.
+  expect(buttonNamed('Submit answer')!.hasAttribute('aria-describedby')).toBe(true)
+})
+
 test('a machine change names its machine from the workspace’s machines', async () => {
   const answered: unknown[] = []
   const reads: string[] = []
@@ -889,6 +1098,23 @@ test('an In progress task whose latest turn finished reads Ready for review', as
   await until(() => row('stopped')?.dataset.taskStatus === 'needs_input', 'the stopped task')
 })
 
+test('a reply puts a finished In progress task back to Working at once', async () => {
+  let state = 'completed'
+  const client = {
+    ...quietClient,
+    getChannelLeadTurns: async () => ({ leadTurns: [{ intentId: 'i', state }] }),
+  }
+  const { tasks } = source([task({ id: 'a' })])
+  mount({ client: client as never, tasks: { ...tasks, reply: async () => (state = 'running') } })
+  await until(() => row('a')?.dataset.taskStatus === 'ready_for_review', 'the finished task')
+  row('a')!.click()
+  await until(() => document.querySelector('textarea') !== null, 'the open task')
+  typeIn('textarea', 'One more thing')
+  await promisesSettled()
+  buttonNamed('Send reply')!.click()
+  await until(() => row('a')?.dataset.taskStatus === 'working', 'the task at work again')
+})
+
 test('a task waiting on its follow-up is On hold, and the follow-up shows and can be dropped', async () => {
   const dueAt = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString()
   const { tasks, calls } = source([
@@ -953,6 +1179,93 @@ test("a job's own state says where it stands, not the main chat's turn", async (
   setList([jobTask('completed', 'completed')])
   // Finished: it moves to the folded Resolved group.
   await until(() => row('job') === null && text().includes('Resolved · 1'), 'the finished job')
+})
+
+const noEvents = () => ({ events: async () => ({ events: [], nextSeq: 0, complete: true }) })
+const focused = () => document.activeElement as HTMLElement
+const subtask = () => document.querySelector<HTMLElement>('[data-task-subtasks] button')
+
+test('the keyboard stays with a job and a subtask as they open, and returns with Back', async () => {
+  let answer: ((status: unknown) => void) | undefined
+  const child = {
+    delegationId: jobDelegation,
+    childExecutionId: `exe_${'8'.repeat(26)}`,
+    role: 'researcher',
+    state: 'running',
+    awaitingInput: false,
+    stopRequested: false,
+    acceptedAt: '2026-12-19T10:00:00.000Z',
+    updatedAt: '2026-12-19T10:00:00.000Z',
+    revision: 1,
+  }
+  const turn = { state: 'running', dispatchId: 'd-focus', messageId: 'm-focus' }
+  const client = {
+    ...quietClient,
+    getLeadTurnStatus: () => new Promise((done) => (answer = done)),
+    getChannelLeadTurns: async () => ({ leadTurns: [{ ...turn, intentId: 'i-focus-task' }] }),
+    getLeadTurnChildren: async () => ({
+      childObservations: {
+        availability: 'available',
+        children: [child],
+        totalChildren: 1,
+        complete: true,
+      },
+    }),
+    leadTurnEvents: noEvents,
+    leadSessionEvents: noEvents,
+  }
+  const { tasks } = source([jobTask('running'), task({ id: 'a' })])
+  mount({ client: client as never, tasks })
+  await until(() => row('job') !== null, 'the list')
+  row('job')!.click()
+  await until(() => focused().tagName === 'H3', 'focus on the loading job')
+  await until(() => answer !== undefined, 'the read of its turn')
+  answer!({ leadTurn: { ...turn, intentId: 'i-main' } })
+  await until(() => document.querySelector('[data-task-job]') !== null, 'the job')
+  await until(() => focused().closest('[data-task-job]') !== null, 'focus on the read job')
+  pressEscape()
+  await until(() => focused() === row('job'), 'focus back on its row')
+  row('a')!.click()
+  await until(() => subtask() !== null, 'its subtask')
+  // Scrolled up in the task: the way back down belongs to the task, not to the subtask over it.
+  const body = document.querySelector<HTMLElement>('[data-task-body]')!
+  Object.defineProperty(body, 'scrollHeight', { value: 2_000 })
+  body.dispatchEvent(new Event('scroll'))
+  await until(() => buttonNamed('Scroll to latest') !== undefined, 'the way back down')
+  subtask()!.focus()
+  subtask()!.click()
+  await until(() => focused() === buttonNamed('Back to the task'), 'focus in the subtask')
+  expect(buttonNamed('Scroll to latest')).toBeUndefined()
+  buttonNamed('Back to the task')!.click()
+  await until(() => focused().tagName === 'H3', 'focus back on the task')
+})
+
+test('the keyboard stays in Tasks when its row, task or view goes away', async () => {
+  const { tasks, setList } = source([task({ id: 'a' }), task({ id: 'b' }), task({ id: 'c' })])
+  const all = tasks.list()!
+  const complete = async (done: TaskSummary) => {
+    setList(
+      all.map((entry) => (entry === done ? { ...entry, lifecycleState: 'completed' } : entry))
+    )
+  }
+  mount({ tasks: { ...tasks, complete } })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.focus()
+  row('a')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  await until(() => menuItem('Mark as done') !== undefined, "the row's menu")
+  menuItem('Mark as done')!.click()
+  await until(() => row('a') === null, 'the row to leave')
+  await until(() => focused() === row('b'), 'focus on the row that took its place')
+  buttonNamed('Expand tasks to full size')!.click()
+  row('b')!.click()
+  await until(() => document.querySelector('[data-task-detail="b"]') !== null, 'the open task')
+  const collapse = buttonNamed('Collapse tasks to the sidebar')!
+  collapse.focus()
+  collapse.click()
+  await until(() => focused().textContent === 'Task b', 'focus on the open task')
+  setList([all[2]!])
+  await until(() => document.querySelector('[data-task-detail]') === null, 'the task gone')
+  await until(() => focused().getAttribute('aria-label') === 'Tasks', 'focus on the panel')
 })
 
 test('while Tasks shows, live turns have their jobs observed and the list re-read', async () => {

@@ -130,6 +130,12 @@ export const PI_RELAY_SESSION_APPROVAL_TTL_MS = 10 * 60_000
 /** Approval requests the relay holds for one workspace at a time. */
 export const PI_RELAY_SESSION_APPROVAL_LIMIT = 16
 
+/** Of those, how many one person's sessions and machines may hold, so nobody else is crowded out. */
+export const PI_RELAY_SESSION_APPROVAL_PERSON_LIMIT = 4
+
+/** The code of the refusal (HTTP 429) a person gets while that many of their own requests wait. */
+export const RELAY_APPROVALS_PERSON_LIMIT_CODE = 'RELAY_APPROVALS_PERSON_LIMIT'
+
 /**
  * A signed-in session, or another of the member's machines, asking the workspace's manager devices
  * to add its relay signing key to the sender keyring. Adea stamps the principal and the times; the

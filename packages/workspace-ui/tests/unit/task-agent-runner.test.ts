@@ -152,6 +152,7 @@ describe('the task runner', () => {
         calls.push(`message:${channelId}:${input.leadTurn}`)
         return { message: { id: 'm1' }, leadTurn: { intentId: 'i1' } }
       },
+      getChannelLeadTurns: async () => ({ leadTurns: [] }),
       getLeadTurnStatus: async () => ({ leadTurn: { state: turnState } }),
       prepareLeadTurn: async () => {
         calls.push('prepare')
@@ -271,6 +272,7 @@ describe('the task runner', () => {
           return { task: current }
         },
         createMessage: async () => ({ message: { id: 'm3' }, leadTurn: { intentId: 'i3' } }),
+        getChannelLeadTurns: async () => ({ leadTurns: [] }),
         getLeadTurnStatus: async () => ({ leadTurn: { state: 'blocked' } }),
         prepareLeadTurn: async () => {
           calls.push('prepare')
@@ -352,6 +354,7 @@ describe('the task runner', () => {
       const client = {
         getTask: async () => ({ task: current }),
         createMessage: async () => ({ message: { id: 'm4' }, leadTurn: { intentId: 'i4' } }),
+        getChannelLeadTurns: async () => ({ leadTurns: [] }),
         getLeadTurnStatus: async () => ({ leadTurn: turn }),
         prepareLeadTurn: async () => {
           calls.push('prepare')
@@ -460,6 +463,7 @@ describe('the task runner', () => {
       const client = {
         getTask: async () => ({ task: current }),
         createMessage: async () => ({ message: { id: 'm5' }, leadTurn: { intentId: 'i5' } }),
+        getChannelLeadTurns: async () => ({ leadTurns: [] }),
         getLeadTurnStatus: async () => ({ leadTurn: turn }),
         prepareLeadTurn: async () => {
           turn = { state: 'prepared' }
@@ -578,6 +582,7 @@ describe('the task runner', () => {
         return { task: stored }
       },
       createMessage: async () => ({ message: { id: 'm6' }, leadTurn: { intentId: 'i6' } }),
+      getChannelLeadTurns: async () => ({ leadTurns: [] }),
       getLeadTurnStatus: async () => ({ leadTurn: { state: 'blocked' } }),
       prepareLeadTurn: async () => {
         prepares += 1
@@ -637,6 +642,7 @@ describe('the task runner', () => {
     const client = {
       getTask: async () => ({ task: current }),
       createMessage: async () => ({ message: { id: 'm2' }, leadTurn: { intentId: 'i2' } }),
+      getChannelLeadTurns: async () => ({ leadTurns: [] }),
       getLeadTurnStatus: async () => ({ leadTurn: { state: 'blocked' } }),
       prepareLeadTurn: async () => ({
         leadTurn: {
@@ -691,6 +697,7 @@ function harness(holds: readonly (BackgroundWorkHold | Error)[]) {
       calls.push('message')
       return { message: { id: 'm3' }, leadTurn: { intentId: 'i3' } }
     },
+    getChannelLeadTurns: async () => ({ leadTurns: [] }),
     getLeadTurnStatus: async () => ({
       leadTurn: {
         state: 'prepared',
@@ -880,6 +887,7 @@ describe("a task's follow-ups", () => {
         calls.push(`message:${channelId}:${input.idempotencyKey}`)
         return { message: { id: 'm9' }, leadTurn: { intentId: 'i9' } }
       },
+      getChannelLeadTurns: async () => ({ leadTurns: [] }),
       getLeadTurnStatus: async () => ({
         leadTurn: {
           intentId: 'i9',
@@ -966,6 +974,7 @@ describe("a task's follow-ups", () => {
         message: { id: 'm' },
         leadTurn: { intentId: channelId.slice(2) },
       }),
+      getChannelLeadTurns: async () => ({ leadTurns: [] }),
       getLeadTurnStatus: async (_w: string, intentId: string) => {
         const state = states.get(intentId) ?? 'prepared'
         return {
@@ -1064,6 +1073,7 @@ describe("a task's follow-ups", () => {
     const client = {
       getTask: async () => ({ task: current }),
       createMessage: async () => ({ message: { id: 'm10' }, leadTurn: { intentId: 'i10' } }),
+      getChannelLeadTurns: async () => ({ leadTurns: [] }),
       getLeadTurnStatus: async () => ({
         leadTurn: {
           intentId: 'i10',
@@ -1135,6 +1145,7 @@ describe('the payer gate on a task Octy starts', () => {
     const client = {
       getTask: async () => ({ task: current }),
       createMessage: async () => ({ message: { id: 'mp' }, leadTurn: { intentId: 'ip' } }),
+      getChannelLeadTurns: async () => ({ leadTurns: [] }),
       getLeadTurnStatus: async () => ({ leadTurn: turn }),
       prepareLeadTurn: async () => {
         calls.push('prepare')
@@ -1303,7 +1314,19 @@ function modelHarness(createMessage: (input: Record<string, unknown>) => Promise
     getTask: async () => ({ task: current }),
     createMessage: async (_w: string, _c: string, input: Record<string, unknown>) =>
       createMessage(input),
-    getChannelLeadTurn: async () => ({ leadTurn: { intentId: 'kept', state: 'blocked' } }),
+    // The person's own turn is the conversation's latest; the task's says exactly its prompt.
+    getChannelLeadTurns: async () => ({
+      leadTurns: [
+        { intentId: 'person', messageId: 'theirs', state: 'completed' },
+        { intentId: 'kept', messageId: 'asked', state: 'blocked' },
+      ],
+    }),
+    listMessages: async () => ({
+      messages: [
+        { id: 'asked', bodyText: taskPrompt(current), createdAt: new Date(0).toISOString() },
+        { id: 'theirs', bodyText: 'What is this?', createdAt: new Date(0).toISOString() },
+      ],
+    }),
     getLeadTurnStatus: async (_w: string, intentId: string) => ({
       leadTurn: { intentId, state: 'blocked' },
     }),
@@ -1354,6 +1377,8 @@ describe('the model and payer a task’s turn asks for (Dec 21 walk)', () => {
       const resolved: string[] = []
       const client = modelHarness(async (input) => {
         sent.push(input)
+        // The first answer is lost on its way back.
+        if (sent.length === 1) throw new TypeError('Failed to fetch')
         return { message: { id: 'm' }, leadTurn: { intentId: 'i' } }
       })
       const run = start(client, resolved)
@@ -1363,7 +1388,7 @@ describe('the model and payer a task’s turn asks for (Dec 21 walk)', () => {
       flush()
       await drain()
       run.dispose()
-      expect(sent.length).toBeGreaterThanOrEqual(2)
+      expect(sent).toHaveLength(2)
       for (const input of sent) {
         expect(input.idempotencyKey).toBe('task-run:tm')
         expect(input.requestedModelSelections).toEqual(refs)
@@ -1413,11 +1438,17 @@ describe('the model and payer a task’s turn asks for (Dec 21 walk)', () => {
   test('a task whose turn can no longer be prepared is tried less and less often, not every minute', async () => {
     await withStorage(async () => {
       let attempts = 0
+      const answers = modelHarness(async () => ({
+        message: { id: 'm' },
+        leadTurn: { intentId: 'i' },
+      }))
       const client = {
-        ...modelHarness(async () => {
+        ...answers,
+        // Every attempt reads its turn.
+        getLeadTurnStatus: (w: string, intentId: string) => {
           attempts += 1
-          throw new ApiClientError('conflict', 409, 'conversation_conflict')
-        }),
+          return answers.getLeadTurnStatus(w, intentId)
+        },
         // Adea no longer hands out the turn's intent.
         prepareLeadTurn: async () => {
           throw new ApiClientError('Workspace unavailable', 404, 'workspace_unavailable')
@@ -1456,7 +1487,7 @@ describe('the model and payer a task’s turn asks for (Dec 21 walk)', () => {
       const waits = startedAt.slice(1).map((at, index) => at - startedAt[index]!)
       expect(waits.slice(0, 6)).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 600_000])
       expect(Math.max(...waits)).toBe(TASK_RETRY_MAX_MS)
-      expect(attempts).toBeLessThan(25)
+      expect(startedAt.length).toBeLessThan(25)
     })
   })
 })

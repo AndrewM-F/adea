@@ -1270,6 +1270,38 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(sessions).toHaveLength(1)
   })
 
+  test("a restore brings back a task's follow-ups, without the turn that ran one", async () => {
+    const fixture = await seed('restore-follow-ups')
+    const at = '2026-10-01T10:00:00.000Z'
+    const waiting = {
+      author: 'person' as const,
+      createdAt: at,
+      dueAt: '2027-01-01T03:30:00.000Z',
+      id: randomUUID(),
+      state: 'scheduled' as const,
+      title: 'Look at the first backup',
+    }
+    const fired = { ...waiting, firedAt: at, id: randomUUID(), state: 'fired' as const }
+    const [task] = await db
+      .update(tasks)
+      .set({ followUps: [{ ...fired, intentId: 'turn-canary' }, waiting] })
+      .where(and(eq(tasks.workspaceId, fixture.workspaceId), eq(tasks.title, 'Public task')))
+      .returning()
+    const bundle = await exportPortableWorkspace(db, {
+      principal: fixture.owner.principal,
+      workspaceId: fixture.workspaceId,
+    })
+    expect(JSON.stringify(bundle)).not.toContain('turn-canary')
+    await deleteWorkspace(fixture.workspaceId)
+    const restored = await importPortableWorkspace(db, {
+      bundle,
+      importer: fixture.owner.principal,
+    })
+    created.push(restored.workspaceId)
+    const [after] = await db.select().from(tasks).where(eq(tasks.id, task!.id))
+    expect(after!.followUps).toEqual([fired, waiting])
+  })
+
   test('an edited exportedBy never moves a restored join point; only a listed importer reads history', async () => {
     const fixture = await seed('restore-exported-by')
     const bundle = await exportPortableWorkspace(db, {

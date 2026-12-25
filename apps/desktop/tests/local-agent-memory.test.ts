@@ -14,6 +14,7 @@ import {
 } from '../shell/src/local-agent/agent-memory'
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
+import { recordLocalLeadJobTasks } from '../shell/src/local-agent/tasks'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 
@@ -239,6 +240,33 @@ describe("an agent's memory review", () => {
       taskId: task.id,
       title: 'Review the Octy mobile wireframes',
     })
+  })
+})
+
+test('a fact proposed in a chat that spun off a job names the chat, not the job', async () => {
+  const context = setup()
+  const octy = (await context.call('GET', '/agents/lead')).body.lead
+  const { channel, intentId } = await chatTurn(context, octy.id, 'Plan the trip')
+  recordLocalLeadJobTasks(
+    context.store,
+    { workspaceId: WORKSPACE, userId: 'me', now: () => '2026-12-19T00:00:00.000Z' },
+    { intentId, channelId: channel.id, messageId: 'm' },
+    [
+      {
+        delegationId: `dlg_${'0'.repeat(26)}`,
+        childExecutionId: 'exe',
+        role: 'researcher',
+        state: 'running',
+      },
+    ]
+  )
+  await context.local.proposeAgentMemory({ intentId, text: 'Prefers trains' })
+  const [proposal] = (await memoryOf(context, octy.id)).proposals
+  expect(proposal.source).toEqual({
+    kind: 'conversation',
+    available: true,
+    channelId: channel.id,
+    title: 'Plan the trip',
   })
 })
 

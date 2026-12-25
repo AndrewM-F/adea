@@ -6,6 +6,7 @@ GlobalRegistrator.register()
 const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
 const { TaskSuggestions } = await import('../../src/task-suggestions')
 const { pendingSuggestions } = await import('../../src/task-suggestions-model')
 const { encodeOctySuggestion } = await import('@adea-ai/types')
@@ -143,6 +144,69 @@ test('Dismiss only takes the suggestion down: no Task, nothing queued', async ()
   expect(calls).toEqual(['delete:a'])
   expect(container.querySelector('section[aria-label="Suggested"]')).toBeNull()
   expect(recordedTitles()).toContain('Suggestion dismissed')
+})
+
+test('another workspace never shows, or accepts, the suggestions of the one just left', async () => {
+  const [workspace, setWorkspace] = createSignal('left')
+  let answerLate: (() => void) | undefined
+  const { client } = fakeClient([])
+  client.listMessages = (async (id: string) => {
+    if (id === 'left') return { messages: [suggestion('a', 'Renew the certificate')] }
+    await new Promise<void>((done) => (answerLate = done))
+    return { messages: [suggestion('bb', 'Reply to Dana')] }
+  }) as never
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(
+    () => (
+      <TaskSuggestions
+        client={client as never}
+        workspaceId={workspace()}
+        agent={octy}
+        channelId={`lead-${workspace()}`}
+      />
+    ),
+    container
+  )
+  await settle()
+  expect(container.textContent).toContain('Renew the certificate')
+  setWorkspace('next')
+  await settle()
+  expect(container.textContent).toBe('')
+  const late = answerLate!
+  setWorkspace('left')
+  await settle()
+  late()
+  await settle()
+  expect(container.textContent).toContain('Renew the certificate')
+  expect(container.textContent).not.toContain('Reply to Dana')
+})
+
+const both = () => [suggestion('a', 'Renew the certificate'), suggestion('bb', 'Reply to Dana')]
+
+test('a read already on its way does not bring back a dismissed one, or rebuild the rest', async () => {
+  const { client } = fakeClient([])
+  const reads: ((page: { messages: OpenedMessage[] }) => void)[] = []
+  client.listMessages = () => new Promise((done) => reads.push(done))
+  const { container } = mount(client)
+  await settle()
+  reads[0]!({ messages: both() })
+  await settle()
+  const rowOf = (title: string) =>
+    [...container.querySelectorAll('li')].find((entry) => entry.textContent?.includes(title))
+  // The poll's next read is sent, then one is dismissed, then the read answers.
+  document.dispatchEvent(new Event('visibilitychange'))
+  await settle()
+  expect(reads).toHaveLength(2)
+  const kept = buttonIn(rowOf('Renew the certificate')!, 'Accept')
+  kept.focus()
+  buttonIn(rowOf('Reply to Dana')!, 'Dismiss').click()
+  await settle()
+  reads[1]!({ messages: both() })
+  await settle()
+  expect(rowOf('Reply to Dana')).toBeUndefined()
+  expect(buttonIn(rowOf('Renew the certificate')!, 'Accept')).toBe(kept)
+  expect(document.activeElement).toBe(kept)
 })
 
 test('nothing to suggest shows nothing', async () => {

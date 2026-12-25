@@ -1,5 +1,5 @@
 import type { UserPrincipalRef, WorkspaceSearchPage, WorkspaceSearchResult } from '@adea-ai/types'
-import { and, asc, eq, ilike, or } from 'drizzle-orm'
+import { and, asc, eq, ilike, not, or } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
@@ -103,6 +103,7 @@ async function searchWorkspaceForUserInSnapshot(
         and(
           eq(agents.workspaceId, workspaceId),
           eq(agents.lifecycleState, 'active'),
+          visibleProjectCondition(agents.projectId, scope),
           or(ilike(agents.name, like), ilike(agents.roleSummary, like))
         )
       )
@@ -121,6 +122,7 @@ async function searchWorkspaceForUserInSnapshot(
         and(
           eq(tasks.workspaceId, workspaceId),
           visibleProjectCondition(tasks.projectId, scope),
+          not(eq(tasks.lifecycleState, 'archived')),
           or(ilike(tasks.title, like), ilike(tasks.objective, like))
         )
       )

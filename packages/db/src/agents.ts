@@ -7,6 +7,11 @@ import {
   externalAgentProjectionFromJoin,
 } from './external-agent-projection'
 import {
+  requireProjectAccessScope,
+  resolveProjectAccessScope,
+  visibleProjectCondition,
+} from './project-access'
+import {
   agents,
   externalAgentBindings,
   externalAgentConnections,
@@ -308,13 +313,22 @@ export async function getWorkspaceLeadForUser(
   return row ? summary(row.agent) : null
 }
 
+/**
+ * The workspace's agents one member may see. An agent of a members-only project the member is not
+ * on is left out, as the account directory and the event stream leave it out (ADR 0012).
+ */
 export async function listAgentsForUser(
   database: AgentHqDatabase,
   workspaceId: string,
   principal: UserPrincipalRef,
   options: Readonly<{ includeArchived?: boolean; includeDrafts?: boolean }> = {}
 ): Promise<AgentSummary[]> {
-  await requireMembership(database, workspaceId, principal)
+  const scope = await requireProjectAccessScope(
+    database,
+    workspaceId,
+    principal,
+    'Agent unavailable'
+  )
   const rows = await database
     .select({ agent: agents, ...externalBindingColumns })
     .from(agents)
@@ -326,6 +340,7 @@ export async function listAgentsForUser(
     .where(
       and(
         eq(agents.workspaceId, workspaceId),
+        visibleProjectCondition(agents.projectId, scope),
         ...(options.includeArchived
           ? []
           : [
@@ -346,16 +361,11 @@ export async function getAgentForUser(
   principal: UserPrincipalRef,
   options: Readonly<{ includeArchived?: boolean }> = {}
 ): Promise<AgentSummary | null> {
+  const scope = await resolveProjectAccessScope(database, workspaceId, principal.userId)
+  if (!scope) return null
   const [row] = await database
     .select({ agent: agents, ...externalBindingColumns })
     .from(agents)
-    .innerJoin(
-      workspaceMemberships,
-      and(
-        eq(workspaceMemberships.workspaceId, agents.workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
     .leftJoin(externalAgentBindings, eq(externalAgentBindings.agentId, agents.id))
     .leftJoin(
       externalAgentConnections,
@@ -365,6 +375,7 @@ export async function getAgentForUser(
       and(
         eq(agents.id, agentId),
         eq(agents.workspaceId, workspaceId),
+        visibleProjectCondition(agents.projectId, scope),
         ...(options.includeArchived ? [] : [eq(agents.lifecycleState, 'active')])
       )
     )

@@ -24,7 +24,7 @@ current contract emits it, and a client that replays an old `room.*` event
 treats it as an unknown family and refreshes the workspace.
 
 **Sharing:** ADR 0012 (workspace memory, connections and sharing) made delivery
-per principal. A `members` project, its channels, messages, tasks and their artifacts are visible
+per principal. A `members` project, its agents, channels, messages, tasks and their artifacts are visible
 only to its project members plus workspace owners and admins, so the stream classifies every event
 for its subscriber before framing it ([per-principal filtering](#per-principal-filtering)). New
 types: `project.visibility_changed`, `project.members_changed` (aggregate `project`, payload

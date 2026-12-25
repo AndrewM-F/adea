@@ -1,6 +1,6 @@
 import type { TaskSummary } from '@adea-ai/types'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 
 import type { PrivateContentResolver } from './platform'
 
@@ -26,12 +26,19 @@ export function TaskObjective(props: {
   task: TaskSummary
 }) {
   const [resolution, setResolution] = createSignal<PrivateContentResolution>()
-  const currentIdentity = (): PrivateContentIdentity | undefined => {
-    const contentRefId = props.task.objectiveContentRefId
-    const resolver = props.privateContent
-    if (!contentRefId || props.task.objective || !resolver) return
-    return { contentRefId, resolver, workspaceId: props.task.workspaceId }
-  }
+  // Compared by value: every write hands over a new task, whose sealed text is still the same.
+  const currentIdentity = createMemo(
+    (): PrivateContentIdentity | undefined => {
+      const contentRefId = props.task.objectiveContentRefId
+      const resolver = props.privateContent
+      if (!contentRefId || props.task.objective || !resolver) return
+      return { contentRefId, resolver, workspaceId: props.task.workspaceId }
+    },
+    {
+      equals: (left, right) =>
+        left && right ? samePrivateContentIdentity(left, right) : left === right,
+    }
+  )
   const currentResolution = () => {
     const identity = currentIdentity()
     const value = resolution()

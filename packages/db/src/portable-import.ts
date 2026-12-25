@@ -353,6 +353,7 @@ export async function importPortableWorkspace(
           channelId: task.channelId,
           createdAt: new Date(task.createdAt),
           creatorUserId: task.creatorUserId,
+          followUps: [...(task.followUps ?? [])],
           id: task.taskId,
           kind: task.kind,
           lifecycleState: task.lifecycleState,

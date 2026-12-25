@@ -5,7 +5,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ChevronDown, Sparkles } from '@lucide/solid'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
-import { For, Show, createSignal, onSettled } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
 
 import {
   acceptSuggestion,
@@ -38,26 +38,35 @@ export function TaskSuggestions(props: {
   const [open, setOpen] = createSignal(true)
   const [busy, setBusy] = createSignal<string>()
 
+  // Decided here: a read sent before the decision still lists them.
+  const decided = new Set<string>()
+  const conversation = createMemo(() => `${props.workspaceId}\u0000${props.channelId}`)
   const refresh = async () => {
+    const asked = conversation()
     try {
       const page = await props.client.listMessages(props.workspaceId, props.channelId, {
         tail: true,
         limit: MESSAGE_PAGE,
       })
-      setItems(pendingSuggestions(page.messages))
+      if (asked !== conversation()) return
+      setItems(pendingSuggestions(page.messages).filter((item) => !decided.has(item.messageId)))
     } catch {
       // Unreadable now: keep what is shown until the next read.
     }
   }
 
-  onSettled(() => {
+  // Another workspace's agent has its own suggestions: the ones shown go before they are read.
+  createEffect(conversation, () => {
+    setItems([])
     void refresh()
     // Nobody looking (hidden, or idle for a while) reads nothing; coming back reads at once.
     return visibleInterval(refresh, REFRESH_MS)
   })
 
-  const drop = (messageId: string) =>
+  const drop = (messageId: string) => {
+    decided.add(messageId)
     setItems((current) => current.filter((item) => item.messageId !== messageId))
+  }
 
   const accept = async (item: PendingSuggestion) => {
     if (busy()) return
@@ -108,7 +117,7 @@ export function TaskSuggestions(props: {
         </Button>
         <Show when={open()}>
           <ul class="flex min-w-0 flex-col">
-            <For each={items()}>
+            <For each={items()} keyed={(item) => item.messageId}>
               {(item) => (
                 <li class="flex min-w-0 items-start gap-2 rounded-md px-2 py-1.5">
                   <Sparkles
@@ -117,10 +126,10 @@ export function TaskSuggestions(props: {
                     class="text-muted-foreground mt-0.5 shrink-0"
                   />
                   <span class="flex min-w-0 flex-1 flex-col gap-1">
-                    <span class="truncate text-sm font-medium">{item.suggestion.title}</span>
-                    <Show when={item.suggestion.why}>
+                    <span class="truncate text-sm font-medium">{item().suggestion.title}</span>
+                    <Show when={item().suggestion.why}>
                       <span class="text-muted-foreground truncate text-xs">
-                        {item.suggestion.why}
+                        {item().suggestion.why}
                       </span>
                     </Show>
                     <span class="flex gap-1">
@@ -129,10 +138,10 @@ export function TaskSuggestions(props: {
                         size="xs"
                         variant="outline"
                         disabled={busy() !== undefined}
-                        aria-busy={busy() === item.messageId ? 'true' : 'false'}
-                        onClick={() => void accept(item)}
+                        aria-busy={busy() === item().messageId ? 'true' : 'false'}
+                        onClick={() => void accept(item())}
                       >
-                        <Show when={busy() === item.messageId}>
+                        <Show when={busy() === item().messageId}>
                           <Spinner size="inline" label={false} />
                         </Show>
                         Accept
@@ -142,7 +151,7 @@ export function TaskSuggestions(props: {
                         size="xs"
                         variant="ghost"
                         disabled={busy() !== undefined}
-                        onClick={() => void dismiss(item)}
+                        onClick={() => void dismiss(item())}
                       >
                         Dismiss
                       </Button>

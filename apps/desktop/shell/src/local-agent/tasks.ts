@@ -83,6 +83,31 @@ export type LocalTaskContext = Readonly<{
   now(): string
 }>
 
+/** The task as it is answered: naming its archived dependencies, which are worked out, never stored. */
+function withArchived(
+  store: LocalAgentStore,
+  task: TaskSummary,
+  isArchived = (id: string) => store.task(task.workspaceId, id)?.lifecycleState === 'archived'
+): TaskSummary {
+  const archived = task.dependencyIds.filter(isArchived)
+  return archived.length ? { ...task, archivedDependencyIds: archived } : task
+}
+
+/** The Home's tasks as the board lists them, oldest first. */
+export function listLocalTasks(
+  store: LocalAgentStore,
+  workspaceId: string,
+  includeArchived = false
+): TaskSummary[] {
+  const tasks = store.listTasks(workspaceId)
+  const archived = new Set(
+    tasks.filter((task) => task.lifecycleState === 'archived').map((task) => task.id)
+  )
+  return tasks
+    .filter((task) => includeArchived || !archived.has(task.id))
+    .map((task) => withArchived(store, task, (id) => archived.has(id)))
+}
+
 /**
  * One task route under `/v1/workspaces/<id>/tasks`, with `segments` after `tasks`. Every write
  * names the version it read (`If-Match`), as on Adea, so two writers never overwrite each other.
@@ -99,17 +124,13 @@ export function localTaskRequest(
   const [taskId, action] = segments
   try {
     if (segments.length === 0 && method === 'GET')
-      return response(
-        200,
-        store
-          .listTasks(workspaceId)
-          .filter((task) => includeArchived || task.lifecycleState !== 'archived')
-      )
+      return response(200, listLocalTasks(store, workspaceId, includeArchived))
     if (segments.length === 0 && method === 'POST') return create(context, body, headers)
     if (!taskId || !UUID.test(taskId) || segments.length > 2) return invalid()
     const task = store.task(workspaceId, taskId)
     if (!task) return response(404, { code: 'not_found' })
-    if (segments.length === 1 && method === 'GET') return response(200, { task })
+    if (segments.length === 1 && method === 'GET')
+      return response(200, { task: withArchived(store, task) })
     const input = isObject(body) ? body : {}
     // A keyed write that already ran answers as it did then; the same key for another write is
     // refused. Checked before the version, so a retry whose first response was lost converges.
@@ -121,7 +142,7 @@ export function localTaskRequest(
     const replay = receipt && store.taskMutation(workspaceId, receipt.key)
     if (replay)
       return replay.taskId === taskId && replay.command === receipt.command
-        ? response(200, { task: replay.result })
+        ? response(200, { task: withArchived(store, replay.result) })
         : response(409, { code: 'idempotency_conflict' })
     const expected = Number(header(headers, 'If-Match'))
     if (!Number.isSafeInteger(expected)) return response(428, { code: 'precondition_required' })
@@ -194,7 +215,7 @@ export function localTaskRequest(
       task.version,
       receipt
     )
-    return response(200, { task: saved })
+    return response(200, { task: withArchived(store, saved) })
   } catch (error) {
     if (error instanceof LocalStoreConflict)
       return response(error.code === 'NOT_FOUND' ? 404 : 409, { code: error.code.toLowerCase() })
@@ -210,7 +231,7 @@ function create(
   const key = header(headers, 'Idempotency-Key')
   if (typeof key !== 'string' || !key || key.length > 256) return invalid()
   const existing = context.store.taskByKey(context.workspaceId, key)
-  if (existing) return response(200, { task: existing })
+  if (existing) return response(200, { task: withArchived(context.store, existing) })
   if (!isObject(body) || !validTitle(body.title)) return invalid()
   // The machine keeps no linked (sealed) content: a task's objective is its own text.
   if (body.objectiveContentRefId !== undefined || !validObjective(body.objective)) return invalid()
@@ -252,7 +273,7 @@ function create(
     workspaceId: context.workspaceId,
   }
   context.store.insertTask(task, key)
-  return response(201, { task })
+  return response(201, { task: withArchived(context.store, task) })
 }
 
 function update(task: TaskSummary, input: Record<string, unknown>): TaskSummary | undefined {
@@ -304,6 +325,28 @@ export function taskProjectionWorkspace(
   return typeof taskWorkspaceId === 'string' && taskWorkspaceOwnerId === ownerId
     ? taskWorkspaceId
     : undefined
+}
+
+/**
+ * A person's message in a conversation puts its tasks waiting for review back in progress, as on
+ * Adea. A finished job waits in the chat that asked for it, so talking on there is no reply to it.
+ */
+export function reopenLocalTasksForMessage(
+  store: LocalAgentStore,
+  workspaceId: string,
+  channelId: string,
+  stamp: string
+): void {
+  for (const task of store.listTasks(workspaceId))
+    if (
+      !task.job &&
+      task.lifecycleState === 'in_review' &&
+      task.conversation.channelId === channelId
+    )
+      store.saveTask(
+        { ...task, lifecycleState: 'in_progress', updatedAt: stamp, version: task.version + 1 },
+        task.version
+      )
 }
 
 /** One job a lead turn on this machine reported, as its child observation carries it. */
@@ -373,12 +416,18 @@ export function recordLocalLeadJobTasks(
       changed++
       continue
     }
+    // A job is observed again long after it ends: only a new state moves its task, so one the person
+    // reopened, or a follow-up put back to work, stays there.
+    const advanced = existing.job?.state !== job.state
     const move =
-      existing.lifecycleState !== target && LEAD_JOB_MOVES[existing.lifecycleState].includes(target)
+      advanced &&
+      existing.lifecycleState !== target &&
+      LEAD_JOB_MOVES[existing.lifecycleState].includes(target)
     const retitle =
       job.title !== undefined &&
-      existing.title === leadJobTitle({ role: existing.job?.role ?? job.role })
-    if (!move && existing.job?.state === job.state && !retitle) continue
+      existing.title === leadJobTitle({ role: existing.job?.role ?? job.role }) &&
+      existing.title !== leadJobTitle(job)
+    if (!advanced && !retitle) continue
     const title = retitle ? leadJobTitle(job) : existing.title
     const followUps = move ? settleTaskFollowUps(existing.followUps, target) : undefined
     try {

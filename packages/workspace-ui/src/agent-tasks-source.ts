@@ -54,6 +54,15 @@ export function useAgentTasksSource(
   const projectRows = createMemo(
     () => settledData(projects)?.map(({ id, name }) => ({ id, name })) ?? []
   )
+  // The Add that has not finished: a retry of the same one repeats its commands, so a task that
+  // was created but not queued (or whose answer was lost) is not created again.
+  let unfinished:
+    | {
+        key: string
+        create: ReturnType<typeof command>
+        queue?: ReturnType<typeof command>
+      }
+    | undefined
   return {
     state: () => {
       if (list()) return 'ready'
@@ -65,8 +74,11 @@ export function useAgentTasksSource(
     refresh: () => void tasks.refetch(),
     projects: projectRows,
     create: async ({ title, projectId }) => {
+      const key = JSON.stringify([workspaceId(), title, projectId])
+      const attempt =
+        unfinished?.key === key ? unfinished : (unfinished = { key, create: command('create') })
       const created = await createTask.mutateAsync({
-        command: command('create'),
+        command: attempt.create,
         // A long request keeps every word as the objective, which the agent is given.
         task: {
           title: shortTitle(title),
@@ -75,8 +87,14 @@ export function useAgentTasksSource(
           ...(projectId ? { projectId } : {}),
         },
       })
-      const task: TaskSummary = created.task
-      await queueTask.mutateAsync({ command: command('queue', task.version), taskId: task.id })
+      // The board, or this Add's own lost queue, may have moved it on since.
+      const task: TaskSummary =
+        list()?.find((entry) => entry.id === created.task.id) ?? created.task
+      if (task.lifecycleState === 'created') {
+        attempt.queue ??= command('queue', task.version)
+        await queueTask.mutateAsync({ command: attempt.queue, taskId: task.id })
+      }
+      if (unfinished === attempt) unfinished = undefined
     },
     complete: (task) =>
       completeTask.mutateAsync({ command: command('complete', task.version), taskId: task.id }),

@@ -493,6 +493,9 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     get tasks() {
       return settledData(tasks) ?? []
     },
+    get tasksLoaded() {
+      return tasks.isSuccess
+    },
     refreshTasks: () => void tasks.refetch(),
     get workspaceId() {
       return workspaceId()

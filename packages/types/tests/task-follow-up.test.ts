@@ -26,6 +26,9 @@ describe('reading a follow-up command', () => {
     expect(
       readTaskFollowUpCommand({ op: 'schedule', title: '  Check R2 ', dueAt: '2026-12-20T03:30Z' })
     ).toEqual({ op: 'schedule', title: 'Check R2', dueAt: '2026-12-20T03:30:00.000Z' })
+    expect(
+      readTaskFollowUpCommand({ op: 'schedule', title: 'x', dueAt: '2028-02-29T23:30:00-05:00' })
+    ).toMatchObject({ dueAt: '2028-03-01T04:30:00.000Z' })
     expect(readTaskFollowUpCommand({ op: 'fire', followUpId: ID })).toEqual({
       op: 'fire',
       followUpId: ID,
@@ -34,6 +37,8 @@ describe('reading a follow-up command', () => {
       null,
       { op: 'schedule', title: '', dueAt: NOW },
       { op: 'schedule', title: 'x', dueAt: 'soon' },
+      { op: 'schedule', title: 'x', dueAt: '2027-02-31T09:00:00Z' },
+      { op: 'schedule', title: 'x', dueAt: '2027-02-29T23:30:00-05:00' },
       { op: 'schedule', title: 'x', dueAt: NOW, author: 'bot' },
       { op: 'schedule', title: 'x'.repeat(201), dueAt: NOW },
       { op: 'cancel', followUpId: 'f1' },

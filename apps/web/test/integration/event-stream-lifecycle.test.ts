@@ -20,7 +20,7 @@
 //   bun test --conditions=react-server apps/web/test/integration/event-stream-lifecycle.test.ts
 
 import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 
 import { sseBodyProblems } from '../contracts/event-stream-encoded'
 
@@ -220,6 +220,14 @@ async function until(condition: () => boolean, label: string, timeoutMs = 2_000)
 const settle = () => new Promise((resolve) => realSetTimeout(resolve, 40))
 const closes = () => ctl.clients.map((client) => client.closes)
 const opsOn = (name: string) => ctl.log.filter((entry) => entry.startsWith(`${name}#`)).length
+
+// The test runner may give one process several files, and the next one needs the real values.
+const { DATABASE_URL, AUTH_SECRET } = process.env
+afterAll(() => {
+  for (const [name, value] of Object.entries({ DATABASE_URL, AUTH_SECRET }))
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+})
 
 beforeEach(() => {
   process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/adea'
