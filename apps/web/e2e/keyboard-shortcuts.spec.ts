@@ -152,12 +152,16 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
       name: 'Change the shortcut for Toggle focus mode',
     })
     await change.click()
-    await expect(settings.getByRole('status')).toHaveText(
-      'Press the new keys, or Escape to cancel.'
-    )
+    await expect(
+      settings
+        .getByRole('paragraph')
+        .filter({ hasText: 'Press the new keys, or Escape to cancel.' })
+    ).toBeVisible()
     // A chord another Dev view action uses is refused with its reason, and the row keeps listening.
     await page.keyboard.press(await paneMove(page, 'Right'))
-    await expect(settings.getByRole('status')).toHaveText(/Already used by/)
+    await expect(
+      settings.getByRole('paragraph').filter({ hasText: /Already used by/ })
+    ).toBeVisible()
     await page.keyboard.press('Control+y')
     await expect(
       settings.getByRole('button', { name: 'Reset the shortcut for Toggle focus mode' })
@@ -203,7 +207,11 @@ test('moved app-wide chords work, are listed once in the Help Center, and run no
   const search = page.getByRole('dialog', { name: 'Search workspace' })
   const change = async (label: string, chord: string) => {
     await settings.getByRole('button', { name: `Change the shortcut for ${label}` }).click()
-    await expect(settings.getByText('Press the new keys, or Escape to cancel.')).toBeVisible()
+    await expect(
+      settings
+        .getByRole('paragraph')
+        .filter({ hasText: 'Press the new keys, or Escape to cancel.' })
+    ).toBeVisible()
     await page.keyboard.press(chord)
   }
   await change('Open the Help Center', 'Control+Alt+h')
@@ -214,7 +222,9 @@ test('moved app-wide chords work, are listed once in the Help Center, and run no
   ).toBeVisible()
   // Search's new keys are refused by name here and do not open it.
   await change('Mark everything as read', 'Control+Alt+q')
-  await expect(settings.getByText('Already used by “Search the workspace”.')).toBeVisible()
+  await expect(
+    settings.getByRole('paragraph').filter({ hasText: 'Already used by “Search the workspace”.' })
+  ).toBeVisible()
   await expect(search).toBeHidden()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')

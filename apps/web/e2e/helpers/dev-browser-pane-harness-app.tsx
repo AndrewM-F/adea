@@ -567,6 +567,9 @@ const deferredControls = {
     // generation stays — the pane's cached binding remains the truth.
     lane = { ...lane, state: 'closed', automationOwner: 'none' }
   },
+  reopenFixtureLane(): void {
+    lane = { ...lane, state: 'ready' }
+  },
 }
 
 const runtime = {

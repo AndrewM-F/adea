@@ -26,7 +26,8 @@ function armIdleTimer() {
 }
 
 function trackInput() {
-  if (inputTracked) return
+  // Nobody touches a server. A Cloudflare Worker has `addEventListener`, but refuses a capturing one.
+  if (inputTracked || typeof document === 'undefined') return
   const target = globalThis as Partial<Pick<Window, 'addEventListener'>>
   if (typeof target.addEventListener !== 'function') return
   inputTracked = true

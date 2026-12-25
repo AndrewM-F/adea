@@ -62,7 +62,10 @@ test('the main view shows tiles, the chart, the agent table and the ccusage cred
   await expect(page.getByRole('heading', { name: 'Usage', level: 1 })).toBeVisible()
   await expect(page.getByText('Tokens', { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('heading', { name: /by agent$/ }).first()).toBeVisible()
-  const table = page.getByRole('table').first()
+  // The chart has a table of its own values; this is the one with the agents' rows.
+  const table = page.getByRole('table').filter({
+    has: page.getByRole('button', { name: /Claude Code models$/ }),
+  })
   await expect(table.getByText('Claude Code')).toBeVisible()
   await page.getByRole('button', { name: 'Show Claude Code models' }).click()
   await expect(table.getByText('claude-model')).toBeVisible()
