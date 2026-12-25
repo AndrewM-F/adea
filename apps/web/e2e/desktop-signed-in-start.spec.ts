@@ -37,7 +37,13 @@ declare global {
 }
 
 /** The desktop shell of a computer with a saved sign-in. Runs in the page, before the app. */
-function installShell(cloudWorkspaceId: string) {
+function installShell({
+  cloudWorkspaceId,
+  startsOnAccount,
+}: {
+  cloudWorkspaceId: string
+  startsOnAccount: boolean
+}) {
   const local = {
     accountId: '00000000-0000-4000-8000-000000000001',
     workspaceId: '00000000-0000-4000-8000-000000000002',
@@ -50,7 +56,7 @@ function installShell(cloudWorkspaceId: string) {
   }
   const restored = Promise.withResolvers<void>()
   let selected = cloudWorkspaceId
-  let opened: 'none' | 'local' | 'cloud' = 'none'
+  let opened: 'none' | 'local' | 'cloud' = startsOnAccount ? 'cloud' : 'none'
   let ended = false
   window.signedInStart = {
     restoreSignIn: () => restored.resolve(),
@@ -112,8 +118,12 @@ function installShell(cloudWorkspaceId: string) {
   }
 }
 
-async function openSignedInDesktop(page: Page) {
-  await page.addInitScript(installShell, CLOUD_WORKSPACE.id)
+/** `startsOnAccount`: the shell still holds the workspace the account had open last time. */
+async function openSignedInDesktop(page: Page, { startsOnAccount = false } = {}) {
+  await page.addInitScript(installShell, {
+    cloudWorkspaceId: CLOUD_WORKSPACE.id,
+    startsOnAccount,
+  })
   await serveEmptyWorkspaceApi(page, {
     workspace: CLOUD_WORKSPACE,
     principal: { displayName: 'Fixture account', temporary: false, userId: 'fixture-user' },
@@ -302,6 +312,22 @@ async function acceptOnly(page: Page, credential?: string) {
   })
   return refused
 }
+
+// The start keeps the workspace the shell held, so an ended sign-in left the window on the account's.
+test('a sign-in refused at the start opens Home on this computer', async ({ page }) => {
+  await openSignedInDesktop(page, { startsOnAccount: true })
+  await page.goto('/')
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toBeVisible({ timeout: 60_000 })
+  expect(await page.evaluate(() => window.signedInStart.scope())).toBe('cloud')
+
+  await page.evaluate(() => {
+    window.signedInStart.end()
+    window.signedInStart.restoreSignIn()
+  })
+  await expect.poll(() => page.evaluate(() => window.signedInStart.scope())).toBe('local')
+  await expect(workspace).toHaveAccessibleName(/current: Home/)
+})
 
 test('a sign-in ended while the app is open is said, and the workspace stays', async ({ page }) => {
   await openSignedInDesktop(page)

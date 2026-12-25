@@ -104,8 +104,9 @@ function installShell(options: ShellOptions) {
         }
         case 'desktop_identity_startup_scope':
         case 'desktop_identity_use_device_local':
+          // The shell's own workspace is `guest`; `device` is one an account had open.
           scope = local
-          return { scope, kind: 'device' }
+          return { scope, kind: 'guest' }
         case 'desktop_identity_select_workspace':
           scope = { ...local, workspaceId: options.cloudWorkspaceId }
           return { scope, kind: 'device' }

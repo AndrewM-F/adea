@@ -15,6 +15,7 @@ import {
   devOperationMetadataFor_dev_project_authorizeRoot,
   devOperationMetadataFor_dev_project_list,
   devOperationMetadataFor_dev_project_unbind,
+  devOperationMetadataFor_dev_repo_initialize,
   devOperationMetadataFor_dev_repo_inspect,
   devOperationMetadataFor_dev_repo_list,
   devOperationMetadataFor_dev_session_create,
@@ -427,6 +428,30 @@ export async function recheckPlainFolders(
   if (seen.some((inspection) => inspection?.repo.kind === 'git')) return 'git'
   const insideGitRoot = seen.find((inspection) => inspection?.insideGitRoot)?.insideGitRoot
   return insideGitRoot === undefined ? 'folder' : { insideGitRoot }
+}
+
+/** Starts a Git repository in the project's first plain folder, or in `repoId`'s. */
+export async function startGitRepository(
+  runtime: Execute,
+  scope: Scope,
+  projectId: string,
+  repoId?: string
+): Promise<DevNavActionResult<unknown>> {
+  const listed = await run<{ items: readonly Repo[] }>(
+    runtime,
+    devOperationMetadataFor_dev_repo_list,
+    { scope, body: { projectId, limit: 500 } }
+  )
+  if (!listed.ok) return listed
+  const repo = listed.value.items.find(
+    (entry) => entry.kind === 'folder' && (repoId === undefined || entry.id === repoId)
+  )
+  if (!repo) return { ok: true, value: undefined }
+  return run(runtime, devOperationMetadataFor_dev_repo_initialize, {
+    scope,
+    body: { repoId: repo.id, expectedVersion: repo.version },
+    resource: { kind: 'repository', id: repo.id, generation: repo.version },
+  })
 }
 
 /** Start a session on a worktree that has none (`dev.session.create`). */

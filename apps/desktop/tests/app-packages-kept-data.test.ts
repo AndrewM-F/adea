@@ -118,6 +118,9 @@ describe('the installed list', () => {
 
       const host = open()
       expect(versions(host)).toEqual({})
+      expect(host.takeLostList()).toBe(true)
+      expect(host.takeLostList()).toBe(false)
+      expect(open().takeLostList()).toBe(false)
       expect(readFileSync(`${list()}.damaged`, 'utf8')).toBe(text)
       // Later starts keep the packages the damaged list named too.
       await installed(host, appFolder(OTHER))
@@ -127,6 +130,13 @@ describe('the installed list', () => {
       await installed(host, appFolder())
       expect(host.storage.get(ID, 'app:note')).toBe('written by a person')
     })
+
+  test('a list that can be read, or named no app, is not reported lost', async () => {
+    const first = open()
+    expect(first.takeLostList()).toBe(false)
+    writeFileSync(list(), 'cut')
+    expect(open().takeLostList()).toBe(false)
+  })
 
   test('one damaged record leaves the other apps installed', async () => {
     const first = open()

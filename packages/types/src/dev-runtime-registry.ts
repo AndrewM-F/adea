@@ -1863,6 +1863,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.repo.initialize': {
+    body: '{ repoId: string; expectedVersion: integer }',
+    capabilities: ['dev.repo.manage'],
+    reply: 'Repo',
+    resource: { kind: 'repository', idField: 'repoId' },
+    stream: null,
+  },
   'dev.repo.inspect': {
     body: '{ repoId: string; refresh?: boolean }',
     capabilities: ['dev.repo.read'],

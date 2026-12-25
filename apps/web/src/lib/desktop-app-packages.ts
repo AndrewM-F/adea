@@ -105,6 +105,16 @@ function unchanged(current: LoadableAppPackage | undefined, app: LoadableAppPack
   )
 }
 
+/** Says once that the shell couldn't read which apps were installed, so they are gone for now. */
+async function tellLostList(): Promise<void> {
+  if ((await invoke<boolean>('app_packages_take_lost_list')) !== true) return
+  const { notifyWarning } = await import('@adea-ai/app-ui/lib/notify')
+  notifyWarning('Install your apps again', {
+    description: "ADEA couldn't read its list of installed apps. Their data was kept.",
+    key: 'app-packages-lost',
+  })
+}
+
 let loading: Promise<readonly string[]> = Promise.resolve([])
 
 /** Loads what is installed now. One at a time: an install here and its event ask for it together. */
@@ -116,6 +126,7 @@ function load(): Promise<readonly string[]> {
 async function loadInstalled(): Promise<readonly string[]> {
   if (!listening) {
     listening = true
+    void tellLostList().catch(() => undefined)
     // Another window installed, updated or removed an app, or a personal app's files changed.
     void listen('app-packages-changed', () => {
       void load()

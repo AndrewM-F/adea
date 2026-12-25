@@ -331,6 +331,7 @@ export const devOperationMetadata = {
   'dev.repo.adopt': { capabilities: capabilities11, resource: resource7 },
   'dev.repo.authorize': { capabilities: capabilities11, resource: resource7 },
   'dev.repo.credentialRefs': { capabilities: capabilities36, resource: null },
+  'dev.repo.initialize': { capabilities: capabilities11, resource: resource7 },
   'dev.repo.inspect': { capabilities: capabilities36, resource: resource7 },
   'dev.repo.list': { capabilities: capabilities36, resource: null },
   'dev.repo.refresh': { capabilities: capabilities11, resource: resource7 },

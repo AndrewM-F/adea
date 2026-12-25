@@ -1635,6 +1635,12 @@
       "body": "{ host?: string; cursor?: string; limit?: integer(1..500) }",
       "reply": "Page<CredentialRef>"
     },
+    "dev.repo.initialize": {
+      "capabilities": ["dev.repo.manage"],
+      "resource": "repository:required",
+      "body": "{ repoId: string; expectedVersion: integer }",
+      "reply": "Repo"
+    },
     "dev.repo.inspect": {
       "capabilities": ["dev.repo.read"],
       "resource": "repository:required",

@@ -535,6 +535,14 @@ type DialogState =
       baseRefs?: readonly string[]
     }>
   | Readonly<{
+      /** A plain folder no session can start in: offer to start a Git repository there. */
+      kind: 'start-git'
+      projectId: string
+      repoId?: string
+      name: string
+      answer: (started: boolean) => void
+    }>
+  | Readonly<{
       /** The secret-like files a new worktree could copy: the person ticks the ones to copy. */
       kind: 'secret-files'
       paths: readonly string[]
@@ -2972,7 +2980,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (problem?.code === 'invalid_state') {
       const plain = await recheckPlainFolders(state.project, state.repoId)
       if (plain === 'git') problem = await createWorktreeSession(state, branchName, true, mark)
-      else if (plain) {
+      else if (plain === 'started') {
+        // Nothing in the folder is committed yet, so a worktree would be empty: this first session
+        // starts in the folder itself.
+        await startSessionInCheckout(state.project, state.repoId)
+        return
+      } else if (plain) {
         failStart(state.project.id, plain)
         return
       }
@@ -3006,7 +3019,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   /**
    * A project's plain folders, looked at again: `git` when one became a Git repository since it was
-   * added, else why no session can start in them. Undefined when it has none.
+   * added, `started` when the person had ADEA start one there now, else why no session can start in
+   * them. Undefined when it has none.
    */
   const recheckPlainFolders = async (project: NavProject, repoId?: string) => {
     const scope = props.scope
@@ -3015,9 +3029,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       : undefined
     if (typeof kind === 'object')
       return `${project.name} is a folder inside the Git repository ${kind.insideGitRoot}. Add that folder as a project to start sessions.`
-    return kind === 'folder'
-      ? `${project.name} is not a Git repository. Run git init in its folder, then try again.`
-      : kind
+    if (kind !== 'folder') return kind
+    const started = await new Promise<boolean>((answer) => {
+      setDialog({
+        kind: 'start-git',
+        projectId: project.id,
+        name: project.name,
+        ...(repoId === undefined ? {} : { repoId }),
+        answer,
+      })
+    })
+    return started
+      ? 'started'
+      : `${project.name} is not a Git repository, so no session can start in it.`
   }
 
   /**
@@ -3034,7 +3058,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     if (checkout) return checkout
     const plain = await recheckPlainFolders(project, repoId)
-    if (plain && plain !== 'git') return plain
+    if (plain && plain !== 'git' && plain !== 'started') return plain
     if (plain) await refresh()
     return (
       primaryCheckout(project.id, repoId) ??
@@ -4716,6 +4740,28 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     )
                   }
                   onClose={close}
+                />
+              )
+            if (state.kind === 'start-git')
+              return (
+                <DevConfirmDialog
+                  title={`Start a Git repository in ${state.name}?`}
+                  description="Sessions need Git. Your files stay as they are: commit them before you use worktrees."
+                  confirmLabel="Start repository"
+                  onConfirm={async () => {
+                    const scope = props.scope
+                    if (!scope) return 'Dev Runtime is unavailable.'
+                    const result = await (
+                      await loadActions()
+                    ).startGitRepository(props.runtime, scope, state.projectId, state.repoId)
+                    if (!result.ok) return result.message
+                    state.answer(true)
+                    return undefined
+                  }}
+                  onClose={() => {
+                    state.answer(false)
+                    close()
+                  }}
                 />
               )
             if (state.kind === 'group-delete')

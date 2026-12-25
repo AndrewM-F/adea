@@ -6735,6 +6735,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   // dropped (the project binding and every worktree record stay).
   'dev.repo.adopt': (value) => decodeRepo(value),
   'dev.repo.authorize': (value) => decodeRepo(value),
+  'dev.repo.initialize': (value) => decodeRepo(value),
   'dev.repo.refresh': (value) => decodeRepo(value),
   'dev.repo.remove': (value) => decodeRepo(value),
   'dev.repo.inspect': (value) => decodeRepoInspection(value),

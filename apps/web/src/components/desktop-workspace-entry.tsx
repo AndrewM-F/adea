@@ -18,6 +18,7 @@ import { createAsyncResource } from '@adea-ai/state/async-resource'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
 import type { DesktopSession, DesktopSessionState } from '@adea-ai/auth/desktop'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import type {
   WorkspacePlatformServices,
   UpdateChannelSetting,
@@ -387,6 +388,9 @@ export function DesktopWorkspaceEntry(props: {
       show: setWorkspaceState,
     })
 
+  // The shell still held a workspace of an account (or guest) when this window opened.
+  let startedOnAccountScope = false
+
   // The cloud could not be reached: open the shell's device-local Home so every local feature
   // (terminal, projects, source control) works with no account and no network. Absent only when
   // the shell itself cannot answer.
@@ -399,6 +403,7 @@ export function DesktopWorkspaceEntry(props: {
     // workspace of the account that just left.
     preserveCurrentScope = startup
   ): Promise<boolean> => {
+    startedOnAccountScope = false
     try {
       if (!requestIsCurrent()) return true
       const local = await prepareDeviceLocalWorkspace({
@@ -407,6 +412,9 @@ export function DesktopWorkspaceEntry(props: {
         requestIsCurrent,
         authorizeWorkspace: (workspaceId) => localContentAuthority.authorizeWorkspace(workspaceId),
         storedTemporaryCredential,
+        onSelected: (kind) => {
+          startedOnAccountScope = startup && kind === 'device'
+        },
       })
       if (!requestIsCurrent()) return true
       if (!local) return false
@@ -581,6 +589,14 @@ export function DesktopWorkspaceEntry(props: {
         openDeviceLocalWorkspace(undefined, temporaryCredential, startupIsCurrent, true),
       restore: () => runtime.sessionManager.restore().then(noteEndedSession),
       reconnected: () => waitForReconnect(window),
+      signedOut: async () => {
+        // The scope a start keeps belongs to an account nobody is signed in to any more. A guest
+        // workspace keeps it, and so does a window already in use: the next start moves it.
+        if (!startedOnAccountScope || handoff.localWorkspaceUsed()) return
+        if (await loadTemporaryWorkspaceCredential(runtime.temporaryVault.load)) return
+        if (startupIsCurrent() && !handoff.localWorkspaceUsed())
+          await openWorkspace(undefined, false, true)
+      },
       openRestored: (restored) =>
         restored
           ? openRestoredWithRetry({
@@ -803,7 +819,8 @@ export function DesktopWorkspaceEntry(props: {
 
   async function signOut() {
     setUpdatesOpen(false)
-    await runtime.sessionManager.signOut().catch(() => undefined)
+    // A credential store that refuses to forget still counts: the shell ignores what it kept.
+    await runtime.sessionManager.signOut(session()).catch(() => undefined)
     signOutAccountStorage()
     await openWorkspace(undefined, false, true)
   }
@@ -1238,15 +1255,16 @@ function DesktopWorkspace(props: {
   const [chatModelWanted, setChatModelWanted] = createSignal(false)
   const chatDrafts = new AbortController()
   onCleanup(() => chatDrafts.abort())
+  const pageStorage = browserStorage()
   const [chatModelHost] = createAsyncResource(chatModelWanted, () =>
     import('../lib/desktop-chat-host').then(({ createDesktopChatModelHost }) =>
       createDesktopChatModelHost(devRuntime, {
         // One unsent draft per session across the main window and its pop-outs (adea#404).
-        ...(typeof window === 'undefined'
+        ...(typeof window === 'undefined' || !pageStorage
           ? {}
           : {
               draftSync: {
-                storage: window.localStorage,
+                storage: pageStorage,
                 events: window,
                 signal: chatDrafts.signal,
               },
@@ -1260,10 +1278,7 @@ function DesktopWorkspace(props: {
       })
     )
   )
-  const utilityOwner = createSharedDevUtilityOwner(
-    devRuntime,
-    typeof window === 'undefined' ? undefined : window.localStorage
-  )
+  const utilityOwner = createSharedDevUtilityOwner(devRuntime, pageStorage)
   onCleanup(() => utilityOwner.dispose())
   // Opening a lead's remote child shows it in Dev in place of the local view.
   const openRemoteDev = (selection: RemoteChildSelection) =>

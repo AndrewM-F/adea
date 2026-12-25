@@ -54,6 +54,7 @@ import { createOnce } from '@adea-ai/workspace-ui/kept-request-keys'
 import { useAgentTasksSource } from '@adea-ai/workspace-ui/agent-tasks-source'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { followDeviceTimeZone } from '@adea-ai/state/device-time-zone'
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge/character'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -252,6 +253,7 @@ import {
   normalizeLegacyDirectorySearch,
   resolveLegacyDirectoryIntent,
   stripWorkspaceDeepLinkSearch,
+  WORKSPACE_DEEP_LINK_KEYS,
   workspaceSearchKey,
   type LegacyDirectoryIntent,
 } from '../lib/workspace-search'
@@ -1034,11 +1036,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       untrack(() => pruneForeignDevScopes(devAccountId))
   })
   const utilityOwner =
-    props.utilityOwner ??
-    createSharedDevUtilityOwner(
-      utilityRuntime,
-      typeof window === 'undefined' ? undefined : window.localStorage
-    )
+    props.utilityOwner ?? createSharedDevUtilityOwner(utilityRuntime, browserStorage())
   if (!props.utilityOwner) onCleanup(() => utilityOwner.dispose())
   const [updatesOpener, setUpdatesOpener] = createSignal<HTMLButtonElement>()
   const [feedbackError, setFeedbackError] = createSignal('')
@@ -1818,6 +1816,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (workspace.id === props.activeWorkspace?.id) return Promise.resolve(false)
     if (switchingWorkspaceId() === workspace.id) return Promise.resolve(false)
     const request = ++switchRequest
+    // A choice made by hand ends a link that is still waiting for its conversation.
+    if (!options.fromDeepLink && currentSearch().workspace)
+      void applySearch(Object.fromEntries(WORKSPACE_DEEP_LINK_KEYS.map((key) => [key, undefined])))
     const authority = selectionAuthority()
     setSwitchingWorkspaceId(workspace.id)
     return Promise.resolve(props.onAuthorizeWorkspace?.(workspace.id))
@@ -1957,6 +1958,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         return
       }
       if (requestedWorkspace === activeWorkspaceId) {
+        deepLinks.arrive(requestedWorkspace)
         // Already there: drop the param unless channel/task deep links still
         // need it as a scoping guard for the surface.
         if (!query.channel && !query.task && !query.thread && !query.message) {
