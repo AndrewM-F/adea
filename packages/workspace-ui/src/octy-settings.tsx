@@ -272,7 +272,7 @@ export function OctyRunsOnSection(props: {
             optionValue="value"
             optionTextValue="label"
             itemComponent={(item) => (
-              <SelectItem item={item.item}>
+              <SelectItem item={item.item} class="[&>div]:min-w-0">
                 <span class="flex min-w-0 flex-col">
                   <span class="truncate">{item.item.rawValue.label}</span>
                   <Show when={item.item.rawValue.detail}>
@@ -424,7 +424,7 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
             optionValue="value"
             optionTextValue="label"
             itemComponent={(item) => (
-              <SelectItem item={item.item}>
+              <SelectItem item={item.item} class="[&>div]:min-w-0">
                 <span class="flex min-w-0 flex-col">
                   <span class="truncate">{item.item.rawValue.label}</span>
                   <span class="truncate text-xs text-muted-foreground">

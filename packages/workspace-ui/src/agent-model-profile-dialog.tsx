@@ -295,7 +295,7 @@ export function AgentModelProfileDialog(props: {
             placeholder={models() && !choices().length ? 'No models on your machine' : 'Choose'}
             disabled={!models() || !choices().length}
             itemComponent={(item) => (
-              <SelectItem item={item.item}>
+              <SelectItem item={item.item} class="[&>div]:min-w-0">
                 <span class="flex min-w-0 items-baseline gap-2">
                   <span class="truncate">{item.item.rawValue.label}</span>
                   <span class="shrink-0 text-xs text-muted-foreground">

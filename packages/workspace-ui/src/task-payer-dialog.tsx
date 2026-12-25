@@ -47,7 +47,7 @@ export function TaskPayerDialog(props: {
       <Show when={props.request}>
         {(request) => (
           <AlertDialogContent data-task-payer-gate="">
-            <AlertDialogHeader>
+            <AlertDialogHeader class="min-w-0">
               <AlertDialogTitle>
                 <span class="block truncate" title={request().task.title}>
                   {request().task.title}
@@ -66,13 +66,15 @@ export function TaskPayerDialog(props: {
               >
                 {providerName(request().funding.provider).charAt(0).toUpperCase()}
               </span>
-              <span class="shrink-0 truncate font-semibold">{request().funding.providerModel}</span>
-              <span class="min-w-0 truncate text-xs text-muted-foreground">
-                {request().funding.fundingOwner.displayName} ·{' '}
-                {AUTH_LABELS[request().funding.authKind]}
+              <span class="flex min-w-0 flex-1 flex-col">
+                <span class="truncate font-semibold">{request().funding.providerModel}</span>
+                <span class="truncate text-xs text-muted-foreground">
+                  {request().funding.fundingOwner.displayName} ·{' '}
+                  {AUTH_LABELS[request().funding.authKind]}
+                </span>
               </span>
             </div>
-            <AlertDialogFooter>
+            <AlertDialogFooter class="min-w-0 sm:flex-wrap">
               <AlertDialogCancel as={Button} type="button" variant="outline">
                 Not now
               </AlertDialogCancel>

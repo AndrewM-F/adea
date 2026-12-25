@@ -431,7 +431,7 @@ function ProfileSelect(props: {
         optionValue="value"
         optionTextValue="label"
         itemComponent={(item) => (
-          <SelectItem item={item.item}>
+          <SelectItem item={item.item} class="[&>div]:min-w-0">
             <span class="flex min-w-0 items-baseline gap-2">
               <span class="truncate">{item.item.rawValue.label}</span>
               <Show when={item.item.rawValue.detail}>

@@ -185,6 +185,8 @@ const EXPANDED_STORAGE_KEY = 'adea:agent-tasks-expanded:v1'
 const AWAITING_POLL_MS = 15_000
 /** How often the In progress tasks' latest turns are read, and how many are followed at once. */
 const TURN_POLL_MS = 30_000
+/** How often a turn that still waits is read on its machine, to notice that its time ran out. */
+const AWAITING_SETTLE_MS = 60_000
 const FOLLOWED_TASKS = 24
 
 function observeWhileAttended(tick: () => void, period: number): () => void {
@@ -269,13 +271,41 @@ export function AgentTasks(props: {
   // One workspace read names the conversations whose latest turn waits on the person, so a task
   // that asked something reads Needs input before its record moves.
   const [awaiting, setAwaiting] = createSignal<ReadonlySet<string>>(new Set())
+  // The list is Adea's record, and a request that ran out on its machine changes nothing there until
+  // somebody reads the turn. Each waiting turn is read once as it appears, then now and then, which
+  // records where it really stands: an old request nobody opened stops asking.
+  const settledAt = new Map<string, number>()
+  const settleAwaiting = async (workspaceId: string, intentIds: readonly string[]) => {
+    const now = Date.now()
+    for (const id of settledAt.keys()) if (!intentIds.includes(id)) settledAt.delete(id)
+    const due = intentIds.filter((id) => now - (settledAt.get(id) ?? 0) >= AWAITING_SETTLE_MS)
+    for (const id of due) settledAt.set(id, now)
+    const states = await Promise.all(
+      due.map(async (id) => {
+        try {
+          return (await props.client.getLeadTurnStatus(workspaceId, id)).leadTurn?.state
+        } catch {
+          // Its machine is out of reach: it may still wait.
+          return 'awaiting_input'
+        }
+      })
+    )
+    return new Set(due.filter((_id, index) => states[index] !== 'awaiting_input'))
+  }
   const readAwaiting = async () => {
     const workspaceId = props.workspaceId
     if (!workspaceId) return
     try {
       const { leadTurns } = await props.client.getAwaitingLeadTurns(workspaceId)
       if (workspaceId !== props.workspaceId || !Array.isArray(leadTurns)) return
-      setAwaiting(new Set(leadTurns.map((turn) => turn.channelId)))
+      const over = await settleAwaiting(
+        workspaceId,
+        leadTurns.map((turn) => turn.intentId)
+      )
+      if (workspaceId !== props.workspaceId) return
+      setAwaiting(
+        new Set(leadTurns.filter((turn) => !over.has(turn.intentId)).map((turn) => turn.channelId))
+      )
     } catch {
       // Keep what was last read: a dropped poll is no news.
     }

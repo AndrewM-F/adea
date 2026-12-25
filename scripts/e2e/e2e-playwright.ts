@@ -29,6 +29,7 @@ const measuredSeconds: Record<string, number> = {
   'agent-session-dev.spec.ts': 1,
   'agent-topics.spec.ts': 7,
   'agent-view-a11y-audit.spec.ts': 158,
+  'agent-view-approvals.spec.ts': 19,
   'agent-view-keep-alive.spec.ts': 2,
   'agent-view-local.spec.ts': 140,
   'agent-view-streaming-performance.spec.ts': 11,

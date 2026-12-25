@@ -127,7 +127,7 @@ async function chat(
     ),
     document.body
   )
-  return { decided, end: () => (state = 'timed_out') }
+  return { client, decided, end: (ended = 'timed_out') => (state = ended) }
 }
 
 const decision = (value: 'approve' | 'deny') => [
@@ -149,6 +149,8 @@ for (const mode of ['signed-in', 'local'] as const) {
     })
     await until(() => card()?.textContent?.includes(PROMPT) === true, 'the approval card')
     expect(decided).toEqual([])
+    // It is asked in the conversation, which scrolls, not beside the composer.
+    expect(card()!.closest('[role="log"]')).not.toBeNull()
     // One request, one card: the turn's work does not draw it again with its controls closed.
     expect(document.body.textContent!.split(PROMPT)).toHaveLength(2)
     button('Deny')!.click()
@@ -198,12 +200,36 @@ test('a settled request leaves no card', async () => {
     'the work of the turn'
   )
   expect(card()).toBeNull()
+  expect(document.body.textContent).not.toContain(PROMPT)
 })
 
-test('a request whose turn ran out of time leaves no card', async () => {
-  const { end } = await chat('signed-in', { canDecide: true })
-  await until(() => card() !== null, 'the approval card')
-  end()
-  document.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')!.click()
+test.each(['timed_out', 'running'])(
+  'a request its machine let run out leaves no card (turn %s)',
+  async (ended) => {
+    // The machine sends no expiry event: the turn's own state is what says it.
+    const { end } = await chat('signed-in', { canDecide: true })
+    await until(() => card() !== null, 'the approval card')
+    end(ended)
+    document.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')!.click()
+    await until(() => card() === null, 'the card to go')
+    // Nor does the turn's work draw the unanswered request as one still to decide.
+    await until(() => !document.body.textContent!.includes(PROMPT), 'the old request to go')
+  }
+)
+
+test.each([
+  ['signed-in', Object.assign(new Error('refused'), { code: 'PI_APPROVAL_NOT_PENDING' })],
+  // This computer's own agent host keeps only the message.
+  ['local', new Error('PI_APPROVAL_NOT_PENDING')],
+] as const)('%s: an answer that comes too late takes the card away', async (mode, refusal) => {
+  const { client } = await chat(mode, { canDecide: true })
+  Object.assign(client, {
+    answerLeadApproval: async () => {
+      throw refusal
+    },
+  })
+  await until(() => button('Deny') !== undefined, 'the approval card')
+  button('Deny')!.click()
   await until(() => card() === null, 'the card to go')
+  expect(recordedTitles()).toContain('This request was already decided or has expired.')
 })

@@ -37,6 +37,7 @@ import type { AgentTasksPort } from './agent-tasks-port'
 import { useMachineNamedEvents } from './approval-machine-name'
 import {
   LeadApprovalDecision,
+  openLeadApprovals,
   pendingLeadApprovals,
   type PendingLeadApproval,
 } from './lead-approval-decision'
@@ -45,7 +46,7 @@ import { leadChildJobRows } from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
 import { eventsBesideApprovals, useLeadTurnEvents } from './lead-turn-events'
 import { LEAD_TURN_UNREADABLE_COPY, LEAD_TURN_UNREADABLE_KEY } from './lead-turn-unreadable'
-import { leadTurnCanCancel } from './lead-turn-state'
+import { leadTurnCanCancel, leadTurnEnded } from './lead-turn-state'
 import {
   answerLeadTurnQuestion,
   LeadTurnTranscript,
@@ -145,6 +146,20 @@ export function TaskOverviewDetail(props: {
   const channelId = () => props.item.channelId
   /** A job the lead spun off: its detail is the job itself, read through the turn that started it. */
   const job = () => props.item.task.job
+  /** The turn whose state its machine has answered for (or could not be asked): it may ask. */
+  const [askedIntent, setAskedIntent] = createSignal<string | undefined>(undefined)
+  const observedTurn = async (recorded: ApiLeadTurnStatus): Promise<ApiLeadTurnStatus> => {
+    try {
+      const { leadTurn } = await props.client.getLeadTurnStatus(
+        props.workspaceId,
+        recorded.intentId
+      )
+      return leadTurn ?? recorded
+    } catch {
+      // The machine is out of reach: the record is what there is.
+      return recorded
+    }
+  }
   const refresh = async () => {
     const current = ++epoch
     const channel = channelId()
@@ -154,6 +169,7 @@ export function TaskOverviewDetail(props: {
         const response = await props.client.getLeadTurnStatus(props.workspaceId, parent.intentId)
         if (current !== epoch) return
         setRead({ state: 'ready', turns: response.leadTurn ? [response.leadTurn] : [] })
+        setAskedIntent(response.leadTurn?.intentId)
       } catch {
         if (current === epoch && read().state !== 'ready') setRead({ state: 'unavailable' })
       }
@@ -168,8 +184,24 @@ export function TaskOverviewDetail(props: {
         limit: RECENT_TURNS,
       })
       if (current !== epoch) return
-      if (Array.isArray(response.leadTurns)) setRead({ state: 'ready', turns: response.leadTurns })
-      else setRead({ state: 'unavailable' })
+      if (!Array.isArray(response.leadTurns)) {
+        setRead({ state: 'unavailable' })
+        return
+      }
+      const [latest, ...earlier] = response.leadTurns
+      if (!latest?.dispatchId || !leadTurnCanCancel({ turn: latest, busy: false })) {
+        setRead({ state: 'ready', turns: response.leadTurns })
+        return
+      }
+      // The list is Adea's record. Only the turn's machine knows that a request ran out or that the
+      // turn moved on, so a turn still under way is read there too, which records it. The record
+      // shows meanwhile, but asks nothing (`askedIntent`): it may be long out of date.
+      if (turn()?.intentId !== latest.intentId)
+        setRead({ state: 'ready', turns: response.leadTurns })
+      const observed = await observedTurn(latest)
+      if (current !== epoch) return
+      setRead({ state: 'ready', turns: [observed, ...earlier] })
+      setAskedIntent(observed.intentId)
     } catch {
       // A failed read keeps what this task already showed.
       if (current === epoch && read().state !== 'ready') setRead({ state: 'unavailable' })
@@ -231,19 +263,34 @@ export function TaskOverviewDetail(props: {
         }))
       : []
   }
-  // A turn that ended (its time ran out, say) waits on nothing, whatever its events still say.
   const approvals = createMemo(() =>
-    live() && turn()?.state !== 'cancelling' ? pendingLeadApprovals(events()) : []
+    turn() && turn()!.intentId === askedIntent() ? openLeadApprovals(turn()!.state, events()) : []
   )
-  const transcriptEvents = createMemo(() => eventsBesideApprovals(events(), approvals()))
+  // The events arrive ahead of the turn's own state: a new request reads the state at once.
+  createEffect(
+    () => pendingLeadApprovals(progress.events()).at(-1)?.approvalId,
+    (asked) => {
+      if (asked && live() && turn()?.state !== 'awaiting_input') void refresh()
+    }
+  )
+  const transcriptEvents = createMemo(() =>
+    eventsBesideApprovals(
+      events(),
+      approvals(),
+      turn()?.intentId === askedIntent() && turn()?.state === 'awaiting_input'
+    )
+  )
   createNoticeToast(() => live() && progress.unreadable() && LEAD_TURN_UNREADABLE_COPY, {
     key: LEAD_TURN_UNREADABLE_KEY,
   })
-  const waitingOnYou = () =>
-    props.item.status === 'needs_input' ||
-    taskTurnSignal(turn()?.state) === 'awaiting_input' ||
-    approvals().length > 0 ||
-    questionWaiting(progress.events())
+  // The turn says it, not the row, which is read less often: a turn that ended or moved on waits on
+  // nobody, whatever it asked.
+  const waitingOnYou = () => {
+    const current = turn()
+    if (!current) return props.item.status === 'needs_input'
+    if (leadTurnEnded(current) || (live() && current.intentId !== askedIntent())) return false
+    return taskTurnSignal(current.state) === 'awaiting_input' || questionWaiting(progress.events())
+  }
   const steps = createMemo(() =>
     taskSteps({
       events: progress.events(),
@@ -586,6 +633,7 @@ export function TaskOverviewDetail(props: {
                                 <LeadApprovalDecision
                                   approvals={approvals()}
                                   canDecide={props.isOwner === true}
+                                  onClosed={() => void refresh()}
                                   {...(props.alwaysAllow
                                     ? {
                                         onAlwaysAllow: (

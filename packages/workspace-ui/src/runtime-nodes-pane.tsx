@@ -1012,7 +1012,7 @@ function RuntimeNodesContent(props: {
       }}
     >
       <AlertDialogContent>
-        <AlertDialogHeader>
+        <AlertDialogHeader class="min-w-0">
           <AlertDialogTitle>
             <span class="block truncate">Forget {forgetting()?.title}?</span>
           </AlertDialogTitle>

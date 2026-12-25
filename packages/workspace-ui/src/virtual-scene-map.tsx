@@ -31,6 +31,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 import { pendingLeadApprovals } from './lead-approval-decision'
 import { leadChildJobsRead } from './lead-child-jobs-state'
 import { useLeadTurnEvents } from './lead-turn-events'
+import { leadTurnEnded } from './lead-turn-state'
 import { createMachineConnection } from './machine-connection'
 import { machineSelection } from './machine-selection'
 import {
@@ -275,7 +276,9 @@ export function VirtualSceneMap(props: {
     leadEventsSource() ? (leadTurn()?.dispatchId ?? undefined) : undefined
   )
   const leadEvents = useLeadTurnEvents({ source: leadEventsSource, dispatchId: leadDispatch })
-  const decisions = () => pendingLeadApprovals(leadEvents.events()).length
+  // A turn that ended waits on nobody, whatever it left unanswered.
+  const decisions = () =>
+    leadTurnEnded(leadTurn()) ? 0 : pendingLeadApprovals(leadEvents.events()).length
 
   const input = whileActive(() => {
     const current = workspace()

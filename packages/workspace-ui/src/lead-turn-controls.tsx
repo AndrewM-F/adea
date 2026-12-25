@@ -13,6 +13,7 @@ import { useMachineNamedEvents } from './approval-machine-name'
 import { useLeadApprovalAuthority } from './lead-approval-authority'
 import {
   LeadApprovalDecision,
+  openLeadApprovals,
   pendingLeadApprovals,
   type PendingLeadApproval,
 } from './lead-approval-decision'
@@ -387,7 +388,10 @@ export function LeadTurnControls(props: {
   const turnEventsDispatch = createMemo(() =>
     turnEventsSource() ? (currentTurn()?.dispatchId ?? undefined) : undefined
   )
-  const turnEvents = useLeadTurnEvents({ dispatchId: turnEventsDispatch, source: turnEventsSource })
+  const turnEvents = useLeadTurnEvents({
+    dispatchId: turnEventsDispatch,
+    source: turnEventsSource,
+  })
   const namedTurnEvents = useMachineNamedEvents({
     client: () => props.client,
     workspaceId: () => props.workspaceId,
@@ -514,12 +518,18 @@ export function LeadTurnControls(props: {
   const shown = () => Boolean(currentTurn() || view().notice || view().requiresNewAdmission)
   const live = () => LIVE_STATES.has(currentTurn()?.state ?? '')
   // The governed effects the turn waits on (#448), asked here where the person is talking to Octy.
-  // A turn that ended (its time ran out, say) waits on nothing, whatever its events still say.
   const authority = useLeadApprovalAuthority()
-  const approvals = createMemo(() =>
-    live() && currentTurn()?.state !== 'cancelling' ? pendingLeadApprovals(namedTurnEvents()) : []
+  const approvals = createMemo(() => openLeadApprovals(currentTurn()?.state, namedTurnEvents()))
+  // The events arrive ahead of the turn's own state: a new request reads the state at once.
+  createEffect(
+    () => pendingLeadApprovals(turnEvents.events()).at(-1)?.approvalId,
+    (asked) => {
+      if (asked && live() && currentTurn()?.state !== 'awaiting_input') void controller.refresh()
+    }
   )
-  const transcriptEvents = createMemo(() => eventsBesideApprovals(namedTurnEvents(), approvals()))
+  const transcriptEvents = createMemo(() =>
+    eventsBesideApprovals(namedTurnEvents(), approvals(), currentTurn()?.state === 'awaiting_input')
+  )
   const decideApproval = async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
     const dispatchId = currentTurn()?.dispatchId
     if (!dispatchId) throw new Error('The lead turn is not dispatched.')
@@ -661,7 +671,7 @@ export function LeadTurnControls(props: {
               <Show when={live()}>
                 <div
                   aria-label="Current model and payer"
-                  class="flex min-w-0 items-center gap-2 self-start text-xs text-muted-foreground"
+                  class="flex max-w-full min-w-0 items-center gap-2 self-start text-xs text-muted-foreground"
                   title={`Paid by ${value().fundingOwner.displayName}`}
                 >
                   <ModelMark provider={value().provider} small />
@@ -672,17 +682,17 @@ export function LeadTurnControls(props: {
           >
             <div
               aria-label="Current model and payer"
-              class="flex min-w-0 items-center gap-2.5 rounded-md bg-foreground/4 px-3 py-2.5"
+              class="flex min-w-0 flex-wrap items-center gap-2.5 rounded-md bg-foreground/4 px-3 py-2.5"
               title={`${providerName(value().provider)} · account ${value().accountRef} · paid with ${fundingLabels[value().fundingSource]} · payer ${value().fundingOwner.displayName} (${value().fundingOwner.ownerRef})`}
             >
               <ModelMark provider={value().provider} />
-              <div class="flex min-w-0 flex-1 items-baseline gap-2">
-                <span class="shrink-0 truncate font-semibold">{value().providerModel}</span>
-                <span class="min-w-0 truncate text-xs text-muted-foreground">
+              <div class="flex min-w-0 flex-1 basis-40 flex-col">
+                <span class="truncate font-semibold">{value().providerModel}</span>
+                <span class="truncate text-xs text-muted-foreground">
                   {value().fundingOwner.displayName} · {authLabels[value().authKind]}
                 </span>
               </div>
-              <div class="flex shrink-0 gap-1.5">
+              <div class="flex min-w-0 flex-wrap gap-1.5">
                 <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap">
                   {leadChildAllowanceChip(currentTurn()?.childAllowance)}
                 </span>
@@ -721,6 +731,7 @@ export function LeadTurnControls(props: {
         approvals={approvals()}
         canDecide={authority()?.canDecide === true}
         onDecide={decideApproval}
+        onClosed={() => void controller.refresh()}
         onAlwaysAllow={alwaysAllow()}
       />
       <Show when={currentTurn()?.dispatchId && turnEvents.events().length > 0}>

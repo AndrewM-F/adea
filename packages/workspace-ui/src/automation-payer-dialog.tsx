@@ -36,7 +36,7 @@ export function AutomationPayerDialog(props: {
       <Show when={props.request}>
         {(request) => (
           <AlertDialogContent data-automation-payer-gate="">
-            <AlertDialogHeader>
+            <AlertDialogHeader class="min-w-0">
               <AlertDialogTitle>
                 <span class="block truncate" title={request().automation.spec.name}>
                   {request().automation.spec.name}
@@ -44,7 +44,7 @@ export function AutomationPayerDialog(props: {
               </AlertDialogTitle>
               <AlertDialogDescription>{AUTOMATION_PAYER_COPY}</AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter>
+            <AlertDialogFooter class="min-w-0 sm:flex-wrap">
               <AlertDialogCancel as={Button} type="button" variant="outline">
                 Not now
               </AlertDialogCancel>
