@@ -9,13 +9,9 @@ import type { Scope } from '../dev-runtime/channel/identity'
 import { captureOutput } from '../supervision/capture'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import type { LocalRoamHostBinding } from './roam-identity-binding'
+import { roamDirectoryPort } from './roam-private-directory'
 import { probeRoamRelease, roamReleaseCommand } from './roam-release'
-import {
-  parseStatus,
-  sameDirectory,
-  sameScope,
-  type createSelectedRoamHost,
-} from './roam-selected-host'
+import { parseStatus, sameScope, type createSelectedRoamHost } from './roam-selected-host'
 
 type Options = Parameters<typeof createSelectedRoamHost>[0]
 type Run = NonNullable<Options['run']>
@@ -105,7 +101,7 @@ const copyHost = (host: LocalRoamHostBinding) => ({ ...host, scope: { ...host.sc
  * The backend must still verify native sign-in, workspace mapping, and request scope. */
 export function createNamedRoamHostSelection(options: Options) {
   const platform = process.platform
-  const uid = process.getuid?.() ?? -1
+  const directories = roamDirectoryPort()
   const identity = options.identity
   let profileRoot: string | undefined
   let rootIdentity: string | undefined
@@ -113,12 +109,12 @@ export function createNamedRoamHostSelection(options: Options) {
   try {
     if (
       (platform === 'linux' || platform === 'darwin') &&
-      uid >= 0 &&
+      directories &&
       isAbsolute(options.dataDir) &&
       (options.layout !== 'mac-payload' || (platform === 'darwin' && process.arch === 'arm64'))
     ) {
       profileRoot = realpathSync(options.dataDir)
-      rootIdentity = sameDirectory(profileRoot, 0o022, uid)
+      rootIdentity = directories.identity(profileRoot, 'profile')
       command = roamReleaseCommand(platform, options.releaseRoot, options.layout)
     }
   } catch {
@@ -155,7 +151,8 @@ export function createNamedRoamHostSelection(options: Options) {
       !profileRoot ||
       !rootIdentity ||
       !command ||
-      sameDirectory(profileRoot, 0o022, uid) !== rootIdentity
+      !directories ||
+      directories.identity(profileRoot, 'profile') !== rootIdentity
     ) {
       throw new Error('Roam profile unavailable')
     }
@@ -173,13 +170,14 @@ export function createNamedRoamHostSelection(options: Options) {
   function privateInstance(row: NamedRoamRow): InstanceDirectory {
     if (
       !profileRoot ||
+      !directories ||
       basename(row.dataDir) !== row.name ||
       containsDirectory(profileRoot, row.dataDir) ||
       containsDirectory(row.dataDir, profileRoot)
     ) {
       throw new Error('Roam named instance overlaps the active managed profile')
     }
-    const id = sameDirectory(row.dataDir, 0o077, uid)
+    const id = directories.identity(row.dataDir, 'private')
     return {
       path: row.dataDir,
       identity: createHash('sha256')

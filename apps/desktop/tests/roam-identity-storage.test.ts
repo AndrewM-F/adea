@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'bun:test'
+import { setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -30,6 +30,9 @@ import {
   openSelectedLocalRoamIdentityBinding,
   ROAM_NATIVE_SIGN_IN_SERVICE,
 } from '../shell/src/pi-device/roam-identity-storage'
+
+// Each folder proof on Windows starts system tools, which takes longer than the default allows.
+setDefaultTimeout(60_000)
 
 const person = { personId: 'native-person', signInId: 'native-sign-in', owner: false }
 const scope = { accountId: 'local-account', workspaceId: 'workspace', runtimeNodeId: 'device' }
@@ -313,10 +316,6 @@ function readInFreshProcess(dataDir: string, syntheticRecord: string) {
 test('interrupted fake-keychain writes and clears remain denied after actual process restart', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'roam-handoff-'))
   try {
-    if (process.platform === 'win32') {
-      assert.throws(() => createRoamHandoffFence(dataDir), /unavailable/)
-      return
-    }
     let eligible = true
     let loseEligibilityAfterWrite = true
     let denyDelete = true
@@ -390,10 +389,6 @@ test('interrupted fake-keychain writes and clears remain denied after actual pro
 test('a missing, malformed or foreign marker never admits a fake slot and cannot write through a symlink', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'roam-handoff-'))
   try {
-    if (process.platform === 'win32') {
-      assert.throws(() => createRoamHandoffFence(dataDir), /unavailable/)
-      return
-    }
     const port = { ...createMemoryKeychainPort(), problem: null }
     const fence = createRoamHandoffFence(dataDir)
     const gate = await openPlatformRoamIdentityBinding(
@@ -411,6 +406,8 @@ test('a missing, malformed or foreign marker never admits a fake slot and cannot
     assert.deepEqual(await denied(), absent)
     writeFileSync(markerPath, 'malformed', { mode: 0o600 })
     assert.deepEqual(await denied(), absent)
+    // roam-private-directory.test.ts opens a real access list there; making a link needs a privilege.
+    if (process.platform === 'win32') return
     writeFileSync(markerPath, marker)
     chmodSync(markerPath, 0o644)
     assert.deepEqual(await denied(), absent)

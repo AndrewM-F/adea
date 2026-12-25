@@ -3,14 +3,16 @@
 // CLI and supervisor own worker/process lifecycle; this adapter never signals
 // a PID, reads a store, discovers independent installs, or emits owner links.
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 import { parseDesktopProfile } from '../desktop-profile'
 import type { DesktopIdentityAuthority, Scope } from '../dev-runtime/channel/identity'
+import { windowsSystemEnv } from '../env-path'
 import { captureOutput, type Captured } from '../supervision/capture'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import type { LocalRoamHostBinding } from './roam-identity-binding'
+import { roamDirectoryPort } from './roam-private-directory'
 import { probeRoamRelease, roamReleaseCommand, type StagedRoamRelease } from './roam-release'
 
 type Run = (argv: readonly string[]) => Promise<Captured>
@@ -47,19 +49,6 @@ export function sameScope(a: Scope, b: Scope): boolean {
     a.workspaceId === b.workspaceId &&
     a.runtimeNodeId === b.runtimeNodeId
   )
-}
-
-export function sameDirectory(path: string, mode: number, uid: number): string {
-  const stat = lstatSync(path, { bigint: true })
-  if (
-    !stat.isDirectory() ||
-    Number(stat.uid) !== uid ||
-    (Number(stat.mode) & mode) !== 0 ||
-    realpathSync(path) !== path
-  ) {
-    throw new Error('Roam directory is not privately owned')
-  }
-  return `${stat.dev}:${stat.ino}`
 }
 
 function missing(error: unknown): boolean {
@@ -120,15 +109,14 @@ export function parseStatus(
 export function createSelectedRoamHost(options: Options) {
   const name = parseDesktopProfile(options.profile ?? undefined) ?? 'default'
   const platform = process.platform
-  // Existing Windows owner-ACL/native release qualification is still gated.
-  // Node modes are not ACL evidence. No Windows launch or read is admitted here.
+  // Each system proves private storage its own way; one without a proof is refused.
+  const directories = roamDirectoryPort()
   // The official Mac payload is darwin-arm64. Treat it only as the
   // independently verified staged copy; never infer a layout or use PATH.
   const supported =
-    (platform === 'darwin' || platform === 'linux') &&
-    !!process.getuid &&
+    (platform === 'darwin' || platform === 'linux' || platform === 'win32') &&
+    !!directories &&
     (options.layout !== 'mac-payload' || (platform === 'darwin' && process.arch === 'arm64'))
-  const uid = process.getuid?.() ?? -1
   const identity = options.identity
   let root: string | undefined
   let rootIdentity: string | undefined
@@ -137,9 +125,14 @@ export function createSelectedRoamHost(options: Options) {
   let disposed = false
   let selected: { host: LocalRoamHostBinding; launch: string } | undefined
   try {
-    if (supported && isAbsolute(options.dataDir) && isAbsolute(options.releaseRoot)) {
+    if (
+      directories &&
+      supported &&
+      isAbsolute(options.dataDir) &&
+      isAbsolute(options.releaseRoot)
+    ) {
       root = realpathSync(options.dataDir)
-      rootIdentity = sameDirectory(root, 0o022, uid)
+      rootIdentity = directories.identity(root, 'profile')
     }
   } catch {
     // An absent, uncertain, or foreign profile is unavailable; never recreate it here.
@@ -163,7 +156,7 @@ export function createSelectedRoamHost(options: Options) {
     }
   }
   const command = (() => {
-    if (!supported || (platform !== 'linux' && platform !== 'darwin')) return undefined
+    if (!supported) return undefined
     try {
       return roamReleaseCommand(platform, options.releaseRoot, options.layout)
     } catch {
@@ -174,10 +167,10 @@ export function createSelectedRoamHost(options: Options) {
     options.run ??
     ((argv) => {
       const runtime = process.env.XDG_RUNTIME_DIR
-      const env = buildComponentEnv(
-        process.env,
-        runtime && isAbsolute(runtime) ? { XDG_RUNTIME_DIR: runtime } : {}
-      )
+      const env = buildComponentEnv(process.env, {
+        ...windowsSystemEnv(),
+        ...(runtime && isAbsolute(runtime) ? { XDG_RUNTIME_DIR: runtime } : {}),
+      })
       return captureOutput(argv, {
         timeoutMs: 180_000,
         maxBytes: 64 * 1024,
@@ -187,19 +180,20 @@ export function createSelectedRoamHost(options: Options) {
     })
 
   function instance(): InstanceDirectory | undefined {
-    if (!root || !rootIdentity || !managedRoot || !directory || !command || !supported) {
+    if (!root || !rootIdentity || !managedRoot || !directory || !command || !directories) {
       throw new Error('Roam private profile unavailable')
     }
-    if (sameDirectory(root, 0o022, uid) !== rootIdentity) throw new Error('Roam profile replaced')
+    if (directories.identity(root, 'profile') !== rootIdentity)
+      throw new Error('Roam profile replaced')
     for (const path of [managedRoot, directory]) {
       try {
-        sameDirectory(path, 0o077, uid)
+        directories.identity(path, 'private')
       } catch (error) {
         if (!missing(error)) throw error
         return undefined
       }
     }
-    const id = sameDirectory(directory, 0o077, uid)
+    const id = directories.identity(directory, 'private')
     return {
       path: directory,
       identity: createHash('sha256').update(`${name}\0${directory}\0${id}`).digest('hex'),
@@ -207,19 +201,19 @@ export function createSelectedRoamHost(options: Options) {
   }
 
   function createFresh(): InstanceDirectory {
-    if (!root || !rootIdentity || !managedRoot || !directory || instance()) {
+    if (!root || !rootIdentity || !managedRoot || !directory || !directories || instance()) {
       throw new Error('Roam instance is no longer fresh')
     }
-    if (sameDirectory(root, 0o022, uid) !== rootIdentity) throw new Error('Roam profile replaced')
+    if (directories.identity(root, 'profile') !== rootIdentity)
+      throw new Error('Roam profile replaced')
     try {
-      sameDirectory(managedRoot, 0o077, uid)
+      directories.identity(managedRoot, 'private')
     } catch (error) {
       if (!missing(error)) throw error
-      mkdirSync(managedRoot, { mode: 0o700 })
-      sameDirectory(managedRoot, 0o077, uid)
+      directories.create(managedRoot)
     }
-    // Exclusive mkdir: a concurrent external adoption is not ours to start.
-    mkdirSync(directory, { mode: 0o700 })
+    // Exclusive create: a concurrent external adoption is not ours to start.
+    directories.create(directory)
     const result = instance()
     if (!result) throw new Error('Roam instance disappeared')
     return result
@@ -231,7 +225,11 @@ export function createSelectedRoamHost(options: Options) {
   }
 
   async function observe(started: number, expected: Scope): Promise<Observation> {
-    if (!directory || !command || !supported || (platform !== 'linux' && platform !== 'darwin'))
+    if (
+      !directory ||
+      !command ||
+      (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32')
+    )
       return unavailable
     const before = instance()
     const verified = await probeRoamRelease(

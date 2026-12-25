@@ -1,0 +1,268 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RoamInboxOps, RoamRequest } from '@adea-ai/types/roam/inbox'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { RoamError } = await import('@adea-ai/types/roam/core')
+const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
+const { RoamRequestInbox } = await import('../../src/roam/request-inbox')
+const { RoamTranscriptRequest } = await import('../../src/roam/request-card')
+const { NotificationsSheet } = await import('../../src/notifications-sheet')
+const { fakeRoam } = await import('../fixtures/roam-connection')
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const NOW = Date.parse('2026-12-24T12:00:00Z')
+const settle = async () => {
+  for (let index = 0; index < 8; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+const text = () => document.body.textContent ?? ''
+const button = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (candidate) => candidate.textContent?.trim() === name
+  )
+const type = (selector: string, value: string) => {
+  const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
+  field.value = value
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+const request = (over: Partial<RoamRequest> = {}): RoamRequest => ({
+  request: 'r1',
+  type: 'question',
+  detail: { kind: 'question', question: 'Which database?', choices: ['Postgres', 'SQLite'] },
+  workspace: 'w1',
+  place: 'Payments',
+  asker: 'Planner',
+  description: '',
+  why: 'The migration depends on it',
+  raisedAt: NOW - 60_000,
+  expiresAt: NOW + 3 * 3_600_000,
+  canAnswer: true,
+  canWithdraw: false,
+  answered: false,
+  declined: false,
+  outcome: null,
+  from: { session: 's1', conversation: 'main' },
+  ...over,
+})
+const answered = (by: string, said: string) =>
+  request({ answered: true, outcome: { kind: 'resolved', at: NOW, by, said } })
+
+const show = (view: () => unknown) => {
+  dispose = render(
+    () => (
+      <>
+        {view() as never}
+        <Toaster />
+      </>
+    ),
+    document.body
+  )
+}
+
+test('a waiting question is answered once and leaves the list', async () => {
+  let rows = [request()]
+  const opened: string[] = []
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => ({ rows }),
+    'inbox.answer': () => {
+      rows = []
+      return { accepted: true, request: answered('Ada', 'MySQL') }
+    },
+  })
+  show(() => (
+    <RoamRequestInbox
+      roam={roam.connection}
+      now={NOW}
+      onOpen={(from) => opened.push(from.session)}
+    />
+  ))
+  expect(text()).not.toContain('No request waits')
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  expect(text()).toContain('Planner has a question')
+  expect(text()).toContain('Which database?')
+  button('Open conversation')!.click()
+  expect(opened).toEqual(['s1'])
+
+  // Nothing is sent until there is an answer.
+  button('Send answer')!.click()
+  await settle()
+  expect(roam.calls.some((call) => call.op === 'inbox.answer')).toBe(false)
+  expect(text()).toContain('Write an answer first.')
+
+  type('textarea', ' MySQL ')
+  await settle()
+  button('Send answer')!.click()
+  await settle()
+  expect(roam.calls.filter((call) => call.op === 'inbox.answer')).toEqual([
+    { op: 'inbox.answer', input: { request: 'r1', reply: { kind: 'question', text: 'MySQL' } } },
+  ])
+  expect(text()).toContain('No request waits for you')
+})
+
+test('losing the race says who answered, and the transcript shows that answer', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.read': () => request(),
+    'inbox.answer': () => ({ accepted: false, request: answered('Grace', 'SQLite') }),
+  })
+  show(() => <RoamTranscriptRequest roam={roam.connection} request="r1" now={NOW} />)
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  type('textarea', 'Postgres')
+  await settle()
+  button('Send answer')!.click()
+  await settle()
+  expect(text()).toContain('This request was already settled')
+  expect(text()).toContain('Answered by Grace')
+  expect(text()).toContain('SQLite')
+  expect(button('Send answer')).toBeUndefined()
+  // A settled request no longer changes, so nothing keeps watching it.
+  expect(roam.watching.size).toBe(0)
+})
+
+test('an answer given on another device reaches the transcript', async () => {
+  let row = request()
+  const roam = fakeRoam<RoamInboxOps>({ 'inbox.read': () => row })
+  show(() => <RoamTranscriptRequest roam={roam.connection} request="r1" now={NOW} />)
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  expect(button('Send answer')).toBeDefined()
+  row = answered('Ada', 'Postgres')
+  roam.emit({ waiting: 0, more: false })
+  await settle()
+  expect(button('Send answer')).toBeUndefined()
+  expect(text()).toContain('Answered by Ada')
+})
+
+test('a dropped connection never claims the answer failed, and resends nothing', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.read': () => request(),
+    'inbox.decline': () => {
+      throw new RoamError('unavailable')
+    },
+  })
+  show(() => <RoamTranscriptRequest roam={roam.connection} request="r1" now={NOW} />)
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  button('Decline')!.click()
+  await settle()
+  expect(text()).toContain('Check whether it went through')
+  expect(roam.calls.filter((call) => call.op === 'inbox.decline')).toHaveLength(1)
+})
+
+test('access is allowed for the time shown, and a make shows what it will use', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => ({
+      rows: [
+        request({ request: 'a1', detail: { kind: 'access', renews: false } }),
+        request({
+          request: 'm1',
+          detail: {
+            kind: 'make',
+            make: 'sandbox',
+            exact: true,
+            name: 'Build box',
+            suggested: { image: 'node:26' },
+          },
+        }),
+      ],
+    }),
+    'inbox.answer': (input: { request: string }) => ({
+      accepted: true,
+      request: request({ request: input.request, outcome: { kind: 'resolved', at: NOW } }),
+    }),
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 2, more: false })
+  await settle()
+  expect(text()).toContain('Planner asks for access')
+  expect(text()).toContain('node:26')
+  button('Allow')!.click()
+  await settle()
+  button('Approve')!.click()
+  await settle()
+  expect(roam.calls.filter((call) => call.op === 'inbox.answer').map((call) => call.input)).toEqual(
+    [
+      { request: 'a1', reply: { kind: 'access', hours: 1 } },
+      { request: 'm1', reply: { kind: 'make', name: 'Build box' } },
+    ]
+  )
+})
+
+test('a person who may not answer cannot send one', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => ({ rows: [request({ canAnswer: false })] }),
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 0, more: false })
+  await settle()
+  expect(text()).toContain('Someone else has to answer this request.')
+  button('Send answer')!.click()
+  button('Decline')!.click()
+  await settle()
+  expect(roam.calls.map((call) => call.op)).toEqual(['inbox.list'])
+})
+
+test('history shows how each request ended', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': ({ section, after }: { section: string; after?: string }) =>
+      section === 'waiting'
+        ? { rows: [] }
+        : after
+          ? { rows: [request({ request: 'h3', outcome: { kind: 'expired', at: NOW } })] }
+          : {
+              rows: [
+                request({ request: 'h1', outcome: { kind: 'declined', at: NOW, by: 'Ada' } }),
+                request({ request: 'h2', outcome: { kind: 'closed', at: NOW, why: 'withdrawn' } }),
+              ],
+              next: 'h2',
+            },
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} />)
+  roam.emit({ waiting: 0, more: false })
+  await settle()
+  button('History')!.click()
+  await settle()
+  roam.emit({ waiting: 0, more: false })
+  await settle()
+  expect(text()).toContain('Declined by Ada')
+  expect(text()).toContain('Withdrawn')
+  button('Show more')!.click()
+  await settle()
+  expect(text()).toContain('Expired without an answer')
+  expect(button('Show more')).toBeUndefined()
+})
+
+test('the notifications sheet lists the requests and counts them', async () => {
+  const opened: string[] = []
+  const roam = fakeRoam<RoamInboxOps>({ 'inbox.list': () => ({ rows: [request()] }) })
+  show(() => (
+    <NotificationsSheet
+      open
+      onOpenChange={() => undefined}
+      items={[]}
+      now={NOW}
+      roam={roam.connection}
+      onOpenRequest={(from) => opened.push(from.session)}
+    />
+  ))
+  await settle()
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  expect(text()).toContain('1 needs you')
+  expect(text()).not.toContain('All clear')
+  expect(text()).toContain('Planner has a question')
+  button('Open conversation')!.click()
+  expect(opened).toEqual(['s1'])
+})

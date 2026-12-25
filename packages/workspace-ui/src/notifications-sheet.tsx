@@ -22,10 +22,14 @@ import {
   SheetTitle,
 } from '@adea-ai/ui/components/ui/sheet'
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamInboxOps, RoamRequestSource } from '@adea-ai/types/roam/inbox'
 import { CircleCheck } from '@lucide/solid'
 import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { HarnessTile } from './harness-mark'
 import type { HomeApproval } from './home-view'
+import { RoamRequestInbox } from './roam/request-inbox'
+import { createRoamWaiting } from './roam/waiting'
 
 /** How long ago, in one short unit: `now`, `4m`, `3h`, `2d`. Undefined when not known. */
 export function notificationAge(since: string | undefined, now: number): string | undefined {
@@ -50,6 +54,10 @@ export type NotificationsSheetProps = {
   onAnswer?(itemId: string, choiceId: string): void
   /** Opens where the item waits (its session, conversation, or Settings page). */
   onOpenItem?(itemId: string): void
+  /** This workspace's Pi Roam, while it is in use: its agents' requests are listed too. */
+  roam?: RoamConnection<RoamInboxOps>
+  /** Opens the conversation a Pi Roam request came from. */
+  onOpenRequest?(from: RoamRequestSource): void
   /** Where focus goes when the sheet closes; see `SheetContent`'s `restoreFocusRef`. */
   restoreFocusTo?: HTMLElement | undefined
 }
@@ -105,6 +113,8 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
       })
     }
   )
+  const requests = createRoamWaiting(() => props.roam)
+  const needed = () => pending().length + (requests() ?? 0)
   const answer = (item: HomeApproval, choiceId: string) => {
     setAnswered((all) => new Set([...all, item.id]))
     props.onAnswer?.(item.id, choiceId)
@@ -119,22 +129,24 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
         <SheetHeader>
           <SheetTitle>Notifications</SheetTitle>
           <SheetDescription>
-            {pending().length === 0
+            {needed() === 0
               ? 'Nothing needs you'
-              : `${pending().length} ${pending().length === 1 ? 'needs' : 'need'} you`}
+              : `${needed()} ${needed() === 1 ? 'needs' : 'need'} you`}
           </SheetDescription>
         </SheetHeader>
         <SheetBody>
           <Show
             when={pending().length}
             fallback={
-              <p
-                class="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground [&_svg]:size-4"
-                data-notifications-empty=""
-              >
-                <CircleCheck class="text-success" aria-hidden="true" />
-                All clear
-              </p>
+              <Show when={!props.roam}>
+                <p
+                  class="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground [&_svg]:size-4"
+                  data-notifications-empty=""
+                >
+                  <CircleCheck class="text-success" aria-hidden="true" />
+                  All clear
+                </p>
+              </Show>
             }
           >
             <ItemGroup listLabel="Notifications">
@@ -192,6 +204,11 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
                 )}
               </For>
             </ItemGroup>
+          </Show>
+          <Show when={props.roam}>
+            {(roam) => (
+              <RoamRequestInbox roam={roam()} now={props.now} onOpen={props.onOpenRequest} />
+            )}
           </Show>
         </SheetBody>
       </SheetContent>

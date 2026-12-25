@@ -1,11 +1,13 @@
 // Disposable accountless qualification only. No real home, sign-in or UI.
 // bun apps/desktop/scripts/probe-roam-selected-host.ts <verified-release> <manifest> [--mac-payload]
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { ACTIVE_DESKTOP_PROFILE, desktopDataDir } from '../shell/src/desktop-profile'
 import { createDesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
+import { windowsSystemEnv } from '../shell/src/env-path'
 import { createDesktopRoamHost } from '../shell/src/pi-device/roam-desktop-host'
 import type { LocalRoamHostBinding } from '../shell/src/pi-device/roam-identity-binding'
+import { roamDirectoryPort } from '../shell/src/pi-device/roam-private-directory'
 import { captureOutput } from '../shell/src/supervision/capture'
 import { buildComponentEnv } from '../shell/src/supervision/process-adapter'
 
@@ -15,9 +17,12 @@ const [childAction, ...extra] = macPayload ? args.slice(1) : args
 if (!releaseArg || !manifestArg || extra.length) {
   throw new Error('usage: probe-roam-selected-host <verified release> <manifest> [--mac-payload]')
 }
-if (process.platform !== 'linux' && process.platform !== 'darwin') {
-  throw new Error('selected-host qualification requires POSIX owner checks')
-}
+const directories = roamDirectoryPort()
+if (!directories) throw new Error('selected-host qualification requires a private-folder check')
+// Short on POSIX, where the runtime puts sockets below it; private to the user on Windows.
+const scratchParent = realpathSync(
+  process.platform === 'win32' ? join(process.env.LOCALAPPDATA ?? '', 'Temp') : '/tmp'
+)
 if (macPayload && (process.platform !== 'darwin' || process.arch !== 'arm64')) {
   throw new Error('official staged Mac payload requires macOS arm64')
 }
@@ -43,7 +48,7 @@ async function child(action: Action): Promise<Receipt> {
   const root = process.env.ADEA_ROAM_PROBE_ROOT
   check(
     root &&
-      dirname(root) === realpathSync('/tmp') &&
+      dirname(root) === scratchParent &&
       /^rs\.[A-Za-z0-9]+$/.test(basename(root)) &&
       (ACTIVE_DESKTOP_PROFILE === null || ACTIVE_DESKTOP_PROFILE === 'other'),
     'isolated scratch child'
@@ -59,16 +64,7 @@ async function child(action: Action): Promise<Receipt> {
       process.env.XDG_RUNTIME_DIR === runtime,
     'exact isolated child paths'
   )
-  for (const path of [root, dataDir, home, tmp, runtime]) {
-    const stat = lstatSync(path)
-    check(
-      stat.isDirectory() &&
-        realpathSync(path) === path &&
-        stat.uid === process.getuid?.() &&
-        (stat.mode & 0o077) === 0,
-      'owner-only scratch paths'
-    )
-  }
+  for (const path of [root, dataDir, home, tmp, runtime]) directories!.identity(path, 'private')
   // Each child is a fresh shell profile with its actual persisted local
   // identity authority and no cloud session or verifier access.
   const identity = createDesktopIdentityAuthority({
@@ -170,13 +166,13 @@ if (childAction) {
   // public job receipt contains booleans, never paths, ports or credentials.
   console.log(JSON.stringify(await child(childAction)))
 } else {
-  const root = realpathSync(mkdtempSync('/tmp/rs.'))
+  const root = realpathSync(mkdtempSync(join(scratchParent, 'rs.')))
   const home = join(root, 'home')
   const tmp = join(root, 'tmp')
   const runtime = join(root, 'run')
   const firstDir = join(root, 'a')
   const secondDir = join(root, 'b')
-  for (const dir of [home, tmp, runtime, firstDir, secondDir]) mkdirSync(dir, { mode: 0o700 })
+  for (const dir of [home, tmp, runtime, firstDir, secondDir]) directories.create(dir)
 
   async function runProfile(profile: string | null, action: Action): Promise<Receipt> {
     const result = await captureOutput(
@@ -192,6 +188,7 @@ if (childAction) {
         timeoutMs: 180_000,
         maxBytes: 64 * 1024,
         env: buildComponentEnv(process.env, {
+          ...windowsSystemEnv(),
           HOME: home,
           TMPDIR: tmp,
           XDG_RUNTIME_DIR: runtime,

@@ -35,6 +35,7 @@ import {
 import { localContentAuthority } from '../../src/lib/desktop-local-content'
 import { registerBuiltInApps } from '@adea-ai/apps/registry'
 import { desktopMacPermissionsService } from '../../src/lib/desktop-permissions'
+import { fakeRoamPlaces } from '../../../../packages/workspace-ui/tests/fixtures/fake-roam-places'
 import { controlPlaneSettingsClient } from './control-plane-settings-fixture'
 
 // The shell registers the built-in apps; the harness lists them the same way.
@@ -349,6 +350,10 @@ function Harness() {
   const signedIn = document.querySelector('#harness-root')?.hasAttribute('data-account-profile')
   if (signedIn)
     void bindAccountProfile({ principalId: 'harness-account', client: accountProfileFixture() })
+  // `data-roam`: the workspace has a Roam, so Overrides starts with its project settings.
+  const roamPlaces = document.querySelector('#harness-root')?.hasAttribute('data-roam')
+    ? fakeRoamPlaces()
+    : undefined
   const panelProps = (): Omit<WorkspaceSettingsPanelProps, 'section'> => ({
     accountAuthenticated: signedIn === true,
     accountLabel: signedIn ? 'Octy' : 'Guest',
@@ -393,6 +398,7 @@ function Harness() {
         ? { privateContent: localContentAuthority, deviceSync: desktopDeviceSyncService }
         : {}),
       voice,
+      ...(roamPlaces ? { roam: roamPlaces.roam } : {}),
       ...(document.querySelector('#harness-root')?.hasAttribute('data-desktop-preferences')
         ? { settings: desktopSettings, appIcon: { apply: async () => true } }
         : {}),

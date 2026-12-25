@@ -1,0 +1,96 @@
+/*
+ * What the documents view decides without drawing: the words for a refusal, the name a download
+ * gets, and where comments that were not sent yet belong while the text changes under them.
+ */
+import type { RoamConnection, RoamError } from '@adea-ai/types/roam/core'
+import type { RoamDocumentComment, RoamDocumentOps } from '@adea-ai/types/roam/documents'
+
+export type RoamDocumentsConnection = RoamConnection<RoamDocumentOps>
+
+const codeOf = (error: unknown): Partial<Pick<RoamError, 'code' | 'reason'>> =>
+  typeof error === 'object' && error !== null ? (error as RoamError) : {}
+
+/** Why something did not happen, for a toast; `what` names it: "The document could not be renamed". */
+export function documentProblem(what: string, error: unknown): string {
+  const { code, reason } = codeOf(error)
+  if (reason === 'workspace_spend_unavailable')
+    return 'Comments start the agent. That needs an agent on your own account.'
+  switch (code) {
+    case 'forbidden':
+      return `${what}: you are not allowed to.`
+    case 'not_found':
+      return `${what}: it is no longer there.`
+    case 'conflict':
+      return `${what}: that name is taken.`
+    case 'too_large':
+      return `${what}: it is larger than 2 MB.`
+    case 'unavailable':
+    case 'off':
+      return `${what}: Pi Roam is not running.`
+    default:
+      return `${what}. Try again.`
+  }
+}
+
+/** The end of an open document that opening again cannot mend. */
+export const endedForGood = (error: unknown): boolean => {
+  const { code } = codeOf(error)
+  return code === 'forbidden' || code === 'not_found'
+}
+
+export const isStale = (error: unknown): boolean => codeOf(error).code === 'stale'
+
+export function downloadName(name: string): string {
+  // Characters no file system takes, control characters among them.
+  const safe = [...name]
+    .map((char) => (char < ' ' || '\\/:*?"<>|'.includes(char) ? '-' : char))
+    .join('')
+    .trim()
+    .replace(/^\.+/, '')
+  const base = safe || 'Document'
+  return /\.(?:md|markdown)$/i.test(base) ? base : `${base}.md`
+}
+
+export function downloadMarkdown(name: string, markdown: string): void {
+  const href = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = href
+  link.download = downloadName(name)
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(href), 1000)
+}
+
+/** A comment written here and not sent. `quote` is the text it was written on. */
+export type CommentDraft = Readonly<{
+  id: string
+  text: string
+  quote?: string
+  from?: number
+  to?: number
+}>
+
+type Mapping = Readonly<{ mapPos(position: number, assoc?: number): number }>
+
+/** The drafts after a change; one whose text is gone is about the whole document from then on. */
+export function mapDrafts(
+  drafts: readonly CommentDraft[],
+  changes: Mapping
+): readonly CommentDraft[] {
+  return drafts.map((draft) => {
+    if (draft.from === undefined || draft.to === undefined) return draft
+    const from = changes.mapPos(draft.from, 1)
+    const to = changes.mapPos(draft.to, -1)
+    if (from < to) return { ...draft, from, to }
+    const { from: _from, to: _to, ...rest } = draft
+    return rest
+  })
+}
+
+export const toComment = ({ text, from, to }: CommentDraft): RoamDocumentComment =>
+  from === undefined || to === undefined ? { text } : { from, to, text }
+
+/** One line of what a comment is about. */
+export function quoteOf(text: string, max = 120): string {
+  const line = text.replaceAll(/\s+/g, ' ').trim()
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}

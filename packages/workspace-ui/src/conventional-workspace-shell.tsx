@@ -1,3 +1,6 @@
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamCommandOps } from '@adea-ai/types/roam/commands'
+import type { RoamSearchOps } from '@adea-ai/types/roam/search'
 import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { createApiClient } from '@adea-ai/api-client'
 import {
@@ -50,6 +53,7 @@ import {
   newConversationDraftAfterStart,
   newConversationTitle,
 } from './new-conversation-model'
+import { createRoamHost } from './roam/session-host'
 import { createPendingOpenings, openingRetryDraft } from './pending-openings'
 import { WorkspaceError } from './workspace-states'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
@@ -57,6 +61,8 @@ import { useViewActive, ViewActiveProvider } from './view-active'
 import { createWorkspaceReadRecovery } from './workspace-read-recovery'
 import { searchResultOpensAgentView } from './search-result-view'
 import type { SearchResult } from './workspace-utility-dialogs'
+import { createShortcutSync } from './roam/commands/shortcut-sync'
+import type { RoamSearchTarget } from './roam/search/roam-search'
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceView } from './workspace-view-toggle'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -87,6 +93,12 @@ function AgentRoster(props: ComponentProps<typeof LazyAgentRoster>) {
 // The Synced section opens sealed files and history, so its code loads only when it is opened.
 const SyncedSurface = lazy(() =>
   import('./synced-surface').then((module) => ({ default: module.SyncedSurface }))
+)
+const RoamPane = lazy(() =>
+  import('./roam/roam-pane').then((module) => ({ default: module.RoamPane }))
+)
+const RoamSessionList = lazy(() =>
+  import('./roam/session-list').then((module) => ({ default: module.RoamSessionList }))
 )
 const ConversationDetailsDialog = lazy(() =>
   import('./conversation-details').then((module) => ({
@@ -153,6 +165,15 @@ export function ConventionalWorkspaceShell(props: {
    */
   onBootstrapFallbackChange?: (fallback: boolean) => void
   onViewChange?: (view: WorkspaceView) => void
+  /**
+   * This workspace's Roam, when it is in use: search covers its sessions, and the person's
+   * shortcuts are kept with it.
+   */
+  roam?: Readonly<{
+    connection: RoamConnection<RoamSearchOps & RoamCommandOps>
+    person: string
+    onOpenResult: (target: RoamSearchTarget) => void
+  }>
   reviewMachineApprovals?: (
     workspaceId: string
   ) => import('./machine-picker').MachineApprovalReview | undefined
@@ -168,6 +189,7 @@ export function ConventionalWorkspaceShell(props: {
   // False while the host keeps this view mounted behind another one.
   const active = useViewActive()
   const controller = useWorkspaceController(services()?.client)
+  createShortcutSync(() => props.roam)
   // On the desktop, this machine's lead takes the board's queued tasks (task-agent-runner.ts).
   const taskRunnerEnabled = () =>
     services()?.app?.platform === 'desktop' && Boolean(services()?.client)
@@ -285,7 +307,15 @@ export function ConventionalWorkspaceShell(props: {
   // A kept side is inactive while the other shows: its read marks, polling and shortcuts stop.
   const chatActive = () => active() && chatShown()
   const boardActive = () => active() && !chatShown()
+  const roamHost = createRoamHost({
+    client: controller.client,
+    workspaceId: () => controller.workspaceId,
+    active: chatActive,
+    settings: () => services()?.settings,
+    onAsked: () => showRoam(),
+  })
   const setSurface = (surface: 'agents' | 'conversation' | 'synced' | 'tasks') => {
+    roamHost.open(undefined)
     if (props.taskBoardOnly && surface === 'tasks') return
     if (surface === 'tasks' && props.onOpenTaskBoard) {
       props.onOpenTaskBoard()
@@ -294,6 +324,10 @@ export function ConventionalWorkspaceShell(props: {
     if (surface !== 'conversation') setNewConversation(false)
     workspaceStore.getState().setActiveSurface(surface)
     if (props.taskBoardOnly) props.onViewChange?.('agent')
+  }
+  const showRoam = () => {
+    setNewConversation(false)
+    setSurface('conversation')
   }
   // On the desktop the shell reads the sync log with this machine's own key; the browser reads it
   // with its approved relay session.
@@ -448,7 +482,7 @@ export function ConventionalWorkspaceShell(props: {
       channels: controller.channels,
     })
   createEffect(stranded, (isStranded) => {
-    if (isStranded) setSurface('agents')
+    if (isStranded && !untrack(roamHost.opened)) setSurface('agents')
   })
   /** An Agent card's Open chat: its ongoing conversation, or a new one addressed to it. */
   const openAgentChat = async (agentId: string) => {
@@ -691,6 +725,10 @@ export function ConventionalWorkspaceShell(props: {
       void controller.readStateActions.markAllRead()
       return
     }
+    if (result.kind === 'roam-session' || result.kind === 'roam-message') {
+      props.roam?.onOpenResult(result.target)
+      return
+    }
     if (result.kind === 'channel') return selectChannel(result.id)
     if (result.kind === 'project') {
       if (props.onOpenProject?.(result.id)) return
@@ -796,8 +834,26 @@ export function ConventionalWorkspaceShell(props: {
                 onSelectChannel={(channelId) => selectChannel(channelId)}
                 onToggleMobile={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
                 selectedChannelId={
-                  newConversation() && chatSurface() === 'conversation' ? null : selectedChannelId()
+                  roamHost.opened() || (newConversation() && chatSurface() === 'conversation')
+                    ? null
+                    : selectedChannelId()
                 }
+                moreConversations={(close) => (
+                  <Show when={roamHost.roam()}>
+                    <Loading fallback={null}>
+                      <RoamSessionList
+                        host={roamHost}
+                        client={controller.client}
+                        workspaceId={controller.workspaceId!}
+                        onOpen={(opened) => {
+                          showRoam()
+                          roamHost.open(opened)
+                          close()
+                        }}
+                      />
+                    </Loading>
+                  </Show>
+                )}
                 readState={controller.readState}
               />
             </ViewActiveProvider>
@@ -807,7 +863,7 @@ export function ConventionalWorkspaceShell(props: {
     const chatPane = createMemo(() =>
       chatMounted()
         ? untrack(() => (
-            <ViewActiveProvider value={chatActive}>
+            <ViewActiveProvider value={() => chatActive() && !roamHost.opened()}>
               {/* Octy is provisioned as soon as the chat surface mounts, not only on the Agents
                   roster: a first New conversation addresses the lead, and without one the
                   composer had no Agent and could not send. */}
@@ -1174,7 +1230,15 @@ export function ConventionalWorkspaceShell(props: {
                       class="conventional-main__pane"
                       data-kept-hidden={chatShown() ? undefined : ''}
                     >
-                      {chatPane()}
+                      <Show when={roamHost.opened()} fallback={chatPane()}>
+                        <Loading fallback={<LoadingBar label="Opening the conversation" />}>
+                          <RoamPane
+                            host={roamHost}
+                            client={controller.client}
+                            workspaceId={controller.workspaceId!}
+                          />
+                        </Loading>
+                      </Show>
                     </div>
                   </Show>
                   <Show when={boardMounted()}>
@@ -1222,6 +1286,7 @@ export function ConventionalWorkspaceShell(props: {
               open
               privateContent={services()?.privateContent}
               projects={controller.projects}
+              roam={props.roam?.connection}
               scopeChannelId={
                 dialog() === 'conversation-search' ? controller.selectedChannel?.id : undefined
               }

@@ -13,6 +13,8 @@ import type {
   TaskSummary,
   WorkspaceSearchResult,
 } from '@adea-ai/types'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamSearchOps } from '@adea-ai/types/roam/search'
 import {
   Bot,
   CheckCheck,
@@ -21,6 +23,7 @@ import {
   Hash,
   ListTodo,
   MessageSquare,
+  MessagesSquare,
   Settings,
 } from '@lucide/solid'
 import { useQueryClient } from '@tanstack/solid-query'
@@ -42,6 +45,7 @@ import {
   type SettingsSearchEntry,
 } from './settings-search'
 import type { PrivateContentResolver } from './platform'
+import { createRoamSearch, type RoamSearchResult } from './roam/search/roam-search'
 import {
   Command,
   CommandHint,
@@ -51,7 +55,7 @@ import {
   CommandStatus,
 } from '@adea-ai/ui/components/ui/command'
 
-type SearchResult = WorkspaceSearchResult
+type SearchResult = WorkspaceSearchResult | RoamSearchResult
 
 // Drawn once per kind and copied into each result row (see static-icon).
 const resultIcons = {
@@ -61,6 +65,8 @@ const resultIcons = {
   channel: staticIcon(Hash),
   message: staticIcon(MessageSquare),
   project: staticIcon(DoorOpen),
+  'roam-message': staticIcon(MessageSquare),
+  'roam-session': staticIcon(MessagesSquare),
   settings: staticIcon(Settings),
   task: staticIcon(ListTodo),
 } satisfies Record<SearchResult['kind'], () => JSX.Element>
@@ -139,6 +145,8 @@ export function WorkspaceSearchDialog(props: {
   open: boolean
   privateContent?: PrivateContentResolver
   projects: readonly ProjectSummary[]
+  /** Sessions and messages of this workspace's Roam join the results when it is in use. */
+  roam?: RoamConnection<RoamSearchOps>
   scopeChannelId?: string
   tasks: readonly TaskSummary[]
   workspaceId: string
@@ -181,6 +189,16 @@ export function WorkspaceSearchDialog(props: {
         ? 'Search is temporarily unavailable. Your query was not lost.'
         : undefined,
     { key: 'workspace-search-unavailable' }
+  )
+  // A conversation's own search stays inside that conversation, which Roam does not hold.
+  const roamSearch = createRoamSearch(() => ({
+    roam: props.scopeChannelId ? undefined : props.roam,
+    query: debouncedQuery(),
+    workspaceId: props.workspaceId,
+  }))
+  createNoticeToast(
+    () => props.open && roamSearch.failed() && 'Some sessions could not be searched. Try again.',
+    { key: 'workspace-search-roam', tone: 'warning' }
   )
   const queryClient = useQueryClient()
   // Message bodies are searched here, over the history this client has opened.
@@ -394,6 +412,7 @@ export function WorkspaceSearchDialog(props: {
         destinations,
         settingMatches,
         opened,
+        roamSearch.results(),
         localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
         props.scopeChannelId ? [] : (settledData(remote)?.results ?? [])
       )
@@ -482,16 +501,33 @@ export function WorkspaceSearchDialog(props: {
           </For>
         </CommandList>
       </Command>
-      <Show when={(remote.isFetching || localSearching()) && debouncedQuery().length >= 2}>
+      <Show
+        when={
+          (remote.isFetching || localSearching() || roamSearch.searching()) &&
+          debouncedQuery().length >= 2
+        }
+      >
         <CommandStatus>
           <Spinner size="sm" label="Searching" />
         </CommandStatus>
       </Show>
       <Show when={debouncedQuery().length >= 2}>
-        <CommandStatus role="status">Searches messages you've opened on this device.</CommandStatus>
+        <CommandStatus role="status">
+          {props.roam && !props.scopeChannelId
+            ? "Searches your sessions and messages you've opened on this device."
+            : "Searches messages you've opened on this device."}
+        </CommandStatus>
       </Show>
       {/* Nothing typed is not a miss: an empty scoped search has no results yet. */}
-      <Show when={query().trim() && !remote.isFetching && !localSearching() && !results().length}>
+      <Show
+        when={
+          query().trim() &&
+          !remote.isFetching &&
+          !localSearching() &&
+          !roamSearch.searching() &&
+          !results().length
+        }
+      >
         <CommandStatus>
           {props.scopeChannelId ? 'No message matches' : 'No workspace item matches'} “{query()}”.
         </CommandStatus>

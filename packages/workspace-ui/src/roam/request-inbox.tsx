@@ -1,0 +1,157 @@
+import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type {
+  RoamInboxOps,
+  RoamRequest,
+  RoamRequestSection,
+  RoamRequestSource,
+} from '@adea-ai/types/roam/inbox'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { ItemEmpty } from '@adea-ai/ui/components/ui/item'
+import { createEffect, createSignal, For, Show } from 'solid-js'
+
+import { keyedRows } from '../keyed-rows'
+import { RoamRequestCard } from './request-card'
+import { requestFailure } from './request-model'
+
+const PAGE = 30
+const SECTIONS = [
+  { value: 'waiting', label: 'Waiting' },
+  { value: 'history', label: 'History' },
+] as const
+
+type Loaded = Readonly<{ rows: readonly RoamRequest[]; next?: string }>
+
+/** Every request in this workspace the person can see: what waits, and how the rest ended. */
+export function RoamRequestInbox(props: {
+  roam: RoamConnection<RoamInboxOps>
+  now?: number
+  onOpen?(from: RoamRequestSource): void
+}) {
+  const [section, setSection] = createSignal<RoamRequestSection>('waiting')
+  const [loaded, setLoaded] = createSignal<Loaded>()
+  const [loadingMore, setLoadingMore] = createSignal(false)
+  const [failed, setFailed] = createSignal<string>()
+  createNoticeToast(failed, { key: 'roam-inbox-failed' })
+  const rows = keyedRows(
+    () => loaded()?.rows ?? [],
+    (row) => row.request,
+    (previous, next) => JSON.stringify(previous) === JSON.stringify(next)
+  )
+  let latest = 0
+  const read = async (roam: RoamConnection<RoamInboxOps>, list: RoamRequestSection) => {
+    const mine = ++latest
+    setLoadingMore(false)
+    try {
+      const page = await roam.call('inbox.list', { section: list, limit: PAGE })
+      if (mine !== latest) return
+      setFailed(undefined)
+      setLoaded(page)
+    } catch (error) {
+      if (mine === latest) setFailed(requestFailure(error, 'read'))
+    }
+  }
+  createEffect(
+    () => [props.roam, section()] as const,
+    ([roam, list]) => {
+      setLoaded(undefined)
+      setFailed(undefined)
+      const again = () => void read(roam, list)
+      const stop = roam.watch('inbox.watch', {}, { onEvent: again, onEnd: again })
+      return () => {
+        latest += 1
+        stop()
+      }
+    }
+  )
+  const more = async (after: string) => {
+    if (loadingMore()) return
+    const mine = latest
+    setLoadingMore(true)
+    try {
+      const page = await props.roam.call('inbox.list', { section: section(), limit: PAGE, after })
+      if (mine !== latest) return
+      const known = new Set(loaded()?.rows.map((row) => row.request))
+      setLoaded({
+        rows: [...(loaded()?.rows ?? []), ...page.rows.filter((row) => !known.has(row.request))],
+        next: page.next,
+      })
+    } catch (error) {
+      if (mine === latest) setFailed(requestFailure(error, 'read'))
+    } finally {
+      if (mine === latest) setLoadingMore(false)
+    }
+  }
+  return (
+    <section aria-label="Requests from agents" class="flex min-w-0 flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="truncate text-sm font-medium">Requests from agents</h3>
+        <ChoiceGroup
+          aria-label="Which requests"
+          size="xs"
+          value={section()}
+          options={SECTIONS}
+          onChange={setSection}
+        />
+      </div>
+      <Show
+        when={loaded()}
+        fallback={
+          <Show
+            when={failed()}
+            fallback={<LoadingSkeleton label="Loading requests" shape="cards" count={2} />}
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              class="self-center"
+              onClick={() => void read(props.roam, section())}
+            >
+              Try again
+            </Button>
+          </Show>
+        }
+      >
+        <Show
+          when={rows().length > 0}
+          fallback={
+            <ItemEmpty>
+              {section() === 'waiting' ? 'No request waits for you' : 'No earlier requests'}
+            </ItemEmpty>
+          }
+        >
+          <ul class="flex flex-col gap-2">
+            <For each={rows()}>
+              {(row) => (
+                <li>
+                  <RoamRequestCard
+                    roam={props.roam}
+                    request={row.item()}
+                    now={props.now}
+                    onOpen={props.onOpen}
+                    onSettled={() => void read(props.roam, section())}
+                  />
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <Show when={loaded()?.next}>
+          {(next) => (
+            <Button
+              size="sm"
+              variant="ghost"
+              class="self-center"
+              disabled={loadingMore()}
+              onClick={() => void more(next())}
+            >
+              Show more
+            </Button>
+          )}
+        </Show>
+      </Show>
+    </section>
+  )
+}

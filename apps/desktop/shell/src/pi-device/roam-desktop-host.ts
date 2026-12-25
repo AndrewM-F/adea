@@ -18,7 +18,7 @@ export function createDesktopRoamHost(options: {
 }) {
   const { release, identity, clientOnly } = options
   if (!release || clientOnly || !isAbsolute(release.releaseRoot)) return undefined
-  if (process.platform !== 'linux' && process.platform !== 'darwin') return undefined
+  if (!['linux', 'darwin', 'win32'].includes(process.platform)) return undefined
   try {
     assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
     const dataDir = desktopDataDir()

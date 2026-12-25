@@ -45,13 +45,16 @@ import {
   type Text,
 } from '@codemirror/state'
 import {
+  Decoration,
   EditorView,
   GutterMarker,
+  WidgetType,
   drawSelection,
   gutter,
   highlightActiveLine,
   keymap,
   lineNumbers,
+  type DecorationSet,
 } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 
@@ -80,6 +83,10 @@ export type MirrorOptions = Readonly<{
   filename?: string
   /** Edits typed here (not ones arriving from another pane), for the panes sharing the file. */
   onLocalChanges?(changes: ChangeSet): void
+  /** The selection moved, or the text under it changed. */
+  onSelect?(anchor: number, head: number): void
+  /** The text field's accessible name. */
+  label?: string
 }>
 
 export type MirrorHandle = Readonly<{
@@ -94,11 +101,76 @@ export type MirrorHandle = Readonly<{
   setGitBase(text: string | undefined): void
   /** Applies edits made in another pane showing the same file; they stay out of this undo. */
   applyRemoteChanges(changes: ChangeSet): void
+  /** Shows where others are in this text; each call replaces the last. */
+  setPeerCursors(cursors: readonly PeerCursor[]): void
   destroy(): void
 }>
 
 /** Marks a transaction that came from another pane, so it is not sent back. */
 const fromPeer = Annotation.define<boolean>()
+
+export type PeerCursor = Readonly<{
+  kind: 'person' | 'agent'
+  name?: string
+  anchor: number
+  head: number
+}>
+
+/** A caret with its person's name above it. */
+class PeerCaret extends WidgetType {
+  constructor(
+    readonly kind: PeerCursor['kind'],
+    readonly name: string
+  ) {
+    super()
+  }
+  override eq(other: PeerCaret): boolean {
+    return other.kind === this.kind && other.name === this.name
+  }
+  override toDOM(): HTMLElement {
+    const caret = document.createElement('span')
+    caret.className = `cm-peer-caret cm-peer-caret--${this.kind}`
+    // Word joiners keep the line's height and give the caret no width.
+    const name = document.createElement('span')
+    name.className = 'cm-peer-name'
+    name.textContent = this.name
+    caret.append('\u2060', name, '\u2060')
+    return caret
+  }
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
+const setPeerCursorsEffect = StateEffect.define<readonly PeerCursor[]>()
+
+const peerCursors = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    let next = value.map(transaction.changes)
+    const { length } = transaction.state.doc
+    const at = (position: number) => Math.min(Math.max(0, position), length)
+    for (const effect of transaction.effects) {
+      if (!effect.is(setPeerCursorsEffect)) continue
+      next = Decoration.set(
+        effect.value.flatMap(({ kind, name, anchor, head }) => {
+          const from = at(Math.min(anchor, head))
+          const to = at(Math.max(anchor, head))
+          const label = name ?? (kind === 'agent' ? 'Agent' : 'Someone')
+          return [
+            Decoration.widget({ widget: new PeerCaret(kind, label), side: 1 }).range(at(head)),
+            ...(from < to
+              ? [Decoration.mark({ class: `cm-peer-selection--${kind}` }).range(from, to)]
+              : []),
+          ]
+        }),
+        true
+      )
+    }
+    return next
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
 
 /** Where each recently closed file's cursor and scroll stood, newest last (Zed restores both). */
 const positions = new Map<string, Readonly<{ anchor: number; head: number; scrollTop: number }>>()
@@ -281,6 +353,42 @@ export const EDITOR_CHROME_SPEC = {
     backgroundColor: 'color-mix(in srgb, var(--muted) 55%, transparent)',
   },
   '& .cm-selectionMatch': { backgroundColor: 'var(--editor-search-match)' },
+  '& .cm-peer-caret': {
+    position: 'relative',
+    borderInlineStart: '2px solid var(--primary)',
+    marginInline: '-1px',
+  },
+  '& .cm-peer-caret--agent': { borderColor: 'var(--info)' },
+  '& .cm-peer-name': {
+    position: 'absolute',
+    insetInlineStart: '-2px',
+    bottom: '100%',
+    maxWidth: '10rem',
+    overflow: 'hidden',
+    padding: '0 0.25rem',
+    borderRadius: '0.2rem',
+    backgroundColor: 'var(--primary)',
+    color: 'var(--primary-foreground)',
+    fontFamily: 'var(--font-sans)',
+    fontSize: '0.6875rem',
+    lineHeight: '1.4',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    pointerEvents: 'none',
+    zIndex: '1',
+  },
+  // The first line has no room above it.
+  '& .cm-line:first-child .cm-peer-name': { top: '100%', bottom: 'auto' },
+  '& .cm-peer-caret--agent .cm-peer-name': {
+    backgroundColor: 'var(--info)',
+    color: 'var(--info-foreground)',
+  },
+  '& .cm-peer-selection--person': {
+    backgroundColor: 'color-mix(in srgb, var(--primary) 20%, transparent)',
+  },
+  '& .cm-peer-selection--agent': {
+    backgroundColor: 'color-mix(in srgb, var(--info) 20%, transparent)',
+  },
   '& .cm-panels': {
     backgroundColor: 'var(--popover)',
     color: 'var(--popover-foreground)',
@@ -381,6 +489,11 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
     options.onDocChanged(true, local.length > 0)
     for (const transaction of local) options.onLocalChanges?.(transaction.changes)
   })
+  const reportSelection = EditorView.updateListener.of((update) => {
+    if (!update.selectionSet && !update.docChanged) return
+    const { anchor, head } = update.state.selection.main
+    options.onSelect?.(anchor, head)
+  })
   const reportBlur = EditorView.domEventHandlers({
     blur: () => {
       options.onBlur?.()
@@ -432,6 +545,9 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
         indentWithTab,
       ]),
       markEdited,
+      reportSelection,
+      peerCursors,
+      options.label ? EditorView.contentAttributes.of({ 'aria-label': options.label }) : [],
     ],
   })
   const view = new EditorView({ state, parent: options.parent })
@@ -504,6 +620,9 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
       })
     },
 
+    setPeerCursors: (cursors: readonly PeerCursor[]) => {
+      view.dispatch({ effects: setPeerCursorsEffect.of(cursors) })
+    },
     destroy: () => {
       destroyed = true
       remember()

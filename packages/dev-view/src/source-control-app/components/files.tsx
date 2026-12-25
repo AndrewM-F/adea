@@ -30,9 +30,7 @@ import {
   groupByDirectory,
   parsePatch,
   splitPath,
-  splitRows,
   type DiffAnchor,
-  type DiffRow,
 } from '../model/diff'
 import type { AppStorage, PendingComment, ReviewDraft } from '../model/persistence'
 import { FileTypeIcon } from '../../file-icons/file-icon'
@@ -42,6 +40,7 @@ import { hostNameOf, type PullRequestView } from '../model/types'
 import type { AppActions } from './actions'
 import { ChangeCounts, LoadingRows, StateMessage } from './bits'
 import { ThreadCard } from './conversation'
+import { DiffLines } from './diff-lines'
 
 type Thread = Extract<GitHubTimelineItem, { kind: 'thread' }>
 type Composer = Readonly<{ path: string; anchor: DiffAnchor }>
@@ -72,41 +71,6 @@ function fileId(path: string): string {
 /** The changed file's type as an icon; decorative, the path names it. */
 function FileKindIcon(props: { path: string }): JSX.Element {
   return <FileTypeIcon path={props.path} />
-}
-
-function LineNumber(props: {
-  row: DiffRow | undefined
-  side: 'left' | 'right'
-  path: string
-  commentable: boolean
-  onComment(anchor: DiffAnchor): void
-}): JSX.Element {
-  const number = () => (props.side === 'left' ? props.row?.oldLine : props.row?.newLine)
-  const anchor = () => {
-    const row = props.row
-    if (!row) return undefined
-    const own = anchorOf(row)
-    if (own && own.side === props.side) return own
-    // Context lines can be commented from either side; GitHub anchors them right.
-    if (row.kind === 'context' && row.newLine !== undefined)
-      return { side: 'right' as const, line: row.newLine }
-    return undefined
-  }
-  return (
-    <span class="dev-scm-diff__num">
-      <Show when={props.commentable && anchor() && number() !== undefined} fallback={number()}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="2xs"
-          aria-label={`Comment on ${props.path} ${props.side === 'left' ? 'old ' : ''}line ${number()}`}
-          onClick={() => props.onComment(anchor()!)}
-        >
-          {number()}
-        </Button>
-      </Show>
-    </span>
-  )
 }
 
 function InlineAnnotations(props: {
@@ -222,8 +186,6 @@ function FileDiff(props: {
   onCancel(): void
 }): JSX.Element {
   const rows = createMemo(() => (props.file.patch ? parsePatch(props.file.patch) : []))
-  const split = createMemo(() => (props.layout === 'split' ? splitRows(rows()) : []))
-  const commentable = () => props.pr.state === 'open'
   // Threads and pending comments are indexed by anchor once per change, and a
   // row's annotations are built once and read their own entry. Built per row
   // from the whole lists, every row of every file rebuilt its annotations on
@@ -274,118 +236,14 @@ function FileDiff(props: {
         </p>
       }
     >
-      <div
-        class={cn('dev-scm-diff', { 'dev-scm-diff--split': props.layout === 'split' })}
-        role="group"
-        aria-label={`Diff for ${props.file.path}`}
-      >
-        <Show
-          when={props.layout === 'split'}
-          fallback={
-            <For each={rows()}>
-              {(row) => (
-                <>
-                  <div
-                    class={cn('dev-scm-diff__line', {
-                      'dev-scm-diff__line--add': row.kind === 'add',
-                      'dev-scm-diff__line--delete': row.kind === 'delete',
-                      'dev-scm-diff__line--hunk': row.kind === 'hunk' || row.kind === 'meta',
-                    })}
-                  >
-                    <LineNumber
-                      row={row}
-                      side="left"
-                      path={props.file.path}
-                      commentable={commentable() && row.kind === 'delete'}
-                      onComment={props.onComment}
-                    />
-                    <LineNumber
-                      row={row}
-                      side="right"
-                      path={props.file.path}
-                      commentable={commentable() && row.kind !== 'delete'}
-                      onComment={props.onComment}
-                    />
-                    <span class="dev-scm-diff__marker" aria-hidden="true">
-                      {row.kind === 'add' ? '+' : row.kind === 'delete' ? '-' : ''}
-                    </span>
-                    <span class="dev-scm-diff__code">{row.text}</span>
-                  </div>
-                  {annotate(anchorOf(row))}
-                </>
-              )}
-            </For>
-          }
-        >
-          <For each={split()}>
-            {(row) => (
-              <Show
-                when={row.kind === 'pair' && row}
-                fallback={
-                  <div class="dev-scm-diff__line dev-scm-diff__line--hunk">
-                    <span />
-                    <span />
-                    <span class="dev-scm-diff__code">{(row as { text: string }).text}</span>
-                  </div>
-                }
-              >
-                {(pair) => (
-                  <>
-                    <div class="dev-scm-diff__line">
-                      <LineNumber
-                        row={pair().left}
-                        side="left"
-                        path={props.file.path}
-                        commentable={commentable() && pair().left?.kind === 'delete'}
-                        onComment={props.onComment}
-                      />
-                      <span
-                        class={cn('dev-scm-diff__marker', {
-                          'dev-scm-diff__cell--delete': pair().left?.kind === 'delete',
-                        })}
-                        aria-hidden="true"
-                      >
-                        {pair().left?.kind === 'delete' ? '-' : ''}
-                      </span>
-                      <span
-                        class={cn('dev-scm-diff__code', {
-                          'dev-scm-diff__cell--delete': pair().left?.kind === 'delete',
-                        })}
-                      >
-                        {pair().left?.text ?? ''}
-                      </span>
-                      <LineNumber
-                        row={pair().right}
-                        side="right"
-                        path={props.file.path}
-                        commentable={commentable() && pair().right !== undefined}
-                        onComment={props.onComment}
-                      />
-                      <span
-                        class={cn('dev-scm-diff__marker', {
-                          'dev-scm-diff__cell--add': pair().right?.kind === 'add',
-                        })}
-                        aria-hidden="true"
-                      >
-                        {pair().right?.kind === 'add' ? '+' : ''}
-                      </span>
-                      <span
-                        class={cn('dev-scm-diff__code', {
-                          'dev-scm-diff__cell--add': pair().right?.kind === 'add',
-                        })}
-                      >
-                        {pair().right?.text ?? ''}
-                      </span>
-                    </div>
-                    {annotate(pair().left?.kind === 'delete' ? anchorOf(pair().left!) : undefined)}
-                    {annotate(pair().right ? anchorOf(pair().right!) : undefined)}
-                  </>
-                )}
-              </Show>
-            )}
-          </For>
-        </Show>
-      </div>
+      <DiffLines
+        path={props.file.path}
+        rows={rows()}
+        layout={props.layout}
+        commentable={props.pr.state === 'open'}
+        onComment={props.onComment}
+        annotate={annotate}
+      />
     </Show>
   )
 }
