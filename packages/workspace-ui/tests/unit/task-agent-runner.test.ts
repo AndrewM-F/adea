@@ -516,6 +516,42 @@ describe('the task runner', () => {
     })
   }
 
+  test('a long title opens its conversation with a title the conversation takes', async () => {
+    const words = 'Compare the three release checklists and say which steps differ '
+      .repeat(3)
+      .trim()
+    const opened = Promise.withResolvers<string>()
+    const client = {
+      getTask: async () => ({ task: task({ id: 't7', title: words }) }),
+      createDirectAgentTopic: async (_w: string, input: { title: string }) => {
+        opened.resolve(input.title)
+        throw new Error('enough')
+      },
+    }
+    const dispose = createRoot((stop) => {
+      createTaskAgentRunner({
+        client: client as never,
+        confirmPayer: async () => true,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [task({ id: 't7', title: words })],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => undefined,
+      })
+      return stop
+    })
+    try {
+      flush()
+      const title = await opened.promise
+      expect(words.length).toBeGreaterThan(120)
+      expect(title.length).toBeLessThanOrEqual(120)
+      expect(title.endsWith('…')).toBe(true)
+      expect(words.startsWith(title.slice(0, -1))).toBe(true)
+    } finally {
+      dispose()
+    }
+  })
+
   test('a retry after a blocked start reads the task again instead of rewriting its conversation', async () => {
     // The board's row is never re-read here: it keeps the version from before the conversation
     // was written, as a list that does not poll does.

@@ -566,7 +566,11 @@ export function TaskOverviewDetail(props: {
                       <EmptyDescription>
                         <Show
                           when={turn()}
-                          fallback={'No steps yet. They appear once the agent starts.'}
+                          fallback={
+                            (props.item.task.lifecycleState === 'queued' &&
+                              props.item.note?.text) ||
+                            'No steps yet. They appear once the agent starts.'
+                          }
                         >
                           The agent has not shared its steps yet.
                         </Show>
