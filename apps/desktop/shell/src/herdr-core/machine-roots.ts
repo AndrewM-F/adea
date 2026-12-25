@@ -384,6 +384,9 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
         '--no-ext-diff',
         '--no-textconv',
         '--no-color',
+        // A machine's own `diff.mnemonicPrefix` or `diff.noprefix` would change the file names.
+        '--src-prefix=a/',
+        '--dst-prefix=b/',
         ...pathspec,
       ])
       return result.stdout.length > DIFF_LIMIT

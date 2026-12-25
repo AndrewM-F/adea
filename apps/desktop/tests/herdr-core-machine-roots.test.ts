@@ -133,6 +133,8 @@ describe('the repository a folder on a machine is read from', () => {
     const app = join(dir, 'app')
     mkdirSync(app)
     git(app, 'init', '-q', '-b', 'main')
+    // A person's own setting must not change the file names in the diff.
+    git(app, 'config', 'diff.mnemonicPrefix', 'true')
     for (const text of ['base\n', 'changed\n']) {
       for (const name of ['[A].txt', 'A.txt']) writeFileSync(join(app, name), text)
       if (text === 'base\n') {
