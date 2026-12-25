@@ -5,6 +5,7 @@
 // control reads answered from the guest as valid replies of the reads they stand for.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { createServer, connect as dial, type AddressInfo, type Server } from 'node:net'
 import { join } from 'node:path'
 
 import {
@@ -27,6 +28,14 @@ import {
   type DockerSandboxesStatus,
 } from '../shell/src/dev-runtime/execution/sandbox/provider'
 import { registerSandboxRuntime } from '../shell/src/dev-runtime/execution/sandbox/register'
+import {
+  createLocalForwards,
+  type GuestServer,
+} from '../shell/src/dev-runtime/execution/sandbox/local-forwards'
+import {
+  guestPreviewListArgs,
+  parseGuestPreviewListeners,
+} from '../shell/src/dev-runtime/execution/sandbox/guest-preview'
 import { createSandboxSessions } from '../shell/src/dev-runtime/execution/sandbox/sessions'
 import { memorySandboxStore } from '../shell/src/dev-runtime/execution/sandbox/store'
 import type { SbxResult, SbxRun } from '../shell/src/dev-runtime/execution/sandbox/sbx'
@@ -1090,4 +1099,131 @@ describe('dev.sandbox.*', () => {
       })
     ).rejects.toBeDefined()
   })
+})
+
+describe("a sandbox's servers on this computer (adea#525)", () => {
+  const listening = (server: Server, port = 0) =>
+    new Promise<number>((resolve) =>
+      server.listen(port, '127.0.0.1', () => resolve((server.address() as AddressInfo).port))
+    )
+  /** Stands for a server in the guest, which answers with `text`. */
+  async function guestServer(text: string, id = text) {
+    const server = createServer((socket) => socket.end(text))
+    const port = await listening(server)
+    const state = { id, current: true, refused: false }
+    return {
+      state,
+      close: () => server.close(),
+      as: (guestPort: number): GuestServer => ({
+        id: state.id,
+        port: guestPort,
+        current: () => state.current,
+        connect: async () => {
+          if (state.refused) throw new Error('replaced')
+          return dial(port, '127.0.0.1')
+        },
+      }),
+    }
+  }
+  const read = (port: number) =>
+    new Promise<string>((resolve) => {
+      let text = ''
+      const socket = dial(port, '127.0.0.1')
+      socket.on('data', (bytes) => (text += String(bytes)))
+      socket.once('error', () => resolve('refused'))
+      socket.once('close', () => resolve(text))
+    })
+  /** A port nothing listens on. */
+  async function unused() {
+    const server = createServer()
+    const port = await listening(server)
+    await new Promise((resolve) => server.close(resolve))
+    return port
+  }
+
+  test('open on their own port, and on another where a program here has it', async () => {
+    const page = await guestServer('page')
+    const api = await guestServer('api')
+    const own = createServer((socket) => socket.end('a program here'))
+    const [taken, free] = [await listening(own), await unused()]
+    const forwards = createLocalForwards({
+      servers: async () => [page.as(taken), api.as(free)],
+    })
+    const opened = await forwards.open('session-1', taken)
+    const at = (guestPort: number) =>
+      opened.find((entry) => entry.guestPort === guestPort)!.hostPort
+    expect(at(taken)).not.toBe(taken)
+    // A page asks its other servers at the ports they have in the sandbox.
+    expect(at(free)).toBe(free)
+    expect([await read(at(taken)), await read(free), await read(taken)]).toEqual([
+      'page',
+      'api',
+      'a program here',
+    ])
+    forwards.dispose()
+    expect(await read(free)).toBe('refused')
+    for (const server of [own, page, api]) server.close()
+  })
+
+  test('open for no other port, and close when the server is gone', async () => {
+    const page = await guestServer('page')
+    const port = await unused()
+    let servers = [page.as(port)]
+    let now = 0
+    const clock = Date.now
+    Date.now = () => clock() + now
+    try {
+      const forwards = createLocalForwards({ servers: async () => servers })
+      expect(await forwards.open('session-1', port === 9999 ? 9998 : 9999)).toEqual([])
+      expect(await read(port)).toBe('refused')
+      expect(await forwards.open('session-1', port)).toEqual([{ guestPort: port, hostPort: port }])
+      servers = []
+      now += 3_000
+      expect(await forwards.open('session-1', port)).toEqual([])
+      expect(await read(port)).toBe('refused')
+      forwards.dispose()
+    } finally {
+      Date.now = clock
+    }
+    page.close()
+  })
+
+  test('a server that started again answers at the same address', async () => {
+    const [first, second] = [await guestServer('first'), await guestServer('second')]
+    const port = await unused()
+    let shown = first
+    const forwards = createLocalForwards({ servers: async () => [shown.as(port)] })
+    await forwards.open('session-1', port)
+    expect(await read(port)).toBe('first')
+    first.state.refused = true
+    shown = second
+    expect(await read(port)).toBe('second')
+    forwards.dispose()
+    for (const server of [first, second]) server.close()
+  })
+
+  test.skipIf(process.platform !== 'linux' || !Bun.which('python3'))(
+    'the guest lists a server on either loopback address',
+    async () => {
+      const servers: Server[] = []
+      const ports: number[] = []
+      for (const host of ['127.0.0.1', '::1', undefined]) {
+        const server = createServer()
+        const port = await new Promise<number>((resolve) => {
+          server.once('error', () => resolve(0))
+          server.listen(0, host, () => resolve((server.address() as AddressInfo).port))
+        })
+        // A machine without IPv6 has no `::1`.
+        if (port === 0) continue
+        servers.push(server)
+        ports.push(port)
+      }
+      const [python, ...args] = guestPreviewListArgs('guest').slice(3)
+      const listed = Bun.spawnSync([python!, ...args]).stdout.toString()
+      const found = parseGuestPreviewListeners(listed).map(({ port }) => port)
+      expect(ports.length).toBeGreaterThan(1)
+      expect(found).toEqual(expect.arrayContaining(ports))
+      for (const server of servers) server.close()
+    }
+  )
 })

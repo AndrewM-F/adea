@@ -232,6 +232,7 @@ import { createSbxRunner, findSbx } from './execution/sandbox/sbx'
 import { trustHarnessFolder } from './harness/folder-trust'
 import { sbxCredentialsFile } from './execution/sandbox/credential-binding'
 import { registerSandboxRuntime } from './execution/sandbox/register'
+import { createLocalForwards } from './execution/sandbox/local-forwards'
 import { createSandboxSessions, type SandboxSessions } from './execution/sandbox/sessions'
 import { fileSandboxStore } from './execution/sandbox/store'
 import { machinePrerequisitesOf } from './execution/prerequisites'
@@ -1888,8 +1889,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
 
   // Bound with the resource commands below: what a session's own terminals serve on this machine.
   let sessionServices:
-    | ((runtimeSessionId: string) => Promise<readonly AdeaOwnedService[]>)
+    | ((runtimeSessionId: string, port: number) => Promise<readonly AdeaOwnedService[]>)
     | undefined
+  /** A Sandbox session's servers, opened on this computer for its browser lanes. */
+  let sandboxForwards: ReturnType<typeof createLocalForwards> | undefined
   const browserDevices = registerBrowserDeviceRuntime({
     authority: input.authority,
     ...(input.gateway ? { gateway: input.gateway } : {}),
@@ -1897,7 +1900,20 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(input.runLsof ? { runLsof: input.runLsof } : {}),
     ...(input.resolveDns ? { resolveDns: input.resolveDns } : {}),
     ...(input.ownedServices ? { ownedServices: input.ownedServices } : {}),
-    sessionServices: async (runtimeSessionId) => (await sessionServices?.(runtimeSessionId)) ?? [],
+    sessionServices: async (runtimeSessionId, port) =>
+      (await sessionServices?.(runtimeSessionId, port)) ?? [],
+    sessionAddress: async (runtimeSessionId, url) => {
+      const port = Number(url.port)
+      if (!sandboxForwards || !port || url.protocol !== 'http:') return undefined
+      if (!input.scope || sessionResourceMode(input.scope, runtimeSessionId) !== 'sandbox')
+        return undefined
+      const forwards = await sandboxForwards.open(runtimeSessionId, port)
+      const forward = forwards.find((entry) => entry.guestPort === port)
+      if (!forward) return undefined
+      const address = new URL(url)
+      address.port = String(forward.hostPort)
+      return address.href
+    },
     ...(input.pickFiles ? { pickFiles: input.pickFiles } : {}),
   })
 
@@ -2453,12 +2469,20 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
                 )),
           }))
         : undefined
-    if (terminal && runResourceCommand) {
+    if (sandboxSessions || (terminal && runResourceCommand)) {
       const scope = input.scope
-      sessionServices = async (runtimeSessionId) => {
+      sessionServices = async (runtimeSessionId, wanted) => {
         const session = projectSession?.getSession(runtimeSessionId)
         if (!session || session.archived) return []
-        if (sessionResourceMode(scope, runtimeSessionId) !== 'host') return []
+        const mode = sessionResourceMode(scope, runtimeSessionId)
+        if (mode === 'sandbox')
+          return ((await sandboxForwards?.open(runtimeSessionId, wanted)) ?? []).map((forward) => ({
+            host: '127.0.0.1',
+            port: forward.hostPort,
+            ownerId: runtimeSessionId,
+            runtimeSessionId,
+          }))
+        if (mode !== 'host' || !terminal || !runResourceCommand) return []
         const ports = await observeSessionPorts(
           runResourceCommand,
           () => terminal.observeSessionProcesses(runtimeSessionId, session.worktreeId),
@@ -2507,6 +2531,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         const match = ports.find((port) => port.id === listenerId)
         return match && current() ? { port: match.port, current } : undefined
       }
+    }
+    if (sandboxSessions) {
+      const sandboxes = sandboxSessions
+      sandboxForwards = createLocalForwards({
+        servers: async (runtimeSessionId) => {
+          const worktreeId = projectSession?.getSession(runtimeSessionId)?.worktreeId
+          if (!worktreeId) return []
+          return sandboxes.previewServers(runtimeSessionId, worktreeId)
+        },
+      })
     }
     resources = registerResourcesRuntime({
       authority: input.authority,
@@ -2667,6 +2701,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       accountPeerDev?.detach()
       folderSync?.stop()
       browserDevices.dispose()
+      sandboxForwards?.dispose()
       terminal?.dispose()
       machineRoots?.notifier?.dispose()
       machineRoots?.askpass.close()

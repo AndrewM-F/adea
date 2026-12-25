@@ -14,35 +14,55 @@ const MAX_LISTENERS = 256
 // connecting so a stale selection never forwards bytes to a replacement listener.
 const helper = `import hashlib, json, os, socket, sys, threading
 
+# Where a server on each bound address answers. Node's servers are often in the IPv6 table alone.
+TABLES = (
+    ('/proc/net/tcp', {'00000000': '127.0.0.1', '0100007F': '127.0.0.1'}),
+    ('/proc/net/tcp6', {
+        '0' * 32: '::1',
+        '0' * 24 + '01000000': '::1',
+        '0000000000000000FFFF00000100007F': '127.0.0.1',
+    }),
+)
+
 def listeners():
     namespace = os.stat('/proc/self/ns/net').st_ino
     with open('/proc/sys/kernel/random/boot_id') as boot:
         epoch = hashlib.sha256((boot.read().strip() + ':' + str(namespace)).encode()).hexdigest()[:32]
+    found = {}
+    for path, hosts in TABLES:
+        try:
+            table = open(path)
+        except FileNotFoundError:
+            continue
+        with table:
+            next(table)
+            for index, row in enumerate(table):
+                if index == 8192:
+                    raise ValueError('listener table exceeds budget')
+                columns = row.split()
+                address, port = columns[1].split(':')
+                host = hosts.get(address)
+                port = int(port, 16)
+                if columns[3] == '0A' and host and port >= 1024:
+                    found.setdefault(port, {}).setdefault(host, set()).add(columns[9])
     ports = {}
-    with open('/proc/net/tcp') as table:
-        next(table)
-        for index, row in enumerate(table):
-            if index == 8192:
-                raise ValueError('listener table exceeds budget')
-            columns = row.split()
-            address, port = columns[1].split(':')
-            if columns[3] != '0A' or address not in ('00000000', '0100007F'):
-                continue
-            port = int(port, 16)
-            if port < 1024:
-                continue
-            ports.setdefault(port, set()).add(columns[9])
-    return {port: epoch + ':' + next(iter(inodes)) for port, inodes in ports.items()
-            if len(inodes) == 1 and '0' not in inodes}
+    for port, hosts in found.items():
+        # A server on both loopbacks is reached over IPv4.
+        host = '127.0.0.1' if '127.0.0.1' in hosts else '::1'
+        inodes = hosts[host]
+        if len(inodes) == 1 and '0' not in inodes:
+            ports[port] = (epoch + ':' + next(iter(inodes)), host)
+    return ports
 
 if sys.argv[1] == 'list':
-    print(json.dumps(sorted(listeners().items())[:256]))
+    print(json.dumps(sorted((port, entry[0]) for port, entry in listeners().items())[:256]))
 else:
     port, identity = int(sys.argv[2]), sys.argv[3]
-    if listeners().get(port) != identity:
+    entry = listeners().get(port)
+    if not entry or entry[0] != identity:
         sys.exit(1)
-    with socket.create_connection(('127.0.0.1', port), timeout=2) as conn:
-        if listeners().get(port) != identity:
+    with socket.create_connection((entry[1], port), timeout=2) as conn:
+        if listeners().get(port) != entry:
             sys.exit(1)
         conn.settimeout(90)
         os.write(1, b'\\x01')

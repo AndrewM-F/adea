@@ -399,7 +399,8 @@ Remote is a location, not a mode. The shared contract is
   host, reads the guest's TCP listeners and returns records keyed to its current
   generation. With Python 3 and the Linux guest TCP table available, an
   unambiguous IPv4 wildcard or loopback listener on port 1024 or higher gets a
-  verified ID tied to the guest's network namespace and socket inode. Other
+  verified ID tied to the guest's network namespace and socket inode. An IPv6
+  wildcard or `::1` listener counts too when the port has no IPv4 one. Other
   listeners remain advisory. Paired inventory reads require full access and the selected session and
   checkout. The inventory response itself carries no forwarding URL.
 - For a Local or Worktree session on a supported host, port inventory observes
@@ -9372,9 +9373,18 @@ A server running in one of a Local or Worktree session's own terminals is such a
 service for that session's lanes, and for no other session's: at every hop to
 `localhost`, `127.0.0.1` or `[::1]` the host looks at the listeners again and
 applies the rules of the session's port inventory, `[::1]` included. A port that
-another program also listens on, a Sandbox session's port, ports 80 and 443, and
-every other local address stay refused. The pane's Ports list opens such a
-server in the lane shown.
+another program also listens on, ports 80 and 443, and every other local address
+stay refused. The pane's Ports list opens such a server in the lane shown.
+
+In a Sandbox session's lanes `localhost` is the sandbox. When a lane opens a port
+that the inventory verifies there, the host listens on this computer's loopback
+and carries each connection into the guest with `sbx exec`; nothing is published.
+The server keeps its port number, and the sandbox's other verified servers open
+beside it on theirs, so a page can call its own API. Where a program here already
+has the asked port, the lane opens another one, and a server beside it stays
+closed. A redirect to a port that moved this way is refused. A forward closes when
+its server or sandbox is gone, after 10 minutes without a connection, and with the
+app. Like any dev server, it can be reached by other programs on this computer.
 Policy is provider-controlled, never engine-controlled: the lane engine must
 obtain admission from the provider before opening every connection — the
 initial URL and every redirect target — and may connect only to the freshly

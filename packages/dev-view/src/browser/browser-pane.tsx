@@ -818,7 +818,8 @@ export function BrowserPane(props: BrowserPaneProps) {
           port: port.port,
           url:
             port.preview?.url ??
-            `http://${isLoopbackHost(port.host) ? 'localhost' : port.host}:${port.port}/`,
+            // Also one in the session's sandbox: there its address is a loopback one as well.
+            `http://${port.owner === 'adea' || isLoopbackHost(port.host) ? 'localhost' : port.host}:${port.port}/`,
           processName: null,
           owner: port.owner,
           health: port.state === 'observed' ? 'listening' : 'stale',

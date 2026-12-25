@@ -139,18 +139,23 @@ export type SandboxSessions = Readonly<{
     sessionId: string,
     worktreeId: string
   ): Promise<readonly Readonly<{ id: string; port: number; generation: number }>[]>
+  /** The servers of a ready session's guest that a connection from this computer can reach. */
+  previewServers(
+    sessionId: string,
+    worktreeId: string
+  ): Promise<
+    readonly Readonly<{
+      id: string
+      port: number
+      current(): boolean
+      connect(signal: AbortSignal): ReturnType<SandboxExecutionProvider['openPreview']>
+    }>[]
+  >
   resolvePreview(
     sessionId: string,
     worktreeId: string,
     id: string
-  ): Promise<
-    | Readonly<{
-        port: number
-        current(): boolean
-        connect(signal: AbortSignal): ReturnType<SandboxExecutionProvider['openPreview']>
-      }>
-    | undefined
-  >
+  ): Promise<Awaited<ReturnType<SandboxSessions['previewServers']>>[number] | undefined>
   isSandboxSession(sessionId: string): boolean
   /**
    * Whether the session's sandbox has the harness of `family`, once the sandbox is made; undefined
@@ -593,7 +598,7 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       }
     },
 
-    async resolvePreview(sessionId, worktreeId, id) {
+    async previewServers(sessionId, worktreeId) {
       const { context, name } = await previewContext(sessionId, worktreeId)
       const current = () => {
         const stored = input.provider.storedContext(sessionId)
@@ -601,17 +606,23 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
           stored?.generation === context.generation &&
           stored.resource.kind === 'sandbox' &&
           stored.resource.sandboxId === name &&
-          input.session(sessionId)?.worktreeId === worktreeId
+          input.session(sessionId)?.worktreeId === worktreeId &&
+          input.session(sessionId)?.archived !== true
         )
       }
       const listeners = await input.provider.previewListeners(context)
-      const listener = listeners.find((entry) => previewId(context, name, entry) === id)
-      if (!listener || !current()) return undefined
-      return {
+      if (!current()) return []
+      return listeners.map((listener) => ({
+        id: previewId(context, name, listener),
         port: listener.port,
         current,
         connect: (signal) => input.provider.openPreview(context, listener, signal),
-      }
+      }))
+    },
+
+    async resolvePreview(sessionId, worktreeId, id) {
+      const servers = await this.previewServers(sessionId, worktreeId)
+      return servers.find((server) => server.id === id)
     },
 
     isSandboxSession(sessionId) {

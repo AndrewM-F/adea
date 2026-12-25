@@ -33,6 +33,7 @@ import {
   forgeCloneUrl,
   guestBinding,
   guestListeningPorts,
+  guestMountPath,
   parseSbxList,
   parseWorkStatus,
   sandboxCapability,
@@ -636,6 +637,15 @@ describe('every way the code gets in', () => {
     // No branch is made or checked out: the folder keeps what it has.
     expect(sbx.guestScripts.some((entry) => entry.script.includes('checkout'))).toBe(false)
     expect(gitHost.calls.some((call) => call[1] === 'worktree')).toBe(false)
+  })
+
+  test('a Windows folder is looked for where Docker Sandboxes mounts it', () => {
+    expect(guestMountPath('C:\\Users\\me\\my app')).toBe('/c/Users/me/my app')
+    expect(guestMountPath('D:\\')).toBe('/d')
+    expect(guestMountPath('\\\\wsl.localhost\\Ubuntu\\home\\me')).toBe(
+      '/wsl.localhost/Ubuntu/home/me'
+    )
+    expect(guestMountPath('/home/me/a:b\\c')).toBe('/home/me/a:b\\c')
   })
 
   test('worktree makes a host worktree and works on a clone, on the same branch', async () => {
