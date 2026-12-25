@@ -1141,6 +1141,7 @@ export function ConventionalWorkspaceShell(props: {
         class={cn('conventional-workspace', {
           'conventional-workspace--board': props.taskBoardOnly,
         })}
+        data-sidebar-closed={chatShown() && !mobileSidebarOpen() ? '' : undefined}
       >
         <Show when={chatMounted()}>{sidebar()}</Show>
 

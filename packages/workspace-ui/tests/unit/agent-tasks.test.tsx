@@ -24,6 +24,7 @@ afterAll(async () => {
 const text = () => document.body.textContent ?? ''
 const shows = (copy: string) => until(() => text().includes(copy), `"${copy}"`)
 const row = (id: string) => document.querySelector<HTMLButtonElement>(`[data-task-row="${id}"]`)
+const rowCount = () => document.querySelectorAll('[data-task-row]').length
 const buttonNamed = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent?.trim() === name || button.getAttribute('aria-label') === name
@@ -281,6 +282,45 @@ test('the expand button switches to the full-size view and remembers it', async 
   row('a')!.click()
   await until(() => document.querySelector('[data-task-detail="a"]') !== null, 'the detail')
   expect(document.querySelector('.workspace-tasks__list')!.hasAttribute('data-hidden')).toBe(false)
+})
+
+test('a re-read list redraws a changed task and one whose turn moved on', async () => {
+  const kept = task({ id: 'kept' })
+  const { tasks, setList } = source([kept, task({ id: 'b', title: 'Before' })])
+  mount({ tasks })
+  await until(() => row('b') !== null, 'the list')
+  const rows = [row('kept'), row('b')]
+  setList([kept, task({ id: 'b', title: 'After' })])
+  await until(() => row('b')!.textContent!.includes('After'), 'the changed row')
+  expect([row('kept'), row('b')]).toEqual(rows)
+  setList([{ ...kept, lifecycleState: 'in_review' }, task({ id: 'b', title: 'After' })])
+  await until(() => row('kept')?.dataset.taskStatus === 'ready_for_review', 'the moved row')
+})
+
+test('a long list mounts a page of rows and adds the next as its end comes near', async () => {
+  const ends: (() => void)[] = []
+  const original = globalThis.IntersectionObserver
+  globalThis.IntersectionObserver = class {
+    constructor(notify: (entries: unknown[]) => void) {
+      ends.push(() => notify([{ isIntersecting: true }]))
+    }
+    observe() {}
+    disconnect() {}
+  } as never
+  try {
+    const { tasks } = source(Array.from({ length: 90 }, (_, index) => task({ id: `t${index}` })))
+    mount({ tasks })
+    await until(() => rowCount() === 40 && ends.length === 1, 'the first page')
+    // The count is the group's, not the page's.
+    expect(text()).toContain('Important · 90')
+    ends.at(-1)!()
+    await until(() => rowCount() === 80 && ends.length === 2, 'the second page')
+    ends.at(-1)!()
+    await until(() => rowCount() === 90, 'the whole list')
+    expect(document.querySelector('[data-task-group-end]')).toBeNull()
+  } finally {
+    globalThis.IntersectionObserver = original
+  }
 })
 
 test('the conversation open in Agent view marks its task', async () => {

@@ -8,7 +8,7 @@ import {
 import { ChevronDown, ChevronRight } from '@lucide/solid'
 import { cn } from '@adea-ai/ui/lib/utils'
 import type { JSX } from '@solidjs/web'
-import { For, Show } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 
 import {
   compactAge,
@@ -18,6 +18,9 @@ import {
 } from './task-overview-model'
 import { taskReopenTarget } from './task-reopen'
 import { TASK_STATUS_TEXT, TaskStatusRing } from './task-status-ring'
+
+/** How many of a group's rows are mounted at first, and added each time its end comes near. */
+const TASK_GROUP_PAGE = 40
 
 /** What a row's menu offers: Mark as done on an open task, Reopen on a resolved one (adea#444). */
 export type TaskRowActions = Readonly<{
@@ -89,6 +92,11 @@ function TaskOverviewGroup(props: {
   rowActions?: TaskRowActions
 }) {
   const id = () => `task-group-${props.label.toLowerCase()}`
+  // Opening Tasks, or coming back to it, mounted every row of a long list at once.
+  const [limit, setLimit] = createSignal(TASK_GROUP_PAGE)
+  const mounted = createMemo(() =>
+    props.items.length > limit() ? props.items.slice(0, limit()) : props.items
+  )
   return (
     <section aria-labelledby={`${id()}-label`} data-task-group={props.label.toLowerCase()}>
       <Button
@@ -109,7 +117,7 @@ function TaskOverviewGroup(props: {
       </Button>
       <Show when={props.open}>
         <ul id={id()} class="m-0 flex list-none flex-col p-0">
-          <For each={props.items} keyed={(item) => item.id}>
+          <For each={mounted()} keyed={(item) => item.id}>
             {(item) => (
               <li>
                 <Show
@@ -142,9 +150,32 @@ function TaskOverviewGroup(props: {
             )}
           </For>
         </ul>
+        {/* Keyed by the limit: a page too short to push the end away asks for the next at once. */}
+        <Show when={props.items.length > limit() ? limit() : undefined} keyed>
+          {(_page) => (
+            <TaskGroupEnd onVisible={() => setLimit((current) => current + TASK_GROUP_PAGE)} />
+          )}
+        </Show>
       </Show>
     </section>
   )
+}
+
+/** Follows a group's last mounted row and asks for the next page within a few rows of view. */
+function TaskGroupEnd(props: { onVisible: () => void }) {
+  let marker: HTMLDivElement | undefined
+  onSettled(() => {
+    if (!marker) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) props.onVisible()
+      },
+      { root: marker.closest('[data-tasks-body]'), rootMargin: '0px 0px 800px 0px' }
+    )
+    observer.observe(marker)
+    return () => observer.disconnect()
+  })
+  return <div ref={(element) => (marker = element)} aria-hidden="true" data-task-group-end="" />
 }
 
 /** A row's right-click menu: Open, then Mark as done or Reopen, as the task's state allows. */
