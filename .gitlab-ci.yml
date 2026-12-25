@@ -1573,6 +1573,8 @@ desktop-github-stable:
   script:
     - !reference [.adea-qualification-guard, script]
     - !reference [.desktop-release-linux-prepare, script]
+    # The promotion runs the pinned release tool, which bunx may not download.
+    - bun install --frozen-lockfile --ignore-scripts
     - |
       set -euo pipefail
       bun apps/desktop/scripts/github-release-config.ts > "$TMPDIR/release-config.json"
