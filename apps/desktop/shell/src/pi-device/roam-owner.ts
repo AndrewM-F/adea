@@ -573,6 +573,7 @@ export function createRoamOwner(options: Options) {
     const call: RoamSession['call'] = async (op, input, signal) =>
       open()?.call(op, input, signal) ?? notReady
     return {
+      paid: own() === undefined,
       call: current?.paid && options.paid ? createPaidChat(options.paid, call) : call,
       watch: (op, input, handlers) => {
         const bridge = open()

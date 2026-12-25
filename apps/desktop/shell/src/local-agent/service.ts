@@ -4609,9 +4609,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
     )
   }
 
-  function ownMessagingHostReady(host: LocalHostSession): Promise<boolean> | false {
+  function ownMessagingHostReady(host: LocalHostSession, roam = false): Promise<boolean> | false {
     const signedIn = messagingSignedIn()
-    if (signedIn) {
+    // This machine's Roam always works as this machine's own person, on the keys kept in it.
+    if (signedIn && !roam) {
       const own = options.host()
       return own?.signedIn?.sessionId === signedIn.sessionId &&
         own.workspaceId === signedIn.workspaceId &&
@@ -4626,6 +4627,19 @@ export function createLocalAgent(options: LocalAgentOptions) {
       ? messagingHostReady(host)
       : false
   }
+
+  /** Whether an engine can answer chat apps now: this machine's Pi host (null) or its Pi Roam. */
+  async function messagingReadyAt(at: typeof ROAM_TURN_HOST | null): Promise<boolean> {
+    if (at === null && !options.host()?.ready()) return false
+    return await sessionAt(at)
+      .then((host) => ownMessagingHostReady(host, at !== null))
+      .catch(() => false)
+  }
+
+  /** Whether a new chat app connection would be answered. */
+  const messagingReady = async () =>
+    (options.roamTurns?.on() === true && (await messagingReadyAt(ROAM_TURN_HOST))) ||
+    (await messagingReadyAt(null))
 
   /**
    * Reads the signed-in workspace's agents from Adea: `ready` when the list is current, `refused`
@@ -4736,18 +4750,21 @@ export function createLocalAgent(options: LocalAgentOptions) {
     signal: AbortSignal
   ): Promise<WorkerResult> {
     if (!incoming.text || !messagingAgent(binding.agentId)) return { state: 'policy_blocked' }
-    if (!options.host()?.ready()) return { state: 'offline' }
+    const channelKey = `messaging:${binding.id}`
+    const channelId = uuidFrom(channelKey)
+    const intentId = uuidFrom(`${channelKey}:${incoming.messageId}`)
+    // A conversation stays on the engine it began on, which holds what was said.
+    const began = store.latestLeadTurn(channelId)
+    const ready = began
+      ? messagingReadyAt(began.host === ROAM_TURN_HOST ? ROAM_TURN_HOST : null)
+      : messagingReady()
+    if (!(await ready)) return { state: 'offline' }
+    signal.throwIfAborted()
     const listed = await readMessagingAgents()
     signal.throwIfAborted()
     if (listed === 'offline') return { state: 'offline' }
     if (listed === 'refused') return { state: 'policy_blocked' }
     if (!messagingAgent(binding.agentId)) return { state: 'policy_blocked' }
-    const host = await sessionAt(null)
-    if (!(await ownMessagingHostReady(host))) return { state: 'offline' }
-    signal.throwIfAborted()
-    const channelKey = `messaging:${binding.id}`
-    const channelId = uuidFrom(channelKey)
-    const intentId = uuidFrom(`${channelKey}:${incoming.messageId}`)
     let turn = store.leadTurn(intentId)
     if (!turn) {
       // Revoking retires delivery authority immediately, but a prior inference can still finish.
@@ -4772,7 +4789,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (!messagingAgent(binding.agentId) || 'refused' in admission)
         return { state: 'policy_blocked' }
       const named = admission.requested.requestedModelSelections
-      const defaulted = named ? undefined : await defaultMessagingModel()
+      // A model picked for the agent is one of the Pi host's, so its conversation starts there.
+      const roam = began
+        ? began.host === ROAM_TURN_HOST
+        : !named && options.roamTurns?.on() === true && (await messagingReadyAt(ROAM_TURN_HOST))
+      if (!roam && !(await messagingReadyAt(null))) return { state: 'offline' }
+      // Roam answers with the model its new chats start with, and the person's own keys there.
+      const defaulted = named || roam ? undefined : await defaultMessagingModel()
       signal.throwIfAborted()
       if (!messagingAgent(binding.agentId)) return { state: 'policy_blocked' }
       const choice = {
@@ -4815,6 +4838,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           intentId,
           channelId,
           messageId: intentId,
+          ...(roam ? { host: ROAM_TURN_HOST } : {}),
           status: {
             schemaVersion: 'adea-lead-turn/v1',
             intentId,
@@ -4826,8 +4850,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
         })
       })
     }
-    if (turn.channelId !== channelId || turn.host || turn.restored)
+    if (
+      turn.channelId !== channelId ||
+      (turn.host && turn.host !== ROAM_TURN_HOST) ||
+      turn.restored
+    )
       return { state: 'policy_blocked' }
+    // Roam runs a new conversation in the workspace that is open, so it must still be this one's.
+    if (messagingScope() !== binding.workspaceId) return { state: 'offline' }
     const driver = await turnsOf(turn)
     let status = turn.status as ApiLeadTurnStatus
     const lapsed = Date.parse(turn.admittedAt) + INTENT_LIFETIME_MS <= now().getTime()
@@ -4923,15 +4953,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
   ): Promise<LocalAgentResponse> {
     try {
       if (length === 2 && method === 'GET') {
-        // Every provider runs through the same Pi host, so each is available on the same terms;
+        // Every provider runs through the same engine, so each is available on the same terms;
         // one provider's failure never makes another unavailable.
         const ready =
           (await readMessagingAgents()) === 'ready' &&
           messagingAgent(agentId) &&
-          Boolean(options.host()?.ready()) &&
-          (await sessionAt(null)
-            .then(ownMessagingHostReady)
-            .catch(() => false))
+          (await messagingReady())
         return ok(200, {
           bindings: messaging!.list(agentId),
           unsupported: [],
@@ -4948,13 +4975,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           (provider === 'slack' && typeof input.appToken !== 'string')
         )
           return ok(400, { code: 'invalid_request' })
-        if (
-          (await readMessagingAgents(true)) !== 'ready' ||
-          !options.host()?.ready() ||
-          !(await sessionAt(null)
-            .then(ownMessagingHostReady)
-            .catch(() => false))
-        )
+        if ((await readMessagingAgents(true)) !== 'ready' || !(await messagingReady()))
           return ok(409, { code: 'messaging_host_unsupported' })
         const authorized = () => messagingAuthorized(workspaceId)
         if (provider !== 'telegram')

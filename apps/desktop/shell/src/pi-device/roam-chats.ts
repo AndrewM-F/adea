@@ -180,17 +180,22 @@ export function createRoamChats(
     return sessionFor(workspaceId, false)
   }
 
-  /** The same with nothing hidden, for ADEA's own turns, which find their sessions in the list. */
-  function turns(workspaceId: string): RoamSession | undefined {
-    return sessionFor(workspaceId, true)
+  /** The same with nothing hidden, for ADEA's own turns, which find their sessions in the list.
+   * Without `memory` a session gets none: people outside write to it. */
+  function turns(
+    workspaceId: string,
+    { memory }: Readonly<{ memory: boolean }> = { memory: true }
+  ): RoamSession | undefined {
+    return sessionFor(workspaceId, true, memory)
   }
 
-  function sessionFor(workspaceId: string, whole: boolean): RoamSession | undefined {
+  function sessionFor(workspaceId: string, whole: boolean, memory = true): RoamSession | undefined {
     const roam = options.session(workspaceId)
     if (!roam) return undefined
     return {
+      ...(roam.paid ? { paid: true } : {}),
       async call(op, input, signal) {
-        const chatId = startedChat(op, input)
+        const chatId = memory && startedChat(op, input)
         if (chatId) {
           await withMemory(roam, workspaceId, chatId)
           if (signal.aborted) return { error: { code: 'cancelled' } }
@@ -212,7 +217,7 @@ export function createRoamChats(
         return answer
       },
       watch(op, input, handlers) {
-        const chatId = startedChat(op, input)
+        const chatId = memory && startedChat(op, input)
         if (chatId) {
           let stopped = false
           let stop = () => {

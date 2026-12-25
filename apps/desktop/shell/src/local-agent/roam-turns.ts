@@ -24,6 +24,7 @@ import type { RoamAskState } from '../../../../../packages/types/src/roam/sessio
 import type { RoamFailure } from '../../../../../packages/api-client/src/roam'
 import { writeFileDurably } from '../durable-file'
 import type { LocalHostSession } from './host-session'
+import { closeRoamSession, isOutsideConversation, type RoamModel } from './roam-closed-session'
 import type { RoamSession } from './roam-routes'
 
 /** Where a stored turn's `host` says it runs. No paired machine has this id. */
@@ -58,8 +59,9 @@ type Kept = {
 export type RoamTurnsOptions = Readonly<{
   /** Where the turns are kept. */
   dir: string
-  /** A workspace's Roam, or undefined while its chats do not run there. */
-  session: (workspaceId: string) => RoamSession | undefined
+  /** A workspace's Roam, or undefined while its chats do not run there. With `memory` false its
+   * sessions are not given the person's memory. */
+  session: (workspaceId: string, given?: Readonly<{ memory: boolean }>) => RoamSession | undefined
   /** The workspace that is open now: a new conversation stays in it. */
   current: () => string | undefined
   now?: () => Date
@@ -78,6 +80,8 @@ export type RoamTurnScope = Readonly<{
 
 const CALL_MS = 60_000
 const LOOK_MS = 15_000
+/** How long a change made in Roam may take to show there. */
+const SETTLE_MS = 5_000
 const RETRY_MS = 1_000
 const RETRY_MAX_MS = 30_000
 /** How long a prepared turn may wait for its start. */
@@ -165,21 +169,23 @@ async function call(roam: RoamSession, op: string, input: unknown): Promise<unkn
 function look<T>(
   roam: RoamSession,
   op: string,
-  take: (value: Record<string, unknown>) => T | undefined
+  take: (value: Record<string, unknown>) => T | undefined,
+  input: unknown = {},
+  /** Answered instead when nothing fitting came in time. */
+  late?: T
 ): Promise<T> {
   const { promise, resolve, reject } = Promise.withResolvers<T>()
-  const timer = setTimeout(() => reject(unavailable()), LOOK_MS)
-  const stop = roam.watch(
-    op,
-    {},
-    {
-      event: (value) => {
-        const found = take(record(value))
-        if (found !== undefined) resolve(found)
-      },
-      end: (error) => reject(unavailable(wordOf(error))),
-    }
+  const timer = setTimeout(
+    () => (late === undefined ? reject(unavailable()) : resolve(late)),
+    late === undefined ? LOOK_MS : SETTLE_MS
   )
+  const stop = roam.watch(op, input, {
+    event: (value) => {
+      const found = take(record(value))
+      if (found !== undefined) resolve(found)
+    },
+    end: (error) => reject(unavailable(wordOf(error))),
+  })
   return promise.finally(() => {
     clearTimeout(timer)
     stop()
@@ -192,12 +198,34 @@ const listed = (roam: RoamSession) =>
     Array.isArray(sessions) ? sessions.map(record) : []
   )
 
-/** Whether Roam has a model that new sessions start with. It is the person's choice in Roam:
- * without one nothing runs, and no other is put in its place. */
-const hasModel = (roam: RoamSession) =>
-  look(roam, 'setup.status', ({ ready, model }) =>
-    ready === true ? record(model).offered === true : undefined
+/** The model that new sessions start with, or null. It is the person's choice in Roam: without one
+ * nothing runs, and no other is put in its place. */
+const modelIn = (roam: RoamSession) =>
+  look(roam, 'setup.status', ({ ready, model }) => {
+    if (ready !== true) return undefined
+    const { provider, model: name, thinking, offered } = record(model)
+    return offered === true ? ({ provider, model: name, thinking } as RoamModel) : null
+  })
+
+/** Closes a session to everything but the workspace's model (./roam-closed-session). False when it
+ * could not be, or the workspace would pay, and then nothing may be sent there. */
+async function closeNow(roam: RoamSession, session: string): Promise<boolean> {
+  if (roam.paid) return false
+  const model = await modelIn(roam)
+  if (!model) throw unavailable('no_model')
+  return closeRoamSession(
+    {
+      call: (op, input) => call(roam, op, input),
+      read: <T>(
+        op: string,
+        input: unknown,
+        take: (value: Record<string, unknown>) => T | undefined
+      ) => look<T | null>(roam, op, take, input, null),
+    },
+    session,
+    model
   )
+}
 
 const receiptOf = (kept: Kept) => {
   const { intentId } = kept.intent
@@ -268,11 +296,18 @@ export function createRoamTurns(options: RoamTurnsOptions) {
     return kept
   }
 
+  const servedOnOwnKeys = () => {
+    const workspace = options.current()
+    const roam = workspace === undefined ? undefined : options.session(workspace)
+    return roam !== undefined && !roam.paid
+  }
+
   /** The conversation's own workspace: it never moves to another, which would not know it. */
   function placeOf(intent: RelayLeadIntent): { conversation: Conversation; roam: RoamSession } {
     const known = conversations()[conversationOf(intent)]
     const workspace = known?.workspace ?? options.current()
-    const roam = workspace === undefined ? undefined : options.session(workspace)
+    const memory = !isOutsideConversation(conversationOf(intent))
+    const roam = workspace === undefined ? undefined : options.session(workspace, { memory })
     if (workspace === undefined || !roam) throw unavailable()
     return { conversation: known ?? { workspace }, roam }
   }
@@ -363,6 +398,13 @@ export function createRoamTurns(options: RoamTurnsOptions) {
     const conversation = await sessionOf(intent)
     // The session it was sent to is gone: nothing can say how it ended, and nothing runs twice.
     if (before && before.session !== conversation.session) return { lost: 'interrupted' }
+    if (
+      isOutsideConversation(ref) &&
+      !(await closeNow(placeOf(intent).roam, conversation.session))
+    ) {
+      options.log?.('local agent: a chat app’s Pi Roam session is not closed, so nothing was sent')
+      return { lost: 'not_closed' }
+    }
     const words = await scope.content.openField(messageIdOf(intent), 'prompt', intent.sealedPrompt)
     const instructions = await instructionsOf(intent, scope.content)
     const digest = hash(instructions)
@@ -539,8 +581,13 @@ export function createRoamTurns(options: RoamTurnsOptions) {
         deviceId: scope.deviceId,
         workspaceId: scope.workspaceId,
         keyringRevision: 0,
-        // Messages from outside need a session without tools, which this engine does not make yet.
-        features: { leadIntentConversationProject: false, leadIntentConversationSession: true },
+        features: {
+          leadIntentConversationProject: false,
+          leadIntentConversationSession: true,
+          // Their sessions are closed first (./roam-closed-session). False while the open
+          // workspace's chats do not run in Roam, or run there on the workspace's money.
+          leadIntentExternalMessaging: servedOnOwnKeys(),
+        },
       }),
       preparing: async () => false,
       collectPrepare: async () => null,
@@ -570,7 +617,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
         try {
           const { conversation, roam } = placeOf(kept.intent)
           keepConversation(conversationOf(kept.intent), conversation)
-          usable = await hasModel(roam)
+          usable = (await modelIn(roam)) !== null
         } catch (error) {
           if (error instanceof RelayLeadError) return notNow()
           throw error

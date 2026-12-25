@@ -8,6 +8,8 @@ export type RoamAnswer = Readonly<{ ok: unknown }> | RoamFailure
 
 /** One workspace's Roam, as the desktop serves it (pi-device/roam-bridge-process.ts). */
 export type RoamSession = Readonly<{
+  /** The workspace pays for its chats, not the person's own keys. */
+  paid?: boolean
   call: (op: string, input: unknown, signal: AbortSignal) => Promise<RoamAnswer>
   /** `end` is called once, unless the returned stop() was called first. */
   watch: (
