@@ -85,6 +85,9 @@ Usage:
   adea provider rotate <id> | setup <id> | revoke <id>
   adea model list             show the models this machine's Pi agent can run Octy on
   adea model use <model>      run Octy on <model> (provider/model when two providers share it)
+  adea roam [on | off]        run Pi Roam chats here for paired machines (off by default; needs
+                              adea serve --listen --dev-runtime)
+  adea roam key list | add <provider> | remove <provider>
   adea service install [--port <n>] [--name <label>] [--listen[=lan|all]] [--dev-runtime]
                               keep adea serve running in the background
   adea service start | stop | restart
@@ -157,6 +160,7 @@ const COMMAND_SHAPES: Readonly<
   sessions: { words: 2 },
   provider: { words: 2 },
   model: { words: 2 },
+  roam: { words: 3 },
   run: { flags: ['model'], words: Number.POSITIVE_INFINITY },
   service: { flags: ['port', 'name', 'listen', 'lines', 'dev-runtime'], words: 1 },
   update: { flags: ['check', 'channel'], words: 0 },
@@ -655,6 +659,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
               syncFolder: current.syncFolder ?? null,
               serve: serving,
               ...(running && serve.devRuntime ? { devRuntime: serve.devRuntime } : {}),
+              ...(running && serve.roam ? { roam: serve.roam } : {}),
               pendingSessions: pending,
               unavailable: HEADLESS_UNAVAILABLE_FEATURES,
             })
@@ -669,6 +674,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.out(`synced folder:   ${current.syncFolder ?? 'none (adea sync use <dir>)'}`)
         io.out(`serve:           ${serving}`)
         if (running && serve.devRuntime) io.out(`dev runtime:     ${serve.devRuntime}`)
+        if (running && serve.roam) io.out(`pi roam:         ${serve.roam}`)
         io.out(`waiting sessions: ${pending}`)
         io.out(`unavailable here: ${HEADLESS_UNAVAILABLE_FEATURES.join(', ')}`)
         return 0
@@ -855,6 +861,17 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           err: io.err,
           readSecret: io.readSecret,
           fetchImpl: io.fetchImpl,
+        })
+      }
+      case 'roam': {
+        const { runRoamCommand } = await import('./roam-command')
+        return await runRoamCommand({
+          args: rest,
+          dataDir,
+          store: openStore,
+          out: io.out,
+          err: io.err,
+          readSecret: io.readSecret,
         })
       }
       case 'model': {

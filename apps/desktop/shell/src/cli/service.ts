@@ -281,6 +281,8 @@ export function servicePlan(
         `  <dict><key>ADEA_DATA_DIR</key><string>${xmlEscape(input.dataDir)}</string></dict>`,
         '  <key>RunAtLoad</key><true/>',
         '  <key>KeepAlive</key><true/>',
+        // launchd kills after 20 seconds otherwise, before Pi Roam has ended its runs.
+        `  <key>ExitTimeOut</key><integer>${ROAM_STOP_MS / 1_000}</integer>`,
         '  <key>Umask</key><integer>63</integer>',
         `  <key>StandardErrorPath</key><string>${xmlEscape(logPath)}</string>`,
         '</dict>',
@@ -443,6 +445,9 @@ async function waitForServeStopped(
   }
 }
 
+/** How long a serve with Pi Roam may take to end its runs. */
+const ROAM_STOP_MS = 60_000
+
 async function requestGracefulServiceStop(
   plan: ServicePlan,
   options: ServeStopOptions
@@ -457,7 +462,9 @@ async function requestGracefulServiceStop(
     // Fall back to the service manager when the data directory cannot accept the request.
     return
   }
-  await waitForServeStopped(target, options, Math.min(options.timeoutMs ?? 8_000, 8_000))
+  // Pi Roam lives outside serve's process tree, so a forced end would leave its runs going.
+  const wait = target.roam ? ROAM_STOP_MS : 8_000
+  await waitForServeStopped(target, options, Math.min(options.timeoutMs ?? wait, wait))
 }
 
 /**
