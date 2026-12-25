@@ -87,3 +87,12 @@ test('playback unlocks on the first gesture and stops listening after it', async
   expect(unlocks).toBe(0)
   soundController.unlock = original
 })
+
+test('unmuting clears a mute stored under the old key, so it stays unmuted after a restart', async () => {
+  const { SoundController } = await import('../../../audio/src/controller')
+  localStorage.setItem('adea:audio:muted', '1')
+  const controller = new SoundController()
+  expect(controller.musicMuted).toBe(true)
+  controller.setMusicMuted(false)
+  expect(new SoundController().musicMuted).toBe(false)
+})

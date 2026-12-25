@@ -142,12 +142,12 @@ import { createLocalExecutableDiscoverySource } from '../dev-runtime/discovery/s
 import { importLoginShellPath } from '../dev-runtime/discovery/login-path'
 import {
   createHarnessRunNotificationPublisher,
-  requestNativeChatNotification,
   type RunNotificationPublisher,
 } from '../notifications/harness-run-notifications'
 import { requestNativeAskpassNotification } from '../notifications/askpass-notifications'
 import { installForegroundNotificationPresenter } from '../mac-permissions-native'
 import {
+  chimesWithoutNotification,
   createCompletionSoundPlayer,
   deliverRunNotification,
   observedKinds,
@@ -2026,14 +2026,17 @@ function composeHost(scope = identity.currentScope()): {
       const outcomes = activityDelivery.deliver(
         harnessRunActivityEvent(intent, runtimeScopeKey(scope))
       )
-      // With Turn finished off the completion chime still plays, as before; quiet hours and
-      // replays keep it silent too.
-      if (intent.kind === 'completed' && outcomes.some((outcome) => outcome.reason === 'opted_out'))
-        deliverRunNotification(intent, settings, {
-          notify: (notification, options) =>
-            void requestNativeChatNotification(Utils, notification, options),
-          playCompletion: (sound) => completionSoundPlayer.play(sound),
-        })
+      // With Turn finished off, or ADEA muted by the system, the completion chime still plays;
+      // quiet hours and replays keep it silent too.
+      if (chimesWithoutNotification(intent.kind, outcomes))
+        deliverRunNotification(
+          intent,
+          { ...settings, enabledKinds: new Set() },
+          {
+            notify: () => undefined,
+            playCompletion: (sound) => completionSoundPlayer.play(sound),
+          }
+        )
     },
   })
   let nextHost: Partial<DevRuntimeHost>

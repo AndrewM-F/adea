@@ -247,9 +247,11 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
   }
 
   function load(): ProviderProfileRecord[] {
+    // Only a missing file is an empty store. One that cannot be read is not: the next save would
+    // drop every account from the list and leave its sign-in behind in a home nothing names.
+    if (!existsSync(storePath)) return []
     const stored = readJson(storePath)
-    if (!stored) return []
-    if (stored.schemaVersion !== 1 || !Array.isArray(stored.profiles))
+    if (!stored || stored.schemaVersion !== 1 || !Array.isArray(stored.profiles))
       return fail('corrupt_state', 'the provider profile store is unreadable')
     return stored.profiles.map((entry) => {
       const item = record(entry)
@@ -275,6 +277,12 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
   }
   function need(id: string): ProviderProfileRecord {
     return get(id) ?? fail('not_found', 'no such provider profile on this machine')
+  }
+
+  /** Accounts being removed: their sign-out can take a while, and nothing may start in the home. */
+  const removing = new Set<string>()
+  function refuseWhileRemoving(id: string): void {
+    if (removing.has(id)) fail('invalid_state', 'this account is being removed')
   }
 
   async function signedInAt(profile: ProviderProfileRecord): Promise<boolean> {
@@ -382,19 +390,52 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     return view(profile.id)
   }
 
+  /**
+   * The tool signs itself out of this home (on macOS that removes its own Keychain item), then the
+   * home goes; the machine's own sign-in lives elsewhere and is never touched. Gemini has no
+   * sign-out command: its sign-in is a file in the home.
+   */
+  async function signOutHome(profile: ProviderProfileRecord) {
+    const cli = input.findCli(profile.family)
+    if (cli && profile.family !== 'gemini' && (await signedInAt(profile)))
+      await input
+        .runCli(
+          profile.family === 'codex' ? [cli, 'logout'] : [cli, 'auth', 'logout'],
+          { [HOME_ENV[profile.family]]: homeOf(profile.id) },
+          SIGN_OUT_TIMEOUT_MS
+        )
+        .catch(() => undefined)
+  }
+  const deleteHome = (id: string) => rmSync(homeOf(id), { recursive: true, force: true })
+
+  /** Runs the family's sign-in; an account removed meanwhile keeps nothing of it. */
+  async function whileKept(profile: ProviderProfileRecord, run: () => Promise<unknown>) {
+    try {
+      await run()
+    } finally {
+      if (!get(profile.id)) {
+        await signOutHome(profile)
+        deleteHome(profile.id)
+      }
+    }
+  }
+
   async function signIn(id: string) {
     const profile = need(id)
+    refuseWhileRemoving(id)
     const cli = input.findCli(profile.family)
     if (!cli) fail('capability_unavailable', 'the harness is not installed on this machine')
     const env = { [HOME_ENV[profile.family]]: homeOf(id) }
     if (profile.family === 'gemini') {
       if (!input.runAcpSignIn)
         fail('capability_unavailable', 'Gemini CLI sign-in is not available on this machine')
-      await input.runAcpSignIn!(cli!, { ...env, ...GEMINI_PROFILE_ENV }, SIGN_IN_TIMEOUT_MS)
+      await whileKept(profile, () =>
+        input.runAcpSignIn!(cli!, { ...env, ...GEMINI_PROFILE_ENV }, SIGN_IN_TIMEOUT_MS)
+      )
       return view(id)
     }
     const argv = profile.family === 'codex' ? [cli!, 'login'] : [cli!, 'auth', 'login']
-    await input.runCli(argv, env, SIGN_IN_TIMEOUT_MS)
+    await whileKept(profile, () => input.runCli(argv, env, SIGN_IN_TIMEOUT_MS))
     return view(id)
   }
 
@@ -402,21 +443,15 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     const profile = need(id)
     if ((input.activeRuns?.(id) ?? 0) > 0)
       fail('invalid_state', 'a session is still running under this account; end it first')
-    const home = homeOf(id)
-    const cli = input.findCli(profile.family)
-    // The tool signs itself out of this home (on macOS that removes its own Keychain item); the
-    // machine's own sign-in lives elsewhere and is never touched. Gemini has no sign-out command;
-    // its sign-in is a file in the home, deleted below.
-    if (cli && profile.family !== 'gemini' && (await signedInAt(profile)))
-      await input
-        .runCli(
-          profile.family === 'codex' ? [cli, 'logout'] : [cli, 'auth', 'logout'],
-          { [HOME_ENV[profile.family]]: home },
-          SIGN_OUT_TIMEOUT_MS
-        )
-        .catch(() => undefined)
-    save(load().filter((entry) => entry.id !== id))
-    rmSync(home, { recursive: true, force: true })
+    refuseWhileRemoving(id)
+    removing.add(id)
+    try {
+      await signOutHome(profile)
+      save(load().filter((entry) => entry.id !== id))
+      deleteHome(id)
+    } finally {
+      removing.delete(id)
+    }
   }
 
   async function launchEnv(
@@ -426,6 +461,7 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     const profile = need(id)
     if (profile.family !== family)
       fail('identity_mismatch', 'this account belongs to another harness')
+    refuseWhileRemoving(id)
     const home = homeOf(id)
     // Never started signed out: the CLI would open its own sign-in inside the session's terminal.
     if (!existsSync(home) || !(await signedInAt(profile)))

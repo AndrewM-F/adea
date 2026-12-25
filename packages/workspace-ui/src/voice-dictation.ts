@@ -13,6 +13,7 @@ import type { DictationSource } from '@adea-ai/dev-view/dictation'
 import { createSignal, onCleanup } from 'solid-js'
 
 export const DICTATION_DESKTOP_ONLY = 'Dictation is available in Adea Desktop'
+const DICTATION_NOT_IN_BUILD = 'Dictation is not included in this build'
 
 /** Platform gaps a web client reports; on the web they read as "use ADEA Desktop". */
 const DESKTOP_ONLY_REASONS = new Set([
@@ -28,30 +29,67 @@ export function dictationUnavailableReason(view: VoiceCapabilitiesView): string 
   if (decision.route && decision.availability.status === 'available') return undefined
   if (decision.availability.status === 'available') return DICTATION_DESKTOP_ONLY
   const { reason, message } = decision.availability.unavailable
-  return view.platform === 'web' && DESKTOP_ONLY_REASONS.has(reason)
-    ? DICTATION_DESKTOP_ONLY
-    : message
+  if (view.platform === 'web' && DESKTOP_ONLY_REASONS.has(reason)) return DICTATION_DESKTOP_ONLY
+  // The router's own message for this names its internals (kinds, chains, provider ids).
+  return reason === 'providerNotRegistered' ? DICTATION_NOT_IN_BUILD : message
 }
 
 /**
  * One capabilities request per client, shared by every dictation on screen (each terminal toolbar
- * makes its own dictation). A settings change drops it.
+ * makes its own dictation). A settings change drops it, and so does an installed or removed
+ * language; coming back to the window drops a refusal, which the person may have fixed elsewhere
+ * (microphone access in System Settings). The framework's own voice controls keep the same rules
+ * in a cache it does not export.
  */
-const sharedCapabilities = new WeakMap<VoiceClient, Promise<VoiceCapabilitiesView>>()
-const watched = new WeakSet<VoiceClient>()
+type SharedCapabilities = {
+  pending?: Promise<VoiceCapabilitiesView>
+  /** The settled answer says dictation cannot run, or the engines did not answer. */
+  refused: boolean
+  /** Every dictation on screen, told to read the answer again. */
+  readers: Set<() => void>
+}
+const sharedCapabilities = new WeakMap<VoiceClient, SharedCapabilities>()
+
+function sharedOf(client: VoiceClient): SharedCapabilities {
+  let shared = sharedCapabilities.get(client)
+  if (!shared) {
+    const created: SharedCapabilities = { refused: false, readers: new Set() }
+    sharedCapabilities.set(client, created)
+    client.settings.subscribe(() => {
+      created.pending = undefined
+    })
+    shared = created
+  }
+  return shared
+}
 
 function capabilitiesOf(client: VoiceClient): Promise<VoiceCapabilitiesView> {
-  if (!watched.has(client)) {
-    watched.add(client)
-    client.settings.subscribe(() => sharedCapabilities.delete(client))
-  }
-  let pending = sharedCapabilities.get(client)
-  if (!pending) {
-    pending = client.capabilities()
-    pending.catch(() => sharedCapabilities.delete(client))
-    sharedCapabilities.set(client, pending)
-  }
+  const shared = sharedOf(client)
+  if (shared.pending) return shared.pending
+  const pending = client.capabilities()
+  shared.pending = pending
+  shared.refused = false
+  // An older request that settles late says nothing about the newer one.
+  pending.then(
+    (view) => {
+      if (shared.pending === pending)
+        shared.refused = dictationUnavailableReason(view) !== undefined
+    },
+    () => {
+      if (shared.pending !== pending) return
+      shared.pending = undefined
+      shared.refused = true
+    }
+  )
   return pending
+}
+
+/** What this device can run changed without a settings change: every microphone asks once more. */
+export function voiceCapabilitiesChanged(client: VoiceClient): void {
+  const shared = sharedOf(client)
+  shared.pending = undefined
+  shared.refused = false
+  for (const read of shared.readers) read()
 }
 
 export type VoiceDictation = ReturnType<typeof createDictation> & DictationSource
@@ -80,9 +118,18 @@ export function createVoiceDictation(client: VoiceClient | undefined): VoiceDict
     }
     check()
     const unsubscribe = client.settings.subscribe(check)
+    const shared = sharedOf(client)
+    shared.readers.add(check)
+    // The first dictation to hear of the focus asks for all of them.
+    const onReturn = () => {
+      if (shared.refused) voiceCapabilitiesChanged(client)
+    }
+    globalThis.addEventListener?.('focus', onReturn)
     onCleanup(() => {
       alive = false
       unsubscribe()
+      shared.readers.delete(check)
+      globalThis.removeEventListener?.('focus', onReturn)
     })
   }
   return { ...dictation, unavailable }

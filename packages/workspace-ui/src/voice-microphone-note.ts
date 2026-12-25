@@ -4,6 +4,8 @@
 // copy and, where the person can fix it, an Open System Settings action.
 import type { VoiceClient, VoicePermission } from '@adea-ai/app-framework/voice'
 
+import { voiceCapabilitiesChanged } from './voice-dictation'
+
 export type MicrophoneNote = Readonly<{ text: string; openSettings: boolean }>
 
 const NOTES: Readonly<Record<string, MicrophoneNote>> = Object.freeze({
@@ -33,7 +35,9 @@ export function microphoneNote(
 
 /**
  * The client with its permission answers reported to `onPermission`, both from Check
- * microphone and from the capabilities the panel loads. Everything else is the client's own.
+ * microphone and from the capabilities the panel loads. What Check microphone or a language
+ * installed or removed changes is told to the microphones on screen, even after the panel closed.
+ * Everything else is the client's own.
  */
 export function observePermission(
   client: VoiceClient,
@@ -44,6 +48,7 @@ export function observePermission(
       value: async (request?: boolean) => {
         const permission = await client.permission(request)
         onPermission(permission)
+        if (request) voiceCapabilitiesChanged(client)
         return permission
       },
     },
@@ -52,6 +57,23 @@ export function observePermission(
         const view = await client.capabilities(locale)
         onPermission(view.permission)
         return view
+      },
+    },
+    installAssets: {
+      value: async (...args: Parameters<VoiceClient['installAssets']>) => {
+        const install = await client.installAssets(...args)
+        install.done.then(
+          () => voiceCapabilitiesChanged(client),
+          () => undefined
+        )
+        return install
+      },
+    },
+    releaseAssets: {
+      value: async (locale: string) => {
+        const released = await client.releaseAssets(locale)
+        voiceCapabilitiesChanged(client)
+        return released
       },
     },
   }) as VoiceClient

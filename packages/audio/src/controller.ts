@@ -70,6 +70,8 @@ export class SoundController {
   setMusicMuted(muted: boolean): void {
     this.musicMutedValue = muted
     writeStorage(MUSIC_MUTE_KEY, muted)
+    // The old key would mute the music again on the next start.
+    if (!muted) writeStorage(LEGACY_MUTE_KEY, false)
     for (const element of this.musicElements.values()) {
       if (muted) element.pause()
     }

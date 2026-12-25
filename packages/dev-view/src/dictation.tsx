@@ -9,6 +9,7 @@ import {
   DictationButton,
 } from '@adea-ai/ui/components/composites/dictation-button'
 import { type JSX } from '@solidjs/web'
+import { createEffect, createMemo, onCleanup } from 'solid-js'
 
 export type DictationSourceState = 'idle' | 'starting' | 'listening' | 'stopping'
 
@@ -38,8 +39,16 @@ export type SourceDictationButtonProps = {
   onText?: (text: string, final: boolean) => void
   /** The final text, when the person chose to send after dictating. */
   onFinal?: (text: string) => void
-  /** The final text, trimmed, once a dictation that heard words ends. */
+  /**
+   * The final text, trimmed, once a dictation that heard words ends. While the button is disabled
+   * (the field is sending or not ready) the words wait and arrive when it is enabled again.
+   */
   onDictated?: (text: string) => void
+  /**
+   * What the words are for (a conversation or session id), when the surface outlives it. A new
+   * target cancels the running dictation: words spoken for one conversation never reach another.
+   */
+  target?: string
   disabled?: boolean
   size?: 'icon-sm' | 'icon-xs'
   variant?: 'ghost' | 'outline'
@@ -51,19 +60,52 @@ export type SourceDictationButtonProps = {
 
 export function SourceDictationButton(props: SourceDictationButtonProps): JSX.Element {
   const level = createHeardLevel(() => props.source.partial?.() ?? '')
+  // Bumped when a dictation is dropped, so a final text already on its way is dropped with it.
+  let run = 0
+  let waiting: string | undefined
+  const drop = () => {
+    run += 1
+    waiting = undefined
+    if (props.source.state() !== 'idle') void props.source.cancel()
+  }
+  // A memo: a host that re-reads the same conversation, as an answer streams in, changes nothing.
+  const target = createMemo(() => props.target)
+  createEffect(target, drop, { defer: true })
+  createEffect(
+    () => Boolean(props.disabled),
+    (disabled) => {
+      if (disabled || waiting === undefined) return
+      const heard = waiting
+      waiting = undefined
+      props.onDictated?.(heard)
+    }
+  )
+  // The source can outlive its button (a toolbar chip taken off): nothing listens unseen.
+  onCleanup(() => {
+    run += 1
+    const source = props.source
+    if (source.state() !== 'idle') queueMicrotask(() => void source.cancel())
+  })
   const toggle = () => {
     const source = props.source
     const state = source.state()
     if (state === 'listening') return void source.stop()
     if (state !== 'idle') return
+    const mine = ++run
     void source
       .start({
-        onText: (text, final) => props.onText?.(text, final),
-        onFinal: (text) => props.onFinal?.(text),
+        onText: (text, final) => {
+          if (mine === run) props.onText?.(text, final)
+        },
+        onFinal: (text) => {
+          if (mine === run) props.onFinal?.(text)
+        },
       })
       .then((text) => {
         const heard = text?.trim()
-        if (heard) props.onDictated?.(heard)
+        if (!heard || mine !== run) return
+        if (props.disabled) waiting = waiting ? `${waiting} ${heard}` : heard
+        else props.onDictated?.(heard)
       })
   }
   return (
@@ -71,7 +113,7 @@ export function SourceDictationButton(props: SourceDictationButtonProps): JSX.El
       state={props.source.state()}
       level={level()}
       onToggle={toggle}
-      onCancel={() => void props.source.cancel()}
+      onCancel={drop}
       disabled={props.disabled}
       unavailableReason={props.source.unavailable?.()}
       error={props.source.error()}

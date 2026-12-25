@@ -23,7 +23,7 @@ afterEach(() => {
 type State = 'idle' | 'starting' | 'listening' | 'stopping'
 
 /** A host dictation the test drives: `hear` sends a partial, `finish` settles the final text. */
-function fakeSource(options: { unavailable?: string } = {}) {
+function fakeSource(options: { unavailable?: string; lateFinal?: boolean } = {}) {
   const [state, setState] = createSignal<State>('idle')
   const [partial, setPartial] = createSignal('')
   const [error] = createSignal<string | undefined>(undefined)
@@ -50,7 +50,7 @@ function fakeSource(options: { unavailable?: string } = {}) {
     async cancel() {
       calls.cancel += 1
       setState('idle')
-      settle?.(undefined)
+      if (!options.lateFinal) settle?.(undefined)
     },
   }
   return {
@@ -131,6 +131,65 @@ describe('SourceDictationButton', () => {
     expect(dictated).toEqual([])
   })
 
+  test('a dictation ends when what it writes into changes, and its late words go nowhere', async () => {
+    const fake = fakeSource({ lateFinal: true })
+    const [target, setTarget] = createSignal('a')
+    const heard: string[] = []
+    const host = mount(() => (
+      <SourceDictationButton
+        source={fake.source}
+        target={target()}
+        onText={(text) => heard.push(`text ${text}`)}
+        onDictated={(text) => heard.push(`dictated ${text}`)}
+      />
+    ))
+    micOf(host).click()
+    flush()
+    setTarget('b')
+    flush()
+    expect(fake.calls.cancel).toBe(1)
+    // The engine had already finished: its final text lands after the cancel.
+    fake.finish('for the first one')
+    await settle()
+    expect(heard).toEqual([])
+  })
+
+  test('a button taken away stops the microphone', async () => {
+    const fake = fakeSource()
+    const [shown, setShown] = createSignal(true)
+    const host = mount(() => (
+      <div>{shown() ? <SourceDictationButton source={fake.source} /> : null}</div>
+    ))
+    micOf(host).click()
+    flush()
+    setShown(false)
+    await settle()
+    expect(fake.calls.cancel).toBe(1)
+  })
+
+  test('words heard while the field is busy wait for it', async () => {
+    const fake = fakeSource()
+    const [disabled, setDisabled] = createSignal(false)
+    const dictated: string[] = []
+    const host = mount(() => (
+      <SourceDictationButton
+        source={fake.source}
+        disabled={disabled()}
+        onDictated={(text) => dictated.push(text)}
+      />
+    ))
+    micOf(host).click()
+    flush()
+    setDisabled(true)
+    flush()
+    fake.finish('and then this')
+    await settle()
+    expect(dictated).toEqual([])
+    setDisabled(false)
+    await settle()
+    expect(dictated).toEqual(['and then this'])
+  })
+
   test('a host that cannot dictate shows a disabled button', () => {
     const fake = fakeSource({ unavailable: 'Dictation is available in Adea Desktop' })
     const host = mount(() => <SourceDictationButton source={fake.source} />)
@@ -162,9 +221,29 @@ describe('terminal agent toolbar', () => {
     expect(trackOf(host).className).toContain('w-7')
     fake.finish('git status')
     await settle()
-    expect(inserted).toEqual(['git status'])
+    expect(inserted).toEqual(['git status '])
     expect(inserted.some((text) => /[\r\n]/.test(text))).toBe(false)
     expect(composed).toEqual([])
+  })
+
+  test('two dictations stay two words apart, and a line break never reaches the terminal', async () => {
+    const fake = fakeSource()
+    const inserted: string[] = []
+    const host = mount(() => (
+      <AgentToolbar
+        onCompose={() => {}}
+        onInterrupt={() => {}}
+        onInsert={(text) => inserted.push(text)}
+        tools={{ dictation: () => fake.source }}
+      />
+    ))
+    for (const words of ['fix the tests', 'then\ncommit']) {
+      micOf(host).click()
+      flush()
+      fake.finish(words)
+      await settle()
+    }
+    expect(inserted.join('')).toBe('fix the tests then commit ')
   })
 
   test('has no microphone without a host dictation', () => {
@@ -215,6 +294,49 @@ describe('Chat UI composer', () => {
     await settle()
     expect(host.querySelector('textarea')!.value).toBe('Please run the tests')
     expect(sent).toEqual([])
+  })
+
+  test('a session that changes while the person speaks keeps the dictation', async () => {
+    const fake = fakeSource()
+    const [shown, setShown] = createSignal(conversation)
+    const host = mount(() => (
+      <ChatComposer
+        conversation={shown() as never}
+        createPasteBlockId={() => 'block'}
+        onSend={() => {}}
+        dictation={() => fake.source}
+      />
+    ))
+    micOf(host).click()
+    flush()
+    // An answer streaming in hands the composer a new object for the same session.
+    setShown({ ...conversation })
+    await settle()
+    expect(fake.calls.cancel).toBe(0)
+    fake.finish('run the tests')
+    await settle()
+    expect(host.querySelector('textarea')!.value).toContain('run the tests')
+  })
+
+  test('words spoken for one session never land in the next one', async () => {
+    const fake = fakeSource({ lateFinal: true })
+    const [shown, setShown] = createSignal(conversation)
+    const host = mount(() => (
+      <ChatComposer
+        conversation={shown() as never}
+        createPasteBlockId={() => 'block'}
+        onSend={() => {}}
+        dictation={() => fake.source}
+      />
+    ))
+    micOf(host).click()
+    flush()
+    setShown({ ...conversation, runtimeSessionId: 'session-b', draft: 'Other' })
+    await settle()
+    expect(fake.calls.cancel).toBe(1)
+    fake.finish('run the tests')
+    await settle()
+    expect(host.querySelector('textarea')!.value).toBe('Other')
   })
 
   test('has no microphone without a host dictation', () => {

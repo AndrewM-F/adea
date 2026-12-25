@@ -547,7 +547,15 @@ async function inherit(
     }
   }
   // Copies of machine keys that are gone: taken back while the workspace left them as they were.
-  for (const copy of copies.values()) await revoke(copy).catch(() => undefined)
+  // One the vault did not give back stays recorded, so the next run takes it back: forgotten, a
+  // removed key would keep working here and read as the workspace's own.
+  for (const [keyId, copy] of copies) {
+    try {
+      await revoke(copy)
+    } catch {
+      next[keyId] = prior[keyId]!
+    }
+  }
   store.setInherited(host.workspaceId, next)
 
   const held = new Set(

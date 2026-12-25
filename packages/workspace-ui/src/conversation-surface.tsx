@@ -711,8 +711,9 @@ export function ConversationSurface(props: {
       : undefined
   )
   /**
-   * Voice mode in an Agent conversation: the first Agent reply that lands after the spoken message,
-   * read aloud by the composer. Undefined when none arrives in time or the turn is abandoned.
+   * Voice mode in an Agent conversation: the first Agent reply to the spoken message, never one to
+   * an earlier message still being answered, read aloud by the composer. Undefined when none
+   * arrives in time or the turn is abandoned.
    *
    * Bound to one conversation: the client, viewer, workspace, channel and audience it was made
    * for. Once any of them changes the wait ends with nothing, and it only ever reads messages of
@@ -734,7 +735,7 @@ export function ConversationSurface(props: {
   // scope changes. A wait that settles removes itself, which a Set allows mid-iteration.
   const voiceReplyWaits = new Set<() => void>()
   createEffect(
-    () => [rootMessages(), voiceScope()] as const,
+    () => [rootMessages(), voiceScope(), shownLeadTurn()] as const,
     () => {
       for (const check of voiceReplyWaits) check()
     }
@@ -752,6 +753,8 @@ export function ConversationSurface(props: {
       const inScope = () => !surfaceDisposed && sameVoiceScope(scope, untrack(voiceScope))
       if (signal.aborted || !channelId || !inScope()) return Promise.resolve(undefined)
       const after = untrack(latestRootSequence)
+      const turnBefore = untrack(shownLeadTurn)
+      const answering = turnBefore !== null && !turnBefore.publishedMessageId
       return new Promise<string | undefined>((resolve) => {
         let settled = false
         const settle = (text: string | undefined) => {
@@ -765,11 +768,24 @@ export function ConversationSurface(props: {
         const abandon = () => settle(undefined)
         const check = () => {
           if (!inScope()) return settle(undefined)
-          const text = untrack(rootMessages).find(
+          const here = untrack(rootMessages).filter(
+            (message) => message.channelId === channelId && message.sequence > after
+          )
+          const spoken = here.find(({ sender }) => sender.kind === 'user')
+          if (!spoken) return
+          // Behind an unfinished turn, a turn of its own says which message is its answer. A
+          // follow-up that joined the running turn has none, and that turn's answer is its own.
+          const ownTurn =
+            answering && untrack(leadReceipt)?.messageId === spoken.id
+              ? untrack(shownLeadTurn)
+              : undefined
+          const text = here.find(
             (message) =>
-              message.channelId === channelId &&
-              message.sequence > after &&
+              message.sequence > spoken.sequence &&
               message.sender.kind === 'agent' &&
+              (message.replyToMessageId ?? spoken.id) === spoken.id &&
+              (ownTurn === undefined ||
+                (ownTurn?.messageId === spoken.id && ownTurn.publishedMessageId === message.id)) &&
               !message.deleted &&
               message.bodyText?.trim()
           )?.bodyText

@@ -602,6 +602,7 @@ function ProvidersContent(props: {
     const used =
       (!group || inUse(group).credentialId === key.credentialId) && copyOf(key) !== undefined
     const next = group?.keys.find((entry) => entry.credentialId !== key.credentialId)
+    let inherited: ApiProviderKey | undefined
     setBusy(true)
     setNotice(undefined)
     try {
@@ -619,7 +620,12 @@ function ProvidersContent(props: {
       markUnset(key.credentialId, false)
       markWorkspaceLeadChanged(props.workspaceId)
       // Workspaces give back their copy of a removed machine key; a removed copy is not copied again.
-      await syncCopies()
+      const synced = await syncCopies()
+      // A workspace key gone, the provider runs on this computer's key again, if it has one.
+      if (used && !machine)
+        inherited = synced?.changed.find(
+          (entry) => entry.provider === key.provider && entry.status === 'active'
+        )
       setNotice({
         tone: 'status',
         text:
@@ -638,6 +644,7 @@ function ProvidersContent(props: {
     }
     setBusy(false)
     if (used && next) await useKey(next)
+    else if (inherited) await useKey(inherited)
   }
 
   const signIn = async (row: SignInRow) => {

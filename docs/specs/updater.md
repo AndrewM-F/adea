@@ -123,6 +123,8 @@ production web output excludes that host and its updater UI.
 
 - The version dialog reports the running version, phase, the installed changelog
   and the release page, and auto-checks when it opens.
+- A status names the installed changelog by digest only; the dialog reads the
+  text once per digest with `desktop_update_changelog`.
 - The update-pending badge (the rail account dot and the Updates menu dot) is
   a surface of the shell's own updater state, never a second checker: the
   desktop entry seeds it once per session with `desktop_update_status`, which
@@ -241,6 +243,8 @@ same commit as the update to this page (see `../../CONTRIBUTING.md`).
   store record and the feed pin read.
 - `apps/desktop/tests/shell-commands.test.ts`: the `desktop_update_*` commands
   served from the injected updater.
+- `apps/desktop/tests/desktop-update-changelog.test.ts`: the dialog gets the
+  installed changelog through the shell.
 - `apps/desktop/tests/release-config.test.ts`: release identity, installer asset
   names, and the offline-launch evidence installer qualification checks.
 - `scripts/release/release-target-verifier.test.ts`: the app archive contents gate

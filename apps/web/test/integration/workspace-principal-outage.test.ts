@@ -72,6 +72,19 @@ mock.module(
     resolveOrProvisionDesktopPrincipal: async () => ({ kind: 'user', userId: 'account-user' }),
   }))
 )
+// The one in-memory session store: both reads of a desktop session answer from it, and both fail
+// while it is out.
+const readDesktopSession = async (input: { sessionId: string }) => {
+  if (storeOutage) throw storeOutage
+  return input.sessionId === SESSION_ID
+    ? {
+        email: null,
+        providerExpiresAt: Date.now() + 3_600_000,
+        providerSessionId: 'provider-1',
+        userId: 'user-1',
+      }
+    : null
+}
 mock.module('@adea-ai/db', () => ({
   ...actualDb,
   listTasksForUser: async () => [],
@@ -80,17 +93,16 @@ mock.module('@adea-ai/db', () => ({
     return { kind: 'user', userId: 'claimed-user' }
   },
   resolveTemporaryUserSession: async () => temporaryGuest,
-  resolveDesktopSessionRecord: async (_db: unknown, input: { sessionId: string }) => {
-    if (storeOutage) throw storeOutage
-    return input.sessionId === SESSION_ID
-      ? {
-          email: null,
-          providerExpiresAt: Date.now() + 3_600_000,
-          providerSessionId: 'provider-1',
-          userId: 'user-1',
-        }
-      : null
-  },
+  resolveDesktopSessionRecord: (_db: unknown, input: { sessionId: string }) =>
+    readDesktopSession(input),
+  // Workspace routes read the session and the caller's membership in one statement.
+  resolveDesktopSessionWithMembershipAndScope: async (
+    _db: unknown,
+    input: { sessionId: string }
+  ) => ({
+    data: { membership: null, scope: null },
+    session: await readDesktopSession(input),
+  }),
 }))
 
 type Handler = (context: { request: Request; params: { workspaceId: string } }) => Promise<Response>

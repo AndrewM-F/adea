@@ -215,6 +215,11 @@ export function MessageComposer(props: {
     const onSentElsewhere = props.onSentElsewhere
     setSending(true)
     setSubmissionError(undefined)
+    // What the field shows is what goes: a dictation still listening ends here, its words kept.
+    if (spoken === undefined && dictation().state() !== 'idle') {
+      dictationFinished = true
+      void dictation().cancel()
+    }
     try {
       const content = {
         artifactIds: spoken === undefined ? attachmentIds() : [],
@@ -316,7 +321,8 @@ export function MessageComposer(props: {
     }
   )
   const onDictationText = (text: string, final: boolean) => {
-    if (disposed) return
+    // Once sent, a final text already on its way has nothing left to settle.
+    if (disposed || dictationFinished) return
     if (final) dictationFinished = true
     // Typing during dictation wins: the person's edits are never overwritten.
     if (!untouched()) return
