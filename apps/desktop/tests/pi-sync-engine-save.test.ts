@@ -28,7 +28,7 @@ function folderOf(count: number) {
   return { base, root, statePath: join(base, 'state.json') }
 }
 
-function client(putDelayMs = 0) {
+function client(putDelayMs = 0, onPut = () => {}) {
   let seq = 0
   let puts = 0
   const sync = {
@@ -36,6 +36,7 @@ function client(putDelayMs = 0) {
     putObject: async () => {
       puts += 1
       if (putDelayMs > 0) await Bun.sleep(putDelayMs)
+      onPut()
       return { entryId: `entry-${(seq += 1)}` }
     },
     deleteItem: async () => ({ entryId: `entry-${(seq += 1)}` }),
@@ -151,7 +152,11 @@ describe('sync state saves', () => {
 
   test('between slow network writes the state is checkpointed about once per interval', async () => {
     const { base, root, statePath } = folderOf(40)
-    const fake = client(60)
+    // Each write takes 60 ms of the engine's clock and 5 ms of the test's time.
+    let ahead = 0
+    const clock = performance.now.bind(performance)
+    const now = spyOn(performance, 'now').mockImplementation(() => clock() + ahead)
+    const fake = client(5, () => (ahead += 55))
     let renames = 0
     const watcher = (await import('node:fs')).watch(base, (event, name) => {
       if (name === 'state.json' && event === 'rename') renames += 1
@@ -165,9 +170,13 @@ describe('sync state saves', () => {
       reconcile: false,
       log: () => undefined,
     })
-    const started = performance.now()
-    expect((await engine.syncOnce()).status).toBe('synced')
-    const elapsed = performance.now() - started
+    let elapsed = performance.now()
+    try {
+      expect((await engine.syncOnce()).status).toBe('synced')
+      elapsed = performance.now() - elapsed
+    } finally {
+      now.mockRestore()
+    }
     // fs.watch delivers the last renames after syncOnce returns; there is no flush call, so a
     // short wait lets them be counted before the watcher closes.
     await Bun.sleep(50)

@@ -34,7 +34,12 @@ import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDevRuntimeHost } from '../shell/src/dev-runtime'
 import { channelExecutor, commandFor, okValue } from './fixtures/dev-runtime-commands'
 import type { CoreHost } from '../shell/src/herdr-core'
-import { startTestCore, testShellDetection, type TestCore } from './fixtures/real-core'
+import {
+  outlastShellRecovery,
+  startTestCore,
+  testShellDetection,
+  type TestCore,
+} from './fixtures/real-core'
 
 const SHELL_HOST = '127.0.0.1'
 const SHELL_ORIGIN = `http://${SHELL_HOST}:4792`
@@ -212,9 +217,6 @@ function processAlive(pid: number): boolean {
   }
 }
 
-/** Longer than Core's grace delay before it gives a lost kept terminal a fresh shell. */
-const OUTLAST_RESTART_MS = 3_000
-
 async function openShell(app: App, session: { id: string }, primary: Listed) {
   const created = okValue(
     await app.execute(
@@ -286,7 +288,7 @@ describe('Closing a pane or tab ends what runs in it', () => {
         'the closed terminal to be removed from Core'
       )
       // Restart was off: no fresh shell takes its place.
-      await new Promise((resolve) => setTimeout(resolve, OUTLAST_RESTART_MS))
+      await outlastShellRecovery(app.core.host)
       expect(app.coreRecord(closed.terminalId)).toBeUndefined()
       expect(processAlive(other.pid)).toBe(true)
     } finally {

@@ -8,6 +8,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
+import { outlastShellRecovery } from './fixtures/real-core'
 import {
   SCOPE,
   addProject,
@@ -21,9 +22,6 @@ import {
   type App,
   type Listed,
 } from './fixtures/session-terminals'
-
-/** Longer than Core's grace delay before it gives a lost kept terminal a fresh shell. */
-const OUTLAST_RESTART_MS = 3_000
 
 async function openShell(app: App, session: { id: string }, primary: Listed) {
   const created = okValue(
@@ -64,7 +62,7 @@ describe('Archiving a session ends its terminals', () => {
           () => (app.coreRecord(ended.terminalId) === undefined ? true : undefined),
           `terminal ${ended.terminalId} to be removed from Core`
         )
-      await new Promise((resolve) => setTimeout(resolve, OUTLAST_RESTART_MS))
+      await outlastShellRecovery(app.core.host)
       for (const ended of [harness, login]) {
         expect(processAlive(ended.pid)).toBe(false)
         expect(app.coreRecord(ended.terminalId)).toBeUndefined()
