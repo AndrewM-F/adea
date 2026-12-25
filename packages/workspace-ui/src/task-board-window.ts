@@ -1,12 +1,13 @@
 import type { TaskSummary } from '@adea-ai/types'
 
 /**
- * How many cards a Kanban lane mounts before the person scrolls it: a few screens' worth. A lane
- * mounts its next page when its last mounted card scrolls near view, so a workspace with thousands
- * of tasks mounts a few hundred cards instead of every one of them (each card is a dozen
- * components; 5,000 of them took over 20 s to mount at 4x CPU throttle).
+ * How many cards a Kanban lane mounts before the person scrolls it: more than a tall screen shows.
+ * A lane mounts its next page when its last mounted card scrolls near view, so a workspace with
+ * thousands of tasks mounts a hundred or so cards instead of every one of them (each card is a
+ * dozen components; 5,000 of them took over 20 s to mount at 4x CPU throttle). Opening the board
+ * and clearing its filter mount every lane's first page at once, so they wait on this size.
  */
-export const TASK_LANE_PAGE = 50
+export const TASK_LANE_PAGE = 20
 
 export type TaskLaneWindow<T> = Readonly<{
   /** The cards to mount, in the order given. */
