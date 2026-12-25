@@ -3,6 +3,7 @@ import type { RelaySessionApprovalState } from '@adea-ai/api-client/relay-sessio
 import { createEffect, createSignal, type Accessor } from 'solid-js'
 
 import type { MachineRelaySession } from './machine-relay'
+import { visibleInterval } from './visible-interval'
 
 export type RelayAccessState = RelaySessionApprovalState['state']
 
@@ -35,9 +36,10 @@ const POLL_MS = 5_000
 
 /**
  * Whether this browser may open the workspace's history: the workspace key reaches a session only
- * once the owner's main machine approves it. Re-reads while it is not approved, and stops once it
- * is, once the workspace turns out to seal nothing, or once a read fails (the relay is out of
- * reach, and the conversation says so where it matters).
+ * once the owner's main machine approves it. Re-reads while it is not approved and the page is
+ * attended (a forgotten tab must not poll the hosted database all day), and stops once it is, once
+ * the workspace turns out to seal nothing, or once a read fails (the relay is out of reach, and the
+ * conversation says so where it matters).
  */
 export function useRelayAccess(
   read: Accessor<(() => Promise<RelayAccessState | null>) | undefined>
@@ -47,23 +49,28 @@ export function useRelayAccess(
     setState(undefined)
     if (!current) return
     let active = true
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let reading = false
     const check = async () => {
+      if (!active || reading) return
+      reading = true
       try {
         const next = await current()
         if (!active) return
         setState(next ?? undefined)
-        if (next === null || next === 'approved') return
+        if (next === null || next === 'approved') stop()
       } catch {
-        return
+        stop()
+      } finally {
+        reading = false
       }
-      timer = setTimeout(() => void check(), POLL_MS)
+    }
+    const stopPolling = visibleInterval(() => void check(), POLL_MS)
+    const stop = () => {
+      active = false
+      stopPolling()
     }
     void check()
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
+    return stop
   })
   return state
 }

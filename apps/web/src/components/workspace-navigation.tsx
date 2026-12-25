@@ -2522,7 +2522,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // requests: each widget draws its rows as its own source lands, not when the slowest does.
   const [homeDevFull, setHomeDevFull] = createSignal(false)
   const [homePullsRead, setHomePullsRead] = createSignal(false)
-  const homeLeadWatch = () => {
+  // A memo, so an equal signature stops here: an effect over the reads themselves runs again each
+  // time either list is refetched.
+  const homeLeadWatch = createMemo(() => {
     if (!props.activeWorkspace?.id) return undefined
     const channels = settledData(homeChannels)
     // A signature, not the list's identity: every message event refetches the list, and an
@@ -2532,11 +2534,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       viewerOwnsWorkspace(),
       channels ? channels.map(leadApprovalChannelSignature).join('\n') : 'unread',
     ].join('\u0001')
-  }
+  })
   // What the person's Agents proposed to remember about them (adea#440), from the Agents that keep
   // memory: read with the conversations, and every five minutes.
   const [homeMemory, setHomeMemory] = createSignal<readonly HomeAgentMemoryProposal[]>([])
-  const homeMemoryWatch = () => {
+  const homeMemoryWatch = createMemo(() => {
     const workspaceId = props.activeWorkspace?.id
     if (!workspaceId) return undefined
     const agents = (settledData(tasksAgents) ?? []).filter(
@@ -2550,7 +2552,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           channels ? channels.length : 'unread',
         ].join('\u0001')
       : undefined
-  }
+  })
   createEffect(homeMemoryWatch, (watched) => {
     if (!watched) {
       setHomeMemory([])

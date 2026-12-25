@@ -8,6 +8,7 @@ import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { createNoticeToast, dismissNotice } from '@adea-ai/app-ui/lib/notify'
 import { piRelayApproversLine, type PiRelayApprover } from '@adea-ai/types/pi-device-relay'
 import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from './machine-relay'
+import { visibleInterval } from './visible-interval'
 
 const POLL_MS = 5_000
 const HELP =
@@ -70,10 +71,9 @@ export function RelaySessionPanel(props: {
   onSettled(() => {
     void refresh()
     // Only while this browser waits on an approval it asked for, so the pane stays quiet otherwise.
-    const timer = setInterval(() => {
+    return visibleInterval(() => {
       if (asked() && state()?.state === 'pending') void refresh()
     }, POLL_MS)
-    return () => clearInterval(timer)
   })
 
   async function act(work: (current: NonNullable<typeof session>) => Promise<unknown>) {

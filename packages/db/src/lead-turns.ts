@@ -36,6 +36,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from './schema'
+import { leadPublicationRefusals } from './schema/lead-publication-refusals'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
 import { leadTurnIntents } from './schema/lead-turns'
 import { addressedAgentTurns } from './schema/addressed-agent-turns'
@@ -1322,6 +1323,120 @@ export async function withHistoricalLeadTurn<T>(
       runtime
     )
   })
+}
+
+/**
+ * The `read` proof of `withHistoricalLeadTurn` for the turn an open window polls every few seconds,
+ * in one statement: a top-level prompt in an active direct conversation outside any project. One
+ * statement sees one instant of the database, so it needs none of the locks that keep the separate
+ * reads of the full proof consistent, and it never waits behind a turn being admitted.
+ *
+ * It only ever says yes, and only where the full proof would: anything else (a group, an archived
+ * or project conversation, a reply, or any condition not met) answers undefined, and the caller
+ * makes the full proof, which decides and refuses as before. Keep the two in step.
+ */
+export async function readDirectLeadTurnAtOnce(
+  database: Database,
+  workspaceId: string,
+  intentId: string,
+  principal: UserPrincipalRef
+) {
+  const participantOf = and(
+    eq(channelParticipants.workspaceId, channels.workspaceId),
+    eq(channelParticipants.channelId, channels.id)
+  )
+  const [row] = await database
+    .select({
+      intent: leadTurnIntents,
+      runtime: leadTurnRuntime,
+      agent: agents,
+      channelVersion: channels.version,
+      channelVisibility: channels.visibility,
+      controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
+      participants: sql<
+        readonly string[]
+      >`(select coalesce(jsonb_agg(case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end), '[]'::jsonb) from ${channelParticipants} where ${participantOf})`,
+      refused: sql<boolean>`exists (select 1 from ${leadPublicationRefusals} where ${leadPublicationRefusals.intentId} = ${leadTurnIntents.id})`,
+    })
+    .from(leadTurnIntents)
+    .innerJoin(
+      workspaces,
+      and(eq(workspaces.id, leadTurnIntents.workspaceId), isNull(workspaces.deletedAt))
+    )
+    .innerJoin(
+      workspaceMemberships,
+      and(
+        eq(workspaceMemberships.workspaceId, workspaces.id),
+        eq(workspaceMemberships.userId, principal.userId)
+      )
+    )
+    .innerJoin(
+      channels,
+      and(
+        eq(channels.id, leadTurnIntents.channelId),
+        eq(channels.workspaceId, workspaces.id),
+        eq(channels.kind, 'direct_agent'),
+        eq(channels.lifecycleState, 'active'),
+        isNull(channels.taskId),
+        isNull(channels.projectId)
+      )
+    )
+    .innerJoin(
+      agents,
+      and(
+        eq(agents.id, channels.agentId),
+        eq(agents.workspaceId, workspaces.id),
+        eq(agents.isWorkspaceLead, true),
+        eq(agents.lifecycleState, 'active'),
+        isNull(agents.projectId)
+      )
+    )
+    .innerJoin(
+      messages,
+      and(
+        eq(messages.id, leadTurnIntents.messageId),
+        eq(messages.workspaceId, workspaces.id),
+        eq(messages.channelId, channels.id),
+        eq(messages.senderUserId, leadTurnIntents.actorUserId),
+        isNull(messages.deletedAt),
+        isNull(messages.replyToMessageId),
+        isNull(messages.threadRootMessageId)
+      )
+    )
+    .leftJoin(leadTurnRuntime, eq(leadTurnRuntime.intentId, leadTurnIntents.id))
+    .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
+  if (!row) return undefined
+  const { agent, intent } = row
+  const runtime = row.runtime ?? undefined
+  const audience = row.participants.toSorted()
+  if (!audience.includes(`user:${principal.userId}`) || !audience.includes(`agent:${agent.id}`))
+    return undefined
+  try {
+    assertPinned(
+      intent,
+      {
+        actorUserId: principal.userId,
+        agentId: agent.id,
+        controlPlaneAgentId: agent.controlPlaneAgentId,
+        profileId: agent.profileId,
+        profileVersion: agent.profileVersion,
+        profileRevision: agent.profileRevision,
+        channelVersion: row.channelVersion,
+        channelVisibility: row.channelVisibility,
+        audience,
+      },
+      false,
+      wasDispatched(runtime) ? 'admitted' : 'current'
+    )
+  } catch {
+    return undefined
+  }
+  return {
+    controlPlaneWorkspaceId: row.controlPlaneWorkspaceId,
+    intent,
+    refused: row.refused,
+    runtime,
+  }
 }
 
 /** Reload recovery uses canonical topic identity and current participant authority, never browser session state. */

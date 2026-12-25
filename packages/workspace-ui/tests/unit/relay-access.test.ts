@@ -76,3 +76,28 @@ test('a read that fails shows nothing', async () => {
     dispose()
   })
 })
+
+const show = async (visibility: 'visible' | 'hidden') => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: visibility })
+  document.dispatchEvent(new Event('visibilitychange'))
+  await settle()
+}
+
+test('a waiting browser reads again when its tab is shown, and never once it is approved', async () => {
+  await createRoot(async (dispose) => {
+    const answers = ['pending', 'approved'] as const
+    let reads = 0
+    const state = useRelayAccess(() => async () => answers[reads++] ?? 'pending')
+    await settle()
+    expect(state()).toBe('pending')
+    await show('hidden')
+    expect(reads).toBe(1)
+    await show('visible')
+    expect(reads).toBe(2)
+    expect(state()).toBe('approved')
+    await show('hidden')
+    await show('visible')
+    expect(reads).toBe(2)
+    dispose()
+  })
+})
