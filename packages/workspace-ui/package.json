@@ -1,6 +1,6 @@
 {
   "name": "@adea-ai/workspace-ui",
-  "version": "0.170.0",
+  "version": "0.171.0",
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -751,13 +751,6 @@
       "import": "./dist/home-settings.js",
       "default": "./dist/home-settings.js"
     },
-    "./task-overview-model": {
-      "types": "./dist/task-overview-model.d.ts",
-      "solid": "./src/task-overview-model.ts",
-      "development": "./src/task-overview-model.ts",
-      "import": "./dist/task-overview-model.js",
-      "default": "./dist/task-overview-model.js"
-    },
     "./agent-view-surface": {
       "types": "./dist/agent-view-surface.d.ts",
       "solid": "./src/agent-view-surface.ts",
@@ -785,13 +778,6 @@
       "development": "./src/pending-openings.ts",
       "import": "./dist/pending-openings.js",
       "default": "./dist/pending-openings.js"
-    },
-    "./workspace-model": {
-      "types": "./dist/workspace-model.d.ts",
-      "solid": "./src/workspace-model.ts",
-      "development": "./src/workspace-model.ts",
-      "import": "./dist/workspace-model.js",
-      "default": "./dist/workspace-model.js"
     },
     "./conversation-read-state": {
       "types": "./dist/conversation-read-state.d.ts",
