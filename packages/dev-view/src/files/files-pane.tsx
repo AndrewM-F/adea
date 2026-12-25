@@ -2121,15 +2121,15 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
 function PathLabel(props: { path: string }): JSX.Element {
   const split = () => props.path.lastIndexOf('/')
   return (
-    <>
+    <span class="dev-files__path" title={props.path}>
       <span class="sr-only">{props.path}</span>
-      <span class="dev-files__path" title={props.path} aria-hidden="true">
-        <span>{props.path.slice(split() + 1)}</span>
-        <Show when={split() > 0}>
-          <span class="dev-files__path-folder">{props.path.slice(0, split())}</span>
-        </Show>
-      </span>
-    </>
+      <span aria-hidden="true">{props.path.slice(split() + 1)}</span>
+      <Show when={split() > 0}>
+        <span class="dev-files__path-folder" aria-hidden="true">
+          {props.path.slice(0, split())}
+        </span>
+      </Show>
+    </span>
   )
 }
 

@@ -329,7 +329,7 @@ function AddFolderPair(props: {
             </span>
           </div>
         </div>
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-4">
           <ToggleGroup
             variant="outline"
             size="sm"

@@ -393,9 +393,7 @@ export function SshMachineGrantsPane(props: {
     <SettingsSection title="Who can use it" help={SSH_GRANTS_HELP} aria-label="Who can use it">
       <Show
         when={props.controllers.length > 0}
-        fallback={
-          <EmptyDescription role="status">Only you can use this computer.</EmptyDescription>
-        }
+        fallback={<EmptyDescription role="status">Only you can use this machine.</EmptyDescription>}
       >
         <ul
           aria-label={`Who can use ${props.machine}`}

@@ -420,7 +420,9 @@ export function VirtualSceneMap(props: {
       data-virtual-scene-map
     >
       <header class="flex items-center gap-2 border-b px-3 py-2">
-        <h2 class="shrink-0 text-sm font-medium whitespace-nowrap">Workspace map</h2>
+        <h2 class="min-w-0 truncate text-sm font-medium" title="Workspace map">
+          Workspace map
+        </h2>
         <p class="min-w-0 flex-1 truncate text-xs text-muted-foreground" role="status">
           {coordinationCopy({
             lead: lead()?.name,

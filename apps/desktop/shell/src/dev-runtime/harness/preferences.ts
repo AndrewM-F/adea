@@ -76,7 +76,12 @@ export function createHarnessPreferenceAuthority(input: {
       .records.filter((record) => sameScope(record.scope, input.scope))
       .toSorted((left, right) => left.sortKey.localeCompare(right.sortKey))
 
-  const save = (records: readonly HarnessPreferenceRecord[]): void => store.save([...records])
+  /** Replaces this workspace's records; the file holds the others' too, and they stay. */
+  const save = (records: readonly HarnessPreferenceRecord[]): void =>
+    store.save([
+      ...store.load().records.filter((record) => !sameScope(record.scope, input.scope)),
+      ...records,
+    ])
 
   /** The synthesized Pi-first root default: present exactly when no stored
    * ENABLED global default exists and a Pi is ready (the person's own, else

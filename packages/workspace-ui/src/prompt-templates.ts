@@ -5,6 +5,8 @@
 
 import { browserStorage } from '@adea-ai/state/persisted-storage'
 
+import { onAccountStorageCleared } from './account-storage'
+
 export type PromptTemplate = Readonly<{ id: string; title: string; prompt: string }>
 
 export type PromptTemplateInput = Readonly<{ title: string; prompt: string }>
@@ -17,12 +19,22 @@ export const PROMPT_TEMPLATE_TEXT_LIMIT = 4000
 export const PROMPT_TEMPLATE_LIMIT = 24
 
 // One shared copy, because the templates reach the page from more than one bundle.
-type TemplatesState = { value: readonly PromptTemplate[] | undefined; listeners: Set<() => void> }
+type TemplatesState = {
+  value: readonly PromptTemplate[] | undefined
+  listeners: Set<() => void>
+  /** Whether other windows' changes are followed: from the first read on. */
+  following?: boolean
+}
 const STATE_KEY = Symbol.for('adea.workspace-ui.prompt-templates')
 const state: TemplatesState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
   value: undefined,
   listeners: new Set<() => void>(),
 }) as TemplatesState
+
+onAccountStorageCleared(() => {
+  state.value = undefined
+  for (const listener of state.listeners) listener()
+})
 
 /** A template's fields trimmed to their limits; `undefined` when either is empty. */
 export function cleanPromptTemplate(input: PromptTemplateInput): PromptTemplateInput | undefined {
@@ -50,8 +62,23 @@ export function normalizePromptTemplates(raw: unknown): readonly PromptTemplate[
   return Object.freeze(templates)
 }
 
+/**
+ * Drops the copy in memory when another window saves, also while nothing here shows the templates:
+ * the next change here is then made to that window's list and does not overwrite it.
+ */
+function followOtherWindows(): void {
+  if (typeof window === 'undefined' || state.following) return
+  state.following = true
+  window.addEventListener('storage', (event) => {
+    if (event.key !== PROMPT_TEMPLATES_STORAGE_KEY) return
+    state.value = undefined
+    for (const listener of state.listeners) listener()
+  })
+}
+
 /** The saved templates, in the person's order. */
 export function promptTemplates(): readonly PromptTemplate[] {
+  followOtherWindows()
   if (state.value === undefined) {
     let raw: unknown = []
     try {
@@ -121,15 +148,7 @@ export function movePromptTemplate(id: string, offset: -1 | 1): void {
 
 /** Calls `listener` after the templates change, here or in another window; returns the way to stop. */
 export function subscribePromptTemplates(listener: () => void): () => void {
+  followOtherWindows()
   state.listeners.add(listener)
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== PROMPT_TEMPLATES_STORAGE_KEY) return
-    state.value = undefined
-    listener()
-  }
-  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
-  return () => {
-    state.listeners.delete(listener)
-    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage)
-  }
+  return () => state.listeners.delete(listener)
 }

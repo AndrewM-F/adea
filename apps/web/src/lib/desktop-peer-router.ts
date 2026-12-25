@@ -713,7 +713,7 @@ export function createPeerRouter(input: {
             fail({
               code: 'remote_unavailable',
               retryable: false,
-              message: 'Adea could not confirm whether the keystrokes reached the terminal.',
+              message: 'ADEA could not confirm whether the keystrokes reached the terminal.',
             })
           } finally {
             pending -= bytes.byteLength

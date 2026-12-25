@@ -147,7 +147,7 @@ export function RoamDocuments(props: {
                 </Show>
               </div>
             </Show>
-            <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3">
+            <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3 first:pt-3">
               <Show
                 when={list() !== undefined || problem()}
                 fallback={<LoadingSkeleton label="Loading documents" count={3} />}

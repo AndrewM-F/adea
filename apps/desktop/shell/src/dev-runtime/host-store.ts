@@ -18,12 +18,12 @@ import {
   renameSync,
   unlinkSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { Database } from 'bun:sqlite'
 
+import { writeFullySync } from '../durable-file'
 import { DevAuthorityError } from './authority'
 
 export type StoreEnvelope<T> = Readonly<{
@@ -31,6 +31,29 @@ export type StoreEnvelope<T> = Readonly<{
   savedAt: string
   records: ReadonlyArray<T>
 }>
+
+/**
+ * Writes and flushes the whole of `value` to a new owner-only file, or removes it and throws: a
+ * cut-off copy must never replace the stored file.
+ */
+function writeTemporary(temporary: string, value: string): void {
+  const handle = openSync(temporary, 'wx', 0o600)
+  try {
+    try {
+      writeFullySync(handle, Buffer.from(value, 'utf8'))
+      fsyncSync(handle)
+    } finally {
+      closeSync(handle)
+    }
+  } catch (error) {
+    try {
+      unlinkSync(temporary)
+    } catch {
+      // The write's own error is what matters.
+    }
+    throw error
+  }
+}
 
 export function createDurableJsonStore<T>(options: {
   file: string
@@ -103,13 +126,7 @@ export function createDurableJsonStore<T>(options: {
       records,
     }
     const temporary = `${file}.tmp-${process.pid}-${Date.now()}`
-    const handle = openSync(temporary, 'wx', 0o600)
-    try {
-      writeSync(handle, JSON.stringify(envelope))
-      fsyncSync(handle)
-    } finally {
-      closeSync(handle)
-    }
+    writeTemporary(temporary, JSON.stringify(envelope))
     renameSync(temporary, file)
     memo = undefined
     // Persist the rename itself so a crash cannot resurrect the old store.
@@ -255,13 +272,7 @@ export function writeOwnerOnlyAtomic(file: string, value: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   chmodSync(directory, 0o700)
   const temporary = `${file}.tmp-${process.pid}-${Date.now()}`
-  const handle = openSync(temporary, 'wx', 0o600)
-  try {
-    writeSync(handle, value)
-    fsyncSync(handle)
-  } finally {
-    closeSync(handle)
-  }
+  writeTemporary(temporary, value)
   renameSync(temporary, file)
   chmodSync(file, 0o600)
   try {

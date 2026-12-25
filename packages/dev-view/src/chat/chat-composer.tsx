@@ -73,6 +73,9 @@ export type ChatDraftChange = (
   expectedRevision?: number
 ) => void
 
+/** The queue refused a message and says why itself: the draft stays, and nothing more is shown. */
+class QueueRefusal extends Error {}
+
 export type ChatComposerProps = Readonly<{
   conversation: ChatConversation
   /** What the producer reported about the context window; absent draws no trigger. */
@@ -490,13 +493,14 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
   }
   // Queueing resolves to false when the host or a local limit refused it; the draft then stays
-  // as typed and the reason the queue gave is shown, instead of reporting a send.
+  // as typed. The queue shows the reason it gave (`ChatFollowUps`), so only a refusal without one
+  // is worded here.
   const queueMessage = (): ((text: string) => Promise<void>) | undefined => {
     const binding = props.followUps
     if (!binding || !followUpsReady(binding)) return undefined
     return async (text) => {
       if (await binding.enqueue(text)) return
-      throw new Error(binding.view().notice?.message ?? 'Message could not be queued.')
+      throw binding.view().notice ? new QueueRefusal() : new Error('Message could not be queued.')
     }
   }
   const queueUnavailable = () => !followUpsReady(props.followUps)
@@ -568,7 +572,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         )
       }
     } catch (error) {
-      if (isCurrentSend())
+      if (isCurrentSend() && !(error instanceof QueueRefusal))
         setSendStatus(error instanceof Error ? error.message : 'Message could not be sent.')
     } finally {
       finishSend()

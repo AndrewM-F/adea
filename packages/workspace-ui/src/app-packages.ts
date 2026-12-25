@@ -322,11 +322,11 @@ export function appPackageFailureCopy(code: string): string {
     case 'already_installed':
       return 'An app with this id is already installed.'
     case 'app_revoked':
-      return 'Adea has blocked this app. Nothing was installed.'
+      return 'ADEA has blocked this app. Nothing was installed.'
     case 'link_invalid':
       return 'Use an https link to a catalog (.json) or an app package (.tar.gz).'
     case 'folder_invalid':
-      return "That folder isn't an Adea app. It needs an adea-app.json."
+      return "That folder isn't an ADEA app. It needs an adea-app.json."
     case 'staged_expired':
       return 'This took too long. Add the app again.'
     case 'not_installed':
@@ -356,7 +356,7 @@ export function appPackageFailureCopy(code: string): string {
       return "The download didn't match the app list. Nothing was installed."
     case 'archive_invalid':
     case 'manifest_invalid':
-      return "This isn't a valid Adea app package. Nothing was installed."
+      return "This isn't a valid ADEA app package. Nothing was installed."
     case 'too_large':
       return 'This app is larger than ADEA allows. Nothing was installed.'
     case 'blocked_by_policy':

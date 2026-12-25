@@ -128,6 +128,7 @@ export const remoteWords = {
   github: {
     section: 'Pull request',
     noun: 'pull request',
+    mark: '#',
     create: 'Create draft PR',
     createLong: 'Create draft pull request',
     update: 'Update branch',
@@ -136,6 +137,7 @@ export const remoteWords = {
   gitlab: {
     section: 'Merge request',
     noun: 'merge request',
+    mark: '!',
     create: 'Create draft MR',
     createLong: 'Create draft merge request',
     update: 'Rebase branch',

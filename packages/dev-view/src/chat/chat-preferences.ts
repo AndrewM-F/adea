@@ -16,8 +16,8 @@ import { createDevicePreference } from '@adea-ai/state/persisted-storage'
  *   opens on demand; plans, test results, file changes and approvals still show, because they are
  *   results the reader acts on. The Agent view's default.
  * - `standard`: the answer with its work as titled steps, each closed; reasoning folds away.
- * - `detailed`: every step open with its input and output, and reasoning shown. The Dev chat's
- *   default.
+ * - `detailed`: every step on its own line; a failed step and the command still running open by
+ *   themselves, and reasoning shows. The Dev chat's default.
  */
 export type OutputDetail = 'minimal' | 'standard' | 'detailed'
 

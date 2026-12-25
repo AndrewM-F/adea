@@ -589,8 +589,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // selected session changes so one session's actions never leak into
   // another's.
   // The session's lifecycle stays `active` while its run waits for the next message, so the
-  // host's own run state decides whether the "working" line shows.
+  // host's own run state decides whether the "working" line and Stop show.
   const [runWaiting, setRunWaiting] = createSignal(false)
+  // The run holds its turn for an approval: it waits on the person, and Stop still ends it.
+  const [runAwaitingApproval, setRunAwaitingApproval] = createSignal(false)
   // A run that ended on its own (its terminal's process exited, or went with the app) leaves the
   // lifecycle `active`: chat follows the run's end, read from the session's own end facts or from
   // the host's run state, not the lifecycle.
@@ -599,7 +601,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     () => runStateEnded() || sessionRunEnded(transcript().events, runIdentity())
   )
   const busy = () => lifecycle() === 'active' && !runEnded()
-  const activeTurn = () => (followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy())
+  const activeTurn = () =>
+    followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : responding()
   // A structured run with no message handed to it yet (Start again) has nothing to work on: it
   // is waiting for the person, so the transcript never says it is working or responding.
   const awaitingFirstMessage = createMemo(() =>
@@ -703,6 +706,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     ({ model, runtimeSessionId }) => {
       if (!model?.runState) {
         setRunWaiting(false)
+        setRunAwaitingApproval(false)
         setRunStateEnded(false)
         return
       }
@@ -712,6 +716,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
         .then((state) => {
           if (!current) return
           setRunWaiting(state === 'awaiting_input')
+          setRunAwaitingApproval(state === 'awaiting_approval')
           setRunStateEnded(state !== undefined && ENDED_RUN_STATES.has(state))
         })
         .catch(() => undefined)
@@ -1454,7 +1459,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 onReplyPainted={rendererFirstReply.painted}
                 running={followsLog() ? logTurnOpen() && !cliQuestion() : responding()}
                 detail={detail()}
-                awaitingApproval={props.awaitingApproval}
+                awaitingApproval={props.awaitingApproval || runAwaitingApproval()}
                 onResolveApproval={resolveApproval()}
                 onResolveQuestion={props.onResolveQuestion}
                 onForkFromTurn={agentActions.available() ? agentActions.forkFromTurn : undefined}

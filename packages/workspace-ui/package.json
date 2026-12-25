@@ -618,6 +618,13 @@
       "import": "./dist/use-workspace-persistence.js",
       "default": "./dist/use-workspace-persistence.js"
     },
+    "./workspace-model": {
+      "types": "./dist/workspace-model.d.ts",
+      "solid": "./src/workspace-model.ts",
+      "development": "./src/workspace-model.ts",
+      "import": "./dist/workspace-model.js",
+      "default": "./dist/workspace-model.js"
+    },
     "./direct-session-model": {
       "types": "./dist/direct-session-model.d.ts",
       "solid": "./src/direct-session-model.ts",

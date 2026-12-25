@@ -2510,7 +2510,7 @@ function RemoteBody(props: { remote: ReturnType<typeof createRemote> }): JSX.Ele
               })()}
             >
               <span class="dev-sc__row-name">
-                #{pr().number} {truncateUntrusted(pr().title)}
+                {`${remote.words().mark}${pr().number}`} {truncateUntrusted(pr().title)}
               </span>
               <span class="dev-sc__row-dir">
                 {pullRequestStateLabel(pr())}

@@ -641,7 +641,7 @@ export function createPeerDevRuntimeHost(input: {
       return devRefusal(
         request,
         'stale_generation',
-        'Refresh the Sandbox session with a current Adea client.'
+        'Refresh the Sandbox session with a current ADEA client.'
       )
     const sessionResourceRead = isPeerSessionResourceRead(request.operation)
     if (sessionResourceRead) {

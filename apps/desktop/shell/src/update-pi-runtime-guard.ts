@@ -34,8 +34,8 @@ export function piRuntimeHold(
   const outcome =
     'so it was not installed. Nothing changed; keep this version until a newer one is out.'
   return targetRuntime
-    ? `Adea ${version} can't open your agent data (it runs Pi ${targetRuntime}; your data needs Pi ${storeRuntime}), ${outcome}`
-    : `Adea ${version} doesn't say whether it can open your agent data (it needs Pi ${storeRuntime}), ${outcome}`
+    ? `ADEA ${version} can't open your agent data (it runs Pi ${targetRuntime}; your data needs Pi ${storeRuntime}), ${outcome}`
+    : `ADEA ${version} doesn't say whether it can open your agent data (it needs Pi ${storeRuntime}), ${outcome}`
 }
 
 /**
@@ -88,7 +88,7 @@ export function guardPiRuntimeUpdates(
             return {
               ...(await updater.status()),
               phase: 'failed',
-              error: `Adea couldn't check whether ${request.expectedVersion} can open your agent data, so it was not installed. Check your connection and try again.`,
+              error: `ADEA couldn't check whether ${request.expectedVersion} can open your agent data, so it was not installed. Check your connection and try again.`,
               restart_required: false,
             }
           }

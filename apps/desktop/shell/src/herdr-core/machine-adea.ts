@@ -67,7 +67,7 @@ f=$(mktemp "\${TMPDIR:-/tmp}/adea-install.XXXXXX")
 trap 'rm -f "$f"' EXIT
 if command -v curl >/dev/null 2>&1; then curl -fsSL ${INSTALLER_URL} -o "$f"
 elif command -v wget >/dev/null 2>&1; then wget -qO "$f" ${INSTALLER_URL}
-else echo "curl or wget is needed to install Adea" >&2; exit 3; fi
+else echo "curl or wget is needed to install ADEA" >&2; exit 3; fi
 ADEA_INSTALL="$1" ADEA_NO_LAUNCH=1 sh "$f"
 `
 
@@ -114,7 +114,7 @@ $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $env:ADEA_INSTALL = 'server'
 if (-not (Test-Path (Join-Path $env:SystemRoot 'System32/tar.exe'))) {
-  throw 'Adea Server requires Windows tar.exe (Windows 10 version 1803 or later).'
+  throw 'ADEA Server requires Windows tar.exe (Windows 10 version 1803 or later).'
 }
 $installer = (Invoke-WebRequest -UseBasicParsing -Uri '${WINDOWS_INSTALLER_URL}').Content
 & ([ScriptBlock]::Create($installer))
@@ -133,7 +133,7 @@ function powershellArgv(script: string): readonly string[] {
 function windowsAdeaArgv(args: readonly string[], hasInput: boolean): readonly string[] {
   // Only command words, options and a validated workspace UUID reach the Windows command shim.
   if (!args.every((arg) => /^[a-z0-9=-]+$/i.test(arg)))
-    throw new MachineAdeaError('invalid', 'unsupported Windows Adea command argument')
+    throw new MachineAdeaError('invalid', 'unsupported Windows ADEA command argument')
   return powershellArgv(`
 ${WINDOWS_ADEA}
 if (-not $launcher) { exit 127 }
@@ -268,7 +268,7 @@ export type MachineAdea = {
 }
 
 const UNSUPPORTED =
-  'SSH setup requires Linux, macOS, or Windows x64 with PowerShell. Install Adea on the machine manually.'
+  'SSH setup requires Linux, macOS, or Windows x64 with PowerShell. Install ADEA on the machine manually.'
 
 function cannotStart(error: unknown, program: string) {
   return (
@@ -363,9 +363,9 @@ export function createMachineAdea(input: {
     const argv = os === 'windows' ? windowsAdeaArgv(args, stdin !== undefined) : adeaArgv(args)
     const result = await exec(machine, argv, timeoutSeconds, stdin)
     if (result.code === 127)
-      throw new MachineAdeaError('not_installed', `Adea is not installed on ${machine}`)
+      throw new MachineAdeaError('not_installed', `ADEA is not installed on ${machine}`)
     if (usageRefusal(result))
-      throw new MachineAdeaError('needs_update', `Update Adea on ${machine} first`)
+      throw new MachineAdeaError('needs_update', `Update ADEA on ${machine} first`)
     return result
   }
 
@@ -379,7 +379,7 @@ export function createMachineAdea(input: {
     if (result.code !== 0)
       throw new MachineAdeaError(
         'failed',
-        stdin === undefined ? reasonOf(result) : 'Adea sign-in did not finish. Start sign-in again.'
+        stdin === undefined ? reasonOf(result) : 'ADEA sign-in did not finish. Start sign-in again.'
       )
     return result
   }
@@ -412,12 +412,12 @@ export function createMachineAdea(input: {
 
     async install({ machine, install }) {
       if (install !== 'server' && install !== 'desktop')
-        throw new MachineAdeaError('invalid', 'choose Adea Server or Adea Desktop')
+        throw new MachineAdeaError('invalid', 'choose ADEA Server or ADEA Desktop')
       const { os } = await platform(machine)
       if (os === 'windows' && install === 'desktop')
         throw new MachineAdeaError(
           'unsupported',
-          'SSH can install Adea Server on Windows. Open the Adea Desktop installer on the machine to install the app.'
+          'SSH can install ADEA Server on Windows. Open the ADEA Desktop installer on the machine to install the app.'
         )
       const argv =
         os === 'windows'
@@ -430,7 +430,7 @@ export function createMachineAdea(input: {
       if (install === 'desktop')
         return {
           ...(found.version ? { version: found.version } : {}),
-          note: `Open Adea on ${machine} to finish.`,
+          note: `Open ADEA on ${machine} to finish.`,
         }
       if (!found.adea) throw new MachineAdeaError('failed', 'the installer did not install adea')
       return found.version ? { version: found.version } : {}
@@ -456,7 +456,7 @@ export function createMachineAdea(input: {
 
     async service({ machine, connect, listen, install }) {
       if (connect !== 'account' && connect !== 'direct')
-        throw new MachineAdeaError('invalid', 'choose Adea Connect or Direct pair')
+        throw new MachineAdeaError('invalid', 'choose ADEA Connect or Direct pair')
       const directFlags =
         connect === 'direct'
           ? [
@@ -519,7 +519,7 @@ export function createMachineAdea(input: {
     if (busy.has(machine))
       throw new MachineAdeaError(
         'busy',
-        `Another Adea setup or service change is running on ${machine}`
+        `Another ADEA setup or service change is running on ${machine}`
       )
     busy.add(machine)
     try {

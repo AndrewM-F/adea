@@ -149,6 +149,7 @@
 
 /* A path on one line: the file's name first, then its folder, which gives way long before it. */
 .dev-files__path {
+  position: relative;
   display: flex;
   min-width: 0;
   align-items: baseline;
@@ -165,6 +166,11 @@
   color: var(--muted-foreground);
   font-size: var(--text-2xs);
   font-weight: 400;
+}
+
+/* Search results use the code size, which does not follow the interface text. */
+.dev-files__search-path .dev-files__path-folder {
+  font-size: inherit;
 }
 
 .dev-files__badge {
@@ -925,7 +931,6 @@
 }
 
 .dev-files__search-path {
-  position: relative;
   min-width: 0;
   color: var(--muted-foreground);
   font-family: var(--font-code, var(--font-mono));

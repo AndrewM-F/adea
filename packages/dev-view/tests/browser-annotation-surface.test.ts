@@ -177,6 +177,7 @@ describe('request binding', () => {
 describe('speech', () => {
   test('the draft announcement describes geometry or anchor', () => {
     expect(describeDraft(undefined)).toMatch(/No region/)
+    expect(describeDraft(undefined, 'note')).toBe('No note placed yet.')
     expect(describeDraft({ kind: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 })).toMatch(
       /10,20 — 30 by 40 percent/
     )

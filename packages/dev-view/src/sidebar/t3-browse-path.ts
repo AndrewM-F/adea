@@ -30,7 +30,9 @@
  *
  * Changes from upstream: the functions the picker uses, gathered into one
  * dependency-free module (no Effect); relative (`./`) browsing is dropped
- * because the picker has no current project to resolve it against.
+ * because the picker has no current project to resolve it against; a Windows path is browsed
+ * whatever this computer runs, because the folder can be on another machine (the host that lists
+ * it refuses one it cannot have).
  */
 
 /** One directory a `dev.project.browse` reply lists. */
@@ -46,10 +48,6 @@ function isUncPath(value: string): boolean {
 
 function isWindowsAbsolutePath(value: string): boolean {
   return isUncPath(value) || isWindowsDrivePath(value)
-}
-
-const isWindowsPlatform = (platform: string): boolean => {
-  return /^win(dows)?/i.test(platform)
 }
 
 function isRootPath(value: string): boolean {
@@ -134,15 +132,6 @@ function splitAbsolutePath(value: string): {
   return null
 }
 
-function isFilesystemBrowseQuery(value: string, platform = ''): boolean {
-  const allowWindowsPaths = isWindowsPlatform(platform)
-  return (
-    value.startsWith('/') ||
-    value.startsWith('~/') ||
-    (allowWindowsPaths && isWindowsAbsolutePath(value))
-  )
-}
-
 export function inferProjectTitleFromPath(value: string): string {
   const normalized = normalizeProjectPathForDispatch(value)
   const absolutePath = splitAbsolutePath(normalized)
@@ -194,8 +183,8 @@ function canNavigateUp(currentPath: string): boolean {
   return hasTrailingPathSeparator(currentPath) && getBrowseParentPath(currentPath) !== null
 }
 
-export function getFilesystemBrowsePath(query: string, platform = '', enabled = true) {
-  const isBrowsing = enabled && isFilesystemBrowseQuery(query, platform)
+export function getFilesystemBrowsePath(query: string, enabled = true) {
+  const isBrowsing = enabled && isHostPath(query)
   const directoryPath = isBrowsing ? getBrowseDirectoryPath(query) : ''
   const filterQuery =
     isBrowsing && !hasTrailingPathSeparator(query) ? getBrowseLeafPathSegment(query) : ''

@@ -213,6 +213,8 @@ export function createHarnessShellWatcher(input: {
   command: string
   write: (text: string) => void
   onEnded: (exitCode: number | null) => void
+  /** An earlier app process typed the command: nothing is typed, only its end is awaited. */
+  typed?: boolean
   /**
    * Every verified event, in stream order: the host keeps the shell's state (the command running
    * now among it) from these while no pane is attached, so a pane attaching later is told.
@@ -229,9 +231,9 @@ export function createHarnessShellWatcher(input: {
       const timer = setTimeout(callback, ms)
       return () => clearTimeout(timer)
     })
-  let stage: 'waiting' | 'typed' | 'running' | 'done' = 'waiting'
+  let stage: 'waiting' | 'typed' | 'running' | 'done' = input.typed ? 'typed' : 'waiting'
   /** Typed at a prompt the wrapper reported, so what the shell says next is about this command. */
-  let atPrompt = false
+  let atPrompt = input.typed === true
   /** The shell has begun drawing another prompt since. */
   let nextPrompt = false
   const type = (prompted = false) => {
@@ -241,7 +243,9 @@ export function createHarnessShellWatcher(input: {
     cancelReady()
     input.write(`${input.command}\r`)
   }
-  let cancelReady = setTimer(() => type(), input.readyTimeoutMs ?? HARNESS_SHELL_READY_TIMEOUT_MS)
+  let cancelReady = input.typed
+    ? () => undefined
+    : setTimer(() => type(), input.readyTimeoutMs ?? HARNESS_SHELL_READY_TIMEOUT_MS)
   let wrapped = false
   const filter = createShellEventFilter(input.key, (event) => {
     input.onEvent?.(event)

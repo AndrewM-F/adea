@@ -296,6 +296,17 @@ describe('merge dock', () => {
     expect(dock(view({ draft: true })).merge.helper).toContain('ready for review')
   })
 
+  test('a GitLab request is a merge request in every reason', () => {
+    const id = 'gl:acme/widgets!7'
+    expect(dock(view({ id, draft: true })).merge.helper).toBe(
+      'Mark the merge request ready for review first.'
+    )
+    expect(dock(view({ id, state: 'merged' })).merge.helper).toBe('This merge request is merged.')
+    expect(dock(view({ id, state: 'closed' })).merge.helper).toBe(
+      'Reopen the merge request to merge it.'
+    )
+  })
+
   test('behind branches can update and the review row knows the author', () => {
     const behind = dock(view({ mergeState: 'behind', behindBy: 5, reviewDecision: 'approved' }))
     expect(behind.branch).toMatchObject({ label: '5 commits behind main', canUpdate: true })

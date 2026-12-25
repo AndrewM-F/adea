@@ -84,7 +84,7 @@ export function messagesToDeliver(
 function groupAuthor(entry: OpenedMessage, ownerUserId: string, agents: Names): string {
   if (entry.sender.kind === 'agent') return agents.get(entry.sender.agentId)?.name ?? 'Agent'
   if (entry.sender.kind === 'user' && entry.sender.userId === ownerUserId) return 'Person'
-  return entry.sender.kind === 'user' ? 'Coworker' : 'Adea'
+  return entry.sender.kind === 'user' ? 'Coworker' : 'ADEA'
 }
 
 /** What came before `message` in its page, as the agent is shown it; `author` names who, in a group. */

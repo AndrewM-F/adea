@@ -4,7 +4,7 @@ import type { RoamSessionOps, RoamSessionRow } from '@adea-ai/types/roam/session
 import { createEffect, createMemo, createSignal } from 'solid-js'
 
 import type { HomeApproval, HomeRow } from '../home-widget-kit'
-import { requestSubject, requestTitle } from './request-model'
+import { requestSubject, requestTitle } from './request-text'
 import { followRoamOp } from './session-follow'
 
 /**

@@ -28,7 +28,7 @@ import {
   viewerReviewedHead,
   type Facet,
 } from './status'
-import type { ProviderCapabilities, PullRequestView } from './types'
+import { termsOf, type ProviderCapabilities, type PullRequestView } from './types'
 
 type MergeControl =
   | Readonly<{ kind: 'merge_now'; label: string; helper: string }>
@@ -149,11 +149,12 @@ function mergeControl(
   conflicts: boolean,
   behind: boolean
 ): MergeControl {
+  const noun = termsOf(pr.id).noun
   const verb = method ? mergeVerb[method] : 'Merge'
   if (pr.state === 'merged')
-    return { kind: 'disabled', label: 'Merged', helper: 'This pull request is merged.' }
+    return { kind: 'disabled', label: 'Merged', helper: `This ${noun} is merged.` }
   if (pr.state === 'closed')
-    return { kind: 'disabled', label: verb, helper: 'Reopen the pull request to merge it.' }
+    return { kind: 'disabled', label: verb, helper: `Reopen the ${noun} to merge it.` }
   if (method === undefined)
     return { kind: 'disabled', label: 'Merge', helper: 'The repository allows no merge method.' }
   if (pr.autoMerge)
@@ -168,7 +169,7 @@ function mergeControl(
     return {
       kind: 'disabled',
       label: verb,
-      helper: 'Mark the pull request ready for review first.',
+      helper: `Mark the ${noun} ready for review first.`,
     }
   if (conflicts)
     return { kind: 'disabled', label: verb, helper: 'Resolve the conflicts with the base first.' }

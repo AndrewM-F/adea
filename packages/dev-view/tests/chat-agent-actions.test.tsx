@@ -209,7 +209,11 @@ test('a conversation a handoff made says where it came from', async () => {
     sourceSessionId: 'session-a',
     sourceGeneration: 2,
     sourceTitle: 'Cache work',
-    sourceAgent: { installationId: 'claude-1', harness: 'Claude Code' },
+    sourceAgent: {
+      installationId: 'claude-1',
+      harness: 'Claude Code',
+      modelId: 'claude-opus-5-5',
+    },
     targetAgent: { installationId: 'codex-1', harness: 'Codex' },
     forkTurnNumber: 1,
     targetSessionId: 'session-forked',
@@ -224,7 +228,9 @@ test('a conversation a handoff made says where it came from', async () => {
     await flush()
     const marker = view.host.querySelector('[data-chat-continuity="portable_handoff"]')
     expect(marker?.textContent).toContain('Forked from “Cache work” at turn 1')
-    expect(marker?.textContent).toContain('Context handoff from Claude Code to Codex')
+    expect(marker?.textContent).toContain(
+      'Context handoff from Claude Code · Claude Opus 5.5 to Codex'
+    )
     expect(marker?.textContent).toContain('1 reasoning summary (never handed off)')
   } finally {
     view.dispose()

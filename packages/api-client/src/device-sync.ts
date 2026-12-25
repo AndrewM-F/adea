@@ -691,6 +691,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     const rejected: RejectedSyncEntry[] = []
     const sealed: StoredSyncEntry[] = []
     let cursor = from
+    let ring = keyring
     for (;;) {
       let page
       try {
@@ -702,7 +703,12 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       if (page.headSeq < floor) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
       assertSyncLogContiguous(cursor, page.entries, page.headSeq)
       see(page.entries)
-      const opened = await openInOrder(page.entries, keyring, cursor)
+      // Adea appends only what a key of its keyring signed, so an author this one lacks was
+      // approved since it was read. Refused, the entry would be passed and never read again.
+      const known = new Set(ring.entries.map((entry) => entry.senderKeyId))
+      if (page.entries.some((entry) => !known.has(entry.authorKeyId)))
+        ring = await options.keyring()
+      const opened = await openInOrder(page.entries, ring, cursor)
       entries.push(...opened.entries)
       rejected.push(...opened.rejected)
       sealed.push(...opened.read)

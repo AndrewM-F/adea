@@ -405,6 +405,7 @@ describe('the Usage host', () => {
     for (const row of result.observations) {
       expect(row.confidence).toBe('estimated')
       expect(row.unit).toBe('tokens')
+      expect(row.accountLabel).toBe('Last 30 days')
     }
     expect(usage.adapter.source).toBe('local_transcript_estimate')
   })

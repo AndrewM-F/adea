@@ -35,6 +35,7 @@ function Harness() {
     new Promise((resolve) => {
       resolveLatest = resolve
     })
+  // A turn that never reached a machine looks for an earlier turn still waiting on the person: none here.
   client.getChannelLeadTurns = async () => ({ leadTurns: [current] })
   client.getLeadTurnStatus = async () => ({ leadTurn: current })
   client.getLeadTurnProgress = async () => ({ leadTurn: current, events: [], nextSequence: 0 })

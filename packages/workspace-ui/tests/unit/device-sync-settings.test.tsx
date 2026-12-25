@@ -228,7 +228,7 @@ describe('device sync settings', () => {
 
   test('on the web it shows a read-only note and no controls', () => {
     const container = mount(() => <DeviceSyncSettings />)
-    expect(text(container)).toContain('Runs in Adea Desktop')
+    expect(text(container)).toContain('Runs in ADEA Desktop')
     expect(text(container)).toContain('Encrypted on your machines')
     expect(container.querySelector('input')).toBeNull()
     // The only buttons are the help icons, which read the note aloud.
@@ -241,7 +241,7 @@ describe('device sync settings', () => {
     const desktop = mount(panel({ deviceSync: service }))
     await waitFor(() => badge(desktop) === 'Up to date', 'the desktop panel')
     const web = mount(panel())
-    expect(text(web)).toContain('Runs in Adea Desktop')
+    expect(text(web)).toContain('Runs in ADEA Desktop')
     expect(web.querySelector('input')).toBeNull()
   })
 

@@ -54,5 +54,5 @@ export function payerConflict(
   lead: SelectableModel | null | undefined
 ): string | null {
   if (!payer || !lead || lead.fundingSource === payer) return null
-  return `${lead.choice.providerModel} is paid with ${FUNDING_LABELS[lead.fundingSource].toLowerCase()}, so Adea will refuse to prepare this turn. Pick a model paid with ${FUNDING_LABELS[payer].toLowerCase()}.`
+  return `${lead.choice.providerModel} is paid with ${FUNDING_LABELS[lead.fundingSource].toLowerCase()}, so ADEA will refuse to prepare this turn. Pick a model paid with ${FUNDING_LABELS[payer].toLowerCase()}.`
 }

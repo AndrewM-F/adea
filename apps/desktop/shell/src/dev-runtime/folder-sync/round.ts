@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 
 import {
   FOLDER_SYNC_ISSUES_MAX,
+  FOLDER_SYNC_MAX_FILE_BYTES,
   FOLDER_SYNC_WRITE_BYTES,
   folderSyncConflictPath,
   type FolderSyncActiveMode,
@@ -65,6 +66,35 @@ async function transfer(
     }
   }
   return upload
+}
+
+const foldName = (path: string) => path.normalize('NFC').toLowerCase()
+/** An end's listed names without case, made once a round and only when it has a delete. */
+const foldedNames = (listed: ReadonlyMap<string, FileFacts>) => {
+  let names: Set<string> | undefined
+  return () => (names ??= new Set([...listed.keys()].map(foldName)))
+}
+
+/**
+ * Whether a file an end no longer lists is really gone there. A file that became ignored, or sits
+ * in a folder that cannot be read right now, is not listed either, and is not a deletion. Reading
+ * at the largest offset moves no content: only a missing file answers `not_found`. A name listed
+ * again in another case is a rename: a disk that ignores case still answers for the old one.
+ */
+async function isGone(
+  end: SyncEndpoint,
+  names: () => ReadonlySet<string>,
+  path: string,
+  sha256: string
+): Promise<boolean> {
+  if (names().has(foldName(path))) return true
+  try {
+    await end.read({ path, sha256 }, FOLDER_SYNC_MAX_FILE_BYTES)
+    return false
+  } catch (error) {
+    if (error instanceof FolderSyncError) return error.code === 'not_found'
+    throw error
+  }
 }
 
 export async function runRound(input: {
@@ -136,6 +166,8 @@ export async function runRound(input: {
   const files = new Map<string, BaseFacts>(Object.entries(input.base.files))
   const localFacts = factsOf(local)
   const remoteFacts = factsOf(remote)
+  const localNames = foldedNames(localFacts)
+  const remoteNames = foldedNames(remoteFacts)
   const steps = planSync({ base: files, local: localFacts, remote: remoteFacts, skip: tooLarge })
   const keep = (path: string, facts?: FileFacts | BaseFacts) => {
     if (facts) files.set(path, { h: facts.h, ...(facts.x ? { x: true } : {}) })
@@ -189,11 +221,13 @@ export async function runRound(input: {
           moved++
           break
         case 'delete_remote':
+          if (!(await isGone(input.local, localNames, step.path, step.remote.h))) break
           await input.remote.remove(step.path, step.remote.h)
           keep(step.path)
           moved++
           break
         case 'delete_local':
+          if (!(await isGone(input.remote, remoteNames, step.path, step.local.h))) break
           await input.local.remove(step.path, step.local.h)
           keep(step.path)
           moved++

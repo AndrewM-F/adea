@@ -440,10 +440,12 @@ function NewConversationMenu(props: {
                 onSelect={() => props.onStart(agent().id)}
               >
                 <AgentAvatarMark src={agentAvatarSrc(agent())} class="size-4 shrink-0" />
-                <span class="truncate">{agent().name}</span>
+                <span class="max-w-64 truncate" title={agent().name}>
+                  {agent().name}
+                </span>
                 <Show when={index() === 0}>
-                  <span class="ps-2 text-xs text-muted-foreground">Default</span>
-                  <Check class="ms-auto size-4" aria-hidden="true" />
+                  <span class="shrink-0 ps-2 text-xs text-muted-foreground">Default</span>
+                  <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
                 </Show>
               </DropdownMenuItem>
             )}

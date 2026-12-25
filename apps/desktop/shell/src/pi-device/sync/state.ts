@@ -49,6 +49,8 @@ export type SyncedItem = {
 
 export type PiSyncState = {
   version: 1
+  /** The real folder the items' files are in. Missing on older state, and once it was left. */
+  root?: string
   /** The highest log seq applied; a log head below it is a rollback. */
   cursor: number
   hlc?: SyncHlc
@@ -86,6 +88,27 @@ export function readPiSyncState(path: string): PiSyncState {
   )
     throw new Error('SYNC_STATE_INVALID')
   return value
+}
+
+/**
+ * Forgets where each item's file was, for a folder that is gone or no longer the synced one. What
+ * the log says of the items stays, so the next round brings every file into the new folder, takes
+ * those already there as they are, and sends no delete for the others.
+ */
+export function leaveFolder(state: PiSyncState): void {
+  delete state.root
+  for (const item of Object.values(state.items)) {
+    delete item.path
+    delete item.sha256
+    delete item.size
+    delete item.mtimeMs
+    delete item.metadata
+    delete item.entryId
+    delete item.objectId
+    delete item.dataKey
+    delete item.base
+    delete item.copies
+  }
 }
 
 /** The state file's text. */

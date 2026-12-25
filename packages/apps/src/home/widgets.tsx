@@ -14,11 +14,13 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import {
+  formatHomeClock,
   homeReminderAt,
   homeReminderDue,
   homeReminderDueLabel,
   homeReminderTime,
   HOME_REMINDER_TIMES,
+  type HomeClock,
 } from '@adea-ai/workspace-ui/home-settings'
 import {
   DoneRing,
@@ -28,6 +30,7 @@ import {
   Rows,
   ToneBar,
   toneSummary,
+  useHomeSettings,
   useNow,
 } from '@adea-ai/workspace-ui/home-widget-kit'
 import { CalendarClock, Check, ChevronRight, CircleCheck, X } from '@lucide/solid'
@@ -35,9 +38,12 @@ import { createEffect, createSignal, For, Show } from 'solid-js'
 
 import '../services'
 
-const HOME_REMINDER_TIME_OPTIONS = [
+const reminderTimeOptions = (clock: HomeClock) => [
   { value: '', label: 'Time', disabled: true },
-  ...HOME_REMINDER_TIMES.map((time) => ({ value: time, label: time })),
+  ...HOME_REMINDER_TIMES.map((time) => ({
+    value: time,
+    label: clock === '12h' ? formatHomeClock(new Date(`2026-01-01T${time}:00`), clock) : time,
+  })),
 ]
 
 const REMINDERS_KEY = 'adea:home-reminders:v1'
@@ -261,6 +267,9 @@ export function TasksWidget() {
 
 /** Reminders live on this device and are never waited on. */
 export function RemindersWidget() {
+  // Times read as Home's clock does.
+  const settings = useHomeSettings()
+  const clock = () => settings?.settings().clock ?? 'off'
   const home = useHome()
   const frame = useWidgetFrame()
   const now = useNow()
@@ -321,7 +330,9 @@ export function RemindersWidget() {
                   )
                 }
               />
-              <Show when={reminder.due ? homeReminderDueLabel(reminder.due, now()) : undefined}>
+              <Show
+                when={reminder.due ? homeReminderDueLabel(reminder.due, now(), clock()) : undefined}
+              >
                 {(due) => (
                   <span
                     title={due().label}
@@ -374,12 +385,15 @@ export function RemindersWidget() {
             size="icon-xs"
             aria-label="Due"
             tooltip={
-              draftDue() ? `Due ${homeReminderDueLabel(draftDue()!, now())?.label ?? ''}` : 'Due'
+              draftDue()
+                ? `Due ${homeReminderDueLabel(draftDue()!, now(), clock())?.label ?? ''}`
+                : 'Due'
             }
           >
             <CalendarClock aria-hidden="true" />
           </PopoverTrigger>
-          <PopoverContent class="w-fit">
+          {/* Without the caret the panel scrolls inside the room beside its button. */}
+          <PopoverContent hideArrow class="w-fit">
             <div class="flex flex-col gap-2">
               <div class="flex gap-1">
                 <Button
@@ -416,7 +430,7 @@ export function RemindersWidget() {
                 size="sm"
                 aria-label="Time"
                 value={draftDue() ? homeReminderTime(draftDue()!) : ''}
-                options={HOME_REMINDER_TIME_OPTIONS}
+                options={reminderTimeOptions(clock())}
                 onChange={(event) =>
                   setDraftDue(
                     homeReminderAt(draftDue(), now(), { time: event.currentTarget.value })

@@ -486,3 +486,28 @@ describe('where the views are', () => {
     expect(ROAM_SIDE_VIEWS.map(({ title }) => title)).toContain('Prompt')
   })
 })
+
+const invalid = (label: string) => {
+  const field = [...document.querySelectorAll('label')].find(
+    (each) => each.textContent?.trim() === label
+  )
+  return document.getElementById(field!.htmlFor)!.getAttribute('aria-invalid') === 'true'
+}
+
+test('a missing name is said at the name, not at another field', async () => {
+  const { roam, sent } = connection()
+  await mount(() => <McpServerDialog roam={roam} onClose={() => {}} />)
+  document.querySelector('form')!.requestSubmit()
+  await settle()
+  expect(document.body.textContent).toContain('Give the server a name.')
+  expect([invalid('Name'), invalid('Address')]).toEqual([true, false])
+  unmount()
+  await settle()
+  document.body.innerHTML = ''
+  await mount(() => <InstructionsDialog roam={roam} onClose={() => {}} />)
+  document.querySelector('form')!.requestSubmit()
+  await settle()
+  expect(document.body.textContent).toContain('Give the instructions a name.')
+  expect([invalid('Name'), invalid('Instructions')]).toEqual([true, false])
+  expect(sent).toEqual([])
+})

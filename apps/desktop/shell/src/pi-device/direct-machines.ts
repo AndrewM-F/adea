@@ -127,7 +127,7 @@ export function directPairLabel(name: string = hostname()): string {
     .replace(LABEL_CHARACTER, '-')
     .slice(0, 64)
     .trim()
-  return label.length > 0 ? label : 'Adea'
+  return label.length > 0 ? label : 'ADEA'
 }
 
 function seal(key: Buffer, value: unknown): string {

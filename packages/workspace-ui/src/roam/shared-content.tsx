@@ -107,6 +107,8 @@ export function RoamSharedContent(props: RoamSharedContentProps) {
             <For each={rows()} fallback={empty()}>
               {(row) => (
                 <ListRow
+                  class="w-full text-start"
+                  title={row.name}
                   leading={
                     which === 'boards' ? (
                       <PenTool aria-hidden="true" />
@@ -136,7 +138,7 @@ export function RoamSharedContent(props: RoamSharedContentProps) {
           value={tab()}
           onChange={(next) => setTab(next as Tab)}
         >
-          <div class="flex items-center gap-2 border-b border-border px-2">
+          <div class="flex flex-wrap items-center gap-x-2 border-b border-border px-2">
             <TabsList aria-label="Shared in this session">
               <TabsTrigger value="boards">Boards</TabsTrigger>
               <TabsTrigger value="widgets">Widgets</TabsTrigger>
@@ -197,8 +199,10 @@ export function RoamSharedContent(props: RoamSharedContentProps) {
             >
               <ArrowLeft aria-hidden="true" />
             </ActionButton>
-            <Heading as="h2" size="subsection">
-              <span class="line-clamp-1">{shown.name}</span>
+            <Heading as="h2" size="subsection" class="min-w-0">
+              <span class="block truncate" title={shown.name}>
+                {shown.name}
+              </span>
             </Heading>
           </div>
           <div class="min-h-0 flex-1">

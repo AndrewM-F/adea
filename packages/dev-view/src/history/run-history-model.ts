@@ -110,6 +110,19 @@ export function resumeReason(run: HarnessRun): RunHistoryRow['resumeReason'] {
   return 'non_terminal'
 }
 
+const RESUME_BLOCKED_COPY: Record<RunHistoryRow['resumeReason'], string | undefined> = {
+  available: undefined,
+  cancelled: 'Can’t resume: stopped before it recorded a conversation',
+  missing_start: 'Can’t resume: it never started',
+  non_terminal: 'Can’t resume: it hasn’t ended',
+  unknown_state: 'Can’t resume: its state is unknown',
+}
+
+/** Why a run cannot be resumed, in words; undefined for one that can. */
+export function resumeBlockedCopy(reason: RunHistoryRow['resumeReason']): string | undefined {
+  return RESUME_BLOCKED_COPY[reason]
+}
+
 function stateTone(state: HarnessRun['state']): RunHistoryRow['tone'] {
   switch (state) {
     case 'working':

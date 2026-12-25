@@ -645,6 +645,8 @@ test('a webhook secret is shown once when set or rotated, and gone after Done', 
   const first = secret()
   expect(first).toBeDefined()
   expect(panel()!.textContent).toContain('It is not shown again.')
+  // The example is whole, so its block never says it is still being written.
+  expect(panel()!.textContent).not.toContain('Generating')
   expect(container.textContent).toContain('Webhook')
   // A webhook runs only an approved version, so the automation asks for approval.
   expect(container.textContent).toContain('Needs approval')
@@ -716,6 +718,19 @@ test('a precheck and a late-run limit save and load back, and are checked (adea#
     'steps.0.continueIf',
     'schedule.expireAfterMinutes',
   ])
+})
+
+test('a saved precheck that can no longer be used stays visible in the editor', async () => {
+  const saved = automation()
+  saved.spec.steps[0] = { ...saved.spec.steps[0]!, continueIf: 'gone' }
+  const { container } = mount(service({ list: async () => [saved] }))
+  await settle()
+  container
+    .querySelectorAll('button')
+    .forEach((entry) => entry.textContent?.trim() === 'Edit' && entry.click())
+  await settle()
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="Step 1 precheck"]')!
+  expect(select.selectedOptions[0]?.textContent).toBe('Pick again: gone can’t be used')
 })
 
 test('history says why a run was skipped and how many due times it stands for', async () => {

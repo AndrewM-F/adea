@@ -63,6 +63,8 @@ type Confirm = Readonly<{
   title: string
   lines: readonly string[]
   action: string
+  /** Takes something away from the people here. */
+  destructive?: true
   run(): Promise<unknown>
 }>
 
@@ -212,7 +214,11 @@ function PlacePage(props: { roam: Roam; id: string; places: readonly RoamPlace[]
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{confirm()?.title}</AlertDialogTitle>
+            <AlertDialogTitle class="min-w-0">
+              <span class="block truncate leading-tight" title={confirm()?.title}>
+                {confirm()?.title}
+              </span>
+            </AlertDialogTitle>
             <AlertDialogDescription as="div">
               <For each={confirm()?.lines ?? []}>{(line) => <p>{line}</p>}</For>
             </AlertDialogDescription>
@@ -223,6 +229,7 @@ function PlacePage(props: { roam: Roam; id: string; places: readonly RoamPlace[]
             </AlertDialogCancel>
             <AlertDialogAction
               as={Button}
+              variant={confirm()?.destructive ? 'destructive' : 'default'}
               onClick={() => {
                 const question = confirm()
                 if (question) void change(question.run)
@@ -633,6 +640,7 @@ function OtherSection(props: PageProps & { settings: RoamPlaceSettings }) {
                       title: `Remove ${name}?`,
                       lines: ['This place and everything in it stop using it.'],
                       action: 'Remove',
+                      destructive: true,
                       run: () => props.roam.call('places.removeSetting', { place: at, thing }),
                     })
                   }}
@@ -793,6 +801,7 @@ function MoveSection(props: PageProps & { settings: RoamPlaceSettings }) {
                   title: `Archive ${name}?`,
                   lines: ['It is hidden for everyone. You can restore it from the place above.'],
                   action: 'Archive',
+                  destructive: true,
                   run: () => props.roam.call('places.archive', { place: id }),
                 })
               }}

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, normalizePath, type Plugin } from 'vite'
 import { tanstackStart } from '@tanstack/solid-start/plugin/vite'
 import tailwindcss from '@tailwindcss/postcss'
 import {
@@ -121,6 +121,34 @@ const LIVE_SSR_INLINE = [
 ]
 const clientAssets = clientAssetManifest()
 
+/**
+ * The desktop client's own route tree: every route but the `_remote` pages, Octy's phone and browser
+ * app. The shell serves only `/` to its window and nothing in the workspace links to those pages, so
+ * here they would be dead weight, and their route entries would load at startup. The tree is
+ * generated outside `src`, so the committed one (and the route types) stay whole for the web build.
+ */
+const DESKTOP_ROUTE_TREE = normalizePath(
+  fileURLToPath(new URL('./.checks/routeTree.desktop.gen.ts', import.meta.url))
+)
+const DESKTOP_ROUTES = {
+  generatedRouteTree: DESKTOP_ROUTE_TREE,
+  routeFileIgnorePattern: '^_remote(?:\\.tsx)?$',
+}
+
+/** Points the router at that tree. The live dev server (`desktop:live`) keeps the committed one. */
+function desktopRouteTree(): Plugin {
+  return {
+    name: 'adea-desktop-route-tree',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      return source === './routeTree.gen' && importer?.endsWith('/src/start/router.tsx')
+        ? DESKTOP_ROUTE_TREE
+        : null
+    },
+  }
+}
+
 const livePort = Number(process.env.ADEA_LIVE_VITE_PORT ?? 5179)
 
 /**
@@ -216,10 +244,12 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     plugins: [
+      desktopRouteTree(),
       // SPA mode prerenders the static shell the shell's local server serves;
       // the router hydrates it client-side with no server runtime.
       tanstackStart({
         srcDirectory: './src/start',
+        ...(command === 'build' ? { router: DESKTOP_ROUTES } : {}),
         spa: { enabled: true, maskPath: '/', prerender: { enabled: true, outputPath: '/index' } },
       }),
       // The workspace route mounts inside `ClientOnly`, so its modules compile without

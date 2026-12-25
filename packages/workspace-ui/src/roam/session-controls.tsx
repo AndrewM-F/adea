@@ -285,8 +285,10 @@ export function RoamLocationControl(props: {
             {(value) => (
               <DropdownMenuItem disabled>
                 <span class="flex min-w-0 flex-col">
-                  <span class="truncate">{value().folder}</span>
-                  <span class="text-muted-foreground truncate text-xs">
+                  <span class="truncate" title={value().folder}>
+                    {value().folder}
+                  </span>
+                  <span class="text-muted-foreground truncate text-xs" title={machine()?.name}>
                     {machine()?.name ?? 'Its machine is not available'}
                   </span>
                 </span>
@@ -431,15 +433,17 @@ function RoamFolderDialog(props: {
     >
       <div class="flex flex-col gap-4">
         <Show when={props.machines.length > 1}>
-          <ComposerPill
-            label="Machine"
-            value={machine()}
-            options={props.machines.map(({ id, name }) => ({ value: id, label: name }))}
-            onChange={(id) => {
-              setPath('')
-              setMachine(id)
-            }}
-          />
+          <div class="flex min-w-0">
+            <ComposerPill
+              label="Machine"
+              value={machine()}
+              options={props.machines.map(({ id, name }) => ({ value: id, label: name }))}
+              onChange={(id) => {
+                setPath('')
+                setMachine(id)
+              }}
+            />
+          </div>
         </Show>
         {/* The dialog cuts off what leaves it, so the list of folders has its room inside. */}
         <div class="min-h-72">

@@ -143,7 +143,7 @@ export function LaunchMenu(
     const entry = effectiveShortcuts().find((candidate) => candidate.id === 'dev.split-right')
     const row = entry ? shortcutRows([entry], mac ? '⌘' : 'Ctrl')[0] : undefined
     if (!row) return ''
-    return mac ? row.keys.map((key) => (key === 'Alt' ? '⌥' : key)).join('') : row.keys.join('+')
+    return row.keys.join(mac ? '' : '+')
   }
   const label = () => {
     const running = props.running
@@ -236,6 +236,25 @@ export function LaunchMenu(
               </>
             )}
           </Show>
+          {/* Above the agents: the menu's height is capped, and a long list pushed it out of sight. */}
+          <Show when={props.onNewTerminal}>
+            {(onNewTerminal) => (
+              <>
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>New terminal</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    onSelect={() => onNewTerminal()()}
+                    aria-label="New terminal"
+                    shortcut={newTerminalKeys()}
+                  >
+                    <Terminal aria-hidden="true" />
+                    Terminal
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+              </>
+            )}
+          </Show>
           <DropdownMenuGroup>
             <DropdownMenuLabel>Launch an agent</DropdownMenuLabel>
             <Show
@@ -262,9 +281,11 @@ export function LaunchMenu(
                     <HarnessMark harnessId={harness().id} name={harness().name} class="size-4" />
                     <span class="min-w-0 flex-1 truncate">{harness().name}</span>
                     {/* The one word typed to start it; the full command line is the tooltip. */}
-                    <Text variant="code" tone="muted">
-                      {launchWord(harness().command)}
-                    </Text>
+                    <span class="max-w-1/2 shrink-0 truncate">
+                      <Text variant="code" tone="muted">
+                        {launchWord(harness().command)}
+                      </Text>
+                    </span>
                   </DropdownMenuItem>
                 )}
               </For>
@@ -302,24 +323,6 @@ export function LaunchMenu(
                 More harnesses…
               </DropdownMenuItem>
             </DropdownMenuGroup>
-          </Show>
-          <Show when={props.onNewTerminal}>
-            {(onNewTerminal) => (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>New terminal</DropdownMenuLabel>
-                  <DropdownMenuItem
-                    onSelect={() => onNewTerminal()()}
-                    aria-label="New terminal"
-                    shortcut={newTerminalKeys()}
-                  >
-                    <Terminal aria-hidden="true" />
-                    Terminal
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </>
-            )}
           </Show>
         </DropdownMenuContent>
       </DropdownMenu>

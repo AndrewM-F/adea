@@ -1,7 +1,8 @@
 // When an edited file saves itself. A small controller the editor drives: it is told about each
 // edit and each loss of focus, and calls `save` when the chosen mode says so. It never saves a
 // file that has nothing to save or that is in a conflict (that needs the person's choice), and a
-// save that is still running is not started twice.
+// save that is still running is not started twice: one asked for meanwhile runs after it, so an edit
+// made while a slow save runs is written too.
 import type { EditorAutosave } from './editor-preferences'
 
 export type AutosaveScheduler = Readonly<{
@@ -37,6 +38,7 @@ export function createAutosave(options: {
   let mode = options.mode
   let pending: unknown
   let running = false
+  let again = false
 
   const cancel = () => {
     if (pending !== undefined) scheduler.clear(pending)
@@ -44,13 +46,20 @@ export function createAutosave(options: {
   }
   const run = async (): Promise<void> => {
     cancel()
-    if (running || !options.canSave()) return
+    if (running) {
+      again = true
+      return
+    }
+    if (!options.canSave()) return
     running = true
     try {
       await options.save()
     } finally {
       running = false
     }
+    if (!again) return
+    again = false
+    await run()
   }
 
   return {
@@ -66,7 +75,11 @@ export function createAutosave(options: {
     setMode(next) {
       mode = next
       if (mode !== 'delay') cancel()
+      if (mode === 'off') again = false
     },
-    dispose: cancel,
+    dispose() {
+      cancel()
+      again = false
+    },
   }
 }

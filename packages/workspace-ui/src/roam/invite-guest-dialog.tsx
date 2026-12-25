@@ -184,7 +184,9 @@ export function InviteGuestDialog(props: {
                     {(invite) => (
                       <li class="flex min-w-0 items-center gap-2">
                         <span class="flex min-w-0 flex-1 flex-col">
-                          <span class="truncate">{invite().note || 'Invite link'}</span>
+                          <span class="truncate" title={invite().note || undefined}>
+                            {invite().note || 'Invite link'}
+                          </span>
                           <Text variant="caption" tone="muted">
                             {inviteDetail(invite())}
                           </Text>

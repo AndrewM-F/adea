@@ -101,7 +101,7 @@ export function InstructionsDialog(props: {
           <FormField label="Instructions" error={problem() ?? ''}>
             <Textarea
               value={text()}
-              rows={10}
+              class="min-h-60"
               readonly={readOnly}
               onInput={(event) => setText(event.currentTarget.value)}
             />

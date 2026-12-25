@@ -35,6 +35,8 @@ export const entryFoundationGroups = [
       // Not client.tsx: the entry module stays in the entry chunk, so boot is never the entry itself
       // and the chunks that import boot never import the entry back.
       /\/apps\/web\/src\/start\/(?:routeTree\.gen\.ts|router\.tsx|search-codec\.ts)$/,
+      // The desktop build's own route tree (vite.desktop.config.ts).
+      /\/apps\/web\/\.checks\/routeTree\.desktop\.gen\.ts$/,
       BOOT_PAGE_ROUTE_MODULES,
       // The root route's own imports. Left out, they stay in the entry chunk, which imports boot
       // while boot imports them back.

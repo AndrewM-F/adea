@@ -42,7 +42,7 @@ export function RoleSelect(props: {
       optionTextValue="label"
       itemComponent={(item) => <SelectItem item={item.item}>{item.item.rawValue.label}</SelectItem>}
     >
-      <SelectTrigger class="w-28" aria-label={props.label}>
+      <SelectTrigger class="min-w-28" aria-label={props.label}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent />
@@ -68,7 +68,11 @@ export function ConfirmDialog(props: { asked: Confirmation | undefined; onClose(
         {(asked) => (
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>{asked().title}</AlertDialogTitle>
+              <AlertDialogTitle class="min-w-0">
+                <span class="block truncate leading-tight" title={asked().title}>
+                  {asked().title}
+                </span>
+              </AlertDialogTitle>
               <AlertDialogDescription>{asked().description}</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

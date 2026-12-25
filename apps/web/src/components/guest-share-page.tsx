@@ -121,103 +121,110 @@ export function GuestSharePage() {
   }
 
   return (
-    <main class="auth-shell">
-      <section class="auth-panel" aria-labelledby="guest-share-title">
-        <Switch>
-          <Match when={state() === 'loading'}>
-            <LoadingBar label="Opening the shared conversation" />
-          </Match>
-          <Match when={state() === 'ask'}>
-            <p class="auth-eyebrow">Shared from ADEA</p>
-            <Heading as="h1" size="display" id="guest-share-title">
-              A conversation was shared with you
-            </Heading>
-            <p class="auth-introduction">
-              It opens read-only, in this browser only. Once it’s open here, the link won’t open
-              anywhere else.
-            </p>
-            <Button type="button" onClick={() => void openHere()}>
-              Open shared conversation
-            </Button>
-          </Match>
-          <Match when={state() === 'gone'}>
-            <p class="auth-eyebrow">Shared from ADEA</p>
-            <Heading as="h1" size="display" id="guest-share-title">
-              This link isn’t available
-            </Heading>
-            <p class="auth-introduction">
-              It may have expired or been revoked, or it was opened in another browser. Ask the
-              person who sent it for a new link.
-            </p>
-          </Match>
-          <Match when={state() === 'unreachable'}>
-            <p class="auth-eyebrow">Shared from ADEA</p>
-            <Heading as="h1" size="display" id="guest-share-title">
-              This link could not be checked
-            </Heading>
-            <p class="auth-introduction">Check your connection, then reload the page.</p>
-          </Match>
-          <Match when={state() === 'open' ? opened() : undefined}>
-            {(view) => (
-              <div class="flex flex-col gap-4" data-guest-share-page="">
-                <p class="auth-eyebrow">Shared from ADEA</p>
-                <Heading as="h1" size="display" id="guest-share-title">
-                  <span class="block truncate" title={view().snapshot.title}>
-                    {view().snapshot.title}
-                  </span>
-                </Heading>
-                <Text tone="muted">
-                  {view().snapshot.sharedBy} shared these messages with you, read-only, until{' '}
-                  {when.format(new Date(view().expiresAt))}. You can’t reply to the conversation.
-                </Text>
-                <ol class="flex flex-col gap-4" aria-label="Shared messages">
-                  <For each={view().snapshot.messages}>
-                    {(message) => (
-                      <li class="flex flex-col gap-1">
-                        <Text variant="label">
-                          {message.author}
-                          <Show when={message.role === 'agent'}> (agent)</Show>
-                        </Text>
-                        <p class="whitespace-pre-wrap break-words">{message.text}</p>
-                      </li>
-                    )}
-                  </For>
-                </ol>
-                <Show when={view().allowFeedback}>
-                  <div class="flex flex-col gap-2">
-                    <FormField
-                      label="Suggest a reply"
-                      hint="Only the person who shared this sees it, and nothing is sent unless they choose to."
-                    >
-                      <Textarea
-                        name="guest-suggestion"
-                        rows={4}
-                        maxlength={GUEST_FEEDBACK_MAX_TEXT}
-                        value={suggestion()}
-                        disabled={sending()}
-                        onInput={(event) => setSuggestion(event.currentTarget.value)}
-                      />
-                    </FormField>
-                    <div class="flex justify-end">
-                      <Button
-                        type="button"
-                        disabled={sending() || !suggestion().trim()}
-                        onClick={() => void send()}
+    <Show
+      when={state() !== 'loading'}
+      fallback={
+        // As when a workspace opens: a loading bar on an empty frame, not an empty panel.
+        <main class="auth-shell auth-shell--opening" aria-busy="true">
+          <LoadingBar label="Opening the shared conversation" />
+        </main>
+      }
+    >
+      <main class="auth-shell">
+        <section class="auth-panel" aria-labelledby="guest-share-title">
+          <Switch>
+            <Match when={state() === 'ask'}>
+              <p class="auth-eyebrow">Shared from ADEA</p>
+              <Heading as="h1" size="display" id="guest-share-title">
+                A conversation was shared with you
+              </Heading>
+              <p class="auth-introduction">
+                It opens read-only, in this browser only. Once it’s open here, the link won’t open
+                anywhere else.
+              </p>
+              <Button type="button" onClick={() => void openHere()}>
+                Open shared conversation
+              </Button>
+            </Match>
+            <Match when={state() === 'gone'}>
+              <p class="auth-eyebrow">Shared from ADEA</p>
+              <Heading as="h1" size="display" id="guest-share-title">
+                This link isn’t available
+              </Heading>
+              <p class="auth-introduction">
+                It may have expired or been revoked, or it was opened in another browser. Ask the
+                person who sent it for a new link.
+              </p>
+            </Match>
+            <Match when={state() === 'unreachable'}>
+              <p class="auth-eyebrow">Shared from ADEA</p>
+              <Heading as="h1" size="display" id="guest-share-title">
+                This link could not be checked
+              </Heading>
+              <p class="auth-introduction">Check your connection, then reload the page.</p>
+            </Match>
+            <Match when={state() === 'open' ? opened() : undefined}>
+              {(view) => (
+                <div class="flex flex-col gap-4" data-guest-share-page="">
+                  <p class="auth-eyebrow">Shared from ADEA</p>
+                  <Heading as="h1" size="display" id="guest-share-title">
+                    <span class="block truncate" title={view().snapshot.title}>
+                      {view().snapshot.title}
+                    </span>
+                  </Heading>
+                  <Text tone="muted">
+                    {view().snapshot.sharedBy} shared these messages with you, read-only, until{' '}
+                    {when.format(new Date(view().expiresAt))}. You can’t reply to the conversation.
+                  </Text>
+                  <ol class="flex flex-col gap-4" aria-label="Shared messages">
+                    <For each={view().snapshot.messages}>
+                      {(message) => (
+                        <li class="flex flex-col gap-1">
+                          <Text variant="label">
+                            {message.author}
+                            <Show when={message.role === 'agent'}> (agent)</Show>
+                          </Text>
+                          <p class="whitespace-pre-wrap break-words">{message.text}</p>
+                        </li>
+                      )}
+                    </For>
+                  </ol>
+                  <Show when={view().allowFeedback}>
+                    <div class="flex flex-col gap-2">
+                      <FormField
+                        label="Suggest a reply"
+                        hint="Only the person who shared this sees it, and nothing is sent unless they choose to."
                       >
-                        <Show when={sending()}>
-                          <Spinner size="inline" label={false} />
-                        </Show>
-                        Send suggestion
-                      </Button>
+                        <Textarea
+                          name="guest-suggestion"
+                          rows={4}
+                          maxlength={GUEST_FEEDBACK_MAX_TEXT}
+                          value={suggestion()}
+                          disabled={sending()}
+                          onInput={(event) => setSuggestion(event.currentTarget.value)}
+                        />
+                      </FormField>
+                      <div class="flex justify-end">
+                        <Button
+                          type="button"
+                          disabled={sending() || !suggestion().trim()}
+                          onClick={() => void send()}
+                        >
+                          <Show when={sending()}>
+                            <Spinner size="inline" label={false} />
+                          </Show>
+                          Send suggestion
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </Show>
-              </div>
-            )}
-          </Match>
-        </Switch>
-      </section>
-      <PageToaster />
-    </main>
+                  </Show>
+                </div>
+              )}
+            </Match>
+          </Switch>
+        </section>
+        <PageToaster />
+      </main>
+    </Show>
   )
 }

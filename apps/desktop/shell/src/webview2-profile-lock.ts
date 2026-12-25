@@ -135,9 +135,9 @@ export async function showWebView2ProfileRetry(): Promise<boolean> {
     },
   })
   try {
-    const title = Buffer.from('Adea is still closing\0', 'utf16le')
+    const title = Buffer.from('ADEA is still closing\0', 'utf16le')
     const message = Buffer.from(
-      'The previous Adea browser process is still using its profile. Wait for it to finish, then choose Retry. Choose Cancel to close Adea.\0',
+      'The previous ADEA browser process is still using its profile. Wait for it to finish, then choose Retry. Choose Cancel to close ADEA.\0',
       'utf16le'
     )
     // MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND

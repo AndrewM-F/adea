@@ -33,8 +33,9 @@ import { focusWithAttentionOnMount } from '../focus-attention'
 import { roamProviderErrorText } from './provider-words'
 import { webAddress } from './web-address'
 
-/** Without a type the person picks the provider; `replace` is the one whose key this takes over. */
-export type RoamProviderTarget = Readonly<{ type?: string; replace?: string }>
+/** Without a type the person picks the provider; `replace` is the one whose key this takes over, or
+ * whose sign-in with `signIn`. */
+export type RoamProviderTarget = Readonly<{ type?: string; replace?: string; signIn?: boolean }>
 
 type Target = Readonly<{ type: string; replace?: string }>
 type Working = Extract<RoamProviderSignIn, { state: 'working' }>
@@ -121,9 +122,11 @@ export function RoamProviderDialog(props: {
       title={
         signingIn()
           ? `Sign in to ${choice()?.name ?? 'the provider'}`
-          : target.replace
-            ? `Replace the ${choice()?.name ?? 'provider'} key`
-            : 'Connect a provider'
+          : target.replace && target.signIn
+            ? `Sign in to ${choice()?.name ?? 'the provider'} again`
+            : target.replace
+              ? `Replace the ${choice()?.name ?? 'provider'} key`
+              : 'Connect a provider'
       }
       description={
         signingIn()
@@ -182,7 +185,11 @@ export function RoamProviderDialog(props: {
                     )}
                   >
                     <ComboboxControl class="w-full">
-                      <ComboboxInput id="roam-provider-picker" placeholder="Search providers" />
+                      <ComboboxInput
+                        class="min-w-0"
+                        id="roam-provider-picker"
+                        placeholder="Search providers"
+                      />
                       <ComboboxTrigger aria-label="Show providers" />
                     </ComboboxControl>
                     <ComboboxContent>

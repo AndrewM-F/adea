@@ -1076,7 +1076,7 @@ describe('machines this app paired directly', () => {
   test('names this app on the machine by the computer name, in the characters a label allows', () => {
     expect(directPairLabel('Andrews-MacBook-Pro.local')).toBe('Andrews-MacBook-Pro')
     expect(directPairLabel('box/1:2')).toBe('box-1-2')
-    expect(directPairLabel('')).toBe('Adea')
+    expect(directPairLabel('')).toBe('ADEA')
   })
 })
 

@@ -148,7 +148,7 @@ export async function loadAppModule(
   importModule: (url: string) => Promise<unknown> = importByScript
 ): Promise<AppDefinition> {
   if (expected.sdk !== APP_SDK_MAJOR)
-    throw new AppModuleError(`built for app SDK ${expected.sdk}; this Adea serves ${APP_SDK_MAJOR}`)
+    throw new AppModuleError(`built for app SDK ${expected.sdk}; this ADEA serves ${APP_SDK_MAJOR}`)
   const module = (await importModule(url)) as { default?: AppDefinition } | null | undefined
   if (!module?.default || typeof module.default !== 'object')
     throw new AppModuleError('the module has no default export from defineApp')

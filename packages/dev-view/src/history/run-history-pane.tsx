@@ -6,13 +6,25 @@
  * caller-owned callbacks only.
  */
 import type { HarnessRun } from '@adea-ai/types/dev-runtime'
+import { modelDisplayName } from '@adea-ai/types/model-providers'
 import { History } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import { buildRunHistoryRows, type RunHistoryRow } from './run-history-model'
+import { Entry, EntryList } from './history-parts'
+import { buildRunHistoryRows, resumeBlockedCopy, type RunHistoryRow } from './run-history-model'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import { Text } from '@adea-ai/ui/components/ui/typography'
+
+const ROW_TONE: Record<RunHistoryRow['tone'], StatusTone> = {
+  neutral: 'neutral',
+  progress: 'pending',
+  success: 'success',
+  failure: 'danger',
+  unknown: 'unknown',
+}
 
 export function RunHistoryPane(props: {
   runs: readonly HarnessRun[]
@@ -33,62 +45,85 @@ export function RunHistoryPane(props: {
     })
 
   const body = (): JSX.Element => (
-    <ol aria-label="Harness run history">
+    <EntryList label="Harness run history">
       <For each={rows()}>
         {(row) => (
-          <li>
-            <span>{row.stateLabel}</span>
-            <span aria-hidden="true"> · </span>
-            <span>
-              gen {row.generation}
-              <Show when={row.modelId}> · {row.modelId}</Show>
-            </span>
-            <Show when={row.elapsedMs !== undefined}>
-              <span aria-hidden="true"> · </span>
-              <span>{formatElapsed(row.elapsedMs!)}</span>
-            </Show>
-            <Show when={row.note}>
-              <span aria-hidden="true"> · </span>
-              <span>{row.note}</span>
-            </Show>
-            <Show when={row.resumable && row.note === undefined && props.onResume}>
-              <Button
-                type="button"
-                disabled={props.resuming === true}
-                onClick={() => props.onResume?.(row)}
-                aria-label={`Resume harness run generation ${row.generation}`}
+          <Entry>
+            <div class="flex min-w-0 flex-col gap-1.5">
+              <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <StatusChip label={row.stateLabel} tone={ROW_TONE[row.tone]} />
+                <Text variant="micro" tone="muted">
+                  gen {row.generation}
+                </Text>
+                <Show when={row.modelId}>
+                  {(modelId) => (
+                    <Text variant="micro" tone="muted">
+                      {modelDisplayName(modelId())}
+                    </Text>
+                  )}
+                </Show>
+                <Show when={row.elapsedMs !== undefined}>
+                  <Text variant="micro" tone="muted">
+                    {formatElapsed(row.elapsedMs!)}
+                  </Text>
+                </Show>
+              </div>
+              <Show when={row.note ?? resumeBlockedCopy(row.resumeReason)}>
+                {(why) => (
+                  <Text variant="caption" tone="muted">
+                    {why()}
+                  </Text>
+                )}
+              </Show>
+              <Show
+                when={
+                  (row.resumable && row.note === undefined && props.onResume) ||
+                  props.onJumpToSession ||
+                  props.onJumpToTerminal
+                }
               >
-                Resume
-              </Button>
-            </Show>
-            <Show when={!row.resumable}>
-              <span aria-hidden="true"> · </span>
-              <span aria-label={`Run is not resumable: ${row.resumeReason}`}>
-                Not resumable ({row.resumeReason.replace('_', ' ')})
-              </span>
-            </Show>
-            <Show when={props.onJumpToSession}>
-              <Button
-                type="button"
-                onClick={() => props.onJumpToSession?.(row)}
-                aria-label={`Open conversation for run generation ${row.generation}`}
-              >
-                Conversation
-              </Button>
-            </Show>
-            <Show when={props.onJumpToTerminal}>
-              <Button
-                type="button"
-                onClick={() => props.onJumpToTerminal?.(row)}
-                aria-label={`Open terminal for run generation ${row.generation}`}
-              >
-                Terminal
-              </Button>
-            </Show>
-          </li>
+                <div class="flex flex-wrap gap-2">
+                  <Show when={row.resumable && row.note === undefined && props.onResume}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={props.resuming === true}
+                      onClick={() => props.onResume?.(row)}
+                      aria-label={`Resume harness run generation ${row.generation}`}
+                    >
+                      Resume
+                    </Button>
+                  </Show>
+                  <Show when={props.onJumpToSession}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => props.onJumpToSession?.(row)}
+                      aria-label={`Open conversation for run generation ${row.generation}`}
+                    >
+                      Conversation
+                    </Button>
+                  </Show>
+                  <Show when={props.onJumpToTerminal}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => props.onJumpToTerminal?.(row)}
+                      aria-label={`Open terminal for run generation ${row.generation}`}
+                    >
+                      Terminal
+                    </Button>
+                  </Show>
+                </div>
+              </Show>
+            </div>
+          </Entry>
         )}
       </For>
-    </ol>
+    </EntryList>
   )
 
   return (

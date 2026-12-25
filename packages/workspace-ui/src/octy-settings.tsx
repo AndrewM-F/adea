@@ -111,7 +111,7 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
       <SettingsRow
         label="Run Octy on this computer"
         help="Turn off to stop Octy’s Pi host here. Octy can’t run turns on this computer while it is off."
-        description={unavailable() ? 'Needs Adea Desktop on this computer.' : undefined}
+        description={unavailable() ? 'Needs ADEA Desktop on this computer.' : undefined}
       >
         <div class="flex items-center gap-2">
           <Show when={!unavailable()}>
@@ -158,7 +158,7 @@ export function octyHostChoices(
           left.label.localeCompare(right.label)
       ),
     { value: ADD_MACHINE, label: 'Add machine' },
-    { value: OFF, label: 'Off', detail: 'Octy runs nowhere until you pick a machine' },
+    { value: OFF, label: 'Off', detail: 'Octy runs nowhere' },
   ]
 }
 

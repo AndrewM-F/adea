@@ -166,8 +166,10 @@ function MachinePreviews(props: {
   return (
     <section class="flex flex-col gap-3">
       <div class="flex items-center gap-2">
-        <Heading as="h2" size="subsection">
-          {props.machine.name}
+        <Heading as="h2" size="subsection" class="min-w-0">
+          <span class="block truncate" title={props.machine.name}>
+            {props.machine.name}
+          </span>
         </Heading>
         <Show when={props.machine.stale}>
           <Badge variant="warning">Reconnecting</Badge>

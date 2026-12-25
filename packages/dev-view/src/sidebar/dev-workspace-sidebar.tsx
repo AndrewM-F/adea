@@ -1722,7 +1722,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           : [item]
       )
     // A row with a session can show it in a window of its own.
-    if (source().targets.get(leaf.id)?.sessions[0]) items.push(...newWindowItem())
+    // It sits with the other Open actions, before Archive and Delete.
+    if (source().targets.get(leaf.id)?.sessions[0]) {
+      const end = items.findIndex((item) => item.id === 'archive' || item.separatorBefore)
+      items.splice(end < 0 ? items.length : end, 0, ...newWindowItem())
+    }
     // The checkout is the repository itself and always leads its project, so it is not pinned.
     // A project's other folder on this computer can be taken out of it, as a machine's can.
     if (leaf.kind === 'checkout')

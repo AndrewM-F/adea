@@ -125,7 +125,7 @@ export function ArchivedSessionsSettings(props: ArchivedSessionsSettingsProps) {
       when={props.runtime}
       fallback={
         <SettingsSection title="Archived sessions" bodyLayout="content">
-          <EmptyDescription>Archived sessions live in Adea Desktop.</EmptyDescription>
+          <EmptyDescription>Archived sessions live in ADEA Desktop.</EmptyDescription>
         </SettingsSection>
       }
     >

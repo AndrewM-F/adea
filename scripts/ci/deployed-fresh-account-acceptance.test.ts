@@ -250,9 +250,9 @@ function scriptedOperator(outbox: Array<{ kind: string; url: string }>, readback
   const operator: Operator = {
     say: (line) => lines.push(line),
     ask: async (question) => {
-      if (question.includes('Verify your Adea email'))
+      if (question.includes('Verify your ADEA email'))
         return outbox.findLast((m) => m.kind === 'verification')?.url ?? ''
-      if (question.includes('Reset your Adea password'))
+      if (question.includes('Reset your ADEA password'))
         return outbox.findLast((m) => m.kind === 'reset')?.url ?? ''
       if (question.includes('closed,memberships')) return 't,0,0,0'
       if (question.includes('expected 0')) return '0'

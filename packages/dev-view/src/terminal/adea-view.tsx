@@ -1093,9 +1093,13 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Prompt for {props.agent?.name ?? 'the terminal'}</DialogTitle>
-            <DialogDescription>Sent to the agent as one paste, then Enter.</DialogDescription>
+            <DialogDescription>
+              Sent to {props.agent ? 'the agent' : 'the terminal'} as one paste, then Enter.
+            </DialogDescription>
           </DialogHeader>
           <Textarea
+            // A long prompt scrolls in its field, so Send stays in view.
+            class="max-h-60"
             rows={8}
             aria-label={`Prompt for ${props.agent?.name ?? 'the terminal'}`}
             value={text()}

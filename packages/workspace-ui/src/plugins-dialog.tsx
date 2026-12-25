@@ -647,7 +647,7 @@ export function PluginsDialog(props: {
     tab() === 'yours'
       ? {
           title: 'No plugins added yet',
-          description: 'Add one from Marketplace.',
+          description: 'Add one from Discover.',
         }
       : {
           title: 'No matching plugins',

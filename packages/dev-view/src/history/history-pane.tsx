@@ -92,7 +92,7 @@ const STATE_COPY: Partial<
   },
   stale: {
     title: 'History is out of date',
-    detail: 'History is out of date. Reload.',
+    detail: 'Reload to see the latest prompts and replies.',
     action: 'Reload',
   },
   unavailable: {

@@ -15,7 +15,7 @@ export function agentMessagesFailure(error: unknown): string {
     if (error.reason === 'spend_limit_reached')
       return 'Your spending limit is reached. Raise it in Settings first.'
     if (error.reason === 'spend_not_counted')
-      return 'Adea can’t count what is spent here, so this can’t start work. Only an owner of this Pi Roam gets a count.'
+      return 'ADEA can’t count what is spent here, so this can’t start work. Only an owner of this Pi Roam gets a count.'
     if (error.code === 'forbidden') return 'You can’t change this here.'
   }
   return 'Couldn’t change agent messages. Try again.'

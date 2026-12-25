@@ -55,7 +55,7 @@ export type InstallerInfo = Readonly<{
 
 /** Where users install GitButler themselves where Adea can't. */
 const MANUAL_INSTALL_HINT =
-  'Install GitButler from gitbutler.com; Adea then finds `but` in ~/.local/bin.'
+  'Install GitButler from gitbutler.com; ADEA then finds `but` in ~/.local/bin.'
 
 /** What a Linux user without Flatpak is told. */
 export const FLATPAK_MISSING_MESSAGE =

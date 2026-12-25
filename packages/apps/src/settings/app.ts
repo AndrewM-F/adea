@@ -34,7 +34,7 @@ import { shellPage } from './pages'
 export const settingsApp = defineApp({
   id: 'settings',
   name: 'Settings',
-  description: 'Your account, machines, workspaces and how Adea works.',
+  description: 'Your account, machines, workspaces and how ADEA works.',
   icon: Settings,
   surface: 'agent',
   layout: fullWidth,

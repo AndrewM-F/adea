@@ -458,15 +458,16 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     return records.filter((record) => sameScope(record.scope, input.scope))
   }
 
-  function save(records: readonly StoredAcpConnection[]): void {
-    store.save([...records])
-  }
-
   function upsert(record: StoredAcpConnection): void {
-    const others = load().filter((entry) => entry.id !== record.id)
+    // The file holds every workspace's connections: the others' stay as they are.
+    const others = store.load().records.filter((entry) => entry.id !== record.id)
+    const mine = (entry: StoredAcpConnection) => sameScope(entry.scope, input.scope)
     // Oldest first: past the limit the ended ones go, a live one never does.
-    let surplus = others.length + 1 - limit
-    save([...others.filter((entry) => isLive(entry) || surplus-- <= 0), record])
+    let surplus = others.filter(mine).length + 1 - limit
+    store.save([
+      ...others.filter((entry) => !mine(entry) || isLive(entry) || surplus-- <= 0),
+      record,
+    ])
   }
 
   async function connect(connectInput: AcpLaneConnectInput): Promise<AcpConnection> {

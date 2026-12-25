@@ -434,6 +434,10 @@ describe('finished candidates and clean up', () => {
     })
     expect(cleaned.candidates[0]!.cleanedAt).toBe('2026-12-15T12:00:30.000Z')
     const evidence = await readComparisonEvidence(deps, cleaned)
-    expect(evidence[0]).toMatchObject({ status: 'cleaned', statusLabel: 'Cleaned up' })
+    expect(evidence[0]).toMatchObject({
+      status: 'cleaned',
+      statusLabel: 'Cleaned up',
+      model: 'Sonnet',
+    })
   })
 })

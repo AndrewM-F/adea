@@ -25,10 +25,10 @@ import {
   rmSync,
   statSync,
   unlinkSync,
-  writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
 
+import { writeFullySync } from '../../durable-file'
 import {
   FOLDER_SYNC_MAX_FILE_BYTES,
   FOLDER_SYNC_MAX_FILES,
@@ -109,6 +109,31 @@ const STASH_IDENTITY = {
   GIT_COMMITTER_EMAIL: 'sync@adea.invalid',
 }
 
+/** Paths as one git child takes them: Windows allows 32,767 characters for a whole command line. */
+const ARGUMENTS_MAX = 200
+const ARGUMENTS_MAX_CHARS = 16_000
+function argumentChunks(paths: readonly string[]): string[][] {
+  const chunks: string[][] = []
+  let chars = 0
+  for (const path of paths) {
+    const last = chunks.at(-1)
+    if (last && last.length < ARGUMENTS_MAX && chars + path.length < ARGUMENTS_MAX_CHARS) {
+      last.push(path)
+      chars += path.length
+    } else {
+      chunks.push([path])
+      chars = path.length
+    }
+  }
+  return chunks
+}
+
+/** What tells one version of a plain file from the next; undefined for anything else. */
+function fileVersion(absolute: string): string | undefined {
+  const stat = lstatSync(absolute, { bigint: true, throwIfNoEntry: false })
+  return stat?.isFile() ? `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}` : undefined
+}
+
 const bare = (hash: string) => hash.replace(/^sha256:/, '')
 
 type Staged = {
@@ -154,14 +179,17 @@ export function createFolderSyncRoot(input: {
       }
   }
 
-  const inRoot = (path: string): string => {
+  const inRoot = (path: string, replaced: FolderSyncErrorCode = 'invalid'): string => {
     const checked = folderSyncPath(path)
     if (!checked) throw new FolderSyncError('invalid', 'that path is not inside the folder')
     try {
       return resolveInRoot(root, checked)
     } catch (error) {
       if (error instanceof PiSyncPathError)
-        throw new FolderSyncError('invalid', 'that path passes through a link or a non-folder')
+        throw new FolderSyncError(
+          error.code === 'SYNC_PATH_NOT_FILE' ? replaced : 'invalid',
+          'that path passes through a link or a non-folder'
+        )
       throw error
     }
   }
@@ -195,29 +223,52 @@ export function createFolderSyncRoot(input: {
   }
 
   const gitHead = async (): Promise<FolderSyncGitHead | undefined> => {
-    if (!(await isCheckout())) return undefined
-    const [branch, head, unmerged] = await Promise.all([
+    // One git child answers both: `true`, then the commit (absent before the first one).
+    const checkout = await git([
+      'rev-parse',
+      '--is-inside-work-tree',
+      '-q',
+      '--verify',
+      'HEAD^{commit}',
+    ]).catch(() => undefined)
+    const [inside, commit] = checkout?.stdout.trim().split('\n') ?? []
+    if (inside !== 'true') return undefined
+    const [branch, unmerged] = await Promise.all([
       git(['symbolic-ref', '-q', '--short', 'HEAD']),
-      git(['rev-parse', '-q', '--verify', 'HEAD^{commit}']),
       git(['ls-files', '-u', '-z']),
     ])
     const flag = unmerged.exitCode === 0 && unmerged.stdout.length > 0 ? { unmerged: true } : {}
-    const commit = head.exitCode === 0 ? head.stdout.trim() : undefined
     const name = branch.exitCode === 0 ? branch.stdout.trim() : undefined
     if (name && commit) return { branch: name, head: commit, ...flag } as FolderSyncGitHead
     return { detached: true, ...(commit ? { head: commit } : {}), ...flag } as FolderSyncGitHead
   }
 
-  /** Every candidate path: git's own list in a checkout, else a walk that honours `.gitignore`. */
-  const candidates = async (): Promise<string[]> => {
-    if (await isCheckout()) {
-      const listed = await git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
-      if (listed.exitCode !== 0)
-        throw new FolderSyncError('unavailable', 'git could not list files')
+  /**
+   * Git's own list of a checkout's files; undefined for a folder that is no checkout. Git refuses
+   * `--others` outside a work tree, so only a refusal has to ask which of the two it is.
+   */
+  const gitPaths = async (): Promise<string[] | undefined> => {
+    let failure: unknown = new FolderSyncError('unavailable', 'git could not list files')
+    const listed = await git([
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+    ]).catch((error: unknown) => {
+      failure = error
+      return undefined
+    })
+    if (listed?.exitCode === 0)
       return [
         ...new Set(listed.stdout.split(GIT_FIELD_SEPARATOR).filter((path) => path.length > 0)),
       ]
-    }
+    if (await isCheckout()) throw failure
+    return undefined
+  }
+
+  /** Every file of a folder that is no checkout, by a walk that honours `.gitignore`. */
+  const walkedPaths = (): string[] => {
     const found: string[] = []
     const walk = (relative: string, rules: readonly IgnoreRule[]) => {
       const directory = relative === '' ? root : join(root, ...relative.split('/'))
@@ -234,6 +285,9 @@ export function createFolderSyncRoot(input: {
       try {
         names = readdirSync(directory).toSorted()
       } catch {
+        // The project folder itself (its drive is not mounted, say) is not an empty one.
+        if (relative === '')
+          throw new FolderSyncError('unavailable', 'the project folder cannot be read')
         return
       }
       for (const name of names) {
@@ -259,9 +313,9 @@ export function createFolderSyncRoot(input: {
     return found
   }
 
-  const manifest = async (): Promise<FolderManifest> => {
-    sweep()
-    const paths = await candidates()
+  const listFiles = async (
+    paths: readonly string[]
+  ): Promise<Pick<FolderManifest, 'entries' | 'tooLarge'>> => {
     if (paths.length > FOLDER_SYNC_MAX_FILES)
       throw new FolderSyncError('too_many_files', 'the folder has too many files to sync')
     const entries: FolderSyncEntry[] = []
@@ -299,8 +353,19 @@ export function createFolderSyncRoot(input: {
     }
     for (const path of hashes.keys()) if (!live.has(path)) hashes.delete(path)
     entries.sort((left, right) => (left.p < right.p ? -1 : left.p > right.p ? 1 : 0))
-    const head = await gitHead()
-    return { entries, tooLarge, ...(head ? { git: head } : {}) }
+    return { entries, tooLarge }
+  }
+
+  const manifest = async (): Promise<FolderManifest> => {
+    sweep()
+    const paths = await gitPaths()
+    if (paths) {
+      const files = await listFiles(paths)
+      // Read after the files, so a merge that began meanwhile shows as unmerged.
+      const head = await gitHead()
+      return { ...files, ...(head ? { git: head } : {}) }
+    }
+    return listFiles(walkedPaths())
   }
 
   const readAt = (absolute: string, offset: number) => {
@@ -329,7 +394,8 @@ export function createFolderSyncRoot(input: {
       bundle.at = now()
       return readAt(bundle.path, offset)
     }
-    const absolute = inRoot(source.path)
+    // A folder took the file's place, or a file one of its folders': the file is gone.
+    const absolute = inRoot(source.path, 'not_found')
     // The first chunk proves the file is still the version the manifest named; the reader checks
     // the whole file's hash again once every chunk arrived.
     if (offset === 0 && (await hashOf(source.path, absolute)) !== source.sha256)
@@ -338,7 +404,12 @@ export function createFolderSyncRoot(input: {
       return readAt(absolute, offset)
     } catch (error) {
       if (error instanceof FolderSyncError) throw error
-      throw new FolderSyncError('not_found', 'the file is gone')
+      const code = (error as NodeJS.ErrnoException).code
+      // Only a file missing from a folder that is here is gone: one that cannot be read right now,
+      // or whose whole project folder is away, is still there.
+      if ((code === 'ENOENT' || code === 'ENOTDIR') && existsSync(root))
+        throw new FolderSyncError('not_found', 'the file is gone')
+      throw new FolderSyncError('unavailable', 'the file cannot be read')
     }
   }
 
@@ -414,11 +485,18 @@ export function createFolderSyncRoot(input: {
       throw new FolderSyncError('invalid', 'that chunk does not follow the upload')
     }
     if (chunk.data.byteLength > 0) {
-      const handle = openSync(upload.path, 'a')
       try {
-        writeSync(handle, chunk.data)
-      } finally {
-        closeSync(handle)
+        const handle = openSync(upload.path, 'a')
+        try {
+          writeFullySync(handle, chunk.data)
+        } finally {
+          closeSync(handle)
+        }
+      } catch (error) {
+        // A disk with no room left: what arrived so far gives its room back.
+        rmSync(upload.path, { force: true })
+        staged.delete(chunk.upload)
+        throw error
       }
       upload.hash.update(chunk.data)
       upload.written += chunk.data.byteLength
@@ -491,15 +569,59 @@ export function createFolderSyncRoot(input: {
     }
   }
 
+  /** The object each path names in `commit`; paths it lacks are left out. */
+  const objectsIn = async (commit: string, paths: readonly string[]) => {
+    const objects = new Map<string, string>()
+    for (const some of argumentChunks(paths)) {
+      const listed = await git([
+        '--literal-pathspecs',
+        'ls-tree',
+        '-z',
+        '--full-tree',
+        commit,
+        '--',
+        ...some,
+      ])
+      if (listed.exitCode !== 0) continue
+      // `<mode> <type> <object>\t<path>`
+      for (const line of listed.stdout.split(GIT_FIELD_SEPARATOR)) {
+        const tab = line.indexOf('\t')
+        if (tab !== -1) objects.set(line.slice(tab + 1), line.slice(0, tab).split(' ')[2]!)
+      }
+    }
+    return objects
+  }
+
+  /** The object git would store for each file as it stands; one git cannot read is left out. */
+  const objectsHere = async (paths: readonly string[]) => {
+    const objects = new Map<string, string>()
+    const hash = async (some: readonly string[]): Promise<void> => {
+      const hashed = await git(['hash-object', '--', ...some])
+      if (hashed.exitCode === 0) {
+        const ids = hashed.stdout.trim().split('\n')
+        for (const [index, path] of some.entries()) objects.set(path, ids[index]!)
+      } else if (some.length > 1) for (const path of some) await hash([path])
+    }
+    for (const some of argumentChunks(paths)) await hash(some)
+    return objects
+  }
+
   /**
    * Work in progress that the commits being fast-forwarded to already hold, byte for byte, is
    * set aside first: an untracked file that the commits add is removed and a changed tracked
    * file is reset, since the fast-forward puts the very same bytes back. Anything else stays.
+   * Files are asked about together, so many changed files take no more git children than one.
+   * Answers whether work in progress is left.
    */
-  const settleArrived = async (from: string, to: string) => {
-    const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-    if (status.exitCode !== 0) return
-    const fields = status.stdout.split(GIT_FIELD_SEPARATOR)
+  const settleArrived = async (from: string, to: string): Promise<boolean> => {
+    const workInProgress = async () => {
+      const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+      return status.exitCode === 0 ? status.stdout : ''
+    }
+    const status = await workInProgress()
+    if (status === '') return false
+    const fields = status.split(GIT_FIELD_SEPARATOR)
+    const changed = new Map<string, Readonly<{ code: string; absolute: string; seen: string }>>()
     for (let index = 0; index < fields.length; index++) {
       const field = fields[index]!
       if (field.length < 4) continue
@@ -510,30 +632,36 @@ export function createFolderSyncRoot(input: {
         index++
         continue
       }
-      if (!folderSyncPath(path)) continue
+      if ((code !== '??' && code[0] !== ' ') || !folderSyncPath(path)) continue
       const absolute = join(root, ...path.split('/'))
-      let stat
-      try {
-        stat = lstatSync(absolute)
-      } catch {
-        continue
-      }
-      if (!stat.isFile()) continue
-      const [there, here] = await Promise.all([
-        git(['rev-parse', '-q', '--verify', `${to}:${path}`]),
-        git(['hash-object', '--', path]),
-      ])
-      if (there.exitCode !== 0 || here.exitCode !== 0) continue
-      if (there.stdout.trim() !== here.stdout.trim()) continue
-      if (code === '??') unlinkSync(absolute)
-      else if (code[0] === ' ') {
-        const before = await git(['cat-file', '-e', `${from}:${path}`])
-        if (before.exitCode === 0) {
-          // The name is one file, also when it holds wildcard characters.
-          await git(['--literal-pathspecs', 'checkout', '-q', from, '--', path])
-        }
-      }
+      const seen = fileVersion(absolute)
+      if (seen) changed.set(path, { code, absolute, seen })
     }
+    const there = await objectsIn(to, [...changed.keys()])
+    const here = await objectsHere([...there.keys()].filter((path) => changed.has(path)))
+    const arrived = [...here].filter(([path, object]) => there.get(path) === object)
+    const tracked = arrived.map(([path]) => path).filter((path) => changed.get(path)!.code !== '??')
+    const before = await objectsIn(from, tracked)
+    // A file edited since it was hashed is work in progress again, and stays.
+    const unchanged = (path: string) => {
+      const { absolute, seen } = changed.get(path)!
+      return fileVersion(absolute) === seen
+    }
+    let settled = false
+    for (const [path] of arrived) {
+      const { code, absolute } = changed.get(path)!
+      if (code !== '??' || !unchanged(path)) continue
+      unlinkSync(absolute)
+      settled = true
+    }
+    for (const some of argumentChunks(tracked.filter((path) => before.has(path)))) {
+      const reset = some.filter(unchanged)
+      if (reset.length === 0) continue
+      // Literal: a file named `[id].tsx` names itself, never the files its brackets would match.
+      await git(['--literal-pathspecs', 'checkout', '-q', from, '--', ...reset])
+      settled = true
+    }
+    return settled ? (await workInProgress()) !== '' : true
   }
 
   const apply: FolderSyncRoot['apply'] = async (uploadId, branch, from, to) => {
@@ -557,16 +685,21 @@ export function createFolderSyncRoot(input: {
         throw new FolderSyncError('invalid', 'the commits are not the ones named')
       const ancestor = await git(['merge-base', '--is-ancestor', from, to])
       if (ancestor.exitCode !== 0) return { result: 'diverged', head: head.head }
-      await settleArrived(from, to)
-      const dirty = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-      const stash = dirty.exitCode === 0 && dirty.stdout.length > 0
-      if (stash) {
+      const dirty = await settleArrived(from, to)
+      const newestStash = async () =>
+        (await git(['rev-parse', '-q', '--verify', 'refs/stash'])).stdout.trim()
+      let stash = false
+      if (dirty) {
+        const earlier = await newestStash()
         const pushed = await git(
           ['stash', 'push', '--include-untracked', '-q', '-m', 'ADEA sync: work in progress'],
           STASH_IDENTITY
         )
         if (pushed.exitCode !== 0)
           throw new FolderSyncError('unavailable', 'git could not set the work in progress aside')
+        // Git stashes nothing for some changes (a submodule's): the newest stash is then the
+        // person's own, and popping it would take it from them.
+        stash = (await newestStash()) !== earlier
       }
       const merged = await git(['merge', '--ff-only', '-q', to])
       if (merged.exitCode !== 0) {

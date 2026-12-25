@@ -52,7 +52,7 @@ describe('who pays', () => {
     expect(payerConflict('byo_api', null)).toBeNull()
     expect(payerConflict('byo_api', model('sonnet', 'byo_api'))).toBeNull()
     expect(payerConflict('byo_api', model('opus', 'hq_managed'))).toBe(
-      'opus is paid with adea credits, so Adea will refuse to prepare this turn. Pick a model paid with your api key.'
+      'opus is paid with adea credits, so ADEA will refuse to prepare this turn. Pick a model paid with your api key.'
     )
   })
 

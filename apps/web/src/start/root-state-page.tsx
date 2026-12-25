@@ -19,6 +19,7 @@ export function RootStatePage(props: {
   return (
     <main class="auth-shell">
       <section class="auth-panel" aria-labelledby="root-state-title">
+        <p class="auth-eyebrow">{props.eyebrow}</p>
         <Heading
           as="h1"
           size="display"

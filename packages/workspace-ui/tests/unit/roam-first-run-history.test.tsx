@@ -206,6 +206,14 @@ describe('setting up on Home', () => {
     expect(document.querySelector('[data-roam-setup]')).toBeNull()
   })
 
+  test('a model chosen before is shown by its name, not its id', async () => {
+    const on = await setup({ ...fresh, providers: [provider], model: chosen })
+    expect(stepNow()).toBe('session')
+    expect(on.asked('setup.models')).toHaveLength(1)
+    expect(text()).toContain('Example Large')
+    expect(text()).not.toContain('example-large')
+  })
+
   test('goes from nothing to a first conversation, and keeps the place in Roam', async () => {
     const on = await setup(fresh)
     expect(stepNow()).toBe('provider')
@@ -221,6 +229,9 @@ describe('setting up on Home', () => {
 
     await on.emit({ model: chosen })
     expect(stepNow()).toBe('session')
+    // Named as in the picker, and not read a second time.
+    expect(text()).toContain('Example Large')
+    expect(on.asked('setup.models')).toHaveLength(1)
     button('Start')!.click()
     button('Start')!.click()
     await settle()
@@ -384,10 +395,14 @@ const titles = () =>
   [...document.querySelectorAll('[data-conventional-nav-item]')].map((row) => row.textContent)
 
 async function home(served: boolean) {
-  const source = roam({ ...fresh, providers: [provider], model: chosen }, () => ({
-    workspace: 'session-1',
-    created: true,
-  }))
+  const source = roam({ ...fresh, providers: [provider], model: chosen }, (op: string) =>
+    op === 'setup.models'
+      ? offers
+      : {
+          workspace: 'session-1',
+          created: true,
+        }
+  )
   let shown = 0
   await show(() => (
     <RoamHomeSetup

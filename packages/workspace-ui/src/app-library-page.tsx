@@ -404,7 +404,10 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
         </Show>
         <Show when={!enabledOnly() && matchesText('Cortana add-on') && props.cortanaAddOn}>
           {(service) => (
-            <section class="flex flex-col gap-3" aria-labelledby="workspace-app-library-add-ons">
+            <section
+              class="flex flex-col gap-3 pt-8"
+              aria-labelledby="workspace-app-library-add-ons"
+            >
               <Heading as="h2" size="section" id="workspace-app-library-add-ons">
                 Add-ons
               </Heading>

@@ -69,7 +69,7 @@ declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 const nativeDiagnosticsEnabled =
   typeof __ADEA_DESKTOP_COMPONENTS__ === 'undefined' || __ADEA_DESKTOP_COMPONENTS__
 
-const HELP = 'Machines paired with this workspace: Adea Desktop and Adea Server.'
+const HELP = 'Machines paired with this workspace: ADEA Desktop and ADEA Server.'
 /** The Add machine sheet's "Adea Connect" way in scrolls here (dev-view machines-pane.tsx). */
 const PAIRED_SECTION_ID = 'machines-paired'
 const ENROLLMENT_RENEWAL_NOTICE_MS = 10_000
@@ -83,7 +83,7 @@ export function runtimeNodeInstallLabel(
 ): string | undefined {
   if (!install?.version) return undefined
   const version = install.version.startsWith('v') ? install.version : `v${install.version}`
-  return `${install.kind === 'server' ? 'Adea Server' : 'Adea Desktop'} ${version}`
+  return `${install.kind === 'server' ? 'ADEA Server' : 'ADEA Desktop'} ${version}`
 }
 
 /**
@@ -800,7 +800,7 @@ function RuntimeNodesContent(props: {
   )
   /** One paired way into a machine, under its row: the install, its state and when it was seen. */
   const pathRow = (node: ApiRuntimeNode, machineTitle: () => string) => {
-    const label = () => pathInstall(node) ?? `Adea Connect v${node.softwareVersion}`
+    const label = () => pathInstall(node) ?? `ADEA Connect v${node.softwareVersion}`
     const detail = () =>
       [node.displayName === machineTitle() ? undefined : node.displayName, pathSeen(node)]
         .filter(Boolean)
@@ -925,7 +925,7 @@ function RuntimeNodesContent(props: {
             </Show>
             {/* The same chips as the directory's rows: how it is connected, and its install. */}
             <Show when={!paths()}>
-              <Badge variant="outline">Adea Connect</Badge>
+              <Badge variant="outline">ADEA Connect</Badge>
               <Show when={install()}>
                 {(label) => (
                   <Badge variant="outline" class="min-w-0 max-w-full shrink">

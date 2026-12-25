@@ -41,6 +41,9 @@ export function WindowCaptureReview(props: {
   createNoticeToast(error, { key: 'window-capture-review' })
   const [choices, setChoices] = createSignal<readonly SendTarget[]>([])
   const [busy, setBusy] = createSignal(false)
+  // The chats on screen, read before the dialog opens: it makes the page behind it inert, and an
+  // inert composer is not a target.
+  const onScreen = findSendTargets(document)
   let attached = false
 
   onSettled(() => {
@@ -99,7 +102,7 @@ export function WindowCaptureReview(props: {
   }
 
   const attach = () => {
-    const choice = captureTarget(findSendTargets(document))
+    const choice = captureTarget(onScreen.filter((target) => target.element.isConnected))
     if (choice.kind === 'target') void attachTo(choice.target)
     else if (choice.kind === 'pick') setChoices(choice.targets)
     else setError('Open a session’s chat to attach this capture.')

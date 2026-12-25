@@ -13,6 +13,7 @@ import {
   devOperationMetadataFor_dev_git_status,
   devOperationMetadataFor_dev_worktree_diffSummary,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
+import { modelDisplayName } from '@adea-ai/types/model-providers'
 import type { DevRuntimeService } from '../../platform'
 import { archivedSessionsOn, deleteWorktreeSessions } from '../../sidebar/dev-nav-actions'
 import { run } from '../../sidebar/runtime-actions'
@@ -332,6 +333,12 @@ function latestTests(results: readonly ChatResult[]): CandidateEvidence['tests']
 
 const PATH_LIMIT = 20
 
+/** The model a candidate was started with, by name, also once its run can no longer be read. */
+function chosenModel({ agent }: ComparisonCandidateRecord): Pick<CandidateEvidence, 'model'> {
+  const model = agent.modelName ?? (agent.modelId ? modelDisplayName(agent.modelId) : undefined)
+  return model ? { model } : {}
+}
+
 /** Reads each candidate's evidence from the host. A read that fails marks only that candidate. */
 export async function readComparisonEvidence(
   deps: Pick<ComparisonDeps, 'model' | 'runtime' | 'now'>,
@@ -355,10 +362,15 @@ export async function readComparisonEvidence(
   return Promise.all(
     record.candidates.map(async (candidate): Promise<CandidateEvidence> => {
       if (candidate.cleanedAt !== undefined)
-        return { candidate, status: 'cleaned', statusLabel: STATUS_LABELS.cleaned }
+        return {
+          candidate,
+          status: 'cleaned',
+          statusLabel: STATUS_LABELS.cleaned,
+          ...chosenModel(candidate),
+        }
       if (candidate.state !== 'launched' || !candidate.runtimeSessionId) {
         const status: CandidateStatus = candidate.state === 'failed' ? 'failed' : 'pending'
-        return { candidate, status, statusLabel: STATUS_LABELS[status] }
+        return { candidate, status, statusLabel: STATUS_LABELS[status], ...chosenModel(candidate) }
       }
       const sessionId = candidate.runtimeSessionId
       try {
@@ -391,12 +403,12 @@ export async function readComparisonEvidence(
           ? await readStatus(deps.runtime, scope, record.projectId, candidate.worktreeId)
           : undefined
         const tests = latestTests(results)
-        const model = candidate.agent.modelName ?? candidate.agent.modelId ?? runRecord?.modelId
         return {
           candidate,
           status,
           statusLabel: conversation.archived ? 'Archived' : STATUS_LABELS[status],
-          ...(model ? { model } : {}),
+          ...(runRecord?.modelId ? { model: modelDisplayName(runRecord.modelId) } : {}),
+          ...chosenModel(candidate),
           ...(runRecord ? { run: runRecord } : {}),
           ...(elapsedMs !== undefined ? { elapsedMs } : {}),
           ...(usage ? { usage } : {}),
@@ -418,6 +430,7 @@ export async function readComparisonEvidence(
           candidate,
           status: 'unavailable',
           statusLabel: STATUS_LABELS.unavailable,
+          ...chosenModel(candidate),
           readError: error instanceof Error ? error.message : 'This candidate could not be read.',
         }
       }

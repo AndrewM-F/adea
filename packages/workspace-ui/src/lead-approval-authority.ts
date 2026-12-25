@@ -2,12 +2,14 @@ import { createContext, useContext, type Accessor } from 'solid-js'
 
 import type { OctyRuleProposal } from './octy-rules-model'
 
-/** What the person in this view may do with an approval a lead turn waits on. */
+/** What the person in this view may do from a lead turn: its approvals and its child jobs. */
 export type LeadApprovalAuthority = Readonly<{
   /** The workspace owner decides; everyone else sees the request. The machine checks again. */
   canDecide: boolean
   /** Makes the standing rule an approval proposes (#448). Absent, approvals offer no Always allow. */
   alwaysAllow?: (proposal: OctyRuleProposal, approvalId: string) => Promise<unknown>
+  /** Opens a child job's own session in Dev. Absent where the host has no Dev view. */
+  openSession?: (runtimeSessionId: string) => void
 }>
 
 /**

@@ -88,6 +88,16 @@
   }
 }
 
+/* A new conversation's row holds up to five pills (agent, machine, model, reasoning, project) and
+   its composer is never wider than 45rem, so their chevrons cost them their values: "Octy" read
+   "O…". The chevrons go and the values stay. */
+[data-new-conversation]
+  [data-slot='prompt-input-tools']
+  button:has(> [data-control-label])
+  > svg:last-child:not(:first-child) {
+  display: none;
+}
+
 /* The send control never gives way to the pills. A composer's footer row is two tool groups that
    may both shrink; when the row ran out of room just above the fold breakpoint, the trailing
    group (dictation, voice, send) took its share of the shortfall and the send button was cut off
@@ -145,9 +155,9 @@
    alert is a grid whose glyph column stays on the start edge, so an inherited
    `text-align: center` would centre the body text away from that glyph. The
    roles are the published Dialog and Alert contracts, so the repair holds for
-   every host that centres a dialog instead of each centring wrapper. */
-[role='dialog'] [role='alert'],
-[role='alertdialog'] [role='alert'] {
+   every host that centres a dialog instead of each centring wrapper. An empty state is centred by design. */
+[role='dialog'] [role='alert']:not([data-slot='empty']),
+[role='alertdialog'] [role='alert']:not([data-slot='empty']) {
   text-align: start;
 }
 
@@ -375,6 +385,11 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* A search field in a wrapping toolbar takes its own line before it shrinks to just its icon. */
+.flex-wrap > [data-slot='input-group'].flex-1 {
+  min-width: min(100%, 12rem);
+}
+
 /* "See more" names two entries, which may be long: it ends in an ellipsis at the card's edge. */
 [aria-controls^='catalog-browser-items-'] {
   display: block;
@@ -434,6 +449,14 @@
    full width: a long name ran out of the menu and its ellipsis never showed. */
 [role='option'] > div:not([class]) {
   min-width: 0;
+}
+
+/* An option that is only text stays on one line and ends in an ellipsis: in a menu as narrow as
+   its trigger a long name otherwise ran to ten lines. */
+[role='option'] > div:not([class], :has(> *)) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The published Checkbox and radio item keep their label block at its longest word, so a machine

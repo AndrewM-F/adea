@@ -55,6 +55,7 @@ import {
   type HarnessInstallPort,
 } from '../harness-install'
 import type { DevRuntimeService } from '../platform'
+import { errorSentence } from './error-sentence'
 
 /** The machine a harness command goes to, or why none can. */
 export type MachineHarnessTarget =
@@ -100,10 +101,7 @@ const sameNode = (left: Scope | undefined, right: Scope) =>
 
 function messageOf(error: unknown, fallback: string): string {
   const typed = error as Partial<DevError> | null
-  const text = typeof typed?.message === 'string' ? typed.message.trim() : ''
-  if (!text) return fallback
-  const sentence = text.charAt(0).toUpperCase() + text.slice(1)
-  return sentence.endsWith('.') ? sentence : `${sentence}.`
+  return (typeof typed?.message === 'string' && errorSentence(typed.message)) || fallback
 }
 
 /**

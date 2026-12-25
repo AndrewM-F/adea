@@ -97,7 +97,7 @@ function TuiTurnView(props: {
         <Show when={props.last && props.onPress}>
           {(press) => (
             <MessageFooter>
-              <MessageActions data-chat-tui-keys="">
+              <TuiActions>
                 <Show when={props.turn.unsent && props.onResend}>
                   {(resend) => (
                     <MessageAction
@@ -113,7 +113,7 @@ function TuiTurnView(props: {
                   <MessageCopyAction text={props.turn.reply} />
                 </Show>
                 <TuiKeys onPress={press()} />
-              </MessageActions>
+              </TuiActions>
             </MessageFooter>
           )}
         </Show>
@@ -126,6 +126,18 @@ function TuiTurnView(props: {
         </Show>
       </Message>
     </>
+  )
+}
+
+/**
+ * The row the keys sit in. They answer a question the CLI is asking, so they always show;
+ * `MessageActions` hides its row until the message is hovered.
+ */
+function TuiActions(props: { children: JSX.Element }): JSX.Element {
+  return (
+    <div class="flex items-center gap-1" data-chat-tui-keys="">
+      {props.children}
+    </div>
   )
 }
 
@@ -196,9 +208,9 @@ export function TuiPromptPanel(props: {
         </div>
       </MessageContent>
       <MessageFooter>
-        <MessageActions data-chat-tui-keys="">
+        <TuiActions>
           <TuiKeys onPress={props.onPress} />
-        </MessageActions>
+        </TuiActions>
       </MessageFooter>
     </Message>
   )

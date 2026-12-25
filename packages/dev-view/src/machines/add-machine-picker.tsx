@@ -96,7 +96,7 @@ const METHODS: readonly {
     method: 'ssh',
     title: 'SSH',
     description: 'Optional quick start. Nothing to install there.',
-    help: 'This computer runs things there over SSH. Set up Adea on it later for more; SSH stays to manage it.',
+    help: 'This computer runs things there over SSH. Set up ADEA on it later for more; SSH stays to manage it.',
     icon: () => <SquareTerminal aria-hidden="true" />,
   },
   {
@@ -108,9 +108,9 @@ const METHODS: readonly {
   },
   {
     method: 'account',
-    title: 'Adea Connect',
-    description: 'Through your Adea account.',
-    help: 'The other machine signs in to your Adea account. Phone, web and Octy can reach it, and it can be recovered.',
+    title: 'ADEA Connect',
+    description: 'Through your ADEA account.',
+    help: 'The other machine signs in to your ADEA account. Phone, web and Octy can reach it, and it can be recovered.',
     icon: () => <UserRound aria-hidden="true" />,
   },
 ]
@@ -698,7 +698,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           <Spinner size="inline" label="Looking for machines nearby" />
         </Match>
         <Match when={true}>
-          <p class="text-muted-foreground">No Adea machines nearby.</p>
+          <p class="text-muted-foreground">No ADEA machines nearby.</p>
         </Match>
       </Switch>
     </section>
@@ -754,7 +754,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           </ul>
           <Show when={props.clientOnly}>
             <p class="text-muted-foreground">
-              Client-only mode supports Direct pairing. Restart in full mode to use SSH or Adea
+              Client-only mode supports Direct pairing. Restart in full mode to use SSH or ADEA
               Connect.
             </p>
           </Show>
@@ -783,7 +783,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
 
         <Match when={step() === 'account'}>
           <p class="text-muted-foreground">
-            Sign in to Adea on the other machine with this account, then approve it here.
+            Sign in to ADEA on the other machine with this account, then approve it here.
           </p>
           <Button
             type="button"
@@ -826,8 +826,8 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                     {name} added
                   </strong>
                   <InfoHint
-                    label="Set up Adea"
-                    help="Install Adea there over this SSH connection, for phone, web and Octy. SSH stays to manage it."
+                    label="Set up ADEA"
+                    help="Install ADEA there over this SSH connection, for phone, web and Octy. SSH stays to manage it."
                   />
                 </span>
                 <Button
@@ -836,7 +836,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                   variant="outline"
                   onClick={() => props.onSetUpAdea?.(name)}
                 >
-                  Set up Adea
+                  Set up ADEA
                 </Button>
               </section>
             )}

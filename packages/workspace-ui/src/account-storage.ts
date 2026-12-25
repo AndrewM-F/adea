@@ -171,6 +171,27 @@ function write(storage: KeyStore, key: string, value: string) {
   }
 }
 
+// One shared set, because a module can reach the page from more than one bundle.
+const clearedListeners = ((globalThis as Record<symbol, unknown>)[
+  Symbol.for('adea.workspace-ui.account-storage-cleared')
+] ??= new Set<() => void>()) as Set<() => void>
+
+/**
+ * Calls `forget` after this window deleted an account's state. A module that keeps a stored
+ * account value in memory drops its copy there: the window lives on through a sign-out, so the
+ * copy would show in the next account, and the next save would write it back.
+ */
+export function onAccountStorageCleared(forget: () => void): void {
+  clearedListeners.add(forget)
+}
+
+/** A microtask later: accounts are reconciled inside a memo, where no signal may be written. */
+function announceCleared() {
+  queueMicrotask(() => {
+    for (const forget of clearedListeners) forget()
+  })
+}
+
 const isAccountOrCache = (key: string) => {
   const kind = classifyStorageKey(key)
   return kind === 'account' || kind === 'cache'
@@ -184,7 +205,17 @@ export function clearAccountStorage(storage: KeyStore | undefined = localStore()
   if (!storage) return 0
   const removed = removeKeys(storage, (key) => !isAccountOrCache(key))
   write(storage, ACCOUNT_STORAGE_OWNER_KEY, SIGNED_OUT)
+  announceCleared()
   return removed
+}
+
+/** Deletes the conventional-workspace records of every principal but `principalId`. */
+function removeForeignWorkspaceRecords(storage: KeyStore, principalId: string | null) {
+  removeKeys(storage, (key) => {
+    if (!key.startsWith(WORKSPACE_PERSISTENCE_PREFIX)) return true
+    const owned = principalOfWorkspaceRecord(key)
+    return owned === undefined || owned === principalId
+  })
 }
 
 export type AccountStorageAdoption = 'kept' | 'adopted' | 'cleared'
@@ -203,13 +234,10 @@ export function adoptAccountStorage(
   let outcome: AccountStorageAdoption = owner === principalId ? 'kept' : 'adopted'
   if (owner !== null && owner !== SIGNED_OUT && owner !== principalId) {
     removeKeys(storage, (key) => !isAccountOrCache(key))
+    announceCleared()
     outcome = 'cleared'
   }
-  removeKeys(storage, (key) => {
-    if (!key.startsWith(WORKSPACE_PERSISTENCE_PREFIX)) return true
-    const owned = principalOfWorkspaceRecord(key)
-    return owned === undefined || owned === principalId
-  })
+  removeForeignWorkspaceRecords(storage, principalId)
   if (owner !== principalId) write(storage, ACCOUNT_STORAGE_OWNER_KEY, principalId)
   return outcome
 }
@@ -306,6 +334,7 @@ export type AccountStorageEnvironment = Readonly<{
 }>
 
 let signedInAs: string | undefined
+let signedOutHere = false
 
 /** Whether everything this device keeps was already claimed for `principalId`. */
 export function accountStorageIsFor(
@@ -349,6 +378,7 @@ export function reconcileAccountStorage(
     const principalId = state.principalId
     if (signedInAs === principalId) return
     signedInAs = principalId
+    signedOutHere = false
     void claimAccountStorage(principalId, { ...environment, ...(storage ? { storage } : {}) })
     return
   }
@@ -357,9 +387,15 @@ export function reconcileAccountStorage(
     signOutAccountStorage(environment)
     return
   }
-  if (!state.signedOutIsFinal || !storage) return
+  if ((!state.signedOutIsFinal && !signedOutHere) || !storage) return
   const owner = read(storage, ACCOUNT_STORAGE_OWNER_KEY)
-  if (owner === SIGNED_OUT) return
+  if (owner === SIGNED_OUT) {
+    // The workspace that was open at the sign-out saved its drafts once more as it closed.
+    removeForeignWorkspaceRecords(storage, state.principalId)
+    return
+  }
+  // Another window may have signed in since this one signed out.
+  if (!state.signedOutIsFinal) return
   if (owner === null) write(storage, ACCOUNT_STORAGE_OWNER_KEY, SIGNED_OUT)
   else clearAccountStorage(storage)
 }
@@ -367,10 +403,12 @@ export function reconcileAccountStorage(
 /** The sign-out path: deletes the signed-out account's state and caches from this device. */
 export function signOutAccountStorage(environment: AccountStorageEnvironment = {}): void {
   signedInAs = undefined
+  signedOutHere = true
   clearAccountStorage(environment.storage ?? localStore())
 }
 
 /** Tests only: forgets which account this module last saw signed in. */
 export function resetAccountStorageForTests(): void {
   signedInAs = undefined
+  signedOutHere = false
 }

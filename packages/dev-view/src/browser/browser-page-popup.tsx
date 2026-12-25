@@ -140,7 +140,7 @@ export function BrowserPagePopup(props: {
       fallback={
         <Popover open onOpenChange={close} anchor={anchor} placement="bottom-start" gutter={4}>
           <PopoverContent hideArrow class="w-auto" aria-label="Page control">
-            <div class="grid gap-2">
+            <div class="grid grid-cols-1 gap-2">
               {/* The native date field already provides its own picker and constraint validation. */}
               <form
                 class="flex items-center gap-2"
@@ -193,7 +193,11 @@ export function BrowserPagePopup(props: {
           )}
         >
           <SelectTrigger hideIcon aria-label="Page list" tabindex={-1} />
-          <SelectContent aria-label="Options" />
+          {/* The page's control can be a few pixels wide: the list is as wide as its options need. */}
+          <SelectContent
+            aria-label="Options"
+            class="w-max min-w-(--anchor-width) max-w-(--available-width)"
+          />
         </Select>
       </div>
     </Show>

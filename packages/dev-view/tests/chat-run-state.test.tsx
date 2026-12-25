@@ -126,3 +126,72 @@ test('a streamed reply is drawn once per frame and asks for the run state once p
   dispose()
   host.remove()
 })
+
+test('a run held for an approval says so and keeps Stop; one waiting for a message has neither', async () => {
+  const events = [event(1, 'turn.user_input')]
+  const state = events.reduce(
+    acceptRuntimeEvent,
+    createTranscriptAccumulator({
+      runtimeSessionId: 'session-a',
+      generation: 1,
+      fromSequence: '1',
+    })
+  )
+  const show = async (runState: string) => {
+    let asked = 0
+    const model = {
+      openTranscript: async () => ({
+        state: () => state,
+        subscribe: () => () => {},
+        deliveredThrough: () => undefined,
+        loadOlder: async () => {},
+        hasOlder: () => false,
+        close: () => {},
+      }),
+      send: async () => {},
+      cancel: async () => {},
+      runState: async () => {
+        asked += 1
+        return runState
+      },
+    }
+    const conversation = {
+      runtimeSessionId: 'session-a',
+      scope: { accountId: 'account-a', workspaceId: 'workspace-a', runtimeNodeId: 'node-a' },
+      projectId: 'project-a',
+      repoId: 'repo-a',
+      worktreeId: 'worktree-a',
+      title: 'A conversation',
+      status: 'active',
+      archived: false,
+      projection: 'chat',
+      generation: 1,
+      version: 1,
+      activeHarnessRunId: 'run-a',
+      draft: '',
+      draftBlocks: [],
+      events,
+      retention: { maxEvents: 1_000, complete: true },
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(
+      () => <ChatView conversation={conversation as never} model={model as never} />,
+      host
+    )
+    await until(() => asked > 0, 'the run state')
+    await promisesSettled()
+    await nextFrame()
+    const seen = {
+      working: host.textContent?.includes('Working') === true,
+      waiting: host.textContent?.includes('Waiting for a response from you') === true,
+      stop: host.querySelector('button[aria-label="Stop"]') !== null,
+    }
+    dispose()
+    host.remove()
+    return seen
+  }
+  expect(await show('working')).toEqual({ working: true, waiting: false, stop: true })
+  expect(await show('awaiting_approval')).toEqual({ working: false, waiting: true, stop: true })
+  expect(await show('awaiting_input')).toEqual({ working: false, waiting: false, stop: false })
+})

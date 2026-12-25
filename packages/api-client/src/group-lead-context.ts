@@ -90,7 +90,7 @@ function nameOf(
   sender: GroupContextSender,
   participants: readonly GroupContextParticipant[]
 ): string {
-  if (sender.kind === 'system') return 'Adea'
+  if (sender.kind === 'system') return 'ADEA'
   const found = participants.find((participant) =>
     sender.kind === 'user'
       ? participant.kind === 'user' && participant.userId === sender.userId

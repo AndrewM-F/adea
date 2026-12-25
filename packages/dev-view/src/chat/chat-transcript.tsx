@@ -1096,7 +1096,12 @@ function FoldLine(props: { fold: () => FoldNode; context: WorkContext }): JSX.El
       duration={seconds()}
       open={open()}
       onOpenChange={setOpen}
-      label={`${turnFoldLabel({ state: state(), duration: seconds() })} · ${detail()}`}
+      label={
+        // The fold's trigger is a button, which centres a label that wraps.
+        <span class="block text-start">
+          {`${turnFoldLabel({ state: state(), duration: seconds() })} · ${detail()}`}
+        </span>
+      }
       data-turn-fold=""
     >
       <div class="flex min-w-0 flex-col gap-3 py-1">

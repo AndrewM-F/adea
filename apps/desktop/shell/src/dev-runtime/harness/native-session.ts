@@ -504,7 +504,7 @@ export function followCodexAppServer(
       open: () => {
         request(
           'initialize',
-          { clientInfo: { name: 'adea', title: 'Adea', version: input.clientVersion ?? '0' } },
+          { clientInfo: { name: 'adea', title: 'ADEA', version: input.clientVersion ?? '0' } },
           () => {
             socket?.send(JSON.stringify({ method: 'initialized' }))
             subscribe()

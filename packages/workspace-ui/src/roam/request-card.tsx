@@ -24,10 +24,9 @@ import {
   replyFrom,
   requestFailure,
   requestOutcome,
-  requestSubject,
-  requestTitle,
   whenLabel,
 } from './request-model'
+import { requestSubject, requestTitle } from './request-text'
 
 export type RoamRequestCardProps = {
   roam: RoamConnection<RoamInboxOps>

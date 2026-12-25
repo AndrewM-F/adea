@@ -93,7 +93,14 @@ export function ComposerMenuPill(
         <PillFace icon={props.icon} text={props.text} />
         <ChevronDown aria-hidden="true" class="shrink-0" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent hideArrow class="w-72">
+      {/* The menu is drawn inside the composer's footer, which focuses the text field on a click that
+          is not on a control: that took focus from the menu and closed it, even for a row that
+          keeps it open. */}
+      <DropdownMenuContent
+        hideArrow
+        class="w-72"
+        onClick={(event: MouseEvent) => event.stopPropagation()}
+      >
         {props.children}
       </DropdownMenuContent>
     </DropdownMenu>

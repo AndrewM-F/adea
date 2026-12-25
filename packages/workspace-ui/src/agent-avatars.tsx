@@ -3,6 +3,7 @@ import type { AgentSummary } from '@adea-ai/types'
 import { Bot } from '@lucide/solid'
 import { createSignal, Show } from 'solid-js'
 
+import { onAccountStorageCleared } from './account-storage'
 import { isProfilePhoto } from './local-profile'
 
 /**
@@ -71,6 +72,7 @@ function signal() {
   globalThis.addEventListener?.('storage', (event: StorageEvent) => {
     if (event.key === AGENT_AVATARS_STORAGE_KEY || event.key === null) set(readAgentAvatars())
   })
+  onAccountStorageCleared(() => set(readAgentAvatars()))
   return avatarsSignal
 }
 

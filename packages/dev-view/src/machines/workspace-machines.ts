@@ -70,11 +70,14 @@ export function createWorkspaceMachines(storage: Storage | undefined = browserSt
         (id) => id !== LOCAL_FOLDER_HOST_ID
       )
       if (all.length === 0) return
-      const current = saved[workspaceId] ?? []
+      // As stored now: a sign-out deleted the last account's record, and another window may have
+      // changed it, since this window read it.
+      const base = storage ? read(storage) : saved
+      const current = base[workspaceId] ?? []
       const nextList = use
         ? current.filter((id) => !all.includes(id))
         : [...new Set([...current, ...all])]
-      const { [workspaceId]: _previous, ...rest } = saved
+      const { [workspaceId]: _previous, ...rest } = base
       persist(nextList.length > 0 ? { ...rest, [workspaceId]: nextList } : rest)
     },
   }

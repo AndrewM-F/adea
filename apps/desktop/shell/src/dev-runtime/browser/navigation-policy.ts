@@ -184,14 +184,14 @@ export function evaluateNavigation(input: NavigationPolicyInput): NavigationDeci
   // service on this runtime node. Presence on loopback is never authority.
   if (anyMetadata) return blocked('ssrf_blocked', 'target resolves to a cloud metadata address')
   if (port === 80 || port === 443)
-    return blocked('ssrf_blocked', 'loopback web ports are never Adea-owned services')
+    return blocked('ssrf_blocked', 'loopback web ports are never ADEA-owned services')
   const owned = input.ownedServices.some(
     (service) =>
       service.port === port &&
       (service.host === hostname || isLoopbackHostname(service.host)) &&
       isLoopbackHostname(service.host)
   )
-  if (!owned) return blocked('ssrf_blocked', 'loopback target is not a proven Adea-owned service')
+  if (!owned) return blocked('ssrf_blocked', 'loopback target is not a proven ADEA-owned service')
   return allowed(parsed)
 }
 

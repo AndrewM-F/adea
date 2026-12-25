@@ -214,16 +214,16 @@ function FileReview(props: {
     props.file.previous ? `${props.file.previous} → ${props.file.path}` : props.file.path
   return (
     <article
-      class="flex-none overflow-hidden rounded-lg border border-border"
+      class="@container flex-none overflow-hidden rounded-lg border border-border"
       aria-label={props.file.path}
       data-roam-file={props.file.path}
     >
-      <div class="flex min-w-0 items-center gap-2 bg-muted px-2 py-1">
+      <div class="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 bg-muted px-2 py-1">
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          class="min-w-0 flex-1 justify-start"
+          class="min-w-0 flex-1 basis-48 justify-start"
           aria-expanded={open() ? 'true' : 'false'}
           title={name()}
           onClick={() => setOpen(!open())}
@@ -541,9 +541,12 @@ export function RoamReviews(props: {
                       </For>
                       <For each={listed().folders} keyed={(folder) => folder.path}>
                         {(folder) => (
-                          <div class="flex min-w-0 items-center gap-2 rounded-lg border border-border px-3 py-2">
+                          <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border px-3 py-2">
                             <Folder class="size-4 shrink-0" aria-hidden="true" />
-                            <span class="min-w-0 flex-1 truncate font-mono text-sm">
+                            <span
+                              class="min-w-0 flex-1 basis-40 truncate font-mono text-sm"
+                              title={folder().path}
+                            >
                               {folder().path}
                             </span>
                             <Button
@@ -566,11 +569,14 @@ export function RoamReviews(props: {
                   )}
                 </Show>
                 <Show when={elsewhere().length > 0}>
-                  <h3 class="truncate text-sm font-medium">Comments on other changes</h3>
+                  <h3 class="flex-none truncate text-sm font-medium">Comments on other changes</h3>
                   <For each={elsewhere()} keyed={(thread) => thread.id}>
                     {(thread) => (
                       <div class="flex flex-col gap-1">
-                        <span class="truncate font-mono text-xs text-muted-foreground">
+                        <span
+                          class="truncate font-mono text-xs text-muted-foreground"
+                          title={thread().start.anchor.path}
+                        >
                           {thread().start.anchor.path}
                         </span>
                         <ReviewThreadCard

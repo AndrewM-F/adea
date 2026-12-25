@@ -472,7 +472,7 @@ export function MachineConnectionsBody(props: {
         fallback={
           <SettingsSection title="Command-line tools">
             <EmptyDescription role="status">
-              Command-line tools need Adea Desktop on this computer.
+              Command-line tools need ADEA Desktop on this computer.
             </EmptyDescription>
           </SettingsSection>
         }

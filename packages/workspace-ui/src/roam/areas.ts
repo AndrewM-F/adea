@@ -115,6 +115,7 @@ export const ROAM_SIDE_VIEWS: readonly RoamSideView[] = [
     id: 'review',
     title: 'Review',
     icon: FileDiff,
+    fills: true,
     component: lazy(async () => ({ default: (await import('./reviews')).RoamReviews })),
   }),
   roamSideView<RoamDiagnosticsOps>({
@@ -129,6 +130,7 @@ export const ROAM_SIDE_VIEWS: readonly RoamSideView[] = [
     id: 'terminals',
     title: 'Terminals',
     icon: SquareTerminal,
+    fills: true,
     component: lazy(async () => ({ default: (await import('./terminals')).RoamTerminals })),
   }),
   roamSideView({

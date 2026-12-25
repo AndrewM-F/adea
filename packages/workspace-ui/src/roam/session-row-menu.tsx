@@ -225,8 +225,10 @@ export function RoamArchivedDialog(props: { roam: Roam; onClose: () => void }) {
             <ul class="m-0 flex list-none flex-col gap-1 p-0">
               <For each={all()} keyed={(row) => row.id}>
                 {(row) => (
-                  <li class="flex min-w-0 items-center gap-2">
-                    <span class="min-w-0 flex-1 truncate text-sm">{row().name}</span>
+                  <li class="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                    <span class="min-w-0 flex-1 basis-24 truncate text-sm" title={row().name}>
+                      {row().name}
+                    </span>
                     <Button
                       type="button"
                       size="sm"

@@ -12,7 +12,7 @@
 // everywhere. Superseded objects are released once they have been history for 30 days.
 //
 // Errors are logged as codes only: a path, a file name or a byte of content never reaches a log.
-import { lstatSync, mkdirSync, realpathSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, realpathSync, watch, type FSWatcher } from 'node:fs'
 import { basename } from 'node:path'
 
 import {
@@ -45,8 +45,10 @@ import {
 import { conflictPath, isIgnoredName, PiSyncPathError, resolveInRoot } from './paths'
 import {
   createPiSyncStateWriter,
+  leaveFolder,
   readPiSyncState,
   trackPiSyncState,
+  writePiSyncState,
   type TrackedPiSyncState,
   type PiSyncState,
   type SyncedItem,
@@ -149,6 +151,12 @@ type Resolution = {
   heads: string[]
 }
 
+/**
+ * The round running on each state file. Sync turned off and on again (or moved to another folder)
+ * starts a new engine while the old one may still be finishing a write.
+ */
+const rounds = new Map<string, Promise<unknown>>()
+
 export function createPiSyncEngine(options: PiSyncEngineOptions) {
   const now = options.now ?? (() => new Date())
   const sink = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
@@ -182,13 +190,24 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   let batch: FolderWrites | undefined
 
   function prepare() {
+    const stored = state ?? readPiSyncState(options.statePath)
     if (!root) {
+      // Gone since the last run: saved before the folder is made again, so a run that stops in
+      // between never leaves an empty folder that reads as every file deleted.
+      if (Object.keys(stored.items).length > 0 && !existsSync(options.root)) {
+        leaveFolder(stored)
+        writePiSyncState(options.statePath, stored)
+      }
       mkdirSync(options.root, { recursive: true })
       // Every containment check compares against the real folder, not a link to it.
       root = realpathSync(options.root)
     }
     if (!state) {
-      state = readPiSyncState(options.statePath)
+      // Another folder than the state's files are in (the person chose one): files missing here
+      // were never deleted.
+      if (stored.root !== undefined && stored.root !== root) leaveFolder(stored)
+      stored.root = root
+      state = stored
       tracked = trackPiSyncState(state)
     }
     client ??= options.client(state.hlc)
@@ -472,8 +491,35 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       // A local edit made before this change arrived replaces the heads it was made on.
       if (!item.base && item.heads.length > 0 && (await locallyModified(disk, item)))
         item.base = headIds(item)
+      // What this device wrote itself came from the folder, so a file edited since builds on it:
+      // left on the older heads, the edit would be a conflict with this device's own version. A
+      // write replacing several heads may hold another device's version (`resolve`), so not that.
+      const own = list.filter(
+        (entry): entry is SyncHead =>
+          entry.kind !== 'rewrap' &&
+          entry.authorKeyId === options.keyId &&
+          entry.parents.length <= 1
+      )
+      if (item.base && own.length > 0) {
+        const replaced = new Set(own.flatMap((entry) => entry.parents))
+        item.base = [...new Set([...item.base, ...own.map((entry) => entry.entryId)])].filter(
+          (entryId) => !replaced.has(entryId)
+        )
+      }
       if (item.sent && list.some((entry) => entry.entryId === item.sent)) delete item.sent
       item.heads = nextHeads
+      // A new file whose first write landed late: the file there, edited or deleted since, is it.
+      const first = nextHeads.length === 1 ? nextHeads[0]! : undefined
+      if (
+        !item.path &&
+        first?.kind === 'put' &&
+        first.authorKeyId === options.keyId &&
+        unsent.get(first.path) === itemId
+      ) {
+        item.path = first.path
+        item.sha256 = first.plaintextSha256
+        unsent.delete(first.path)
+      }
       current.items[itemId] = item
     }
   }
@@ -515,11 +561,20 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         adopt = target.present
       }
     }
+    // Read before the download: a file edited, made or deleted while it runs is left as it is.
+    const guard = {
+      metadata: adopt ? undefined : writes.onDisk(path),
+      onChanged: keepLocal(index, writes, item, winner.entryId),
+    }
     const file = adopt
       ? writes.keep(path)
-      : await writes.write(path, await sync.getObject(winner), winner.mtimeMs)
+      : await writes.write(path, await sync.getObject(winner), winner.mtimeMs, guard)
     if (item.path && item.path !== path && item.sha256 && writes.stat(item.path))
-      writes.remove(item.path)
+      writes.removeUnchanged(item.path, {
+        metadata: writes.onDisk(item.path),
+        // The version is in place at its new path; the edited file stays, as a file of its own.
+        onChanged: () => undefined,
+      })
     // Deleting from a Set while iterating it is safe; nothing is added here.
     for (const other of index.withCopies) {
       other.copies = other.copies?.filter((copy) => copy.path !== path)
@@ -532,6 +587,33 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     item.dataKey = winner.dataKey
     delete item.base
     delete item.deletedAt
+  }
+
+  /**
+   * Puts an item back as it is now, for a step that finds at its flush that the person changed the
+   * file meanwhile. The local file is then a change made on what `heads` replaced, and is sent as
+   * one: concurrent with them, so both versions are kept.
+   */
+  function keepLocal(
+    index: ItemIndex,
+    writes: FolderWrites,
+    item: SyncedItem,
+    ...heads: readonly string[]
+  ) {
+    const { path, sha256, size, mtimeMs, metadata, entryId, objectId, dataKey } = item
+    const base = item.heads
+      .filter((head) => heads.includes(head.entryId))
+      .flatMap((head) => head.parents)
+    return () => {
+      forget(item)
+      delete item.deletedAt
+      if (path !== undefined && sha256 !== undefined) {
+        Object.assign(item, { path, sha256, size, mtimeMs, metadata, entryId, objectId, dataKey })
+        item.base = base
+        writes.restore(path)
+      }
+      index.update(item)
+    }
   }
 
   /** Writes another device's losing version beside the winner, once. */
@@ -574,6 +656,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     const pace = createPacer()
     for (const item of Object.values(current.items)) {
       await pace()
+      if (stopped) break
       // Flushed in batches as it goes; the state is still saved only after the step.
       if (
         writes.size >= PI_SYNC_FLUSH_FILES ||
@@ -591,7 +674,11 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       try {
         if (folded.current) await applyWinner(index, folder, writes, sync, item, folded.current)
         else if (item.path || item.sha256) {
-          if (item.path && writes.stat(item.path)) writes.remove(item.path)
+          if (item.path && writes.stat(item.path))
+            writes.removeUnchanged(item.path, {
+              metadata: writes.onDisk(item.path),
+              onChanged: keepLocal(index, writes, item, ...headIds(item)),
+            })
           forget(item)
           index.update(item)
         } else item.deletedAt ??= now().toISOString()
@@ -692,6 +779,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     const pace = createPacer()
     for (const item of Object.values(current.items)) {
       await pace()
+      if (stopped) break
       for (const copy of item.copies ?? []) {
         const file = files.get(copy.path)
         // An untouched copy stays local; an edited one becomes an item below; a removed one is gone.
@@ -750,6 +838,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     }
     for (const file of files.values()) {
       await pace()
+      if (stopped) break
       if (handled.has(file.path)) continue
       try {
         if (file.size > MAX_SYNC_OBJECT_BYTES) throw new DeviceSyncError('SYNC_BLOB_TOO_LARGE')
@@ -818,6 +907,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     save()
     // With part of the log unread, this device's view is behind: write nothing on top of it.
     if (pulled.waitingForKey) return true
+    if (stopped) return false
     if (resolveConflicts && resolutions.length > 0) {
       await resolve(current, folder, sync, resolutions)
       return pullRound(current, folder, sync, false)
@@ -852,6 +942,13 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     save()
   }
 
+  /** Ends a round sync was turned off in, with what it did so far saved. */
+  async function stoppedRound(): Promise<PiSyncResult> {
+    save()
+    await stateSaved()
+    return { status: 'stopped' }
+  }
+
   async function round(): Promise<PiSyncResult> {
     roundCodes.clear()
     try {
@@ -864,6 +961,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         log('SYNC_WAITING_FOR_KEY')
         return { status: 'waiting_for_key' }
       }
+      if (stopped) return await stoppedRound()
       // Writes a past round queued but never saw appended go next, as the same entries, so a lost
       // answer lands once. Until they are delivered nothing new is written on top of them, and once
       // they are, the view reads them back so the folder is not sent again as a second version.
@@ -871,7 +969,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         log('SYNC_WAITING_FOR_KEY')
         return { status: 'waiting_for_key' }
       }
-      const pushed = await pushLocal(current, folder, sync)
+      const pushed = !stopped && (await pushLocal(current, folder, sync))
+      if (stopped) return await stoppedRound()
       const published = (await options.publisher?.publish(sync)) ?? false
       if ((pushed || published) && (await pullRound(current, folder, sync, true))) {
         log('SYNC_WAITING_FOR_KEY')
@@ -960,18 +1059,31 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       again = true
       return running
     }
-    running = (async () => {
+    const before = rounds.get(options.statePath)
+    const started = (async () => {
       let result: PiSyncResult
+      if (before) {
+        // An engine stopped mid-round: what it still sent is read from its state, not sent again.
+        await before
+        state = undefined
+        tracked = undefined
+        client = undefined
+      }
       for (;;) {
         again = false
-        result = await round()
+        result = stopped ? { status: 'stopped' } : await round()
         settle(result)
         if (!again || stopped) break
       }
       running = undefined
       return result
     })()
-    return running
+    running = started
+    rounds.set(options.statePath, started)
+    void started.finally(() => {
+      if (rounds.get(options.statePath) === started) rounds.delete(options.statePath)
+    })
+    return started
   }
 
   const trigger = createSyncTrigger(

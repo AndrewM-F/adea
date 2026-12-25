@@ -204,8 +204,11 @@ export function annotationRequest(context: AnnotationRequestContext): {
 }
 
 /** Spoken/printed form of a pending draft, for the live region. */
-export function describeDraft(draft: AnnotationDraft | undefined): string {
-  if (!draft) return 'No region marked yet.'
+export function describeDraft(
+  draft: AnnotationDraft | undefined,
+  tool: AnnotationSurfaceTool = 'region'
+): string {
+  if (!draft) return tool === 'note' ? 'No note placed yet.' : 'No region marked yet.'
   if (draft.kind === 'rect')
     return (
       `Region at ${Math.round(draft.x * 100)},${Math.round(draft.y * 100)} — ` +

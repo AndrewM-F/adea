@@ -347,7 +347,7 @@ export const runDeployedFreshAccountAcceptanceEffect = (input: AcceptanceInput) 
     let verified = false
     {
       const link = yield* pastedLink(
-        `Open the inbox for the test address. Paste the link from "Verify your Adea email" (do not open it in a browser):`,
+        `Open the inbox for the test address. Paste the link from "Verify your ADEA email" (do not open it in a browser):`,
         /^\/api\/auth\/verify-email$/
       )
       if (!link) {
@@ -552,7 +552,7 @@ export const runDeployedFreshAccountAcceptanceEffect = (input: AcceptanceInput) 
       })
       record('reset.requested', requested.status === 200, `HTTP ${requested.status}`)
       const link = yield* pastedLink(
-        'Paste the link from "Reset your Adea password" (do not open it in a browser):',
+        'Paste the link from "Reset your ADEA password" (do not open it in a browser):',
         /^\/api\/auth\/reset-password\/[^/]+$/
       )
       let token = ''

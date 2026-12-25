@@ -422,7 +422,7 @@ export async function updateCli(
     })
   } catch (error) {
     if (unpublished)
-      throw new Error(`There is no ${channel} release of Adea Server yet. Nothing was changed.`, {
+      throw new Error(`There is no ${channel} release of ADEA Server yet. Nothing was changed.`, {
         cause: error,
       })
     throw new Error(`no signed ${channel} release was found: ${(error as Error).message}`, {
@@ -434,7 +434,7 @@ export async function updateCli(
   if (options.check) return { status: 'available', version: descriptor.version, channel }
   if (!install)
     throw new Error(
-      'adea update replaces an installed Adea Server; this one runs from a checkout. Install it ' +
+      'adea update replaces an installed ADEA Server; this one runs from a checkout. Install it ' +
         'with install.sh (ADEA_INSTALL=server) to update it.'
     )
 

@@ -98,7 +98,17 @@ function PairPhoneDialog(props: {
           Scan this with your phone’s camera, then approve the phone on this computer when both show
           the same code.
         </p>
-        <Show when={shown()} fallback={<LoadingSkeleton label="Making a pairing code" count={2} />}>
+        <Show
+          when={shown()}
+          fallback={
+            <LoadingSkeleton
+              label="Making a pairing code"
+              shape="tiles"
+              count={1}
+              class="w-64 max-w-full grid-cols-1 sm:grid-cols-1"
+            />
+          }
+        >
           {(current) => (
             <>
               <QrCode data={current().qr} label="Pairing code for your phone" />

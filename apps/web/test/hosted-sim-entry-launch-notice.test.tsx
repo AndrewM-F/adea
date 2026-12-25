@@ -56,7 +56,7 @@ const denied = (status: number, body: unknown) => async () => Response.json(body
 
 test('a signed-out launch asks to sign in, with the Sign in action', async () => {
   const sim = await mount(denied(403, { status: 'denied', reason: 'unauthenticated' }))
-  expect(sim.notice()?.textContent).toContain('Sign in to use HQ')
+  expect(sim.notice()?.textContent).toContain('Sign in to use Agent Sim')
   expect(sim.notice()?.textContent).not.toContain('did not respond')
   expect(sim.button('Try again')).toBeUndefined()
   sim.button('Sign in')!.click()
@@ -65,7 +65,7 @@ test('a signed-out launch asks to sign in, with the Sign in action', async () =>
 
 test('a 401 launch is signed out too', async () => {
   const sim = await mount(denied(401, { error: 'unauthorized' }))
-  expect(sim.notice()?.textContent).toContain('Sign in to use HQ')
+  expect(sim.notice()?.textContent).toContain('Sign in to use Agent Sim')
   expect(sim.button('Sign in')).toBeDefined()
 })
 

@@ -28,12 +28,12 @@ const REASONS: Readonly<Record<string, string>> = {
   download_failed: 'Couldn’t download Pi Roam. Try again later.',
   verification_failed: 'The download was damaged, so nothing was installed. Try again.',
   disk_full: 'There isn’t enough free space. Free about 1 GB and try again.',
-  in_use: 'Pi Roam’s files are in use. Restart Adea and try again.',
+  in_use: 'Pi Roam’s files are in use. Restart ADEA and try again.',
   unsupported: 'Pi Roam isn’t available for this computer.',
-  stop_unconfirmed: 'Adea couldn’t confirm that every chat stopped. Try again.',
+  stop_unconfirmed: 'ADEA couldn’t confirm that every chat stopped. Try again.',
   place_gone:
-    'The place that holds this workspace’s chats was archived or removed in Pi Roam. Adea uses no other. Restore it there, then try again.',
-  places_unreadable: 'Adea couldn’t read which chats belong to this workspace.',
+    'The place that holds this workspace’s chats was archived or removed in Pi Roam. ADEA uses no other. Restore it there, then try again.',
+  places_unreadable: 'ADEA couldn’t read which chats belong to this workspace.',
 }
 const OTHER_REASON = 'Pi Roam couldn’t start. Try again, or reinstall it.'
 

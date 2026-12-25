@@ -616,7 +616,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <FilesEditorSettings />
         <Section
           title="Notifications"
-          help="Adea Desktop sends these when it is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this computer."
+          help="ADEA Desktop sends these when it is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this computer."
         >
           <Show when={props.services?.notifications}>
             {(notifications) => <NotificationPermissionSetting service={notifications()} />}
@@ -652,7 +652,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           />
         </Section>
         <Show when={props.services?.app?.platform !== 'desktop'}>
-          <p class="text-sm text-muted-foreground">Applies to Adea Desktop.</p>
+          <p class="text-sm text-muted-foreground">Applies to ADEA Desktop.</p>
         </Show>
         <Section title="Sound">
           <SettingsRow
@@ -723,7 +723,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <Section title="This computer">
           <SettingsRow
             label="Client-only mode"
-            description="After you restart Adea, use directly paired machines with local Dev execution off. Turn this off and restart to restore local execution."
+            description="After you restart ADEA, use directly paired machines with local Dev execution off. Turn this off and restart to restore local execution."
           >
             <Switch
               checked={preferences().desktopClientOnly === true}

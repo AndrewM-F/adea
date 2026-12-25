@@ -100,7 +100,7 @@ function newProjectReadme(name: string): string {
     '',
     `# ${name}`,
     '',
-    'Created in [Adea](https://adea.dev).',
+    'Created in [ADEA](https://adea.dev).',
     '',
   ].join('\n')
 }

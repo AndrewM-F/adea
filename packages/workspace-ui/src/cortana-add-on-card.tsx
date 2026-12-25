@@ -432,6 +432,10 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
               </div>
             </Show>
             <Show when={availability() === 'corrupt'}>
+              <Text variant="caption">
+                Its files on this computer can't be read. Uninstall it, then install it again.
+                Uninstalling deletes its memory.
+              </Text>
               <div class="flex flex-wrap gap-2">
                 <Button
                   size="sm"

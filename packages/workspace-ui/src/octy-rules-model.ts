@@ -130,16 +130,18 @@ export function ruleButtonWords({
   short,
   scope,
 }: Pick<OctyRuleProposal, 'short' | 'scope'>): string {
-  if (scope === '*') return `${short} (anywhere)`
+  // After "Always allow" the words read as an activity: "typing into any terminal on this machine".
+  const words = short.replace(/^type into /, 'typing into ')
+  if (scope === '*') return `${words} (anywhere)`
   const colon = scope.indexOf(':')
   const kind = scope.slice(0, colon)
   const place = scope.slice(colon + 1)
-  if (place === '*') return `${short} (any ${kind})`
-  if (place.endsWith('*')) return `${short} (any ${kind} starting with ${place.slice(0, -1)})`
-  if (kind === 'machine' && short.endsWith(' here'))
-    return `${short.slice(0, -' here'.length).replace(' a terminal', ' any terminal')} on this machine`
-  const named = short.toLowerCase().endsWith(` in ${place.toLowerCase()}`)
-  return named ? short : `${short} (${scope})`
+  if (place === '*') return `${words} (any ${kind})`
+  if (place.endsWith('*')) return `${words} (any ${kind} starting with ${place.slice(0, -1)})`
+  if (kind === 'machine' && words.endsWith(' here'))
+    return `${words.slice(0, -' here'.length).replace(' a terminal', ' any terminal')} on this machine`
+  const named = words.toLowerCase().endsWith(` in ${place.toLowerCase()}`)
+  return named ? words : `${words} (${scope})`
 }
 
 /** The rule an `approval.requested` payload proposes, if it carries a valid one. */

@@ -107,7 +107,9 @@ export function GroupDialog(props: {
                 <For each={shown().members} keyed={(member) => member.id}>
                   {(member) => (
                     <li class="flex min-w-0 items-center gap-2">
-                      <span class="min-w-0 flex-1 truncate text-sm">{member().name}</span>
+                      <span class="min-w-0 flex-1 truncate text-sm" title={member().name}>
+                        {member().name}
+                      </span>
                       <Show when={shown().canChange && member().removable}>
                         <ActionButton
                           type="button"

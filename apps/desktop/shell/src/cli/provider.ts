@@ -361,7 +361,7 @@ async function workspaceTarget(
     input.err(
       error instanceof PiDevicePairingError && error.code === 'update_required'
         ? 'this adea is too old for the workspace: run adea update'
-        : 'could not confirm this machine with Adea; try again, or check adea status'
+        : 'could not confirm this machine with ADEA; try again, or check adea status'
     )
     return 1
   }

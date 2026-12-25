@@ -49,7 +49,7 @@ const SERVE_LOCK_TOUCH_MS = 30_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-export const USAGE = `adea ${CLI_VERSION}: Adea Server, which runs Adea on a headless or remote machine
+export const USAGE = `adea ${CLI_VERSION}: ADEA Server, which runs ADEA on a headless or remote machine
 
 Usage:
   adea login                  sign in by pasting the return link from a browser
@@ -65,7 +65,7 @@ Usage:
                               --advertise lets ADEA apps on the LAN find it (mDNS); pairing
                               still needs the code adea pair shows. --dev-runtime runs
                               paired Dev work in this server without a desktop app.
-  adea pair [--view]          show a one-time code another machine's Adea pairs with
+  adea pair [--view]          show a one-time code another machine's ADEA pairs with
                               (--view: that machine only reads history here)
                               (needs adea serve --listen running)
   adea status [--json]        show sign-in, workspace, synced folder and serve state
@@ -93,7 +93,7 @@ Usage:
                               print the service's last lines of output (default 200)
   adea service uninstall      stop and remove the background service
   adea update [--check] [--channel stable|daily]
-                              install the newest signed release of Adea Server
+                              install the newest signed release of ADEA Server
   adea dev <subcommand>       control a running Adea (Dev) desktop instance (status, pull,
                               restart, logs, focus, screenshot, runtime, ui, mcp)
   adea --version
@@ -104,7 +104,7 @@ Options:
 Environment:
   ADEA_DATA_DIR          state directory (default: per-user data directory)
   ADEA_SECRET_STORE      same as --secret-store
-  ADEA_CLOUD_ORIGIN      the Adea cloud origin
+  ADEA_CLOUD_ORIGIN      the ADEA cloud origin
 `
 
 export type CliIo = Readonly<{
@@ -762,7 +762,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             io.out(`Pairing code: ${issued.code}`)
             io.out(`Addresses:    ${issued.routes.join(', ')}`)
             io.out(
-              `Valid until ${issued.expiresAt}, for one session. In Adea, choose Add machine, then Pair, and paste:`
+              `Valid until ${issued.expiresAt}, for one session. In ADEA, choose Add machine, then Pair, and paste:`
             )
             io.out(formatDirectPairInvite({ code: issued.code, addresses: issued.routes }))
             return 0
@@ -968,7 +968,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           chosenChannel ?? readCliConfig(dataDir).updateChannel ?? defaultUpdateChannel(CLI_VERSION)
         const platform = cliPlatform(io.platform ?? process.platform, io.arch ?? process.arch)
         if (!platform) {
-          io.err('no Adea Server release is published for this platform')
+          io.err('no ADEA Server release is published for this platform')
           return 1
         }
         const install = locateCliInstall(io.entryDir, {

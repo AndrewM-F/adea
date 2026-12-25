@@ -93,13 +93,13 @@ export function taskWriteFailureCopy(error: unknown, action: 'create' | 'save'):
   // Adea holds no such workspace for this account (a Home that lives only on this Mac, sent to
   // Adea), or the reader lost access to it.
   if (status === 404) return 'This workspace isn’t available. Reload, then retry.'
-  if (status === 502 || status === 503) return 'Adea is unreachable. Try again shortly.'
+  if (status === 502 || status === 503) return 'ADEA is unreachable. Try again shortly.'
   // No answer at all: the network (a fetch rejects with a TypeError), or this Mac's own task board
   // behind the shell bridge (its commands fail as `local_agent_*`).
   if (status === undefined && error instanceof Error) {
     if (error.message.startsWith('local_agent'))
-      return 'This computer’s task board isn’t responding. Restart Adea.'
-    if (error instanceof TypeError) return 'Adea is unreachable. Try again shortly.'
+      return 'This computer’s task board isn’t responding. Restart ADEA.'
+    if (error instanceof TypeError) return 'ADEA is unreachable. Try again shortly.'
   }
   return action === 'create' ? 'Couldn’t create the task. Try again.' : 'Couldn’t save the task.'
 }

@@ -358,7 +358,7 @@ describe('source control settings', () => {
 
   test('without a runtime auto reads as Worktree', () => {
     const { container } = panel(undefined)
-    expect(text(container)).toContain('Available in Adea Desktop.')
+    expect(text(container)).toContain('Available in ADEA Desktop.')
     expect(modeRow(container)).toContain(WORKTREE)
   })
 

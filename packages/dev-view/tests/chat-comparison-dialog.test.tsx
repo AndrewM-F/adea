@@ -217,7 +217,7 @@ test('a comparison draws its table at once, with finished status, the chosen mod
     expect(first).not.toContain('Waiting for input')
     expect(first).toContain('1 file · +0 −0 (1 untracked)')
     // A model the run reports stands in when none was chosen.
-    expect(document.querySelector('[data-comparison-row="1"]')!.textContent).toContain('pi-model')
+    expect(document.querySelector('[data-comparison-row="1"]')!.textContent).toContain('Pi Model')
   } finally {
     process.off('unhandledRejection', onRejection)
     dispose()

@@ -250,7 +250,7 @@ function AgentLogo(props: { src?: string; provider?: ExternalProvider }) {
 }
 
 /** Connect's tooltip where this workspace's links cannot be made from this machine. */
-const EXTERNAL_LINK_UNAVAILABLE = 'Link it from the Adea desktop app'
+const EXTERNAL_LINK_UNAVAILABLE = 'Link it from the ADEA desktop app'
 
 /**
  * A provider Adea can link an agent from, with none linked yet. The card reads as switched off
@@ -394,6 +394,7 @@ function AgentRosterCard(props: {
           <Show when={!agent().external && agent().profile.state !== 'available'}>
             <StatusChip
               tone="warning"
+              class="max-w-full whitespace-normal"
               label={profileProblem(agent().profile)}
               title={agentProfileStateNotice(agent().profile)}
             />

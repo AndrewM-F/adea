@@ -16,6 +16,8 @@ type DocumentBaseline<Identity> = Readonly<{
 export type DocumentPeer<Identity> = Readonly<{
   /** The peer's current text, which a newly opened pane starts from; undefined while loading. */
   text(): string | undefined
+  /** The disk identity that text was read or saved at, which a newly opened pane saves against. */
+  identity?(): Identity
   applyChanges(changes: ChangeSet): void
   baselineChanged(baseline: DocumentBaseline<Identity>): void
 }>

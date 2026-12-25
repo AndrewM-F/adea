@@ -52,6 +52,8 @@ export type InputDraft = {
   name: string
   type: AutomationInput['type']
   required: boolean
+  /** Kept from the saved input; the editor does not show it. */
+  description?: string
 }
 
 export type AutomationDraft = {
@@ -318,6 +320,7 @@ export function specFromDraft(draft: AutomationDraft): AutomationSpec {
       name: input.name,
       type: input.type,
       required: input.required,
+      ...(input.description ? { description: input.description } : {}),
     })),
     steps: draft.steps.map((step, index) => {
       const prompt = step.prompt.trim()

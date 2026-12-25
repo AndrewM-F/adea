@@ -7,6 +7,16 @@ import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSyn
 import { mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
+/**
+ * Writes all of `bytes` at the file's position. One call may take only part of them without an
+ * error, as when the disk fills up: the next call then takes the rest or throws.
+ */
+export function writeFullySync(fd: number, bytes: Uint8Array): void {
+  let written = 0
+  while (written < bytes.byteLength)
+    written += writeSync(fd, bytes, written, bytes.byteLength - written)
+}
+
 /** Writes `data` to `path` through a flushed temporary file and a rename. */
 export function writeFileDurably(
   path: string,
@@ -19,10 +29,7 @@ export function writeFileDurably(
   const fd = openSync(temporary, 'wx', options.mode ?? 0o600)
   try {
     try {
-      const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : data
-      let written = 0
-      while (written < bytes.byteLength)
-        written += writeSync(fd, bytes, written, bytes.byteLength - written)
+      writeFullySync(fd, typeof data === 'string' ? Buffer.from(data, 'utf8') : data)
       fsyncSync(fd)
     } finally {
       closeSync(fd)

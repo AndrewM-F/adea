@@ -200,11 +200,22 @@ export async function bootstrapDesktopWorkspace({
 
   if (session && temporaryCredential) {
     const claimingClient = createClient({ session, temporaryCredential })
-    await claimingClient.claimTemporaryWorkspace(temporaryCredential)
-    await temporaryVault.clear().catch(() => undefined)
+    const claimed = await claimingClient.claimTemporaryWorkspace(temporaryCredential).then(
+      () => true,
+      (error: unknown) => {
+        // The guest workspace is gone (expired, or another account took it), so the account opens
+        // without it. The credential stays saved: Adea says the same when the claim itself failed,
+        // and the next open claims it again.
+        if (error instanceof ApiClientError && error.status === 404) return false
+        throw error
+      }
+    )
     temporaryCredential = null
     temporaryCredentialPersisted = false
-    onTemporaryCredentialClaimed?.()
+    if (claimed) {
+      await temporaryVault.clear().catch(() => undefined)
+      onTemporaryCredentialClaimed?.()
+    }
   }
 
   const client = createClient({

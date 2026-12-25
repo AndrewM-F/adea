@@ -375,7 +375,11 @@ function PaneGrid(props: RoamPaneGridProps & Readonly<{ storageKey: string }>) {
             labelForLeaf={nameOf}
             labelForSeparator={() => 'Resize views'}
             paneTabIndex={0}
-            renderPaneLabel={(leaf) => <span class="truncate">{nameOf(leaf())}</span>}
+            renderPaneLabel={(leaf) => (
+              <span class="truncate" title={nameOf(leaf())}>
+                {nameOf(leaf())}
+              </span>
+            )}
             renderPaneActions={(leaf) => <PaneActions leaf={leaf} splits />}
             renderLeaf={(leaf) => <Content leaf={leaf} />}
             onFocus={focus}
@@ -405,7 +409,10 @@ function PaneGrid(props: RoamPaneGridProps & Readonly<{ storageKey: string }>) {
               <For each={panes().map(({ id }) => id)}>
                 {(id) => (
                   <TabsTrigger value={id}>
-                    <span class="max-w-40 truncate">
+                    <span
+                      class="max-w-40 truncate"
+                      title={nameOf(pane(id) ?? focusedPane(layout()))}
+                    >
                       {nameOf(pane(id) ?? focusedPane(layout()))}
                     </span>
                   </TabsTrigger>

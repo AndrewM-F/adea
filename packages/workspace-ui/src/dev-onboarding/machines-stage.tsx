@@ -30,7 +30,7 @@ const InfoHint = lazy(() =>
 
 /** The three ways in, behind the info button beside Add machine. */
 const ADD_HELP =
-  'SSH is an optional quick start: nothing to install there. Direct pair and Adea Connect run Adea on the other machine, for more access. No account is needed except for Adea Connect.'
+  'SSH is an optional quick start: nothing to install there. Direct pair and ADEA Connect run ADEA on the other machine, for more access. No account is needed except for ADEA Connect.'
 
 const REACH: Readonly<Record<MachineTarget['reach'], { label: string; tone: StatusTone }>> = {
   here: { label: 'Ready', tone: 'success' },
@@ -98,7 +98,7 @@ export function MachinesStage(props: {
         when={props.runtime}
         fallback={
           <Text variant="caption" tone="muted">
-            Other machines need Adea Desktop.
+            Other machines need ADEA Desktop.
           </Text>
         }
       >

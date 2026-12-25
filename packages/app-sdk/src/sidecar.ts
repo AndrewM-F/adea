@@ -54,7 +54,7 @@ export function sidecarContext(
 ): AppSidecarContext {
   const id = env.ADEA_APP_ID
   const dataDir = env.ADEA_APP_DATA_DIR
-  if (!id || !dataDir) throw new AppSidecarError('not started by Adea (ADEA_APP_ID is not set)')
+  if (!id || !dataDir) throw new AppSidecarError('not started by ADEA (ADEA_APP_ID is not set)')
   const at = argv.lastIndexOf('--root')
   // Older Adea hosts append the resolved root to the manifest's arguments.
   const root = env.ADEA_APP_PROJECT_ROOT ?? (at >= 0 ? argv[at + 1] : undefined)
@@ -274,7 +274,7 @@ export function relayStdioLaunch(env: Env = process.env): Promise<number> {
   return new Promise((resolve) => {
     const socket = connect(path)
     socket.on('error', (error) => {
-      process.stderr.write(`Adea app: the app's sidecar is not running (${error.message})\n`)
+      process.stderr.write(`ADEA app: the app's sidecar is not running (${error.message})\n`)
       resolve(1)
     })
     socket.on('connect', () => {

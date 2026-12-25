@@ -99,7 +99,7 @@ export function adeaApp(options: AdeaAppPluginOptions): Plugin {
       const read = `globalThis[${JSON.stringify(SHARED_MODULES_GLOBAL)}]?.modules?.[${JSON.stringify(specifier)}]`
       return [
         `const shared = ${read};`,
-        `if (!shared) throw new Error(${JSON.stringify(`Adea did not share ${specifier}`)});`,
+        `if (!shared) throw new Error(${JSON.stringify(`ADEA did not share ${specifier}`)});`,
         ...names.map((name) => `export const ${name} = shared[${JSON.stringify(name)}];`),
         // Names declared above win over the star export; any other comes from the app's own copy.
         ...(PARTIALLY_SHARED.has(specifier)

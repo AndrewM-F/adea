@@ -45,6 +45,7 @@ test('an error gives focus to its heading and keeps the recovery link', () => {
   expect(document.getElementById(heading.getAttribute('aria-describedby')!)?.textContent).toBe(
     'Reload to try again.'
   )
+  expect(panel.querySelector('.auth-eyebrow')?.textContent).toBe('ADEA')
   expect(link.textContent).toBe('Try again')
   expect(link.getAttribute('href')).toBe('/')
 })

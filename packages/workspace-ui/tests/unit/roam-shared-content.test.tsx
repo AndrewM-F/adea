@@ -136,7 +136,24 @@ test('clearing asks first, and a refusal says what happened', async () => {
   expect(recordedTitles()[0]).toStartWith('The board was not cleared.')
 })
 
-// What a page of the version Adea knows holds.
+test('a board that ended can no longer be cleared', async () => {
+  for (const error of [new RoamError('forbidden'), undefined]) {
+    const fake = fakeRoam()
+    await show(() => board(fake))
+    fake.push('canvas.watchBoard', access(true, true, true))
+    fake.push('canvas.watchBoard', items(item('a', 'Ship it')))
+    await promisesSettled()
+    expect((button('Clear') as HTMLButtonElement).disabled).toBe(false)
+    fake.end('canvas.watchBoard', error)
+    await promisesSettled()
+    expect((button('Clear') as HTMLButtonElement).disabled).toBe(true)
+    dispose?.()
+    dispose = undefined
+    document.body.innerHTML = ''
+  }
+})
+
+// What a page of the version ADEA knows holds.
 const PAGE = '<script>const channel = "pi.html-widgets";"__piWidgetState";"state-module"</script>'
 
 test('a widget runs only when asked, and a newer version waits to be run', async () => {

@@ -100,6 +100,12 @@
   z-index: var(--z-docked);
 }
 
+/* A theme's muted and sidebar colours are the same, so on the library's muted base a loading row
+   showed only while its shimmer crossed it. */
+.workspace-tasks [data-slot='skeleton'] {
+  background-color: var(--surface-hover);
+}
+
 /* Tasks gives way before the view beside it does: in a narrow window it narrows, down to its
    15rem minimum, to leave the main column 20rem. Both lengths grow with the UI font; where the
    two no longer fit, they share the room equally. */

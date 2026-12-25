@@ -367,7 +367,7 @@ test('an unprepared turn names what is missing, never a bare "model connection u
     'Nothing ran. This turn expired before it reached the machine. Send again.'
   )
   expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'), 'PREPARE_NOT_RECORDED')).toBe(
-    'Nothing ran. The prepare finished, but Adea didn’t record the turn as prepared.'
+    'Nothing ran. The prepare finished, but ADEA didn’t record the turn as prepared.'
   )
   // A code with no copy of its own never becomes the text: it stays in the console.
   expect(setupText(unpreparedTurn(), 'RELAY_INTENT_DELIVERY_TIMEOUT')).toBe(

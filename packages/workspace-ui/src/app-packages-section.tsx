@@ -465,7 +465,7 @@ export function AppPackagesSection(props: {
     (state()?.revoked ?? [])
       .map((entry) =>
         entry.removedByAdea
-          ? `Adea removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
+          ? `ADEA removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
           : `${entry.id} was removed by its publisher: ${entry.reason}. Its data was kept.`
       )
       .join(' ')
@@ -989,7 +989,7 @@ export function AppPackagesSection(props: {
                   <div class="flex flex-col gap-1" data-unverified-warning="">
                     <Text variant="label">Unverified app</Text>
                     <Text variant="caption">
-                      It runs inside Adea with your access: it can read your files, run commands and
+                      It runs inside ADEA with your access: it can read your files, run commands and
                       use the network. What it lists below is what it says it needs, not a limit.
                       Install it only if you trust where it came from.
                     </Text>

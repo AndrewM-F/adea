@@ -171,7 +171,7 @@ test('the running client-only desktop offers only outbound Direct pairing', asyn
     expect(ways).not.toBeNull()
     expect(ways?.textContent).toContain('Direct pair')
     expect(ways?.textContent).not.toContain('SSH')
-    expect(ways?.textContent).not.toContain('Adea Connect')
+    expect(ways?.textContent).not.toContain('ADEA Connect')
     expect(commands.some((command) => command.operation === 'dev.machine.sshHosts')).toBe(false)
 
     const direct = [...ways!.querySelectorAll('button')].find((entry) =>
@@ -252,7 +252,7 @@ test('a paired machine shows Direct pair and the Adea install it reported', asyn
   expect(row).not.toBeNull()
   expect(
     [...row!.querySelectorAll('[data-slot="badge"]')].map((badge) => badge.textContent)
-  ).toEqual(['Direct pair', 'Adea Server v0.158.0'])
+  ).toEqual(['Direct pair', 'ADEA Server v0.158.0'])
   dispose()
 })
 
@@ -473,7 +473,7 @@ test('an SSH machine nothing else controls says only you can use it', async () =
     container
   )
   await settle()
-  expect(container.textContent).toContain('Only you can use this computer.')
+  expect(container.textContent).toContain('Only you can use this machine.')
   dispose()
   container.remove()
 })

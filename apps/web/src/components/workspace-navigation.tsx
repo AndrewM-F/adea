@@ -222,6 +222,7 @@ import {
   WorkspacePersistenceProvider,
 } from '@adea-ai/workspace-ui/use-workspace-persistence'
 import type { WorkspacePersistenceProblem } from '@adea-ai/workspace-ui/use-workspace-persistence'
+import { conversationDisplayLabel } from '@adea-ai/workspace-ui/workspace-model'
 import { type WorkspaceBreadcrumb } from '@adea-ai/workspace-ui/workspace-breadcrumbs'
 import { workspaceTopBarSlots } from './workspace-top-bar'
 import { installWindowDragRegions } from '../lib/window-drag-regions'
@@ -2421,7 +2422,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         setView: (roam, { replace }) => void applySearch({ roam }, replace),
       },
       get leadApprovals() {
-        return { canDecide: viewerOwnsWorkspace(), alwaysAllow: leadAlwaysAllow() }
+        return {
+          canDecide: viewerOwnsWorkspace(),
+          alwaysAllow: leadAlwaysAllow(),
+          openSession: agentTasks.onOpenSession,
+        }
       },
       get services() {
         return { ...props.services, client: props.client }
@@ -2608,6 +2613,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const homeWorkspaceId = () => (homeOpen() ? props.activeWorkspace?.id : undefined)
   const homeTasks = useTaskListQuery(props.client, homeWorkspaceId)
   const homeChannels = useChannelListQuery(props.client, () => props.activeWorkspace?.id)
+  /** The conversation an older draft belongs to, by the name Agent view gives it. */
+  const draftConversationName = (channelId: string) => {
+    const channel = (settledData(homeChannels) ?? []).find((entry) => entry.id === channelId)
+    if (!channel) return 'another conversation'
+    const agents = new Map((settledData(tasksAgents) ?? []).map((agent) => [agent.id, agent]))
+    return conversationDisplayLabel(channel, agents)
+  }
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
   const [homeLead, setHomeLead] = createSignal<readonly HomeLeadWait[]>([])
   const [notificationsOpen, setNotificationsOpen] = createSignal(false)
@@ -3518,6 +3530,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         settingsShortcut: shortcuts()
           ? appChordCaps('app.settings', []).join(detectShortcutPlatform() === 'mac' ? '' : '+')
           : settingsShortcutLabel(detectShortcutPlatform()),
+        // Only this platform's chord: the default names ⌘, and Ctrl+, and Help listed both.
+        settingsKeyshortcuts: detectShortcutPlatform() === 'mac' ? 'Meta+,' : 'Control+,',
         appearance: false,
         // Updates are desktop-only; the web menu leaves the item out.
         updates: props.platform === 'desktop' ? 'always' : 'updater',
@@ -3741,7 +3755,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               <For each={Object.entries(persistenceStatus().conflicts)}>
                 {([channelId, candidates]) => (
                   <details>
-                    <summary>Preserved drafts for channel {channelId}</summary>
+                    <summary>Older drafts in {draftConversationName(channelId)}</summary>
                     <For each={candidates}>
                       {(candidate) => <pre class="whitespace-pre-wrap">{candidate.value}</pre>}
                     </For>

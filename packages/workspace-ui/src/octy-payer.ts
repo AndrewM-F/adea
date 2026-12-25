@@ -5,10 +5,13 @@
 import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
 import { createSignal } from 'solid-js'
 
+import { onAccountStorageCleared } from './account-storage'
+
 const STORAGE_PREFIX = 'adea.octy-payer.'
 const SOURCES: ReadonlySet<string> = new Set(['byo_api', 'external_subscription', 'hq_managed'])
 
 const [picked, setPicked] = createSignal<Readonly<Record<string, ApiModelFundingSource | null>>>({})
+onAccountStorageCleared(() => setPicked({}))
 
 function stored(workspaceId: string): ApiModelFundingSource | undefined {
   try {

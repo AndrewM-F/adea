@@ -24,12 +24,12 @@ async function review(page: import('@playwright/test').Page) {
   await page.goto(url)
   await page.getByRole('button', { name: 'Review model and payer', exact: true }).click()
   const disclosure = page.getByLabel('Current model and payer')
-  await expect(disclosure).toContainText('chosen-model')
+  await expect(disclosure).toContainText('Chosen Model')
   await expect(disclosure).toContainText('Recorded workspace payer · API key')
-  // The full binding stays on the card for review: provider, account apart from the payer, owner.
+  // The binding stays on the card for review, by name: provider, how it is paid and who pays.
   await expect(disclosure).toHaveAttribute(
     'title',
-    /scripted-provider · account provider-account:separate-from-payer · paid with your API key · payer Recorded workspace payer \(payer:recorded-owner\)/
+    'scripted-provider · paid with your API key · payer Recorded workspace payer'
   )
   await expect(page.getByLabel('Prepare requests')).toHaveText('1')
   await expect(page.getByLabel('Start requests')).toHaveText('0')

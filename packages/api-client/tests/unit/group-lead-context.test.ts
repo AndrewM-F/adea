@@ -97,7 +97,7 @@ test('only this group’s readable main-line messages go in', () => {
     input([foreign, deleted, sealed, blank, root, reply, system, stranger, trigger], trigger)
   )
   expect(composed!.context).toBe(
-    'Ben: thread root\nAdea: Ben joined\nA former member: from someone since removed'
+    'Ben: thread root\nADEA: Ben joined\nA former member: from someone since removed'
   )
   expect(composed!.instructions).toContain('the group’s recent messages')
 })

@@ -1799,7 +1799,7 @@ describe('this app’s view of the machines it controls', () => {
     await expect(run('dev.peer.projects', { machineId: pairedHost.id })).rejects.toMatchObject({
       code: 'capability_unavailable',
       retryable: false,
-      message: 'Enable Dev Runtime on server or update Adea there.',
+      message: 'Enable Dev Runtime on server or update ADEA there.',
     })
     const { items } = (await run('dev.peer.list', { refresh: true })) as {
       items: Array<Record<string, unknown>>

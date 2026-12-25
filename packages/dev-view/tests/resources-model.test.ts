@@ -128,6 +128,18 @@ describe('usage cards', () => {
     expect(card?.sourceLabel).toBe('Local estimate (not billing truth)')
   })
 
+  test('transcript estimates are named by their agent, never by the raw provider id', () => {
+    const labels = usageCards(
+      ['ccusage:claude', 'ccusage:gemini', 'device:harness'].map((provider, index) => ({
+        ...base,
+        id: `u${index}`,
+        provider,
+      })),
+      0
+    ).map((card) => card.providerLabel)
+    expect(labels).toEqual(['Claude Code', 'Gemini CLI', 'Agent runs'])
+  })
+
   test('a provider with no source reads as not tracked, not as an error', () => {
     const [untracked, failed] = usageCards(
       [

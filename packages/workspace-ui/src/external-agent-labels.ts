@@ -29,7 +29,7 @@ export const EXTERNAL_PROVIDERS: readonly Readonly<{
   {
     id: 'openai_dot',
     name: 'OpenAI dot',
-    detail: 'A dot in ChatGPT. You add Adea as a plugin, then ask the dot to subscribe.',
+    detail: 'A dot in ChatGPT. You add ADEA as a plugin, then ask the dot to subscribe.',
     provider: 'openai_dot',
   },
   {
@@ -50,11 +50,11 @@ const FAILURES: Readonly<Record<string, string>> = {
   WEBHOOK_MISSING: 'no routine webhook is saved for this agent',
   WEBHOOK_UNREACHABLE: 'the provider could not be reached',
   WEBHOOK_UNAVAILABLE: 'the provider could not be reached',
-  RELAY_UNAVAILABLE: "Adea's relay could not be reached",
-  SIGNED_OUT: 'sign in to Adea to send it',
+  RELAY_UNAVAILABLE: "ADEA's relay could not be reached",
+  SIGNED_OUT: 'sign in to ADEA to send it',
   LINK_REVOKED: 'this agent was unlinked',
   MESSAGE_UNAVAILABLE: 'the message could not be read on this computer',
-  SUBSCRIPTION_MISSING: 'the dot is not subscribed to Adea messages; ask it to subscribe',
+  SUBSCRIPTION_MISSING: 'the dot is not subscribed to ADEA messages; ask it to subscribe',
   SUBSCRIPTION_GONE: 'the dot ended its subscription; ask it to subscribe again',
   MESSAGE_TOO_LARGE: 'it is too large for the provider',
 }

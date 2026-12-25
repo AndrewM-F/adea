@@ -9,6 +9,8 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { ComposerEffortPill, ComposerMenuPill } = await import('../src/chat/composer-controls')
+const { InputGroup, InputGroupAddon, InputGroupTextarea } =
+  await import('@adea-ai/ui/components/ui/input-group')
 const { isHiddenChatEventKind } = await import('../src/chat/model/lifecycle')
 
 afterAll(() => GlobalRegistrator.unregister())
@@ -72,6 +74,28 @@ test('a menu pill is named by its label and current text', () => {
     </ComposerMenuPill>
   ))
   expect(root.querySelector('[aria-label="Machine that runs Octy: Local"]')).not.toBeNull()
+})
+
+test('a pick in a pill’s menu leaves focus alone, so the composer never closes an open menu', async () => {
+  const picked: string[] = []
+  const root = mount(() => (
+    <InputGroup>
+      <InputGroupTextarea aria-label="Message" />
+      <InputGroupAddon align="block-end">
+        <ComposerEffortPill options={levels} value="low" onChange={(level) => picked.push(level)} />
+      </InputGroupAddon>
+    </InputGroup>
+  ))
+  const field = root.querySelector('textarea')!
+  let focused = 0
+  field.addEventListener('focus', () => (focused += 1))
+  root.querySelector<HTMLElement>('[aria-label^="Reasoning: "]')!.click()
+  flush()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[2]!.click()
+  flush()
+  expect(picked).toEqual(['high'])
+  expect(focused).toBe(0)
 })
 
 test('run and session bookkeeping is hidden from chat; failures are not', () => {

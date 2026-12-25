@@ -918,11 +918,11 @@ describe('launch state machine', () => {
     })
   })
 
-  test('every unavailable reason has copy that keeps Chat and Dev independent', () => {
+  test('every unavailable reason has copy that keeps Agent and Dev independent', () => {
     for (const reason of SIM_UNAVAILABLE_REASONS) {
       const notice = describeSimAvailability({ phase: 'unavailable', attempt: 1, reason })
       expect(notice?.tone).toBe('error')
-      expect(notice?.detail).toContain('Chat and Dev are not affected')
+      expect(notice?.detail).toContain('Agent and Dev are not affected')
       expect(notice?.title.length).toBeGreaterThan(0)
     }
     const offline = describeSimAvailability({ phase: 'offline', attempt: 1 })
@@ -1121,6 +1121,6 @@ describe('local bootstrap flow', () => {
 
   test('an offline host stays truthful and leaves other surfaces alone', () => {
     const step = reduceSimLaunch({ phase: 'launching', attempt: 1 }, { type: 'offline' })
-    expect(describeSimAvailability(step.state)?.detail).toContain('Chat and Dev are not affected')
+    expect(describeSimAvailability(step.state)?.detail).toContain('Agent and Dev are not affected')
   })
 })

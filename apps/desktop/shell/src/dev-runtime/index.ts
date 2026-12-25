@@ -1783,6 +1783,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               harnessInFront: terminal.harnessInFront,
               // Waits for Herdr Core, then settles the runs whose terminal did not outlive the app.
               terminalCensus: terminal.census,
+              rewatchHarness: terminal.rewatchHarness,
               // Session sleep (adea#394): only the agent's own terminal ends; shells stay.
               endHarnessTerminals: terminal.endTerminals,
               // A person's Stop, and a cancelled automation (adea#446): the agent really ends.

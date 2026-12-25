@@ -850,8 +850,8 @@ export function AgentTasks(props: {
     if (expanded()) toggleExpanded()
   }
 
-  // A result's task opens here, on the Tasks tab, when the list has it; otherwise where the host
-  // opens tasks.
+  // A result's or an automation run's task opens here, on the Tasks tab, when the list has it;
+  // otherwise where the host opens tasks.
   const openResultTask = (taskId: string, elsewhere: ((taskId: string) => void) | undefined) => {
     if (!items().some((item) => item.id === taskId)) return elsewhere?.(taskId)
     choosePanelTab('tasks')
@@ -1120,6 +1120,7 @@ export function AgentTasks(props: {
               header={automations().header ?? backgroundWorkCard(automations())}
               layout={automationsExpanded() && viewportWidth() > 768 ? 'split' : 'stack'}
               onAutomations={setAutomationList}
+              onOpenTask={(taskId) => openResultTask(taskId, props.results?.onOpenTask)}
               onOpenSession={props.onOpenSession}
             />
           </Loading>
@@ -1179,10 +1180,12 @@ export function AgentTasks(props: {
         <Show when={projects().length > 1 || projectFilter()}>{projectPicker()}</Show>
         <Show
           when={props.workspaceId && props.tasks}
-          fallback={<EmptyDescription>Open a workspace to see its tasks.</EmptyDescription>}
+          fallback={
+            <EmptyDescription class="mx-1">Open a workspace to see its tasks.</EmptyDescription>
+          }
         >
           <Show when={props.tasks?.state() === 'unavailable'}>
-            <EmptyDescription role="status">
+            <EmptyDescription role="status" class="mx-1">
               Tasks could not be read right now.{' '}
               <Button size="sm" variant="ghost" onClick={() => props.tasks?.refresh()}>
                 Retry
@@ -1242,7 +1245,7 @@ export function AgentTasks(props: {
                   : {}),
               }}
               empty={
-                <EmptyDescription>
+                <EmptyDescription class="mx-1">
                   {items().length > 0
                     ? 'No tasks match. Clear the search or filters to see them all.'
                     : 'No tasks yet. Add one below, or ask Octy in a conversation.'}

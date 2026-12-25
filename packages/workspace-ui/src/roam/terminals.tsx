@@ -318,7 +318,9 @@ export function RoamTerminals(props: { roam: Roam; session: string }) {
                   <For each={rows()} keyed={(row) => row.terminal}>
                     {(row) => (
                       <TabsTrigger value={row().terminal}>
-                        <span class="max-w-40 truncate">{terminalName(row())}</span>
+                        <span class="max-w-40 truncate" title={terminalName(row())}>
+                          {terminalName(row())}
+                        </span>
                       </TabsTrigger>
                     )}
                   </For>
@@ -406,7 +408,10 @@ export function RoamTerminals(props: { roam: Roam; session: string }) {
                   <For each={usable()} keyed={(each) => each.machine}>
                     {(each) => (
                       <DropdownMenuItem onSelect={() => void open(each().machine)}>
-                        {`On ${each().name}`}
+                        <span
+                          class="min-w-0 truncate"
+                          title={each().name}
+                        >{`On ${each().name}`}</span>
                       </DropdownMenuItem>
                     )}
                   </For>
@@ -435,7 +440,7 @@ export function RoamTerminals(props: { roam: Roam; session: string }) {
                 title="No terminals"
                 detail={
                   usable().length > 0
-                    ? 'A terminal keeps running when you close Adea.'
+                    ? 'A terminal keeps running when you close ADEA.'
                     : "You can't open one here. Ask for access to this chat's machine."
                 }
                 {...(usable().length > 0

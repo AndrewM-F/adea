@@ -39,8 +39,8 @@ const PING_POLL_MS = 3_000
 
 /** What to ask the dot in its chat, once Adea is added as a plugin. */
 export const DOT_SUBSCRIBE_PROMPT =
-  'Subscribe to new Adea messages (adea.message.created). For each one, answer the text and ' +
-  'send your answer with the Adea reply tool, passing its claim.'
+  'Subscribe to new ADEA messages (adea.message.created). For each one, answer the text and ' +
+  'send your answer with the ADEA reply tool, passing its claim.'
 
 function CopyField(props: { label: string; value: string }) {
   const [copied, setCopied] = createSignal(false)
@@ -73,7 +73,7 @@ function CopyField(props: { label: string; value: string }) {
 function connectNotice(cause: unknown): string {
   const code =
     typeof cause === 'object' && cause !== null ? (cause as { code?: unknown }).code : undefined
-  if (code === 'sign_in_required') return 'Sign in to Adea first: the agent answers through Adea.'
+  if (code === 'sign_in_required') return 'Sign in to ADEA first: the agent answers through ADEA.'
   if (code === 'external_agent_limit' || code === 'agent_limit_reached')
     return 'Too many agents are connected. Unlink one and try again.'
   return 'The agent could not be connected. Try again.'
@@ -93,7 +93,7 @@ const waiting = (link: ApiExternalAgentLink) => {
     return 'Waiting for the Bot to answer a check. If Grok asks to approve the reply tool, approve it.'
   return link.webhookSet
     ? 'Waiting for the dot to answer a check. If ChatGPT asks to approve the reply tool, approve it.'
-    : 'Waiting for the dot to subscribe to Adea messages.'
+    : 'Waiting for the dot to subscribe to ADEA messages.'
 }
 
 export function ExternalAgentConnectDialog(props: {
@@ -239,17 +239,17 @@ export function ExternalAgentConnectDialog(props: {
                         In ChatGPT on the web, add a custom plugin with this URL and OAuth sign-in.
                       </li>
                       <li>
-                        When Adea's sign-in page opens, paste the connection key. It is shown only
+                        When ADEA’s sign-in page opens, paste the connection key. It is shown only
                         now.
                       </li>
-                      <li>In your dot's chat, ask it the line below.</li>
+                      <li>In your dot’s chat, ask it the line below.</li>
                     </ol>
                     <CopyField label="Plugin URL" value={connected.connector.url} />
                     <CopyField label="Connection key" value={connected.connector.token} />
                     <CopyField label="Ask your dot" value={DOT_SUBSCRIBE_PROMPT} />
                     <p class="text-xs text-muted-foreground">
                       This computer sends each message straight to the dot, signed with the key
-                      ChatGPT gave Adea. Adea's server never sees the message.
+                      ChatGPT gave ADEA. ADEA’s server never sees the message.
                     </p>
                     <div class="flex justify-end gap-2">
                       <Button type="button" variant="ghost" onClick={close}>
@@ -299,9 +299,9 @@ export function ExternalAgentConnectDialog(props: {
                     </li>
                     <li>
                       On the Bot you want here, add a routine with a Webhook trigger and the
-                      instruction: answer the message in the body, then reply through Adea.
+                      instruction: answer the message in the body, then reply through ADEA.
                     </li>
-                    <li>Paste the routine's webhook URL and key below.</li>
+                    <li>Paste the routine’s webhook URL and key below.</li>
                   </ol>
                   <CopyField label="Connector URL" value={connected.connector.url} />
                   <CopyField
@@ -315,7 +315,7 @@ export function ExternalAgentConnectDialog(props: {
                     <Input name="key" type="password" required autocomplete="off" />
                   </FormField>
                   <p class="text-xs text-muted-foreground">
-                    The key stays in this computer's keychain. Messages pass through Adea's server
+                    The key stays in this computer’s keychain. Messages pass through ADEA’s server
                     to reach you and are not stored there.
                   </p>
                   <div class="flex justify-end gap-2">
@@ -352,7 +352,7 @@ export function ExternalAgentConnectDialog(props: {
                 >
                   <p class="text-sm" role="status">
                     Connected. The {current().link.provider === 'openai_dot' ? 'dot' : 'Bot'}{' '}
-                    answered through Adea.
+                    answered through ADEA.
                   </p>
                 </Show>
                 <div class="flex justify-end gap-2">

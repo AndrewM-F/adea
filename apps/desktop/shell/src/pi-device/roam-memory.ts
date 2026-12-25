@@ -80,7 +80,7 @@ const TOOLS = [
     name: 'propose_memory',
     title: 'Propose a memory',
     description:
-      'Proposes one fact, decision, preference or procedure worth keeping across chats. Nothing is saved until the person approves it in Adea. Never propose a secret or something that only matters now. The answer is "submitted" or "refused" with a reason; either way, continue the task.',
+      'Proposes one fact, decision, preference or procedure worth keeping across chats. Nothing is saved until the person approves it in ADEA. Never propose a secret or something that only matters now. The answer is "submitted" or "refused" with a reason; either way, continue the task.',
     inputSchema: {
       type: 'object',
       properties: {

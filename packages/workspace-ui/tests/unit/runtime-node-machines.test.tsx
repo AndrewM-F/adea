@@ -132,19 +132,19 @@ describe('Your machines', () => {
       expect(titles).toEqual(['omarchy', 'studio'])
       const paths = root.querySelector('[aria-label="Ways into omarchy"]')!
       expect(paths.querySelectorAll('[data-machine-path]')).toHaveLength(3)
-      expect(paths.textContent).toContain('Adea Desktop v0.168.4')
-      expect(paths.textContent).toContain('Adea Server v0.162.0')
-      expect(paths.textContent).toContain('Adea Connect v0.142.0')
+      expect(paths.textContent).toContain('ADEA Desktop v0.168.4')
+      expect(paths.textContent).toContain('ADEA Server v0.162.0')
+      expect(paths.textContent).toContain('ADEA Connect v0.142.0')
       expect(root.querySelector('[data-machine-match="name"]')?.textContent).toBe('Matched by name')
       // The machine is in use, so only its stale and revoked paths can be forgotten.
       expect(root.querySelector('[aria-label="Forget omarchy"]')).toBeNull()
       const forget = root.querySelector<HTMLButtonElement>(
-        '[aria-label="Forget Adea Server v0.162.0 on omarchy"]'
+        '[aria-label="Forget ADEA Server v0.162.0 on omarchy"]'
       )!
       forget.click()
       await until(
         () =>
-          document.body.textContent?.includes('Forget Adea Server v0.162.0 on omarchy?') === true,
+          document.body.textContent?.includes('Forget ADEA Server v0.162.0 on omarchy?') === true,
         'confirm dialog'
       )
       expect(forgotten).toEqual([])

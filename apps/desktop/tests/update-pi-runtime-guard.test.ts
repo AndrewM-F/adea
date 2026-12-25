@@ -111,7 +111,7 @@ describe('an update whose Pi host cannot reopen the data is held', () => {
     expect(piRuntimeHold('0.170.0', '1.6.0', '1.6.0')).toBe(undefined)
     expect(piRuntimeHold('0.170.0', '1.6.0', '1.7.0')).toBe(undefined)
     expect(piRuntimeHold('0.170.0', '1.6.0', '1.5.2')).toBe(
-      "Adea 0.170.0 can't open your agent data (it runs Pi 1.5.2; your data needs Pi 1.6.0), so it was not installed. Nothing changed; keep this version until a newer one is out."
+      "ADEA 0.170.0 can't open your agent data (it runs Pi 1.5.2; your data needs Pi 1.6.0), so it was not installed. Nothing changed; keep this version until a newer one is out."
     )
     // A release that publishes no pin runs Pi 1.6.0, like every release published before them.
     expect(piRuntimeHold('0.170.0', '1.6.0', undefined)).toBe(undefined)
@@ -182,7 +182,7 @@ describe('an update whose Pi host cannot reopen the data is held', () => {
     expect(failed.phase).toBe('failed')
     expect(failed.available_version).toBe('0.170.0')
     expect(failed.error).toBe(
-      "Adea couldn't check whether 0.170.0 can open your agent data, so it was not installed. Check your connection and try again."
+      "ADEA couldn't check whether 0.170.0 can open your agent data, so it was not installed. Check your connection and try again."
     )
     expect(installs).toEqual([])
     expect((await guarded.check()).phase).toBe('available')

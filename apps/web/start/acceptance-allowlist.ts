@@ -164,7 +164,7 @@ async function signedInJar(email: string): Promise<CookieJar> {
   const root = await call('/', { jar })
   const html = await root.text()
   record('allowlist.unlisted.root_status', root.status === 200, `HTTP ${root.status}`)
-  record('allowlist.unlisted.early_access_notice', html.includes('Adea is in early access'))
+  record('allowlist.unlisted.early_access_notice', html.includes('ADEA is in early access'))
   record('allowlist.unlisted.no_workspace_shell', !html.includes('conventional-workspace--loading'))
 }
 

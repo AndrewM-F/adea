@@ -9,6 +9,7 @@ import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import { createBrowserSettingsProvider } from '@adea-ai/workspace-ui/preferences'
 import { signOutAccountStorage } from '@adea-ai/workspace-ui/account-storage'
 import { createWebVoiceClient } from '@adea-ai/app-framework/voice'
+import { clearOctyAccount } from '../lib/clear-octy-account'
 import { isDesktopRuntime } from '../lib/desktop-bridge'
 import { migrateLegacyDictationPreferences } from '../lib/app-voice'
 import { createMemo, onCleanup, onSettled } from 'solid-js'
@@ -23,6 +24,12 @@ import { version as appVersion } from '../../package.json'
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 const desktopComponents =
   typeof __ADEA_DESKTOP_COMPONENTS__ !== 'undefined' && __ADEA_DESKTOP_COMPONENTS__
+
+// Set only in the packaged desktop client. The shell puts its bridge in every page it serves, so the
+// browser entry below never renders there: its speech engine stays out of the desktop's startup.
+declare const __ADEA_DESKTOP_CLOUD_ORIGIN__: string
+const browserVoice =
+  typeof __ADEA_DESKTOP_CLOUD_ORIGIN__ === 'undefined' || __ADEA_DESKTOP_CLOUD_ORIGIN__ === ''
 
 // Created once at module scope: a `lazy()` built in the component body has no
 // local Suspense, so the route's boundary (with no pending component) blanked
@@ -93,9 +100,11 @@ function WebNavigationEntry(props: {
     accountAuthenticated() ? (principal()?.displayName ?? 'Account') : 'Not signed in'
   // Dictation and read aloud in the browser: on-device recognition and the platform's voices.
   const settings = createBrowserSettingsProvider()
-  const voice = createWebVoiceClient()
-  onSettled(() => void migrateLegacyDictationPreferences(voice, settings))
-  onCleanup(() => voice.dispose())
+  const voice = browserVoice ? createWebVoiceClient() : undefined
+  if (voice) {
+    onSettled(() => void migrateLegacyDictationPreferences(voice, settings))
+    onCleanup(() => voice.dispose())
+  }
   // The plugins provider reads these lazily, so accessors deliver the current
   // ids directly — no mutable variables synchronized through an effect.
   const services: WorkspacePlatformServices = {
@@ -104,9 +113,7 @@ function WebNavigationEntry(props: {
       onSignOut: async () => {
         const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
         await createAuthClientAdapter().signOut()
-        await import('../lib/offline/account')
-          .then(({ clearOfflineAccount }) => clearOfflineAccount())
-          .catch(() => undefined)
+        await clearOctyAccount()
         signOutAccountStorage()
         window.location.assign('/')
       },
