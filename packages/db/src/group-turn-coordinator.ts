@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
-import type { UserPrincipalRef } from '@adea-ai/types'
+import type { SealedMessageBody, UserPrincipalRef } from '@adea-ai/types'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
   admissionForParticipant,
@@ -553,18 +553,30 @@ export async function dispatchAddressedTurn(
     barrier?: GroupTurnDispatchBarrier
     /** The addresser's payer pick, stored on the minted intent like a direct lead turn's. */
     requestedPayer?: RequestedPayer
+    /** The message's prompt sealed again for an Agent that is not the group's lead. */
+    promptSealed?: SealedMessageBody
   }> = {}
 ) {
   const claim = await claimAddressedTurn(database, workspaceId, principal, input, options)
   await options.barrier?.beforeDispatchDecision?.()
-  // The addressed Agent must be the currently resolved lead BEFORE
+  // The addressed Agent must be the currently resolved lead, or with its own
+  // prompt another of the workspace's Agents that runs on a machine, BEFORE
   // admission: a failed dispatch leaves the claim untouched
   // (supersede-able), never stranded mid-flight. The canonical admission
   // below re-enforces the expected Agent inside its own transaction as
   // defense in depth against a racing lead change.
   const now = options.now ?? liveTurnClock()
-  const leadAgentId = await resolveGroupLeadAgentId(database, workspaceId, input.channelId, now)
-  if (leadAgentId !== input.agentId) throw new AddressedTurnError('turn_not_lead')
+  const resolved = (askedAgentId?: string) =>
+    resolveGroupLeadAgentId(
+      database,
+      workspaceId,
+      input.channelId,
+      now,
+      askedAgentId ? { askedAgentId } : {}
+    )
+  const lead = (await resolved()) === input.agentId
+  if (!lead && !(options.promptSealed && (await resolved(input.agentId)) === input.agentId))
+    throw new AddressedTurnError('turn_not_lead')
   // One serialization boundary: the admission transaction locks the claim
   // row first, verifies it is live, flips it to `dispatching`, mints (or
   // replays) the intent bound to the canonical trigger, and binds the
@@ -580,6 +592,8 @@ export async function dispatchAddressedTurn(
       claim: { id: claim.turn.id },
       expectedAgentId: input.agentId,
       ...(options.requestedPayer ? { requestedPayer: options.requestedPayer } : {}),
+      // The lead runs under the message's own id, whatever the client sent.
+      ...(options.promptSealed && !lead ? { promptSealed: options.promptSealed } : {}),
       triggerMessageId: input.triggerMessageId,
     })
   } catch (error) {

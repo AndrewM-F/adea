@@ -63,7 +63,10 @@ export type ApiLeadChildAllowance =
 export type ApiLeadTurnStatus = Readonly<{
   schemaVersion: 'adea-lead-turn/v1'
   intentId: string
+  /** The id the turn runs under on its machine: what its sealed answer and events are bound to. */
   messageId: string
+  /** The message that asked, when it is not `messageId`: a group's Agent other than its lead. */
+  triggerMessageId?: string
   state: 'blocked' | 'prepared' | 'dispatch_pending' | LeadTurnRuntimeState
   availability: 'available' | 'unavailable'
   reasonCode?: LeadTurnReasonCode

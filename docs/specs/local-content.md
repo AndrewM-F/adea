@@ -671,6 +671,23 @@ delivers it to the provider as in signed-out mode. The reply comes back through 
 sealed to that device. The renderer seals it under the workspace content key and posts it.
 The shell then acknowledges the relay, so a restart before the post loses nothing.
 
+### A group's other agents (#506)
+
+A machine takes one turn per message id, and the message that asked is the lead's. So the asker's
+session seals the message's prompt again, under a fresh id, for each other agent it asks, and sends
+that seal with the address request (`promptSealed`). Adea never opens it. The turn runs on the
+machine under that id, and its answer and events are sealed to it.
+
+- **Who answers.** The workspace's lead, and any active agent of the same workspace that is outside
+  a project and has the profile every machine runs. An agent of another workspace, one filed in a
+  project, or one with another profile stays silent, and the group says why. Another workspace's lead
+  in the group does not stop this workspace's lead from answering.
+- **Same authority.** The asker, their admission, the agent's enlistment, the audience and the
+  group's version are proved for each step exactly as for the lead's turn. A request without the
+  second seal keeps its claim and starts nothing.
+- **Separate sessions.** Each agent keeps its own session per person who asks, apart from the lead's.
+- **Removal.** Deleting the message deletes the seals made from it.
+
 ### In a group (#388)
 
 A linked agent can be one of a group's agents, and answers beside the group's lead. It never takes

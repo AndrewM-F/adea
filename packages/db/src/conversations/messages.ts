@@ -10,7 +10,19 @@ import type {
 } from '@adea-ai/types'
 import { isMessageBodyStatus, isSealedMessageBody } from '@adea-ai/types'
 import { portableJsonUtf8ByteLength } from '@adea-ai/types/portable-export'
-import { and, asc, desc, eq, getTableColumns, gt, inArray, isNull, lt, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  sql,
+} from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from '../connection'
 import { attachMessageContentRef } from '../content-refs'
@@ -33,6 +45,7 @@ import {
   messageMentions,
   messages,
 } from '../schema'
+import { leadTurnIntents } from '../schema/lead-turns'
 import { requireChannelAccess, requireVisibleTask } from './channels'
 import {
   assertGroupAuthorizationBound,
@@ -1271,6 +1284,11 @@ export async function deleteMessage(
       )
       .returning()
     if (!deleted) throw new Error('Message version conflict')
+    // Nor does any turn it asked for keep a copy of the prompt.
+    await transaction
+      .update(leadTurnIntents)
+      .set({ promptSealed: null })
+      .where(and(eq(leadTurnIntents.messageId, messageId), isNotNull(leadTurnIntents.promptSealed)))
     if (!deleted.threadRootMessageId)
       await retreatChannelLatestSequence(transaction, deleted.channelId, deleted.sequence)
     await appendWorkspaceEvent(transaction, {

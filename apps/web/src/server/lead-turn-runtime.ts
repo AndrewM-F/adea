@@ -33,7 +33,10 @@ export type LeadRuntimeScope = Readonly<{
 }>
 export type LeadRuntimeAuthority = Readonly<{
   intentId: string
+  /** The message id the turn runs under on its machine. */
   messageId: string
+  /** The message that asked, when the turn runs under an id of its own (a group's other Agent). */
+  triggerMessageId?: string
   workspaceId: string
   controlPlaneWorkspaceId: string
   originalActorRef: `user:${string}`
@@ -416,6 +419,7 @@ export function createLeadTurnRuntimeEffect(
       schemaVersion: 'adea-lead-turn/v1',
       intentId: authority.intentId,
       messageId: authority.messageId,
+      ...(authority.triggerMessageId ? { triggerMessageId: authority.triggerMessageId } : {}),
       state: stored?.state ?? 'blocked',
       ...(stored?.dispatchId ? { dispatchId: stored.dispatchId } : {}),
       ...(stored?.executionId ? { executionId: stored.executionId } : {}),

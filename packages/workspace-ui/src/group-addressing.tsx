@@ -48,6 +48,7 @@ import {
   qualifyAgent,
   qualifyContext,
   qualifyTurnAgent,
+  silentAgentReason,
   turnOrigin,
   turnPresentation,
   type AddressingIntent,
@@ -180,8 +181,8 @@ export type GroupAddressing = Readonly<{
    * whoever linked it, so only they can (the server refuses anyone else).
    */
   canAsk: (agentId: string) => boolean
-  /** Whether an Agent lives with a provider and answers there, beside the group's lead. */
-  livesWithProvider: (agentId: string) => boolean
+  /** Why an Agent of the group does not answer when asked, or null when it does. */
+  silentReason: (agentId: string) => string | null
   /** Whether an Agent keeps one memory across every chat it is in (one that lives with a provider). */
   sharesMemory: (agentId: string) => boolean
   turns: Accessor<readonly ApiAddressedTurn[]>
@@ -280,6 +281,9 @@ export function GroupAddressingController(props: {
     const owner = context().agents.get(agentId)?.external?.ownerUserId
     return owner === undefined || owner === props.currentUserId
   }
+  const everyAgentRuns = () => props.channel.groupTurns === 'every_addressed_agent'
+  const silentReason = (agentId: string) =>
+    everyAgentRuns() ? null : silentAgentReason(context().agents.get(agentId), props.workspaceId)
   const recipients = createMemo(() => {
     // A member who cannot ask the lead to run addresses no one, so nothing is recorded as "Not started".
     if (canRunLead() === false) return []
@@ -296,7 +300,23 @@ export function GroupAddressingController(props: {
       setIntents(next)
       setRequestRevision((value) => value + 1)
     },
-    send: (input) => addressMutation.mutateAsync(input),
+    send: async (input) => {
+      const agent = context().agents.get(input.agentId)
+      // A machine takes one turn per message id, so an Agent beside the lead gets the message's
+      // prompt sealed again for it.
+      const ownPrompt = !everyAgentRuns() && agent?.runsLeadTurns && !agent.isWorkspaceLead
+      return addressMutation.mutateAsync(
+        ownPrompt
+          ? {
+              ...input,
+              promptSealed: await props.client.sealAgentPrompt(
+                props.workspaceId,
+                input.triggerMessageId
+              ),
+            }
+          : input
+      )
+    },
   })
   // The asks made from this view, kept after their delivery settles: an admitted turn among them
   // prepares by itself, as a 1:1 turn just sent does. A turn read back later waits for the person.
@@ -448,9 +468,9 @@ export function GroupAddressingController(props: {
     setRecipients: setChosen,
     addRecipient: (agentId) =>
       setChosen((current) => (current.includes(agentId) ? current : [...current, agentId])),
-    everyAgentRuns: () => props.channel.groupTurns === 'every_addressed_agent',
+    everyAgentRuns,
     canAsk,
-    livesWithProvider: (agentId) => context().agents.get(agentId)?.external !== undefined,
+    silentReason,
     sharesMemory: (agentId) => context().agents.get(agentId)?.external?.sharedContext === true,
     turns,
   }
@@ -693,14 +713,19 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
           {addressing().mode().label}.{' '}
           {addressing().mode().kind === 'none'
             ? 'Agents only answer when addressed. Pick them here or type @ and a name.'
-            : addressing().everyAgentRuns()
-              ? 'Each addressed Agent answers once, as itself.'
-              : addressing()
-                    .roster()
-                    .some(({ agentId }) => addressing().livesWithProvider(agentId))
-                ? 'The group’s lead and linked agents answer; other Agents are only recorded as addressed.'
-                : 'Only the group’s lead runs turns today; other Agents are recorded as addressed and nothing starts for them.'}
+            : 'Each addressed Agent answers once, as itself.'}
         </Text>
+        <For
+          each={addressing()
+            .roster()
+            .filter(({ agentId }) => addressing().silentReason(agentId))}
+        >
+          {(agent) => (
+            <Text variant="caption" tone="muted" data-group-silent="">
+              {agent.name ?? agent.label}: {addressing().silentReason(agent.agentId)}
+            </Text>
+          )}
+        </For>
         <For
           each={addressing()
             .roster()
@@ -773,8 +798,10 @@ function TurnRow(props: {
     props.turn.state === 'claimed' && props.requestStatus === 'not_lead'
       ? {
           ...turnPresentation(props.turn),
-          detail:
-            'Nothing has started: the Agent was not the group lead when admission was last attempted.',
+          detail: `Nothing has started. ${
+            props.addressing.silentReason(props.turn.agentId) ??
+            'This Agent could not answer here when it was asked. Send a new message to ask again.'
+          }`,
         }
       : turnPresentation(props.turn)
   const agent = () => props.addressing.qualify(props.turn)

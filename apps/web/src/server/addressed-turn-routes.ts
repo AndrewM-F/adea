@@ -18,6 +18,7 @@ import {
   addressedTurnErrorResponse,
   addressedTurnReplayErrorResponse,
   ADDRESSED_TURN_BODY_LIMIT,
+  ADDRESSED_TURN_CANCEL_BODY_LIMIT,
   parseAddressedTurnBody,
   parseAddressedTurnQuery,
 } from './addressed-turn-request'
@@ -250,7 +251,9 @@ export const cancelTurnRequestProgram = (
         request.headers.get('content-length') === '0')
     const bytes = bodyless
       ? new Uint8Array(0)
-      : yield* Effect.promise(() => readBoundedRequestBytes(request, ADDRESSED_TURN_BODY_LIMIT))
+      : yield* Effect.promise(() =>
+          readBoundedRequestBytes(request, ADDRESSED_TURN_CANCEL_BODY_LIMIT)
+        )
     if (bytes === null || !isEmptyCancelBody(bytes))
       return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     const turnId = params.turnId!

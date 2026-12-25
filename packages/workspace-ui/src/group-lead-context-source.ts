@@ -63,8 +63,8 @@ export async function groupReadableFrom(
 }
 
 /** The Agent the intent asked: its addressed turn, else the group's only or lead Agent. */
-async function askedAgent(
-  client: GroupLeadContextClient,
+export async function askedAgent(
+  client: Pick<AgentHqApiClient, 'listAddressedTurns'>,
   workspaceId: string,
   channel: Readonly<{ id: string; agentId?: string; participants: readonly { kind: string }[] }>,
   intentId: string

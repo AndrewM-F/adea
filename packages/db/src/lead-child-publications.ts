@@ -10,6 +10,7 @@ import type { SealedMessageBody, UserPrincipalRef } from '@adea-ai/types'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { createRuntimeResultMessage } from './conversations'
 import { leadChildOutcomeDigest } from './lead-child-outcome-digest'
+import { hostMessageId } from './turn-agents'
 import { assertLeadTurnNotFenced } from './lead-turn-rollback'
 import {
   assertAddressedTurnClaimsPublishable,
@@ -115,7 +116,10 @@ export async function publishLeadChildTerminal(
           )
         if (refused) throw new Error('PUBLICATION_WITHHELD')
         // A sealed conclusion belongs to this turn's prompt, as its answer does.
-        if (evidence.sealedConclusion && evidence.sealedConclusion.messageId !== admitted.messageId)
+        if (
+          evidence.sealedConclusion &&
+          evidence.sealedConclusion.messageId !== hostMessageId(admitted)
+        )
           throw new Error('CHILD_PUBLICATION_WITHHELD')
         await assertLeadTurnNotFenced(publicationTx, admitted.id, 'share')
         await assertCurrentGrant(publicationTx)

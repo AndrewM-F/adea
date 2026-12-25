@@ -100,7 +100,7 @@ function fakeAddressing() {
     askedHere: () => false,
     everyAgentRuns: () => true,
     canAsk: () => true,
-    livesWithProvider: (id: string) => id === 'grok',
+    silentReason: () => null,
     sharesMemory: (id: string) => id === 'grok',
     humans: () => [{ key: 'me', label: 'You', self: true }],
     agentAvatar: () => undefined,
@@ -178,6 +178,7 @@ describe('addressing a group on this machine', () => {
     const addressing = {
       ...fakeAddressing(),
       canAsk: (id: string) => id !== 'grok',
+      silentReason: (id: string) => (id === 'researcher' ? 'It can’t answer here.' : null),
       everyAgentRuns: () => false,
       mode: () => ({ kind: 'single' as const, label: 'Addressing Octy' }),
     }
@@ -193,7 +194,10 @@ describe('addressing a group on this machine', () => {
     expect(root.textContent).toContain(
       'Grok Bot: Only the person who linked this agent can ask it.'
     )
-    expect(root.textContent).toContain('The group’s lead and linked agents answer')
+    expect(root.querySelector('[data-group-silent]')?.textContent).toBe(
+      'Researcher: It can’t answer here.'
+    )
+    expect(root.textContent).toContain('Each addressed Agent answers once, as itself.')
   })
 
   test('a plain member is told who can ask, and addresses no one', () => {

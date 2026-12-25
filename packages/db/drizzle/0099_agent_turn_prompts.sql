@@ -1,0 +1,4 @@
+ALTER TABLE "app"."lead_turn_intents" DROP CONSTRAINT "lead_turn_intents_message_unique";--> statement-breakpoint
+ALTER TABLE "app"."lead_turn_intents" ADD COLUMN "prompt_sealed" jsonb;--> statement-breakpoint
+ALTER TABLE "app"."lead_turn_intents" ADD CONSTRAINT "lead_turn_intents_message_agent_unique" UNIQUE("message_id","agent_id");--> statement-breakpoint
+ALTER TABLE "app"."lead_turn_intents" ADD CONSTRAINT "lead_turn_intents_prompt_sealed_valid" CHECK ("app"."lead_turn_intents"."prompt_sealed" is null or (jsonb_typeof("app"."lead_turn_intents"."prompt_sealed") = 'object' and ("app"."lead_turn_intents"."prompt_sealed"->>'field') is not distinct from 'prompt' and ("app"."lead_turn_intents"."prompt_sealed"->>'messageId') is distinct from "app"."lead_turn_intents"."message_id"::text and "app"."lead_turn_intents"."handoff_target_session_id" is null));

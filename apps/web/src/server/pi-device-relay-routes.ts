@@ -1537,16 +1537,19 @@ export function handlePiDeviceRelaySessionApproval(
  * In a group each person who asks has a session of their own: a session remembers what it was told,
  * and a member may read less of the group than another. A direct chat that became a group therefore
  * never carries its session, with the messages from before the others joined, into the group.
+ * A group's other Agent (`askedAgentId`) keeps sessions of its own, apart from the lead's.
  */
 export async function conversationSessionRef(
   workspaceId: string,
   channelId: string,
-  groupAddresserUserId?: string
+  groupAddresserUserId?: string,
+  askedAgentId?: string
 ) {
   const addresser = groupAddresserUserId ? `:group:${groupAddresserUserId}` : ''
+  const asked = askedAgentId ? `:agent:${askedAgentId}` : ''
   const digest = await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(`adea-conversation:${workspaceId}:${channelId}${addresser}`)
+    new TextEncoder().encode(`adea-conversation:${workspaceId}:${channelId}${addresser}${asked}`)
   )
   return `conv_${Buffer.from(digest).toString('hex')}`
 }
@@ -1605,8 +1608,11 @@ export const handlePiDeviceRelayLeadIntentProgram = (
               conversationRef: await conversationSessionRef(
                 product.workspaceId,
                 product.channelId,
-                product.inGroup ? product.actorUserId : undefined
+                product.inGroup ? product.actorUserId : undefined,
+                product.ownPrompt ? product.agentId : undefined
               ),
+              // The intent names the id the turn runs under; the session reads the message itself.
+              ...(product.ownPrompt ? { triggerMessageId: product.triggerMessageId } : {}),
               ...(product.conversationProjectId
                 ? { conversationProjectId: product.conversationProjectId }
                 : {}),

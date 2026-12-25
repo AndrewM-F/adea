@@ -1472,6 +1472,25 @@ describe('relay lead intent', () => {
       params: intentParams,
     })
     expect(await snapshot(response)).toMatchObject({ body: { conversationRef: own }, status: 200 })
+    // Another Agent of the group keeps a session apart from the lead's, and names what asked it.
+    const asked = await conversationSessionRef(
+      WORKSPACE_ID,
+      CHANNEL_ID,
+      PRINCIPAL.userId,
+      'agent-ada'
+    )
+    expect(asked).not.toBe(own)
+    productOverride = {
+      agentId: 'agent-ada',
+      inGroup: true,
+      ownPrompt: true,
+      triggerMessageId: 'asked-by',
+    }
+    expect(
+      await snapshot(
+        await leadIntentRoute.GET!({ request: send('GET', path), params: intentParams })
+      )
+    ).toMatchObject({ body: { conversationRef: asked, triggerMessageId: 'asked-by' }, status: 200 })
   })
 
   test('answers 404 for an invalid intent id, a fenced turn, a stale turn, or no evidence', async () => {

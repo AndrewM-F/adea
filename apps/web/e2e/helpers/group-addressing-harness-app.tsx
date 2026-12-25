@@ -19,6 +19,9 @@ const guestWorkspaceId = '22222222-0000-4000-8000-0000000000b2'
 const channelId = '33333333-0000-4000-8000-0000000000c3'
 const ariaId = '44444444-0000-4000-8000-0000000000d4'
 const guestId = '55555555-0000-4000-8000-0000000000e5'
+/** An Agent of the workspace besides its lead; `?own-agent` puts it in the group. */
+const benId = '88888888-0000-4000-8000-0000000000f6'
+const withBen = new URLSearchParams(window.location.search).has('own-agent')
 const userId = 'user-1'
 const now = new Date().toISOString()
 
@@ -33,6 +36,7 @@ const channel: ChannelSummary = {
     { kind: 'user', userId: 'user-2' },
     { agentId: ariaId, kind: 'agent' },
     { agentId: guestId, kind: 'agent' },
+    ...(withBen ? [{ agentId: benId, kind: 'agent' as const }] : []),
   ],
   sortOrder: 1,
   title: 'Launch review',
@@ -44,6 +48,7 @@ const channel: ChannelSummary = {
 const aria: AgentSummary = {
   createdAt: now,
   id: ariaId,
+  isWorkspaceLead: true,
   lifecycleState: 'active',
   name: 'Aria',
   presentationMetadata: {},
@@ -51,6 +56,8 @@ const aria: AgentSummary = {
   updatedAt: now,
   workspaceId,
 }
+const { isWorkspaceLead: _lead, ...own } = aria
+const ben: AgentSummary = { ...own, id: benId, name: 'Ben', runsLeadTurns: true }
 
 type Harness = {
   answer: (turnId: string) => void
@@ -172,7 +179,7 @@ function build() {
   }
   const claim = (messageId: string, agentId: string): ApiAddressedTurn => {
     const turn: ApiAddressedTurn = {
-      addressedLabel: `${agentId === ariaId ? workspaceId : guestWorkspaceId}:${agentId}`,
+      addressedLabel: `${agentId === guestId ? guestWorkspaceId : workspaceId}:${agentId}`,
       addresserUserId: userId,
       agentId,
       budget: { maxDepth: 2, maxTurns: 8 },
@@ -272,10 +279,16 @@ function build() {
       const body = (await request.json()) as {
         agentId: string
         dispatchRevision: number
+        promptSealed?: { messageId: string }
         requestedPayer?: { fundingSource: string }
         triggerMessageId: string
       }
       calls.payers.push(body.requestedPayer?.fundingSource ?? null)
+      // The lead runs on the message itself; another Agent only with a prompt sealed again for it.
+      const runs =
+        body.agentId === ariaId
+          ? body.promptSealed === undefined
+          : body.agentId === benId && Boolean(body.promptSealed)
       const causalId = `turn:${body.triggerMessageId}:${body.agentId}:${body.dispatchRevision}`
       const respond = async (created: boolean, turn: ApiAddressedTurn, dispatch: string) => {
         if (addressGate) await addressGate.promise
@@ -287,12 +300,12 @@ function build() {
       }
       const held = turns.find((turn) => turn.causalId === causalId)
       if (held) {
-        const lead = body.agentId === ariaId
+        const lead = runs
         if (held.state === 'claimed' && lead)
           Object.assign(held, {
             state: 'dispatching',
             dispatched: true,
-            leadTurnIntentId: 'intent-1',
+            leadTurnIntentId: `intent-${body.agentId === ariaId ? 1 : 2}`,
             updatedAt: stamp(),
           })
         const outcome = addressRequests
@@ -301,8 +314,8 @@ function build() {
         if (outcome) outcome.status = lead ? 'admitted' : 'not_lead'
         return respond(false, held, lead ? 'admitted' : 'not_lead')
       }
-      const lead = body.agentId === ariaId
-      const home = lead ? workspaceId : guestWorkspaceId
+      const lead = runs
+      const home = body.agentId === guestId ? guestWorkspaceId : workspaceId
       const turn: ApiAddressedTurn = {
         addressedLabel: `${home}:${body.agentId}`,
         addresserUserId: userId,
@@ -315,7 +328,7 @@ function build() {
         dispatchRevision: body.dispatchRevision,
         dispatched: lead,
         id: `77777777-0000-4000-8000-${String(turns.length + 1).padStart(12, '0')}`,
-        leadTurnIntentId: lead ? 'intent-1' : null,
+        leadTurnIntentId: lead ? `intent-${body.agentId === ariaId ? 1 : 2}` : null,
         parentTurnId: null,
         responseMessageId: null,
         state: lead ? 'dispatching' : 'claimed',
@@ -393,6 +406,14 @@ function build() {
   // The message route's own rule: a repeated Idempotency-Key with the same payload answers the stored
   // message, and with a different payload is refused.
   const stored = new Map<string, { fingerprint: string; message: OpenedMessage }>()
+  client.sealAgentPrompt = async () => ({
+    workspaceId: 'cp',
+    messageId: crypto.randomUUID(),
+    field: 'prompt',
+    ckv: 1,
+    nonce: 'n'.repeat(16),
+    ciphertext: 'c2VhbGVk',
+  })
   client.createMessage = async (_workspace, _channel, input) => {
     const sent = input.groupAddressRequest?.agentIds ?? []
     calls.mentions.push(sent)
@@ -511,7 +532,7 @@ function Harness() {
   return (
     <AgentHqQueryProvider>
       {createComponent(ConversationSurface, {
-        agents: [aria],
+        agents: withBen ? [aria, ben] : [aria],
         artifacts: [],
         channel,
         client,

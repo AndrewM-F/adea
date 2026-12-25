@@ -8,13 +8,15 @@ import { resolve } from 'node:path'
 // The same ledger and queue are proven against the real routes and database in
 // apps/web/test/integration/addressed-turn-client-convergence.test.ts.
 
-async function open(page: Page) {
-  const path = '/__group-addressing'
-  await page.route('**' + path, (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<html><body><div id="harness-root"></div></body></html>',
-    })
+async function open(page: Page, search = '') {
+  const path = `/__group-addressing${search}`
+  await page.route(
+    (url) => url.pathname === '/__group-addressing',
+    (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<html><body><div id="harness-root"></div></body></html>',
+      })
   )
   await page.goto(path)
   const entry = resolve(process.cwd(), 'apps/web/e2e/helpers/group-addressing-harness-app.tsx')
@@ -169,9 +171,7 @@ test('two recipients are addressed by identity in committed order, and the non-l
   await expect(rows.nth(1)).toContainText('Agent 55555555 · Globex')
   await expect(rows.nth(1)).toContainText('Not started')
   await expect(rows.nth(1)).toContainText('Nothing has started')
-  await expect(rows.nth(1)).toContainText(
-    'was not the group lead when admission was last attempted'
-  )
+  await expect(rows.nth(1)).toContainText('It belongs to another workspace')
   // The recipients travelled as identities on the message, not as typed names.
   expect(await page.evaluate(() => window.addressingHarness.calls.mentions)).toEqual([
     ['44444444-0000-4000-8000-0000000000d4', '55555555-0000-4000-8000-0000000000e5'],
@@ -182,6 +182,26 @@ test('two recipients are addressed by identity in committed order, and the non-l
       .getByRole('navigation', { name: 'People in this conversation' })
       .getByRole('listitem', { name: 'Agent 55555555 · Globex' })
   ).toBeVisible()
+})
+
+test('an Agent of the workspace answers beside the lead, and the silent one says why', async ({
+  page,
+}) => {
+  await open(page, '?own-agent=1')
+  await expect(page.locator('[data-group-silent]')).toHaveText([
+    'Agent 55555555 · Another workspace: It belongs to another workspace, so it can’t answer here.',
+  ])
+  await aria(page).click()
+  await picker(page).getByRole('button', { name: 'Ben · Acme' }).click()
+  await send(page, 'Can you both review this?')
+  const rows = addressed(page).getByRole('listitem')
+  await expect(rows).toHaveCount(2)
+  for (const [index, name] of ['Aria · Acme', 'Ben · Acme'].entries()) {
+    await expect(rows.nth(index)).toContainText(name)
+    await expect(rows.nth(index)).toContainText('Dispatched')
+  }
+  // Each runs its own turn, with controls of its own.
+  await expect(page.locator('[data-group-lead-turn]')).toHaveCount(2)
 })
 
 test('a failed admission leaves a pending claim that can be retried', async ({ page }) => {

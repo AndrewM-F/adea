@@ -50,6 +50,7 @@ import type {
   ProjectVisibility,
   TaskFollowUpCommand,
   TaskSummary,
+  SealedMessageBody,
   WorkspaceSummary,
   WorkspaceUpdate,
   WorkspaceSearchPage,
@@ -2689,6 +2690,18 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/turns?requestMessageId=${encodeURIComponent(messageId)}`
     )
+  }
+
+  /**
+   * A message's prompt sealed again under a fresh id, for one of a group's Agents other than its
+   * lead: each Agent asked by one message takes a turn of its own on the machine.
+   */
+  async sealAgentPrompt(workspaceId: string, messageId: string): Promise<SealedMessageBody> {
+    const content = this.machineContent.get(workspaceId)
+    if (!content) throw new MachineNotConnectedError()
+    const { message } = await this.getMessage(workspaceId, messageId)
+    if (!message.bodyText) throw new MachineNotConnectedError()
+    return content.seal(crypto.randomUUID(), 'prompt', message.bodyText)
   }
 
   /** Address an Agent from a human message. Safe to repeat: the same request converges on one turn. */

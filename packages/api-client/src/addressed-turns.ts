@@ -1,3 +1,5 @@
+import type { SealedMessageBody } from '@adea-ai/types'
+
 import type { ApiRequestedPayer } from './lead-turns.js'
 
 /** Participant-visible addressed Agent turn (adea-ai/adea#1179). Mirrors the product projection. */
@@ -51,6 +53,11 @@ export type ApiAddressedTurnInput = Readonly<{
   dispatchRevision: number
   parentTurnId?: string | null
   /**
+   * The message's prompt sealed again under an id of its own (`sealAgentPrompt`), for an Agent other
+   * than the group's lead: a machine takes one turn per message id. A repeat keeps the first one.
+   */
+  promptSealed?: SealedMessageBody
+  /**
    * Who the addresser asks to pay for the lead turn this admits, as on a direct lead turn: stored on
    * the turn's intent and part of its retry identity, so a repeat with another payer is a conflict.
    */
@@ -61,7 +68,7 @@ export type ApiAddressedTurnInput = Readonly<{
 export type ApiAddressedTurnResponse = Readonly<{
   /** False when the request converged on a turn that already existed. */
   created: boolean
-  /** `not_lead`: the claim is retained, but only the resolved group lead can run today. */
+  /** `not_lead`: the claim is retained, but this Agent cannot run in this group. */
   dispatch: 'admitted' | 'not_lead'
   turn: ApiAddressedTurn
 }>

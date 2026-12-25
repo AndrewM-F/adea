@@ -1,5 +1,5 @@
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
-import type { UserPrincipalRef } from '@adea-ai/types'
+import type { SealedMessageBody, UserPrincipalRef } from '@adea-ai/types'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { REQUESTED_FUNDING_SOURCES, type RequestedPayer } from './lead-model-selections'
@@ -373,6 +373,8 @@ export type AddressGroupTurnInput = Readonly<{
    * turn: stored on the intent, part of its retry identity, enforced at prepare and start.
    */
   requestedPayer?: RequestedPayer
+  /** The message's prompt sealed again for this Agent; what lets an Agent that is not the lead run. */
+  promptSealed?: SealedMessageBody
 }>
 
 export type AddressGroupTurnResult = Readonly<{
@@ -380,8 +382,8 @@ export type AddressGroupTurnResult = Readonly<{
   created: boolean
   /**
    * `admitted`: a lead-turn intent is bound to the claim, or the claim is an external agent's and its
-   * owner's desktop hands it over. `not_lead`: the claim is retained but only the
-   * currently resolved group lead can run today, so nothing was dispatched.
+   * owner's desktop hands it over. `not_lead`: the claim is retained but the Agent is neither the
+   * group's lead nor one that can run here with a prompt of its own, so nothing was dispatched.
    */
   dispatch: 'admitted' | 'not_lead'
   turn: AddressedTurnView
@@ -470,6 +472,7 @@ export async function addressGroupTurn(
         ...coordinatorOptions,
         ...(options.barrier ? { barrier: options.barrier } : null),
         ...(requestedPayer ? { requestedPayer } : null),
+        ...(input.promptSealed ? { promptSealed: input.promptSealed } : null),
       })
   } catch (error) {
     if (error instanceof AddressedTurnError && error.reason === 'turn_not_lead') {

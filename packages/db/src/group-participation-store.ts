@@ -59,6 +59,7 @@ import {
   workspaces,
 } from './schema'
 import { isReadSnapshot } from './transactions'
+import { runsOnDevice } from './turn-agents'
 
 /** Loose structural database surface: the full node or an open transaction. */
 export type GroupStoreDatabase = {
@@ -953,13 +954,17 @@ export function userChannelVisibility(input: {
  * capabilities over foreign Agents. Fail-closed null on zero, several,
  * revoked, stale or non-lead enlistments. Read-only; the shared lead-turn
  * writer consumes the id.
+ *
+ * `askedAgentId` names another Agent the person asked (adea-ai/adea#506). It is the answer when it
+ * is one of this workspace's own, effectively enlisted and able to run on a machine; anything else
+ * resolves to the lead, as without it.
  */
 export async function resolveGroupLeadAgentId(
   database: GroupStoreDatabase,
   workspaceId: string,
   channelId: string,
   now: string,
-  options: Readonly<{ forUpdate?: boolean }> = {}
+  options: Readonly<{ askedAgentId?: string; forUpdate?: boolean }> = {}
 ): Promise<string | null> {
   const roster = await loadGroupRoster(database, workspaceId, channelId, options)
   const candidates = roster.flatMap((admission) =>
@@ -970,20 +975,29 @@ export async function resolveGroupLeadAgentId(
   )
   if (candidates.length === 0) return null
   // One read for every effective agent, not one per agent.
-  const leads = await database
-    .select({ id: agents.id })
+  const rows = await database
+    .select({
+      id: agents.id,
+      isWorkspaceLead: agents.isWorkspaceLead,
+      runsOnDevice,
+      workspaceId: agents.workspaceId,
+    })
     .from(agents)
     .where(
       and(
         inArray(agents.id, candidates),
-        eq(agents.isWorkspaceLead, true),
         eq(agents.lifecycleState, 'active'),
         isNull(agents.projectId)
       )
     )
-  const leadIds = new Set(leads.map((lead) => lead.id))
-  const eligible = candidates.filter((agentId) => leadIds.has(agentId))
-  return eligible.length === 1 ? eligible[0]! : null
+  const asked = rows.find((agent) => agent.id === options.askedAgentId)
+  if (asked && !asked.isWorkspaceLead && asked.runsOnDevice && asked.workspaceId === workspaceId)
+    return asked.id
+  const leads = rows.filter((agent) => agent.isWorkspaceLead)
+  // The group's own workspace has one lead; another workspace's lead beside it never silences it.
+  const own = leads.find((agent) => agent.workspaceId === workspaceId)
+  if (own) return own.id
+  return leads.length === 1 ? leads[0]!.id : null
 }
 
 /* Channel-pinned pure decisions (no I/O): safe for unit scope. */

@@ -17,6 +17,7 @@ import {
   qualifyContext,
   qualifyTurnAgent,
   recipientsSubmissionContext,
+  silentAgentReason,
   turnOrigin,
   turnPresentation,
   turnsByTrigger,
@@ -108,6 +109,22 @@ describe('qualified Agent names', () => {
     const roster = groupParticipants({ channel, context, turns: [turn()] })
     expect(roster.map((entry) => entry.label)).toEqual(['Aria · Acme', 'Agent 22222222 · Globex'])
   })
+})
+
+test('a group says why an Agent stays silent, and nothing for one that answers', () => {
+  const own = { ...agent(hostAria, 'Aria', hostId), lifecycleState: 'active' as const }
+  const external = { provider: 'grok_bot' } as AgentSummary['external']
+  for (const answers of [{ isWorkspaceLead: true }, { runsLeadTurns: true }, { external }])
+    expect(silentAgentReason({ ...own, ...answers }, hostId)).toBeNull()
+  expect(silentAgentReason(undefined, hostId)).toContain('another workspace')
+  expect(silentAgentReason({ ...own, isWorkspaceLead: true }, guestId)).toContain(
+    'another workspace'
+  )
+  expect(silentAgentReason({ ...own, projectId: 'project' }, hostId)).toContain('its project')
+  expect(silentAgentReason(own, hostId)).toContain('doesn’t run on your machines')
+  expect(
+    silentAgentReason({ ...own, runsLeadTurns: true, lifecycleState: 'archived' }, hostId)
+  ).toContain('not active')
 })
 
 describe('addressing mode', () => {

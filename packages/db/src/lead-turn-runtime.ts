@@ -33,6 +33,7 @@ import {
 import { addressedAgentTurns } from './schema/addressed-agent-turns'
 import { channels } from './schema/conversations'
 import { workspaces } from './schema'
+import { hostMessageId, leadTurnIntentColumns, type LeadTurnIntentRow } from './turn-agents'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
 import { leadTurnIntents } from './schema/lead-turns'
 
@@ -99,10 +100,10 @@ function childAllowanceOf(row: Row): LeadTurnChildAllowance {
     throw new Error('RUNTIME_RESPONSE_INVALID')
   return { state: 'not_stated', executionPlanDigest: row.childAllowancePlanDigest }
 }
-function summary(row: Row, messageId: string) {
+function summary(row: Row, intent: Parameters<typeof hostMessageId>[0]) {
   return {
     intentId: row.intentId,
-    messageId,
+    messageId: hostMessageId(intent),
     state: row.state as 'prepared' | 'dispatch_pending' | LeadTurnObservedState,
     executionId: row.executionId,
     attemptId: row.attemptId,
@@ -139,12 +140,14 @@ export type LeadTurnAuthorityPurpose = 'cancel' | 'effect' | 'read'
 /** The authority a lead turn's intent grants a reader once its access is proven. */
 function leadTurnAuthority(
   workspaceId: string,
-  intent: typeof leadTurnIntents.$inferSelect,
+  intent: LeadTurnIntentRow,
   controlPlaneWorkspaceId: string
 ) {
   return {
     intentId: intent.id,
-    messageId: intent.messageId,
+    messageId: hostMessageId(intent),
+    // The message that asked, when the turn runs under an id of its own on the machine.
+    ...(intent.promptMessageId ? { triggerMessageId: intent.messageId } : {}),
     workspaceId,
     controlPlaneWorkspaceId,
     originalActorRef: `user:${intent.actorUserId}` as const,
@@ -177,10 +180,8 @@ export async function resolveLeadTurnAuthority(
   principal: UserPrincipalRef,
   purpose: LeadTurnAuthorityPurpose = 'read'
 ) {
-  const authority = (
-    intent: typeof leadTurnIntents.$inferSelect,
-    controlPlaneWorkspaceId: string
-  ) => leadTurnAuthority(workspaceId, intent, controlPlaneWorkspaceId)
+  const authority = (intent: LeadTurnIntentRow, controlPlaneWorkspaceId: string) =>
+    leadTurnAuthority(workspaceId, intent, controlPlaneWorkspaceId)
   const direct = await readLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
   if (direct) return authority(direct.intent, direct.controlPlaneWorkspaceId)
   return purpose === 'effect'
@@ -206,15 +207,12 @@ export async function resolveLeadTurnAuthority(
         async (_tx, intent, _message, cpWorkspaceId) => authority(intent, cpWorkspaceId)
       )
 }
-async function readStoredRuntime(
-  tx: AgentHqTransaction,
-  intent: { id: string; messageId: string }
-) {
+async function readStoredRuntime(tx: AgentHqTransaction, intent: LeadTurnIntentRow) {
   const [row] = await tx
     .select()
     .from(leadTurnRuntime)
     .where(eq(leadTurnRuntime.intentId, intent.id))
-  return row ? summary(row, intent.messageId) : undefined
+  return row ? summary(row, intent) : undefined
 }
 
 /**
@@ -232,7 +230,7 @@ export async function readLeadTurnRuntime(
   purpose: LeadTurnAuthorityPurpose = 'read'
 ) {
   const direct = await readLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
-  if (direct) return direct.runtime && summary(direct.runtime, direct.intent.messageId)
+  if (direct) return direct.runtime && summary(direct.runtime, direct.intent)
   return purpose === 'effect'
     ? withAuthorizedLeadTurn(database, workspaceId, intentId, principal, true, (tx, intent) =>
         readStoredRuntime(tx, intent)
@@ -244,7 +242,7 @@ export async function readLeadTurnRuntime(
         principal,
         purpose,
         async (_tx, intent, _message, _cpWorkspaceId, _channel, runtime) =>
-          runtime ? summary(runtime, intent.messageId) : undefined
+          runtime ? summary(runtime, intent) : undefined
       )
 }
 /**
@@ -278,7 +276,7 @@ export async function readRecentLeadTurnRecords(
   if (direct && !direct.turns.some((turn) => turn.refused))
     return direct.turns.map(({ intent, runtime }) => ({
       authority: leadTurnAuthority(workspaceId, intent, direct.controlPlaneWorkspaceId),
-      runtime: runtime ? summary(runtime, intent.messageId) : undefined,
+      runtime: runtime ? summary(runtime, intent) : undefined,
       refusals: [],
     }))
   return withRecentLeadTurnsForChannel(
@@ -294,7 +292,7 @@ export async function readRecentLeadTurnRecords(
       const intents = new Map(
         (
           await tx
-            .select()
+            .select(leadTurnIntentColumns)
             .from(leadTurnIntents)
             .where(
               and(eq(leadTurnIntents.workspaceId, workspaceId), inArray(leadTurnIntents.id, ids))
@@ -318,7 +316,7 @@ export async function readRecentLeadTurnRecords(
         const row = runtime.get(intentId)
         return {
           authority: leadTurnAuthority(workspaceId, intent, workspace.id),
-          runtime: row ? summary(row, intent.messageId) : undefined,
+          runtime: row ? summary(row, intent) : undefined,
           refusals: refusals.get(intentId) ?? [],
         }
       })
@@ -345,7 +343,7 @@ export async function readLeadTurnStatusRecord(
   if (direct && !direct.refused)
     return {
       authority: leadTurnAuthority(workspaceId, direct.intent, direct.controlPlaneWorkspaceId),
-      runtime: direct.runtime ? summary(direct.runtime, direct.intent.messageId) : undefined,
+      runtime: direct.runtime ? summary(direct.runtime, direct.intent) : undefined,
       refusals: [],
     }
   return withHistoricalLeadTurn(
@@ -356,7 +354,7 @@ export async function readLeadTurnStatusRecord(
     'read',
     async (tx, intent, _message, controlPlaneWorkspaceId, _channel, runtime) => ({
       authority: leadTurnAuthority(workspaceId, intent, controlPlaneWorkspaceId),
-      runtime: runtime ? summary(runtime, intent.messageId) : undefined,
+      runtime: runtime ? summary(runtime, intent) : undefined,
       refusals: (await retainedLeadPublicationRefusals(tx, [intent.id])).get(intent.id) ?? [],
     })
   )
@@ -540,9 +538,10 @@ async function observeLeadTurnAtOnce(
     )
     .returning({
       row: leadTurnRuntime,
-      messageId: sql<string>`(select ${leadTurnIntents.messageId} from ${leadTurnIntents} where ${leadTurnIntents.id} = ${leadTurnRuntime.intentId})`,
+      // The id the turn runs under on its machine, as `hostMessageId` has it.
+      messageId: sql<string>`(select coalesce(${leadTurnIntents.promptMessageId}, ${leadTurnIntents.messageId})::text from ${leadTurnIntents} where ${leadTurnIntents.id} = ${leadTurnRuntime.intentId})`,
     })
-  return updated && summary(updated.row, updated.messageId)
+  return updated && summary(updated.row, { messageId: updated.messageId, promptMessageId: null })
 }
 export async function observeLeadTurnRuntime(
   database: AgentHqDatabase,
@@ -577,7 +576,7 @@ export async function observeLeadTurnRuntime(
       if (terminal(row.state)) {
         if (terminal(observation.state) && row.state !== observation.state)
           throw new Error('RUNTIME_RESPONSE_INVALID')
-        return summary(row, intent.messageId)
+        return summary(row, intent)
       }
       const [updated] = await tx
         .update(leadTurnRuntime)
@@ -590,7 +589,7 @@ export async function observeLeadTurnRuntime(
         .where(eq(leadTurnRuntime.intentId, intent.id))
         .returning()
       if (!updated) throw new Error('Lead turn unavailable')
-      return summary(updated, intent.messageId)
+      return summary(updated, intent)
     }
   )
 }
@@ -624,9 +623,9 @@ export function recoverLeadTurnRuntimeBinding(
           .where(eq(leadTurnRuntime.intentId, intent.id))
           .returning()
         if (!recovered) throw new Error('Lead turn unavailable')
-        return summary(recovered, intent.messageId)
+        return summary(recovered, intent)
       }
-      return summary(row, intent.messageId)
+      return summary(row, intent)
     }
   )
 }
