@@ -2627,6 +2627,8 @@ function createLegacyPiDevice() {
     localWorkspaceId: () => identity.currentScope().workspaceId,
     displayName: machineName(),
     enabled: () => piHostSwitch.enabled(),
+    // Off by default, and not tied to a setting: chats that began on the Pi engine still need it.
+    engineOff: () => process.env.ADEA_PI_HOST_ENGINE === 'off',
     spendCapUsd: (workspaceId: string) => piHostSpendCaps.capUsd(workspaceId),
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: APP_VERSION,
