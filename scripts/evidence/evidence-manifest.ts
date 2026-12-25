@@ -515,8 +515,9 @@ function workingFiles(root: string): (path: string) => WorkingFile | null {
 // Authorized read of one pinned commit from its declared repository. It uses the git remote
 // credentials the checkout already has, and no new ones. It fetches the commit graph only, with
 // no trees or blobs. It deepens in bounded steps until the declared root is found as a
-// parentless ancestor of the pin, until the history is complete, or until the last step. Trees
-// and blobs load lazily, and only at the pinned commit. Nothing is unshallowed.
+// parentless ancestor of the pin, until the history is complete, or until the last step. The
+// trees of the pinned commit and the blobs at `paths` then arrive in one fetch each. Anything
+// else at the pin loads lazily, one round trip per object. Nothing is unshallowed.
 export const AUTHORIZED_DEPTH_STEPS: readonly number[] = Object.freeze([256, 1024, 4096, 16384])
 const AUTHORIZED_SETUP_TIMEOUT_MS = 30_000
 const AUTHORIZED_FETCH_TIMEOUT_MS = 120_000
@@ -547,6 +548,8 @@ export interface AuthorizedOptions {
   git?: string
   depthSteps?: readonly number[]
   timeoutMs?: number
+  /** Paths the caller will read at the pin. Paths the pin does not have are ignored. */
+  paths?: ReadonlySet<string>
 }
 
 /** One authorized read of a declared pin. */
@@ -575,6 +578,7 @@ function openAuthorizedCheckoutEffect(
       git = 'git',
       depthSteps = AUTHORIZED_DEPTH_STEPS,
       timeoutMs = AUTHORIZED_FETCH_TIMEOUT_MS,
+      paths = new Set<string>(),
     } = options
     if (depthSteps.length === 0)
       return yield* failWith(new Error('openAuthorizedCheckout needs at least one depth step'))
@@ -636,8 +640,26 @@ function openAuthorizedCheckoutEffect(
           )
         )
       }
+      if (paths.size > 0) {
+        const fetchObjects = (filter: string, objects: readonly string[]) =>
+          run(
+            ['fetch', '--quiet', '--no-tags', `--filter=${filter}`, 'origin', ...objects],
+            timeoutMs
+          )
+        const tree = /^tree ([0-9a-f]+)$/m.exec(yield* run(['cat-file', '-p', pin]))?.[1]
+        if (tree) yield* fetchObjects('blob:none', [tree])
+        const blobs = new Set<string>()
+        for (const line of (yield* run(['ls-tree', '-r', '-z', pin])).split('\0')) {
+          const [meta, path] = line.split('\t')
+          const [, type, object] = meta.split(' ')
+          if (type === 'blob' && paths.has(path)) blobs.add(object)
+        }
+        if (blobs.size > 0) yield* fetchObjects('tree:0', [...blobs])
+      }
       const local = gitCheckout(dir, { timeoutMs: GIT_READ_TIMEOUT_MS })
       const reportedRoots = found ? [rootCommit] : roots
+      // The pin never changes, and a manifest cites many titles in one file.
+      const read = new Map<string, BlobAtSha | null>()
       const requirePin = (sha: string) => {
         if (sha !== pin) {
           throw new CommandError(
@@ -655,7 +677,13 @@ function openAuthorizedCheckoutEffect(
           },
           blobAtSha: (sha: string, path: string) => {
             requirePin(sha)
-            return local.blobAtSha(sha, path)
+            const known = read.get(path)
+            if (known !== undefined) return known
+            const blob = local.blobAtSha(sha, path)
+            let bytes: Buffer | undefined
+            const kept = blob && { ...blob, bytes: () => (bytes ??= blob.bytes()) }
+            read.set(path, kept)
+            return kept
           },
         },
         depth,
@@ -730,7 +758,10 @@ export function repositoryIo(
     let result: GitCheckout | null = local
     sources[repository] = local ? 'local' : 'unmapped'
     if (authorized && pinned && declaration && !(local && proves(local, declaration))) {
-      const session = openAuthorizedCheckout(declaration, authorized)
+      const session = openAuthorizedCheckout(declaration, {
+        paths: citedPaths(manifest, repository),
+        ...authorized,
+      })
       sessions.push(session)
       result = session.checkout
       sources[repository] =
@@ -747,6 +778,19 @@ export function repositoryIo(
       for (const session of sessions) session.close()
     },
   }
+}
+
+// Every path the manifest cites in one repository, wherever in an entry it is cited.
+function citedPaths(value: unknown, repository: string, paths = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) {
+    for (const item of value) citedPaths(item, repository, paths)
+  } else if (isObject(value)) {
+    if (value['repository'] === repository && typeof value['path'] === 'string') {
+      paths.add(value['path'])
+    }
+    for (const item of Object.values(value)) citedPaths(item, repository, paths)
+  }
+  return paths
 }
 
 // A local checkout proves a declared pin when it has the commit and the root is one of its roots.

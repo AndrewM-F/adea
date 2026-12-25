@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   cpSync,
@@ -15,6 +15,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+
+// Every wait below polls for a real child process and ends as soon as it is seen, so this only bounds
+// a child that never answers. A busy runner can take seconds just to start one.
+const CHILD_DEADLINE_MS = 15_000
+setDefaultTimeout(60_000)
 
 function resolveNodePath(): string {
   const found = Bun.which('node')
@@ -806,7 +811,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
       }
     )
     if (signal) {
-      const deadline = Date.now() + 3000
+      const deadline = Date.now() + CHILD_DEADLINE_MS
       while (!existsSync(ready) && Date.now() < deadline && child.exitCode === null)
         await Bun.sleep(10)
       expect(existsSync(ready), stderr).toBe(true)
@@ -814,7 +819,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
     }
     const result = await Promise.race([
       completion,
-      Bun.sleep(4000).then(() => {
+      Bun.sleep(CHILD_DEADLINE_MS).then(() => {
         throw new Error('synthetic Bun runner deadline exceeded')
       }),
     ])
@@ -1128,7 +1133,7 @@ async function exerciseRealLifecycle(
         child!.once('exit', (code, exitSignal) => resolve({ code, signal: exitSignal }))
       }
     )
-    const deadline = Date.now() + 6000
+    const deadline = Date.now() + CHILD_DEADLINE_MS
     if (mode !== 'primary-error') {
       while (!(mode === 'backoff' ? stderr.includes('retry 1 of') : existsSync(ready))) {
         if (Date.now() >= deadline || child.exitCode !== null || child.signalCode !== null)
@@ -1144,7 +1149,7 @@ async function exerciseRealLifecycle(
     }
     const result = await Promise.race([
       completion,
-      Bun.sleep(6000).then(() => {
+      Bun.sleep(CHILD_DEADLINE_MS).then(() => {
         throw new Error('real-helper fixture completion deadline exceeded: ' + stderr)
       }),
     ])
@@ -1211,7 +1216,7 @@ async function exerciseRealLifecycle(
         return true
       },
       async () => {
-        const deadline = Date.now() + 3000
+        const deadline = Date.now() + CHILD_DEADLINE_MS
         const exited = join(directory, 'supervisor-exited')
         while (!existsSync(exited) && Date.now() < deadline) await Bun.sleep(10)
         expect(existsSync(exited), 'owned fixture supervisor did not acknowledge exit').toBe(true)
@@ -1233,7 +1238,7 @@ async function exerciseRealLifecycle(
         return true
       },
       async () => {
-        const deadline = Date.now() + 3000
+        const deadline = Date.now() + CHILD_DEADLINE_MS
         const exited = join(directory, 'test-supervisor-exited')
         while (!existsSync(exited) && Date.now() < deadline) await Bun.sleep(10)
         expect(existsSync(exited), 'owned test fixture supervisor did not acknowledge exit').toBe(
@@ -1283,7 +1288,7 @@ for (const mode of ['startup', 'backoff', 'capture-signal', 'stalled-child'] as 
       expect(captures).toHaveLength(0)
       expect(captureRemovals).toHaveLength(0)
     }
-  }, 15000)
+  })
 }
 
 for (const databasePath of ['explicit', 'reused'] as const) {
@@ -1304,7 +1309,7 @@ for (const databasePath of ['explicit', 'reused'] as const) {
     expect(captureRemoval).toBeDefined()
     expect(captureRemoval?.detail).toMatchObject({ testGroupAlive: false })
     expect(reaped).toBeLessThan(result.events.findIndex(({ event }) => event === 'capture-rm'))
-  }, 15000)
+  })
 }
 
 test('real lifecycle helpers preserve test failure when both resource teardowns fail', async () => {
@@ -1325,7 +1330,7 @@ test('real lifecycle helpers preserve test failure when both resource teardowns 
     ...captures.map(({ detail }) => detail as string),
   ])
   expect(result.resources).toEqual([])
-}, 15000)
+})
 
 // Confirmed completion must never replay PID files or issue a shutdown request.
 async function requestSupervisedFixtureShutdown(
@@ -1353,7 +1358,7 @@ test('confirmed fixture exit never signals a stale PID or requests shutdown', as
   const result = await exerciseRealLifecycle('startup')
   expect(result.cleanupEvidence.requests).toBe(0)
   expect(result.events.map(({ event }) => event)).not.toContain('supervisor-shutdown')
-}, 15000)
+})
 
 test('failed fixture supervision cleans a live descendant through its identity-checked owner', async () => {
   const recovery: { requests: number; acknowledged: boolean }[] = []
@@ -1361,7 +1366,7 @@ test('failed fixture supervision cleans a live descendant through its identity-c
     exerciseRealLifecycle('startup', true, (evidence) => recovery.push(evidence))
   ).rejects.toThrow('synthetic fixture supervision failure')
   expect(recovery).toEqual([{ requests: 1, acknowledged: true }])
-}, 15000)
+})
 
 for (const port of [undefined, '1', '49981', '65535']) {
   test(`managed runner uses configured loopback port ${port ?? 'a derived one'} for every database URL`, () => {
@@ -1472,7 +1477,11 @@ test('the TLS-only suite is left to its proof only when the lane supplied the UR
   expect(caller.suiteAdminUrls.every(([auth]) => auth === callerUrl)).toBe(true)
   expect(caller.logs.some((line) => line.includes('is run by the disposable'))).toBe(false)
   // An explicit target hands nothing over, and the suite is left to skip itself as before.
-  const explicit = exercise({ explicit: true, success: true, packageFiles: [backupRestore, other] })
+  const explicit = exercise({
+    explicit: true,
+    success: true,
+    packageFiles: [backupRestore, other],
+  })
   expect(filesOf(explicit)).toEqual([backupRestore, other])
 })
 
@@ -1890,7 +1899,11 @@ test('a refused per-run lease releases the shared claim with the token it was is
 })
 
 test('a refused release is reported and the original refusal is what stops the run', () => {
-  const result = exercise({ success: true, leaseRefused: 'uncertain', releaseRefused: 'synthetic' })
+  const result = exercise({
+    success: true,
+    leaseRefused: 'uncertain',
+    releaseRefused: 'synthetic',
+  })
   // The refusal that stopped the run is the one the run reports.
   expect(result.failure).toContain('the integration resource is not available: uncertain')
   // The cleanup failure is reported on its own, and it does not replace that

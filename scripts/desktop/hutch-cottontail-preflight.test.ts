@@ -28,6 +28,9 @@ const resolverChildFixture = fileURLToPath(
   new URL('../fixtures/hutch-preflight-resolver-child.ts', import.meta.url)
 )
 const bounds = { timeoutMs: 1_200, terminationGraceMs: 50, reapTimeoutMs: 1_500 }
+// For children that finish or are cancelled by the test: only a stall should ever meet a timeout, and
+// a busy runner can take longer than the short bound just to start one.
+const unhurried = { ...bounds, timeoutMs: 30_000 }
 
 /** The capture seam the preflight takes, so a test answers without spawning anything. */
 type CaptureCommand = typeof import('../ci/docker-pull-backoff.ts').captureCommand
@@ -72,7 +75,7 @@ function fixtureRun(directory: string, mode: string, stateFile?: string) {
       HUTCH_HOME: hutchHome,
       DASH_ARTIFACTS_BASE_URL: 'https://electrobun-artifacts.blackboard.sh',
     },
-    ...bounds,
+    ...(mode.startsWith('hang') ? bounds : unhurried),
     writeStdout: (chunk) => stdout.push(chunk),
     writeStderr: (chunk) => stderr.push(chunk),
     log: (message) => stdout.push(`${message}\n`),
@@ -266,7 +269,7 @@ test('the actual resolver child boundary fails closed before a global install fa
         cwd: directory,
         env,
         resolverArgs: [resolverChildFixture],
-        ...bounds,
+        ...unhurried,
         writeStderr: (chunk) => resolverStderr.push(chunk),
       })
     ).rejects.toThrow('Paired Hutch resolution failed with exit code 1')
@@ -336,7 +339,7 @@ test('paired resolver failure is surfaced without invoking its global installer 
         resolverArgs: [fixture, 'resolve-failure', state],
         cwd: directory,
         env: process.env,
-        ...bounds,
+        ...unhurried,
         writeStderr: (chunk) => stderr.push(chunk),
       })
     ).rejects.toThrow('Paired Hutch resolution failed with exit code 37')
@@ -480,7 +483,7 @@ test('cancellation reaps the process group, preserves stderr, and never retries'
       env: process.env,
       signal: controller.signal,
       captureCommand: capture,
-      ...bounds,
+      ...unhurried,
       // The fixture has to run its SIGTERM handler before SIGKILL lands. The shared 50ms grace is
       // shorter than a loaded CI runner takes to schedule it, and a SIGKILLed fixture never writes
       // the message this test checks. The stubborn child ignores SIGTERM, so this grace is waited

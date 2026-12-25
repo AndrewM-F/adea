@@ -182,6 +182,16 @@ export function startCaptureProvisioning(register) {
 `
   )
 
+  // A child that hangs runs until the qualification releases it, so it is live for exactly as long
+  // as a test needs it to be. The deadline only stops a child no test released from staying behind.
+  const heldOpen = `async function heldOpen(directory) {
+  const { existsSync } = await import('node:fs')
+  const deadline = Date.now() + 45_000
+  while (!existsSync(directory + '/children-released.txt') && Date.now() < deadline) {
+    await new Promise((settled) => setTimeout(settled, 10))
+  }
+}`
+
   // The fixture: it applies the schema and prints the receipt the lane reads.
   // It records that it finished, so the qualification can wait for the run's
   // own child before it removes the repository.
@@ -203,7 +213,7 @@ process.on('exit', () => writeFileSync(resolve(root, 'fixture-finished.txt'), 'f
 `
   const fixtureBody =
     behaviour.fixture === 'hangs'
-      ? 'await new Promise((resolve) => setTimeout(resolve, 4000))'
+      ? `${heldOpen}\nawait heldOpen(root)`
       : behaviour.fixture === 'fails'
         ? `const line = 'the fixture failed with the secret ${password}\\n'
 writeFileSync(resolve(root, 'fixture-output.txt'), line)
@@ -254,7 +264,7 @@ afterAll(() => writeFileSync(resolve(root, 'journey-finished.txt'), 'finished'))
         : behaviour.journey === 'silent'
           ? "test('the journey ran without a receipt', () => {})"
           : behaviour.journey === 'hangs'
-            ? "test('the journey is still running', async () => { await new Promise((settled) => setTimeout(settled, 3000)) })"
+            ? `${heldOpen}\ntest('the journey is still running', () => heldOpen(root), 60_000)`
             : `test('the journey ran', () => {
   console.log(
     'DESKTOP_PRINCIPAL_JOURNEY ' +
@@ -352,16 +362,25 @@ async function runLane(
     // of an instance that really existed. The barrier is the child's own
     // start, so the run is inside it when the signal arrives.
     const ready = join(root, `${options.killWhenReady}-ready.txt`)
-    for (let attempt = 0; attempt < 200 && !existsSync(ready); attempt += 1) {
-      await new Promise((settled) => setTimeout(settled, 50))
+    for (let attempt = 0; attempt < 1_000 && !existsSync(ready); attempt += 1) {
+      await new Promise((settled) => setTimeout(settled, 10))
     }
-    child.kill(options.signal ?? 'SIGTERM')
+    const interrupt = options.signal ?? 'SIGTERM'
+    child.kill(interrupt)
+    // An interrupted run ends once its own child has. A destroyed one leaves the child running, and
+    // the test decides when that child ends.
+    if (interrupt !== 'SIGKILL') releaseChildren(root)
   }
   const { code, signal } = await exited
   // The Docker the qualification handed the run is the qualification's own
   // temporary resource, and it is removed once the run has ended.
   rmSync(binDirectory, { recursive: true, force: true })
   return { code, signal, stdout, stderr, shimDirectory: binDirectory }
+}
+
+/** Lets a child that hangs come to its end. */
+function releaseChildren(root: string) {
+  writeFileSync(join(root, 'children-released.txt'), 'released')
 }
 
 /**
@@ -383,7 +402,7 @@ async function settleChildren(root: string, timeoutMs = 20_000): Promise<boolean
     const allSettled = started.every((child) => existsSync(join(root, `${child}-finished.txt`)))
     if (allSettled) return true
     if (Date.now() > deadline) return false
-    await new Promise((settled) => setTimeout(settled, 50))
+    await new Promise((settled) => setTimeout(settled, 10))
   }
 }
 
@@ -555,8 +574,10 @@ describe('the acceptance lane fails closed', () => {
       // reports it by name if it outlives the run. The cleanup qualification
       // for a destroyed run therefore stays pending.
       expect(ownedInstanceExists(fake)).toBe(true)
-      // The run's own child still finished, and the qualification waited for
-      // it before the repository was removed.
+      // The run's own child outlived it. It still finished, and the
+      // qualification waited for it before the repository was removed.
+      expect(existsSync(join(fake.root, 'fixture-finished.txt'))).toBe(false)
+      releaseChildren(fake.root)
       expect(await settleChildren(fake.root)).toBe(true)
     })
   }, 40_000)
@@ -586,6 +607,7 @@ describe('the acceptance lane fails closed', () => {
       // here and the child is still running.
       expect(existsSync(join(fake.root, 'journey-ready.txt'))).toBe(true)
       expect(existsSync(join(fake.root, 'journey-finished.txt'))).toBe(false)
+      releaseChildren(fake.root)
     })
     // The live child settled before the repository was removed.
     expect(result.settled).toBe(true)
@@ -620,6 +642,7 @@ describe('the acceptance lane fails closed', () => {
     // the settlement is asserted rather than waited out: the repository is
     // only removed once the child has settled, and it is preserved when it
     // has not, so a timeout can never pass as a successful cleanup.
+    releaseChildren(preserved as string)
     const settled = await settleChildren(preserved as string)
     expect(settled).toBe(true)
     expect(existsSync(join(preserved as string, 'journey-finished.txt'))).toBe(true)
