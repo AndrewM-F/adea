@@ -113,7 +113,6 @@ const AGENT_SWITCH: Readonly<Partial<Record<ActivityKind, AgentNotificationEvent
   ready_for_review: 'readyForReview',
   failed: 'readyForReview',
   completed: 'finished',
-  check_actionable: 'automationFinding',
 }
 
 function optedIn(event: ActivityEvent, preferences: DeliveryContext['preferences']): boolean {

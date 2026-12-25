@@ -70,18 +70,15 @@ describe('history-only by default', () => {
     })
   })
 
-  test('a healthy finish notifies only when the agent switch is on and the person started it', () => {
+  test('a healthy finish notifies when the person started it, unless the agent switch is off', () => {
     expect(decideActivityDelivery(event({ kind: 'completed' }), context()).reason).toBe('opted_out')
-    const on = { agentNotifications: { 'agent-1': { ...choices(), finished: true } } }
-    expect(
-      decideActivityDelivery(event({ kind: 'completed' }), context({ preferences: on })).reason
-    ).toBe('opted_out')
-    expect(
-      decideActivityDelivery(
-        event({ kind: 'completed', startedByPerson: true }),
-        context({ preferences: on })
-      )
-    ).toEqual({ status: 'actionable', reason: 'selected_completion' })
+    const finish = event({ kind: 'completed', startedByPerson: true })
+    expect(decideActivityDelivery(finish, context())).toEqual({
+      status: 'actionable',
+      reason: 'selected_completion',
+    })
+    const off = { agentNotifications: { 'agent-1': { ...choices(), finished: false } } }
+    expect(decideActivityDelivery(finish, context({ preferences: off })).reason).toBe('opted_out')
   })
 })
 
@@ -89,8 +86,7 @@ function choices() {
   return {
     needsDecision: true,
     readyForReview: true,
-    finished: false,
-    automationFinding: true,
+    finished: true,
   }
 }
 

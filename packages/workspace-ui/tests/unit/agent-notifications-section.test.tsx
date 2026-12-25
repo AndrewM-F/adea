@@ -81,7 +81,7 @@ function mount(
 }
 
 describe('agent notifications', () => {
-  test('shows the four choices with the defaults and saves this agent only', async () => {
+  test('shows the three choices with the defaults and saves this agent only', async () => {
     const view = mount()
     await waitFor(() => view.host.textContent?.includes('Notify me when') ?? false, 'the section')
     for (const text of [
@@ -90,22 +90,21 @@ describe('agent notifications', () => {
       'A task is ready for review',
       'A task finishes',
       'Only when you started it',
-      'An automation finds something',
-      'Quiet checks never notify',
       'Quiet hours',
       'From',
       'To',
       'Time zone',
     ])
       expect(view.host.textContent).toContain(text)
+    // Nothing sends that notice, so there is no switch for it.
+    expect(view.host.textContent).not.toContain('An automation finds something')
     view.switchFor('A task finishes')!.click()
     await waitFor(() => view.patches.length === 1, 'a save')
     expect(view.saved().agentNotifications).toEqual({
       'agent-1': {
         needsDecision: true,
         readyForReview: true,
-        finished: true,
-        automationFinding: true,
+        finished: false,
       },
     })
     expect(recordedTitles()).toEqual([])
@@ -126,7 +125,7 @@ describe('agent notifications', () => {
     windows[1]!.switchFor('A task is ready for review')!.click()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(await saved()).toMatchObject({
-      'agent-1': { finished: true },
+      'agent-1': { finished: false },
       'agent-2': { readyForReview: false },
     })
   })
@@ -170,11 +169,11 @@ describe('agent notifications', () => {
         requests[0]!.settle(stored)
       } else requests[0]!.settle(new Error('disk full'))
       await new Promise((resolve) => setTimeout(resolve, 20))
-      expect([first, on('A task finishes')]).toEqual([first, true])
+      expect([first, on('A task finishes')]).toEqual([first, false])
       stored = normalizeWorkspacePreferences({ ...stored, ...requests[1]!.patch })
       requests[1]!.settle(stored)
       await new Promise((resolve) => setTimeout(resolve, 20))
-      expect([first, on('A task finishes')]).toEqual([first, true])
+      expect([first, on('A task finishes')]).toEqual([first, false])
       expect([first, on('Quiet hours')]).toEqual([first, first === 'saved'])
       for (const dispose of disposers.splice(0)) dispose()
       document.body.innerHTML = ''
@@ -251,20 +250,19 @@ describe('agent notifications', () => {
       control.click()
       await waitFor(() => answers.length === count + 1, `${label} saving`)
     }
-    // Finished starts off; the other two start on.
+    // All three start on.
     await press('A task finishes')
     await press('A task is ready for review')
     // The first answer does not hold the second change yet.
     answers[0]!()
     await new Promise((resolve) => setTimeout(resolve, 10))
-    await press('An automation finds something')
+    await press('A task needs input or approval')
     for (const answer of answers) answer()
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(saved.agentNotifications?.['agent-1']).toEqual({
-      needsDecision: true,
+      needsDecision: false,
       readyForReview: false,
-      finished: true,
-      automationFinding: false,
+      finished: false,
     })
   })
 

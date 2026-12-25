@@ -9,6 +9,10 @@ import {
   deliveriesOfRun,
   missingBuiltIns,
   proactiveAdmission,
+  SUGGESTION_ROUNDS,
+  suggestionMayReturn,
+  suggestionRef,
+  type ProactiveDelivery,
 } from './octy-proactive-model'
 import type { AutomationsService, BackgroundWorkHold } from './platform'
 
@@ -100,6 +104,25 @@ export function createOctyProactiveRunner(options: OctyProactiveRunnerOptions) {
     ensured.add(workspaceId)
   }
 
+  /**
+   * Posts one occurrence. A key that is taken answers with the message that has it, so a suggestion
+   * the person took down a week ago or more is suggested again under the next key. Every computer
+   * walks the same keys, so two of them never suggest the same thing twice.
+   */
+  async function post(workspaceId: string, channelId: string, delivery: ProactiveDelivery) {
+    const rounds = delivery.ref.kind === 'suggestion' ? SUGGESTION_ROUNDS : 1
+    for (let round = 1; round <= rounds; round += 1) {
+      const ref = suggestionRef(delivery.ref, round)
+      const { message } = await options.client.createMessage(workspaceId, channelId, {
+        bodyText: delivery.text,
+        idempotencyKey: octyProactiveIdempotencyKey(ref),
+        mentions: [],
+        proactive: ref,
+      })
+      if (!suggestionMayReturn(message, now())) return
+    }
+  }
+
   /** One pass (the caller checks `enabled`): each finished, recent, unsettled built-in run posts. */
   async function pass() {
     const workspaceId = options.workspaceId()
@@ -142,12 +165,7 @@ export function createOctyProactiveRunner(options: OctyProactiveRunnerOptions) {
             }
             for (const delivery of deliveries) {
               try {
-                await options.client.createMessage(workspaceId, channelId, {
-                  bodyText: delivery.text,
-                  idempotencyKey: octyProactiveIdempotencyKey(delivery.ref),
-                  mentions: [],
-                  proactive: delivery.ref,
-                })
+                await post(workspaceId, channelId, delivery)
               } catch (error) {
                 // One the server never takes is let go, so it does not hold back the newer ones.
                 if (!alreadyPosted(error) && !refusedForGood(error)) throw error

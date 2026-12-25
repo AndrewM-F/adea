@@ -56,18 +56,18 @@ describe('notification preference projection', () => {
   test('keeps per-agent choices, defaults missing switches, and refuses malformed agent ids', () => {
     const preferences = normalizeNotificationPreferences({
       agentNotifications: {
-        'agent-1': { finished: true, automationFinding: 'no' },
+        'agent-1': { finished: false, readyForReview: 'no', automationFinding: false },
         '../etc': { finished: true },
       },
     })
     expect(preferences.agentNotifications).toEqual({
-      'agent-1': { ...defaultAgentNotificationChoices, finished: true },
+      'agent-1': { ...defaultAgentNotificationChoices, finished: false },
     })
-    expect(agentNotificationChoices(preferences, 'agent-1').finished).toBe(true)
+    expect(agentNotificationChoices(preferences, 'agent-1').finished).toBe(false)
     expect(agentNotificationChoices(preferences, 'agent-2')).toEqual(
       defaultAgentNotificationChoices
     )
-    expect(defaultAgentNotificationChoices.finished).toBe(false)
+    expect(defaultAgentNotificationChoices.finished).toBe(true)
   })
 
   test('bounds how many agents keep their own choices', () => {

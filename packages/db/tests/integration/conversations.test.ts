@@ -97,6 +97,38 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
     }
   }
 
+  test('answers what Octy already said with the message that is there', async () => {
+    const { owner, workspace } = await fixture('Octy on its own')
+    await createProject(connection.db, workspace.id, owner.principal, {
+      iconKey: 'engineering',
+      name: 'Octy',
+    })
+    const [channel] = await listChannelsForUser(connection.db, workspace.id, owner.principal)
+    const post = (systemId: string, idempotencyKey: string) => {
+      const id = crypto.randomUUID()
+      return createMessage(connection.db, workspace.id, channel!.id, owner.principal, {
+        id,
+        bodySealed: seal(id, 'body', 'c2VhbGVk'),
+        idempotencyKey,
+        sender: { kind: 'system', systemId },
+      })
+    }
+    const first = await post('octy.suggestion', 'octy-suggestion:s-1')
+    expect((await post('octy.suggestion', 'octy-suggestion:s-1')).id).toBe(first.id)
+    await deleteMessage(connection.db, workspace.id, first.id, owner.principal, first.version)
+    const again = await post('octy.suggestion', 'octy-suggestion:s-1')
+    expect(again).toMatchObject({ id: first.id, deleted: true })
+    expect(again.deletedAt).toBeString()
+    expect(again).not.toHaveProperty('bodySealed')
+    // Any other sender, or another occurrence's key, still conflicts.
+    await expect(post('octy.brief', 'octy-suggestion:s-1')).rejects.toThrow(
+      'Message idempotency conflict'
+    )
+    await post('system.other', 'other:1')
+    await expect(post('system.other', 'other:1')).rejects.toThrow('Message idempotency conflict')
+    await cleanup(workspace.id, [owner.principal.userId])
+  })
+
   test('stores a sealed body for the id the sender chose, and a sealed edit for its message', async () => {
     const { owner, workspace } = await fixture('Sealed bodies')
     const project = await createProject(connection.db, workspace.id, owner.principal, {

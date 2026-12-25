@@ -214,6 +214,8 @@ function harness(options: {
   automations?: readonly Automation[]
   /** The workspace's server, where two computers share one: a key that is taken answers 409. */
   taken?: Set<string>
+  /** The messages it holds, where it answers a taken key with the message that has it. */
+  kept?: Map<string, { deleted: boolean; deletedAt?: string }>
   /** How the server answers a post it does not take. */
   refuses?: (input: Record<string, unknown>) => number | undefined
 }) {
@@ -244,6 +246,9 @@ function harness(options: {
       if (options.taken?.has(key))
         throw new ApiClientError('Message idempotency conflict', 409, 'conflict')
       options.taken?.add(key)
+      const there = options.kept?.get(String(input.idempotencyKey))
+      if (there) return { message: there }
+      options.kept?.set(String(input.idempotencyKey), { deleted: false })
       posted.push({ channelId, input })
       return { message: {} }
     },
@@ -375,6 +380,41 @@ describe('the runner', () => {
     expect(taskWrites).toEqual([])
     await pass()
     expect(posted).toHaveLength(3)
+  })
+
+  test('a suggestion the person took down comes back a week later, and only once', async () => {
+    const base = `octy-suggestion:s-${sourceKey('automation:nightly-report')}`
+    const day = 24 * 60 * 60 * 1000
+    /** The conversation both computers share: a taken key answers with the message that has it. */
+    const kept = new Map<string, { deleted: boolean; deletedAt?: string }>()
+    const checkIn = async (runId: string) => {
+      const { posted, pass } = harness({
+        hold: running,
+        kept,
+        runs: { uwf_checks: [{ ...actionableCheckIn(), runId }] },
+      })
+      await pass()
+      return posted
+        .map(({ input }) => String(input.idempotencyKey))
+        .filter((key) => key.startsWith('octy-suggestion'))
+    }
+    const takenDown = (daysAgo: number) => ({
+      deleted: true,
+      deletedAt: new Date(NOW - daysAgo * day).toISOString(),
+    })
+    expect(await checkIn('uwr_1')).toEqual([base])
+    // Still waiting for the person: never doubled.
+    expect(await checkIn('uwr_2')).toEqual([])
+    kept.set(base, takenDown(6.9))
+    expect(await checkIn('uwr_3')).toEqual([])
+    kept.set(base, takenDown(7))
+    expect(await checkIn('uwr_4')).toEqual([`${base}-2`])
+    // Another computer's check-in finds the second one there.
+    expect(await checkIn('uwr_5')).toEqual([])
+    kept.set(`${base}-2`, takenDown(1))
+    expect(await checkIn('uwr_6')).toEqual([])
+    kept.set(`${base}-2`, takenDown(8))
+    expect(await checkIn('uwr_7')).toEqual([`${base}-3`])
   })
 
   test('what finished while Octy was closed is posted oldest first', async () => {

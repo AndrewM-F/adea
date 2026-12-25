@@ -44,24 +44,18 @@ export const QUIET_HOUR_OPTIONS: readonly Readonly<{
 )
 
 /** The events an Agent's Customize dialog lets the person choose, one switch each. */
-export const agentNotificationEvents = [
-  'needsDecision',
-  'readyForReview',
-  'finished',
-  'automationFinding',
-] as const
+export const agentNotificationEvents = ['needsDecision', 'readyForReview', 'finished'] as const
 export type AgentNotificationEvent = (typeof agentNotificationEvents)[number]
 export type AgentNotificationChoices = Readonly<Record<AgentNotificationEvent, boolean>>
 
 /**
- * Per-agent defaults: a task that needs a decision or is ready for review notifies, a finished task
- * only when the person turned it on, and an automation only when its check found something.
+ * Per-agent defaults: a task that needs a decision or is ready for review notifies, and so does an
+ * answer or a task that finished, when the person started it.
  */
 export const defaultAgentNotificationChoices: AgentNotificationChoices = Object.freeze({
   needsDecision: true,
   readyForReview: true,
-  finished: false,
-  automationFinding: true,
+  finished: true,
 })
 
 /** How many agents keep their own choices; older entries beyond it fall back to the defaults. */
@@ -170,7 +164,6 @@ export function normalizeAgentNotificationChoices(value: unknown): AgentNotifica
     needsDecision: read('needsDecision'),
     readyForReview: read('readyForReview'),
     finished: read('finished'),
-    automationFinding: read('automationFinding'),
   })
 }
 
