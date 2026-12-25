@@ -31,8 +31,10 @@ import {
   leadTurnIntents,
   loadAddressedTurns,
   postGroupChannelMessage,
+  readCurrentLeadTurnProduct,
   revokeGroupGrant,
   setGroupChannelParticipantsWithGrants,
+  workspaces,
   type DatabaseConnection,
   type UserPrincipalRef,
 } from '@adea-ai/db'
@@ -337,6 +339,51 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
       ((await other.json()) as { groupAddressRequest: unknown }).groupAddressRequest
     ).toBeNull()
     expect((await list(f, `?requestMessageId=${payload.message.id}&limit=1`)).status).toBe(400)
+  })
+
+  test('a message that addresses the lead is the prompt its machine is handed; one that addresses nobody is not', async () => {
+    const f = await fixture()
+    const { postChannelMessage } = await import('../../src/server/channel-message-post')
+    const { withRequestScope } = await import('../../src/server/request-scope')
+    const post = (body: Record<string, unknown>) =>
+      withRequestScope(() =>
+        postChannelMessage(
+          new Request(
+            `http://localhost/api/v1/workspaces/${f.workspace.id}/channels/${f.channelId}/messages`,
+            {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'idempotency-key': randomUUID(),
+                'x-test-user-id': f.owner.userId,
+              },
+              body: JSON.stringify(body),
+            }
+          ),
+          { workspaceId: f.workspace.id, channelId: f.channelId }
+        )
+      )
+    const { id: messageId, bodySealed } = sealedMessage('Please review', 'prompt')
+    expect((await post({ messageId, bodySealed })).status).toBe(400)
+    const posted = await post({
+      messageId,
+      bodySealed,
+      groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
+    })
+    expect(posted.status).toBe(201)
+    const admitted = (await (
+      await address(f, { ...request(f, f.lead.id), triggerMessageId: messageId })
+    ).json()) as { turn: { leadTurnIntentId: string } }
+    const [row] = await connection.db
+      .select({ controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId })
+      .from(workspaces)
+      .where(eq(workspaces.id, f.workspace.id))
+    const product = await readCurrentLeadTurnProduct(
+      connection.db,
+      row!.controlPlaneWorkspaceId!,
+      admitted.turn.leadTurnIntentId
+    )
+    expect(product?.sealedPrompt).toMatchObject({ messageId, field: 'prompt' })
   })
 
   test('a non-lead Agent is retained but never dispatched', async () => {
