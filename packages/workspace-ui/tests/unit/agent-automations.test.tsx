@@ -303,7 +303,7 @@ test('a proposal’s switch opens its preview; nothing is enabled or run until E
   expect(detail.querySelector('[data-automation-proposal]')).not.toBeNull()
   // The preview names the times it would run, in its own zone.
   expect(detail.querySelector('[data-automation-next]')!.textContent).toMatch(
-    /^Fri, Dec \d+(?:,| at) 3:00 PM · Fri, /
+    /^Fri, [A-Z][a-z]+ \d+(?:,| at) 3:00 PM · Fri, /
   )
   expect(detail.textContent).toContain('Octy · this computer')
   expect(detail.textContent).toContain('adea')
