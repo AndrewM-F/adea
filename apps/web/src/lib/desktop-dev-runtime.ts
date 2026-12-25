@@ -681,7 +681,7 @@ function createBoundService(options: {
 
 /** Panes show this text, so the browser's own words for a request nobody answered never reach it. */
 function channelFailureText(error: unknown): string {
-  if (error instanceof TypeError) return "Adea isn't answering. Try again."
+  if (error instanceof TypeError) return "ADEA isn't answering. Try again."
   return error instanceof Error ? error.message : 'authenticated desktop channel failed'
 }
 

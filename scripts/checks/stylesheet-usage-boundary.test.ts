@@ -18,6 +18,7 @@ function filesUnder(directory: string, extension: RegExp): string[] {
 const sourceRoots = [
   'apps/web/src',
   'packages/app-sdk/src',
+  'packages/apps/src',
   'packages/dev-view/src',
   'packages/ui/src/components',
   'packages/workspace-nav/src',

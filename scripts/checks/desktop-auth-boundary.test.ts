@@ -387,7 +387,12 @@ describe('desktop packaging and single-UI client boundary', () => {
     )
     expect(dialog).not.toContain('Sign in to browse plugins')
     expect(dialog).not.toContain('props.authenticated')
-    expect(dialog).not.toContain('props.onSignIn')
+    // Only adding a plugin may offer sign-in; nothing about browsing reads it.
+    const adding = dialog.indexOf('const update = async')
+    expect(adding).toBeGreaterThan(0)
+    expect([...dialog.matchAll(/props\.onSignIn/g)].map(({ index }) => index)).toEqual([
+      dialog.indexOf('props.onSignIn', adding),
+    ])
 
     const navigation = await readFile(
       join(root, 'apps/web/src/components/workspace-navigation.tsx'),
@@ -395,9 +400,9 @@ describe('desktop packaging and single-UI client boundary', () => {
     )
     // Scope the assertion to the PluginsDialog call site: the account rail
     // legitimately keeps its own sign-in action.
-    const dialogCall = /<PluginsDialog[\\s\\S]*?\/>/.exec(navigation)?.[0] ?? ''
+    const dialogCall = /<PluginsDialog[\s\S]*?\/>/.exec(navigation)?.[0] ?? ''
+    expect(dialogCall).toContain('<PluginsDialog')
     expect(dialogCall).not.toContain('authenticated=')
-    expect(dialogCall).not.toContain('onSignIn=')
   })
 
   test('shares the complete version and changelog dialog across web and desktop', async () => {

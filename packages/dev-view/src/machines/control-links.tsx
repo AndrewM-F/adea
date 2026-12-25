@@ -155,7 +155,7 @@ export function createControlLinksController(readContext: DevUtilityContextReade
         )
         // Adea Server revokes its own grants: past a short wait the shell answers with it unrevoked.
         if (left.revokedAt === undefined)
-          setError("Adea Server hasn't revoked that access yet. Check that it is running.")
+          setError("ADEA Server hasn't revoked that access yet. Check that it is running.")
       } catch (failure) {
         if (!isDevUtilityContextChanged(failure)) setError("Couldn't revoke that access.")
       }
