@@ -1,6 +1,17 @@
 import { RoamError } from '@adea-ai/types/roam/core'
+import type { RoamVaultProblem } from '@adea-ai/types/roam/providers'
 
 import { roamErrorText } from './setup-state'
+
+export const VAULT_PROBLEM = 'Saved keys can’t be read'
+
+/** What to put back, and where. Starting over isn't offered: it would lose every saved key. */
+export function vaultProblemText({ problem, file }: RoamVaultProblem): string {
+  const where = file ?? 'the folder with “secrets-key” in its name, beside Pi Roam’s own folder'
+  return problem === 'missing'
+    ? `Pi Roam’s key file is missing on the computer it runs on. Put it back from a backup: ${where}. Your keys and sign-ins then work again. Until then, no new key can be saved.`
+    : `Pi Roam can’t use its key file on the computer it runs on. Let only your own account open the file and its folder, or put it back from a backup: ${where}. Until then, no new key can be saved.`
+}
 
 /** Why a provider was not connected or changed, in words. Roam's own text is never shown. */
 export function roamProviderErrorText(error: unknown): string {
@@ -8,6 +19,10 @@ export function roamProviderErrorText(error: unknown): string {
   switch (error.reason) {
     case 'exists':
       return 'It is connected already. Replace its key instead.'
+    case 'pi.secrets.key-missing':
+      return 'Pi Roam’s key file is missing, so no key can be saved. Settings, under Providers for Pi Roam, says what to put back.'
+    case 'pi.secrets.access-denied':
+      return 'Pi Roam can’t use its key file, so no key can be saved. Settings, under Providers for Pi Roam, says what to change.'
     case 'more_than_key':
       return 'This provider needs more than a key, so it can’t be connected here yet.'
     case 'config_file':

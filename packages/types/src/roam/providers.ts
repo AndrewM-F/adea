@@ -6,6 +6,11 @@ export type RoamProviderChoice = Readonly<{
   signIn: boolean
 }>
 
+/** Roam keeps the key to everything it saved in a file beside its data. While that file is gone, or
+ * is one Roam refuses, no saved key or sign-in opens and none can be added. Putting it right is
+ * enough; nothing is lost. `file` is null when it was never seen. */
+export type RoamVaultProblem = Readonly<{ problem: 'missing' | 'unreadable'; file: string | null }>
+
 /** One provider this place's conversations can use. Nothing here tells any part of a key. */
 export type RoamProvider = Readonly<{
   provider: string
@@ -15,6 +20,8 @@ export type RoamProvider = Readonly<{
   /** Whether a key or a sign-in is there. */
   set: boolean
   signInAgain: boolean
+  /** It is saved, but Roam can't open it: see `vault`. An older bridge doesn't tell. */
+  unreadable?: boolean
   /** A config file on this computer manages it, so it can't be changed here. */
   configFile: boolean
   can: Readonly<{ replace: boolean; remove: boolean }>
@@ -50,9 +57,10 @@ export interface RoamProviderOps {
   'providers.watch': {
     mode: 'watch'
     input: InPlace
-    event: Readonly<{ providers: readonly RoamProvider[] }>
+    event: Readonly<{ providers: readonly RoamProvider[]; vault?: RoamVaultProblem | null }>
   }
-  /** `conflict`/`exists` when it is there already, `refused`/`more_than_key` when a key won't do. */
+  /** `conflict`/`exists` when it is there already, `refused`/`more_than_key` when a key won't do,
+   * `refused` with `pi.secrets.key-missing` or `pi.secrets.access-denied` while `vault` is set. */
   'providers.setKey': {
     mode: 'call'
     input: Target & Readonly<{ key: string }>

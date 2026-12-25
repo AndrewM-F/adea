@@ -84,6 +84,8 @@ export function RoamConversationPage(props: { workspaceId: string; at: RoamSessi
               fallback={
                 <RoamNewSession
                   roam={connection()}
+                  // Unsent words, and the chat they may already have gone to, belong to one machine.
+                  workspaceId={`${props.workspaceId}:${props.at.machineId}`}
                   onMade={({ session }) =>
                     void navigate({
                       to: '/agents/$workspaceId/$channelId',

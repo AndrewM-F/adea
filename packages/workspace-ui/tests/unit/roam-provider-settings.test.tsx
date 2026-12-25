@@ -11,7 +11,8 @@ const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 const { RoamProviderSettings } = await import('../../src/roam/provider-settings')
 const { RoamProviderDialog } = await import('../../src/roam/provider-dialog')
 
-const { askUsableRoamKey } = await import('../../src/roam/usable-key')
+const { askUsableRoamKey, hasUsableRoamKey } = await import('../../src/roam/usable-key')
+const { roamProviderErrorText } = await import('../../src/roam/provider-words')
 
 const disposers: Array<() => void> = []
 const clear = () => {
@@ -176,6 +177,45 @@ test('a Roam that did not start is said, not loaded without end', async () => {
   await mount(() => <RoamProviderSettings connection={on.connection} host={notStarted} />)
   expect(text()).toContain('Pi Roam isn’t running')
   expect(button('Open Machines')).toBeDefined()
+})
+
+const KEY_FILE = '/home/ada/.adea/roam/.default.secrets-key-1f/key'
+
+const vaultRow = () => document.querySelector('[data-roam-vault]')?.textContent
+
+test('keys that can’t be read say so, name the file to put back, and count as no key', async () => {
+  const vault = { problem: 'missing', file: KEY_FILE }
+  const on = await settings([])
+  const emit = async (event: object) => {
+    on.watch('providers.watch').handlers.onEvent(event)
+    await settle()
+  }
+  await emit({ providers: [{ ...groq, unreadable: true }], vault })
+  expect(vaultRow()).toContain('Saved keys can’t be read')
+  expect(vaultRow()).toContain('is missing')
+  expect(vaultRow()).toContain(KEY_FILE)
+  expect(document.querySelector('[data-roam-provider="groq"]')?.textContent).toContain(
+    'Can’t be read'
+  )
+  expect(text()).not.toContain('until you connect a provider')
+  expect(hasUsableRoamKey([{ ...groq, unreadable: true }])).toBe(false)
+
+  await emit({ providers: [groq], vault: { problem: 'unreadable', file: null } })
+  expect(vaultRow()).toContain('only your own account')
+  expect(vaultRow()).toContain('secrets-key')
+
+  await emit({ providers: [groq], vault: null })
+  expect(vaultRow()).toBeUndefined()
+  expect(document.querySelector('[data-roam-provider="groq"]')?.textContent).toContain('Connected')
+})
+
+test.each([
+  ['pi.secrets.key-missing', 'key file is missing'],
+  ['pi.secrets.access-denied', 'can’t use its key file'],
+])('a key that can’t be saved says why: %s', async (reason, words) => {
+  const said = roamProviderErrorText(new RoamError('refused', reason))
+  expect(said).toContain(words)
+  expect(said).not.toContain('provider did not accept')
 })
 
 test('a provider says when it needs the person, and a config file is left alone', async () => {

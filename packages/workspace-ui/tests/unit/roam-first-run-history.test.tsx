@@ -368,6 +368,23 @@ describe('setting up on Home', () => {
 
 const notStarted = async () => ({ on: true, state: 'failed', code: 'offline' }) as const
 
+test('keys that can’t be read come before every step, also when all is set up', async () => {
+  const file = '/home/ada/.adea/roam/.default.secrets-key-1f/key'
+  const all = {
+    ...fresh,
+    providers: [provider],
+    model: chosen,
+    session: { workspace: 's', name: 'First' },
+    vault: { problem: 'missing', file } as { problem: string; file: string } | null,
+  }
+  const { emit } = await setup(all)
+  expect(text()).toContain('Saved keys can’t be read')
+  expect(text()).toContain(file)
+  expect(text()).not.toContain('Connect a provider')
+  await emit({ vault: null } as object)
+  expect(document.querySelector('[data-roam-setup]')).toBeNull()
+})
+
 test('what waits for a Roam that did not start says so, and comes back with it', async () => {
   const source = roam<any>(undefined)
   await show(() => (

@@ -36,7 +36,7 @@ import { createEffect, createSignal, For, Show } from 'solid-js'
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
 import { keyName } from '../providers-model'
 import { RoamProviderDialog, type RoamProviderTarget } from './provider-dialog'
-import { roamProviderErrorText } from './provider-words'
+import { roamProviderErrorText, VAULT_PROBLEM, vaultProblemText } from './provider-words'
 import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { SPEND_CAP, spendBlocked } from './session-words'
@@ -44,6 +44,7 @@ import { isRoamOff } from './setup-state'
 import { hasUsableRoamKey } from './usable-key'
 
 function stateOf(provider: RoamProvider): { tone: StatusTone; label: string } {
+  if (provider.unreadable) return { tone: 'warning', label: 'Can’t be read' }
   if (provider.signInAgain && provider.method === 'oauth')
     return { tone: 'warning', label: 'Sign in again' }
   if (provider.signInAgain || !provider.set) return { tone: 'warning', label: 'Needs a key' }
@@ -174,6 +175,16 @@ export function RoamProviderSettings(props: {
           >
             {(current) => (
               <>
+                <Show when={current().vault}>
+                  {(vault) => (
+                    <SettingsRow
+                      label={VAULT_PROBLEM}
+                      description={vaultProblemText(vault())}
+                      class="wrap-anywhere"
+                      data-roam-vault={vault().problem}
+                    />
+                  )}
+                </Show>
                 <For each={current().providers} keyed={({ provider }) => provider}>
                   {(provider) => (
                     <SettingsRow
@@ -262,7 +273,9 @@ export function RoamProviderSettings(props: {
                     </Button>
                   </SettingsRow>
                 </Show>
-                <Show when={!capped() && !hasUsableRoamKey(current().providers)}>
+                <Show
+                  when={!capped() && !current().vault && !hasUsableRoamKey(current().providers)}
+                >
                   <EmptyDescription class="m-4">
                     Your chats keep running without Pi Roam until you connect a provider here.
                     {saved().length > 0 ? ' If a key has no Copy button, enter it again.' : ''}

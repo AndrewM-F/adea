@@ -453,13 +453,22 @@ test('a deleted session leaves the list at once and is deleted when its Undo end
       return {}
     },
   })
-  const root = show(() => <Toaster />)
+  show(() => <Toaster />)
   const hidden: boolean[] = []
   deleteRoamSession(roam, { id: 'a', name: 'Kept' }, (value) => hidden.push(value))
   await until(() => button(document.body, 'Undo') !== undefined)
   button(document.body, 'Undo')!.click()
   await settle()
   expect(hidden).toEqual([true, false])
+  // Its toast leaves with it: one that stayed held back the toasts, and the deletes, after it.
+  await until(() => button(document.body, 'Undo') === undefined, 'the toast to leave')
   expect(made).toEqual([])
-  expect(root).toBeDefined()
+
+  deleteRoamSession(roam, { id: 'b', name: 'Gone' }, (value) => hidden.push(value))
+  await until(() => button(document.body, 'Undo') !== undefined)
+  // The window can close before the time to undo is over.
+  window.dispatchEvent(new Event('pagehide'))
+  expect(made).toEqual([{ op: 'sessions.remove', input: { session: 'b' } }])
+  await settle()
+  expect(made).toHaveLength(1)
 })

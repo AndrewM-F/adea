@@ -187,6 +187,7 @@ export function RoamProviderDialog(props: {
                     <ComboboxControl class="w-full">
                       <ComboboxInput
                         class="min-w-0"
+                        ref={focusWithAttentionOnMount}
                         id="roam-provider-picker"
                         placeholder="Search providers"
                       />

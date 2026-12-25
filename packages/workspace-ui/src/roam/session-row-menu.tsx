@@ -48,7 +48,7 @@ type Named = Readonly<{ id: string; name: string }>
 const failed = (error: unknown, doing: string) =>
   notifyError(roamFailure(error, doing), { key: 'roam-session-action' })
 
-/** Lives as long as its toast does: when the toast leaves without Undo, the delete is sent. */
+/** Lives as long as its toast does: a toast closed by hand without Undo sends the delete at once. */
 function UndoButton(props: { onUndo: () => void; onGone: () => void }) {
   onCleanup(() => props.onGone())
   return (
@@ -58,7 +58,10 @@ function UndoButton(props: { onUndo: () => void; onGone: () => void }) {
   )
 }
 
-/** Deletes a session once its Undo toast ended. `onHidden` hides or shows its row meanwhile. */
+/**
+ * Deletes a session when the time to undo it ended, by a timer of its own: a toast can stay for
+ * longer, for example under the pointer. `onHidden` hides or shows its row meanwhile.
+ */
 export function deleteRoamSession(
   roam: Roam,
   session: Named,
@@ -68,25 +71,33 @@ export function deleteRoamSession(
   const settle = (work: () => void) => {
     if (settled) return
     settled = true
+    clearTimeout(timer)
+    window.removeEventListener('pagehide', remove)
     work()
   }
+  const remove = () =>
+    settle(() => {
+      roam.call('sessions.remove', { session: session.id }).catch((error: unknown) => {
+        onHidden(false)
+        failed(error, `delete ${session.name}`)
+      })
+    })
+  const timer = setTimeout(() => {
+    remove()
+    toast.dismiss(shown)
+  }, DELETE_UNDO_MS)
+  window.addEventListener('pagehide', remove)
   onHidden(true)
-  toast.show({
+  const shown = toast.show({
     title: `${session.name} deleted`,
     action: () => (
       <UndoButton
-        onUndo={() => settle(() => onHidden(false))}
+        onUndo={() => {
+          settle(() => onHidden(false))
+          toast.dismiss(shown)
+        }}
         // A cleanup may not write what is drawn, so the work starts a moment later.
-        onGone={() =>
-          settle(() =>
-            queueMicrotask(() => {
-              roam.call('sessions.remove', { session: session.id }).catch((error: unknown) => {
-                onHidden(false)
-                failed(error, `delete ${session.name}`)
-              })
-            })
-          )
-        }
+        onGone={() => queueMicrotask(remove)}
       />
     ),
     duration: DELETE_UNDO_MS,

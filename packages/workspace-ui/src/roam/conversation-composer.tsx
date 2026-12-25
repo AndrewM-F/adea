@@ -113,6 +113,23 @@ export function returnedDraft(draft: RoamDraft, returned: RoamReturned): RoamDra
   }
 }
 
+/** The draft once Roam took `sent`. What came beside it meanwhile stays, as a quote after it or a
+ * message that came back before it; the sent words do not, or they would go out again with it. */
+export function draftAfterSend(draft: RoamDraft, sent: string): RoamDraft {
+  const words = sent.trim()
+  const text = draft.text.trim()
+  if (text === words) return EMPTY_DRAFT
+  if (words && text.startsWith(`${words}\n\n`))
+    return { ...draft, text: draft.text.trimStart().slice(words.length).trimStart() }
+  if (words && text.endsWith(`\n\n${words}`))
+    return { ...draft, text: text.slice(0, -words.length).trimEnd() }
+  return draft
+}
+
+/** What makes two presses of Send the same message. */
+export const wordsOf = (conversationKey: string, parts: readonly RoamSendPart[]) =>
+  JSON.stringify([conversationKey, parts])
+
 const setAttribute = (element: Element | undefined, name: string, value: string | undefined) => {
   if (value === undefined) element?.removeAttribute(name)
   else element?.setAttribute(name, value)
@@ -273,7 +290,7 @@ export function RoamComposer(props: {
         throw new RoamError('invalid', 'files')
       })
       const parts = messageParts(draft, staged)
-      const words = JSON.stringify([props.conversationKey, parts])
+      const words = wordsOf(props.conversationKey, parts)
       // The id belongs to the words, not to the press: steering what may have been queued is still
       // the same message.
       if (unanswered.last?.words !== words) unanswered.last = { words, id: createClientRequestId() }

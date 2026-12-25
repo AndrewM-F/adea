@@ -6,11 +6,15 @@ import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 
 /** Without a `type`, any provider will do. */
 export const hasUsableRoamKey = (
-  providers: readonly Pick<RoamProvider, 'type' | 'set' | 'signInAgain'>[],
+  providers: readonly Pick<RoamProvider, 'type' | 'set' | 'signInAgain' | 'unreadable'>[],
   type?: string
 ): boolean =>
   providers.some(
-    (each) => each.set && !each.signInAgain && (type === undefined || each.type === type)
+    (each) =>
+      each.set &&
+      !each.signInAgain &&
+      !each.unreadable &&
+      (type === undefined || each.type === type)
   )
 
 /** The same, asked once. No answer counts as no key: the chat then stays where it already runs. At

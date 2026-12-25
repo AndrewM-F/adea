@@ -10,13 +10,15 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal, flush, Show } = await import('solid-js')
 const { RoamError } = await import('@adea-ai/types/roam/core')
-const { EMPTY_DRAFT, messageParts, returnedDraft, RoamComposer } =
+const { draftAfterSend, EMPTY_DRAFT, messageParts, returnedDraft, RoamComposer } =
   await import('../../src/roam/conversation-composer')
 const { RoamSessionComposer } = await import('../../src/roam/session-composer')
 const { sessionCommands } = await import('../../src/roam/commands/session-commands')
 const { RoamNewSession } = await import('../../src/roam/new-session')
 const { browseRoamFolders, firstModel } = await import('../../src/roam/session-controls')
 const { roamFailure, spendBlocked, spendWords } = await import('../../src/roam/session-words')
+const { workspaceStore } = await import('@adea-ai/state')
+const persistence = await import('../../src/workspace-persistence-storage')
 const { fakeRoam, settle } = await import('./roam-fake')
 const { until } = await import('./until')
 
@@ -24,7 +26,28 @@ const mounted: (() => void)[] = []
 afterEach(() => {
   for (const dispose of mounted.splice(0)) dispose()
   document.body.innerHTML = ''
+  workspaceStore.replaceConventionalState({ drafts: {} })
+  localStorage.clear()
+  flush()
 })
+const owner = (id: string) => ({ kind: 'principal' as const, id })
+/** The window ends and opens again: only what the browser keeps for the account is there. */
+const restart = (as = 'me') => {
+  const state = {
+    ...persistence.emptyPersistedWorkspaceState(),
+    drafts: { ...workspaceStore.snapshot().drafts },
+  }
+  persistence.createWorkspacePersistenceWriter(
+    localStorage,
+    owner('me'),
+    crypto.randomUUID(),
+    {}
+  )(state)
+  for (const dispose of mounted.splice(0)) dispose()
+  const kept = persistence.readWorkspacePersistenceSnapshot(localStorage, owner(as)).state
+  workspaceStore.replaceConventionalState({ drafts: kept.drafts })
+  flush()
+}
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
@@ -92,6 +115,16 @@ describe('a draft and the message it becomes', () => {
       mentions: [mention('Ada')],
     })
     expect(returnedDraft(EMPTY_DRAFT, returned).text).toBe('first @Ada')
+  })
+
+  test('a message that came back while another was sent stays without the sent words', () => {
+    for (const [held, left] of [
+      ['came back\n\nsent ', 'came back'],
+      ['sent\n\n> quote\n\n', '> quote\n\n'],
+      ['sent ', ''],
+      ['sent and more', 'sent and more'],
+    ] as const)
+      expect(draftAfterSend({ text: held, mentions: [] }, 'sent ').text).toBe(left)
   })
 })
 
@@ -392,6 +425,7 @@ const inSession = (calls: Record<string, (input: any) => unknown>) => {
     if (op === 'spend.watch') handlers.onEvent(spend())
   })
   const [session, setSession] = createSignal('a')
+  const [quote, setQuote] = createSignal<{ text: string }>()
   const root = show(() => (
     <RoamSessionComposer
       roam={fake.roam}
@@ -399,13 +433,14 @@ const inSession = (calls: Record<string, (input: any) => unknown>) => {
       state={live()}
       agent={agentIn(session()) as never}
       self="me"
+      quote={quote()}
     />
   ))
   const go = async (to: string) => {
     setSession(to)
     await settle()
   }
-  return { ...fake, root, go }
+  return { ...fake, root, go, setQuote }
 }
 
 const addFile = async (root: HTMLElement) => {
@@ -453,6 +488,52 @@ describe('going from one conversation to another', () => {
     button(view.root, 'Send message')!.click()
     await until(() => ids.length === 2)
     expect(ids[1]).toBe(ids[0]!)
+  })
+
+  test('what was typed is there after a restart, and only for the account that typed it', async () => {
+    const view = inSession({})
+    await settle()
+    type(view.root, 'half a thought')
+    await view.go('b')
+    type(view.root, 'another')
+    restart()
+    const back = inSession({})
+    await settle()
+    expect(field(back.root).value).toBe('half a thought')
+    await back.go('b')
+    expect(field(back.root).value).toBe('another')
+    restart('someone else')
+    expect(field(inSession({}).root).value).toBe('')
+  })
+
+  test('a picked name and a send without an answer are the same after a restart', async () => {
+    const sent: any[] = []
+    const calls = {
+      'conversation.send': (input: any) => {
+        sent.push(input)
+        if (sent.length === 1) throw new RoamError('unavailable')
+        return {}
+      },
+    }
+    workspaceStore.getState().setDraft('roam:a:1', 'ask @Ada')
+    workspaceStore
+      .getState()
+      .setDraft('roam-beside:roam:a:1', JSON.stringify({ mentions: [mention('Ada')] }))
+    flush()
+    const view = inSession(calls)
+    await settle()
+    button(view.root, 'Send message')!.click()
+    await until(() => sent.length === 1)
+    await settle()
+    restart()
+    const back = inSession(calls)
+    await settle()
+    button(back.root, 'Send message')!.click()
+    await until(() => sent.length === 2)
+    expect(sent[1].parts).toEqual(['ask ', mention('Ada')])
+    expect(sent[1].requestId).toBe(sent[0].requestId)
+    await until(() => field(back.root).value === '')
+    expect(Object.values(workspaceStore.snapshot().drafts).join('')).toBe('')
   })
 
   test('files added in one conversation wait there and do not go with a message in another', async () => {
@@ -528,6 +609,23 @@ describe('going from one conversation to another', () => {
     answers[1]!(true)
     await until(() => field(view.root).value === '', 'an empty field')
     expect(view.root.innerHTML).not.toContain('private.md')
+  })
+
+  test('a quote that comes while a message is on its way is all that is left of the draft', async () => {
+    let take!: () => void
+    const view = inSession({
+      'conversation.send': () => new Promise((done) => (take = () => done({}))),
+    })
+    await settle()
+    type(view.root, 'sent once')
+    button(view.root, 'Send message')!.click()
+    await until(() => view.made.some(({ op }) => op === 'conversation.send'), 'a message')
+    view.setQuote({ text: 'a reply' })
+    await settle()
+    take()
+    await settle()
+    expect(field(view.root).value).toBe('> a reply\n\n')
+    type(view.root, '')
   })
 
   test('back before the answer, a taken message is gone and the next one can go', async () => {
@@ -619,7 +717,9 @@ describe('a new session', () => {
       }
     )
     const enter = () =>
-      show(() => <RoamNewSession roam={fake.roam} onMade={(made) => opened.push(made)} />)
+      show(() => (
+        <RoamNewSession roam={fake.roam} workspaceId="home" onMade={(made) => opened.push(made)} />
+      ))
     return { ...fake, root: enter(), enter, opened, leave: () => mounted.pop()!() }
   }
   test('it opens ready to type in', async () => {
@@ -641,11 +741,24 @@ describe('a new session', () => {
     expect(field(view.enter()).value).toBe('')
   })
 
+  test('what was typed is there after a restart, in its own workspace', async () => {
+    const view = start()
+    await settle()
+    type(view.root, 'half a thought')
+    restart()
+    expect(field(view.enter()).value).toBe('half a thought')
+    view.leave()
+    const other = show(() => (
+      <RoamNewSession roam={view.roam} workspaceId="other" onMade={() => {}} />
+    ))
+    expect(field(other).value).toBe('')
+  })
+
   test('a message that opened its conversation, or was taken after a look elsewhere, is no draft', async () => {
     const view = start()
     view.leave()
     const enter = (onMade: () => void) =>
-      show(() => <RoamNewSession roam={view.roam} onMade={onMade} />)
+      show(() => <RoamNewSession roam={view.roam} workspaceId="home" onMade={onMade} />)
     let opened = 0
     // As in the app: the conversation takes the place of this page at once.
     const root = enter(() => {
@@ -674,7 +787,9 @@ describe('a new session', () => {
     const [from, setFrom] = createSignal<{ text?: string }>({})
     view.leave()
     const enter = () =>
-      show(() => <RoamNewSession roam={view.roam} start={from()} onMade={() => {}} />)
+      show(() => (
+        <RoamNewSession roam={view.roam} workspaceId="home" start={from()} onMade={() => {}} />
+      ))
     const root = enter()
     setFrom({ text: 'and a prompt' })
     await settle()
@@ -816,6 +931,152 @@ describe('a new session', () => {
     await settle()
     expect(view.opened).toEqual([])
     expect(ops(view.made)).toEqual(['sessions.create', 'conversation.send'])
+  })
+
+  test('back at the page before the first message was answered, it is not sent in a second chat', async () => {
+    const answers: ((taken: boolean) => void)[] = []
+    let sessions = 0
+    const view = start({
+      'sessions.create': () => ({ session: `s${(sessions += 1)}`, conversation: '1' }),
+      'conversation.send': () =>
+        new Promise((done, fail) =>
+          answers.push((taken) => (taken ? done({}) : fail(new RoamError('unavailable'))))
+        ),
+    })
+    const sent = () =>
+      view.made.filter(({ op }) => op === 'conversation.send').map(({ input }) => input as any)
+    await settle()
+    type(view.root, 'go')
+    button(view.root, 'Send message')!.click()
+    await until(() => answers.length === 1, 'the first message')
+    view.leave()
+    const back = view.enter()
+    await settle()
+    expect(field(back).value).toBe('go')
+    button(back, 'Send message')!.click()
+    await settle()
+    expect(answers).toHaveLength(1)
+    // Roam may have it, so the same words go to the same chat under the same id.
+    answers[0]!(false)
+    await settle()
+    view.leave()
+    const again = view.enter()
+    await settle()
+    button(again, 'Send message')!.click()
+    await until(() => answers.length === 2, 'the same message again')
+    expect(sent()[1]).toEqual(sent()[0])
+    answers[1]!(true)
+    await until(() => view.opened.length === 1, 'the chat')
+    expect(view.opened).toEqual([{ session: 's1', conversation: '1' }])
+    view.leave()
+    // The next one is another chat.
+    const next = view.enter()
+    await settle()
+    expect(field(next).value).toBe('')
+    type(next, 'more')
+    button(next, 'Send message')!.click()
+    await until(() => answers.length === 3, 'the next message')
+    expect(sent()[2].session).toBe('s2')
+    answers[2]!(true)
+    await settle()
+    expect(ops(view.made)).not.toContain('sessions.remove')
+  })
+
+  test('other words after a first message without an answer start another chat', async () => {
+    let sessions = 0
+    const view = start({
+      'sessions.create': () => ({ session: `s${(sessions += 1)}`, conversation: '1' }),
+      'conversation.send': ({ session }) => {
+        if (session === 's1') throw new RoamError('unavailable')
+        return {}
+      },
+    })
+    await settle()
+    type(view.root, 'go')
+    button(view.root, 'Send message')!.click()
+    await until(() => view.made.some(({ op }) => op === 'conversation.send'), 'a message')
+    await settle()
+    view.leave()
+    const back = view.enter()
+    await settle()
+    type(back, 'something else')
+    button(back, 'Send message')!.click()
+    await until(() => view.opened.length === 1, 'the other chat')
+    expect(view.opened).toEqual([{ session: 's2', conversation: '1' }])
+  })
+
+  test('after a restart a first message without an answer goes to the same chat, and others do not', async () => {
+    let sessions = 0
+    let answer = false
+    const view = start(
+      {
+        'sessions.create': () => ({ session: `s${(sessions += 1)}`, conversation: '1' }),
+        'conversation.send': () => {
+          if (!answer) throw new RoamError('unavailable')
+          return {}
+        },
+      },
+      undefined,
+      (send) => send(setup({ provider: 'p', model: sessions ? 'other' : 'm', thinking: 'off' }))
+    )
+    // A window that starts has a connection of its own.
+    const enter = () =>
+      show(() => (
+        <RoamNewSession
+          roam={{ ...view.roam }}
+          workspaceId="home"
+          onMade={(made) => view.opened.push(made)}
+        />
+      ))
+    const sent = () =>
+      view.made.filter(({ op }) => op === 'conversation.send').map(({ input }) => input as any)
+    const press = async (root: HTMLElement, count: number) => {
+      button(root, 'Send message')!.click()
+      await until(() => sent().length === count, `message ${count}`)
+      await settle()
+    }
+    await settle()
+    type(view.root, 'go')
+    await press(view.root, 1)
+    restart()
+    const back = enter()
+    await settle()
+    expect(field(back).value).toBe('go')
+    await press(back, 2)
+    expect(sent()[1]).toEqual(sent()[0])
+    expect(sessions).toBe(1)
+    // Changed before the next restart: another message, in a chat of its own.
+    type(back, 'go now')
+    restart()
+    answer = true
+    const other = enter()
+    await settle()
+    await press(other, 3)
+    expect(sent()[2].session).toBe('s2')
+    expect(sent()[2].requestId).not.toBe(sent()[0].requestId)
+    expect(view.opened).toEqual([{ session: 's2', conversation: '1' }])
+    // Taken: nothing of it is left for the next start.
+    expect(Object.values(workspaceStore.snapshot().drafts).join('')).toBe('')
+    expect(ops(view.made)).not.toContain('sessions.remove')
+  })
+
+  test('text that comes while the first message is all that is left of the draft', async () => {
+    let take!: () => void
+    const view = start({
+      'conversation.send': () => new Promise((done) => (take = () => done({}))),
+    })
+    view.leave()
+    const [from, setFrom] = createSignal<{ text?: string }>({})
+    const root = show(() => <RoamNewSession roam={view.roam} start={from()} onMade={() => {}} />)
+    await settle()
+    type(root, 'go ')
+    button(root, 'Send message')!.click()
+    await until(() => view.made.some(({ op }) => op === 'conversation.send'), 'a message')
+    setFrom({ text: 'and a prompt' })
+    await settle()
+    take()
+    await settle()
+    expect(field(root).value).toBe('and a prompt')
   })
 
   test('a folder Roam did not move to holds the first message back until it did', async () => {

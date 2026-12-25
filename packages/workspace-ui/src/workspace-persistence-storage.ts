@@ -75,6 +75,8 @@ const STORAGE_KEY_PREFIX = 'adea:conventional-workspace:v3'
 /** Retained ownerless data stays quarantined; account-scoped code must not read or mutate it. */
 export const LEGACY_WORKSPACE_STORAGE_KEY = 'adea:conventional-workspace:v2'
 export const MAX_WORKSPACE_PERSISTENCE_RECORDS = 64
+/** Begins the key of what a Roam draft keeps beside its text (roam/unsent.ts): no text to show. */
+export const ROAM_BESIDE_DRAFT = 'roam-beside:'
 
 const ACTIVE_SURFACES = new Set(['agents', 'conversation', 'synced', 'tasks'])
 const NULLABLE_ID_FIELDS = [
@@ -356,8 +358,10 @@ export function conflictsInvolving(
   conflicts: WorkspaceDraftConflicts,
   writerId: string
 ): WorkspaceDraftConflicts {
-  const involved = Object.entries(conflicts).filter(([, candidates]) =>
-    candidates.some(({ version }) => version.writerId === writerId)
+  const involved = Object.entries(conflicts).filter(
+    ([key, candidates]) =>
+      !key.startsWith(ROAM_BESIDE_DRAFT) &&
+      candidates.some(({ version }) => version.writerId === writerId)
   )
   return involved.length === Object.keys(conflicts).length
     ? conflicts
