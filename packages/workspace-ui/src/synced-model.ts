@@ -333,20 +333,20 @@ export function syncedIsStale(
 /**
  * Who a synced session belongs to, read from the folder the desktop files its parts under
  * (apps/desktop/shell/src/pi-device/sync: `sessions.ts` writes "Octy lead|Octy child job <stamp>
- * <id>", `harness-sessions.ts` writes "<harness name> [<stamp>] <id>"). Octy's own sessions are
- * Pi's; anything else is a harness's (Claude Code, Codex, OpenCode...) history, shown as that
+ * <id>", `roam-sessions.ts` "Octy chat <stamp> <id>", `harness-sessions.ts` writes
+ * "<harness name> [<stamp>] <id>"). Octy's own sessions are Pi's; anything else is a harness's (Claude Code, Codex, OpenCode...) history, shown as that
  * harness's and never as Octy's. `title` is what the row shows: the owner and its start time.
  */
 export type SyncedSessionOwner = Readonly<{
   owner: 'octy' | 'harness'
-  /** "Octy lead", "Octy child job", or the harness's display name. */
+  /** "Octy lead", "Octy child job", "Octy chat", or the harness's display name. */
   label: string
   /** The session's start, as the folder recorded it, when it did. */
   startedAt?: string
 }>
 
 const SESSION_FOLDER = /^(.+?)(?: (\d{4}-\d{2}-\d{2}) (\d{2})(\d{2})Z)? (\S{1,6})$/
-const OCTY_LABELS = new Set(['Octy lead', 'Octy child job'])
+const OCTY_LABELS = new Set(['Octy lead', 'Octy child job', 'Octy chat'])
 
 export function syncedSessionOwner(
   item: Pick<SyncedItem, 'kind' | 'folder'>

@@ -1,0 +1,211 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createHomeBackup } from '../shell/src/local-agent/home-backup'
+import type { ProjectConversationAuthorization } from '../shell/src/local-agent/project-conversations'
+import { openLocalAgentStore } from '../shell/src/local-agent/store'
+import {
+  roamHistoryOf,
+  type RoamChat,
+  type RoamExcerpt,
+  type RoamHistoryAccess,
+} from '../shell/src/pi-device/roam-history'
+import { createPiSyncPublisher } from '../shell/src/pi-device/sync/publish'
+import { roamSyncSessions } from '../shell/src/pi-device/sync/roam-sessions'
+
+const WORKSPACE = 'workspace-1'
+const PASSPHRASE = 'a long enough passphrase'
+const AT = Date.parse('2026-12-24T20:00:00.000Z')
+const folders: string[] = []
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
+})
+const folder = () => {
+  const made = mkdtempSync(join(tmpdir(), 'roam-copies-'))
+  folders.push(made)
+  return made
+}
+
+const chat = (id: string, title: string): RoamChat => ({
+  id,
+  title,
+  createdAt: new Date(AT).toISOString(),
+  updatedAt: new Date(AT + 60_000).toISOString(),
+})
+
+/** Roam as the bridge answers: two entries looked at per page, most of them tool work. */
+function roam(said: Record<string, RoamExcerpt[]>, last = 9) {
+  const state = { off: false, last }
+  const access: RoamHistoryAccess = {
+    chats: async (workspaceId) =>
+      workspaceId === WORKSPACE ? Object.keys(said).map((id) => chat(id, `Chat ${id}`)) : [],
+    transcript: async (id, after) => {
+      if (state.off) throw new Error('off')
+      const next = Math.min(after + 2, state.last)
+      return {
+        excerpts: said[id]!.filter(({ entry }) => entry > after && entry <= next),
+        next,
+        more: next < state.last,
+      }
+    },
+  }
+  return { access, state, said }
+}
+
+function home(access?: RoamHistoryAccess) {
+  const store = openLocalAgentStore(join(folder(), 'store.sqlite'))
+  const authorize = (async () => ({
+    scope: { workspaceId: WORKSPACE, accountId: 'account', runtimeNodeId: 'node' },
+    assertCurrent() {},
+  })) as unknown as ProjectConversationAuthorization
+  const seal = (value: string) => ({ field: 'body', value }) as never
+  const backup = createHomeBackup({
+    store,
+    authorize,
+    roamHistory: () => access,
+    userId: () => 'person',
+    leadAgentId: () => 'octy',
+    open: async (sealed) => (sealed as unknown as { value: string }).value,
+    seal: async (_id, _field, value) => seal(value),
+    openField: async (_id, _field, sealed) => (sealed as unknown as { value: string }).value,
+    sealField: async (_id, _field, value) => seal(value),
+  })
+  const run = (operation: string, file?: string) =>
+    backup({ operation, workspaceId: WORKSPACE, passphrase: PASSPHRASE, file }) as Promise<
+      Record<string, never>
+    >
+  return { store, run }
+}
+
+const SAID: RoamExcerpt[] = [
+  { entry: 1, role: 'user', text: 'plan the walrus trip', at: AT },
+  { entry: 7, role: 'assistant', text: 'Booked with sk-live_abcdefgh1234', at: AT + 1000 },
+  { entry: 8, role: 'compaction', text: '' },
+  { entry: 9, role: 'handoff', text: 'Goal: pack the bags', at: AT + 2000 },
+]
+
+describe('Pi Roam chats in the Home backup', () => {
+  test('a chat goes through the encrypted file and comes back as a readable conversation', async () => {
+    const { file, omittedChats } = await home(roam({ a: SAID, b: SAID }).access).run('export')
+    expect(omittedChats).toBeUndefined()
+    expect(file as string).not.toContain('walrus')
+
+    const fresh = home()
+    expect(await fresh.run('restore', file)).toEqual({ conversations: 2, sessions: 0 } as never)
+    const { channels, messages } = fresh.store.homeBackupRows(WORKSPACE, 100)
+    expect(channels.map(({ id, kind, title }) => [id, kind, title])).toEqual([
+      ['a', 'direct_agent', 'Chat a'],
+      ['b', 'direct_agent', 'Chat b'],
+    ])
+    const restored = messages.filter(({ channelId }) => channelId === 'a')
+    expect(restored.map(({ sender }) => sender.kind)).toEqual(['user', 'agent', 'agent'])
+    expect(restored.map(({ createdAt }) => Date.parse(createdAt) - AT)).toEqual([0, 1000, 2000])
+    expect(
+      restored.map(({ bodySealed }) => (bodySealed as unknown as { value: string }).value)
+    ).toEqual(['plan the walrus trip', 'Booked with [secret redacted]', 'Goal: pack the bags'])
+  })
+
+  test('a long answer is kept whole, and a secret across the cut is still redacted', async () => {
+    const long = `${'word '.repeat(13_105)}sk-live_abcdefgh1234 ${'tail '.repeat(20_000)}end`
+    const source = roam({ a: [{ entry: 1, role: 'assistant', text: long, at: AT }] }, 1)
+    const { file } = await home(source.access).run('export')
+    const fresh = home()
+    await fresh.run('restore', file)
+    const whole = fresh.store
+      .homeBackupRows(WORKSPACE, 100)
+      .messages.map(({ bodySealed }) => (bodySealed as unknown as { value: string }).value)
+    expect(whole.length).toBeGreaterThan(1)
+    expect(whole.join('')).toBe(long.replace('sk-live_abcdefgh1234', '[secret redacted]'))
+  })
+
+  test('chats Roam cannot read are counted, never silently missing', async () => {
+    const source = roam({ a: SAID, b: SAID })
+    source.state.off = true
+    const { file, omittedChats } = await home(source.access).run('export')
+    expect(omittedChats as unknown).toBe(2)
+    const fresh = home()
+    expect(await fresh.run('restore', file)).toEqual({ conversations: 0, sessions: 0 } as never)
+  })
+
+  test('a chat with unfinished work is left out, so that copying it never restarts the work', async () => {
+    const asked: unknown[] = []
+    const session = {
+      call: async (op: string, input: unknown) => {
+        asked.push([op, input])
+        return (input as { session: string }).session === 'busy'
+          ? { error: { code: 'conflict' } }
+          : { ok: { excerpts: SAID, next: 9, more: false } }
+      },
+    }
+    const chats = async () => [chat('busy', 'Busy'), chat('idle', 'Idle')]
+    const { omittedChats } = await home(roamHistoryOf(() => session, chats)).run('export')
+    expect(omittedChats as unknown).toBe(1)
+    expect(asked).toEqual([
+      ['context.transcript', { session: 'busy', after: 0 }],
+      ['context.transcript', { session: 'idle', after: 0 }],
+    ])
+    const off = roamHistoryOf(() => undefined, chats)
+    await expect(off.transcript('idle', 0)).rejects.toThrow('ROAM_OFF')
+  })
+
+  test('a Home that already has Roam chats refuses a restore', async () => {
+    const { file } = await home(roam({ a: SAID }).access).run('export')
+    expect(home(roam({ c: SAID }).access).run('restore', file)).rejects.toMatchObject({
+      code: 'not_empty',
+    })
+  })
+})
+
+describe('Pi Roam chats in the synced session history', () => {
+  test('only what was said is sent, once, and a chat that goes on is continued', async () => {
+    const source = roam({ 'chat-aaaaaa': [...SAID] })
+    const sent: { path: string; text: string }[] = []
+    const clock = { ms: AT + 10_000 }
+    const publisher = createPiSyncPublisher({
+      statePath: join(folder(), 'published.json'),
+      sessions: roamSyncSessions({ workspaceId: WORKSPACE, roam: () => source.access }),
+      now: () => new Date(clock.ms),
+      log: (code) => {
+        throw new Error(code)
+      },
+    })
+    const client = {
+      putObject: async (_n: string, _i: string, bytes: Uint8Array, put: { path: string }) => {
+        sent.push({ path: put.path, text: new TextDecoder().decode(bytes) })
+        return { entryId: String(sent.length) }
+      },
+    }
+    const publish = () => publisher.publish(client as never)
+
+    await publish()
+    expect(sent).toHaveLength(0)
+    clock.ms = AT + 10 * 60_000
+    await publish()
+    await publish()
+    expect(sent.map(({ path }) => path)).toEqual([
+      'Octy chat 2026-12-24 2000Z aaaaaa/part 001.json',
+    ])
+    expect(sent[0]!.text).toContain('walrus')
+    expect(sent[0]!.text).not.toContain('sk-live_')
+    const first = JSON.parse(sent[0]!.text) as { events: { seq: string; kind: string }[] }
+    expect(first.events.map(({ seq, kind }) => `${seq} ${kind}`)).toEqual([
+      '1 turn.user_input',
+      '7 turn.assistant_message',
+      '9 turn.assistant_message',
+    ])
+
+    source.said['chat-aaaaaa']!.push({ entry: 20, role: 'user', text: 'one more', at: clock.ms })
+    source.state.last = 21
+    clock.ms += 10 * 60_000
+    await publish()
+    expect(sent[1]!.path).toEndWith('/part 002.json')
+    expect((JSON.parse(sent[1]!.text) as typeof first).events.map(({ seq }) => seq)).toEqual(['20'])
+  })
+
+  test('no Roam on this machine adds nothing', async () => {
+    const source = roamSyncSessions({ workspaceId: WORKSPACE, roam: () => undefined })
+    expect(await source.sessions()).toEqual([])
+  })
+})

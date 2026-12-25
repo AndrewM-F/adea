@@ -623,7 +623,16 @@ export type HomeBackupHistory = Readonly<{
 type HomeBackupResult<T> = Readonly<{ ok: true; data: T }> | Readonly<{ ok: false; code: string }>
 
 export type WorkspaceHomeBackupService = Readonly<{
-  export(workspaceId: string, passphrase: string): Promise<HomeBackupResult<{ file: string }>>
+  export(
+    workspaceId: string,
+    passphrase: string
+  ): Promise<
+    HomeBackupResult<{
+      file: string
+      /** Pi Roam chats that could not be read, so are not in the file. */
+      omittedChats?: number
+    }>
+  >
   restore(
     workspaceId: string,
     passphrase: string,

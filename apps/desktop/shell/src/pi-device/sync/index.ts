@@ -28,6 +28,8 @@ import {
   piSyncPublishStatePath,
 } from './publish'
 import { harnessSyncSessions, type HarnessSessionAccess } from './harness-sessions'
+import type { RoamHistoryAccess } from '../roam-history'
+import { roamSyncSessions } from './roam-sessions'
 import { createPiSyncRewrapper, piSyncHeadsPath } from './rewrap'
 import {
   checkpointReadersCurrent,
@@ -56,6 +58,8 @@ export type PiDeviceSyncInput = KeyringInput &
     piHost?: () => PiDeviceLocalHost | undefined
     /** The Dev runtime's harness sessions (Claude Code, Codex), also synced as session history. */
     harness?: () => HarnessSessionAccess | undefined
+    /** This machine's Pi Roam chats, once Roam was set up; also synced as session history. */
+    roam?: () => RoamHistoryAccess | undefined
     /** The artifacts folder; `~/Adea/Artifacts` unless given. */
     artifactsRoot?: string
     log?: (code: string) => void
@@ -211,6 +215,9 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
             : []),
           ...(input.harness
             ? [harnessSyncSessions({ workspaceId: input.workspaceId, harness: input.harness })]
+            : []),
+          ...(input.roam
+            ? [roamSyncSessions({ workspaceId: input.workspaceId, roam: input.roam })]
             : []),
         ],
         artifactsRoot: input.artifactsRoot ?? defaultPiSyncArtifactsRoot(),
