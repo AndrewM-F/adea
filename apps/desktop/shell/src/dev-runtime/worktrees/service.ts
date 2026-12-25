@@ -52,6 +52,7 @@ import {
   isSafeWorktreeBaseDir,
   proveWorktreeRegistration,
   checkoutMoved,
+  gitRootOf,
   readRepoWorktreeAdminFingerprint,
   sameIdentity,
   type FileIdentityValue,
@@ -1084,6 +1085,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
   /** The checkout's current branch ref and HEAD commit from local git reads
    *  only. A detached HEAD has no branch ref; an unborn branch has no SHA. */
   async function inspectHead(root: string): Promise<{ headRef?: string; headSha?: string }> {
+    if (gitRootOf(root) === undefined) return {}
     const [symbolic, sha] = await Promise.all([
       runGit(['symbolic-ref', '--quiet', 'HEAD'], {
         cwd: root,
@@ -1112,16 +1114,17 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     )
   }
 
-  /** ADR 0011: a registered git repository's own checkout is exactly one
+  /** ADR 0011: a registered repository's own checkout is exactly one
    *  `kind: 'primary'` worktree record. Creates it on first registration and
-   *  otherwise refreshes its inspected branch/HEAD. Folder repositories and
-   *  managed bare clones (remote-only projects) have no primary record. */
+   *  otherwise refreshes its inspected branch/HEAD. A plain folder has one too:
+   *  with the branch of the repository it lies in, or with none. Managed bare
+   *  clones (remote-only projects) have no primary record. */
   async function ensurePrimaryWorktree(input: {
     scope: DevScope
     repoId: string
   }): Promise<WorktreeRecord | undefined> {
     const repo = findRepo(input.scope, input.repoId)
-    if (repo.kind !== 'git' || repo.layout === 'bare_managed') return undefined
+    if (repo.layout === 'bare_managed') return undefined
     const existing = primaryRecordFor(input.scope, repo.id)
     if (existing) return refreshPrimaryHead(existing, repo)
     const { path, identity } = directoryIdentity(repo.canonicalRoot)
@@ -1162,13 +1165,17 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     known: WorktreeRecord,
     repo: RepoRecord
   ): Promise<WorktreeRecord> {
-    if (known.kind !== 'primary' || repo.kind !== 'git') return known
+    if (known.kind !== 'primary') return known
     if (!existsSync(known.canonicalRoot)) return known
     const head = await inspectHead(known.canonicalRoot)
     // A rename or archive may have landed while git ran: only the HEAD facts are this call's own.
     const record = loadWorktrees().find((entry) => entry.id === known.id) ?? known
-    // Every checkout has a branch or a commit; neither means git did not answer.
-    const observed = head.headRef !== undefined || head.headSha !== undefined
+    // Every checkout has a branch or a commit; neither means git did not answer, unless the folder
+    // has no Git at all.
+    const observed =
+      head.headRef !== undefined ||
+      head.headSha !== undefined ||
+      (repo.kind === 'folder' && gitRootOf(record.canonicalRoot) === undefined)
     // A folder replaced at the same path (cloned again, restored) and authorized again: the record
     // follows the repository's identity, or files and actions refuse the checkout for good.
     const replaced =
@@ -1204,8 +1211,13 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
         loadWorktrees().map(async (record) => {
           if (record.kind !== 'primary' || record.lifecycle !== 'ready') return
           const repo = repos.get(record.repoId)
-          if (repo && (await checkoutMoved(record.canonicalRoot, record)))
-            await refreshPrimaryHead(record, repo)
+          if (!repo) return
+          const gitRoot = gitRootOf(record.canonicalRoot)
+          const moved =
+            gitRoot === undefined
+              ? repo.kind === 'folder' && Boolean(record.headRef ?? record.headSha)
+              : await checkoutMoved(gitRoot, record)
+          if (moved) await refreshPrimaryHead(record, repo)
         })
       )
     })()
@@ -1327,7 +1339,10 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     const repo = findRepo(input.scope, input.repoId)
     if (repo.kind !== 'git') {
       // A folder workspace is a registration, not a filesystem create.
-      throw new WorktreeError('invalid_state', 'folder repositories do not create git worktrees')
+      throw new WorktreeError(
+        'invalid_state',
+        'This folder is not a Git repository of its own, so it has no worktrees.'
+      )
     }
     return mutationOwner.withMutation(
       {
@@ -2273,7 +2288,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       async (record): Promise<WorktreeDiffSummary | undefined> => {
         const base = record.baseSha ?? 'HEAD'
         const result = await runGit(
-          ['diff', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', base, '--'],
+          ['diff', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', base, '--', '.'],
           {
             cwd: record.canonicalRoot,
             timeoutMs: DIFF_SUMMARY_TIMEOUT_MS,
@@ -3200,6 +3215,16 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     })
     log('worktree.created', entry.id, 'recovered', { kind: 'managed' })
   }
+  /** A plain folder added by a version that gave folders no checkout gets its one now. */
+  async function listPlainFolders(): Promise<void> {
+    for (const repo of loadRepos())
+      if (repo.kind === 'folder' && !primaryRecordFor(repo.scope, repo.id))
+        await ensurePrimaryWorktree({ scope: repo.scope, repoId: repo.id }).catch(() => undefined)
+  }
+  void Promise.resolve()
+    .then(listPlainFolders)
+    .catch(() => undefined)
+
   const interruptedCreates = Promise.resolve()
     .then(finishInterruptedCreates)
     .catch((error: unknown) => {

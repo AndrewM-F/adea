@@ -122,6 +122,16 @@ describe('Dev NavTree builder: cloud join', () => {
   })
 })
 
+const checkoutRow = (record: Partial<DevNavWorktreeRecord>) =>
+  activeProjects(
+    buildDevNavSource(
+      input({
+        bindings: [binding('n')],
+        worktrees: [worktree('wt-n', 'n', 'primary', { canonicalRoot: '/w/notes', ...record })],
+      })
+    )
+  )[0]!.leaves[0]!
+
 describe('Dev NavTree builder: leaves', () => {
   test('a worktree whose folder is gone is listed only while a session is open in it', () => {
     const worktrees = [
@@ -221,6 +231,13 @@ describe('Dev NavTree builder: leaves', () => {
       })
     )
     expect(activeProjects(single)[0]!.leaves[0]!.title).toBeUndefined()
+  })
+
+  test('the checkout row of a folder without Git shows the folder, and a branch once it has one', () => {
+    expect([checkoutRow({}).branchRef, checkoutRow({}).title]).toEqual([undefined, 'notes'])
+    // Also the branch of the repository around a folder that is part of one.
+    const branch = checkoutRow({ headRef: 'refs/heads/main' })
+    expect([branch.branchRef, branch.title]).toEqual(['main', undefined])
   })
 
   test('archived records are skipped and records of other projects stay with their project', () => {

@@ -11,6 +11,7 @@
 // into a TUI); GitButler assigns the files by path, so the branch is right without it.
 import type { NativeTranscriptItem } from '../dev-runtime/harness/native-transcript'
 import type { GitButlerHost } from './host'
+import { isPlainFolder } from './session-branches'
 
 export type GitButlerTerminalTurnsInput = Readonly<{
   host: Pick<GitButlerHost, 'gitButlerMode' | 'sessions'>
@@ -45,7 +46,7 @@ export function createGitButlerTerminalTurns(
   async function apply(sessionId: string, repoRoot: string, item: NativeTranscriptItem) {
     const sessions = input.host.sessions
     if (item.kind === 'user') {
-      if (!input.host.gitButlerMode()) return
+      if (!input.host.gitButlerMode() || isPlainFolder(repoRoot)) return
       const title = input.sessionTitle?.(sessionId)?.trim() || firstWords(item.text)
       await sessions.begin({ sessionId, repoRoot, title })
       await sessions.turnStarted(sessionId, { late: true })

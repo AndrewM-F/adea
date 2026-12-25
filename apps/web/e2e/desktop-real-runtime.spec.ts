@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -586,6 +586,87 @@ for (const window of MAC_WINDOWS) {
 // A GitButler older than ADEA supports, with the Worktrees switch on Auto: ADEA must not claim to
 // use it, and worktrees stay on. Where this computer also has a supported GitButler, the shell
 // picks that one instead, and the test checks the supported flow it then runs.
+async function addFolder(page: Page, folder: string) {
+  await page.getByRole('button', { name: 'Add project' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Add project' })
+  const input = dialog.getByRole('combobox').first()
+  await input.fill(`${folder}/`)
+  await expect(dialog.getByRole('button', { name: /^Add \(/ })).toBeEnabled()
+  await input.press('Enter')
+  await expect(dialog).toBeHidden()
+}
+
+async function typeInTerminal(page: Page, command: string) {
+  await page.locator('.xterm-screen').click()
+  await page.keyboard.type(command)
+  await page.keyboard.press('Enter')
+}
+
+// adea#524: a package of a monorepo and a folder of notes are projects too.
+test.describe('a project folder that is no repository of its own, with worktrees on', () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+  onShell('on')
+
+  test('a folder inside a repository: sessions, Files and Git are the folder', async ({ page }) => {
+    const folder = join(shell.repository, 'packages', 'app')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'inside.txt'), 'inside\n')
+    writeFileSync(join(shell.repository, 'outside.txt'), 'outside\n')
+    await openDev(page)
+    await addFolder(page, folder)
+    await expectFirstProjectTerminal(page)
+    await typeInTerminal(page, 'touch from-the-session.txt')
+    await expect
+      .poll(() => existsSync(join(folder, 'from-the-session.txt')), { timeout: 20_000 })
+      .toBe(true)
+    await expect(page.getByRole('tree').getByText('main', { exact: true })).toBeVisible()
+
+    await openUtilitySidebar(page, 'left')
+    await expect(page.getByText('inside.txt', { exact: true })).toBeVisible()
+    await expect(page.getByText('README.md', { exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Git (source control)', exact: true }).click()
+    const rows = page.locator('[data-sc-row]')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.filter({ hasText: 'inside.txt' })).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('outside.txt')
+  })
+
+  test('a folder without Git: sessions and Files, and Git once a repository is started', async ({
+    page,
+  }) => {
+    const folder = join(dirname(shell.repository), 'notes')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'todo.txt'), 'todo\n')
+    await openDev(page)
+    await addFolder(page, folder)
+    await expectFirstProjectTerminal(page)
+    await typeInTerminal(page, 'touch from-the-session.txt')
+    await expect
+      .poll(() => existsSync(join(folder, 'from-the-session.txt')), { timeout: 20_000 })
+      .toBe(true)
+
+    // The row under the project has no branch to show: it is named after the folder, once.
+    const row = page.getByRole('tree').getByRole('treeitem', { level: 2 })
+    await expect(row).toHaveCount(1)
+    await expect(row.getByText('notes', { exact: true })).toHaveCount(1)
+
+    // New session runs in the folder too, though worktrees are on.
+    await page.getByRole('treeitem', { name: /notes/ }).first().hover()
+    await page.getByRole('button', { name: 'New session in notes' }).click()
+    await expect(page.locator('.xterm-screen')).toBeVisible()
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+
+    await openUtilitySidebar(page, 'left')
+    await expect(page.getByText('todo.txt', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Git (source control)', exact: true }).click()
+    await expect(page.getByText('This folder has no Git repository.')).toBeVisible()
+    expect(existsSync(join(folder, '.git'))).toBe(false)
+    await page.getByRole('button', { name: 'Start a Git repository' }).click()
+    await expect(page.locator('[data-sc-row]').filter({ hasText: 'todo.txt' })).toBeVisible()
+    expect(existsSync(join(folder, '.git'))).toBe(true)
+  })
+})
+
 test.describe('with an older GitButler on PATH and worktrees on Auto', () => {
   onShell('auto', { gitButlerVersion: '0.22.4' })
 

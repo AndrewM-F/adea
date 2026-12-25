@@ -1492,11 +1492,17 @@ describe('single-call status shape', () => {
 void randomUUID
 
 // Real repositories, one per test: what a person's files and git configuration make git print.
-describe('real repositories', () => {
+// A project is a repository, or a folder of one (`packages/app` of a monorepo): the same rules hold.
+describe.each([
+  ['real repositories', '.'],
+  ['a folder of a repository', 'packages/app'],
+])('%s', (_name, folder) => {
   function repoWith(files: Record<string, string | Uint8Array> = {}) {
     const base = mkdtempSync(join(tmpdir(), 'adea-gitreal-'))
     scratch.push(base)
-    const root = initRepo(join(base, 'repo'))
+    const top = initRepo(join(base, 'repo'))
+    const root = join(top, folder)
+    mkdirSync(root, { recursive: true })
     const write = (name: string, content: string | Uint8Array) => {
       mkdirSync(dirname(join(root, name)), { recursive: true })
       writeFileSync(join(root, name), content)
@@ -1540,7 +1546,7 @@ describe('real repositories', () => {
       await run(`dev.git.${name}Commit`, { planId: plan.id, planDigest: plan.digest })
       return []
     }
-    return { root, write, path, call, status, diff, planned }
+    return { top, root, write, path, call, status, diff, planned }
   }
 
   const drawn = (hunk: DiffHunk | undefined): string[] =>
@@ -1660,7 +1666,7 @@ describe('real repositories', () => {
     const edited = [...Array.from({ length: 10 }, (_, at) => `new ${at}`), ...repeated]
     edited.splice(75, 1)
     const only = (at: number) => repeated.toSpliced(at, 1).join('\n')
-    const staged = () => git(repo.root, ['show', ':a.txt']).stdout
+    const staged = () => git(repo.root, ['show', ':./a.txt']).stdout
 
     repo.write('a.txt', edited.join('\n'))
     const hunk = (await repo.diff('a.txt'))[1]
@@ -1746,8 +1752,8 @@ describe('real repositories', () => {
       'submodule',
       'add',
       '-q',
-      library.root,
-      'lib',
+      library.top,
+      './lib',
     ])
     git(repo.root, ['commit', '-q', '-m', 'add lib'])
     repo.write('lib/lib.txt', 'two\n')
@@ -1796,31 +1802,35 @@ describe('real repositories', () => {
     }
   )
 
-  test('a repository with very many files has a status, and its changes can be committed', async () => {
-    const repo = repoWith({ 'a.txt': 'one\n' })
-    const plumb = (args: string[], stdin = '') => {
-      const ran = Bun.spawnSync(['git', ...args], { cwd: repo.root, stdin: Buffer.from(stdin) })
-      expect(ran.exitCode).toBe(0)
-      return ran.stdout.toString().trim()
-    }
-    const blob = plumb(['rev-parse', 'HEAD:a.txt'])
-    const names = Array.from(
-      { length: 100_000 },
-      (_, at) => `packages/module-${at % 300}/src/components/feature/file-number-${at}.ts`
-    )
-    plumb(
-      ['update-index', '--index-info'],
-      names.map((name) => `100644 ${blob}\t${name}\n`).join('')
-    )
-    git(repo.root, ['commit', '-q', '-m', 'many'])
-    // Kept out of the folder, as a sparse checkout does, so the test writes no 100,000 files.
-    plumb(['update-index', '--skip-worktree', '-z', '--stdin'], names.join('\0'))
-    repo.write('a.txt', 'two\n')
-    expect(await repo.status()).toEqual(['.M a.txt'])
-    const { indexSha } = await repo.call('dev.git.stage', { paths: [repo.path('a.txt')] })
-    await repo.call('dev.git.commit', { message: 'one change', expectedIndexSha: indexSha })
-    expect(plumb(['show', '--name-only', '--format=%s', 'HEAD'])).toBe('one change\n\na.txt')
-  }, 30_000)
+  test.skipIf(folder !== '.')(
+    'a repository with very many files has a status, and its changes can be committed',
+    async () => {
+      const repo = repoWith({ 'a.txt': 'one\n' })
+      const plumb = (args: string[], stdin = '') => {
+        const ran = Bun.spawnSync(['git', ...args], { cwd: repo.root, stdin: Buffer.from(stdin) })
+        expect(ran.exitCode).toBe(0)
+        return ran.stdout.toString().trim()
+      }
+      const blob = plumb(['rev-parse', 'HEAD:a.txt'])
+      const names = Array.from(
+        { length: 100_000 },
+        (_, at) => `packages/module-${at % 300}/src/components/feature/file-number-${at}.ts`
+      )
+      plumb(
+        ['update-index', '--index-info'],
+        names.map((name) => `100644 ${blob}\t${name}\n`).join('')
+      )
+      git(repo.root, ['commit', '-q', '-m', 'many'])
+      // Kept out of the folder, as a sparse checkout does, so the test writes no 100,000 files.
+      plumb(['update-index', '--skip-worktree', '-z', '--stdin'], names.join('\0'))
+      repo.write('a.txt', 'two\n')
+      expect(await repo.status()).toEqual(['.M a.txt'])
+      const { indexSha } = await repo.call('dev.git.stage', { paths: [repo.path('a.txt')] })
+      await repo.call('dev.git.commit', { message: 'one change', expectedIndexSha: indexSha })
+      expect(plumb(['show', '--name-only', '--format=%s', 'HEAD'])).toBe('one change\n\na.txt')
+    },
+    30_000
+  )
 
   test('the diff of a conflicted file shows the conflict, not an empty diff', async () => {
     const repo = repoWith({ 'c.txt': 'a\nb\nc\n' })
@@ -1845,17 +1855,19 @@ describe('real repositories', () => {
 
   test('history names each commit by its hash alone, whatever the log settings say', async () => {
     const repo = repoWith({ 'a.txt': 'one\n' })
-    git(repo.root, ['commit', '-q', '--allow-empty', '-m', 'café \u001e au lait\n\nThe body.'])
+    repo.write('b.txt', 'one\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'café \u001e au lait\n\nThe body.'])
     git(repo.root, ['config', 'log.showSignature', 'true'])
     git(repo.root, ['config', 'i18n.logOutputEncoding', 'latin1'])
     const { items } = await repo.call('dev.git.history', { limit: 10 })
     expect(items.map((commit: GitCommit) => commit.sha)).toEqual(
-      git(repo.root, ['rev-list', 'HEAD']).stdout.trim().split('\n')
+      git(repo.root, ['rev-list', 'HEAD', '--', '.']).stdout.trim().split('\n')
     )
     expect(items.map((commit: GitCommit) => commit.subject)).toEqual([
       'café \u001e au lait',
       'base',
-      'initial',
+      ...(folder === '.' ? ['initial'] : []),
     ])
     expect(items[0].body).toBe('The body.')
     repo.write('a.txt', 'two\n')
@@ -1887,7 +1899,7 @@ describe('real repositories', () => {
   test('a branch git accepts can be pushed, whatever characters it has', async () => {
     const remote = repoWith()
     const repo = repoWith()
-    git(repo.root, ['remote', 'add', 'origin', remote.root])
+    git(repo.root, ['remote', 'add', 'origin', remote.top])
     for (const ref of ['fix/#123', 'deps/@types/node', 'feat/añadir', 'a+b=(c)']) {
       git(repo.root, ['checkout', '-q', '-b', ref])
       const { headRef, headSha } = await repo.call('dev.git.status')
@@ -1952,4 +1964,81 @@ describe('real repositories', () => {
       }
     }
   )
+})
+
+describe('a project that is a folder of a repository', () => {
+  function folderProject() {
+    const base = mkdtempSync(join(tmpdir(), 'adea-gitfolder-'))
+    scratch.push(base)
+    const top = initRepo(join(base, 'repo'))
+    const root = join(top, 'packages/app')
+    mkdirSync(root, { recursive: true })
+    writeFileSync(join(root, 'own.txt'), 'one\n')
+    writeFileSync(join(top, 'other.txt'), 'one\n')
+    git(top, ['add', '-A'])
+    git(top, ['commit', '-q', '-m', 'base'])
+    const identity = directoryIdentity(root).identity as FileIdentity
+    const { authority } = runtime(root, identity)
+    const channel = handshakeChannel(authority)
+    const call = (operation: DevOperation, body: Record<string, unknown> = {}) =>
+      execute(channel, authority, makeCommand(operation, { worktreeId: WORKTREE_ID, ...body }))
+    const path = { worktreeId: WORKTREE_ID, rootIdentity: identity, relativePath: '.' }
+    return { top, root, call, everything: [path] }
+  }
+
+  test('shows, stages and commits what lies in the folder and nothing beside it', async () => {
+    const { top, root, call, everything } = folderProject()
+    writeFileSync(join(root, 'own.txt'), 'two\n')
+    writeFileSync(join(top, 'other.txt'), 'two\n')
+    writeFileSync(join(top, 'packages/app-notes.txt'), 'a neighbour whose name starts alike\n')
+    expect(await call('dev.git.status')).toMatchObject({
+      ok: true,
+      value: {
+        headRef: 'main',
+        entries: [{ path: { relativePath: 'own.txt' }, staged: '.', unstaged: 'M' }],
+      },
+    })
+    const staged = await call('dev.git.stage', { paths: everything })
+    if (!staged.ok) throw new Error(staged.error.message)
+    expect(
+      await call('dev.git.commit', { message: 'own', expectedIndexSha: staged.value.indexSha })
+    ).toMatchObject({ ok: true })
+    expect(git(top, ['show', '--name-only', '--format=', 'HEAD']).stdout.trim()).toBe(
+      'packages/app/own.txt'
+    )
+    expect(git(top, ['status', '--porcelain']).stdout).toBe(
+      ' M other.txt\n?? packages/app-notes.txt\n'
+    )
+  })
+
+  test('never commits a file staged outside the folder', async () => {
+    const { top, root, call, everything } = folderProject()
+    writeFileSync(join(root, 'own.txt'), 'two\n')
+    writeFileSync(join(top, 'other.txt'), 'two\n')
+    git(top, ['add', 'other.txt'])
+    const staged = await call('dev.git.stage', { paths: everything })
+    if (!staged.ok) throw new Error(staged.error.message)
+    const head = git(top, ['rev-parse', 'HEAD']).stdout
+    const commit = { message: 'own', expectedIndexSha: staged.value.indexSha }
+    const refused = await call('dev.git.commit', commit)
+    expect(refused).toMatchObject({ ok: false, error: { code: 'invalid_state' } })
+    if (!refused.ok) expect(refused.error.message).toStartWith('other.txt is staged too')
+    expect(git(top, ['rev-parse', 'HEAD']).stdout).toBe(head)
+    git(top, ['reset', '-q', '--', 'other.txt'])
+    expect(await call('dev.git.commit', commit)).toMatchObject({ ok: true })
+  })
+
+  test('a folder without Git can be watched, and says why it has no status', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-nogit-'))
+    scratch.push(root)
+    const { authority } = runtime(root, directoryIdentity(root).identity as FileIdentity)
+    const channel = handshakeChannel(authority)
+    const call = (operation: DevOperation) =>
+      execute(channel, authority, makeCommand(operation, { worktreeId: WORKTREE_ID }))
+    expect(await call('dev.git.watch')).toMatchObject({ ok: true })
+    expect(await call('dev.git.status')).toMatchObject({
+      ok: false,
+      error: { code: 'not_git_repo', message: 'This folder has no Git repository.' },
+    })
+  })
 })

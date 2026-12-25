@@ -45,6 +45,7 @@ const repo = (git: boolean) => ({ id: 'repo-1', kind: git ? 'git' : 'folder', ve
 function mount(options: { refuseImport?: boolean } = {}) {
   let git = false
   let proven = false
+  let looked = false
   const operations: string[] = []
   const execute = async (command: DevCommand): Promise<DevReply> => {
     operations.push(command.operation)
@@ -55,20 +56,20 @@ function mount(options: { refuseImport?: boolean } = {}) {
         return ok({ items: [repo(proven)] })
       case 'dev.repo.inspect':
         proven = git
+        looked = true
         return ok({ repo: repo(proven) })
-      case 'dev.repo.initialize':
-        git = proven = true
-        return ok(repo(true))
       case 'dev.worktree.list':
         return ok({
-          items: proven
+          // An older plain folder has its checkout once it was looked at.
+          items: looked
             ? [
                 {
                   id: 'wt-main',
                   projectId: PROJECT,
                   kind: 'primary',
                   repoId: 'repo-1',
-                  headRef: 'refs/heads/main',
+                  canonicalRoot: '/home/me/notes',
+                  ...(proven ? { headRef: 'refs/heads/main' } : {}),
                   generation: 1,
                   version: 1,
                 },
@@ -164,46 +165,27 @@ const newSession = () => {
   flush()
 }
 
-const answer = (label: string) => {
-  const buttons = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')]
-  buttons.find((button) => button.textContent?.trim() === label)!.click()
-  flush()
-}
-
 describe('a project folder without Git', () => {
-  test('a start offers to make it a repository, and then runs in the folder itself', async () => {
+  test('a start runs in the folder itself, whose row shows its name', async () => {
     const view = mount()
     await settle()
     newSession()
     await settle()
-    answer('Start repository')
-    await settle()
-    expect(view.operations).toContain('dev.repo.initialize')
     expect(view.operations).toContain('dev.session.create')
-    // A worktree would hold none of the files, which are not committed yet.
-    const after = view.operations.slice(view.operations.indexOf('dev.repo.initialize'))
-    expect(after).not.toContain('dev.worktree.create')
+    expect(view.operations).not.toContain('dev.repo.initialize')
     expect(view.pendingStarts.failures().has(PROJECT)).toBe(false)
     expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(document.body.textContent).toContain('notes')
     view.dispose()
   })
 
-  test('a start says it is not a Git repository, and works once it is one', async () => {
+  test('a start makes a worktree once the folder is a Git repository', async () => {
     const view = mount()
     await settle()
-    newSession()
-    await settle()
-    expect(document.body.textContent).toContain('Start a Git repository in Notes?')
-    answer('Cancel')
-    await settle()
-    expect(view.pendingStarts.failures().get(PROJECT)).toBe(
-      'Notes is not a Git repository, so no session can start in it.'
-    )
-    expect(view.operations).not.toContain('dev.repo.initialize')
-    expect(view.operations).not.toContain('dev.session.create')
     view.gitInit()
     newSession()
     await settle()
+    expect(view.operations.filter((name) => name === 'dev.worktree.create')).toHaveLength(2)
     expect(view.operations).toContain('dev.session.create')
     expect(view.pendingStarts.failures().has(PROJECT)).toBe(false)
     view.dispose()

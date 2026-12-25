@@ -31,7 +31,12 @@ import { devOperationDecoders } from '../../../../../../packages/types/src/dev-r
 import { DevAuthorityError, sameScope } from '../authority'
 import { isHostAbsolutePath } from '../roots'
 import type { ChannelAuthority } from '../channel/authority'
-import { identityOfPath, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
+import {
+  gitRootOf,
+  identityOfPath,
+  sameIdentity,
+  type FileIdentityValue,
+} from '../worktrees/identity'
 import { runGit, type GitRunResult } from '../worktrees/git-run'
 import { nonInteractiveTransportEnv, proveManagedBareRepo } from './managed'
 import {
@@ -189,14 +194,7 @@ export function registerRepoRuntime(input: {
   }
 
   /** The Git repository a plain folder lies in (a package of a monorepo), if any. */
-  function enclosingGitRoot(canonicalRoot: string): string | undefined {
-    let folder = canonicalRoot
-    while (dirname(folder) !== folder) {
-      folder = dirname(folder)
-      if (lstatSync(join(folder, '.git'), { throwIfNoEntry: false })) return folder
-    }
-    return undefined
-  }
+  const enclosingGitRoot = (canonicalRoot: string) => gitRootOf(dirname(canonicalRoot))
 
   /** Canonical git identity from local config only — no network. The remote
    *  URL is the configured URL (not `remote get-url`, so insteadOf rewrites

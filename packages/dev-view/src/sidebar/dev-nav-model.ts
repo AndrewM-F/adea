@@ -638,8 +638,12 @@ function bindingLeaves(
       const branchRef = rawBranchRef === undefined ? undefined : displayBranch(rawBranchRef)
       const diff = input.diffs?.get(record.id)
       // With more than one folder here, two checkouts on one branch read alike: each names its folder.
+      // So does a checkout with no branch to name: a detached HEAD, or a folder without Git.
       const folderTitle =
-        checkout && !record.title && (binding.repoIds?.length ?? 0) > 1 && record.canonicalRoot
+        checkout &&
+        !record.title &&
+        ((binding.repoIds?.length ?? 0) > 1 || !rawBranchRef) &&
+        record.canonicalRoot
           ? record.canonicalRoot.split(/[\\/]/).filter(Boolean).at(-1)
           : undefined
       targets.set(record.id, { leafId: record.id, projectId, worktree: record, sessions })

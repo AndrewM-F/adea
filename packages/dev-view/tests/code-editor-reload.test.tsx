@@ -4,7 +4,7 @@
 // opened at; and closing the editor while it loads mounts no editor behind it.
 // The DOM is registered before the components load because Solid's browser build
 // decides what it is when it is imported.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import type { DevCommand, DevReply, FileIdentity } from '@adea-ai/types/dev-runtime'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -337,4 +337,144 @@ test('a large file saved since its tab opened still opens when its session comes
   const tab = mountTab(file, { identity: opened, sessionId: 'session-a' })
   await until(() => tab.text().startsWith('yyyy'), 'the large file in the editor')
   tab.close()
+})
+
+const entry = (relativePath: string, kind: string, identity: FileIdentity) => ({
+  path: { worktreeId: 'worktree-1', rootIdentity, relativePath },
+  kind,
+  identity,
+  size: identity.size,
+  observedAt: '2026-01-01T00:00:00.000Z',
+})
+const absent = (command: DevCommand) =>
+  ({
+    ...refuse(command),
+    error: { code: 'not_found', message: 'path does not exist' },
+  }) as unknown as DevReply
+
+/** A machine holding one file, `path`, which the test can rename or take away. */
+function machine(path: string) {
+  let at: string | undefined = path
+  let revision = 1
+  let current: FileIdentity = {
+    device: 'd',
+    inode: '42',
+    birthtimeNs: '7',
+    mtimeNs: '100',
+    size: '6',
+  }
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => scope,
+    peerWorktreeWatch: () => true,
+    execute: async (command: DevCommand) => {
+      const asked = (command.body as { path?: { relativePath: string } }).path?.relativePath
+      switch (command.operation) {
+        case 'dev.git.watch':
+          return reply(command, {
+            worktreeId: 'worktree-1',
+            generation: 1,
+            watcherId: 'w',
+            mode: 'watching',
+            revision,
+          })
+        case 'dev.files.stat':
+          return asked === at ? reply(command, { identity: current }) : absent(command)
+        case 'dev.files.read':
+          if (asked !== at) return absent(command)
+          return reply(command, {
+            entry: { identity: current },
+            offset: '0',
+            bytes: encoder.encode('hello\n'),
+            eof: true,
+            eol: 'lf',
+            encoding: 'utf8',
+          })
+        case 'dev.files.list': {
+          const folder = at?.split('/').slice(0, -1).join('/')
+          const other = { ...current, inode: '9' }
+          if (asked === (folder || '.'))
+            return reply(command, {
+              items: [entry('other.txt', 'file', other), entry(at!, 'file', current)],
+            })
+          if (asked === '.')
+            return reply(command, {
+              items: folder ? [entry(folder, 'directory', other)] : [],
+            })
+          return absent(command)
+        }
+        default:
+          return absent(command)
+      }
+    },
+  }
+  return {
+    runtime: runtime as never,
+    identity: () => current,
+    rename(to: string | undefined, identity = current) {
+      at = to
+      current = identity
+      revision += 1
+    },
+  }
+}
+
+function openFromMachine(path: string) {
+  const files = machine(path)
+  const moves: string[] = []
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <CodeEditor
+        runtime={files.runtime}
+        worktree={worktree}
+        relativePath={path}
+        identity={files.identity()}
+        onMoved={(to) => moves.push(to)}
+      />
+    ),
+    host
+  )
+  return {
+    ...files,
+    moves,
+    host,
+    shown: () => until(() => host.querySelector('.cm-content') !== null, 'the open file'),
+    close() {
+      dispose()
+      host.remove()
+    },
+  }
+}
+
+// A paired machine pushes no events: a file renamed there read "deleted on disk".
+describe('a file open from a paired machine', () => {
+  test('follows a rename made there, of the file or of its folder', async () => {
+    const file = openFromMachine('notes/a.txt')
+    await file.shown()
+    file.rename('notes/b.txt')
+    await until(() => file.moves.length > 0, 'the new name')
+    expect(file.moves).toEqual(['notes/b.txt'])
+    expect(file.host.textContent).not.toContain('deleted on disk')
+    file.close()
+
+    const inFolder = openFromMachine('notes/a.txt')
+    await inFolder.shown()
+    inFolder.rename('papers/a.txt')
+    await until(() => inFolder.moves.length > 0, 'the new folder')
+    expect(inFolder.moves).toEqual(['papers/a.txt'])
+    inFolder.close()
+  })
+
+  test('says that a file is deleted when only another file is there', async () => {
+    const file = openFromMachine('a.txt')
+    await file.shown()
+    // The disk gave the inode of the deleted file to a new one.
+    file.rename('b.txt', { ...file.identity(), birthtimeNs: '8', mtimeNs: '200' })
+    // What the open file was read as is no longer anywhere.
+    await until(() => file.host.textContent!.includes('deleted on disk'), 'the deleted file')
+    expect(file.moves).toEqual([])
+    file.close()
+  })
 })

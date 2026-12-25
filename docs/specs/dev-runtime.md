@@ -6706,13 +6706,11 @@ bookmark is the default — a client never supplies a path),
 `dev.repo.authorize` binds a vault `CredentialRef` chosen from the refs the
 runtime already serves, so secret material never enters the client, and
 `dev.repo.inspect`/`dev.repo.refresh` surface the typed lifecycle verbatim
-(`stale` and `unavailable` render as states, not errors). A session needs a
-Git repository, so New session in a plain folder offers to start one there:
+(`stale` and `unavailable` render as states, not errors). Source Control says
+that a folder without Git has no repository and offers to start one there:
 `dev.repo.initialize` runs `git init` in the registered folder and makes one
 empty first commit, adding none of the person's files. It refuses a folder
-that already is a repository or lies in one, and the session that asked for it
-runs in the folder itself, because a worktree would not hold uncommitted
-files. `dev.repo.remove`
+that already is a repository or lies in one. `dev.repo.remove`
 rides the panel's explicit confirm gate on adopted, non-managed rows — the
 confirm copy says the project stays bound and returns to the unregistered
 state — so the owner can undo an adoption the auto-adopt flow chose for
@@ -7041,15 +7039,25 @@ the repository's own checkout (ADR 0011). Its `branchRef`/`headRef` come from
 local reads only; a detached or unborn HEAD leaves them absent. Later proofs
 and the fingerprint-gated `refreshRepo` pass (whose fingerprint stamps the
 main HEAD) re-inspect the checkout and persist moved facts at `version + 1`;
-the `generation` (the lease/plan fence) does not move. A folder repository
-has no primary record, and neither does a managed bare clone (a remote-only
-project has worktrees only). New session in a folder repository first looks at
-it again (`dev.repo.inspect` with `refresh`): one that became a Git repository
-since it was added gets its record and the session starts, and one that is
-still a plain folder says so. A plain folder inside a Git repository (a package
-of a monorepo) is told to add that repository's folder instead, never to run
-`git init`: the inspection names it as `insideGitRoot`. Files says that it shows
-projects that are the main folder of a Git repository. The record's `projectId` is the repository's first
+the `generation` (the lease/plan fence) does not move. A managed bare clone (a
+remote-only project has worktrees only) has no primary record.
+
+A plain folder has one too, so Files, terminals and sessions work in it. It has
+no worktrees: `dev.worktree.create` refuses with `invalid_state`, and New session
+then starts in the folder itself, also in Worktree mode. New session first looks at
+the folder again (`dev.repo.inspect` with `refresh`), so one that became a Git
+repository since it was added is treated as one.
+
+- A folder inside a Git repository (a package of a monorepo) has the branch of
+  the repository around it, and its row shows that branch. Git reads and writes
+  are limited to the folder, with paths relative to it: status, diffs, history,
+  staging, discarding and checkpoints. A commit is refused while something
+  outside the folder is staged, because it would be committed too. A push is the
+  whole branch. GitButler does not manage such a folder.
+- A folder without Git has no `branchRef`, `headRef` or `headSha`, and its row
+  shows the folder's name. Git operations refuse with `not_git_repo`.
+
+The primary record's `projectId` is the repository's first
 bound project; `provenance` is `external` (Adea did not create it), so every
 ownership-gated path already fails closed for it.
 

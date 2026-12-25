@@ -493,8 +493,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             </span>
           )}
         </Show>
-        {/* A checkout row names its folder when the project has more than one. */}
-        <Show when={isCheckoutRow() && leaf().title}>
+        {/* A checkout row names its folder when the project has more than one. Without a branch the
+            folder is the row's name already. */}
+        <Show when={isCheckoutRow() && leaf().branchRef && leaf().title}>
           {(folder) => (
             <Text
               variant="caption"

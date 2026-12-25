@@ -317,7 +317,7 @@ describe('panes follow the selected worktree', () => {
   test.each(['files', 'source_control'] as const)(
     'a selected project with no checkout shows none in %s, not another project',
     async (pane) => {
-      // A project folder that is no Git repository: Git showed, and could commit and publish, the
+      // A project with no folder here: Git showed, and could commit and publish, the
       // branch of the first ready worktree on the node, which was another project's.
       const { runtime, calls } = fakeRuntime(() => [{ id: 'wt-other-project', lifecycle: 'ready' }])
       const container = document.createElement('div')
@@ -362,9 +362,7 @@ describe('panes follow the selected worktree', () => {
       expect(container.textContent).not.toContain('wt-other-project')
       if (pane === 'files') {
         // It said "Select a project to browse files." with a project selected.
-        expect(container.textContent).toContain(
-          'Files shows projects that are the main folder of a Git repository.'
-        )
+        expect(container.textContent).toContain('This project has no folder open on this computer.')
         expect(container.textContent).not.toContain('Select a project')
       }
       expect(targets(calls, 'dev.files.list')).toEqual([])

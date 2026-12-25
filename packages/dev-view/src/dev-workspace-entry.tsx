@@ -17,6 +17,7 @@ import type {
   DevCapability,
   DevUtilityPane,
   DevStreamFrame,
+  FileIdentity,
   GitStatus,
   PaneLeaf,
   Scope,
@@ -3023,12 +3024,33 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     file: FilesOpenRequest
     runtime: DevRuntimeService
     guestStillCurrent?: () => boolean
+    /** Renamed with unsaved edits, which come along to the new name. */
+    unsaved?: true
   }>()
   const [peerFileDirty, setPeerFileDirty] = createCurrentSignal(false)
   const [discardPeerFile, setDiscardPeerFile] = createCurrentSignal<{ run: () => void }>()
   function changePeerFile(run: () => void) {
     if (peerFileDirty()) setDiscardPeerFile({ run })
     else run()
+  }
+  /** The open file was renamed on its machine: it stays open under the new name. */
+  const renamePeerFile = (to: string, identity: FileIdentity) => {
+    const opened = peerFile()
+    if (!opened) return
+    const { file } = opened
+    renameEditorDrafts(
+      { ownerId: file.worktreeId, from: file.relativePath, to },
+      {
+        sessionId: undefined,
+        documentKeys: [editorDocumentKey(opened.runtime.preferenceScope?.(), file)],
+      }
+    )
+    const { unsaved: _, ...rest } = opened
+    setPeerFile({
+      ...rest,
+      file: { ...file, relativePath: to, identity },
+      ...(peerFileDirty() ? { unsaved: true as const } : {}),
+    })
   }
   const activePeerFile = () => {
     const peer = selectedPeer()
@@ -4699,7 +4721,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       />
                     }
                   >
-                    {({ file, runtime, guestStillCurrent }) => (
+                    {({ file, runtime, guestStillCurrent, unsaved }) => (
                       <PeerFileEditor
                         runtime={runtime}
                         worktree={{
@@ -4712,6 +4734,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         machineLabel={peer().machineTitle}
                         maxInlineWriteBytes={PEER_FILE_MAX_WRITE_BYTES}
                         requireContentIdentity={guestStillCurrent !== undefined}
+                        restoreUnsaved={unsaved}
+                        onMoved={renamePeerFile}
                         onDirtyChange={setPeerFileDirty}
                         onClose={() => changePeerFile(() => setPeerFile(undefined))}
                       />

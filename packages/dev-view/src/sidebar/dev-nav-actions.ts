@@ -15,7 +15,6 @@ import {
   devOperationMetadataFor_dev_project_authorizeRoot,
   devOperationMetadataFor_dev_project_list,
   devOperationMetadataFor_dev_project_unbind,
-  devOperationMetadataFor_dev_repo_initialize,
   devOperationMetadataFor_dev_repo_inspect,
   devOperationMetadataFor_dev_repo_list,
   devOperationMetadataFor_dev_session_create,
@@ -393,9 +392,9 @@ export function openWorktreeExternally(
 
 /**
  * Looks again at a project's folders that were plain folders when they were added: one a person
- * has since run `git init` in is a Git repository now, and gets its main checkout. Answers whether
- * one did, or `folder` when they are all still plain, with the repository a folder lies in when it
- * is part of one; undefined when the project has none.
+ * has since run `git init` in is a Git repository now. Every folder looked at has its checkout
+ * after this. Answers `git` when one became a repository, `folder` when they are all still plain
+ * (part of a repository, or without Git), and undefined when the project has none.
  */
 export async function recheckPlainFolders(
   runtime: Execute,
@@ -403,7 +402,7 @@ export async function recheckPlainFolders(
   projectId: string,
   /** Only this folder of the project. */
   repoId?: string
-): Promise<'git' | 'folder' | Readonly<{ insideGitRoot: string }> | undefined> {
+): Promise<'git' | 'folder' | undefined> {
   const listed = await run<{ items: readonly Repo[] }>(
     runtime,
     devOperationMetadataFor_dev_repo_list,
@@ -422,36 +421,10 @@ export async function recheckPlainFolders(
         body: { repoId: repo.id, refresh: true },
         resource: { kind: 'repository', id: repo.id, generation: repo.version },
       })
-      return reply.ok ? reply.value : undefined
+      return reply.ok ? reply.value.repo.kind : undefined
     })
   )
-  if (seen.some((inspection) => inspection?.repo.kind === 'git')) return 'git'
-  const insideGitRoot = seen.find((inspection) => inspection?.insideGitRoot)?.insideGitRoot
-  return insideGitRoot === undefined ? 'folder' : { insideGitRoot }
-}
-
-/** Starts a Git repository in the project's first plain folder, or in `repoId`'s. */
-export async function startGitRepository(
-  runtime: Execute,
-  scope: Scope,
-  projectId: string,
-  repoId?: string
-): Promise<DevNavActionResult<unknown>> {
-  const listed = await run<{ items: readonly Repo[] }>(
-    runtime,
-    devOperationMetadataFor_dev_repo_list,
-    { scope, body: { projectId, limit: 500 } }
-  )
-  if (!listed.ok) return listed
-  const repo = listed.value.items.find(
-    (entry) => entry.kind === 'folder' && (repoId === undefined || entry.id === repoId)
-  )
-  if (!repo) return { ok: true, value: undefined }
-  return run(runtime, devOperationMetadataFor_dev_repo_initialize, {
-    scope,
-    body: { repoId: repo.id, expectedVersion: repo.version },
-    resource: { kind: 'repository', id: repo.id, generation: repo.version },
-  })
+  return seen.includes('git') ? 'git' : 'folder'
 }
 
 /** Start a session on a worktree that has none (`dev.session.create`). */

@@ -21,8 +21,8 @@
 // another's branch. When that cannot be told, the change stays uncommitted for the person.
 // Each session also gets a short rule in its prompt: stay on your branch, don't run git commit,
 // checkout, switch, merge or rebase; Adea commits for you.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, normalize, relative, sep } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 
 import { turnShare, nodeSessionFiles, SNAPSHOT_MAX_FILES, type SessionFiles } from './agent-hunks'
 import { ButCliError, refusedPaths, type ButCli } from './cli'
@@ -170,6 +170,12 @@ function toolCallFacts(update: unknown): ToolCallFacts | undefined {
     paths: toolCallPaths(update),
     writesInput,
   }
+}
+
+/** A project's folder that is no repository of its own (part of one, or without Git): GitButler works
+ *  in whole repositories, so it stays out of these. */
+export function isPlainFolder(root: string): boolean {
+  return existsSync(root) && !existsSync(join(root, '.git'))
 }
 
 /** Absolute or relative → repo-relative with `/`, or undefined when outside the repo. */
