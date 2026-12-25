@@ -33,6 +33,13 @@
       "import": "./dist/roam/mention-picker.js",
       "default": "./dist/roam/mention-picker.js"
     },
+    "./kept-request-keys": {
+      "types": "./dist/kept-request-keys.d.ts",
+      "solid": "./src/kept-request-keys.ts",
+      "development": "./src/kept-request-keys.ts",
+      "import": "./dist/kept-request-keys.js",
+      "default": "./dist/kept-request-keys.js"
+    },
     "./platform": {
       "types": "./dist/platform.d.ts",
       "solid": "./src/platform.ts",
@@ -554,13 +561,6 @@
       "development": "./src/conventional-workspace-shell.tsx",
       "import": "./dist/conventional-workspace-shell.js",
       "default": "./dist/conventional-workspace-shell.js"
-    },
-    "./retained-command": {
-      "types": "./dist/retained-command.d.ts",
-      "solid": "./src/retained-command.ts",
-      "development": "./src/retained-command.ts",
-      "import": "./dist/retained-command.js",
-      "default": "./dist/retained-command.js"
     },
     "./create-workspace-dialogs": {
       "types": "./dist/create-workspace-dialogs.d.ts",

@@ -2827,8 +2827,13 @@ opens, reads, rewrites, migrates, or deletes a v1 database or JSON source; those
 files stay byte-identical on disk and the v2 partition starts empty. A stored
 v2 record that carries `groups`, a project `name`, or `groupIds`, a scope
 mismatch, a malformed payload, or an unsupported format/schema version fails
-closed with `corrupt_state` and retains an unread database copy for recovery;
-the original database is never replaced by a recovery copy. A store of a
+closed with `corrupt_state` and retains an unread database copy for recovery.
+A good copy of the store (`<file>.good-copy`, `apps/desktop/shell/src/store-good-copy.ts`) is made
+at most once an hour after the store read well, by SQLite itself (`VACUUM INTO`), which refuses a
+damaged one. A store that answers `corrupt_state` is set aside whole as `.corrupt-<time>` and that
+copy is read in its place through the same checks; `desktop_dev_runtime_status` then answers
+`broughtBack` once, and the app says when the copy is from. Without a copy that passes, the
+damaged store goes back where it was and stays refused. A store of a
 newer version answers `unsupported_version` and its message says to update Adea.
 One session row that is not JSON or does not decode hides only that session: it
 stays in the store as it is, its owner history is kept, and no new remote session

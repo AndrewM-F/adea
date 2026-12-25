@@ -19,7 +19,13 @@ export type DevKeyringProblem =
 
 export type DevRuntimeAvailability =
   | Readonly<{ status: 'ready' }>
-  | Readonly<{ status: 'unavailable'; reason: DevErrorCode; keyringProblem?: DevKeyringProblem }>
+  | Readonly<{
+      status: 'unavailable'
+      reason: DevErrorCode
+      keyringProblem?: DevKeyringProblem
+      /** The disk was full; ADEA starts the runtime itself once there is room. */
+      waitingForDisk?: true
+    }>
 
 /** The projected code source of one Dev project binding. */
 export type DevProjectSource = 'local_repo' | 'remote_only' | 'none'

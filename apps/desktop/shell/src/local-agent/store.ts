@@ -13,10 +13,11 @@ import {
   openSync,
   readSync,
   realpathSync,
-  renameSync,
+  statSync,
 } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { goodCopyPath, placeGoodCopy, removeStore, setAsideStore } from '../store-good-copy'
 import type {
   ChannelBinding,
   ChannelDelivery,
@@ -2090,25 +2091,41 @@ export type LocalAgentStore = ReturnType<typeof openLocalAgentStore>
 /**
  * Opens this machine's own store. One that SQLite says is damaged is moved aside whole, as
  * `<name>.corrupt-<time>` with its journal beside it, and a new one is started: the damaged file
- * would otherwise refuse every chat, project and task on every start. Any other failure (a full
+ * would otherwise refuse every chat, project and task on every start. The new one starts from the last
+ * good copy (../store-good-copy.ts) when there is one. Any other failure (a full
  * disk, a lock, no permission) says nothing about what is saved, so it is thrown.
  */
 export function openDeviceAgentStore(
   path: string,
   log?: (line: string) => void,
-  replaced?: (kept: string) => void
+  replaced?: (kept: string, copyFrom?: string) => void
 ): LocalAgentStore {
   try {
+    // An empty file opens as a new store, which no store of ours ever was: its content was lost.
+    if (
+      statSync(path, { throwIfNoEntry: false })?.size === 0 &&
+      existsSync(goodCopyPath(path)) &&
+      !statSync(`${path}-wal`, { throwIfNoEntry: false })?.size
+    )
+      throw Object.assign(new Error('the store is empty'), { code: 'SQLITE_CORRUPT' })
     return openLocalAgentStore(path)
   } catch (error) {
     const code = String((error as { code?: unknown }).code)
     if (!/^SQLITE_(CORRUPT|NOTADB)/.test(code)) throw error
-    const kept = `${path}.corrupt-${Date.now()}`
-    renameSync(path, kept)
-    // The journal can hold the last changes, and must never be replayed into the new store.
-    for (const suffix of ['-wal', '-shm'])
-      if (existsSync(path + suffix)) renameSync(path + suffix, kept + suffix)
+    const kept = setAsideStore(path)
     log?.(`local agent: the conversation store was damaged (${code}) and kept as ${basename(kept)}`)
+    try {
+      const copyFrom = placeGoodCopy(path)
+      if (copyFrom) {
+        const store = openLocalAgentStore(path)
+        log?.('local agent: the conversation store was brought back from its last good copy')
+        replaced?.(kept, copyFrom)
+        return store
+      }
+    } catch (copyError) {
+      log?.(`local agent: the last good copy could not be used (${(copyError as Error).message})`)
+      removeStore(path)
+    }
     replaced?.(kept)
     return openLocalAgentStore(path)
   }

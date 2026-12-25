@@ -222,8 +222,7 @@ export function turnPresentation(turn: ApiAddressedTurn): TurnPresentation {
       }
     case 'superseded':
       return {
-        detail:
-          'A newer message arrived, so this turn was withdrawn. Nothing further will run for it.',
+        detail: 'A newer message arrived before this Agent answered, so its run was stopped.',
         label: 'Superseded',
         live: false,
         tone: 'neutral',

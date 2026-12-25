@@ -28,6 +28,7 @@ import {
 import type { LocalProjectAuthorization } from './projects'
 import type { ProjectConversationAuthorization } from './project-conversations'
 import { localAgentStorePath, openDeviceAgentStore, type LocalAgentStore } from './store'
+import { keepGoodCopies, type KeptStore } from '../store-good-copy'
 
 /** How long one read of the installed skills is reused. */
 const AGENT_SKILLS_CACHE_MS = 30_000
@@ -91,6 +92,9 @@ function deviceAgentSkills(
 /** Tells the window an agent's message joined a conversation: `{ channelId }`. */
 export const LOCAL_CONVERSATION_CHANGED_EVENT = 'local-conversation-changed'
 
+/** A long history takes a moment to copy, so the good copy is at most this old. */
+const STORE_COPY_EVERY_MS = 6 * 60 * 60_000
+
 /**
  * The conversation store of this machine's Agent view. The seal scope comes from the device seed
  * alone, so conversations open the same whether the Pi host runs on the device-local pairing or on
@@ -136,14 +140,19 @@ export function createDeviceLocalAgent(
 ) {
   let scope: LocalContentScope | undefined
   let opened: LocalAgentStore | undefined
-  let keptStore: string | undefined
+  let keptStore: KeptStore | undefined
   // Opened on first use, so a store that cannot open never stops the app from starting.
-  const openStore = () =>
-    (opened ??= openDeviceAgentStore(
-      options.storePath ?? localAgentStorePath(options.dataDir),
+  const storePath = options.storePath ?? localAgentStorePath(options.dataDir)
+  const openStore = () => {
+    if (opened) return opened
+    opened = openDeviceAgentStore(
+      storePath,
       options.log,
-      (kept) => (keptStore = kept)
-    ))
+      (kept, copyFrom) => (keptStore = copyFrom ? { kept, copyFrom } : kept)
+    )
+    keepGoodCopies(storePath, STORE_COPY_EVERY_MS, options.log)
+    return opened
+  }
   const store = new Proxy({} as LocalAgentStore, {
     get(_target, key) {
       const current = openStore()
@@ -193,7 +202,7 @@ export function createDeviceLocalAgent(
   })
   return Object.assign(agent, {
     /** Where a damaged store was kept when a new one took its place, told once. */
-    takeKeptStore(): string | undefined {
+    takeKeptStore(): KeptStore | undefined {
       openStore()
       const kept = keptStore
       keptStore = undefined

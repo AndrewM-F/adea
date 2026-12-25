@@ -19,7 +19,6 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { Worker } from 'node:worker_threads'
 
 import {
   deriveContentKey,
@@ -34,6 +33,7 @@ import { createLegacyArchiveReader, legacyArchiveUnavailable } from './legacy-ar
 import type { ProjectConversationAccess } from './project-conversations'
 import type { LocalAgentRequest, LocalAgentResponse } from './service'
 import { archiveDigest, localAgentStorePath, openLocalAgentStore, warmArchiveDigest } from './store'
+import { copyStore } from '../store-good-copy'
 
 type Copy = Readonly<{ path: string; sha256: string }>
 type CopyRecord = Readonly<{ source: string; file: string; sha256: string }>
@@ -68,51 +68,6 @@ function readRecord(path: string): CopyRecord | undefined {
   } catch {
     return undefined
   }
-}
-
-/** Writes a closed copy of the store. Its text also runs by itself in another thread, so it uses
- * nothing from around it. A store with a damaged part cannot be rebuilt: with `salvage` it is copied
- * as it is, so that the conversations beside the damage stay readable. */
-function writeCopy(Sqlite: typeof Database, store: string, path: string, salvage: boolean): void {
-  const live = new Sqlite(store, { readonly: true })
-  try {
-    live.exec('PRAGMA busy_timeout = 2000')
-    try {
-      live.query('VACUUM INTO ?').run(path)
-    } catch (error) {
-      const { code } = error as { code?: unknown }
-      if (!salvage || typeof code !== 'string' || !code.startsWith('SQLITE_CORRUPT')) throw error
-      process.getBuiltinModule('node:fs').writeFileSync(path, live.serialize())
-    }
-  } finally {
-    live.close()
-  }
-}
-
-/** Copies in another thread: a long history takes seconds, and the app must not stand still. */
-async function copyStore(store: string, path: string, salvage: boolean): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<'done' | 'failed' | 'no_thread'>()
-  try {
-    const worker = new Worker(
-      `const { parentPort, workerData } = require('node:worker_threads')
-       const { Database } = require('bun:sqlite')
-       let said = 'done'
-       try { (${writeCopy.toString()})(Database, workerData.store, workerData.path, workerData.salvage) }
-       catch { said = 'failed' }
-       parentPort.postMessage(said)`,
-      { eval: true, workerData: { store, path, salvage } }
-    )
-    worker.once('message', resolve)
-    worker.once('error', () => resolve('no_thread'))
-    worker.once('exit', () => resolve('no_thread'))
-  } catch {
-    resolve('no_thread')
-  }
-  const said = await promise
-  if (said === 'failed') throw new Error('archive_copy_failed')
-  if (said === 'done') return
-  rmSync(path, { force: true })
-  writeCopy(Database, store, path, salvage)
 }
 
 const fresh = (table: string) =>

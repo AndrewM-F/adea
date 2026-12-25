@@ -25,6 +25,7 @@ import { join } from 'node:path'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
+import { deriveRefreshRetryKey, loadPiDeviceSeed } from '../pi-device/identity'
 import { uncachedSecretStore } from './secret-store'
 
 /** The origin the cloud's desktop lane trusts; the CLI presents it exactly as the desktop shell does. */
@@ -69,7 +70,9 @@ function clearCliSession(store: VaultKeyStore): void {
  */
 export function createCliSessionBroker(
   cloudOrigin: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  /** Holds this machine's seed: with it, a refresh whose answer was lost can be asked for again. */
+  store?: VaultKeyStore
 ): DesktopSessionBroker {
   const withDesktopLane = ((input: RequestInfo | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers)
@@ -77,7 +80,18 @@ export function createCliSessionBroker(
     headers.set('x-adea-client', 'desktop')
     return fetchImpl(input, { ...init, headers })
   }) as typeof fetch
-  return createDesktopHttpSessionBroker({ cloudOrigin, fetch: withDesktopLane })
+  return createDesktopHttpSessionBroker({
+    cloudOrigin,
+    fetch: withDesktopLane,
+    retryKey: (session) => {
+      try {
+        return store && deriveRefreshRetryKey(loadPiDeviceSeed(store), session)
+      } catch {
+        // Refreshed without one: only a lost answer needs it.
+        return undefined
+      }
+    },
+  })
 }
 
 export type CliSignIn = Readonly<{

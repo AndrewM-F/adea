@@ -5,6 +5,7 @@ import { lstatSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Scope } from '../../../../packages/types/src/dev-runtime'
+import { CONTENT_INDEX_COPY } from './content-index-recovery'
 import { writeFileAtomicSync } from './atomic-file'
 import { ATOMIC_TEMPORARY } from './dead-temporaries'
 import type { MemoryStore } from './memory/store'
@@ -290,6 +291,8 @@ export function workspaceLocalData(input: { dataDir: string; scope: Scope; memor
           rmSync(join(contentDir, name), { force: true })
       // Its temporary name is not one `plan` refuses, so a crash here never blocks the retry.
       if (regularFile(safePath(indexFile))) writeFileAtomicSync(indexFile, JSON.stringify(refs))
+      // The copy names this workspace too; the next change to local content writes it again.
+      rmSync(join(contentDir, CONTENT_INDEX_COPY), { force: true })
       detachWorkspaceConnections({ dataDir, scope })
       for (const { store, records } of registries())
         store.save(records.filter((record) => !sameScope(record.scope, scope)))

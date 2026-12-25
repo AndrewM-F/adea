@@ -452,9 +452,17 @@ export function createDesktopDevRuntimeService(
         reason?: string
         keyringProblem?: unknown
         retrying?: unknown
+        broughtBack?: { kept?: unknown; copyFrom?: unknown }
       }>('desktop_dev_runtime_status')
       faultRetrying = status?.status === 'unavailable' && status.retrying === true
-      if (status?.status !== 'unavailable') return undefined
+      if (status?.status !== 'unavailable') {
+        const { kept, copyFrom } = status?.broughtBack ?? {}
+        if (typeof kept === 'string' && typeof copyFrom === 'string')
+          void import('./desktop-kept-chats').then(({ showBroughtBack }) =>
+            showBroughtBack('projects and sessions', { kept, copyFrom })
+          )
+        return undefined
+      }
       if (status.reason === 'corrupt_state' || status.reason === 'unsupported_version')
         return { code: status.reason }
       const problem = status.keyringProblem
@@ -571,6 +579,7 @@ export function createDesktopDevRuntimeService(
           status: 'unavailable' as const,
           reason: runtimeFault,
           ...(keyringProblem ? { keyringProblem } : {}),
+          ...(faultRetrying ? { waitingForDisk: true as const } : {}),
         }
       return { status: 'ready' as const }
     },

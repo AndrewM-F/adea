@@ -7,6 +7,8 @@ import { basename, join } from 'node:path'
 
 import { DevAuthorityError } from '../shell/src/dev-runtime/authority'
 import { createDurableSqliteStore } from '../shell/src/dev-runtime/host-store'
+import { goodCopyPath, keepGoodCopy } from '../shell/src/store-good-copy'
+import { takeBroughtBackStore } from '../shell/src/dev-runtime/project-session/store-file'
 import {
   registerProjectSessionRuntime,
   sessionCreateExecutionMode,
@@ -973,6 +975,46 @@ describe('project/session authority store', () => {
       )
       expect(retained.length).toBeGreaterThan(0)
       expect(readFileSync(join(storeFile, '..', retained[0]!), 'utf8')).toBe('{not sqlite')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a damaged store is brought back from its good copy, and told once', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    const open = () =>
+      registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+    const sessions = (runtime: ProjectSessionRuntime) =>
+      (
+        provider(runtime, 'dev.session.list')(command({})) as {
+          items: RuntimeSession[]
+        }
+      ).items.map(({ id }) => id)
+    try {
+      const before = sessions(seedRuntime(dataDir))
+      const storeFile = authorityFile(dataDir)
+      expect(await keepGoodCopy(storeFile, 0)).toBe(true)
+      takeBroughtBackStore()
+      for (const damage of ['{not sqlite', undefined]) {
+        // Damaged, and gone with only its ledger left.
+        if (damage) writeFileSync(storeFile, damage)
+        else for (const suffix of ['', '-wal', '-shm']) rmSync(storeFile + suffix, { force: true })
+        expect(sessions(open())).toEqual(before)
+        const told = takeBroughtBackStore() as { kept: string; copyFrom: string }
+        if (damage) expect(readFileSync(told.kept, 'utf8')).toBe(damage)
+        expect(Date.parse(told.copyFrom)).toBeGreaterThan(Date.now() - 60_000)
+        expect(takeBroughtBackStore()).toBeUndefined()
+      }
+      // A copy that does not read either leaves the damaged store where it was, refused.
+      writeFileSync(storeFile, '{not sqlite')
+      writeFileSync(goodCopyPath(storeFile), 'nor is this')
+      expectCode(open, 'corrupt_state')
+      expect(readFileSync(storeFile, 'utf8')).toBe('{not sqlite')
+      expect(takeBroughtBackStore()).toBeUndefined()
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

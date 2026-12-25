@@ -23,6 +23,8 @@ import type {
   Scope,
   WorkspaceMembershipCredential,
 } from './identity'
+import type { KeptStore } from '../../store-good-copy'
+import { takeBroughtBackStore } from '../project-session/store-file'
 
 export const IDENTITY_COMMANDS = [
   'desktop_identity_bind',
@@ -45,7 +47,11 @@ type IdentityCommand = (typeof IDENTITY_COMMANDS)[number]
  * detail: the OS credential store's own message never reaches the renderer.
  */
 export type DevRuntimeStatus =
-  | Readonly<{ status: 'ready' }>
+  | Readonly<{
+      status: 'ready'
+      /** A damaged project and session store was brought back from its good copy. Told once. */
+      broughtBack?: KeptStore
+    }>
   | Readonly<{
       status: 'unavailable'
       reason: 'credential_store_unavailable'
@@ -157,8 +163,12 @@ export function createIdentityCommandSurface(input: {
       if (!input.workspaceCleanup) throw new Error('workspace_cleanup_unavailable')
       return input.workspaceCleanup().pending()
     },
-    desktop_dev_runtime_status: () =>
-      input.runtimeStatus ? input.runtimeStatus() : { status: 'ready' as const },
+    desktop_dev_runtime_status: () => {
+      const status = input.runtimeStatus ? input.runtimeStatus() : { status: 'ready' as const }
+      if (status.status !== 'ready') return status
+      const broughtBack = takeBroughtBackStore()
+      return broughtBack ? { ...status, broughtBack } : status
+    },
     desktop_identity_bind: (args) => {
       const session = args?.session as DesktopSessionCredential | undefined
       const claimed = args?.claimed as Scope | undefined

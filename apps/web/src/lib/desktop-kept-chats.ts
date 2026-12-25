@@ -2,13 +2,31 @@ import { notifyError } from '@adea-ai/app-ui/lib/notify'
 
 import { invoke } from './desktop-bridge'
 
+/** Where the damaged file is and, when a good copy took its place, when that copy was made. */
+type BroughtBack = Readonly<{ kept: string; copyFrom: string }>
+type KeptStore = string | BroughtBack
+
+/** Says that a damaged file on this computer was replaced by its last good copy. */
+export function showBroughtBack(
+  what: 'chats and tasks' | 'projects and sessions',
+  { kept, copyFrom }: BroughtBack
+): void {
+  const from = new Date(copyFrom).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  notifyError(`ADEA brought back the ${what} saved on this computer.`, {
+    key: `brought-back-${what}`,
+    description: `The file was damaged, so ADEA opened its copy from ${from}. Anything newer is missing. The damaged file is kept at ${kept}`,
+    persistent: true,
+  })
+}
+
 /** Says once that this computer's damaged chats file was replaced, and where it was kept. */
 export async function showKeptChats(
-  read: () => Promise<string | null> = () => invoke<string | null>('local_agent_kept_store')
+  read: () => Promise<KeptStore | null> = () => invoke<KeptStore | null>('local_agent_kept_store')
 ): Promise<void> {
   // A shell without the command, or one that cannot open its store, has nothing to say here.
   const kept = await read().catch(() => null)
   if (!kept) return
+  if (typeof kept !== 'string') return showBroughtBack('chats and tasks', kept)
   notifyError('ADEA could not read the chats and tasks saved on this computer.', {
     key: 'kept-chats',
     description: `The file is damaged, so ADEA started a new one. The old file is kept at ${kept}`,

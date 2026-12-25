@@ -43,6 +43,7 @@ const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
   'adea.task-runs.v1',
   'adea.terminal.commandHistory.v1',
   'adea.unacknowledged-sends.v1',
+  'adea.unanswered-creates.v1',
   'adea.unprepared-turns.v1',
   'adea:agent-avatars:v1',
   'adea:agent-tasks-expanded:v1',

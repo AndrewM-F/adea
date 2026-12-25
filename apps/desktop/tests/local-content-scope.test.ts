@@ -213,7 +213,30 @@ test('a delete stopped after its sealed file went is finished at the next start'
   await createdIn(invoke, id, 'workspace-a')
 })
 
-test('a damaged index gives back the records still whole in it, each to its own workspace', async () => {
+test('a damaged index gives every record back from its copy, deleted ones stay gone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-content-scope-'))
+  dirs.push(dir)
+  const other = 'b'.repeat(32)
+  const gone = 'd'.repeat(32)
+  const before = start(dir)
+  await createdIn(before, id, 'workspace-a')
+  await createdIn(before, other, 'workspace-b')
+  await createdIn(before, gone, 'workspace-a')
+  await before('local_content_delete', {
+    input: { contentId: gone, workspaceId: 'workspace-a', expectedRevision: 1 },
+  })
+  writeFileSync(join(dir, 'local-content', 'index.json'), 'not json')
+
+  const invoke = start(dir)
+  const read = (contentId: string, workspaceId: string) =>
+    invoke('local_content_read', { input: { contentId, workspaceId } })
+  expect(await read(id, 'workspace-a')).toMatchObject({ value: { plaintext: 'text of a' } })
+  expect(await read(other, 'workspace-b')).toMatchObject({ value: { plaintext: 'text of b' } })
+  expect(await read(other, 'workspace-a')).toMatchObject({ ok: false })
+  expect(await read(gone, 'workspace-a')).toEqual({ ok: true, value: null })
+})
+
+test('a damaged index with no copy gives back the records still whole in it, each to its own workspace', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'adea-content-scope-'))
   dirs.push(dir)
   const other = 'b'.repeat(32)
@@ -228,6 +251,7 @@ test('a damaged index gives back the records still whole in it, each to its own 
   const text = readFileSync(join(contentDir, 'index.json'), 'utf8')
   writeFileSync(join(contentDir, 'index.json'), text.slice(0, text.indexOf(`"${cut}"`) + 60))
   rmSync(join(contentDir, `${gone}.sealed`))
+  rmSync(join(contentDir, 'index-copy.json'))
 
   const invoke = start(dir)
   const read = (contentId: string, workspaceId: string) =>

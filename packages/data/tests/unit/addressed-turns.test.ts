@@ -423,6 +423,16 @@ test('an address response with an ambiguous timestamp requires a fresh server re
 })
 
 describe('turn predicates', () => {
+  test('an answer posted for a superseded turn replaces that state, in either order', () => {
+    const held = turn({})
+    const superseded = { ...held, state: 'superseded' as const }
+    const responded = { ...held, state: 'responded' as const }
+    const cancelled = { ...held, state: 'cancelled' as const }
+    expect(statesOf(superseded, responded)).toEqual(['responded'])
+    expect(statesOf(responded, superseded)).toEqual(['responded'])
+    expect(statesOf(cancelled, responded)).toEqual(['cancelled'])
+  })
+
   test('live means claimed or dispatching; unstarted means claimed and never admitted', () => {
     expect(isLiveAddressedTurn(turn({ state: 'claimed' }))).toBe(true)
     expect(isLiveAddressedTurn(turn({ state: 'dispatching' }))).toBe(true)
@@ -433,6 +443,9 @@ describe('turn predicates', () => {
     expect(isUnstartedAddressedTurn(turn({ state: 'dispatching', dispatched: true }))).toBe(false)
   })
 })
+
+const statesOf = (...facts: Parameters<typeof foldAddressedTurns>[1]) =>
+  foldAddressedTurns([], facts).map(({ state }) => state)
 
 const denied = (status = 404) => new ApiClientError('unavailable', status, 'unavailable')
 

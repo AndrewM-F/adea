@@ -43,10 +43,11 @@ import { loadDeviceKey } from './device-key'
 import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { HomeBackupError } from './local-agent/home-backup-format'
-import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
+import { createFileAtomicSync, prepareFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import {
   CONTENT_ID_PATTERN,
   dropDeletedRecords,
+  copyContentIndex,
   keptContentRecords,
 } from './content-index-recovery'
 import { removeDeadTemporaries } from './dead-temporaries'
@@ -77,6 +78,7 @@ import {
   type CortanaWorkspaceLane,
 } from './cortana-add-on/host'
 import type { LocalAgent, LocalAgentRequest, LocalAgentResponse } from './local-agent/service'
+import type { KeptStore } from './store-good-copy'
 import { roamPilotUnavailable } from './local-agent/roam-pilot'
 import { ExternalAgentRefusal } from './local-agent/external-agents'
 
@@ -548,9 +550,9 @@ export function createCommandSurface(
     piSpend?: Readonly<{ alert(): unknown }>
     /**
      * Where the damaged chats store was kept, when this start replaced it (`local_agent_kept_store`).
-     * Told once. Absent, or when nothing was replaced, the command answers null.
+     * With `copyFrom`, the time of the good copy the chats were brought back from. Told once. Absent, or when nothing was replaced, the command answers null.
      */
-    keptChats?: () => string | undefined
+    keptChats?: () => KeptStore | undefined
     /**
      * What stands in for a spend cap file that cannot be used (`pi_spend_cap_stand_in`): the last
      * caps set, or the default. Absent, or when the file is fine, the command answers null.
@@ -899,6 +901,7 @@ export function createCommandSurface(
   }
   function writeContentIndex(index: Record<string, ContentRef>): void {
     writeFileAtomicSync(contentIndexFile, JSON.stringify(index))
+    copyContentIndex(contentDir, index)
   }
   // The app can be stopped between a delete's two writes. Finish it, or the record fails every read.
   try {
@@ -1442,12 +1445,20 @@ export function createCommandSurface(
       if (!ref) throw new Error('local_content_revision_conflict')
       localContentRefInWorkspace(ref, workspaceId)
       requireContentRevision(ref, input.expectedRevision)
-      if (typeof input.plaintext === 'string') {
-        writeFileAtomicSync(join(contentDir, `${id}.sealed`), seal(input.plaintext))
-      }
       ref.revision = Number(ref.revision ?? 1) + 1
       ref.updatedAt = new Date().toISOString()
-      writeContentIndex(index)
+      // Both files are on the disk before either takes its place: on a full disk the update fails
+      // with the old text and the old revision, never with the new text under the old revision.
+      const record = prepareFileAtomicSync(contentIndexFile, JSON.stringify(index))
+      try {
+        if (typeof input.plaintext === 'string')
+          writeFileAtomicSync(join(contentDir, `${id}.sealed`), seal(input.plaintext))
+      } catch (error) {
+        record.discard()
+        throw error
+      }
+      record.replace()
+      copyContentIndex(contentDir, index)
       return ref
     },
     local_content_delete: (args) => {

@@ -714,7 +714,10 @@ export class GroupPublicationHoldError extends Error {
 type AddressedTurnPublication = Readonly<{
   channelId: string
   job: GroupCompletedJob
-  /** Every claim that carries the intent was withdrawn: superseded by a newer message or cancelled. */
+  /**
+   * No claim still waits and the asker cancelled one: the answer stays out. A turn that only a newer
+   * message superseded keeps its answer when its run had finished.
+   */
   withdrawn: boolean
 }>
 
@@ -789,7 +792,9 @@ async function loadAddressedTurnPublication(
       // claim happened to be read first.
       participant: { agentId: intent.agentId, kind: 'agent' },
     },
-    withdrawn: claims.every(({ state }) => state === 'superseded' || state === 'cancelled'),
+    withdrawn:
+      claims.every(({ state }) => state === 'superseded' || state === 'cancelled') &&
+      claims.some(({ state }) => state === 'cancelled'),
   }
 }
 
@@ -1023,8 +1028,9 @@ export async function publishLeadTurnResult(
             )
             return row.publishedMessageId
           }
-          // The asker withdrew the turn (a newer message, or Cancel) before its answer was posted:
-          // the group was told nothing further comes of it, so a late answer stays out.
+          // The asker cancelled the turn before its answer was posted: the group was told nothing
+          // further comes of it, so a late answer stays out. A newer message does not hold back the
+          // answer of a run that had finished: it is posted as a reply to the message it answers.
           if (current?.withdrawn) throw new Error('PUBLICATION_WITHHELD')
           // In a group several people can ask agents at once, so an addressed turn's answer names
           // the message it answers. Readers who cannot read that trigger get the reference
