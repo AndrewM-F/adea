@@ -2,12 +2,15 @@
 // every acceptance case on the coordinator with deterministic adapters; the Codex app-server
 // adapter is exercised against a fake server in dev-runtime-steer-codex.test.ts.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { HarnessRun } from '../../../packages/types/src/dev-runtime'
-import type { SteerTarget } from '../../../packages/types/src/dev-runtime-steer'
+import {
+  decodeSteerSnapshot,
+  type SteerTarget,
+} from '../../../packages/types/src/dev-runtime-steer'
 import {
   createSteerCoordinator,
   type SteerAdapter,
@@ -520,15 +523,189 @@ describe('outcomes survive a host restart without the text', () => {
     expect(raw).not.toContain('existing helper')
 
     const second = setup({ storageFile })
-    const replay = await second.coordinator.execute(send())
+    const replay = decodeSteerSnapshot(await second.coordinator.execute(send()))
     expect(second.calls).toEqual([])
     expect(replay.commands).toEqual([])
+    // The first reply may never have arrived: the known delivery is told under the same id.
+    expect(replay.restored).toEqual({
+      highestSequence: 1,
+      outcomes: [{ commandId: 'cmd-1', mode: 'immediate', state: 'delivered' }],
+    })
+    // A client that only reads again is told the same.
+    expect((await second.coordinator.execute(read)).restored).toEqual(replay.restored)
     await expect(second.coordinator.execute(send({ text: 'other' }))).rejects.toMatchObject({
       code: 'idempotency_conflict',
     })
     // Sequence ordering survives too: an older command is superseded, not sent.
     const late = await second.coordinator.execute(send({ commandId: 'cmd-0', sequence: 0 }))
     expect(late.commands[0]!.state).toBe('superseded')
+    expect(second.calls).toEqual([])
+  })
+})
+
+describe('what a host restart leaves of a correction (adea#456)', () => {
+  function file() {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-steer-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    return join(dir, 'steer.json')
+  }
+
+  /** A host with a next-turn lane; `deliver` is what a hand-off does. */
+  function lane(storageFile: string, deliver: () => Promise<SteerDelivery>) {
+    const delivered: string[] = []
+    const env = setup({
+      storageFile,
+      adapter: (world) => ({
+        id: 'claude-stream-json',
+        mode: 'next_turn',
+        activeTurn: () => world.turn,
+        deliverNextTurn: async ({ commandId }) => {
+          delivered.push(commandId)
+          return deliver()
+        },
+      }),
+    })
+    const boundary = (version: number) => {
+      const run = harnessRun({ state: 'awaiting_input', version })
+      env.world.runs.set('run-1', run)
+      env.world.turn = undefined
+      env.coordinator.observeRun(run)
+    }
+    return { ...env, delivered, boundary }
+  }
+
+  test('accepted for the next turn, not handed over yet: lost, and never delivered', async () => {
+    const storageFile = file()
+    const first = lane(storageFile, async () => ({ ok: true }))
+    await first.coordinator.execute(send({ mode: 'next_turn' }))
+
+    const second = lane(storageFile, async () => ({ ok: true }))
+    second.boundary(5)
+    await second.coordinator.idle()
+    const lost = [{ commandId: 'cmd-1', mode: 'next_turn', state: 'lost' }]
+    const seen = await second.coordinator.execute(read)
+    expect(decodeSteerSnapshot(seen).restored?.outcomes).toEqual(lost as never)
+    const replay = await second.coordinator.execute(send({ mode: 'next_turn' }))
+    expect(replay.restored?.outcomes).toEqual(lost as never)
+    second.boundary(6)
+    await second.coordinator.idle()
+    expect(second.delivered).toEqual([])
+    // Still lost once this host has written its own records and restarted again.
+    await second.coordinator.execute(send({ mode: 'next_turn', commandId: 'cmd-0', sequence: 0 }))
+    const third = lane(storageFile, async () => ({ ok: true }))
+    expect((await third.coordinator.execute(read)).restored?.outcomes[0]).toEqual(lost[0] as never)
+  })
+
+  test('during an immediate hand-off: unknown, and not sent again', async () => {
+    const storageFile = file()
+    const first = setup({ storageFile, timeoutMs: 60_000 })
+    let release: (delivery: SteerDelivery) => void = () => undefined
+    first.respond(() => new Promise((resolve) => (release = resolve)))
+    const flight = first.coordinator.execute(send())
+    while (first.calls.length === 0) await Bun.sleep(1)
+
+    const second = setup({ storageFile })
+    const replay = decodeSteerSnapshot(await second.coordinator.execute(send()))
+    expect(replay.restored?.outcomes).toEqual([
+      { commandId: 'cmd-1', mode: 'immediate', state: 'unknown' },
+    ])
+    expect(second.calls).toEqual([])
+    release({ ok: true })
+    await flight
+  })
+
+  test('during a next-turn hand-off: unknown, never lost', async () => {
+    const storageFile = file()
+    let release: (delivery: SteerDelivery) => void = () => undefined
+    const first = lane(storageFile, () => new Promise((resolve) => (release = resolve)))
+    await first.coordinator.execute(send({ mode: 'next_turn' }))
+    first.boundary(5)
+    while (first.delivered.length === 0) await Bun.sleep(1)
+
+    const second = lane(storageFile, async () => ({ ok: true }))
+    second.boundary(5)
+    await second.coordinator.idle()
+    expect((await second.coordinator.execute(read)).restored?.outcomes).toEqual([
+      { commandId: 'cmd-1', mode: 'next_turn', state: 'unknown' },
+    ])
+    expect(second.delivered).toEqual([])
+    release({ ok: true })
+    await first.coordinator.idle()
+  })
+
+  test('a timed-out hand-off stays unknown; a refusal keeps its reason', async () => {
+    const storageFile = file()
+    const first = setup({ storageFile, timeoutMs: 20 })
+    first.respond(() => new Promise(() => undefined))
+    await first.coordinator.execute(send())
+    first.respond(async () => ({ ok: false, failure: 'turn_mismatch' }))
+    await first.coordinator.execute(send({ commandId: 'cmd-2', sequence: 2 }))
+    await first.coordinator.execute(send({ commandId: 'cmd-0', sequence: 0 }))
+    const second = setup({ storageFile })
+    expect((await second.coordinator.execute(read)).restored?.outcomes).toEqual([
+      { commandId: 'cmd-1', mode: 'immediate', state: 'unknown' },
+      { commandId: 'cmd-2', mode: 'immediate', state: 'failed', failure: 'turn_mismatch' },
+      { commandId: 'cmd-0', mode: 'immediate', state: 'superseded', supersededBy: 'newer_steer' },
+    ])
+  })
+
+  test('an id and digest kept by an earlier build, or an unreadable outcome, is unknown', async () => {
+    const storageFile = file()
+    await setup({ storageFile }).coordinator.execute(send())
+    const stored = await Bun.file(storageFile).json()
+    for (const outcome of [
+      undefined,
+      { commandId: 'cmd-1', state: 'sent' },
+      { commandId: 'another', state: 'delivered' },
+    ]) {
+      stored.records[0].seen[0].outcome = outcome
+      await Bun.write(storageFile, JSON.stringify(stored))
+      const { coordinator, calls } = setup({ storageFile })
+      const replay = decodeSteerSnapshot(await coordinator.execute(send()))
+      expect(replay.restored?.outcomes).toEqual([{ commandId: 'cmd-1', state: 'unknown' }])
+      expect(calls).toEqual([])
+    }
+  })
+
+  test('a hand-off that cannot be recorded first is not made', async () => {
+    const storageFile = file()
+    const { coordinator, delivered, boundary } = lane(storageFile, async () => ({ ok: true }))
+    await coordinator.execute(send({ mode: 'next_turn' }))
+    rmSync(storageFile)
+    mkdirSync(storageFile)
+    boundary(5)
+    await coordinator.idle()
+    expect(delivered).toEqual([])
+    expect((await coordinator.execute(read)).commands[0]).toMatchObject({
+      state: 'failed',
+      failure: 'refused',
+    })
+  })
+
+  test('outcomes are bounded, hold no text, and a resent older id is still answered', async () => {
+    const storageFile = file()
+    const first = setup({ storageFile })
+    for (let sequence = 0; sequence < 40; sequence += 1)
+      await first.coordinator.execute(
+        send({ commandId: `c${sequence}`, sequence, text: `secret ${sequence}` })
+      )
+    // A trimmed command is told only when it is resent; nothing here predates a restart.
+    expect((await first.coordinator.execute(read)).restored).toBeUndefined()
+    const trimmed = await first.coordinator.execute(
+      send({ commandId: 'c0', sequence: 0, text: 'secret 0' })
+    )
+    expect(trimmed.restored?.outcomes).toMatchObject([{ commandId: 'c0', state: 'delivered' }])
+    expect(await Bun.file(storageFile).text()).not.toContain('secret')
+
+    const second = setup({ storageFile })
+    const seen = decodeSteerSnapshot(await second.coordinator.execute(read))
+    expect(seen.restored?.outcomes).toHaveLength(32)
+    expect(seen.restored?.highestSequence).toBe(39)
+    const replay = decodeSteerSnapshot(
+      await second.coordinator.execute(send({ commandId: 'c0', sequence: 0, text: 'secret 0' }))
+    )
+    expect(replay.restored?.outcomes).toHaveLength(32)
+    expect(replay.restored?.outcomes.at(-1)).toMatchObject({ commandId: 'c0', state: 'delivered' })
     expect(second.calls).toEqual([])
   })
 })

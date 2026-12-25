@@ -8815,8 +8815,19 @@ The host applies the strict `decodeSteerRequest` before admission; a body with
 any other field (model, mode, permission, sandbox) is refused. Admission
 re-checks the channel before replay or any effect. A known `commandId` with the
 same digest replays the ledger; another body is `idempotency_conflict`. Only the
-command id, its digest and the sequence high-water mark reach disk, so a retry
-after a host restart replays rather than redelivers; text stays in memory.
+command id, its digest, its outcome and the sequence high-water mark reach disk,
+so a retry after a host restart replays rather than redelivers; text stays in
+memory.
+
+A restarted host never sends what it held (adea#456). Its snapshot adds
+`restored` `{ highestSequence, outcomes }`, at most 32 outcomes and never the
+text: a settled command keeps its outcome; one still held for the turn's end is
+`lost`; one whose hand-off had begun (recorded before the adapter is called), an
+`ambiguous` one and an id an earlier build kept without an outcome are
+`unknown`. A client older than this field refuses such a snapshot and shows
+Steer as unavailable until the session's next generation. Chat keeps reading
+while the host is away, shows the words this window sent beside each restored
+outcome, and calls a send with no answer `unknown`, never unsent.
 
 Each command ends `accepted`, `delivered`, `superseded`
 (`newer_steer` | `stopped` | `run_ended`) or `failed` (`turn_ended` |

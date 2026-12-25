@@ -126,6 +126,41 @@ describe('dev.session.steer contract (adea#451)', () => {
     ).toEqual({ mode: 'unsupported', reason: 'adapter_unsupported' })
   })
 
+  test('outcomes from before a restart decode strictly and never carry text (adea#456)', () => {
+    const restored = {
+      highestSequence: 4,
+      outcomes: [
+        { commandId: 'a', mode: 'next_turn', state: 'lost' },
+        { commandId: 'b', state: 'unknown' },
+        { commandId: 'c', mode: 'immediate', state: 'failed', failure: 'refused' },
+        { commandId: 'd', mode: 'immediate', state: 'superseded', supersededBy: 'stopped' },
+      ],
+    }
+    const decoded = decodeSteerSnapshot({ ...snapshot, restored })
+    expect(decoded.restored).toEqual(restored as never)
+    expect(Object.isFrozen(decoded.restored?.outcomes[0])).toBe(true)
+    for (const outcomes of [
+      [{ commandId: 'a', state: 'accepted' }],
+      [{ commandId: 'a', state: 'delivered', text: 'use rg' }],
+      [{ commandId: 'a', state: 'failed' }],
+      [{ commandId: 'a', state: 'failed', failure: 'ambiguous' }],
+      [{ commandId: 'a', state: 'lost', supersededBy: 'stopped' }],
+      [{ commandId: 'cmd-1', state: 'delivered' }],
+      [
+        { commandId: 'a', state: 'lost' },
+        { commandId: 'a', state: 'lost' },
+      ],
+      Array.from({ length: STEER_COMMANDS_RETAINED + 1 }, (_, i) => ({
+        commandId: `r${i}`,
+        state: 'unknown',
+      })),
+    ])
+      expect(() =>
+        decodeSteerSnapshot({ ...snapshot, restored: { ...restored, outcomes } })
+      ).toThrow()
+    expect(() => decodeSteerSnapshot({ ...snapshot, restored: { outcomes: [] } })).toThrow()
+  })
+
   test('the reply decoder checks the snapshot', () => {
     const reply = {
       schemaVersion: 1,
