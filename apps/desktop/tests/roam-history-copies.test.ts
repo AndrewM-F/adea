@@ -19,7 +19,10 @@ const WORKSPACE = 'workspace-1'
 const PASSPHRASE = 'a long enough passphrase'
 const AT = Date.parse('2026-12-24T20:00:00.000Z')
 const folders: string[] = []
+const stores: ReturnType<typeof openLocalAgentStore>[] = []
 afterEach(() => {
+  // Windows keeps the files of an open store.
+  for (const store of stores.splice(0)) store.close()
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 const folder = () => {
@@ -56,6 +59,7 @@ function roam(said: Record<string, RoamExcerpt[]>, last = 9) {
 
 function home(access?: RoamHistoryAccess) {
   const store = openLocalAgentStore(join(folder(), 'store.sqlite'))
+  stores.push(store)
   const authorize = (async () => ({
     scope: { workspaceId: WORKSPACE, accountId: 'account', runtimeNodeId: 'node' },
     assertCurrent() {},
