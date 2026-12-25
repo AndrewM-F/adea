@@ -52,6 +52,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 import { MAX_RELAY_INTENT_LIFETIME_MS } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import { defaultEffortLevel } from '../../../../../packages/types/src/harness-launch-options'
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
 import {
   octyProactiveIdempotencyKey,
@@ -179,7 +180,11 @@ export type LocalAgentOptions = Readonly<{
    * The running Pi host, local or hosted-paired; absent while none is up. `recheck` asks its
    * readiness probe again after a call it did not answer, so it reads unavailable until it does.
    */
-  host: () => (LocalHostTarget & Readonly<{ ready(): boolean; recheck?(): void }>) | undefined
+  host: () =>
+    | (LocalHostTarget &
+        Readonly<{ ready(): boolean; recheck?(): void }> &
+        Partial<Pick<PiDeviceLocalHost, 'workspaceId' | 'signedIn'>>)
+    | undefined
   /** The same host with what its provider-key calls need; absent, provider keys are unavailable. */
   keyHost?: () => PiDeviceLocalHost | undefined
   /** The host's manager: why the host is not serving, and Settings › Providers' Start. */
@@ -207,6 +212,12 @@ export type LocalAgentOptions = Readonly<{
   /** This machine's Roam. Left out, every Roam request is answered as off. */
   roam?: Pick<ReturnType<typeof createRoamRoutes>, 'handle'>
   authorizeMessaging?: (workspaceId: string) => boolean
+  /**
+   * The signed-in workspace this app is in, and its session: its chat connections belong to that
+   * account there and run only while it is signed in (adea#493). Undefined while this machine's own
+   * workspace is in use; it throws when the credential store cannot say.
+   */
+  signedInMessaging?: () => Readonly<{ workspaceId: string; sessionId: string }> | undefined
   messagingSecrets?: Parameters<typeof createMessagingConnector>[0]['secrets']
   fetchImpl?: typeof fetch
   /**
@@ -472,6 +483,14 @@ type AddressedTurnView = Readonly<{
   updatedAt: string
 }>
 
+type MessagingRosterAgent = Readonly<{ name: string; isLead: boolean }>
+
+/** How often the shell checks whose chat connections should run. */
+const MESSAGING_SCOPE_CHECK_MS = 5_000
+/** How long a signed-in workspace's agents are taken as read, and a read that failed as failed. */
+const MESSAGING_AGENTS_TTL_MS = 60_000
+const MESSAGING_AGENTS_RETRY_MS = 15_000
+
 const messagingChannel = (channel: StoredChannel) =>
   channel.idempotencyKey?.startsWith('messaging:') === true
 /** External inputs use a dedicated, local Pi conversation and a host-enforced tool boundary. */
@@ -525,6 +544,19 @@ export function createLocalAgent(options: LocalAgentOptions) {
       ? { taskWorkspaceId: workspaceId, taskWorkspaceOwnerId: principalId() }
       : {}
   const leadAgentId = () => uuidFrom(`octy-lead:${localWorkspace()}`)
+  /** The account the signed-in chat connections belong to, for the session that named it. */
+  let messagingAccount:
+    | Readonly<{ sessionId: string; workspaceId: string; principalId: string }>
+    | undefined
+  /** That workspace's agents that may answer from a chat app, as Adea last listed them. */
+  let messagingRoster:
+    | Readonly<{
+        key: string
+        readAt: number
+        state: 'ready' | 'offline' | 'refused'
+        agents: ReadonlyMap<string, MessagingRosterAgent>
+      }>
+    | undefined
 
   // ---- agents that live with a provider (#387) ------------------------------------------------
   const external = options.externalAgents
@@ -712,6 +744,33 @@ export function createLocalAgent(options: LocalAgentOptions) {
     },
   }
 
+  /**
+   * This machine's own host as it serves a signed-in workspace: that workspace's content keys come
+   * from its managers, so a host seals with the newest this machine was given. Before it was given
+   * any, and on this machine's own workspace, the key derives from the device seed.
+   */
+  const ownHostContent = (
+    workspaceId: string,
+    contentKeys?: () => Promise<readonly ContentKey[]>
+  ) => {
+    const derived = derivedHostContent(workspaceId)
+    if (!contentKeys) return derived
+    return {
+      async sealField(messageId: string, field: string, plaintext: string): Promise<ContentSeal> {
+        const [newest] = await contentKeys()
+        return newest
+          ? sealContent(newest, { workspaceId, messageId, field }, plaintext)
+          : derived.sealField(messageId, field, plaintext)
+      },
+      async openField(messageId: string, field: string, seal: ContentSeal): Promise<string> {
+        const key = (await contentKeys()).find((entry) => entry.ckv === seal.ckv)
+        return key
+          ? openContent(key, { workspaceId, messageId, field }, seal)
+          : derived.openField(messageId, field, seal)
+      },
+    }
+  }
+
   /** The content a host session seals and opens under: a direct machine's own, else derived. */
   const contentOf = (host: Pick<LocalHostSession, 'workspaceId' | 'content'>) =>
     // A directly paired machine's content key is its own; only its wraps open it here.
@@ -754,22 +813,25 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const key =
       direct !== null
         ? `direct\u0000${direct}`
-        : `local\u0000${host!.hostOrigin}\u0000${host!.pairing.controlPlaneWorkspaceId}`
+        : `local\u0000${host!.hostOrigin}\u0000${host!.pairing.controlPlaneWorkspaceId}\u0000${host!.pairing.relay.principalId}\u0000${host!.signedIn?.sessionId ?? ''}`
     let next = sessions.get(key)
     if (!next) {
       // This machine's host that moved (a restart on another port, a new pairing) is a new session.
       if (direct === null)
         for (const stale of sessions.keys())
           if (stale.startsWith('local\u0000')) sessions.delete(stale)
-      const workspaceId = host?.pairing.controlPlaneWorkspaceId
+      const hostContent =
+        host && ownHostContent(host.pairing.controlPlaneWorkspaceId, host.signedIn?.contentKeys)
       next =
         direct !== null
           ? options.direct!.open(direct)
           : openLocalHostSession(host!, {
               ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
               ...(options.now ? { now: options.now } : {}),
-              content: derivedHostContent(workspaceId!),
-            })
+              content: hostContent,
+            }).then((opened) =>
+              host!.signedIn && hostContent ? { ...opened, content: hostContent } : opened
+            )
       sessions.set(key, next)
       const opening = next
       opening.catch(() => {
@@ -811,7 +873,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
     turn: StoredLeadTurn
   ): Promise<Pick<LocalHostSession, 'workspaceId' | 'content'> | undefined> {
     if (turn.host) return sessionOf(turn).catch(() => undefined)
-    return { workspaceId: options.host()?.pairing.controlPlaneWorkspaceId ?? localWorkspace() }
+    const host = options.host()
+    if (!host) return { workspaceId: localWorkspace() }
+    const workspaceId = host.pairing.controlPlaneWorkspaceId
+    return {
+      workspaceId,
+      ...(host.signedIn ? { content: ownHostContent(workspaceId, host.signedIn.contentKeys) } : {}),
+    }
   }
 
   // ---- projections ----------------------------------------------------------------------------
@@ -892,6 +960,16 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const agentOfChannel = (channel: StoredChannel) => {
     const named = channel.agentId && channel.agentId !== leadAgentId()
     const agent = named ? store.agent(channel.agentId!) : undefined
+    // A signed-in workspace's agent is Adea's: this machine knows its name, not its row.
+    if (named && !agent && messagingChannel(channel)) {
+      const hosted = messagingRoster?.agents.get(channel.agentId!)
+      return {
+        id: channel.agentId!,
+        name: hosted?.name ?? 'Agent',
+        roleSummary: null,
+        isLead: hosted?.isLead ?? false,
+      }
+    }
     return agent
       ? { id: agent.id, name: agent.name, roleSummary: agent.roleSummary, isLead: false }
       : { id: leadAgentId(), name: 'Octy', roleSummary: null, isLead: true }
@@ -922,6 +1000,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (!options.activity) return
     try {
       const workspaceId = localWorkspace()
+      const bindingId = store
+        .channel(turn.channelId)
+        ?.idempotencyKey?.match(/^messaging:(.+)$/)?.[1]
+      const binding =
+        bindingId && (store.messagingBinding(bindingId) ?? store.messagingChannelBinding(bindingId))
+      // A signed-in workspace's chat connection answers in its chat app; it has no conversation in
+      // this machine's own workspace to open.
+      if (binding && binding.workspaceId !== workspaceId) return
       const agentId = agentOfTurn(turn, store.channel(turn.channelId))?.id
       options.activity({
         id,
@@ -1428,7 +1514,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         !binding ||
         !binding.read ||
         !binding.post ||
-        binding.workspaceId !== localWorkspace() ||
+        binding.workspaceId !== messagingScope() ||
         binding.agentId !== channel.agentId ||
         !messagingAgent(binding.agentId)
       )
@@ -2717,11 +2803,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       // agents
       if (head === 'agents') return await agentRequest(workspaceId, segments, method, request)
       if (head === 'messaging-connections') {
-        if (
-          !second ||
-          !(options.authorizeMessaging?.(workspaceId) ?? workspaceId === localWorkspace())
-        )
-          return ok(404, { code: 'not_found' })
+        if (!second || !messagingAuthorized(workspaceId)) return ok(404, { code: 'not_found' })
         if (!messaging)
           return method === 'GET'
             ? ok(200, {
@@ -3766,13 +3848,166 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   const MESSAGING_TITLES = { telegram: 'Telegram', slack: 'Slack', discord: 'Discord' } as const
 
-  const ownMessagingHostReady = (host: LocalHostSession) =>
-    host.workspaceId === localWorkspace() && host.principalId === principalId()
+  /**
+   * Whose chat connections run now. This machine's own workspace has one owner; a signed-in one is
+   * owned by the account in it, so the same workspace under another account is another owner.
+   * Undefined while that is not known: before this machine joined the workspace in this session, or
+   * when the credential store cannot say who is signed in.
+   */
+  function messagingScope(): string | undefined {
+    let current
+    try {
+      current = options.signedInMessaging?.()
+    } catch {
+      return undefined
+    }
+    if (!current) return localWorkspace()
+    const host = options.host()
+    // Only a host paired by this very session names its account. It is kept while the session
+    // lasts, so a host that restarts does not drop its connections.
+    if (host?.signedIn?.sessionId === current.sessionId && host.workspaceId === current.workspaceId)
+      messagingAccount = { ...current, principalId: host.pairing.relay.principalId }
+    return messagingAccount?.sessionId === current.sessionId &&
+      messagingAccount.workspaceId === current.workspaceId
+      ? `signed-in:${messagingAccount.principalId}:${current.workspaceId}`
+      : undefined
+  }
+
+  /** The signed-in workspace the current chat connections are in; undefined for this machine's. */
+  function messagingSignedIn() {
+    const scope = messagingScope()
+    return scope && scope !== localWorkspace() ? { ...messagingAccount!, scope } : undefined
+  }
+
+  /** Whether a request for a workspace's chat connections is for the one in use now. */
+  function messagingAuthorized(workspaceId: string): boolean {
+    const signedIn = messagingSignedIn()
+    if (signedIn && signedIn.workspaceId !== workspaceId) return false
+    return (
+      options.authorizeMessaging?.(workspaceId) ??
+      (signedIn !== undefined || workspaceId === localWorkspace())
+    )
+  }
+
+  function ownMessagingHostReady(host: LocalHostSession): Promise<boolean> | false {
+    const signedIn = messagingSignedIn()
+    if (signedIn) {
+      const own = options.host()
+      return own?.signedIn?.sessionId === signedIn.sessionId &&
+        own.workspaceId === signedIn.workspaceId &&
+        host.workspaceId === own.pairing.controlPlaneWorkspaceId &&
+        host.principalId === signedIn.principalId
+        ? messagingHostReady(host)
+        : false
+    }
+    return messagingScope() !== undefined &&
+      host.workspaceId === localWorkspace() &&
+      host.principalId === principalId()
       ? messagingHostReady(host)
       : false
+  }
 
+  /**
+   * Reads the signed-in workspace's agents from Adea: `ready` when the list is current, `refused`
+   * when Adea says this account may not read it, `offline` when Adea did not answer. Always `ready`
+   * for this machine's own workspace, whose agents are here.
+   */
+  async function readMessagingAgents(fresh = false): Promise<'ready' | 'offline' | 'refused'> {
+    const signedIn = messagingSignedIn()
+    if (!signedIn) return messagingScope() ? 'ready' : 'offline'
+    const kept = messagingRoster?.key === signedIn.scope ? messagingRoster : undefined
+    if (kept && !fresh) {
+      const age = now().getTime() - kept.readAt
+      if (age < (kept.state === 'ready' ? MESSAGING_AGENTS_TTL_MS : MESSAGING_AGENTS_RETRY_MS))
+        return kept.state
+    }
+    const keep = (
+      state: 'ready' | 'offline' | 'refused',
+      agents: ReadonlyMap<string, MessagingRosterAgent> = kept?.agents ?? new Map()
+    ) => {
+      // The account may have changed while Adea answered.
+      if (messagingScope() !== signedIn.scope) return 'offline' as const
+      messagingRoster = { key: signedIn.scope, readAt: now().getTime(), state, agents }
+      return state
+    }
+    try {
+      const cloud = options.externalAgents?.cloud()
+      if (!cloud) return keep('offline')
+      const answer = await cloud(
+        'GET',
+        `/api/v1/workspaces/${encodeURIComponent(signedIn.workspaceId)}/agents`
+      )
+      if (answer.status === 403 || answer.status === 404) return keep('refused')
+      if (answer.status !== 200 || !Array.isArray(answer.body)) return keep('offline')
+      const agents = new Map<string, MessagingRosterAgent>()
+      for (const agent of answer.body as readonly Partial<AgentSummary>[])
+        if (
+          typeof agent?.id === 'string' &&
+          typeof agent.name === 'string' &&
+          agent.lifecycleState === 'active' &&
+          !agent.external
+        )
+          agents.set(agent.id, { name: agent.name, isLead: agent.isWorkspaceLead === true })
+      const state = keep('ready', agents)
+      // An agent archived or deleted there takes its connections with it, as one of this machine's
+      // does. A workspace always lists its lead or a named agent, so an empty list removes nothing.
+      if (state === 'ready' && agents.size)
+        for (const row of [...store.messagingBindings(), ...store.messagingChannelBindings()])
+          if (row.workspaceId === signedIn.scope && !agents.has(row.agentId))
+            messaging?.revokeAgent(row.agentId)
+      return state
+    } catch {
+      return keep('offline')
+    }
+  }
+
+  /** Whether an agent may answer from a chat app now. A list not read yet decides nothing. */
   function messagingAgent(agentId: string): boolean {
-    return isActiveAgent(agentId) && !store.externalLink(agentId)
+    const signedIn = messagingSignedIn()
+    if (!signedIn) return isActiveAgent(agentId) && !store.externalLink(agentId)
+    if (messagingRoster?.key !== signedIn.scope || messagingRoster.state !== 'ready') return true
+    return messagingRoster.agents.has(agentId)
+  }
+
+  /**
+   * The workspace's default model for a chat turn that names none, as the Agent view sends it: a
+   * host refuses a turn whose Default it was left to pick. Undefined leaves the choice to the host,
+   * whose refusal then says why.
+   */
+  async function defaultMessagingModel() {
+    const workspaceId = messagingSignedIn()?.workspaceId ?? localWorkspace()
+    const { models: offered, workspaceModel } = await modelContextAt({ kind: 'local' }, workspaceId)
+    const model = offered?.find(
+      (entry) =>
+        entry.connectionRef === workspaceModel?.connectionRef &&
+        entry.providerModel === workspaceModel.providerModel
+    )
+    if (!model?.ready) return undefined
+    const picked = workspaceModel?.thinkingLevel
+    const thinkingLevel =
+      picked && model.thinkingLevels.includes(picked)
+        ? picked
+        : defaultEffortLevel('pi', model.thinkingLevels)
+    try {
+      const { selection } = await (
+        await agentModelsAt(null, workspaceId)
+      ).resolveWorkspaceModelSelection(workspaceId, {
+        role: 'lead',
+        override: {
+          connectionRef: model.connectionRef,
+          providerModel: model.providerModel,
+          ...(thinkingLevel ? { thinkingLevel } : {}),
+        },
+      })
+      return {
+        lead: {
+          selectionRef: selection.selectionRef,
+          selectionRevision: selection.selectionRevision,
+        },
+      }
+    } catch {
+      return undefined
+    }
   }
 
   async function runMessagingTurn(
@@ -3782,6 +4017,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
   ): Promise<WorkerResult> {
     if (!incoming.text || !messagingAgent(binding.agentId)) return { state: 'policy_blocked' }
     if (!options.host()?.ready()) return { state: 'offline' }
+    const listed = await readMessagingAgents()
+    signal.throwIfAborted()
+    if (listed === 'offline') return { state: 'offline' }
+    if (listed === 'refused') return { state: 'policy_blocked' }
+    if (!messagingAgent(binding.agentId)) return { state: 'policy_blocked' }
     const host = await sessionAt(null)
     if (!(await ownMessagingHostReady(host))) return { state: 'offline' }
     signal.throwIfAborted()
@@ -3812,7 +4052,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
       signal.throwIfAborted()
       if (!messagingAgent(binding.agentId) || 'refused' in admission)
         return { state: 'policy_blocked' }
-      const requested = Object.keys(admission.requested).length ? admission.requested : null
+      const named = admission.requested.requestedModelSelections
+      const defaulted = named ? undefined : await defaultMessagingModel()
+      signal.throwIfAborted()
+      if (!messagingAgent(binding.agentId)) return { state: 'policy_blocked' }
+      const choice = {
+        ...admission.requested,
+        ...(defaulted ? { requestedModelSelections: defaulted } : {}),
+      }
+      const requested = Object.keys(choice).length ? choice : null
       const stamp = iso()
       turn = store.transaction(() => {
         const existing = store.leadTurn(intentId)
@@ -3899,7 +4147,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const messaging = options.messagingSecrets
     ? createMessagingConnector({
         store,
-        workspaceId: localWorkspace,
+        workspaceId: messagingScope,
         eligible: messagingAgent,
         run: runMessagingTurn,
         secrets: options.messagingSecrets,
@@ -3907,6 +4155,41 @@ export function createLocalAgent(options: LocalAgentOptions) {
         fetchImpl: options.fetchImpl,
       })
     : undefined
+
+  // Whose connections run follows who is signed in: a change stops the earlier owner's at once and
+  // starts the new one's. A signed-in owner is known only once this machine joined the workspace,
+  // so the check repeats.
+  let messagingOwner: string | undefined
+  let messagingTimer: ReturnType<typeof setInterval> | undefined
+  function refreshMessaging() {
+    if (!messaging || !messagingTimer) return
+    try {
+      const owner = messagingScope()
+      if (owner === messagingOwner) return
+      messagingOwner = owner
+      messaging.stopAll()
+      messaging.start()
+    } catch {
+      // The store cannot be read now; nothing runs until it can.
+      messagingOwner = undefined
+      messaging.stopAll()
+    }
+  }
+  const messagingService = messaging && {
+    ...messaging,
+    start() {
+      messagingTimer ??= setInterval(refreshMessaging, MESSAGING_SCOPE_CHECK_MS)
+      ;(messagingTimer as { unref?: () => void }).unref?.()
+      messagingOwner = messagingScope()
+      messaging.start()
+    },
+    refresh: refreshMessaging,
+    close() {
+      clearInterval(messagingTimer)
+      messagingTimer = undefined
+      messaging.close()
+    },
+  }
 
   async function messagingRequest(
     workspaceId: string,
@@ -3921,6 +4204,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         // Every provider runs through the same Pi host, so each is available on the same terms;
         // one provider's failure never makes another unavailable.
         const ready =
+          (await readMessagingAgents()) === 'ready' &&
           messagingAgent(agentId) &&
           Boolean(options.host()?.ready()) &&
           (await sessionAt(null)
@@ -3943,14 +4227,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
         )
           return ok(400, { code: 'invalid_request' })
         if (
+          (await readMessagingAgents(true)) !== 'ready' ||
           !options.host()?.ready() ||
           !(await sessionAt(null)
             .then(ownMessagingHostReady)
             .catch(() => false))
         )
           return ok(409, { code: 'messaging_host_unsupported' })
-        const authorized = () =>
-          options.authorizeMessaging?.(workspaceId) ?? workspaceId === localWorkspace()
+        const authorized = () => messagingAuthorized(workspaceId)
         if (provider !== 'telegram')
           return ok(
             201,
@@ -3966,22 +4250,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
           )
         return ok(
           201,
-          await messaging!.connect(
-            agentId,
-            input.token.trim(),
-            () => options.authorizeMessaging?.(workspaceId) ?? workspaceId === localWorkspace()
+          await messaging!.connect(agentId, input.token.trim(), () =>
+            messagingAuthorized(workspaceId)
           )
         )
       }
       if (length === 3 && id && method === 'POST')
-        return ok(
-          201,
-          await messaging!.renew(
-            agentId,
-            id,
-            () => options.authorizeMessaging?.(workspaceId) ?? workspaceId === localWorkspace()
-          )
-        )
+        return ok(201, await messaging!.renew(agentId, id, () => messagingAuthorized(workspaceId)))
       if (length === 3 && id && method === 'DELETE') {
         messaging!.revoke(agentId, id)
         return ok(204, null)
@@ -4029,7 +4304,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     externalAgents: external,
     /** Links this machine carries for signed-in workspaces (the window posts their answers). */
     signedInExternalAgents: signedInExternal,
-    messaging,
+    messaging: messagingService,
   }
 }
 

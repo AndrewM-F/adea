@@ -77,6 +77,32 @@ test('a picked scene draws behind Home', async () => {
   expect(document.querySelector('img')?.getAttribute('src')).toBe('/home/rainy-studio.webp')
 })
 
+const sources = () => [...document.querySelectorAll('img')].map((img) => img.getAttribute('src'))
+
+test('a scene that cannot be downloaded keeps its still, says so, and loads once back online', async () => {
+  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(sceneSettings))
+  dispose = render(() => <HomeView widgets={[]} />, document.body)
+  await settle()
+  expect(sources()).toEqual(['/home/rainy-studio.webp', '/home/rainy-studio-still.webp'])
+  document.querySelector('img')!.dispatchEvent(new Event('error'))
+  await settle()
+  expect(sources()).toEqual(['/home/rainy-studio-still.webp'])
+  // The pick is kept, so the scene comes back by itself.
+  expect(JSON.parse(localStorage.getItem(HOME_SETTINGS_STORAGE_KEY)!).background).toBe('catalog')
+  window.dispatchEvent(new Event('online'))
+  await settle()
+  expect(sources()).toEqual(['/home/rainy-studio.webp', '/home/rainy-studio-still.webp'])
+})
+
+test('every scene has its loop and its still in the web app', async () => {
+  const { homeCatalog } = await import('../../src/home-catalog')
+  for (const entry of homeCatalog)
+    for (const path of [entry.src, entry.still])
+      expect(
+        await Bun.file(new URL(`../../../../apps/web/public${path}`, import.meta.url)).exists()
+      ).toBe(true)
+})
+
 test('on a scene the header sits on a frosted card in the card text color, not bare over the art', async () => {
   localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(sceneSettings))
   dispose = render(() => <HomeView widgets={[]} />, document.body)

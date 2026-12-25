@@ -1,5 +1,5 @@
 import type { ApiAgentPresentationInput, ApiAgentProjectInput } from '@adea-ai/api-client'
-import { isRecord } from './control-plane-client'
+import { isRecord } from './is-record'
 
 // Fail closed: unknown keys, missing or malformed revisions, and empty edits never reach the
 // database. The database re-checks the revision under the Agent row lock.

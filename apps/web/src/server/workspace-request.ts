@@ -7,15 +7,12 @@ import {
   type WorkspaceSceneId,
   type WorkspaceUpdate,
 } from '@adea-ai/types'
+import { isRecord } from './is-record'
 
 const WORKSPACE_NAME_LIMIT = 80
 const EMOJI_PATTERN = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator})/u
 
 export type ParsedWorkspaceUpdate = Readonly<{ expectedVersion: number; update: WorkspaceUpdate }>
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function graphemeCount(value: string): number {
   return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)].length

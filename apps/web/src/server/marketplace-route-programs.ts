@@ -4,7 +4,7 @@
  */
 import { controlPlaneScopeResolver } from './control-plane-scope'
 import { provideRequestDatabase } from './database'
-import { RequestDatabase } from './effect/database'
+import { RequestDatabase, requestDatabaseClient } from './effect/database'
 import {
   RequestAuthority,
   requestPrincipalEffect,
@@ -27,44 +27,67 @@ import {
   MarketplaceRouteProxyFailed,
   MarketplaceRouteUnauthenticated,
   guardMarketplaceRoute,
-  isRecord,
   readMarketplaceJson,
 } from './marketplace-route'
+import { isRecord } from './is-record'
+import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceStreamResponse } from './workspace-response'
 import { Effect } from 'effect'
+
+/** The desktop guard, then the principal, then the body: the order every one of these routes uses. */
+const marketplaceCaller = (request: Request) =>
+  Effect.gen(function* () {
+    yield* guardMarketplaceRoute(request)
+    const authority = yield* RequestAuthority
+    const { client } = yield* RequestDatabase
+    const database = yield* client
+    const resolution = yield* requestPrincipalEffect(authority, request, {
+      createTemporary: true,
+      database,
+    })
+    if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
+    const body = yield* readMarketplaceJson(request)
+    return { body, client, resolution }
+  })
+
+const bodyWorkspaceId = (body: unknown) => {
+  const workspaceId = isRecord(body) && typeof body.workspaceId === 'string' ? body.workspaceId : ''
+  return !workspaceId || workspaceId.length > 256
+    ? Effect.fail(new MarketplaceRouteInvalidRequest())
+    : Effect.succeed(workspaceId)
+}
+
+const authorizeMarketplace = (
+  resolution: WorkspacePrincipalResolution,
+  permission: 'workspace.read' | 'workspace.update',
+  workspaceId: string
+) =>
+  Effect.gen(function* () {
+    const authority = yield* RequestAuthority
+    const database = yield* requestDatabaseClient
+    const authorization = yield* requestAuthorizationEffect(
+      authority,
+      resolution.principal,
+      permission,
+      workspaceId,
+      { database }
+    )
+    if (!authorization.allowed) return yield* Effect.fail(new MarketplaceRouteForbidden())
+  })
 
 export function marketplaceCatalogProgram(
   request: Request
 ): Effect.Effect<Response, MarketplaceRouteFailure, RequestAuthority> {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      yield* guardMarketplaceRoute(request)
-      const authority = yield* RequestAuthority
-      const { client } = yield* RequestDatabase
-      const database = yield* client
-      const resolution = yield* requestPrincipalEffect(authority, request, {
-        createTemporary: true,
-        database,
-      })
-      if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
-      const body = yield* readMarketplaceJson(request)
-      const workspaceId =
-        isRecord(body) && typeof body.workspaceId === 'string' ? body.workspaceId : ''
-      if (!workspaceId || workspaceId.length > 256)
-        return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
+      const { body, client, resolution } = yield* marketplaceCaller(request)
+      const workspaceId = yield* bodyWorkspaceId(body)
       // The page reads installations from a Control Plane before `installations/list`.
       const page = isRecord(body) ? marketplaceInstallationsPage(body) : null
       const knownCatalogId = isRecord(body) ? marketplaceKnownCatalogId(body) : null
       if (!page || knownCatalogId === null)
         return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
-      const authorization = yield* requestAuthorizationEffect(
-        authority,
-        resolution.principal,
-        'workspace.read',
-        workspaceId,
-        { database }
-      )
-      if (!authorization.allowed) return yield* Effect.fail(new MarketplaceRouteForbidden())
+      yield* authorizeMarketplace(resolution, 'workspace.read', workspaceId)
       const ifNoneMatch = catalogIfNoneMatch(request)
       return yield* marketplaceProxyStep(
         Effect.gen(function* () {
@@ -108,30 +131,11 @@ export function marketplaceInstallationsListProgram(
 ): Effect.Effect<Response, MarketplaceRouteFailure, RequestAuthority> {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      yield* guardMarketplaceRoute(request)
-      const authority = yield* RequestAuthority
-      const { client } = yield* RequestDatabase
-      const database = yield* client
-      const resolution = yield* requestPrincipalEffect(authority, request, {
-        createTemporary: true,
-        database,
-      })
-      if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
-      const body = yield* readMarketplaceJson(request)
-      const workspaceId =
-        isRecord(body) && typeof body.workspaceId === 'string' ? body.workspaceId : ''
-      if (!workspaceId || workspaceId.length > 256)
-        return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
+      const { body, client, resolution } = yield* marketplaceCaller(request)
+      const workspaceId = yield* bodyWorkspaceId(body)
       const page = isRecord(body) ? marketplaceInstallationsPage(body) : null
       if (!page) return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
-      const authorization = yield* requestAuthorizationEffect(
-        authority,
-        resolution.principal,
-        'workspace.read',
-        workspaceId,
-        { database }
-      )
-      if (!authorization.allowed) return yield* Effect.fail(new MarketplaceRouteForbidden())
+      yield* authorizeMarketplace(resolution, 'workspace.read', workspaceId)
       return yield* marketplaceProxyStep(
         Effect.gen(function* () {
           const response = yield* proxyMarketplaceInstallationsEffect(
@@ -195,26 +199,10 @@ export function marketplaceInstallProgram(
 ): Effect.Effect<Response, MarketplaceRouteFailure, RequestAuthority> {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      yield* guardMarketplaceRoute(request)
-      const authority = yield* RequestAuthority
-      const { client } = yield* RequestDatabase
-      const database = yield* client
-      const resolution = yield* requestPrincipalEffect(authority, request, {
-        createTemporary: true,
-        database,
-      })
-      if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
-      const body = yield* readMarketplaceJson(request)
+      const { body, client, resolution } = yield* marketplaceCaller(request)
       if (!isInstallInput(body)) return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
       const workspaceId = body.workspaceIdentity.workspaceId
-      const authorization = yield* requestAuthorizationEffect(
-        authority,
-        resolution.principal,
-        'workspace.update',
-        workspaceId,
-        { database }
-      )
-      if (!authorization.allowed) return yield* Effect.fail(new MarketplaceRouteForbidden())
+      yield* authorizeMarketplace(resolution, 'workspace.update', workspaceId)
       return yield* marketplaceProxyStep(
         Effect.gen(function* () {
           const response = yield* proxyMarketplaceInstallEffect(

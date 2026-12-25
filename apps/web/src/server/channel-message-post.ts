@@ -201,6 +201,28 @@ export function postChannelMessage(
             return workspaceJsonResponse(payload, resolution, request, { status: 201 })
           })
         }
+        // What every message carries, whichever store call takes it.
+        const content = {
+          ...(Array.isArray(body.artifactIds) ? { artifactIds: body.artifactIds as string[] } : {}),
+          ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
+          ...(hasBodySealed
+            ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
+            : {}),
+        }
+        // What a message that is not a lead turn may also point at.
+        const links = {
+          ...(typeof body.executionRef === 'string' ? { executionRef: body.executionRef } : {}),
+          ...(typeof body.externalSessionRef === 'string'
+            ? { externalSessionRef: body.externalSessionRef }
+            : {}),
+          ...(isConversationUuid(body.replyToMessageId)
+            ? { replyToMessageId: body.replyToMessageId }
+            : {}),
+          ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
+          ...(isConversationUuid(body.threadRootMessageId)
+            ? { threadRootMessageId: body.threadRootMessageId }
+            : {}),
+        }
         if (channel.kind === 'group') {
           // ONE shared transaction/fence: the current admission/grant check and
           // the actual message/turn write commit together, so a revocation
@@ -219,16 +241,7 @@ export function postChannelMessage(
                 resolution.principal,
                 {
                   lead: {
-                    ...(Array.isArray(body.artifactIds)
-                      ? { artifactIds: body.artifactIds as string[] }
-                      : {}),
-                    ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-                    ...(hasBodySealed
-                      ? {
-                          id: body.messageId as string,
-                          bodySealed: body.bodySealed as SealedMessageBody,
-                        }
-                      : {}),
+                    ...content,
                     idempotencyKey,
                     // SAME explicit lead/child choices and payer as the non-group lead path:
                     // parsed strictly above, forwarded verbatim, never defaulted.
@@ -254,32 +267,11 @@ export function postChannelMessage(
                   resolution.principal,
                   {
                     message: {
-                      ...(Array.isArray(body.artifactIds)
-                        ? { artifactIds: body.artifactIds as string[] }
-                        : {}),
-                      ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-                      ...(hasBodySealed
-                        ? {
-                            id: body.messageId as string,
-                            bodySealed: body.bodySealed as SealedMessageBody,
-                          }
-                        : {}),
-                      ...(typeof body.executionRef === 'string'
-                        ? { executionRef: body.executionRef }
-                        : {}),
-                      ...(typeof body.externalSessionRef === 'string'
-                        ? { externalSessionRef: body.externalSessionRef }
-                        : {}),
+                      ...content,
+                      ...links,
                       idempotencyKey,
                       ...(groupAddressRequest ? { groupAddressRequest } : {}),
                       mentions: mentions as never,
-                      ...(isConversationUuid(body.replyToMessageId)
-                        ? { replyToMessageId: body.replyToMessageId }
-                        : {}),
-                      ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
-                      ...(isConversationUuid(body.threadRootMessageId)
-                        ? { threadRootMessageId: body.threadRootMessageId }
-                        : {}),
                     },
                     mode: 'direct',
                   }
@@ -317,16 +309,7 @@ export function postChannelMessage(
               channelId,
               resolution.principal,
               {
-                ...(Array.isArray(body.artifactIds)
-                  ? { artifactIds: body.artifactIds as string[] }
-                  : {}),
-                ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-                ...(hasBodySealed
-                  ? {
-                      id: body.messageId as string,
-                      bodySealed: body.bodySealed as SealedMessageBody,
-                    }
-                  : {}),
+                ...content,
                 ...(handoffTarget ? { handoffTarget } : {}),
                 idempotencyKey,
                 ...(requestedModelSelections ? { requestedModelSelections } : {}),
@@ -341,30 +324,11 @@ export function postChannelMessage(
         return yield* workspaceRouteCommandStep(resolution, async () => {
           const payload: ApiMessageResponse = {
             message: await createMessage(db, workspaceId, channelId, resolution.principal, {
-              ...(Array.isArray(body.artifactIds)
-                ? { artifactIds: body.artifactIds as string[] }
-                : {}),
-              ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-              ...(hasBodySealed
-                ? {
-                    id: body.messageId as string,
-                    bodySealed: body.bodySealed as SealedMessageBody,
-                  }
-                : {}),
-              ...(typeof body.executionRef === 'string' ? { executionRef: body.executionRef } : {}),
-              ...(typeof body.externalSessionRef === 'string'
-                ? { externalSessionRef: body.externalSessionRef }
-                : {}),
+              ...content,
+              ...links,
               idempotencyKey,
               mentions: mentions as never,
-              ...(isConversationUuid(body.replyToMessageId)
-                ? { replyToMessageId: body.replyToMessageId }
-                : {}),
               sender: resolution.principal,
-              ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
-              ...(isConversationUuid(body.threadRootMessageId)
-                ? { threadRootMessageId: body.threadRootMessageId }
-                : {}),
             }),
           }
           return workspaceJsonResponse(payload, resolution, request, { status: 201 })

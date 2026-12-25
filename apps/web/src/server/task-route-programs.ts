@@ -5,13 +5,8 @@ import { createTask, listTasksForUser } from '@adea-ai/db'
 import { Effect } from 'effect'
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
-import {
-  admitTaskRoute,
-  commandStep,
-  invalidTaskRequest,
-  isUuid,
-  readTaskCommand,
-} from './task-request'
+import { invalidTaskRequest, isUuid, readTaskCommand } from './task-request'
+import { admitWorkspaceRoute, workspaceRouteCommandStep } from './effect/workspace-route'
 import { workspaceJsonResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
 import { WorkspaceRouteInvalidRequest } from './effect/error-catalogue'
@@ -25,7 +20,7 @@ export function taskListProgram(
   return provideRequestDatabase(
     Effect.gen(function* () {
       const { workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitTaskRoute(request, 'workspace.read', workspaceId)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
       const database = yield* RequestDatabase
       const tasks = yield* database.use((db) =>
         listTasksForUser(db, workspaceId, resolution.principal)
@@ -45,7 +40,7 @@ export function taskCreateProgram(
     Effect.gen(function* () {
       const { workspaceId } = yield* Effect.promise(async () => params)
       const database = yield* RequestDatabase
-      const resolution = yield* admitTaskRoute(request, 'workspace.update', workspaceId)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
       const command = readTaskCommand(request, false)
       const body = yield* Effect.tryPromise({
         try: () => readJsonRequest(request),
@@ -109,10 +104,10 @@ export function taskCreateProgram(
       )
         return yield* invalidTaskRequest
       const db = yield* database.client
-      const task = yield* commandStep(resolution, () =>
+      const task = yield* workspaceRouteCommandStep(resolution, () =>
         createTask(db, workspaceId, resolution.principal, input, command)
       )
-      return yield* commandStep(resolution, () =>
+      return yield* workspaceRouteCommandStep(resolution, () =>
         workspaceJsonResponse({ task }, resolution, request, { status: 201 })
       )
     })

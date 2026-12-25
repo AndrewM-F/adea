@@ -133,16 +133,16 @@ export function frameResponse(
 /**
  * Lets an app's frame read Adea's modules, styles and fonts and its own files. The frame's origin
  * is opaque, so it fetches them with `Origin: null` and the browser needs this header to use them.
- * Documents never get it: a frame cannot read Adea's pages.
+ * Documents never get it: a frame cannot read Adea's pages. Every answer says it varies by origin,
+ * or the browser would hand the frame the copy Adea's own page cached without the header.
  */
 export function allowOpaqueFrame(request: Request, response: Response): Response {
-  if (request.headers.get('origin') !== 'null') return response
   if (request.method !== 'GET' && request.method !== 'HEAD') return response
   const type = response.headers.get('content-type') ?? ''
   if (type.startsWith('text/html')) return response
   const headers = new Headers(response.headers)
-  headers.set('access-control-allow-origin', '*')
   headers.append('vary', 'origin')
+  if (request.headers.get('origin') === 'null') headers.set('access-control-allow-origin', '*')
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

@@ -87,7 +87,7 @@ function problem(provider: MessagingProvider, cause: unknown) {
     case 'public_bot':
       return 'Turn off Public Bot for this application, then try again.'
     case 'binding_conflict':
-      return 'This agent or bot is already paired, or all connection slots are in use.'
+      return 'This agent or bot is already paired, here or in another workspace on this computer, or all connection slots are in use.'
     case 'messaging_host_unsupported':
       return `Octy’s Pi host on this computer does not support ${name} yet.`
     default:

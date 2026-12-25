@@ -303,6 +303,45 @@ export function createIndexedDbSyncIndex(
     return opening
   }
 
+  /** Moves the log to a newer cursor in one transaction; an older cursor changes nothing. */
+  const advance = async (
+    stores: string[],
+    update: Readonly<{ cursor: number; hlc?: MetaRow['hlc']; syncedAt?: MetaRow['syncedAt'] }>,
+    write: (transaction: IDBTransaction, row: MetaRow) => void
+  ): Promise<void> => {
+    const db = await database()
+    const transaction = db.transaction(stores, 'readwrite')
+    const commit = finished(transaction)
+    let refused = false
+    // Requests chain in callbacks: an await between them would let the transaction close.
+    const read = transaction.objectStore(META_STORE).get('log')
+    read.addEventListener('success', () => {
+      const row: MetaRow = (read.result as MetaRow | undefined) ?? {
+        key: 'log',
+        cursor: 0,
+        nextOrder: 1,
+      }
+      if (update.cursor < row.cursor) {
+        refused = true
+        transaction.abort()
+        return
+      }
+      write(transaction, row)
+      transaction.objectStore(META_STORE).put({
+        ...row,
+        cursor: update.cursor,
+        ...((update.hlc ?? row.hlc) ? { hlc: update.hlc ?? row.hlc } : {}),
+        ...((update.syncedAt ?? row.syncedAt) ? { syncedAt: update.syncedAt ?? row.syncedAt } : {}),
+      } satisfies MetaRow)
+    })
+    try {
+      await commit
+    } catch (error) {
+      if (refused) throw new DeviceSyncIndexError('SYNC_INDEX_ROLLED_BACK')
+      throw error
+    }
+  }
+
   return {
     log: {
       async cursor() {
@@ -327,60 +366,14 @@ export function createIndexedDbSyncIndex(
           ...(row.syncedAt ? { syncedAt: row.syncedAt } : {}),
         }
       },
-      async append(update) {
-        const db = await database()
-        const transaction = db.transaction([LOG_STORE, META_STORE], 'readwrite')
-        const commit = finished(transaction)
-        let refused = false
-        // Requests chain in callbacks: an await between them would let the transaction close.
-        const read = transaction.objectStore(META_STORE).get('log')
-        read.addEventListener('success', () => {
-          const row: MetaRow = (read.result as MetaRow | undefined) ?? {
-            key: 'log',
-            cursor: 0,
-            nextOrder: 1,
-          }
-          if (update.cursor < row.cursor) {
-            refused = true
-            transaction.abort()
-            return
-          }
+      append: (update) =>
+        advance([LOG_STORE, META_STORE], update, (transaction, row) => {
           const store = transaction.objectStore(LOG_STORE)
           for (const entry of update.entries)
             if (entry.seq > row.cursor && entry.seq <= update.cursor) store.put(entry)
-          transaction.objectStore(META_STORE).put({
-            ...row,
-            cursor: update.cursor,
-            ...((update.hlc ?? row.hlc) ? { hlc: update.hlc ?? row.hlc } : {}),
-            ...((update.syncedAt ?? row.syncedAt)
-              ? { syncedAt: update.syncedAt ?? row.syncedAt }
-              : {}),
-          } satisfies MetaRow)
-        })
-        try {
-          await commit
-        } catch (error) {
-          if (refused) throw new DeviceSyncIndexError('SYNC_INDEX_ROLLED_BACK')
-          throw error
-        }
-      },
-      async rebase(update) {
-        const db = await database()
-        const transaction = db.transaction([LOG_STORE, META_STORE, BASE_STORE], 'readwrite')
-        const commit = finished(transaction)
-        let refused = false
-        const read = transaction.objectStore(META_STORE).get('log')
-        read.addEventListener('success', () => {
-          const row: MetaRow = (read.result as MetaRow | undefined) ?? {
-            key: 'log',
-            cursor: 0,
-            nextOrder: 1,
-          }
-          if (update.cursor < row.cursor) {
-            refused = true
-            transaction.abort()
-            return
-          }
+        }),
+      rebase: (update) =>
+        advance([LOG_STORE, META_STORE, BASE_STORE], update, (transaction) => {
           const from = update.base.checkpoint.throughSeq
           const store = transaction.objectStore(LOG_STORE)
           store.clear()
@@ -391,22 +384,7 @@ export function createIndexedDbSyncIndex(
             checkpoint: update.base.checkpoint,
             parts: update.base.parts.map(copyBytes),
           } satisfies BaseRow)
-          transaction.objectStore(META_STORE).put({
-            ...row,
-            cursor: update.cursor,
-            ...((update.hlc ?? row.hlc) ? { hlc: update.hlc ?? row.hlc } : {}),
-            ...((update.syncedAt ?? row.syncedAt)
-              ? { syncedAt: update.syncedAt ?? row.syncedAt }
-              : {}),
-          } satisfies MetaRow)
-        })
-        try {
-          await commit
-        } catch (error) {
-          if (refused) throw new DeviceSyncIndexError('SYNC_INDEX_ROLLED_BACK')
-          throw error
-        }
-      },
+        }),
     },
     outbox: {
       async list() {

@@ -63,6 +63,7 @@ import {
   type PiHostState,
 } from './host'
 import { hostContentKeyWrapsPath, keepHostContentKeyWraps } from './host-content-keys'
+import { keptSyncContentKeys } from './sync/content-keys'
 import { reapStalePiHost } from './stale-host'
 import { deriveOctyIdentityKey, derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
@@ -1175,6 +1176,17 @@ export function createPiDeviceManager(
         identity,
         ready: () => host.ready(),
         recheck: () => host.recheck(),
+        signedIn: Object.freeze({
+          sessionId: session.sessionId,
+          contentKeys: async () =>
+            (await keptSyncContentKeys({
+              ...keyringInput,
+              recipientKeyId: [...(await ownKeys)][0]!,
+              keyringStatePath,
+              headers: () => desktopHeaders(keyringInput),
+              wrapsPath: hostContentKeyWrapsPath(options.dataDir, pairing),
+            })?.()) ?? [],
+        }),
       }),
       host,
       state: hostState,

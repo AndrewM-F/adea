@@ -8,6 +8,13 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import {
+  generateContentKey,
+  importContentKey,
+  wrapContentKey,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
+
+import { signLocalKeyring } from '../shell/src/local-agent/host-session'
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { type PiHostState, startPiHost } from '../shell/src/pi-device/host'
@@ -480,4 +487,149 @@ live('a durable lead turn on the real Pi host, with no account', () => {
     },
     60_000
   )
+})
+
+// adea#493: a host paired for a signed-in workspace serves another Control Plane workspace, as
+// another principal, under a content key a manager made (never derived from this device).
+live('a chat-app turn for a signed-in workspace on the real Pi host', () => {
+  const HOSTED = '0b0e7c5a-6f0e-4a55-8f5e-2f1f5f7c1a11'
+  const AGENT = 'agent-hosted'
+  let dir = ''
+  let stop = () => {}
+  let agent: ReturnType<typeof createLocalAgent>
+  let session: string | undefined = 'session-1'
+  const telegram = telegramFixture()
+  const asked: string[] = []
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'local-agent-live-hosted-'))
+    copyFileSync(bundle!, join(dir, 'pi-host.js'))
+    writeFileSync(join(dir, 'fake.js'), fakeModelProviderSource(API_KEY))
+    const wrapper = "import './fake.js'\nawait import('./pi-host.js')\n"
+    writeFileSync(join(dir, 'wrapper.js'), wrapper)
+    const seeded = () => {
+      const seed = randomBytes(32)
+      const identity = derivePiDeviceIdentity(seed)
+      return { identity, pairing: deriveLocalPiDevicePairing(seed, identity) }
+    }
+    const device = seeded()
+    const { identity, pairing } = seeded()
+    const { keyring, primary } = await signLocalKeyring({ identity, pairing })
+    const contentKey = await generateContentKey(2)
+    const kept = await importContentKey(2, contentKey.raw)
+    const wrapsFile = join(dir, 'wraps.json')
+    const wrap = await wrapContentKey({
+      contentKey,
+      keyring,
+      recipientKeyId: primary.keyId,
+      signer: primary,
+      now: new Date(),
+    })
+    writeFileSync(wrapsFile, JSON.stringify({ wraps: [wrap] }), { mode: 0o600 })
+    const host = startPiHost({
+      bundle: {
+        path: join(dir, 'wrapper.js'),
+        sha256: createHash('sha256').update(wrapper).digest('hex'),
+      },
+      dataDir: join(dir, 'data'),
+      keyringHeadFile: join(dir, 'desktop-keyring-head.json'),
+      contentKeyWrapsFile: wrapsFile,
+      port: PORT + 1,
+      pairing,
+      identity,
+    })
+    stop = () => host.stop()
+    for (let tries = 0; tries < 80 && !host.ready(); tries += 1) await Bun.sleep(500)
+    if (!host.ready()) throw new Error('Pi host did not become ready')
+    const running = {
+      workspaceId: HOSTED,
+      hostOrigin: `http://127.0.0.1:${PORT + 1}`,
+      pairing,
+      identity,
+      ready: () => host.ready(),
+      recheck: () => host.recheck(),
+      signedIn: { sessionId: 'session-1', contentKeys: async () => [kept] },
+    }
+    agent = createLocalAgent({
+      store: openLocalAgentStore(':memory:'),
+      scope: () => device,
+      host: () => running,
+      keyHost: () => running,
+      messagingSecrets: telegram.secrets,
+      signedInMessaging: () =>
+        session === undefined ? undefined : { workspaceId: HOSTED, sessionId: session },
+      authorizeMessaging: (id) => id === HOSTED,
+      externalAgents: {
+        cloud: () => async (method, path) => {
+          asked.push(`${method} ${path}`)
+          return {
+            status: 200,
+            body: [{ id: AGENT, name: 'Channel Agent', lifecycleState: 'active' }],
+          }
+        },
+        secrets: { get: () => undefined, set: () => {}, delete: () => {} },
+      },
+      fetchImpl: telegram.fetchImpl,
+    })
+    agent.messaging!.start()
+  }, 60_000)
+
+  afterAll(() => {
+    agent?.messaging?.close()
+    stop()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('answers once through the chosen agent, and signing out stops it', async () => {
+    const request = async (method: string, path: string, body?: unknown) =>
+      (await agent.request({ method, path, ...(body === undefined ? {} : { body }) })) as {
+        status: number
+        body: any
+      }
+    const key = await request('POST', `/workspaces/${HOSTED}/provider-keys`, {
+      provider: 'openai',
+      idempotencyKey: 'live-hosted-key-0001',
+      secret: API_KEY,
+    })
+    expect(key.status).toBe(201)
+    const models = (method: string, input: unknown) =>
+      agent.invoke('models', method, [HOSTED, input]) as Promise<any>
+    const { connection } = await models('createModelConnection', {
+      credentialRef: key.body.connection.credentialId,
+      credentialRevision: key.body.connection.revision,
+      idempotencyKey: 'live-hosted-conn-0001',
+    })
+    const choice = { connectionRef: connection.connectionRef, providerModel: 'gpt-5' }
+    await models('setWorkspaceModelDefaults', {
+      expectedRevision: 0,
+      lead: choice,
+      child: choice,
+      direct: choice,
+      idempotencyKey: 'live-hosted-defaults-0001',
+    })
+
+    const path = `/v1/workspaces/${HOSTED}/messaging-connections/${AGENT}`
+    const connected = await request('POST', path, { provider: 'telegram', token: telegram.token })
+    expect(connected.status).toBe(201)
+    const code = new URL(connected.body.link).searchParams.get('start')
+    telegram.send(1, 1, 77, `/start ${code}`)
+    telegram.send(2, 2, 77, 'Hello from Telegram')
+    telegram.send(3, 2, 77, 'Hello from Telegram')
+    const deadline = Date.now() + 30_000
+    while (telegram.replies.length < 1 && Date.now() < deadline) await Bun.sleep(100)
+    await Bun.sleep(500)
+    expect(telegram.replies).toEqual([2])
+    expect((await request('GET', path)).body).toMatchObject({
+      bindings: [{ activity: 'ready', paired: true }],
+    })
+    // Adea was asked which agents the workspace has, and told nothing else.
+    expect(new Set(asked)).toEqual(new Set([`GET /api/v1/workspaces/${HOSTED}/agents`]))
+
+    session = undefined
+    agent.messaging!.refresh()
+    telegram.send(4, 3, 77, 'After signing out')
+    await Bun.sleep(1_000)
+    expect(telegram.replyAttempts).toEqual([2])
+    expect(telegram.acknowledgedOffset).toBeLessThanOrEqual(4)
+  }, 60_000)
 })

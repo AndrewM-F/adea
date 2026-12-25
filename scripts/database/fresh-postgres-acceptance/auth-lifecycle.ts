@@ -3,13 +3,11 @@ import { randomUUID } from 'node:crypto'
 import type { createDatabase } from '../../../packages/db/src/connection'
 type ProviderSql = ReturnType<typeof createDatabase>['client']
 
-import {
-  createBetterAuthServerAdapter,
-  handleBetterAuthRequest,
-} from '../../../packages/auth/src/better-auth-server'
+import { createBetterAuthServerAdapter } from '../../../packages/auth/src/better-auth-server'
 import type { createRecordingAuthDelivery } from '../../../packages/auth/src/delivery'
 import { createBetterAuthService } from '../../../packages/auth/src/server'
 import {
+  authRequester,
   runAuthLifecycleRecovery,
   type AuthLifecycleRecoveryReceipt,
   type AuthLifecycleStore,
@@ -41,32 +39,7 @@ export async function runFreshAuthAcceptance(
   const adapter = (cookie: string) =>
     createBetterAuthServerAdapter(service.auth, new Headers({ cookie, origin }))
 
-  async function request(
-    path: string,
-    body?: Record<string, unknown>,
-    cookie = '',
-    requestOrigin: string | null = origin
-  ) {
-    const method = body === undefined ? 'GET' : 'POST'
-    const headers = new Headers()
-    if (requestOrigin !== null) headers.set('origin', requestOrigin)
-    if (cookie) headers.set('cookie', cookie)
-    if (body !== undefined) headers.set('content-type', 'application/json')
-    const response = await handleBetterAuthRequest(
-      service.auth,
-      method,
-      new Request(`${origin}/api/auth${path}`, {
-        method,
-        headers,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-      service.config
-    )
-    assert.equal(response.headers.get('cache-control'), 'no-store')
-    assert.equal(response.headers.get('pragma'), 'no-cache')
-    assert.equal(response.headers.get('expires'), '0')
-    return response
-  }
+  const request = authRequester(service, origin)
   async function sessionCount() {
     const result = await providerSql<
       { count: number }[]

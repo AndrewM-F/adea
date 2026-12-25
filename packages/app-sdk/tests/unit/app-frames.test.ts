@@ -124,6 +124,30 @@ describe('frame bridge', () => {
     close()
   })
 
+  test('a picture reaches the window clipboard only with the grant', async () => {
+    const copied: Blob[] = []
+    const windowHost = (allowed: boolean) =>
+      createAppHost({
+        app: { id: 'dev.example.notes', name: 'Notes' },
+        granted: () => allowed,
+        clipboard: {
+          readText: async () => '',
+          writeText: async () => {},
+          writeImage: async (png) => void copied.push(png),
+        },
+      })
+    const png = new Blob(['png'], { type: 'image/png' })
+    const { frame, close } = bridged(windowHost(true), ['clipboard-write'])
+    await frame.clipboard.writeImage(png)
+    expect(copied.map((blob) => blob.type)).toEqual(['image/png'])
+    expect(await copied[0]!.text()).toBe('png')
+    close()
+    const ungranted = bridged(windowHost(false), ['clipboard-write'])
+    await expect(ungranted.frame.clipboard.writeImage(png)).rejects.toThrow()
+    expect(copied).toHaveLength(1)
+    ungranted.close()
+  })
+
   test('unknown calls and non-web links are refused', async () => {
     const opened: string[] = []
     const handlers = frameCallHandlers(

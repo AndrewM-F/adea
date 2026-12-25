@@ -176,6 +176,36 @@ export function assertRefusedWith(
   )
 }
 
+/** Sends one service's auth requests, from its trusted origin unless a call names another. */
+export function authRequester(service: AuthLifecycleRecoveryService, origin: string) {
+  return async (
+    path: string,
+    body?: Record<string, unknown>,
+    cookie = '',
+    requestOrigin: string | null = origin
+  ) => {
+    const method = body === undefined ? 'GET' : 'POST'
+    const headers = new Headers()
+    if (requestOrigin !== null) headers.set('origin', requestOrigin)
+    if (cookie) headers.set('cookie', cookie)
+    if (body !== undefined) headers.set('content-type', 'application/json')
+    const response = await handleBetterAuthRequest(
+      service.auth,
+      method,
+      new Request(`${origin}/api/auth${path}`, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+      service.config
+    )
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(response.headers.get('pragma'), 'no-cache')
+    assert.equal(response.headers.get('expires'), '0')
+    return response
+  }
+}
+
 /**
  * The failure-recovery journey. It uses synthetic accounts only and never
  * touches a real mail transport.
@@ -188,29 +218,7 @@ export async function runAuthLifecycleRecovery(
   const password = 'synthetic recovery acceptance password'
   const replacement = 'synthetic recovery replacement password'
 
-  /** A request path for one service. The origin is always the trusted one. */
-  function requester(service: AuthLifecycleRecoveryService) {
-    return async (path: string, body?: Record<string, unknown>, cookie = '') => {
-      const method = body === undefined ? 'GET' : 'POST'
-      const headers = new Headers({ origin })
-      if (cookie) headers.set('cookie', cookie)
-      if (body !== undefined) headers.set('content-type', 'application/json')
-      const response = await handleBetterAuthRequest(
-        service.auth,
-        method,
-        new Request(`${origin}/api/auth${path}`, {
-          method,
-          headers,
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        }),
-        service.config
-      )
-      assert.equal(response.headers.get('cache-control'), 'no-store')
-      assert.equal(response.headers.get('pragma'), 'no-cache')
-      assert.equal(response.headers.get('expires'), '0')
-      return response
-    }
-  }
+  const requester = (service: AuthLifecycleRecoveryService) => authRequester(service, origin)
 
   const service = createService(delivery)
   const request = requester(service)

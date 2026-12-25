@@ -18,6 +18,7 @@ import {
   sha256Hex,
 } from '@adea-ai/api-client/external-agents'
 import type { ExternalAgentIssuedTokens, ExternalAgentOAuthClientRecord } from '@adea-ai/db'
+import { isRecord } from './is-record'
 
 export type ExternalAgentOAuthStore = Readonly<{
   registerClient(input: ExternalAgentOAuthClientRecord): Promise<ExternalAgentOAuthClientRecord>
@@ -65,9 +66,6 @@ const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/
 const STATE_MAX_CHARS = 1024
 
 const noStore = { 'cache-control': 'no-store', pragma: 'no-cache' }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 function oauthError(error: string, description: string, status = 400) {
   return Response.json({ error, error_description: description }, { status, headers: noStore })

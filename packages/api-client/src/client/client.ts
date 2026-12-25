@@ -294,6 +294,7 @@ export class AgentHqApiClient {
   private readonly localAgents = new Map<string, LocalAgentPort>()
   private readonly roamConnections = new Map<string, RoamConnection<RoamOps>>()
   private signedInExternalAgents: SignedInExternalAgentPort | undefined
+  private signedInMessaging: Pick<LocalAgentPort, 'request'> | undefined
   /** The server answered `relay/machines` as a route it does not have; see `readRelayMachines`. */
   private relayMachinesUnsupported = false
   private readonly localAgentListeners = new Set<(workspaceId: string) => void>()
@@ -678,6 +679,14 @@ export class AgentHqApiClient {
     this.signedInExternalAgents = port ?? undefined
   }
 
+  /**
+   * The desktop's own chat-app connections, for signed-in workspaces: the bots' tokens and their
+   * connections stay on this computer (adea#493). Null drops it.
+   */
+  useSignedInMessaging(port: Pick<LocalAgentPort, 'request'> | null) {
+    this.signedInMessaging = port ?? undefined
+  }
+
   /** Whether an agent that lives with a provider can be linked from here for this workspace. */
   canLinkExternalAgents(workspaceId: string): boolean {
     return this.hasLocalAgent(workspaceId) || this.signedInExternalAgents !== undefined
@@ -829,12 +838,17 @@ export class AgentHqApiClient {
     }
   }
 
+  /** This machine's chat connections: its own workspace's, or the signed-in one's. */
+  private messagingPort(workspaceId: string) {
+    return this.localAgentPort(workspaceId) ?? this.signedInMessaging
+  }
+
   /** Provider credentials travel through the authenticated local port. */
   messagingConnections(workspaceId: string): MessagingConnectionsService | undefined {
-    const port = this.localAgentPort(workspaceId)
+    const port = this.messagingPort(workspaceId)
     if (!port) return undefined
     const request = async <T>(agentId: string, method: string, body?: unknown, id?: string) => {
-      if (this.localAgentPort(workspaceId) !== port) throw new Error('messaging_unavailable')
+      if (this.messagingPort(workspaceId) !== port) throw new Error('messaging_unavailable')
       const base = `/v1/workspaces/${encodeURIComponent(workspaceId)}/messaging-connections/${encodeURIComponent(agentId)}`
       const answer = await port.request({
         method,

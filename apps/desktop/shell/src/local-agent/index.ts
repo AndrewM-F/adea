@@ -104,6 +104,7 @@ export function createDeviceLocalAgent(
     /** Backend-only disposable Roam pilot; normal startup does not install one. */
     roamPilot?: LocalAgentOptions['roamPilot']
     authorizeMessaging?: (workspaceId: string) => boolean
+    signedInMessaging?: LocalAgentOptions['signedInMessaging']
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
     /** The host's manager: why it is not serving, and Settings › Providers' Start. */
     hostControl?: PiHostControl
@@ -142,6 +143,7 @@ export function createDeviceLocalAgent(
     roamPilot: options.roamPilot,
     legacyArchive: options.legacyArchive,
     authorizeMessaging: options.authorizeMessaging,
+    ...(options.signedInMessaging ? { signedInMessaging: options.signedInMessaging } : {}),
     scope: () => {
       if (!scope) {
         const seed = loadPiDeviceSeed(options.credentialStore)

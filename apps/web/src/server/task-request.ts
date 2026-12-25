@@ -1,4 +1,3 @@
-import { RequestAuthority } from './effect/request-authority'
 import 'server-only'
 
 import { readTaskFollowUpCommand } from '@adea-ai/types'
@@ -26,17 +25,14 @@ import { isUuidV1ToV5 } from './uuid-input'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
-import { runWriteRequest, settledStep } from './effect/boundary'
+import { runWriteRequest } from './effect/boundary'
 import {
   type WorkspaceRouteFailure,
   routeFailureResponse,
-  WorkspaceRouteCommandFailed,
-  WorkspaceRouteGuardRefused,
   WorkspaceRouteInvalidRequest,
-  WorkspaceRouteUnauthenticated,
-  WorkspaceRouteUnavailable,
 } from './effect/error-catalogue'
-import { RequestDatabase, requestDatabaseClient } from './effect/database'
+import { admitWorkspaceRoute, workspaceRouteCommandStep } from './effect/workspace-route'
+import { RequestDatabase } from './effect/database'
 import type { RequestServices } from './effect/services'
 
 export function isUuid(value: unknown): value is string {
@@ -130,39 +126,6 @@ export function taskRouteMapping(request: Request) {
     routeFailureResponse(error, request, taskErrorResponse)
 }
 
-/**
- * The checks every task route makes, in the order it always made them: the desktop origin guard,
- * then the principal, then the workspace permission.
- */
-export const admitTaskRoute = (
-  request: Request,
-  permission: 'workspace.read' | 'workspace.update',
-  workspaceId: string
-) =>
-  Effect.gen(function* () {
-    const authority = yield* RequestAuthority
-    const rejected = authority.guardDesktop(request)
-    if (rejected) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
-    const database = yield* requestDatabaseClient
-    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
-    if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
-    const decision = yield* Effect.promise(() =>
-      authority.authorize(resolution.principal, permission, workspaceId, { database })
-    )
-    if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-    return resolution
-  })
-
-/** One store step (or the success response) whose failure the task error table answers. */
-export const commandStep = <A>(
-  resolution: WorkspacePrincipalResolution,
-  run: () => A | Promise<A>
-) =>
-  Effect.tryPromise({
-    try: async () => await run(),
-    catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
-  })
-
 export const invalidTaskRequest = Effect.fail(new WorkspaceRouteInvalidRequest())
 
 export function taskActionProgram(
@@ -173,7 +136,7 @@ export function taskActionProgram(
   return provideRequestDatabase(
     Effect.gen(function* () {
       const { taskId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitTaskRoute(request, 'workspace.update', workspaceId)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
       const command = readTaskCommand(request, true)
       const body = yield* Effect.tryPromise({
         try: () => readJsonRequest(request),
@@ -191,7 +154,7 @@ export function taskActionProgram(
         taskId,
         workspaceId,
       })
-      return yield* commandStep(resolution, () =>
+      return yield* workspaceRouteCommandStep(resolution, () =>
         workspaceJsonResponse({ task }, resolution, request)
       )
     })
@@ -222,7 +185,7 @@ function taskForAction(
   }
 ) {
   const { command, database, principal, resolution, taskId, workspaceId } = context
-  const step = <A>(run: () => A | Promise<A>) => commandStep(resolution, run)
+  const step = <A>(run: () => A | Promise<A>) => workspaceRouteCommandStep(resolution, run)
   return Effect.gen(function* () {
     switch (action) {
       case 'archive':

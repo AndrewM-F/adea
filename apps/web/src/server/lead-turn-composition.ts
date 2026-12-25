@@ -1,4 +1,4 @@
-import { isRecord } from './control-plane-client'
+import { isRecord } from './is-record'
 import type { ControlPlaneServiceScope } from './control-plane-credential'
 import { LeadRuntimeRefusal, leadReadinessReason } from './lead-runtime-refusal'
 import { createLeadTurnSdkAdapter } from './lead-turn-sdk-adapter'

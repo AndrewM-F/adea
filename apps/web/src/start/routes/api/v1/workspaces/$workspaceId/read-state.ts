@@ -15,11 +15,11 @@ import {
   runWriteRequest,
   runPromiseRequest,
 } from '../../../../../../server/effect/boundary'
+import { readStateRouteMapping } from '../../../../../../server/read-state-request'
 import {
-  admitReadStateRoute,
-  readStateCommandStep,
-  readStateRouteMapping,
-} from '../../../../../../server/read-state-request'
+  admitWorkspaceRoute,
+  workspaceRouteCommandStep,
+} from '../../../../../../server/effect/workspace-route'
 import { workspaceJsonResponse } from '../../../../../../server/workspace-response'
 import { isConversationUuid } from '../../../../../../server/conversation-request'
 import { readJsonRequest } from '../../../../../../server/bounded-request-body'
@@ -52,11 +52,11 @@ function get(request: Request, { params }: Context) {
       Effect.gen(function* () {
         const database = yield* RequestDatabase
         const { workspaceId } = yield* Effect.promise(async () => params)
-        const resolution = yield* admitReadStateRoute(request, 'workspace.read', workspaceId)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
         const channelIds = changedChannelIds(new URL(request.url).searchParams)
         if (channelIds === 'invalid') return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         const db = yield* database.client
-        return yield* readStateCommandStep(resolution, async () => {
+        return yield* workspaceRouteCommandStep(resolution, async () => {
           const payload: ApiReadStateResponse = {
             readState: channelIds
               ? await listReadStateForUser(db, workspaceId, resolution.principal, { channelIds })
@@ -78,7 +78,7 @@ function post(request: Request, { params }: Context) {
       Effect.gen(function* () {
         const database = yield* RequestDatabase
         const { workspaceId } = yield* Effect.promise(async () => params)
-        const resolution = yield* admitReadStateRoute(request, 'workspace.update', workspaceId)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
         const body = yield* Effect.tryPromise({
           try: () => readJsonRequest(request),
           catch: () => new WorkspaceRouteInvalidRequest(),
@@ -92,7 +92,7 @@ function post(request: Request, { params }: Context) {
         )
           return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         const db = yield* database.client
-        return yield* readStateCommandStep(resolution, async () => {
+        return yield* workspaceRouteCommandStep(resolution, async () => {
           const payload: ApiReadStateResponse = {
             readState: await markAllChannelsRead(db, workspaceId, resolution.principal),
           }

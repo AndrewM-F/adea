@@ -394,7 +394,6 @@ export function MachineConnectionsBody(props: {
       <MessagingSettingsSection
         client={props.client ?? props.services?.client}
         workspaceId={props.workspace.id}
-        onDesktop={thisInstall(props.services) !== undefined}
       />
       <Show
         when={props.services?.serviceClis}

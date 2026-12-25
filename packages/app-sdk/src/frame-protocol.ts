@@ -117,6 +117,8 @@ export type FrameCalls = {
   secretDelete(key: string): void
   clipboardRead(): string
   clipboardWrite(text: string): void
+  /** Copies a PNG picture, given as its bytes. */
+  clipboardWriteImage(png: ArrayBuffer): void
   sidecarFetch(path: string, init: FrameRequest, scope?: string): FrameResponse
   /** The frame's `localStorage` shim, written back so it survives the frame. */
   localStorageSave(values: Readonly<Record<string, string>>): void
@@ -143,6 +145,7 @@ export const FRAME_CALL_NAMES: readonly FrameCallName[] = Object.freeze([
   'secretDelete',
   'clipboardRead',
   'clipboardWrite',
+  'clipboardWriteImage',
   'sidecarFetch',
   'localStorageSave',
   'saveFile',

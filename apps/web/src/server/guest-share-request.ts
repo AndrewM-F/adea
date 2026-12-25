@@ -30,6 +30,8 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 import { trustedDesktopWorkspaceRequest } from './desktop-workspace'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
+import { isRecord } from './is-record'
+import { onlyKeys, readLimitedJson } from './strict-json-body'
 
 export type GuestShareStore = Readonly<{
   create(
@@ -168,18 +170,9 @@ export function guestShareWriteRefusal(
   return null
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
-  Object.keys(value).every((key) => keys.includes(key))
 const errorName = (error: unknown) => (error instanceof Error ? error.name : '')
 
-async function readBody(request: Request, max = BODY_MAX_BYTES): Promise<unknown> {
-  if (Number(request.headers.get('content-length') ?? 0) > max) throw new RangeError()
-  const text = await request.text()
-  if (text.length > max) throw new RangeError()
-  return JSON.parse(text)
-}
+const readBody = (request: Request, max = BODY_MAX_BYTES) => readLimitedJson(request, max)
 
 function answer(
   resolution: WorkspacePrincipalResolution,

@@ -6,10 +6,8 @@ import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
 import { runRequest, runPromiseRequest } from '../../../../../../server/effect/boundary'
-import {
-  admitReadStateRoute,
-  readStateRouteMapping,
-} from '../../../../../../server/read-state-request'
+import { readStateRouteMapping } from '../../../../../../server/read-state-request'
+import { admitWorkspaceRoute } from '../../../../../../server/effect/workspace-route'
 import {
   type CommandFailureTable,
   type WorkspaceRouteFailure,
@@ -50,7 +48,7 @@ function get(request: Request, { params }: Context) {
       Effect.gen(function* () {
         const database = yield* RequestDatabase
         const { workspaceId } = yield* Effect.promise(async () => params)
-        const resolution = yield* admitReadStateRoute(request, 'workspace.read', workspaceId)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
         const parameters = new URL(request.url).searchParams
         const query = parameters.get('q') ?? ''
         const limit = parameters.has('limit') ? Number(parameters.get('limit')) : undefined

@@ -10,13 +10,8 @@ import {
   WorkspaceRouteUnavailable,
 } from './effect/error-catalogue'
 import type { RequestServices } from './effect/services'
-import {
-  admitTaskRoute,
-  commandStep,
-  invalidTaskRequest,
-  isUuid,
-  readTaskCommand,
-} from './task-request'
+import { invalidTaskRequest, isUuid, readTaskCommand } from './task-request'
+import { admitWorkspaceRoute, workspaceRouteCommandStep } from './effect/workspace-route'
 import { workspaceJsonResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
 
@@ -29,7 +24,7 @@ export function taskDetailProgram(
   return provideRequestDatabase(
     Effect.gen(function* () {
       const { taskId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitTaskRoute(request, 'workspace.read', workspaceId)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
       const database = yield* RequestDatabase
       const task = yield* database.use((db) =>
         getTaskForUser(db, workspaceId, taskId, resolution.principal)
@@ -50,7 +45,7 @@ export function taskUpdateProgram(
     Effect.gen(function* () {
       const { taskId, workspaceId } = yield* Effect.promise(async () => params)
       const database = yield* RequestDatabase
-      const resolution = yield* admitTaskRoute(request, 'workspace.update', workspaceId)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
       const command = readTaskCommand(request, true)
       const body = yield* Effect.tryPromise({
         try: () => readJsonRequest(request),
@@ -86,10 +81,10 @@ export function taskUpdateProgram(
       )
         return yield* invalidTaskRequest
       const db = yield* database.client
-      const task = yield* commandStep(resolution, () =>
+      const task = yield* workspaceRouteCommandStep(resolution, () =>
         updateTask(db, workspaceId, taskId, resolution.principal, input, command)
       )
-      return yield* commandStep(resolution, () =>
+      return yield* workspaceRouteCommandStep(resolution, () =>
         workspaceJsonResponse({ task }, resolution, request)
       )
     })

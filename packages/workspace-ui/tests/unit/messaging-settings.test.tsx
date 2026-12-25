@@ -65,16 +65,11 @@ function fakeClient(state: MessagingConnections | undefined, canPair = false) {
   return { client, listed }
 }
 
-function mount(client: AgentHqApiClient, onDesktop = false) {
+function mount(client: AgentHqApiClient) {
   const root = document.createElement('div')
   document.body.append(root)
   mounted.push(
-    render(
-      () => (
-        <MessagingSettingsSection client={client} workspaceId="workspace-1" onDesktop={onDesktop} />
-      ),
-      root
-    )
+    render(() => <MessagingSettingsSection client={client} workspaceId="workspace-1" />, root)
   )
   return root
 }
@@ -164,17 +159,6 @@ describe('Messaging in Settings › Connections', () => {
     const { client } = fakeClient(undefined)
     const root = mount(client)
     await until(() => root.textContent?.includes('Needs ADEA Desktop') ?? false)
-    expect(button(root, 'Connect')?.disabled).toBe(true)
-  })
-
-  test('in ADEA Desktop, a signed-in workspace says chat apps are not there yet, not that it needs ADEA Desktop (adea#436)', async () => {
-    const { client } = fakeClient(undefined)
-    const root = mount(client, true)
-    await until(
-      () => root.textContent?.includes('Not available in signed-in workspaces yet') ?? false
-    )
-    expect(root.textContent?.match(/Not available in signed-in workspaces yet/gu)?.length).toBe(3)
-    expect(root.textContent).not.toContain('Needs ADEA Desktop')
     expect(button(root, 'Connect')?.disabled).toBe(true)
   })
 

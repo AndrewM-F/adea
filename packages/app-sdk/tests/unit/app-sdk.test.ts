@@ -267,6 +267,34 @@ describe('host calls', () => {
   })
 })
 
+const state = () => ({ status: 'running' as const, info: { port: 4100 } })
+
+const failing = async (init?: RequestInit) => {
+  let told = 0
+  const real = globalThis.fetch
+  globalThis.fetch = (async () => {
+    throw new TypeError('Failed to fetch')
+  }) as unknown as typeof fetch
+  try {
+    await expect(fetchFromSidecar(state, '/status', init, () => told++)).rejects.toThrow(
+      'Failed to fetch'
+    )
+  } finally {
+    globalThis.fetch = real
+  }
+  return told
+}
+
+describe('a sidecar that stopped answering', () => {
+  test('is reported, so the host can start it again', async () => {
+    expect(await failing()).toBe(1)
+  })
+
+  test('is not reported for a request the app gave up on', async () => {
+    expect(await failing({ signal: AbortSignal.abort() })).toBe(0)
+  })
+})
+
 describe('shared modules', () => {
   test('installed apps share Solid and the SDK with the host', () => {
     expect(APP_SDK_MAJOR).toBe(1)

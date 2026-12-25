@@ -8,11 +8,13 @@ import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runWriteRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import {
-  admitReadStateRoute,
   parseReadStateInput,
-  readStateCommandStep,
   readStateRouteMapping,
 } from '../../../../../../../../server/read-state-request'
+import {
+  admitWorkspaceRoute,
+  workspaceRouteCommandStep,
+} from '../../../../../../../../server/effect/workspace-route'
 import { isUuid } from '../../../../../../../../server/task-request'
 import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
@@ -26,7 +28,7 @@ function post(request: Request, { params }: Context) {
       Effect.gen(function* () {
         const database = yield* RequestDatabase
         const { threadRootMessageId, workspaceId } = yield* Effect.promise(async () => params)
-        const resolution = yield* admitReadStateRoute(
+        const resolution = yield* admitWorkspaceRoute(
           request,
           'workspace.update',
           workspaceId,
@@ -40,7 +42,7 @@ function post(request: Request, { params }: Context) {
         const channelId = input?.channelId
         if (!input || !channelId) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         const db = yield* database.client
-        return yield* readStateCommandStep(resolution, async () => {
+        return yield* workspaceRouteCommandStep(resolution, async () => {
           const payload: ApiReadStateResponse = {
             readState: await markThreadReadState(
               db,

@@ -60,7 +60,12 @@ export type AppSecrets = Readonly<{
 export type AppClipboard = Readonly<{
   readText(): Promise<string>
   writeText(text: string): Promise<void>
+  /** Copies a PNG picture. */
+  writeImage(png: Blob): Promise<void>
 }>
+
+/** What a shell supplies; the browser's own clipboard copies pictures where it names no way to. */
+type SuppliedClipboard = Omit<AppClipboard, 'writeImage'> & Partial<AppClipboard>
 
 /** A host call the app was not granted, or a sidecar that isn't running. */
 export class AppHostError extends Error {}
@@ -210,11 +215,15 @@ export function useClipboard(): AppClipboard {
 
 const SIDECAR_WAIT_MS = 20_000
 
-/** Waits out `starting`, then fetches from the running sidecar's loopback port. */
+/**
+ * Waits out `starting`, then fetches from the running sidecar's loopback port. `onUnreachable`
+ * hears that nothing answered there, so the host can check whether the sidecar still runs.
+ */
 export async function fetchFromSidecar(
   state: Accessor<AppSidecarState>,
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  onUnreachable?: () => void
 ): Promise<Response> {
   if (!path.startsWith('/')) throw new AppHostError('sidecarFetch: path must start with /')
   const deadline = Date.now() + SIDECAR_WAIT_MS
@@ -230,7 +239,12 @@ export async function fetchFromSidecar(
   const headers = new Headers(init.headers)
   if (typeof token === 'string' && !headers.has('authorization'))
     headers.set('authorization', `Bearer ${token}`)
-  return fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers, redirect: 'error' })
+  try {
+    return await fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers, redirect: 'error' })
+  } catch (error) {
+    if (!init.signal?.aborted) onUnreachable?.()
+    throw error
+  }
 }
 
 /** A store in memory, for hosts that persist nothing (tests, previews, the web app). */
@@ -266,7 +280,7 @@ function memorySecrets(): AppSecrets {
 
 function checkedClipboard(
   granted: (permission: string) => boolean,
-  supplied?: AppClipboard
+  supplied?: SuppliedClipboard
 ): AppClipboard {
   const need = (permission: string) => {
     if (!granted(permission)) throw new AppHostError(`${permission} was not granted`)
@@ -277,6 +291,11 @@ function checkedClipboard(
   return Object.freeze({
     readText: async () => need('clipboard-read').readText(),
     writeText: async (text: string) => need('clipboard-write').writeText(text),
+    writeImage: async (png: Blob) => {
+      need('clipboard-write')
+      if (supplied?.writeImage) return supplied.writeImage(png)
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+    },
   })
 }
 
@@ -285,7 +304,8 @@ function checkedClipboard(
  * so a shell that has no sidecars or notifications still gives every app a complete host.
  */
 export function createAppHost(
-  input: Readonly<{ app: AppHost['app'] }> & Partial<Omit<AppHost, 'app'>>
+  input: Readonly<{ app: AppHost['app'] }> &
+    Partial<Omit<AppHost, 'app' | 'clipboard'> & { clipboard: SuppliedClipboard }>
 ): AppHost {
   let stored: AppSettingValues = {}
   const granted = input.granted ?? (() => true)

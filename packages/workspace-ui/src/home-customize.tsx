@@ -87,7 +87,7 @@ function ImageRow(props: {
               title={entry.name}
               data-home-tile
             >
-              <img alt="" src={entry.src} class="size-full object-cover" />
+              <img alt="" src={entry.still} class="size-full object-cover" />
             </ToggleGroupItem>
           )}
         </For>
