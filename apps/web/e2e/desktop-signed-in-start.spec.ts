@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 import { emptyWorkspace, serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
 
@@ -13,6 +13,12 @@ const CLOUD_WORKSPACE = {
   ...emptyWorkspace,
   id: '00000000-0000-4000-8000-000000000004',
   name: 'Signed-in workspace',
+}
+
+const NEW_WORKSPACE = {
+  ...CLOUD_WORKSPACE,
+  id: '00000000-0000-4000-8000-000000000006',
+  name: 'Second workspace',
 }
 
 declare global {
@@ -39,10 +45,11 @@ function installShell(cloudWorkspaceId: string) {
     sessionId: '00000000-0000-4000-8000-000000000005',
   }
   const restored = Promise.withResolvers<void>()
+  let selected = cloudWorkspaceId
   let opened: 'none' | 'local' | 'cloud' = 'none'
   window.signedInStart = { restoreSignIn: () => restored.resolve(), scope: () => opened }
   window.__adeaDesktop = {
-    async invoke(command) {
+    async invoke(command, args) {
       switch (command) {
         case 'desktop_user_session_load':
           return session
@@ -55,9 +62,10 @@ function installShell(cloudWorkspaceId: string) {
           return { scope: local, kind: 'device' }
         case 'desktop_identity_select_workspace':
           opened = 'cloud'
-          return { scope: { ...local, workspaceId: cloudWorkspaceId }, kind: 'device' }
+          selected = (args as { workspaceId?: string } | undefined)?.workspaceId ?? cloudWorkspaceId
+          return { scope: { ...local, workspaceId: selected }, kind: 'device' }
         case 'desktop_identity_scope':
-          return opened === 'cloud' ? { ...local, workspaceId: cloudWorkspaceId } : local
+          return opened === 'cloud' ? { ...local, workspaceId: selected } : local
         case 'desktop_identity_workspace_cleanup_pending':
         case 'app_packages_loadable':
           return []
@@ -87,11 +95,7 @@ function installShell(cloudWorkspaceId: string) {
   }
 }
 
-test('a saved sign-in moves the open desktop from the local workspace to the signed-in one', async ({
-  page,
-}) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
+async function openSignedInDesktop(page: Page) {
   await page.addInitScript(installShell, CLOUD_WORKSPACE.id)
   await serveEmptyWorkspaceApi(page, {
     workspace: CLOUD_WORKSPACE,
@@ -109,6 +113,14 @@ test('a saved sign-in moves the open desktop from the local workspace to the sig
     expect(body).not.toBe(source)
     await route.fulfill({ response, body })
   })
+}
+
+test('a saved sign-in moves the open desktop from the local workspace to the signed-in one', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
+  await openSignedInDesktop(page)
 
   await page.goto('/')
   const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
@@ -120,5 +132,34 @@ test('a saved sign-in moves the open desktop from the local workspace to the sig
   await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/)
   expect(await page.evaluate(() => window.signedInStart.scope())).toBe('cloud')
   await expect(page.getByRole('heading', { name: 'Signed-in workspace', level: 1 })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+// The desktop keeps the workspace list it opened with. A workspace made after that was not in it,
+// so each switch to it fell straight back to the one already open.
+test('a workspace created in the desktop opens and stays open', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
+  await openSignedInDesktop(page)
+  let created = false
+  await page.route('**/api/workspaces', (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: created ? [CLOUD_WORKSPACE, NEW_WORKSPACE] : [CLOUD_WORKSPACE] })
+    created = true
+    return route.fulfill({ json: { workspace: NEW_WORKSPACE } })
+  })
+  page.setDefaultTimeout(15_000)
+  await page.goto('/')
+  await page.evaluate(() => window.signedInStart.restoreSignIn())
+  const workspace = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(workspace).toHaveAccessibleName(/current: Signed-in workspace/, { timeout: 60_000 })
+
+  await workspace.click()
+  await page.getByRole('menuitem', { name: 'New workspace' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox').fill(NEW_WORKSPACE.name)
+  await dialog.getByRole('button', { name: /^Create/ }).click()
+  await expect(workspace).toHaveAccessibleName(/current: Second workspace/)
+  await expect(page.getByRole('heading', { name: 'Second workspace', level: 1 })).toBeVisible()
   expect(errors).toEqual([])
 })

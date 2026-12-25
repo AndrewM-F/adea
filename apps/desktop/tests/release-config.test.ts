@@ -75,11 +75,14 @@ test('builds each platform with the renderer installer qualification expects', (
       'allow-insecure-localhost': false,
       'remote-debugging-port': false,
       'no-startup-window': true,
+      'disable-gpu': false,
       'disable-features':
         'AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay,SpareRendererForSitePerProcess',
     },
   })
   expect(shellConfig.build.linux.chromiumFlags).not.toHaveProperty('disable-component-update')
+  // Software WebGL would run page shaders in a less protected process.
+  expect(shellConfig.build.linux.chromiumFlags).not.toHaveProperty('enable-unsafe-swiftshader')
   // The window, the pop-out windows (adea#404), its storage carry-over and the updater use the
   // running platform's renderer, never a fixed one.
   expect(desktopRendererFor('darwin')).toBe('native')

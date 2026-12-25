@@ -130,6 +130,11 @@ export default {
         // this switch on the handed-over command line it opens nothing; the second shell shows
         // the running window instead (src/single-instance.ts).
         'no-startup-window': true,
+        // Electrobun starts CEF with `--disable-gpu` on Linux, which leaves pages without WebGL (Agent
+        // Sim drew nothing); `false` removes that default. On a machine without a usable GPU the
+        // window still draws in software and WebGL stays off: Chromium's software WebGL needs
+        // `enable-unsafe-swiftshader`, which lowers security.
+        'disable-gpu': false,
         // Chromium keeps a spare renderer process warm for the next cross-site navigation. Adea's
         // window loads one page and never navigates across sites, so the spare (about 25 MB PSS)
         // only ever sat idle. Electrobun applies this switch after CEF writes its own
