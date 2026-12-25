@@ -88,7 +88,7 @@ export const entryFoundationGroups = [
     modules: [
       /\/node_modules\/@adea-ai\/themes\/dist\/(?:accents\.js|derive\.js|oklch\.js|policy\.js|schema\.js)$/,
       /\/node_modules\/@adea-ai\/themes\/dist\/adapters\/shadcn\.js$/,
-      /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:accent-roles\.ts|theme-accents\.ts|theme-css\.ts|theme-defaults\.generated\.ts|theme-defaults\.ts|theme-records\.ts)$/,
+      /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:accent-roles\.ts|contrast-tokens\.ts|theme-accents\.ts|theme-css\.ts|theme-defaults\.generated\.ts|theme-defaults\.ts|theme-records\.ts)$/,
     ],
   },
   {

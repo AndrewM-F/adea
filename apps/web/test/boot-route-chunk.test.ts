@@ -2,10 +2,10 @@
 // A route module left out lands in the entry chunk, which imports boot, so boot's route tree
 // reads the route before it exists and every page fails to hydrate.
 import { expect, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { BOOT_PAGE_ROUTE_MODULES } from '../start/client-bundle'
+import { BOOT_PAGE_ROUTE_MODULES, entryFoundationGroups } from '../start/client-bundle'
 
 const start = join(import.meta.dir, '..', 'src', 'start')
 
@@ -35,4 +35,35 @@ test('server routes and lazily split route components stay out of boot', () => {
     expect([id, BOOT_PAGE_ROUTE_MODULES.test(id)]).toEqual([id, false])
   const page = join(start, 'routes', 'auth', 'sign-in.tsx').replaceAll('\\', '/')
   expect(BOOT_PAGE_ROUTE_MODULES.test(`${page}?tsr-split=component`)).toBe(false)
+})
+
+const uiLibModule = (name: string) => `/node_modules/@adea-ai/ui/src/lib/${name}.ts`
+
+// The theme chunk loads before the chunks that paint with it. A module its files import but no
+// startup group names lands in whichever chunk uses it first. ui 0.183.8's contrast-tokens landed
+// beside the theme library, which imports the theme chunk back: the accent list was read before it
+// existed, and the app stayed on "Opening workspace" with every build check green. theme-types may
+// keep a chunk of its own: it imports nothing, so it cannot import the theme chunk back.
+test('a startup group names every ui module the theme chunk imports', () => {
+  const lib = join(import.meta.dir, '../../../node_modules/@adea-ai/ui/src/lib')
+  const patterns = entryFoundationGroups.flatMap(({ modules }) => [...modules])
+  const theme = entryFoundationGroups.find(({ name }) => name === 'theme')!
+  const names = readdirSync(lib)
+    .filter((file) => file.endsWith('.ts'))
+    .map((file) => file.slice(0, -'.ts'.length))
+    .filter((name) => theme.modules.some((pattern) => pattern.test(uiLibModule(name))))
+  expect(names).toContain('theme-css')
+  for (const name of names) {
+    const source = readFileSync(join(lib, `${name}.ts`), 'utf8')
+    for (const [, imported] of source.matchAll(
+      /^(?:import|export)(?! type)[^'"]*?from '\.\/([\w.-]+)'/gm
+    )) {
+      if (imported === 'theme-types') continue
+      expect([
+        name,
+        imported,
+        patterns.some((pattern) => pattern.test(uiLibModule(imported!))),
+      ]).toEqual([name, imported!, true])
+    }
+  }
 })
