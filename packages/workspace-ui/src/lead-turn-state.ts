@@ -374,6 +374,15 @@ export type LeadTurnPrepareRecord = Readonly<{
   ms?: number
 }>
 
+/** What the last explicit start did: the step that ended it (payer re-read or start) and why. */
+export type LeadTurnStartRecord = Readonly<{
+  at: string
+  intentId: string
+  step: 'funding' | 'start'
+  code: string
+  ms: number
+}>
+
 /** Why a prepare of the shown turn would not run now, as a bounded code; null when it would. */
 export function leadTurnPrepareSkip(
   view: LeadTurnView,
@@ -434,6 +443,16 @@ export function createLeadTurnViewController(options: {
   let lastReadFailure: Readonly<{ at: string; step: string; code: string }> | null = null
   /** Failed re-reads in a row; one is not shown (see refresh). */
   let readFailures = 0
+  /** The last explicit start: which step ended it, and its bounded code (adea#454). */
+  let lastStart: LeadTurnStartRecord | null = null
+  const noteStart = (record: Omit<LeadTurnStartRecord, 'at'>) => {
+    lastStart = { at: new Date(now()).toISOString(), ...record }
+    console.info(`ADEA lead turn: start ${record.step} ${record.code}`, {
+      workspaceId: options.scope().workspaceId,
+      ...lastStart,
+      ...options.describe?.(),
+    })
+  }
   /** Keeps the prepare's record and says it on the console, once per outcome. */
   const note = (record: Omit<LeadTurnPrepareRecord, 'at'>) => {
     lastPrepare = { at: new Date(now()).toISOString(), ...record }
@@ -793,12 +812,17 @@ export function createLeadTurnViewController(options: {
     )
     if (displayed.state !== 'ready') return
     update({ busy: true, notice: null })
+    const startedAt = now()
+    let step: LeadTurnStartRecord['step'] = 'funding'
+    const ended = (code: string) =>
+      noteStart({ intentId: turn.intentId, step, code, ms: now() - startedAt })
     try {
       // Re-read the exact recorded payer before explicit start. Changed payer,
       // authorization, model, revision or expiry requires a new disclosure.
       const result = await options.port.funding(scope, binding)
-      if (!current(scope)) return
+      if (!current(scope)) return ended('START_SUPERSEDED')
       if (!leadPreparationCurrent(turn, now())) {
+        ended('START_PREPARATION_EXPIRED')
         update({
           funding: null,
           notice: LEAD_TURN_EXPIRED_COPY,
@@ -811,6 +835,11 @@ export function createLeadTurnViewController(options: {
         { current: true, now: now() }
       )
       if (fresh.state !== 'ready' || !sameFundingDisclosure(fresh, displayed)) {
+        ended(
+          fresh.state !== 'ready'
+            ? `START_FUNDING_${fresh.state.toUpperCase()}`
+            : 'START_FUNDING_CHANGED'
+        )
         update({
           funding: fresh,
           requiresNewAdmission: true,
@@ -818,14 +847,22 @@ export function createLeadTurnViewController(options: {
         })
         return
       }
+      step = 'start'
       const started = await options.port.start(scope, turn.intentId)
-      if (!current(scope)) return
+      if (!current(scope)) return ended('START_SUPERSEDED')
       if (!accepts(started.leadTurn, turn.intentId)) {
+        ended('START_ANSWER_REJECTED')
         fail()
         return
       }
+      ended(
+        started.leadTurn.dispatchId
+          ? 'STARTED'
+          : `START_ANSWERED_${String(started.leadTurn.state).toUpperCase()}`
+      )
       accept(started.leadTurn)
     } catch (error) {
+      ended(leadTurnRefusalState(error) ?? leadTurnSetupFailure(error, 'START_FAILED'))
       if (current(scope)) fail(error)
     } finally {
       finishAction(scope)
@@ -863,6 +900,10 @@ export function createLeadTurnViewController(options: {
     /** The last read of the turn that failed, by step and bounded code; null when none has. */
     get lastReadFailure() {
       return lastReadFailure
+    },
+    /** The last explicit start, by the step that ended it and a bounded code; null before one. */
+    get lastStart() {
+      return lastStart
     },
     /** Why a prepare would not run now, as a `PREPARE_SKIPPED_*` code; null when it would. */
     prepareSkip: () => leadTurnPrepareSkip(view, Boolean(options.port.prepare), now()),

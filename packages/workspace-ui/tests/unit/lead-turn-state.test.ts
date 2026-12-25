@@ -1448,3 +1448,49 @@ test('Start accepts a payer read again whose only change is how long it holds', 
   expect(h.calls).toEqual(['funding', 'start'])
   expect(h.controller.view.requiresNewAdmission).toBe(false)
 })
+
+test('explicit start records the step that ended it and a bounded code (adea#454)', async () => {
+  const ok = fixture()
+  expect(ok.controller.lastStart).toBeNull()
+  await ok.controller.start(funded())
+  expect(ok.controller.lastStart).toMatchObject({
+    intentId: admitted().intentId,
+    step: 'start',
+    code: 'STARTED',
+  })
+
+  const changed = fixture()
+  changed.overrides.funding = async () => ({
+    funding: {
+      ...funded(),
+      state: 'blocked',
+      reasonCode: 'CONNECTION_REVOKED',
+    } as ApiModelFundingView,
+  })
+  await changed.controller.start(funded())
+  expect(changed.controller.lastStart).toMatchObject({
+    step: 'funding',
+    code: 'START_FUNDING_BLOCKED',
+  })
+
+  const fundingThrew = fixture()
+  fundingThrew.overrides.funding = async () => {
+    throw Object.assign(new Error('nope'), { status: 503 })
+  }
+  await fundingThrew.controller.start(funded())
+  expect(fundingThrew.controller.lastStart).toMatchObject({
+    step: 'funding',
+    code: 'START_FAILED_HTTP_503',
+  })
+
+  const startThrew = fixture()
+  startThrew.overrides.start = async () => {
+    throw Object.assign(new Error('nope'), { code: 'RUNTIME_RESPONSE_INVALID' })
+  }
+  await startThrew.controller.start(funded())
+  expect(startThrew.controller.lastStart).toMatchObject({
+    step: 'start',
+    code: 'RUNTIME_RESPONSE_INVALID',
+  })
+  expect(startThrew.controller.view.turn?.dispatchId).toBeUndefined()
+})
