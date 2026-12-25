@@ -257,15 +257,16 @@ describe('the setup screen', () => {
 
   test('the keyboard stays in the setup from one stage to the next', () => {
     const container = setup(memoryStorage())
-    const section = () => container.querySelector('[data-dev-onboarding]')
+    // The step's title takes the focus, so that a screen reader reads the new step.
+    const title = () => container.querySelector('#dev-onboarding-title')
     // Opening the Dev view never takes the focus from where the person is.
-    expect(document.activeElement).not.toBe(section())
+    expect(document.activeElement).not.toBe(title())
     button(container, 'Get started')!.focus()
     click(container, 'Get started')
-    expect(document.activeElement).toBe(section())
+    expect(document.activeElement).toBe(title())
     button(container, 'Back')!.focus()
     click(container, 'Back')
-    expect(document.activeElement).toBe(section())
+    expect(document.activeElement).toBe(title())
   })
 
   test('a stored machine listed under two ids is shown and kept once', async () => {

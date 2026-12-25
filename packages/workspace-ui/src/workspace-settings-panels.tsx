@@ -568,7 +568,7 @@ export function PairedMachinesBody(props: {
       <Show when={client() === undefined && props.signIn}>
         {(signIn) => (
           // Add machine › Adea Connect scrolls to this id.
-          <SettingsSection id="machines-paired" title="Adea Connect">
+          <SettingsSection id="machines-paired" title="ADEA Connect">
             <SettingsRow
               label="Phones and other machines"
               description="Sign in to reach this computer from them."

@@ -11,6 +11,8 @@ import { type Accessor, createEffect, createMemo, createSignal } from 'solid-js'
 import { createUsableOnce } from './usable-once'
 
 export type ReplacedChats = Readonly<{
+  /** This computer's own workspace, where one rule holds for every chat with Octy. */
+  own: Accessor<boolean>
   /** Roam has this workspace's one-to-one chats with Octy. */
   on: Accessor<boolean>
   /** The agents are read, so that `has` can tell Octy's chats from the others. */
@@ -75,6 +77,7 @@ export function createReplacedChats(
     () => new Set(on() ? input.tasks().map(({ conversation }) => conversation.channelId) : [])
   )
   return {
+    own,
     on,
     known: () => input.lead() !== undefined,
     has: (channel) =>

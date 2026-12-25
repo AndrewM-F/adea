@@ -174,6 +174,8 @@ test('a run that ended on the key is told without the provider’s own answer', 
   const words = runFailure({ reason: 'error', detail: '401: {"message":"Incorrect key"}' })
   expect(words).toContain('didn’t accept your key')
   expect(words).not.toContain('{')
+  const signIn = 'providers: codex-1f2e needs a sign-in again'
+  expect(runFailure({ reason: 'error', detail: signIn })).toBe(words)
 })
 
 /** What the transcript gets for the text of a tool that failed. */

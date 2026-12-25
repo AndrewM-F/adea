@@ -71,10 +71,12 @@ const submissionIdentity = createComposerSubmissionIdentity(createClientRequestI
 /**
  * Why a message was not sent, in plain words. A message needs this browser's connection to the
  * person's main machine, so a refusal for the lack of one says so instead of only "Not sent". Matched
- * by code, so the composer's graph stays clear of the API client.
+ * by code, so the composer's graph stays clear of the API client. An error with `shown` has its own words.
  */
 export function composerFailureMessage(error: unknown): string {
-  return (error as { code?: unknown } | undefined)?.code === 'MACHINE_NOT_CONNECTED'
+  const { code, shown } = (error ?? {}) as { code?: unknown; shown?: unknown }
+  if (typeof shown === 'string') return `Not sent. ${shown} Your draft is kept.`
+  return code === 'MACHINE_NOT_CONNECTED'
     ? 'Not sent. Connect one of your machines to send messages. Your draft is kept.'
     : 'Not sent. Your draft is kept.'
 }

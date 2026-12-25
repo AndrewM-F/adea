@@ -255,8 +255,10 @@ test('a chat restored at the start of a window is not taken for one that is in u
 })
 
 test('an account’s workspace is not asked for a key by this rule', () => {
-  const { fake, serve } = chats({ fake: fakeRoam([]) })
+  const { fake, serve, replaced } = chats({ fake: fakeRoam([]) })
+  expect(replaced.own()).toBe(true)
   serve(false)
+  expect(replaced.own()).toBe(false)
   expect(fake.watched()).toBe(0)
 })
 

@@ -60,8 +60,10 @@ export function roamReadFailure(error: unknown, doing: string): string {
   return roamFailure(error, doing)
 }
 
-/** Whether the provider turned the key or sign-in down, by the start of what it answered. */
-export const keyRefused = (error: string | undefined): boolean => /^\s*401\b/.test(error ?? '')
+/** Whether the provider turned the key or sign-in down, by the start of what it answered, or Roam
+ * says that a stored sign-in no longer works. */
+export const keyRefused = (error: string | undefined): boolean =>
+  /^\s*401\b|\bneeds a sign-in again\b/.test(error ?? '')
 export const KEY_REFUSED =
   'The provider didn’t accept your key or sign-in. Replace it in Settings, Providers.'
 
