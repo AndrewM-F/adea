@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '3689e5dd8a6bead547efcd1f01f290e85a699c61ccae3563c2e2772f44da9f19'
+export const SOURCE_SHA256 = '874b0de95d50b7b49bb2426e9db8c028bc1f88c83e5001e13275379dc508238b'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -58,16 +58,15 @@ export function acceptanceEntryFrom(source: string): string {
   )
   result = replaceExactlyOnce(
     result,
-    `const usageLimitKeys =
-  agentOwner === 'roam'
-    ? accountlessQualificationKeychain()
-    : await createPlatformKeychainPort({
-        service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
-        accounts: USAGE_LIMIT_PROVIDERS,
-        onWriteFailure: (problem) =>
-          shellLog(\`desktop shell: the OS keyring refused a usage key write (\${problem})\`),
-      })`,
-    'const usageLimitKeys = Object.assign(createAcceptanceMemoryKeychainPort(), { problem: null })'
+    `function openUsageLimitKeys() {
+  return createPlatformKeychainPort({
+    service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
+    accounts: USAGE_LIMIT_PROVIDERS,
+    onWriteFailure: (problem) =>
+      shellLog(\`desktop shell: the OS keyring refused a usage key write (\${problem})\`),
+  })
+}`,
+    'const openUsageLimitKeys = async () => Object.assign(createAcceptanceMemoryKeychainPort(), { problem: null })'
   )
   // Acceptance has no chat-app bot or OS credential store: the messaging gateway stays off.
   result = replaceExactlyOnce(result, '  createSystemKeychainPort,\n', '')
@@ -90,18 +89,17 @@ export function acceptanceEntryFrom(source: string): string {
           return undefined
         })
       : undefined
-}
-const messagingSecrets = agentOwner === 'roam' ? undefined : await createLegacyMessagingSecrets()`,
-    'const messagingSecrets = undefined'
+}`,
+    'const createLegacyMessagingSecrets = async () => undefined'
   )
   // Links to agents that live with a provider keep their keys in memory too.
   result = replaceExactlyOnce(
     result,
-    `await createExternalAgentSecrets(
+    `createExternalAgentSecrets(
         isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
         shellLog
       )`,
-    'createAcceptanceMemoryKeychainPort()'
+    'Promise.resolve(createAcceptanceMemoryKeychainPort())'
   )
   result = replaceExactlyOnce(
     result,
@@ -122,6 +120,12 @@ const messagingSecrets = agentOwner === 'roam' ? undefined : await createLegacyM
     result,
     'const PORT = Number(process.env.ADEA_SHELL_PORT ?? installerQualificationPort() ?? 4789)',
     'const PORT = acceptanceShellPort(process.env.ADEA_SHELL_PORT)'
+  )
+  // Every acceptance response carries its own policy, so none is sent before the boot has finished.
+  result = replaceExactlyOnce(
+    result,
+    'if (!CLIENT_DEV_ORIGIN && (!booted || url.pathname === BOOT_LAUNCH_PATH)) {',
+    'if (false) {'
   )
   result = replaceExactlyOnce(
     result,
