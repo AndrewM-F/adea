@@ -100,7 +100,11 @@ function WorkspaceShell(
   )
 
   // The map's scene, fed to the hosted Agent Sim engine over the bridge's scene channel.
-  const [wireScene, setWireScene] = createSignal<VirtualWireScene | undefined>(undefined)
+  // `ownedWrite`: the map clears it from its own cleanup. Refusing that write stopped the whole
+  // window from closing one workspace and opening the next.
+  const [wireScene, setWireScene] = createSignal<VirtualWireScene | undefined>(undefined, {
+    ownedWrite: true,
+  })
 
   // The map opens what it shows in Agent view, on the same conversation id the sidebar selects.
   const openConversation = (channelId: string) => {
