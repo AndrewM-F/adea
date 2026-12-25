@@ -893,6 +893,13 @@ export function DesktopWorkspaceEntry(props: {
                 virtual={props.virtual}
                 virtualProps={props.virtualProps}
                 workspaces={localized(workspaceState()?.workspaces ?? [])}
+                onOpenWorkspace={(opening) =>
+                  setWorkspaceState((current) =>
+                    !current || current.workspaces.some(({ id }) => id === opening.id)
+                      ? current
+                      : { ...current, workspaces: [...current.workspaces, opening] }
+                  )
+                }
                 onWorkspaceDeleted={(result) =>
                   setWorkspaceState(
                     (current) =>
@@ -919,6 +926,8 @@ function DesktopWorkspace(props: {
   accountLabel?: string
   activeWorkspace: WorkspaceSummary
   onWorkspaceDeleted: (result: ApiWorkspaceDeleteResponse) => void
+  /** Adds a workspace created or shared since this app opened, before the switch to it. */
+  onOpenWorkspace: (workspace: WorkspaceSummary) => void
   appVersion: string
   busy: boolean
   client: AgentHqApiClient
@@ -1440,6 +1449,7 @@ function DesktopWorkspace(props: {
             workspaces: props.workspaces,
           }
         }}
+        onOpenWorkspace={props.onOpenWorkspace}
         onAuthorizeWorkspace={async (workspaceId) => {
           if (!isCurrentSelectionAuthority(mountedAuthority)) return
           await localContentAuthority.authorizeWorkspace(workspaceId)

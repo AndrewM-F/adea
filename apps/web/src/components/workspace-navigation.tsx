@@ -672,6 +672,11 @@ export type WorkspaceNavigationProps = Readonly<{
   /** Desktop authorizes local content per workspace before switching. */
   onAuthorizeWorkspace?(workspaceId: string): Promise<void>
   onWorkspaceDeleted?(result: ApiWorkspaceDeleteResponse): void
+  /**
+   * The workspace about to open. Desktop keeps the list it started with, so it must hear of one
+   * created or shared since, or the switch falls back to the workspace already open.
+   */
+  onOpenWorkspace?(workspace: WorkspaceSummary): void
   platform: 'desktop' | 'web'
   characterDesigner?: boolean
   roomDesigner?: boolean
@@ -1727,6 +1732,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         // The person may have walked away while the switch was authorised.
         if (!isCurrentSelectionAuthority(authority) || (options.isCurrent && !options.isCurrent()))
           return false
+        props.onOpenWorkspace?.(workspace)
         workspaceStore.getState().switchWorkspace(workspace.id)
         // The scene is a router fact: this navigation is the single write.
         void setScene(workspace.scene)
