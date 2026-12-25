@@ -87,7 +87,7 @@ const settled = async () => undefined
 const card = () => document.querySelector('section[aria-label="Workspace lead turn"]')
 const setupLine = () => document.querySelector('[data-model-setup]')
 
-test('the lead turn card and the model setup line share the input box’s frame', async () => {
+test('the lead turn card is the end of the conversation, and the setup line keeps the input box’s frame', async () => {
   // Every read but the transcript fails, as on a Mac whose agent host does not answer.
   const failure = Object.assign(new Error('unavailable'), { status: 500 })
   const client = new Proxy(
@@ -137,15 +137,9 @@ test('the lead turn card and the model setup line share the input box’s frame'
 
   const box = document.querySelector('[data-slot="chat-composer"]')
   expect(hasFrame(box)).toBe(true)
-  // The card fills its frame: no margin of its own pulls it in or out of the box's edges.
-  expect(card()?.className).not.toMatch(/(^|\s)-?m[xse]-/)
-  const cardFrame = frameOf(card())
-  expect(cardFrame?.getAttribute('data-slot')).toBe('composer-notices')
-  expect(cardFrame?.className).toBe(CHAT_INPUT_FRAME_CLASS)
-  // The frames are siblings in one composer slot, so equal classes mean equal edges.
-  expect(cardFrame?.parentElement).toBe(
-    document.querySelector('section[aria-label="Message composer"]')?.parentElement ?? null
-  )
+  // The turn scrolls with the messages: a long request never grows over them beside the composer.
+  expect(card()?.closest('[role="log"]')).not.toBeNull()
+  expect(card()?.closest('[data-slot="composer-notices"]')).toBeNull()
   const lineFrame = frameOf(setupLine())
   expect(lineFrame?.getAttribute('data-slot')).toBe('chat-input-footer')
   expect(lineFrame?.className).toBe(CHAT_INPUT_FRAME_CLASS)

@@ -16,20 +16,28 @@ export type LeadTurnEventsSource = Readonly<{
   events(afterSeq: number, waitMs: number): Promise<LeadTurnEventsPageLike>
 }>
 
+const requestId = (event: RuntimeEvent) =>
+  (event.payload as { requestId?: unknown } | null)?.requestId
+
 /**
- * The turn's events for its transcript, without the requests the cards above it ask: a transcript
- * can only draw them with their controls closed.
+ * The turn's events for its transcript, without the approvals that are asked elsewhere or are over:
+ * the ones the cards above it ask (`approvals`), the ones answered or timed out, and, once the turn
+ * no longer waits on the person (`waiting` is false), all of them. A turn that ended or moved on
+ * waits on nothing, so an approval it left unanswered would only read as one still to decide. What
+ * stays is a waiting turn's approval that can't be answered from here, which says what it waits on.
  */
 export function eventsBesideApprovals(
   events: readonly RuntimeEvent[],
-  approvals: readonly Readonly<{ approvalId: string }>[]
+  approvals: readonly Readonly<{ approvalId: string }>[],
+  waiting: boolean
 ): readonly RuntimeEvent[] {
-  if (approvals.length === 0) return events
-  const asked = new Set<unknown>(approvals.map((approval) => approval.approvalId))
+  if (!events.some((event) => event.kind.startsWith('approval.'))) return events
+  const hidden = new Set<unknown>(approvals.map((approval) => approval.approvalId))
+  for (const event of events)
+    if (event.kind === 'approval.resolved' || event.kind === 'approval.expired')
+      hidden.add(requestId(event))
   return events.filter(
-    (event) =>
-      event.kind !== 'approval.requested' ||
-      !asked.has((event.payload as { requestId?: unknown } | null)?.requestId)
+    (event) => !event.kind.startsWith('approval.') || (waiting && !hidden.has(requestId(event)))
   )
 }
 

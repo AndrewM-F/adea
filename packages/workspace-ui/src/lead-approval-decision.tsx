@@ -3,7 +3,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Item, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { ShieldCheck } from '@lucide/solid'
-import { createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 
 import {
   recommendationOf,
@@ -74,15 +74,35 @@ export function pendingLeadApprovals(events: readonly RuntimeEvent[]): PendingLe
   return pending
 }
 
+/**
+ * The approvals a turn still asks, given its state as its machine last reported it. A machine that
+ * lets a request run out moves the turn on without an `approval.expired` event, so the events alone
+ * keep an old request open for good: only a turn that is `awaiting_input` waits on the person.
+ */
+export function openLeadApprovals(
+  turnState: string | undefined,
+  events: readonly RuntimeEvent[]
+): PendingLeadApproval[] {
+  return turnState === 'awaiting_input' ? pendingLeadApprovals(events) : []
+}
+
+/** Refusals that say the request itself is over: decided, or out of time. Its card goes. */
+const CLOSED_CODES: ReadonlySet<string> = new Set([
+  'PI_APPROVAL_NOT_PENDING',
+  'PI_APPROVAL_DECISION_REPLAYED',
+  'PI_LEAD_COMMAND_CONFLICT',
+  'PI_LEAD_DEADLINE_EXPIRED',
+])
+
+/** The refusal's code. This computer's own agent host answers with the code as the message alone. */
+const errorCode = (error: unknown): string | undefined => {
+  if (isRecord(error) && 'code' in error) return String(error.code)
+  return error instanceof Error && /^[A-Z][A-Z_]+$/.test(error.message) ? error.message : undefined
+}
+
 /** What a refused decision means to the owner. Every refusal leaves the effect unapproved. */
 export function leadApprovalErrorMessage(error: unknown): string {
-  const code =
-    isRecord(error) && typeof error.code === 'string'
-      ? error.code
-      : error instanceof Error && 'code' in error
-        ? String((error as { code: unknown }).code)
-        : undefined
-  switch (code) {
+  switch (errorCode(error)) {
     case 'MACHINE_NOT_CONNECTED':
       return 'Connect to the machine running this turn to decide.'
     case 'RELAY_APPROVAL_FORBIDDEN':
@@ -93,7 +113,7 @@ export function leadApprovalErrorMessage(error: unknown): string {
     case 'PI_APPROVAL_NOT_PENDING':
     case 'PI_APPROVAL_DECISION_REPLAYED':
     case 'PI_LEAD_COMMAND_CONFLICT':
-      return 'This request was already decided.'
+      return 'This request was already decided or has expired.'
     case 'PI_APPROVAL_EFFECT_MISMATCH':
       return 'The turn is waiting on a different action now. Nothing was approved.'
     case 'PI_LEAD_DEADLINE_EXPIRED':
@@ -119,6 +139,8 @@ export type LeadApprovalDecisionProps = Readonly<{
    * action that always asks, the card offers Allow once and Deny only.
    */
   onAlwaysAllow?: (approval: PendingLeadApproval, proposal: OctyRuleProposal) => Promise<unknown>
+  /** The machine said the request is already over: the host reads the turn again. */
+  onClosed?: () => void
 }>
 
 /** Whether an approval may offer Always allow: a proposed rule for an action that may have one. */
@@ -130,10 +152,15 @@ const offersAlwaysAllow = (approval: PendingLeadApproval): OctyRuleProposal | un
  * Allow once (this action only), Always allow <scope> (a standing rule the person can see and
  * revoke under Customize, used from the next action on) and Deny. The machine verifies every
  * decision end to end before the turn continues. Other members see that the turn is waiting,
- * without controls. A refused decision keeps the request and a toast says why.
+ * without controls. A refused decision keeps the request and a toast says why; one refused because
+ * the request is already decided or out of time takes the card away.
  */
 export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
   const [busy, setBusy] = createSignal<string>()
+  const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set())
+  const open = createMemo(() =>
+    props.approvals.filter((approval) => !closed().has(approval.approvalId))
+  )
   const [failure, setFailure] = createSignal<Readonly<{ approvalId: string; message: string }>>()
   createNoticeToast(() => failure()?.message, { key: 'lead-approval-decision-failed' })
   const decide = async (approval: PendingLeadApproval, decision: 'approve' | 'deny' | 'always') => {
@@ -156,17 +183,21 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
       await props.onDecide(approval, decision === 'deny' ? 'deny' : 'approve')
     } catch (error) {
       setFailure({ approvalId: approval.approvalId, message: leadApprovalErrorMessage(error) })
+      if (CLOSED_CODES.has(errorCode(error) ?? '')) {
+        setClosed((current) => new Set([...current, approval.approvalId]))
+        props.onClosed?.()
+      }
     } finally {
       setBusy(undefined)
     }
   }
   return (
-    <Show when={props.approvals.length > 0}>
-      <section aria-label="Waiting for approval" class="flex flex-col gap-2 pb-3">
+    <Show when={open().length > 0}>
+      <section aria-label="Waiting for approval" class="flex min-w-0 flex-col gap-2 pb-3">
         <ul class="flex flex-col gap-2">
-          <For each={props.approvals}>
+          <For each={open()}>
             {(approval) => (
-              <li>
+              <li class="min-w-0">
                 <Item
                   variant="outline"
                   size="sm"
@@ -176,10 +207,12 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                 >
                   <div class="flex min-w-0 flex-col gap-1.5">
                     <ItemTitle>Approval needed</ItemTitle>
-                    <p class="text-sm">{approval.prompt}</p>
+                    <p class="text-sm wrap-anywhere whitespace-pre-wrap">{approval.prompt}</p>
                     <Show when={approval.recommendation}>
                       {(recommendation) => (
-                        <p class="text-muted-foreground text-sm">{recommendation()}</p>
+                        <p class="text-muted-foreground text-sm wrap-anywhere">
+                          {recommendation()}
+                        </p>
                       )}
                     </Show>
                     <Show

@@ -555,7 +555,7 @@ function ModelDefaultRow(props: {
         placeholder={props.loading ? <Skeleton class="h-2.5 w-30" /> : props.placeholder}
         disabled={props.disabled}
         itemComponent={(item) => (
-          <SelectItem item={item.item}>
+          <SelectItem item={item.item} class="[&>div]:min-w-0">
             <span class="flex min-w-0 items-center gap-2">
               <Show when={item.item.rawValue.providerId && !item.item.rawValue.followsLead}>
                 <ProviderMark

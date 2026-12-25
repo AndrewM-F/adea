@@ -555,6 +555,44 @@ test.each([
   ])
 })
 
+test.each(['timed_out', 'running'])(
+  'an old request is cleared once its machine says the turn is %s',
+  async (state) => {
+    const { tasks } = source([task({ id: 'a', conversation: { channelId: 'c' } })])
+    let reads = 0
+    // Adea's record still says awaiting_input: nobody read the turn since its request ran out.
+    mount({
+      client: approvalClient(
+        [],
+        {},
+        {
+          getAwaitingLeadTurns: async () => ({ leadTurns: [{ channelId: 'c', intentId: 'i1' }] }),
+          getLeadTurnStatus: async () => {
+            reads += 1
+            return {
+              leadTurn: {
+                intentId: 'i1',
+                state,
+                runtimeSessionId: 's1',
+                dispatchId: `dispatch_${'b'.repeat(32)}`,
+                messageId: 'm1',
+              },
+            }
+          },
+        }
+      ),
+      tasks,
+      isOwner: true,
+    })
+    await until(() => row('a') !== null && reads > 0, 'the list, settled on its machine')
+    row('a')!.click()
+    await until(() => reads > 1, 'the turn read on its machine')
+    await promisesSettled()
+    expect(document.querySelector('[aria-label="Waiting for approval"]')).toBeNull()
+    expect(document.querySelector('[data-task-step="waiting"]')).toBeNull()
+  }
+)
+
 test('a request whose turn ran out of time is not asked any more', async () => {
   const { tasks } = source([task({ id: 'a', conversation: { channelId: 'c' } })])
   const ended = {

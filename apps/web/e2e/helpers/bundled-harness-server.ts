@@ -227,11 +227,13 @@ function appPublicFile(pathname: string): { body: Buffer; contentType: string } 
  * the app serves them, and any other unknown path is a 404.
  *
  * @param harnesses maps a page path (such as `/__lead-roles`) to its entry module, relative to apps/web.
+ * @param options `app` builds with the app's client compile, so the harness has the app's styles.
  */
 export async function startBundledHarnessServer(
-  harnesses: Readonly<Record<string, string>>
+  harnesses: Readonly<Record<string, string>>,
+  options: Pick<BuildHarnessOptions, 'app'> = {}
 ): Promise<BundledHarnessServer> {
-  const built = await buildHarnesses(harnesses)
+  const built = await buildHarnesses(harnesses, options)
   const pages = new Map<string, string>()
   for (const [path, module] of built.modules) {
     const styles = module.css.map((file) => `<link rel="stylesheet" href="/${file}">`)

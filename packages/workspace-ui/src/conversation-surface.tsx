@@ -38,6 +38,7 @@ import { Portal, type JSX } from '@solidjs/web'
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   ConversationPane,
   MessageDayDivider,
@@ -1160,45 +1161,6 @@ export function ConversationSurface(props: {
                   <MachineStatusNotice
                     choice={machineSelection(props.workspaceId)?.choice ?? null}
                   />
-                  <Show when={props.client} keyed>
-                    {(client) => (
-                      <Loading fallback={null}>
-                        <LeadTurnControls
-                          client={client}
-                          workspaceId={props.workspaceId}
-                          channelId={openChannelId()}
-                          audienceEpoch={audienceEpoch()}
-                          receipt={leadReceipt()}
-                          sent={leadReceipt() !== null}
-                          onTimelineChange={() => void messageQuery.refetch()}
-                          onSendRefused={sendRefused}
-                          onSendAgain={sendAgain}
-                          onTurnChange={setShownLeadTurn}
-                        />
-                      </Loading>
-                    )}
-                  </Show>
-                  {/* What the agent proposed to remember in this chat, for the person's review. */}
-                  <Show
-                    when={
-                      props.client && directAgent()?.keepsMemory
-                        ? { client: props.client, agent: directAgent()! }
-                        : undefined
-                    }
-                    keyed
-                  >
-                    {(memory) => (
-                      <Loading fallback={null}>
-                        <AgentMemoryReviewCard
-                          service={agentMemoryService(memory.client, () => props.workspaceId)}
-                          agentId={memory.agent.id}
-                          agentName={memory.agent.name}
-                          channelId={openChannelId()}
-                          refreshKey={`${shownLeadTurn()?.intentId ?? ''}:${shownLeadTurn()?.state ?? ''}`}
-                        />
-                      </Loading>
-                    )}
-                  </Show>
                 </Show>
                 <Show when={isActiveGroup() ? openChannelId() : undefined} keyed>
                   {(_channelId) => (
@@ -1559,6 +1521,60 @@ export function ConversationSurface(props: {
                 <Heading as="h2" size="title" class="text-center">
                   What should we work on?
                 </Heading>
+              </div>
+            </Show>
+            {/* The turn under way is the end of the conversation: its state, payer, approvals and work
+                scroll with the messages instead of growing over them beside the composer. Its clocks
+                and progress are not messages, so the log does not announce them. */}
+            <Show
+              when={
+                isWorkspaceLeadConversation(channel(), directAgent()) && !directAgent()?.external
+              }
+            >
+              <div
+                data-slot="conversation-turn"
+                aria-live="off"
+                class={cn('flex min-w-0 flex-col gap-2', CHAT_INPUT_FRAME_CLASS)}
+              >
+                <Show when={props.client} keyed>
+                  {(client) => (
+                    <Loading fallback={null}>
+                      <LeadTurnControls
+                        client={client}
+                        workspaceId={props.workspaceId}
+                        channelId={openChannelId()}
+                        audienceEpoch={audienceEpoch()}
+                        receipt={leadReceipt()}
+                        sent={leadReceipt() !== null}
+                        onTimelineChange={() => void messageQuery.refetch()}
+                        onSendRefused={sendRefused}
+                        onSendAgain={sendAgain}
+                        onTurnChange={setShownLeadTurn}
+                      />
+                    </Loading>
+                  )}
+                </Show>
+                {/* What the agent proposed to remember in this chat, for the person's review. */}
+                <Show
+                  when={
+                    props.client && directAgent()?.keepsMemory
+                      ? { client: props.client, agent: directAgent()! }
+                      : undefined
+                  }
+                  keyed
+                >
+                  {(memory) => (
+                    <Loading fallback={null}>
+                      <AgentMemoryReviewCard
+                        service={agentMemoryService(memory.client, () => props.workspaceId)}
+                        agentId={memory.agent.id}
+                        agentName={memory.agent.name}
+                        channelId={openChannelId()}
+                        refreshKey={`${shownLeadTurn()?.intentId ?? ''}:${shownLeadTurn()?.state ?? ''}`}
+                      />
+                    </Loading>
+                  )}
+                </Show>
               </div>
             </Show>
           </MessageScroller>

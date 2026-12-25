@@ -4,6 +4,7 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
 import { createRoot, createSignal, flush as applyWrites } from 'solid-js'
 
 import {
+  eventsBesideApprovals,
   LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS,
   LEAD_TURN_EVENTS_MIN_INTERVAL_MS,
   LEAD_TURN_EVENTS_WAIT_MS,
@@ -305,6 +306,27 @@ test('a long turn read in order is appended page by page, never sorted again as 
   }
   // Before, every page sorted every event held: 2,000 by the last page.
   expect(Math.max(0, ...sorted)).toBeLessThanOrEqual(perPage)
+})
+
+test('only an approval a turn still waits on, and no card asks, stays in its transcript', () => {
+  const approval = (seq: number, requestId: string, kind: string) =>
+    ({ ...event(seq), kind, payload: { requestId } }) as unknown as RuntimeEvent
+  const text = event(1)
+  const events = [
+    text,
+    approval(2, 'answered', 'approval.requested'),
+    approval(3, 'answered', 'approval.resolved'),
+    approval(4, 'late', 'approval.requested'),
+    approval(5, 'late', 'approval.expired'),
+    approval(6, 'asked', 'approval.requested'),
+    approval(7, 'elsewhere', 'approval.requested'),
+  ]
+  const cards = [{ approvalId: 'asked' }]
+  expect(eventsBesideApprovals(events, cards, true)).toEqual([text, events[6]!])
+  expect(eventsBesideApprovals(events, cards, false)).toEqual([text])
+  // Nothing to leave out keeps the list itself, so the transcript is not redrawn.
+  const plain = [text]
+  expect(eventsBesideApprovals(plain, [], false)).toBe(plain)
 })
 
 // 2026-11-27 Mac cert (main 37338731b): one running lead turn made 961 leadTurnEvents reads in
