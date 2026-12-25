@@ -7,11 +7,14 @@ import type {
   RoamConversationTarget,
 } from '@adea-ai/types/roam/conversation'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
-import { createMemo } from 'solid-js'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { createMemo, Show } from 'solid-js'
 
+import { settingsSectionHash } from '../settings-section'
 import { createRoamTranscript, entryOfEvent } from './conversation-events'
 import type { RoamConversationState } from './conversation-store'
 import { RoamImages } from './entry-images'
+import { keyRefused } from './session-words'
 
 /** Who wrote a message, for the reader; nothing for the reader's own. */
 export function authorName(author: RoamAuthor, self: string | undefined): string | undefined {
@@ -34,34 +37,53 @@ export function RoamTranscript(props: {
     return createMemo(() => draw(props.state))
   })
   const messages = createMemo(() => new Map(props.state.entries.map((entry) => [entry.id, entry])))
+  /** The newest answer failed on the key, and nothing was tried since. */
+  const refused = () => {
+    const last = props.state.entries.at(-1)
+    return last?.type === 'answer' && last.stop === 'error' && keyRefused(last.error)
+  }
   return (
-    <ChatTranscript
-      userDetails={(eventId) => {
-        const entry = messages().get(entryOfEvent(eventId) ?? 0)
-        if (entry?.type !== 'input' && entry?.type !== 'chat') return undefined
-        const author = authorName(entry.author, props.self)
-        const images = entry.type === 'input' ? entry.images : []
-        return {
-          ...(author === undefined
-            ? {}
-            : { author: entry.type === 'chat' ? `${author}, to the people here` : author }),
-          ...(images.length === 0
-            ? {}
-            : {
-                content: () => (
-                  <RoamImages roam={props.roam} target={props.target} images={images} />
-                ),
-              }),
-        }
-      }}
-      events={events()()}
-      resetKey={`${props.target.session}:${props.target.conversation}`}
-      running={props.state.status === 'live' && props.state.live?.working === true}
-      detail={detail()}
-      hasOlder={props.state.before !== undefined}
-      loadingOlder={props.state.older === 'loading'}
-      historyFailed={props.state.older === 'failed'}
-      onLoadOlder={props.onLoadOlder}
-    />
+    <>
+      <ChatTranscript
+        userDetails={(eventId) => {
+          const entry = messages().get(entryOfEvent(eventId) ?? 0)
+          if (entry?.type !== 'input' && entry?.type !== 'chat') return undefined
+          const author = authorName(entry.author, props.self)
+          const images = entry.type === 'input' ? entry.images : []
+          return {
+            ...(author === undefined
+              ? {}
+              : { author: entry.type === 'chat' ? `${author}, to the people here` : author }),
+            ...(images.length === 0
+              ? {}
+              : {
+                  content: () => (
+                    <RoamImages roam={props.roam} target={props.target} images={images} />
+                  ),
+                }),
+          }
+        }}
+        events={events()()}
+        resetKey={`${props.target.session}:${props.target.conversation}`}
+        running={props.state.status === 'live' && props.state.live?.working === true}
+        detail={detail()}
+        hasOlder={props.state.before !== undefined}
+        loadingOlder={props.state.older === 'loading'}
+        historyFailed={props.state.older === 'failed'}
+        onLoadOlder={props.onLoadOlder}
+      />
+      <Show when={refused()}>
+        <div class="mx-auto flex w-full max-w-3xl shrink-0 justify-center px-4 py-2">
+          <Button
+            as="a"
+            href={settingsSectionHash('machine-providers')}
+            variant="outline"
+            size="sm"
+          >
+            Open Providers
+          </Button>
+        </div>
+      </Show>
+    </>
   )
 }

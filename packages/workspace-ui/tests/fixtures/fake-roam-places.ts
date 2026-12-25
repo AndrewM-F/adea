@@ -9,7 +9,10 @@ import type {
   RoamPlaceSetting,
   RoamToolSetName,
 } from '@adea-ai/types/roam/places'
+import type { RoamFilesOps } from '@adea-ai/types/roam/files'
 import type { RoamPreferenceOps } from '@adea-ai/types/roam/preferences'
+import type { RoamSessionOps } from '@adea-ai/types/roam/sessions'
+import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 
 type Role = RoamPlace['role']
 type Node = {
@@ -177,6 +180,7 @@ export function fakeRoamPlaces(roles: Partial<Record<string, Role | null>> = {})
         }),
       }
     },
+    'spend.watch': () => ({ state: 'open', spentUsd: 0, capUsd: 50, unpricedTokens: 0 }),
     'preferences.pins': () => ({
       kind: 'pins',
       person: 'me',
@@ -233,6 +237,18 @@ export function fakeRoamPlaces(roles: Partial<Record<string, Role | null>> = {})
       if (tool === 'manage' && on) throw new RoamError('refused', 'manageStaysOff')
       at(place).tools.get(set)!.set(tool, on)
     },
+    'sessions.models': () => ({
+      complete: true,
+      providers: [
+        {
+          id: 'p1',
+          name: 'Example AI',
+          available: true,
+          models: [{ id: 'large', name: 'Example Large', reasoning: true, contextWindow: 200_000 }],
+        },
+      ],
+    }),
+    'sessions.machines': () => ({ machines: [] }),
     'preferences.pin': ({ session, pinned }) =>
       void (pinned ? pins.add(session) : pins.delete(session)),
   }
@@ -246,7 +262,8 @@ export function fakeRoamPlaces(roles: Partial<Record<string, Role | null>> = {})
       await Promise.resolve()
       if (state.refuse) throw state.refuse
       const result = write[op]!(input)
-      if (op !== 'places.archived' && op !== 'places.movePreview') changed()
+      if (op !== 'places.archived' && op !== 'places.movePreview' && !op.startsWith('sessions.'))
+        changed()
       return result
     },
     watch(
@@ -264,6 +281,8 @@ export function fakeRoamPlaces(roles: Partial<Record<string, Role | null>> = {})
       queueMicrotask(send)
       return () => void watchers.delete(send)
     },
-  } as unknown as RoamConnection<RoamPlaceOps & RoamPreferenceOps>
+  } as unknown as RoamConnection<
+    RoamPlaceOps & RoamPreferenceOps & RoamSessionOps & RoamFilesOps & RoamSpendOps
+  >
   return { roam, nodes, pins, calls, state, changed }
 }

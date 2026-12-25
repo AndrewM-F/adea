@@ -135,11 +135,14 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
       taking.delete(id)
     }
   }
+  let takes = Promise.resolve()
   createEffect(
     () => props.state.returned,
     (returned) => {
       if (stopped !== untrack(key)) return
-      for (const { item } of returned ?? []) void take(item)
+      // One after the other and the last one first: each goes before the words that are there.
+      for (const { item } of [...(returned ?? [])].toSorted((a, b) => b.item - a.item))
+        takes = takes.then(() => take(item))
     }
   )
 

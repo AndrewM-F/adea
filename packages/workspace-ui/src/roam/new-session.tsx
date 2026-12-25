@@ -11,10 +11,15 @@ import type {
 } from '@adea-ai/types/roam/sessions'
 import { ChatEmpty, ChatHeader } from '@adea-ai/ui/components/composites/chat'
 import { ConversationPane } from '@adea-ai/ui/components/conversation'
-import { createSignal, onCleanup, untrack } from 'solid-js'
+import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 
 import type { RoamAgentOps } from './areas'
-import { EMPTY_DRAFT, RoamComposer, type RoamMessage } from './conversation-composer'
+import {
+  EMPTY_DRAFT,
+  RoamComposer,
+  type RoamDraft,
+  type RoamMessage,
+} from './conversation-composer'
 import {
   firstModel,
   readRoamChoices,
@@ -27,6 +32,8 @@ import { roamFailure, spendBlocked } from './session-words'
 const NEW_FOLDER = 'New empty folder'
 /** A new session's folder is known as soon as Roam made it. */
 const FOLDER_WAIT_MS = 30_000
+/** What was typed and not sent. As in a session, it stays while the window is open. */
+const drafts = new WeakMap<object, RoamDraft>()
 
 /** The first folder Roam says the session works in. */
 function folderOf(roam: RoamConnection<RoamAgentOps>, session: string): Promise<RoamLocation> {
@@ -64,7 +71,14 @@ export function RoamNewSession(props: {
     'spend.watch',
     () => ({})
   )
-  const [draft, setDraft] = createSignal(EMPTY_DRAFT)
+  const [draft, showDraft] = createSignal(untrack(() => drafts.get(props.roam)) ?? EMPTY_DRAFT)
+  const setDraft = (next: RoamDraft) => {
+    drafts.set(
+      untrack(() => props.roam),
+      next
+    )
+    showDraft(next)
+  }
   const [picked, setPicked] = createSignal<RoamModelChoice>()
   const [folder, setFolder] = createSignal<RoamLocation>()
   const [made, setMade] = createSignal<RoamCreatedSession & { location?: RoamLocation }>()
@@ -155,8 +169,13 @@ export function RoamNewSession(props: {
     if (!sent && !tried)
       creating?.then(({ session }) => roam.call('sessions.remove', { session })).catch(() => {})
   })
+  let pane: HTMLElement | undefined
+  onSettled(() => pane?.querySelector('textarea')?.focus())
   return (
     <ConversationPane
+      ref={(element: HTMLElement) => {
+        pane = element
+      }}
       data-roam-new-session=""
       aria-label="New conversation"
       gutter

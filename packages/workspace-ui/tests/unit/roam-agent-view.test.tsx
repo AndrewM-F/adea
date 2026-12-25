@@ -68,6 +68,10 @@ const snapshot = {
   may: { send: true, stop: true, compact: true },
   returned: [],
 }
+const failed = (error: string) => ({
+  ...snapshot,
+  entries: [...snapshot.entries, { id: 2, at: 2, type: 'answer', parts: [], stop: 'error', error }],
+})
 const people = (count: number, ...names: string[]) => ({
   count,
   first: names.map((name) => ({ id: name, name })),
@@ -91,6 +95,27 @@ describe('the Roam session view', () => {
     expect(root.textContent).toContain('Fix the build')
     expect(root.querySelector('[role=status]')?.textContent).toBe('Ready')
     await until(() => root.textContent?.includes('Ada also here') === true)
+  })
+
+  test('an answer that failed on the key says so and leads to the providers', async () => {
+    const { roam, watches } = fakeRoam<RoamAgentOps>(
+      { 'roam.identity': () => ({ personId: 'me' }) },
+      ({ op, handlers }) => {
+        if (op === 'conversation.watch')
+          handlers.onEvent(failed('401: {"message":"Incorrect API key provided"}'))
+      }
+    )
+    const root = show(() => <RoamAgentView roam={roam} session="s1" conversation="1" title="T" />)
+    const link = () => root.querySelector('a[href="#settings/machine-providers"]')
+    await until(() => root.textContent?.includes('didn’t accept your key') === true)
+    expect(root.textContent).not.toContain('Incorrect API key')
+    expect(link()?.textContent?.trim()).toBe('Open Providers')
+
+    watches
+      .find(({ op }) => op === 'conversation.watch')!
+      .handlers.onEvent(failed('503: try later'))
+    await until(() => root.textContent?.includes('503: try later') === true)
+    expect(link()).toBeNull()
   })
 
   test('opens a view of an area beside the conversation, and closes it', async () => {

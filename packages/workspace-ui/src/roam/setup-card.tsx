@@ -2,6 +2,7 @@
 // step reads what Roam already has, so a person who moved over with everything in place never sees
 // it, nothing is made twice, and stopping halfway continues at the same step on any device.
 import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import type {
   RoamModelThinking,
   RoamProviderModels,
@@ -10,7 +11,6 @@ import type {
   RoamSetupStep,
 } from '@adea-ai/types/roam/setup'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
-import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -31,6 +31,7 @@ import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
 import { ProviderMark } from '../provider-mark'
+import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { SPEND_CAP, spendBlocked } from './session-words'
 import { isRoamOff, nextSetupStep, roamErrorText } from './setup-state'
@@ -52,6 +53,8 @@ export type RoamSetupCardProps = {
   workspace?: string
   /** False while this device has no network. Everything already set up keeps working. */
   online?: boolean
+  /** This computer's Pi Roam, to say so when it didn't start. */
+  host?: (action: RoamHostAction) => Promise<RoamHostStatus>
   onConnectProvider: () => void
   onOpenSession: (workspace: string) => void
 }
@@ -78,7 +81,8 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
   // With nothing connected yet, "no provider" is only true once Roam has read them all.
   const settled = () => {
     const current = status.value()
-    if (!spend.value() && !spend.ended()) return false
+    // An ended watch says nothing about now: its last value may be from before a change.
+    if (status.ended() || (!spend.value() && !spend.ended())) return false
     return Boolean(current && (current.ready || current.providers.length > 0))
   }
   const skipped = () => status.value()?.tour?.finished === true && !resumed()
@@ -168,7 +172,9 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
             <CardTitle>{skipped() ? 'Finish setting up' : 'Set up your agents'}</CardTitle>
             <CardDescription>
               {skipped()
-                ? 'Agents need a provider and a model before they can answer.'
+                ? step() === 'session'
+                  ? 'Your agents are ready. Start your first conversation.'
+                  : 'Agents need a provider and a model before they can answer.'
                 : 'Three steps to your first conversation.'}
             </CardDescription>
             <Show when={settled() && status.value()?.tour}>
@@ -193,7 +199,7 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
             <CardContent>
               <Show
                 when={settled() ? status.value() : undefined}
-                fallback={<LoadingSkeleton label="Reading your setup" />}
+                fallback={<RoamLoading label="Reading your setup" count={3} host={props.host} />}
               >
                 {(current) => (
                   <ol class="flex flex-col gap-2">
@@ -311,7 +317,7 @@ function Step(props: {
           </Show>
         }
       >
-        <ItemTitle>{props.title}</ItemTitle>
+        <ItemTitle class="whitespace-normal">{props.title}</ItemTitle>
         <ItemDescription clamp={false}>{props.detail}</ItemDescription>
       </Item>
     </li>

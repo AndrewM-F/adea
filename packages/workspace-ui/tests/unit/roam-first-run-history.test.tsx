@@ -154,6 +154,22 @@ const answer = (value: unknown) =>
   value === undefined
     ? Response.json({ code: 'not_found' }, { status: 404 })
     : Response.json({ source: 'legacy_archive', value })
+/** A message as the archive of the machine serves it. */
+const message = (sequence: number, more: object = {}) => ({
+  id: `m${sequence}`,
+  channelId: 'c1',
+  sequence,
+  sender: sequence % 2 ? { kind: 'user' } : { kind: 'agent', agentId: 'a1' },
+  ...(sequence % 2 ? {} : { senderName: 'Release helper' }),
+  text: `Message ${sequence}`,
+  replies: 0,
+  mentions: [],
+  deleted: false,
+  createdAt: at(sequence),
+  updatedAt: at(sequence),
+  version: 1,
+  ...more,
+})
 const channel = (id: string, latestSequence: number, updatedAt = at(1)) => ({
   id,
   kind: 'direct_agent',
@@ -241,6 +257,22 @@ describe('setting up on Home', () => {
     expect(on.asked('setup.finish')).toHaveLength(1)
   })
 
+  test('once skipped, says what is really missing', async () => {
+    const tour = { step: 'provider', finished: true }
+    const on = await setup({ ...fresh, providers: [provider], tour })
+    expect(text()).toContain('Agents need a provider and a model')
+    await on.emit({ model: chosen })
+    expect(text()).not.toContain('Agents need a provider and a model')
+    expect(text()).toContain('Start your first conversation')
+  })
+
+  test('shows the whole name of each step on a phone', async () => {
+    await setup(fresh)
+    const names = [...document.querySelectorAll('[data-slot="item-title"]')]
+    expect(names).toHaveLength(3)
+    for (const name of names) expect(name.classList.contains('whitespace-normal')).toBe(true)
+  })
+
   test('offline says why a provider cannot be added, and does not try', async () => {
     const on = await setup(fresh, { online: false })
     expect(text()).toContain('You are offline')
@@ -300,6 +332,20 @@ describe('setting up on Home', () => {
     expect(document.querySelector('[data-roam-setup]')).toBeNull()
   })
 
+  test('says that it lost track when the read stops after everything was done', async () => {
+    const on = await setup({
+      ...fresh,
+      providers: [provider],
+      model: chosen,
+      session: { workspace: 's', name: 'S' },
+    })
+    await on.end(new RoamError('forbidden'))
+    expect(text()).toContain('Setup could not be read')
+    button('Try again')!.click()
+    await settle()
+    expect(document.querySelector('[data-roam-setup]')).toBeNull()
+  })
+
   test('stops reading when it leaves the screen', async () => {
     const on = await setup(fresh)
     expect(on.watching()).toBe(1)
@@ -307,6 +353,31 @@ describe('setting up on Home', () => {
     await settle()
     expect(on.watching()).toBe(0)
   })
+})
+
+const notStarted = async () => ({ on: true, state: 'failed', code: 'offline' }) as const
+
+test('what waits for a Roam that did not start says so, and comes back with it', async () => {
+  const source = roam<any>(undefined)
+  await show(() => (
+    <>
+      <RoamSetupCard
+        connection={source.connection}
+        host={notStarted}
+        onConnectProvider={() => {}}
+        onOpenSession={() => {}}
+      />
+      <RoamModelToolsSettings connection={source.connection} host={notStarted} />
+    </>
+  ))
+  expect(text().match(/Pi Roam isn’t running/g)).toHaveLength(2)
+  expect(text()).toContain('Connect to the internet')
+  window.location.hash = ''
+  button('Open Machines')!.click()
+  expect(window.location.hash).toBe('#settings/machines')
+  await source.emit({ ...fresh, on: [], editable: true, inherited: false })
+  expect(text()).not.toContain('isn’t running')
+  expect(stepNow()).toBe('provider')
 })
 
 const titles = () =>
@@ -406,22 +477,6 @@ describe('model tools', () => {
 describe('earlier conversations', () => {
   const WORKSPACE = 'wrk_personal'
   const base = `/v1/workspaces/${WORKSPACE}`
-  const message = (sequence: number, more: object = {}) => ({
-    id: `m${sequence}`,
-    channelId: 'c1',
-    workspaceId: WORKSPACE,
-    sequence,
-    sender: sequence % 2 ? { kind: 'user' } : { kind: 'agent', agentId: 'a1' },
-    ...(sequence % 2 ? {} : { senderName: 'Release helper' }),
-    text: `Message ${sequence}`,
-    replies: 0,
-    mentions: [],
-    deleted: false,
-    createdAt: at(sequence),
-    updatedAt: at(sequence),
-    version: 1,
-    ...more,
-  })
   /** The archive over HTTP answers, paged as the machine pages it. */
   function archive(messages: any[], channels = [channel('c1', messages.length)]) {
     const paths: string[] = []
@@ -489,6 +544,21 @@ describe('earlier conversations', () => {
     expect(titles()).toEqual(['Chat c2', 'Chat c1'])
     document.querySelector<HTMLElement>('[data-conventional-nav-item]')!.click()
     expect(opened).toEqual([{ id: 'c2' }])
+  })
+
+  test('have the names they had before Roam: the agent, then its topic', async () => {
+    const { client, reader } = archive(
+      [message(1)],
+      [
+        { ...channel('c1', 1, at(3)), title: 'Direct conversation', agentName: 'Octy' },
+        { ...channel('c2', 1, at(2)), title: 'Trip to the lake', agentName: 'Octy' },
+        { ...channel('c3', 1, at(1)), kind: 'group', title: 'Launch' },
+      ]
+    )
+    await list(client)
+    expect(titles()).toEqual(['Octy', 'Octy · Trip to the lake', 'Launch'])
+    await show(() => <EarlierConversation archive={reader} conversationId="c1" />)
+    expect(document.querySelector('h2')?.textContent).toBe('Octy')
   })
 
   test('can be searched, and a long list is drawn in parts', async () => {

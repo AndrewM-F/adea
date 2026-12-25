@@ -29,6 +29,10 @@ const button = (label: string, root: ParentNode = document) =>
   [...root.querySelectorAll('button')].find(
     (each) => (each.getAttribute('aria-label') ?? each.textContent?.trim()) === label
   )
+const offered = () =>
+  [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((each) =>
+    each.textContent?.includes('Example Large')
+  )
 const refusedFor = (reason: string) => roamRefusalText(new RoamError('forbidden', reason))
 const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
 
@@ -115,6 +119,27 @@ describe('Roam place settings', () => {
     expect(view.nodes.get('web')!.off.size).toBe(0)
     view.toggle('Use settings from above')!.click()
     await until(() => !view.nodes.get('shop')!.inherits, 'inheritance off')
+  })
+
+  test('the model for new chats is chosen here and shown by its name', async () => {
+    const fake = fakeRoamPlaces()
+    const shop = fake.nodes.get('shop')!
+    const view = await open('shop', fake)
+    await until(() => view.text().includes('Chosen in each chat'), 'the defaults')
+    view.button('Model: Choose a model')!.click()
+    await until(() => Boolean(offered()), 'the models')
+    offered()!.click()
+    await until(() => shop.defaults!.model !== null, 'the choice')
+    expect(shop.defaults!.model).toEqual({ provider: 'p1', model: 'large', thinking: 'medium' })
+    await until(() => view.text().includes('Example Large'), 'its name')
+    expect(view.text()).not.toContain('p1')
+
+    shop.defaults!.model = { provider: 'removed', model: 'old', thinking: 'off' }
+    fake.changed()
+    await until(() => view.text().includes('no longer available'), 'that it is gone')
+    expect(view.text()).not.toContain('removed')
+    view.button('Choose in each chat')!.click()
+    await until(() => shop.defaults!.model === null, 'no choice')
   })
 
   test('a chat shows its project’s defaults, leads to them, and can be pinned', async () => {
@@ -211,6 +236,12 @@ describe('Roam place settings', () => {
     expect(refusedFor('spend_limit_reached')).toContain('spending limit is reached')
     expect(refusedFor('workspace_spend_unavailable')).toContain('workspace pays')
     expect(refusedFor('spend_not_counted')).toContain('What was spent isn’t known')
+  })
+
+  test('a folder that can’t be used is not called forbidden', () => {
+    expect(refusedFor('folderMissing')).toContain('doesn’t exist')
+    expect(refusedFor('notAFolder')).toContain('not a folder')
+    expect(roamRefusalText(new RoamError('invalid', 'args'))).toContain('full path')
   })
 
   test('a name typed while another change is saving goes to its own project', async () => {

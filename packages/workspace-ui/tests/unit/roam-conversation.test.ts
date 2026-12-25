@@ -15,6 +15,7 @@ import {
   createRoamConversationStore,
   type RoamConversationState,
 } from '../../src/roam/conversation-store'
+import { runFailure } from '../../src/roam/session-words'
 import { fakeRoam, settle } from './roam-fake'
 
 const target = { session: 's1', conversation: '1' }
@@ -167,6 +168,12 @@ const resultOf = (stop: 'aborted' | 'error') =>
 test('a stopped answer is not shown as an error, a failed one is', () => {
   expect(resultOf('aborted')).toMatchObject([{ summary: 'Stopped.', isError: false }])
   expect(resultOf('error')).toMatchObject([{ summary: 'The model failed.', isError: true }])
+})
+
+test('a run that ended on the key is told without the provider’s own answer', () => {
+  const words = runFailure({ reason: 'error', detail: '401: {"message":"Incorrect key"}' })
+  expect(words).toContain('didn’t accept your key')
+  expect(words).not.toContain('{')
 })
 
 /** What the transcript gets for the text of a tool that failed. */
@@ -361,6 +368,13 @@ const shownAs = (text: string) =>
       text: string
     }
   ).text
+
+test('a message too long to draw whole says so and keeps its end', () => {
+  const shown = shownAs(`first ${'word '.repeat(12_000)}last`)
+  expect(shown).toStartWith('first word')
+  expect(shown).toContain('characters left out')
+  expect(shown).toEndWith('word last')
+})
 
 test('what a view sent for the person reads as words', () => {
   expect(

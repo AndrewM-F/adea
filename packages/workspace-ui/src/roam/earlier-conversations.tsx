@@ -333,7 +333,7 @@ export function EarlierConversation(props: {
 }
 
 const nameOf = (message: EarlierMessage) =>
-  message.sender.kind === 'user' ? 'You' : (message.senderName ?? 'ADEA')
+  message.sender.kind === 'user' ? 'You' : (message.senderName ?? 'Adea')
 
 /** The app's own message row with nothing to do on it: no edit, delete, retry or reply. */
 function EarlierMessageRow(props: {

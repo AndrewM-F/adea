@@ -15,7 +15,7 @@ export function roamProviderErrorText(error: unknown): string {
     case 'own_account_needed':
       return 'Only chats you pay for yourself can use your own keys.'
     case 'this_computer_only':
-      return 'Keys can only be changed in ADEA on the computer that holds them.'
+      return 'Keys can only be changed in Adea on the computer that holds them.'
     case 'not_offered':
       return 'This provider takes an API key only.'
     case 'cancelled':

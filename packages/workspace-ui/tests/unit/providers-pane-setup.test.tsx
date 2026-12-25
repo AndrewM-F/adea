@@ -53,7 +53,7 @@ function downClient(keys: readonly Key[]) {
 }
 
 const disposers: (() => void)[] = []
-function mount(client: Client) {
+function mount(client: Client, besideRoam = false) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div')
   document.body.append(host)
@@ -61,7 +61,7 @@ function mount(client: Client) {
     render(
       () => (
         <QueryClientProvider client={queryClient}>
-          <ProvidersPane client={client} workspaceId={WORKSPACE} />
+          <ProvidersPane client={client} workspaceId={WORKSPACE} besideRoam={besideRoam} />
         </QueryClientProvider>
       ),
       host
@@ -84,6 +84,13 @@ afterEach(() => {
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
+})
+
+test('beside Pi Roam’s own providers an empty list says which chats it is about', async () => {
+  const host = mount(downClient([]), true)
+  await until(() => host.textContent?.includes('No provider yet') === true, 'the empty list')
+  expect(host.textContent).toContain('chats that don’t use Pi Roam')
+  expect(host.textContent).not.toContain('to give your agents a model')
 })
 
 test('the Add provider rows stay inside the dialog: one column, text truncates, actions never shrink', async () => {

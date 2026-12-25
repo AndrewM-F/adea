@@ -25,7 +25,8 @@ export interface RoamPreferenceOps {
   }
   'preferences.set': {
     mode: 'call'
-    input: { name: RoamPreferenceName; version: number; value: unknown }
+    /** Shortcuts change one by one, through `commands.setKeys`. */
+    input: { name: Exclude<RoamPreferenceName, 'shortcuts'>; version: number; value: unknown }
     output: unknown
   }
   'preferences.pins': {

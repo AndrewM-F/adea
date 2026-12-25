@@ -222,11 +222,13 @@ export function createRoamOwner(options: Options) {
     const { scope, life } = current
     const { workspaceId } = scope
     set('installing')
-    const release = await runtime.ensure(reinstall ? { reinstall } : {}).catch((error: unknown) => {
+    // Asked for once: a replacement that failed leaves the copy that was here, and it may still work.
+    const asked = reinstall ? { reinstall } : {}
+    reinstall = false
+    const release = await runtime.ensure(asked).catch((error: unknown) => {
       const known = (error as { code?: unknown }).code
       throw new RoamFailure(typeof known === 'string' ? known : 'install_failed')
     })
-    reinstall = false
     if (life.signal.aborted) return
     set('starting')
     const platform = process.platform as Parameters<typeof roamReleaseCommand>[0]

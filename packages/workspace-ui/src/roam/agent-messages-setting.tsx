@@ -98,7 +98,7 @@ export function RoamAgentMessagesSetting(props: { roam: RoamConnection<RoamAgent
           <SettingsRow
             label="Agents can message each other"
             description="A message starts the other agent’s work without asking you, and that work costs money."
-            help="Only between sessions of this workspace. Private sessions take only replies."
+            help="Only between sessions of this workspace. Private sessions take only replies. Stopping a session does not stop work it passed on: stop the other session too."
           >
             <Switch
               checked={now().on}

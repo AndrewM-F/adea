@@ -226,6 +226,8 @@ export default function ProvidersPane(props: {
   scope?: ApiProviderKeyScope
   /** Shown as a workspace's overrides: its own keys, titled and explained as such. */
   overrides?: boolean
+  /** Pi Roam's own providers are listed above this pane. */
+  besideRoam?: boolean
 }) {
   const copy = () => scopeCopy(props.scope ?? 'workspace', props.overrides === true)
   return (
@@ -249,6 +251,7 @@ export default function ProvidersPane(props: {
           workspaceId={props.workspaceId}
           scope={props.scope ?? 'workspace'}
           overrides={props.overrides === true}
+          besideRoam={props.besideRoam === true}
           {...(props.connections ? { connections: props.connections } : {})}
           {...(props.usageLimits ? { usageLimits: props.usageLimits } : {})}
         />
@@ -262,6 +265,7 @@ function ProvidersContent(props: {
   workspaceId: string
   scope: ApiProviderKeyScope
   overrides: boolean
+  besideRoam: boolean
   connections?: WorkspaceConnectionsService
   usageLimits?: UsageLimitsService
 }) {
@@ -779,7 +783,9 @@ function ProvidersContent(props: {
               }
             >
               <EmptyDescription role="status">
-                No provider yet. Add one to give your agents a model.
+                {props.besideRoam
+                  ? 'No provider yet for chats that don’t use Pi Roam.'
+                  : 'No provider yet. Add one to give your agents a model.'}
               </EmptyDescription>
             </Show>
           </Show>

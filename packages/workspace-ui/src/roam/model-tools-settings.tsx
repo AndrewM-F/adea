@@ -2,14 +2,15 @@
 // images or to sort text. Off until a person turns one on, because each call is paid with their
 // provider key.
 import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import type { RoamModelTool, RoamModelToolsOps } from '@adea-ai/types/roam/model-tools'
-import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { createSignal, For, Show } from 'solid-js'
 
+import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { isRoamOff, roamErrorText } from './setup-state'
 
@@ -29,6 +30,8 @@ const TOOLS: readonly { tool: RoamModelTool; label: string; description: string 
 export function RoamModelToolsSettings(props: {
   connection: RoamConnection<RoamModelToolsOps>
   workspace?: string
+  /** This computer's Pi Roam, to say so when it didn't start. */
+  host?: (action: RoamHostAction) => Promise<RoamHostStatus>
 }) {
   const place = () => (props.workspace ? { workspace: props.workspace } : {})
   const status = followRoamOp<RoamModelToolsOps, 'modelTools.status'>(
@@ -86,7 +89,7 @@ export function RoamModelToolsSettings(props: {
         >
           <Show
             when={status.value()}
-            fallback={<LoadingSkeleton label="Loading model tools" count={2} />}
+            fallback={<RoamLoading label="Loading model tools" count={2} host={props.host} />}
           >
             {(current) => (
               <For each={TOOLS}>

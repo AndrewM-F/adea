@@ -18,7 +18,8 @@ const { RoamAgentView } = await import('../../src/roam/agent-view')
 const { RoamPane } = await import('../../src/roam/roam-pane')
 const { createRoamHost } = await import('../../src/roam/session-host')
 const { RoamShellLink } = await import('../../src/roam/shell-link')
-const { createRoamWaiting } = await import('../../src/roam/waiting')
+const { createRoamRequests, createRoamWaiting, requestNeed } =
+  await import('../../src/roam/waiting')
 const { fakeRoam, settle } = await import('./roam-fake')
 const { until } = await import('./until')
 
@@ -264,6 +265,37 @@ test('the count of waiting requests stays while the same Roam is told again', as
   setServices({ roam })
   flush()
   expect(waiting()).toBe(1)
+})
+
+test('Home lists what waits for the person, and drops what was answered', async () => {
+  let rows: RoamRequest[] = [question]
+  const { roam, live } = fakeRoam<RoamInboxOps>(
+    { 'inbox.list': () => ({ rows }) },
+    ({ handlers }) => handlers.onEvent({ waiting: 1, more: false })
+  )
+  const [on, setOn] = createSignal(true)
+  const { requests, dispose } = createRoot((end) => ({
+    dispose: end,
+    requests: createRoamRequests(() => (on() ? roam : undefined)),
+  }))
+  mounted.push(dispose)
+  await until(() => requests().length === 1, 'the request')
+  expect(requests().map(requestNeed)).toEqual([
+    {
+      id: 'roam-request:r1',
+      who: 'Planner',
+      title: 'Planner has a question',
+      detail: 'Which one?',
+      since: new Date(1).toISOString(),
+      choices: [],
+    },
+  ])
+  rows = []
+  live('inbox.watch')[0]!.handlers.onEvent({ waiting: 0, more: false })
+  await until(() => requests().length === 0, 'the answer')
+  setOn(false)
+  flush()
+  expect(live('inbox.watch')).toHaveLength(0)
 })
 
 test('a link to a session that is gone leaves the address once another one is opened', async () => {

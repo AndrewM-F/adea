@@ -130,7 +130,23 @@ export function RoamRequestCard(props: RoamRequestCardProps) {
                 <>
                   <p class="text-sm whitespace-pre-wrap wrap-anywhere">{question().question}</p>
                   <Show when={props.request.canAnswer}>
-                    <Show when={question().choices.length > 0}>
+                    <Show
+                      when={question().choices.length > 0}
+                      fallback={
+                        <Textarea
+                          size="comfortable"
+                          resize="none"
+                          aria-label="Your answer"
+                          placeholder="Your answer"
+                          value={draft().text}
+                          onInput={(event) => {
+                            const text = event.currentTarget.value
+                            setDraft((current) => ({ ...current, text }))
+                          }}
+                        />
+                      }
+                    >
+                      {/* Roam takes one of the offered answers and refuses any other text. */}
                       <RadioGroup
                         aria-label="Answers to pick from"
                         value={draft().choice}
@@ -139,23 +155,16 @@ export function RoamRequestCard(props: RoamRequestCardProps) {
                         }
                       >
                         <For each={question().choices}>
-                          {(choice) => <RadioGroupItem value={choice} label={choice} />}
+                          {(choice) => (
+                            <RadioGroupItem
+                              value={choice}
+                              label={choice}
+                              class="[&>:last-child]:min-w-0 [&>:last-child]:wrap-anywhere"
+                            />
+                          )}
                         </For>
                       </RadioGroup>
                     </Show>
-                    <Textarea
-                      size="comfortable"
-                      resize="none"
-                      aria-label="Your answer"
-                      placeholder={
-                        question().choices.length > 0 ? 'Or write your own answer' : 'Your answer'
-                      }
-                      value={draft().text}
-                      onInput={(event) => {
-                        const text = event.currentTarget.value
-                        setDraft((current) => ({ ...current, text }))
-                      }}
-                    />
                   </Show>
                 </>
               )}

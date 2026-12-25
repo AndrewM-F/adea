@@ -295,6 +295,16 @@ export function RoamComposer(props: {
       dataset={{ 'data-roam-composer': '' }}
       ref={(element) => {
         element.addEventListener('keydown', onKeyDown, true)
+        // Refusing the browser's own way with a file is what makes this a place to drop one.
+        element.addEventListener('dragover', (event) => {
+          if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+        })
+        element.addEventListener('drop', (event) => {
+          const dropped = [...(event.dataTransfer?.files ?? [])]
+          if (!dropped.length) return
+          event.preventDefault()
+          void attach(dropped)
+        })
       }}
       onPaste={(event) => {
         const pasted = [...(event.clipboardData?.files ?? [])]
@@ -365,7 +375,7 @@ export function RoamComposer(props: {
             }}
           />
           {/* On a narrow screen the run's own buttons take this room until it ends. */}
-          <div class={props.working ? 'hidden min-w-0 @xs/composer:contents' : 'contents'}>
+          <div class={props.working ? 'hidden min-w-0 @md/composer:contents' : 'contents'}>
             {props.controls}
           </div>
         </>
@@ -373,7 +383,13 @@ export function RoamComposer(props: {
       trailingActions={
         <>
           {/* The first to go where there is no room for all: it is only read. */}
-          <div class="hidden @[17rem]/composer:contents">
+          <div
+            class={
+              props.working
+                ? 'hidden @[28rem]/composer:contents'
+                : 'hidden @[22rem]/composer:contents'
+            }
+          >
             <Show when={props.usage}>{(usage) => <ChatUsage usage={usage()} />}</Show>
           </div>
           <Show when={props.working}>

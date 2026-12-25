@@ -128,8 +128,11 @@ test('a removed file stops uploading and is not sent', async () => {
   const staged = attachments(machine.roam)
   staged.add([file('long.txt', 'x'.repeat(400))])
   await settle(20)
+  expect(machine.open.size).toBe(1)
   staged.remove(staged.items()[0]!.id)
-  await settle(50)
+  // The piece on its way ends first; how long that takes depends on the machine.
+  while (machine.open.size > 0) await settle()
+  await settle()
   expect(staged.items()).toEqual([])
   expect(await staged.ready()).toEqual([])
   expect(machine.open.size).toBe(0)

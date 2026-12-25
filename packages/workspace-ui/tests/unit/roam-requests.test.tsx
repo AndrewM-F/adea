@@ -36,6 +36,13 @@ const type = (selector: string, value: string) => {
   field.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+const pick = (name: string) =>
+  [...document.querySelectorAll('label')]
+    .find((label) => label.textContent?.trim() === name)
+    ?.parentElement?.parentElement?.querySelector<HTMLElement>('[role=radio]')
+    ?.click()
+const OPEN_QUESTION = { kind: 'question', question: 'Which database?', choices: [] } as const
+
 const request = (over: Partial<RoamRequest> = {}): RoamRequest => ({
   request: 'r1',
   type: 'question',
@@ -71,7 +78,7 @@ const show = (view: () => unknown) => {
 }
 
 test('a waiting question is answered once and leaves the list', async () => {
-  let rows = [request()]
+  let rows = [request({ detail: OPEN_QUESTION })]
   const opened: string[] = []
   const roam = fakeRoam<RoamInboxOps>({
     'inbox.list': () => ({ rows }),
@@ -101,6 +108,13 @@ test('a waiting question is answered once and leaves the list', async () => {
   expect(roam.calls.some((call) => call.op === 'inbox.answer')).toBe(false)
   expect(text()).toContain('Write an answer first.')
 
+  type('textarea', 'x'.repeat(4001))
+  await settle()
+  button('Send answer')!.click()
+  await settle()
+  expect(roam.calls.some((call) => call.op === 'inbox.answer')).toBe(false)
+  expect(text()).toContain('This answer is too long.')
+
   type('textarea', ' MySQL ')
   await settle()
   button('Send answer')!.click()
@@ -111,6 +125,30 @@ test('a waiting question is answered once and leaves the list', async () => {
   expect(text()).toContain('No request waits for you')
 })
 
+test('a question with choices takes one of them and no other text', async () => {
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.read': () => request(),
+    'inbox.answer': () => ({ accepted: true, request: answered('Ada', 'SQLite') }),
+  })
+  show(() => <RoamTranscriptRequest roam={roam.connection} request="r1" now={NOW} />)
+  roam.emit({ waiting: 1, more: false })
+  await settle()
+  // Roam refuses text that is not one of the choices, so there is no field for it.
+  expect(document.querySelector('textarea')).toBeNull()
+  button('Send answer')!.click()
+  await settle()
+  expect(text()).toContain('Pick an answer first.')
+  expect(roam.calls.some((call) => call.op === 'inbox.answer')).toBe(false)
+
+  pick('SQLite')
+  await settle()
+  button('Send answer')!.click()
+  await settle()
+  expect(roam.calls.filter((call) => call.op === 'inbox.answer')).toEqual([
+    { op: 'inbox.answer', input: { request: 'r1', reply: { kind: 'question', text: 'SQLite' } } },
+  ])
+})
+
 test('losing the race says who answered, and the transcript shows that answer', async () => {
   const roam = fakeRoam<RoamInboxOps>({
     'inbox.read': () => request(),
@@ -119,7 +157,7 @@ test('losing the race says who answered, and the transcript shows that answer', 
   show(() => <RoamTranscriptRequest roam={roam.connection} request="r1" now={NOW} />)
   roam.emit({ waiting: 1, more: false })
   await settle()
-  type('textarea', 'Postgres')
+  pick('Postgres')
   await settle()
   button('Send answer')!.click()
   await settle()
@@ -170,7 +208,7 @@ test('access is allowed for the time shown, and a make shows what it will use', 
           request: 'm1',
           detail: {
             kind: 'make',
-            make: 'sandbox',
+            make: 'pi.boxes.sandbox',
             exact: true,
             name: 'Build box',
             suggested: { image: 'node:26' },
@@ -187,6 +225,8 @@ test('access is allowed for the time shown, and a make shows what it will use', 
   roam.emit({ waiting: 2, more: false })
   await settle()
   expect(text()).toContain('Planner asks for access')
+  expect(text()).toContain('Admin access to ')
+  expect(text()).toContain('Build box (sandbox) in ')
   expect(text()).toContain('node:26')
   button('Allow')!.click()
   await settle()
@@ -268,7 +308,9 @@ test('the notifications sheet lists the requests and counts them', async () => {
 })
 
 test('an answer being written past the first page stays when another request arrives', async () => {
-  let rows = Array.from({ length: 45 }, (_, index) => request({ request: `r${index}` }))
+  let rows = Array.from({ length: 45 }, (_, index) =>
+    request({ request: `r${index}`, detail: OPEN_QUESTION })
+  )
   const roam = fakeRoam<RoamInboxOps>({
     'inbox.list': ({ limit, after }: { limit: number; after?: string }) => {
       const from = after ? rows.findIndex((row) => row.request === after) + 1 : 0
