@@ -83,6 +83,45 @@ function notQuarantinedAdmission() {
   )`
 }
 
+/** The one form every issuer writes an instant in; as text, two of them order as their times do. */
+const CANONICAL_INSTANT =
+  '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9][.][0-9]{3}Z$'
+
+/**
+ * `resolveAdmissionWindow` and `admissionInForce` as one SQL condition, over a row of
+ * `group_admissions`: its own live grant is in force at `now`. It only ever says yes, and only where
+ * those two would: a grant with any recorded revocation, or an instant written in another form, says
+ * no here and is for the full read to judge.
+ */
+export function admissionInForceCondition(kind: 'agent' | 'user', now: string): SQL {
+  const grants = kind === 'user' ? groupAudienceGrants : groupEnlistmentGrants
+  const subject =
+    kind === 'user'
+      ? sql`${groupAudienceGrants.userId} = ${groupAdmissions.userId}`
+      : sql`${groupEnlistmentGrants.agentId} = ${groupAdmissions.agentId}`
+  const at = new Date(now).toISOString()
+  return sql`(
+    ${groupAdmissions.principalKind} = ${kind}
+    and ${groupAdmissions.authGroupId} = ${groupAdmissions.channelId}::text
+    and ${notQuarantinedAdmission()}
+    and exists (
+      select 1 from ${grants}
+      where ${grants.workspaceId} = ${groupAdmissions.workspaceId}
+        and ${grants.channelId} = ${groupAdmissions.channelId}
+        and ${grants.grantId} = ${groupAdmissions.authGrantId}
+        and ${grants.revision} = ${groupAdmissions.authRevision}
+        and ${subject}
+        and ${grants.revokedAt} is null
+        and ${grants.issuedAt} ~ ${CANONICAL_INSTANT}
+        and ${grants.issuedAt} collate "C" <= ${at}
+        and (
+          ${grants.expiresAt} is null
+          or (${grants.expiresAt} ~ ${CANONICAL_INSTANT} and ${grants.expiresAt} collate "C" > ${at})
+        )
+    )
+  )`
+}
+
 /** Fail-closed window for an unprovable grant: behaves as absent everywhere. */
 export const ABSENT_GRANT_WINDOW: GroupGrantWindow = {
   expiresAt: null,

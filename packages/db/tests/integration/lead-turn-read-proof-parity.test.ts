@@ -5,10 +5,14 @@
 // pins what a full page now costs.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import { ensureWorkspaceLead } from '../../src/agents'
-import { createDatabase, type DatabaseConnection } from '../../src/connection'
+import {
+  createDatabase,
+  type AgentHqTransaction,
+  type DatabaseConnection,
+} from '../../src/connection'
 import { archiveChannel, createDirectAgentTopic } from '../../src/conversations'
 import {
   createGroupChannelWithGrants,
@@ -29,6 +33,7 @@ import {
 import { readLeadPublicationRefusals } from '../../src/lead-publication-refusals'
 import {
   createLeadTurn,
+  groupDispatchedTurnProof,
   listRecentLeadTurnsForChannel,
   proveHistoricalLeadTurnReads,
   readLeadTurnAtOnce,
@@ -464,6 +469,210 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
     expect(listed).toHaveLength(20)
     // A savepoint per turn that locked the channel again made this page 227 statements.
     expect(tally.statements).toBe(11)
+  }, 120_000)
+
+  // The one statement that records a running group turn's status proves the turn as it writes. Each
+  // case changes one thing the full proof asks for, in a transaction that is rolled back.
+  test('a group turn’s recorded status is proved in one statement only where the full proof says yes', async () => {
+    const owner = await user('bind-owner')
+    const member = await user('bind-member')
+    const { workspace } = await createWorkspaceWithOwner(db(), {
+      idempotencyKey: crypto.randomUUID(),
+      name: 'Lead bind',
+      owner,
+    })
+    await addWorkspaceMembership(db(), workspace.id, member, 'admin')
+    const lead = await ensureWorkspaceLead(db(), workspace.id, owner)
+    const channelId = crypto.randomUUID()
+    await createGroupChannelWithGrants(db(), workspace.id, owner, {
+      candidates: groupCreationCandidatesFromGrants(workspace.id, {
+        audienceGrants: [
+          audience(channelId, owner, 'gra_owner'),
+          audience(channelId, member, 'gra_member'),
+        ],
+        enlistmentGrants: [
+          {
+            agent: { agentId: lead.id, workspaceId: workspace.id },
+            expiresAt: null,
+            grantId: 'gra_lead',
+            groupId: channelId,
+            issuedAt: ISSUED,
+            revision: 1,
+            revokedAt: null,
+          },
+        ],
+      }),
+      channelId,
+      idempotencyKey: crypto.randomUUID(),
+      now: NOW,
+      title: 'Group bind',
+    })
+    const { leadTurn } = await postGroupChannelMessage(
+      db(),
+      workspace.id,
+      channelId,
+      member,
+      member,
+      {
+        lead: { ...sealedBody('member asks', 'prompt'), idempotencyKey: crypto.randomUUID() },
+        mode: 'lead',
+      },
+      { now: new Date().toISOString() }
+    )
+    const { intentId } = leadTurn
+    const { pin } = await leadTurnRuntimePin(db(), workspace.id, intentId)
+    await prepareLeadTurnRuntime(db(), workspace.id, intentId, member, pin)
+    await markLeadTurnDispatchPending(db(), workspace.id, intentId, member, pin)
+
+    const rolledBack = new Error('rolled back')
+    /** What each proof answers after `change`. */
+    async function proofs(
+      change: (tx: AgentHqTransaction) => Promise<unknown>,
+      principal: UserPrincipalRef = member
+    ) {
+      let atOnce: boolean | undefined
+      let full: boolean | undefined
+      await db()
+        .transaction(async (tx) => {
+          await change(tx)
+          const [row] = await tx
+            .select({
+              proved: sql<boolean>`${groupDispatchedTurnProof(tx, workspace.id, intentId, principal)}`,
+            })
+            .from(schema.leadTurnRuntime)
+            .where(eq(schema.leadTurnRuntime.intentId, intentId))
+          atOnce = row!.proved
+          full = await withHistoricalLeadTurn(
+            tx,
+            workspace.id,
+            intentId,
+            principal,
+            'bind',
+            async () => true
+          ).catch(() => false)
+          throw rolledBack
+        })
+        .catch((error: unknown) => {
+          if (error !== rolledBack) throw error
+        })
+      return { atOnce, full }
+    }
+    const { agents, channelParticipants, channels, messages, workspaceMemberships } = schema
+    const { groupAdmissions, groupAudienceGrants, groupEnlistmentGrants } = schema
+    const yes = { atOnce: true, full: true }
+    const no = { atOnce: false, full: false }
+    const past = new Date(Date.now() - 60_000).toISOString()
+    const future = new Date(Date.now() + 600_000).toISOString()
+    const ofUser = (table: typeof groupAudienceGrants | typeof groupAdmissions, id: string) =>
+      and(eq(table.channelId, channelId), eq(table.userId, id))
+    const audienceGrant =
+      (set: Partial<typeof groupAudienceGrants.$inferInsert>) => (tx: AgentHqTransaction) =>
+        tx.update(groupAudienceGrants).set(set).where(ofUser(groupAudienceGrants, member.userId))
+    const enlistment =
+      (set: Partial<typeof groupEnlistmentGrants.$inferInsert>) => (tx: AgentHqTransaction) =>
+        tx
+          .update(groupEnlistmentGrants)
+          .set(set)
+          .where(eq(groupEnlistmentGrants.channelId, channelId))
+    const agent = (set: Partial<typeof agents.$inferInsert>) => (tx: AgentHqTransaction) =>
+      tx.update(agents).set(set).where(eq(agents.id, lead.id))
+    const channel = (set: Partial<typeof channels.$inferInsert>) => (tx: AgentHqTransaction) =>
+      tx.update(channels).set(set).where(eq(channels.id, channelId))
+
+    expect(await proofs(async () => undefined)).toEqual(yes)
+    // A run keeps the profile it was admitted with, and a plain member's own group turn is theirs.
+    expect(await proofs(agent({ profileVersion: '2' }))).toEqual(yes)
+    expect(
+      await proofs((tx) =>
+        tx
+          .update(workspaceMemberships)
+          .set({ role: 'member' })
+          .where(eq(workspaceMemberships.userId, member.userId))
+      )
+    ).toEqual(yes)
+    expect(await proofs(audienceGrant({ expiresAt: future }))).toEqual(yes)
+    // Only the turn's own actor records it, the workspace owner included.
+    expect(await proofs(async () => undefined, owner)).toEqual(no)
+
+    const refused: Record<string, (tx: AgentHqTransaction) => Promise<unknown>> = {
+      'grant revoked': audienceGrant({ revokedAt: past }),
+      'grant expired': audienceGrant({ expiresAt: past }),
+      'grant not issued yet': audienceGrant({ issuedAt: future }),
+      'grant unreadable': audienceGrant({ issuedAt: 'not a time' }),
+      'grant replaced': audienceGrant({ revision: 2 }),
+      'grant of another person': audienceGrant({ userId: owner.userId }),
+      'admission gone': (tx) =>
+        tx.delete(groupAdmissions).where(ofUser(groupAdmissions, member.userId)),
+      'admission of another group': (tx) =>
+        tx
+          .update(groupAdmissions)
+          .set({ authGroupId: crypto.randomUUID() })
+          .where(ofUser(groupAdmissions, member.userId)),
+      'lead revoked': enlistment({ revokedAt: past }),
+      'lead expired': enlistment({ expiresAt: past }),
+      'lead replaced': enlistment({ revision: 2 }),
+      'no longer the lead': agent({ isWorkspaceLead: false }),
+      'member left the workspace': (tx) =>
+        tx
+          .delete(workspaceMemberships)
+          .where(
+            and(
+              eq(workspaceMemberships.workspaceId, workspace.id),
+              eq(workspaceMemberships.userId, member.userId)
+            )
+          ),
+      'another person in the group left the workspace': (tx) =>
+        tx
+          .delete(workspaceMemberships)
+          .where(
+            and(
+              eq(workspaceMemberships.workspaceId, workspace.id),
+              eq(workspaceMemberships.userId, owner.userId)
+            )
+          ),
+      'another audience': (tx) =>
+        tx
+          .delete(channelParticipants)
+          .where(
+            and(
+              eq(channelParticipants.channelId, channelId),
+              eq(channelParticipants.userId, owner.userId)
+            )
+          ),
+      'another version': channel({ version: 99 }),
+      'message deleted': (tx) =>
+        tx
+          .update(messages)
+          .set({ deletedAt: new Date() })
+          .where(eq(messages.id, leadTurn.messageId)),
+      quarantined: async (tx) => {
+        // Only a migration writes this table; the rollback turns its guard on again.
+        await tx.execute(
+          sql`alter table app.legacy_audience_quarantine disable trigger legacy_audience_quarantine_guard`
+        )
+        await tx.insert(schema.legacyAudienceQuarantine).values({
+          channelId,
+          observedAt: past,
+          principalId: member.userId,
+          principalKind: 'user',
+          profile: 'test',
+          reason: 'user_not_workspace_member',
+          sourceChannelCreatedAt: past,
+          sourceJoinedAt: past,
+          sourceParticipantId: crypto.randomUUID(),
+          sourceRowDigest: 'a'.repeat(64),
+          sourceWorkspaceId: workspace.id,
+          workspaceId: workspace.id,
+        })
+      },
+    }
+    for (const [label, change] of Object.entries(refused))
+      expect([label, await proofs(change)]).toEqual([label, no])
+    // A revocation still to come is left to the full proof, which knows it is not in force yet.
+    expect(await proofs(audienceGrant({ revokedAt: future }))).toEqual({
+      atOnce: false,
+      full: true,
+    })
   }, 120_000)
 
   test('a status read is one statement, and answers as the three single reads do', async () => {

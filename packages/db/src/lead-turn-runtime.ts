@@ -16,6 +16,7 @@ import { parseRequestedPayer, parseRequestedRoleModelSelections } from './lead-m
 import { assertLeadTurnNotFenced } from './lead-turn-rollback'
 import {
   directDispatchedTurnProof,
+  groupDispatchedTurnProof,
   readLeadTurnAtOnce,
   recentDirectLeadTurnsAtOnce,
   withAuthorizedLeadTurn,
@@ -495,11 +496,12 @@ export function markLeadTurnDispatchPending(
   )
 }
 /**
- * Records an observation of a dispatched turn in a direct conversation in one statement, which
- * proves the turn as it writes (`directDispatchedTurnProof`). Undefined when it wrote nothing: the
- * turn ended, the binding differs or the proof does not hold, and the full path decides which.
+ * Records an observation of a dispatched turn in one statement, which proves the turn as it writes
+ * (`directDispatchedTurnProof`, or `groupDispatchedTurnProof` for a group's). Undefined when it
+ * wrote nothing: the turn ended, the binding differs or the proof does not hold, and the full path
+ * decides which.
  */
-async function observeDirectLeadTurnAtOnce(
+async function observeLeadTurnAtOnce(
   database: AgentHqDatabase,
   workspaceId: string,
   intentId: string,
@@ -530,7 +532,10 @@ async function observeDirectLeadTurnAtOnce(
           isNull(leadTurnRuntime.runtimeSessionId),
           eq(leadTurnRuntime.runtimeSessionId, observation.runtimeSessionId)
         ),
-        directDispatchedTurnProof(database, workspaceId, intentId, principal)
+        or(
+          directDispatchedTurnProof(database, workspaceId, intentId, principal),
+          groupDispatchedTurnProof(database, workspaceId, intentId, principal)
+        )
       )
     )
     .returning({
@@ -547,14 +552,14 @@ export async function observeLeadTurnRuntime(
   observation: LeadTurnRuntimeBinding &
     Readonly<{ state: LeadTurnObservedState; observedAt: string }>
 ) {
-  const direct = await observeDirectLeadTurnAtOnce(
+  const recorded = await observeLeadTurnAtOnce(
     database,
     workspaceId,
     intentId,
     principal,
     observation
   )
-  if (direct) return direct
+  if (recorded) return recorded
   return withHistoricalLeadTurn(
     database,
     workspaceId,

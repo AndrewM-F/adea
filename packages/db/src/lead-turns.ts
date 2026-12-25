@@ -34,6 +34,7 @@ import {
 import { evaluateGroupGrantWindow } from './group-participation-policy'
 import { parseHandoffTarget, type HandoffTarget } from './lead-turn-handoff-target'
 import {
+  admissionInForceCondition,
   groupChannelIdsInForce,
   groupHistoryAccessByUser,
   groupHistoryMessageAndThreadVisibleCondition,
@@ -53,6 +54,7 @@ import {
   agents,
   channelParticipants,
   channels,
+  groupAdmissions,
   messages,
   workspaceMemberships,
   workspaces,
@@ -1658,6 +1660,95 @@ export function directDispatchedTurnProof(
           eq(leadTurnIntents.workspaceId, workspaceId),
           sql`${leadTurnIntents.audience} = ${audience}`,
           sql`${leadTurnIntents.audience} @> jsonb_build_array(${`user:${principal.userId}`}::text, 'agent:' || ${agents.id})`
+        )
+      )
+  )
+}
+
+/**
+ * The `bind` proof of `withHistoricalLeadTurn` for a dispatched turn in an active group, as the
+ * condition of the one statement that records what its machine observed. In a group `bind` asks what
+ * an effect does (`lockAuthority` with every audience member still in the workspace), of the turn's
+ * own actor: their admission in force, the one effective lead the turn is pinned to, and the version,
+ * visibility and audience it was admitted with. One statement sees one instant of the database, so a
+ * revocation orders before or after it.
+ *
+ * It only ever says yes, and only where the full proof would: a group in a project, a turn on a
+ * reply, or a second lead enlisted there, effective or not, is for the full proof.
+ */
+export function groupDispatchedTurnProof(
+  database: Database,
+  workspaceId: string,
+  intentId: string,
+  principal: UserPrincipalRef,
+  now: string = liveLeadClock()
+) {
+  const participant = sql`case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end`
+  const inGroup = sql`${channelParticipants.workspaceId} = ${channels.workspaceId} and ${channelParticipants.channelId} = ${channels.id}`
+  const audience = sql`(select coalesce(jsonb_agg(${participant} order by (${participant}) collate "C"), '[]'::jsonb) from ${channelParticipants} where ${inGroup})`
+  const admitted = sql`${groupAdmissions.workspaceId} = ${channels.workspaceId} and ${groupAdmissions.channelId} = ${channels.id}`
+  return exists(
+    database
+      .select({ one: sql`1` })
+      .from(leadTurnIntents)
+      .innerJoin(
+        workspaces,
+        and(eq(workspaces.id, leadTurnIntents.workspaceId), isNull(workspaces.deletedAt))
+      )
+      .innerJoin(
+        workspaceMemberships,
+        and(
+          eq(workspaceMemberships.workspaceId, workspaces.id),
+          eq(workspaceMemberships.userId, principal.userId)
+        )
+      )
+      .innerJoin(
+        channels,
+        and(
+          eq(channels.id, leadTurnIntents.channelId),
+          eq(channels.workspaceId, workspaces.id),
+          eq(channels.kind, 'group'),
+          eq(channels.lifecycleState, 'active'),
+          isNull(channels.agentId),
+          isNull(channels.taskId),
+          isNull(channels.projectId),
+          eq(channels.version, leadTurnIntents.channelVersion),
+          sql`${channels.visibility}::text = ${leadTurnIntents.channelVisibility}`
+        )
+      )
+      .innerJoin(
+        agents,
+        and(
+          eq(agents.id, leadTurnIntents.agentId),
+          eq(agents.controlPlaneAgentId, leadTurnIntents.controlPlaneAgentId),
+          eq(agents.isWorkspaceLead, true),
+          eq(agents.lifecycleState, 'active'),
+          isNull(agents.projectId)
+        )
+      )
+      .innerJoin(
+        messages,
+        and(
+          eq(messages.id, leadTurnIntents.messageId),
+          eq(messages.workspaceId, workspaces.id),
+          eq(messages.channelId, channels.id),
+          eq(messages.senderUserId, leadTurnIntents.actorUserId),
+          isNull(messages.deletedAt),
+          isNull(messages.replyToMessageId),
+          isNull(messages.threadRootMessageId)
+        )
+      )
+      .where(
+        and(
+          eq(leadTurnIntents.id, intentId),
+          eq(leadTurnIntents.workspaceId, workspaceId),
+          eq(leadTurnIntents.actorUserId, principal.userId),
+          sql`${leadTurnIntents.audience} = ${audience}`,
+          sql`${leadTurnIntents.audience} @> jsonb_build_array(${`user:${principal.userId}`}::text, 'agent:' || ${agents.id})`,
+          sql`not exists (select 1 from ${channelParticipants} where ${inGroup} and ${channelParticipants.userId} is not null and not exists (select 1 from ${workspaceMemberships} audience_member where audience_member.workspace_id = ${channels.workspaceId} and audience_member.user_id = ${channelParticipants.userId}))`,
+          sql`exists (select 1 from ${groupAdmissions} where ${admitted} and ${groupAdmissions.userId} = ${principal.userId} and ${admissionInForceCondition('user', now)})`,
+          sql`exists (select 1 from ${groupAdmissions} where ${admitted} and ${groupAdmissions.agentId} = ${agents.id} and ${admissionInForceCondition('agent', now)})`,
+          sql`not exists (select 1 from ${groupAdmissions} where ${admitted} and ${groupAdmissions.agentId} <> ${agents.id} and exists (select 1 from ${agents} other_lead where other_lead.id = ${groupAdmissions.agentId} and other_lead.is_workspace_lead))`
         )
       )
   )
