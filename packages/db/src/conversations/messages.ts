@@ -8,7 +8,7 @@ import type {
   MessageBodyStatus,
   SealedMessageBody,
 } from '@adea-ai/types'
-import { isMessageBodyStatus, isSealedMessageBody } from '@adea-ai/types'
+import { isMessageBodyStatus, isSealedMessageBody, octyProactiveKindOf } from '@adea-ai/types'
 import { portableJsonUtf8ByteLength } from '@adea-ai/types/portable-export'
 import {
   and,
@@ -468,7 +468,13 @@ async function createMessageWithBodyPolicy(
           )
         )
         .limit(1)
-      if (!existing || existing.createPayloadHash !== payloadHash)
+      // What Octy says on its own is one message per occurrence, whichever machine worded it: the
+      // one that is there answers, and says when the person took it down.
+      const occurrence =
+        input.sender.kind === 'system' &&
+        octyProactiveKindOf(input.sender.systemId) !== undefined &&
+        existing?.senderSystemId === input.sender.systemId
+      if (!existing || (existing.createPayloadHash !== payloadHash && !occurrence))
         throw new Error('Message idempotency conflict')
       const summary = await messageSummary(transaction, existing)
       await reproveGroupSender()

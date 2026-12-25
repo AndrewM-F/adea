@@ -45,7 +45,10 @@ export const agentSetupComponents = [
 ] as const
 export type AgentSetupComponent = (typeof agentSetupComponents)[number]
 
-/** Mirrors `AgentNotificationChoices` (#439); each switch is optional so an older choice set reads. */
+/**
+ * `AgentNotificationChoices` (#439), and `automationFinding`, which older versions wrote and no
+ * longer means anything. Each switch is optional so an older choice set reads.
+ */
 export const agentSetupNotificationEvents = [
   'needsDecision',
   'readyForReview',

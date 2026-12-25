@@ -153,7 +153,8 @@ const text = (value: unknown): string | undefined =>
  * What one finished built-in run posts, in order: nothing for a run that did not succeed (a quiet
  * check-in, a brief with nothing connected, a failure); the brief; or one check-in message and at
  * most one suggested task. The keys make each post once per occurrence: the scheduled brief per
- * local day, a brief the person ran, and a check-in, per run, the suggestion per source item.
+ * local day, a brief the person ran, and a check-in, per run, the suggestion per source item (see
+ * `suggestionRef` for one that returns).
  */
 export function deliveriesOfRun(
   automation: Pick<Automation, 'builtInKind'>,
@@ -186,6 +187,28 @@ export function deliveriesOfRun(
     })
   }
   return deliveries
+}
+
+/** How long a suggestion the person took down (dismissed or accepted) stays away. */
+export const SUGGESTION_RETURNS_AFTER_MS = 7 * 24 * 60 * 60 * 1000
+
+/** At most this many suggestions for one source, so a post never walks an endless chain of keys. */
+export const SUGGESTION_ROUNDS = 100
+
+/** The key of a source's `round`th suggestion: the first has the bare key, as it always had. */
+export const suggestionRef = (ref: OctyProactiveRef, round: number): OctyProactiveRef =>
+  round <= 1 ? ref : { kind: ref.kind, key: `${ref.key}-${round}` }
+
+/**
+ * Whether the suggestion that is there makes room for a new one: only when the person took it down
+ * at least seven days ago. One still waiting for them is never doubled.
+ */
+export function suggestionMayReturn(
+  message: Pick<OpenedMessage, 'deleted' | 'deletedAt'>,
+  now: number
+): boolean {
+  if (!message.deleted || !message.deletedAt) return false
+  return now - Date.parse(message.deletedAt) >= SUGGESTION_RETURNS_AFTER_MS
 }
 
 /** Whether a finished run is recent enough to post. */

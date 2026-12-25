@@ -46,11 +46,6 @@ export const AGENT_NOTIFICATION_ROWS: readonly Readonly<{
     detail: 'In-app and on this computer',
   },
   { key: 'finished', label: 'A task finishes', detail: 'Only when you started it' },
-  {
-    key: 'automationFinding',
-    label: 'An automation finds something',
-    detail: 'Quiet checks never notify',
-  },
 ])
 
 /** A zone as people say it: its city, without the region. */

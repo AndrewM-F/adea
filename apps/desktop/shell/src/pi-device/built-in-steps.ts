@@ -107,7 +107,7 @@ function checkIn(
           suggestionWhy: 'A recent run failed.',
           suggestionFirstStep: 'Read the failed run and find the cause.',
           // The automation, which every check-in that finds it failed names alike: a suggestion
-          // the person dismissed never comes back for the same source.
+          // the person took down stays away for a week.
           suggestionSource: `automation:${name}`,
         }
   const output = fields && declaredOnly(fields, values)

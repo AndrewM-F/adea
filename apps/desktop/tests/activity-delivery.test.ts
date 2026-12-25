@@ -364,7 +364,6 @@ describe('a destination with its own choices', () => {
       needsDecision: true,
       readyForReview: false,
       finished: true,
-      automationFinding: true,
     }
     delivery({ ...input, preferences: { agentNotifications: { 'agent-1': off } } }).deliver(event())
     delivery({ ...input, foreground: true }).deliver(event({ id: 'seen', agentId: 'agent-2' }))
@@ -557,7 +556,6 @@ describe('preview redaction and opt-out', () => {
             needsDecision: true,
             readyForReview: false,
             finished: false,
-            automationFinding: true,
           },
         },
       },

@@ -4,7 +4,7 @@
  * a product sender (`octy.brief`, `octy.check_in`, `octy.suggestion`), sealed like any other body.
  * Its idempotency key names the occurrence (the brief's day, the check-in's run, the suggestion's
  * source item), so the same one is never posted twice, from any machine, and a suggestion the
- * person dismissed (deleted) never comes back for the same source.
+ * person took down (deleted) stays away for a week before the same source may suggest it again.
  */
 
 export const OCTY_PROACTIVE_KINDS = ['brief', 'check_in', 'suggestion'] as const

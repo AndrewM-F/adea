@@ -14,7 +14,7 @@ import { createClientRequestId } from './request-id'
  * `octy.suggestion` sender, keyed by its source item. It waits there for the person: Accept makes
  * it a normal Task for Octy (queued, so Octy starts it like any card queued for it) and Dismiss
  * removes it. Either way the message is deleted, and since its key stays taken, the same source
- * item is never suggested again. Nothing runs before Accept.
+ * item is not suggested again for a week. Nothing runs before Accept.
  */
 
 export type PendingSuggestion = Readonly<{
@@ -94,7 +94,7 @@ export async function acceptSuggestion(
   return queued
 }
 
-/** The person's Dismiss: the suggestion is taken down, and its source is not suggested again. */
+/** The person's Dismiss: the suggestion is taken down, and stays away for a week. */
 export async function dismissSuggestion(
   client: SuggestionClient,
   workspaceId: string,
