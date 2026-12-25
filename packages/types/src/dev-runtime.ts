@@ -2029,6 +2029,8 @@ export type MachineRoot = Readonly<{
   runtimeSessionId: string
   /** The machine the root is on (`ssh:<machine>`), derived like the session; older hosts leave it out. */
   hostId?: FolderHostId
+  /** The machine was removed since: nothing reaches the root until it is approved again. */
+  needsApproval?: true
 }>
 
 /** The harness executables Adea looks for on a machine, each named by its program. */
@@ -5526,7 +5528,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['id', 'machine', 'path', 'label', 'addedAt', 'runtimeSessionId'],
-      ['hostId'],
+      ['hostId', 'needsApproval'],
       path
     )
     stringValue(item.id, `${path}.id`, 1, 64)
@@ -5537,6 +5539,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (!uuidPattern.test(stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`)))
       fail(`${path}.runtimeSessionId`, 'expected lowercase UUID')
     if (item.hostId !== undefined) folderHostIdValue(item.hostId, `${path}.hostId`)
+    if (item.needsApproval !== undefined && item.needsApproval !== true)
+      fail(`${path}.needsApproval`, 'expected true')
     return value
   }
   if (name === 'ProjectFolder') {

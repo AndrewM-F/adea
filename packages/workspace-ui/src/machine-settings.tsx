@@ -1213,7 +1213,14 @@ function ApprovedFolders(props: {
             fallback={<EmptyDescription>No approved folders yet.</EmptyDescription>}
           >
             <For each={found()} keyed={(root) => root.id}>
-              {(root) => <SettingsRow label={root().label} description={root().path} />}
+              {(root) => (
+                <SettingsRow
+                  label={root().label}
+                  description={
+                    root().needsApproval ? 'Allow it again in Your machines' : root().path
+                  }
+                />
+              )}
             </For>
           </Show>
         )}

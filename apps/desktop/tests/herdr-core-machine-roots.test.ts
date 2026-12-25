@@ -193,6 +193,39 @@ describe('a root names its machine as a folder host', () => {
   })
 })
 
+test('a root that must be approved again stays closed after a restart, until it is', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'machine-roots-'))
+  dirs.push(dir)
+  const storePath = join(dir, 'roots.json')
+  const saved = (id: string, name: string) => ({
+    id,
+    machine: name,
+    path: '/srv/app',
+    label: 'app',
+    addedAt: 'then',
+  })
+  const stored = [saved('root-1', 'box'), saved('root-2', 'other')]
+  writeFileSync(storePath, JSON.stringify({ schemaVersion: 1, roots: stored }))
+  const open = () => createMachineRoots({ machines: machine(''), storePath })
+  open().askAgain('box')
+  // The entries keep their shape, which an older version of the app reads.
+  expect(JSON.parse(readFileSync(storePath, 'utf8'))).toEqual({
+    schemaVersion: 1,
+    roots: stored,
+    needsApproval: ['root-1'],
+  })
+  const roots = open()
+  expect(roots.roots().map((root) => root.needsApproval)).toEqual([true, undefined])
+  await expect(roots.resolve('root-1', '')).rejects.toMatchObject({ code: 'needs_approval' })
+  await expect(roots.gitStatus('root-1', '')).rejects.toMatchObject({ code: 'needs_approval' })
+  expect((await roots.add('box', '/srv/app')).id).toBe('root-1')
+  expect(
+    open()
+      .roots()
+      .some((root) => root.needsApproval)
+  ).toBe(false)
+})
+
 describe('an approved roots file this build cannot use', () => {
   function setup(content: string) {
     const dir = mkdtempSync(join(tmpdir(), 'machine-roots-'))

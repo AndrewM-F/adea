@@ -37,6 +37,11 @@ type MachineRoot = Readonly<{
   runtimeSessionId: string
   /** The machine the root is on as a folder host id (`ssh:<machine>`); derived, never stored. */
   hostId: FolderHostId
+  /**
+   * The machine was removed after this folder was approved. The folder stays listed, so what
+   * belongs to it is kept, but nothing reaches it until a person approves it again.
+   */
+  needsApproval?: true
 }>
 
 /** A UUID derived from the root's id: no randomness, so it survives restarts without being stored. */
@@ -47,6 +52,7 @@ function locationSessionId(rootId: string): string {
 
 export type RootErrorCode =
   | 'unknown_root'
+  | 'needs_approval'
   | 'root_missing'
   | 'root_changed'
   | 'path_escape'
@@ -85,6 +91,8 @@ export type MachineRoots = {
   incomplete(): boolean
   add(machine: string, path: string, label?: string): Promise<MachineRoot>
   remove(rootId: string): MachineRoot
+  /** Closes every root on a machine that is gone, until each is approved again with `add`. */
+  askAgain(machine: string): void
   /** The canonical absolute path of `relative` under the root, proven on the machine. */
   resolve(
     rootId: string,
@@ -200,20 +208,33 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
       else unusable.push(entry)
     }
     roots = usable
+    // Beside the roots, not in them: an older build refuses a root with a field it does not know.
+    const asked = file.value.needsApproval
+    if (Array.isArray(asked))
+      roots = usable.map((root) =>
+        asked.includes(root.id) ? { ...root, needsApproval: true } : root
+      )
   } else if (file.value) file.markDamaged()
 
   /** Saves `next` and then uses it, so a change that could not be saved is not in effect. */
   function save(next: readonly MachineRoot[]): void {
+    const asked = next.filter((root) => root.needsApproval).map((root) => root.id)
     file.write(
       JSON.stringify(
         {
           schemaVersion: 1,
           roots: [
             ...next.map(
-              ({ runtimeSessionId: _derived, hostId: _derivedHost, ...stored }) => stored
+              ({
+                runtimeSessionId: _derived,
+                hostId: _derivedHost,
+                needsApproval: _asked,
+                ...stored
+              }) => stored
             ),
             ...unusable,
           ],
+          ...(asked.length > 0 ? { needsApproval: asked } : {}),
         },
         null,
         2
@@ -281,6 +302,11 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
       const existing = roots.find(
         (root) => root.machine === machine && root.path === proven.canonicalRoot
       )
+      if (existing?.needsApproval) {
+        const { needsApproval: _asked, ...approved } = existing
+        save(roots.map((root) => (root.id === existing.id ? approved : root)))
+        return approved
+      }
       if (existing) return existing
       const id = randomUUID()
       const root: MachineRoot = {
@@ -302,8 +328,20 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
       return root
     },
 
+    askAgain(machine) {
+      if (!roots.some((root) => root.machine === machine && !root.needsApproval)) return
+      save(
+        roots.map((root) => (root.machine === machine ? { ...root, needsApproval: true } : root))
+      )
+    },
+
     async resolve(rootId, relative) {
       const root = rootFor(rootId)
+      if (root.needsApproval)
+        throw new RootError(
+          'needs_approval',
+          `${root.label} was approved before its machine was removed. Allow it again in Your machines.`
+        )
       const proven = await prove(root.machine, root.path, relative)
       if (proven.canonicalRoot !== root.path)
         throw new RootError('root_changed', 'the approved root is no longer the same directory')

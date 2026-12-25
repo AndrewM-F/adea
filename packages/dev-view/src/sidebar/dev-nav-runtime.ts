@@ -323,6 +323,7 @@ export async function listDevLocations(
                   label: root.label,
                   path: root.path,
                   runtimeSessionId: root.runtimeSessionId,
+                  ...(root.needsApproval === true ? { needsApproval: true as const } : {}),
                   ...locationStatus(
                     terminalRecords.filter((terminal) => terminal.worktreeId === root.id)
                   ),

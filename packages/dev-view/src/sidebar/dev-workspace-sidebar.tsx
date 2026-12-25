@@ -2209,7 +2209,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       title: hosts.get(machineProjectId(location.machine))?.title ?? location.machine,
       connected: location.connection === 'connected',
       roots: location.roots
-        .filter((root) => !attached.has(root.id))
+        .filter((root) => !attached.has(root.id) && !root.needsApproval)
         .map((root) => ({ id: root.id, label: root.label, path: root.path })),
     }))
   }
@@ -2276,7 +2276,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   /** Lists folders inside a machine's approved folders for the path field's typeahead. */
   const machineBrowse = (machine: string) => {
     const scope = props.scope
-    const roots = locations().find((location) => location.machine === machine)?.roots ?? []
+    const roots = (
+      locations().find((location) => location.machine === machine)?.roots ?? []
+    ).filter((root) => !root.needsApproval)
     if (!scope || roots.length === 0) return undefined
     return async (directoryPath: string) =>
       (await loadActions()).machineFolderBrowse(props.runtime, scope, roots)(directoryPath)
