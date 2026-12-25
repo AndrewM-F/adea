@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { eq, is, Relations } from 'drizzle-orm'
+import { eq, inArray, is, Relations } from 'drizzle-orm'
 import { PgTable } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { Effect } from 'effect'
@@ -28,6 +28,7 @@ import {
   createWorkspaceWithOwner,
   ensureWorkspaceLead,
   groupCreationCandidatesFromGrants,
+  leadTurnRuntime,
   markLeadTurnDispatchPending,
   observeLeadTurnRuntime,
   postGroupChannelMessage,
@@ -267,6 +268,14 @@ describe.skipIf(!connectionUrl)('what an open chat reads', () => {
     const group = await poll(groupIntent)
     expect(group.result?.state).toBe('running')
     expect(group.statements).toHaveLength(3)
+
+    // Every thirty seconds a running turn's new time is recorded, proved by the statement itself.
+    await connection.db
+      .update(leadTurnRuntime)
+      .set({ observedAt: new Date(Date.now() - 31_000) })
+      .where(inArray(leadTurnRuntime.intentId, [groupIntent, f.directIntent]))
+    expect((await poll(f.directIntent)).statements).toHaveLength(2)
+    expect((await poll(groupIntent)).statements).toHaveLength(4)
 
     const list =
       (await import('../../src/start/routes/api/v1/workspaces/$workspaceId/channels/$channelId/turns')) as unknown as RouteModule
