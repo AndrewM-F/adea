@@ -80,6 +80,7 @@ export function createRemoteWorkspaceConnector(input: {
       input.publishMachineSelection(workspace.id, {
         machines: connection.machines,
         choice: connection.choice,
+        ...(connection.ownMachineOffered ? { ownMachineOffered: true } : {}),
       })
       // An account that never paired a machine has none that could approve this browser.
       if (!connection.historyOpens)

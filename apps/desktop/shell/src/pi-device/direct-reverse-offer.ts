@@ -126,7 +126,11 @@ export async function sealDirectReverseOffer(
 }
 
 const STALE = new Set(['RELAY_ENVELOPE_EXPIRED', 'RELAY_ENVELOPE_LIFETIME_INVALID'])
-const UNKNOWN = new Set(['RELAY_SENDER_UNAUTHENTICATED', 'RELAY_SENDER_REVOKED'])
+const UNKNOWN = new Set([
+  'RELAY_SENDER_UNAUTHENTICATED',
+  'RELAY_SENDER_REVOKED',
+  'RELAY_SENDER_OTHER_MACHINE',
+])
 
 /**
  * B's side: opens an offer against B's own signed keyring. The sender must be a live paired
@@ -140,6 +144,8 @@ export async function openDirectReverseOffer(
     workspaceId: string
     /** B's own relay device id, which the envelope must name. */
     deviceId: string
+    /** B's own signing key id, whose keyring entry says who may command it. */
+    deviceSigningKeyId: string
     /** B's device encryption key pair, as identity.ts derives it. */
     encryption: RelayEncryptionKeyPair
     /** Offers already opened; serve keeps it on disk. */
@@ -174,6 +180,7 @@ export async function openDirectReverseOffer(
       envelope: body.envelope,
       recipient: input.encryption,
       deviceId: input.deviceId,
+      deviceSigningKeyId: input.deviceSigningKeyId,
       workspaceId: input.workspaceId,
       keyring,
       replay: input.replay,

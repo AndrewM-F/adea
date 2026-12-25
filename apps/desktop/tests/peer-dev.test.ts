@@ -784,6 +784,29 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
     expect((await handler(dev)).status).toBe(200)
   })
 
+  test("a key limited to its own person's machines commands no other, whatever grant it holds (adea#503)", async () => {
+    const setup = await handlerSetup(63)
+    const at = new Date('2026-12-02T10:00:30.000Z')
+    const handler = setup.handler({
+      startedAt: new Date('2026-12-02T10:00:00.000Z'),
+      now: () => at,
+    })
+    const entries = setup.keyring.entries as unknown as Record<string, unknown>[]
+    const run = async (receiver: object, sender: object) => {
+      Object.assign(entries[0]!, { scope: undefined, ...receiver })
+      Object.assign(entries[1]!, { scope: undefined, ...sender })
+      return handler(await sealed(setup, 0, at))
+    }
+    const refused = { status: 403, body: { code: 'RELAY_SENDER_OTHER_MACHINE' } }
+    expect(await run({ principalId: 'user:2' }, { scope: 'own' })).toEqual(refused)
+    expect(await run({ principalId: 'user:2', scope: 'own' }, {})).toEqual(refused)
+    // Reading history gives no way around it.
+    expect(await run({ principalId: 'user:2', scope: 'own' }, { scope: 'content' })).toEqual(
+      refused
+    )
+    expect((await run({ principalId: 'user:1', scope: 'own' }, { scope: 'own' })).status).toBe(200)
+  })
+
   test('refuses envelopes sealed before serve started, too long-lived, or seen before a restart', async () => {
     const setup = await handlerSetup(61)
     const started = new Date('2026-12-02T10:00:00.000Z')

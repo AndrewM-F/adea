@@ -190,7 +190,7 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
     const code = typeof body?.code === 'string' ? body.code : `status ${response.status}`
     input.err(
       response.status === 403
-        ? 'this account may not change the workspace’s keys (owners and admins only)'
+        ? 'this account may not add keys here (owners, admins and people in a group only)'
         : response.status === 401
           ? 'the session was refused: run adea login'
           : `the Pi agent refused it (${code})`

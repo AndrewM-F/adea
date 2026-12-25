@@ -126,7 +126,10 @@ function setup(
         return answer({ credential: record({ status: 'revoked' }, hostWorkspace) })
       return answer({ credential: record({ revision: 4 }, hostWorkspace) })
     }
-    if (url.pathname.endsWith('/runtime-nodes') || url.pathname.endsWith('/runtime-nodes/pair')) {
+    const pairing =
+      url.pathname.endsWith('/runtime-nodes/pair') ||
+      (url.pathname.endsWith('/runtime-nodes') && request?.method !== 'GET')
+    if (pairing) {
       cloudBodies.push(String(init?.body))
       if (options.pairStatus)
         return Response.json(
@@ -160,7 +163,7 @@ function setup(
         },
       })
     }
-    // The only other cloud call: may this account manage the workspace.
+    // The only other cloud calls: may this account manage the workspace, or a machine of its own.
     cloudBodies.push(request ? await request.clone().text() : String(init?.body ?? ''))
     const status = options.managerStatus ?? 200
     return Response.json(status === 200 ? { invitations: [] } : { code: 'forbidden' }, { status })
@@ -321,7 +324,7 @@ describe('adea provider', () => {
   test('an account that may not manage keys is told so, and the key goes nowhere', async () => {
     const forbidden = setup({ managerStatus: 403 })
     expect(await forbidden.run(['add'])).toBe(1)
-    expect(forbidden.err.join('\n')).toContain('owners and admins only')
+    expect(forbidden.err.join('\n')).toContain('may not add keys here')
     expect(forbidden.hostBodies).toEqual([])
     const expired = setup({ managerStatus: 401 })
     expect(await expired.run(['add'])).toBe(1)

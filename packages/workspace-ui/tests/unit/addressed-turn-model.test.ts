@@ -226,13 +226,14 @@ describe('failure copy', () => {
     )
   })
 
-  test('only owners and admins may ask a group’s Agents', () => {
-    expect(canAskGroupAgents('owner')).toBe(true)
-    expect(canAskGroupAgents('admin')).toBe(true)
-    // A plain member commands no machine, not even their own, so nothing they ask could start.
-    expect(canAskGroupAgents('member')).toBe(false)
-    expect(canAskGroupAgents('guest')).toBe(false)
-    expect(canAskGroupAgents(undefined)).toBeNull()
+  test('owners, admins and members with a computer of their own may ask a group’s Agents', () => {
+    expect(canAskGroupAgents('owner', false)).toBe(true)
+    expect(canAskGroupAgents('admin', false)).toBe(true)
+    // A plain member commands only a machine they paired; without one nothing they ask could start.
+    expect(canAskGroupAgents('member', false)).toBe(false)
+    expect(canAskGroupAgents('member', true)).toBe(true)
+    expect(canAskGroupAgents('guest', false)).toBe(false)
+    expect(canAskGroupAgents(undefined, true)).toBeNull()
   })
 
   test('an unavailable answer discloses nothing about why', () => {

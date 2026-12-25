@@ -71,6 +71,7 @@ const RESULT_LIFETIME_MS = 60_000
 const refused = (status: number, code: string): DirectDevAnswer => ({ status, body: { code } })
 
 const RELAY_STATUS: Partial<Record<string, number>> = {
+  RELAY_SENDER_OTHER_MACHINE: 403,
   RELAY_SENDER_REVOKED: 403,
   RELAY_SENDER_UNAUTHENTICATED: 403,
   RELAY_SIGNATURE_INVALID: 403,
@@ -171,6 +172,7 @@ export function createDirectDevHandler(
         envelope,
         recipient: encryption,
         deviceId: input.deviceId,
+        deviceSigningKeyId: signing.keyId,
         workspaceId: input.workspaceId,
         keyring: forGrantCheck(keyring, senderKeyId),
         replay,

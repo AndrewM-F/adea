@@ -69,8 +69,11 @@ export type RelayApprovalRequest = Readonly<{
   memberName: string
   /** Whether the member is this machine's own person. */
   isSelf: boolean
-  /** `commands` also runs work on the machines; `content` only reads history. */
-  access: 'commands' | 'content'
+  /**
+   * `commands` runs work on the workspace's machines; `own` only on computers the asking member
+   * connects; `content` only reads history.
+   */
+  access: 'commands' | 'own' | 'content'
   /** The session's or machine's own name for itself, such as a browser and platform. */
   label: string
   /** Must match the code the session or machine shows. */

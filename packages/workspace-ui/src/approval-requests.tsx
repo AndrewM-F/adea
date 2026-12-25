@@ -27,8 +27,13 @@ export type ApprovalRequest = Readonly<{
   code: string
   /** The conversation a member asks into; devices ask for the whole machine. */
   conversation?: string
-  /** `content` reads history only; `commands` also drives Octy. */
-  access?: 'commands' | 'content'
+  /** The member a machine belongs to, when it is not this computer's own person. */
+  owner?: string
+  /**
+   * `content` reads history only; `own` runs work only on the asking member's own computers;
+   * `commands` on every one.
+   */
+  access?: 'commands' | 'own' | 'content'
 }>
 
 /**
@@ -54,6 +59,7 @@ export const relayApprovalRequest = (request: RelayApprovalRequest): ApprovalReq
           ? `${request.memberName}'s ${request.label}`
           : request.label,
     code: request.sessionFingerprint,
+    ...(kind === 'machine' && !request.isSelf ? { owner: request.memberName } : {}),
     access: request.access,
   }
 }
@@ -62,7 +68,7 @@ const requestLine = (request: ApprovalRequest) =>
   request.kind === 'control'
     ? `${request.name} wants to control this computer.`
     : request.kind === 'machine'
-      ? `Another of your machines, ${request.name}, wants to join this computer's keyring.`
+      ? `${request.owner ? `${request.owner}'s machine` : 'Another of your machines'}, ${request.name}, wants to join this computer's keyring.`
       : request.kind === 'session'
         ? `${request.name} wants to use Octy on this computer.`
         : request.conversation
@@ -130,6 +136,13 @@ export function ApprovalRequests(props: {
                       <p class="text-sm wrap-anywhere">{requestLine(row.item())}</p>
                       <Show when={row.item().access === 'content'}>
                         <p class="text-muted-foreground text-xs">Read history only.</p>
+                      </Show>
+                      <Show when={row.item().access === 'own'}>
+                        <p class="text-muted-foreground text-xs">
+                          {row.item().kind === 'machine'
+                            ? 'Runs work only for them.'
+                            : 'Runs work only on their own computers.'}
+                        </p>
                       </Show>
                       <Show
                         when={row.item().kind === 'control' && row.item().access === 'commands'}

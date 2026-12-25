@@ -113,13 +113,15 @@ export async function approveOwnRelaySession(input: {
  * still unknown there is no copy: the panel shows a spinner instead of loading text.
  */
 export function relayApprovalCopy(
-  state: RelaySessionApprovalState['state'] | 'read_only' | 'unknown'
+  state: RelaySessionApprovalState['state'] | 'read_only' | 'own_machines' | 'unknown'
 ): string | undefined {
   switch (state) {
     case 'approved':
       return 'This browser can run Octy on your machines.'
     case 'read_only':
-      return 'This browser opens your conversations. Only workspace owners and admins can run Octy.'
+      return 'This browser opens your conversations.'
+    case 'own_machines':
+      return 'This browser can ask Agents in groups, on your own computers.'
     case 'confirm_primary':
       return 'Approved. Check the code matches, then confirm.'
     case 'revoked':
@@ -355,6 +357,11 @@ export type MachineConnection = Readonly<{
    * turns and it was the only approved machine that could (`soleServingMachine`); the caller says so.
    */
   autoPicked?: RelayMachine
+  /**
+   * This plain member has no computer of their own that runs their group turns, and the workspace's
+   * machines can take one (adea#503).
+   */
+  ownMachineOffered?: boolean
 }>
 
 /**
@@ -378,6 +385,7 @@ export async function readMachineSelection(input: {
   if (batch) {
     const approval = await session.approvalOf(batch.keyring)
     if (approval.state !== 'approved') return null
+    if (await readsHistoryOnly(session, approval.keyring)) return { machines: [], choice: null }
     if (!batch.nodes) throw new Error('RUNTIME_NODES_UNAVAILABLE')
     const [{ relayMachinesRead }, canInvoke] = await Promise.all([
       import('@adea-ai/api-client/relay-machines'),
@@ -389,6 +397,7 @@ export async function readMachineSelection(input: {
   }
   const approval = await session.approval()
   if (approval?.state !== 'approved') return null
+  if (await readsHistoryOnly(session, approval.keyring)) return { machines: [], choice: null }
   const [machines, host, canInvoke] = await Promise.all([
     loadMachinesApart({
       client: input.client,
@@ -399,6 +408,24 @@ export async function readMachineSelection(input: {
     addresserCanInvoke(input.canInvoke),
   ])
   return { machines, choice: await addresserChoice(machines, host, canInvoke) }
+}
+
+/** Whether this session is approved to read history only, so it commands no machine at all. */
+async function readsHistoryOnly(
+  session: MachineRelaySession,
+  keyring: AuthorizedSenderKeyring
+): Promise<boolean> {
+  const { keyId } = await session.identity()
+  return keyring.entries.find((entry) => entry.senderKeyId === keyId)?.scope === 'content'
+}
+
+/** The offer to connect one's own computer, for a plain member with none that runs their turns. */
+async function ownMachineOffer(
+  session: MachineRelaySession,
+  canInvoke: boolean
+): Promise<{ ownMachineOffered?: true }> {
+  if (canInvoke || !(await session.ownMachines?.().catch(() => false))) return {}
+  return { ownMachineOffered: true }
 }
 
 /** A fresh abandoned result per call; a superseded connection must not share mutable state. */
@@ -422,7 +449,7 @@ const abandonedConnection = (): MachineConnection => ({
 export async function connectMachine(input: {
   client: AgentHqApiClient
   workspaceId: string
-  /** Whether this member may change the workspace's connections and defaults. */
+  /** Whether this member may change the connections and defaults of a machine others use. */
   canManage: () => Promise<boolean>
   /** A superseded connection must not publish drivers into a shared client. */
   current?: () => boolean
@@ -467,12 +494,14 @@ export async function connectMachine(input: {
     controlPlaneWorkspaceId: workspaceId,
     session,
   })
-  const { keyId } = await session.identity()
   // A member approved to read history only opens sealed messages; it never commands a machine.
+  const readsOnly = await readsHistoryOnly(session, approval.keyring)
   if (!current()) return abandonedConnection()
-  if (approval.keyring.entries.find((entry) => entry.senderKeyId === keyId)?.scope === 'content') {
+  if (readsOnly) {
     onAdea()
-    return { historyOpens: true, machines: [], choice: null, synced }
+    const offer = await ownMachineOffer(session, await addresserCanInvoke(input.canInvoke))
+    if (!current()) return abandonedConnection()
+    return { historyOpens: true, machines: [], choice: null, synced, ...offer }
   }
   const machinesInput = { client: input.client, workspaceId: input.workspaceId }
   const [[machines, host], canInvoke] = await Promise.all([
@@ -503,7 +532,9 @@ export async function connectMachine(input: {
   const picked = autoPicked ? { autoPicked } : {}
   if (!choice.machine) {
     onAdea()
-    return { historyOpens: true, machines, choice, synced }
+    const offer = await ownMachineOffer(session, canInvoke)
+    if (!current()) return abandonedConnection()
+    return { historyOpens: true, machines, choice, synced, ...offer }
   }
   const [
     calls,
@@ -521,7 +552,8 @@ export async function connectMachine(input: {
     onAdea()
     return { historyOpens: true, machines, choice, synced, ...picked }
   }
-  const canManage = await input.canManage()
+  // A plain member's own machine answers only them, so its keys and default model are theirs (#503).
+  const canManage = choice.reason === 'own_machine' || (await input.canManage())
   if (!current()) return abandonedConnection()
   const { call, queued, keyringRevision } = calls
   input.client.useMachineModelConnections(

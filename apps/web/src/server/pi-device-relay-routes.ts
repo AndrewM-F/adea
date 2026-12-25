@@ -66,6 +66,7 @@ import {
 } from './lead-turn-relay'
 import {
   relayApprovers,
+  relayOwnMachinesReady,
   relayKeyringAnchor,
   verifiedRelayKeyring,
   verifiedStoredRelayKeyring,
@@ -919,7 +920,8 @@ function verifiedKeyringAndAnchorEffect(
 /**
  * The devices that can approve a request in this workspace now, by name: every manager of the
  * verified keyring that is still paired. A machine or session waiting for approval shows them, so
- * its person knows where to look ("Approve on any of: MacBook Pro, omarchy"). The keyring read
+ * its person knows where to look ("Approve on any of: MacBook Pro, omarchy"). `ownMachines` says a
+ * plain member's own computer can be listed too (`relayOwnMachinesReady`). The keyring read
  * passes the keyring it already read (adea#324): reading it from the relay object a second time
  * cost a Durable Object round trip and a second parse on every waiting device's poll.
  */
@@ -937,7 +939,10 @@ function workspaceApproversEffect(
         [verifiedKeyringAndAnchorEffect(access, nodes, fields), relayPresenceEffect(access)],
         { concurrency: 'unbounded' }
       )
-      return relayApprovers(nodes, keyring, anchor, presence)
+      return {
+        approvers: relayApprovers(nodes, keyring, anchor, presence),
+        ...(relayOwnMachinesReady(nodes, keyring) ? { ownMachines: true as const } : {}),
+      }
     })
   )
 }
@@ -1108,11 +1113,9 @@ export const handlePiDeviceRelayKeyringReadProgram = (
         return yield* Effect.fail(new RelayServiceUnavailable())
       const approvers =
         url.searchParams.get('approvers') === '1'
-          ? {
-              approvers: yield* workspaceApproversEffect(access, params.workspaceId, keyring).pipe(
-                Effect.catchDefect(() => Effect.succeed([]))
-              ),
-            }
+          ? yield* workspaceApproversEffect(access, params.workspaceId, keyring).pipe(
+              Effect.catchDefect(() => Effect.succeed({ approvers: [] }))
+            )
           : {}
       if (!keyring)
         return workspaceJsonResponse({ keyring: null, ...approvers }, access.resolution, request)

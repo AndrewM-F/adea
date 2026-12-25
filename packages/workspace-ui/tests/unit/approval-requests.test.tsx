@@ -186,6 +186,31 @@ test("a relay request reads as another of the person's machines, their own sessi
   })
 })
 
+test("a member's computer is named as theirs, and works only for them", () => {
+  const machine = relayApprovalRequest({
+    workspaceId: 'workspace-1',
+    requestId: 'q2',
+    kind: 'device',
+    memberName: 'Dana',
+    isSelf: false,
+    access: 'own',
+    label: 'Dana laptop',
+    sessionFingerprint: 'MACH-1234',
+    deviceFingerprint: 'DEV-5678',
+    requestedAt: '2026-10-31T09:00:00.000Z',
+  })
+  mount({
+    requests: [machine, { id: 'q3', kind: 'member', name: 'Dana', code: 'SESS-1', access: 'own' }],
+    onApprove: async () => undefined,
+    onDeny: async () => undefined,
+  })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain("Dana's machine, Dana laptop, wants to join this computer's keyring.")
+  expect(text).not.toContain('Another of your machines')
+  expect(text).toContain('Runs work only for them.')
+  expect(text).toContain('Runs work only on their own computers.')
+})
+
 test('a device or session the keyring lists asks before it first controls this computer', () => {
   const base = {
     workspaceId: 'workspace-1',

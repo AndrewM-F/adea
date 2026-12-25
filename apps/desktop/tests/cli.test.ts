@@ -519,6 +519,8 @@ describe('sign-in by pasted return link', () => {
 
 describe('operator approval of relay sessions', () => {
   const prompt = {
+    memberName: 'You',
+    isSelf: true,
     label: 'Chrome on laptop',
     sessionFingerprint: 'ABCD-EFGH',
     deviceFingerprint: 'IJKL-MNOP',

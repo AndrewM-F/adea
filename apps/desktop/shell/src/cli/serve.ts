@@ -16,6 +16,7 @@ import { hostname } from 'node:os'
 import {
   piRelayApproversLine,
   piRelayKeyFingerprint,
+  relayKeyAccess,
 } from '../../../../../packages/types/src/pi-device-relay'
 
 import type { DesktopSession } from '@adea-ai/auth/desktop'
@@ -76,6 +77,23 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60_000
 
 type Timer = ReturnType<typeof setInterval>
 
+/** Another person chose these names, so nothing in them may drive the operator's terminal. */
+const printable = (name: string) => name.replace(/[\p{Cc}\p{Cf}]/gu, '')
+
+/** Who asks for what, in the operator's words. */
+export function relayApprovalAsk(
+  prompt: Pick<RelaySessionApprovalPrompt, 'access' | 'isSelf' | 'kind' | 'label' | 'memberName'>
+): string {
+  const label = printable(prompt.label)
+  const who = prompt.isSelf ? `"${label}"` : `"${label}" of ${printable(prompt.memberName)}`
+  if (prompt.access === 'content') return `${who} asks to read this workspace's history.`
+  if (prompt.access === 'commands') return `${who} asks to run work on your machines.`
+  if (prompt.isSelf) return `${who} asks to run work on your own machines.`
+  return prompt.kind === 'device'
+    ? `${who} asks to join this workspace. It runs work only for them.`
+    : `${who} asks to run work on their own machines only.`
+}
+
 /**
  * Waits for the operator's decision on one session request. The request is listed for
  * `adea sessions` and announced on stderr with both codes; no answer in time declines it, and the
@@ -113,7 +131,7 @@ export function createOperatorApproval(
       pending: [
         ...file.pending.filter((entry) => entry.sessionFingerprint !== code),
         {
-          label: prompt.label,
+          label: printable(prompt.isSelf ? prompt.label : `${prompt.label} (${prompt.memberName})`),
           sessionFingerprint: code,
           deviceFingerprint: prompt.deviceFingerprint,
           requestedAt: prompt.requestedAt,
@@ -123,7 +141,7 @@ export function createOperatorApproval(
     })
     input.log(
       input.announce?.(prompt) ??
-        `"${prompt.label}" asks to run work on your machines. Approve only if that ` +
+        `${relayApprovalAsk(prompt)} Approve only if that ` +
           `${prompt.kind === 'device' ? 'machine' : 'session'} shows ` +
           `${code} and shows this machine's code ${prompt.deviceFingerprint}: ` +
           `adea sessions approve ${code}   (or: adea sessions deny ${code})`
@@ -169,7 +187,7 @@ async function keyringSessions(
         senderKeyId: entry.senderKeyId,
         fingerprint: await piRelayKeyFingerprint(entry.signingPublicKey),
         kind: entry.kind === 'device' ? 'device' : 'session',
-        access: entry.scope === 'content' ? 'content' : 'commands',
+        access: relayKeyAccess(entry.scope as 'content' | 'own' | undefined),
         approvedAt: entry.approvedAt,
         ...(typeof entry.revokedAt === 'string' ? { revokedAt: entry.revokedAt } : {}),
       })

@@ -51,6 +51,10 @@ const record = (credentialId: string, extra: Record<string, unknown> = {}) => ({
 function harness(
   options: {
     manager?: boolean
+    /** A plain member in a group, who may pair a machine of their own. */
+    groupMember?: boolean
+    /** The signing key of the one machine Adea lists for them. */
+    listedKey?: string | null
     running?: boolean
     cloudStatus?: number
     ready?: boolean
@@ -63,7 +67,18 @@ function harness(
   const hostCalls: Array<{ path: string; headers: Headers; body: Record<string, any> }> = []
   const cloud = async (request: Request) => {
     cloudCalls.push(request)
-    const status = options.cloudStatus ?? (options.manager === false ? 404 : 200)
+    const status =
+      options.cloudStatus ??
+      (options.manager === false &&
+      !(options.groupMember && new URL(request.url).pathname.endsWith('/runtime-nodes'))
+        ? 404
+        : 200)
+    if (options.groupMember && status === 200) {
+      const publicKey =
+        options.listedKey === undefined ? identity.signingPublicKey : options.listedKey
+      const keys = [{ role: 'signing', publicKey, retiredAt: null }]
+      return Response.json({ nodes: publicKey ? [{ pairingState: 'paired', keys }] : [] })
+    }
     return Response.json(status === 200 ? { invitations: [] } : { code: 'x' }, { status })
   }
   const fetchImpl = (async (url: URL | string, init?: RequestInit) => {
@@ -138,7 +153,10 @@ const revokeBody = JSON.stringify({ idempotencyKey: 'revoke-key-0123456789' })
 function expectOnlyManagerCheck(calls: Request[]) {
   for (const call of calls) {
     expect(call.method).toBe('GET')
-    expect(new URL(call.url).pathname).toBe(`/api/v1/workspaces/${WORKSPACE}/invitations`)
+    expect([
+      `/api/v1/workspaces/${WORKSPACE}/invitations`,
+      `/api/v1/workspaces/${WORKSPACE}/runtime-nodes`,
+    ]).toContain(new URL(call.url).pathname)
   }
 }
 
@@ -298,6 +316,45 @@ describe('provider keys stay on the machine', () => {
         harness().context
       )
     ).toBeUndefined()
+  })
+
+  test('a member in a group chooses the keys of the machine they are signed in on (adea#503)', async () => {
+    const member = harness({ manager: false, groupMember: true })
+    const saved = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'POST', body: create() }),
+      member.context
+    )
+    expect(saved?.status).toBe(201)
+    expect(member.hostCalls).toHaveLength(1)
+    expectOnlyManagerCheck(member.cloudCalls)
+    // Signed in on a machine that is not theirs: none is listed, or only another one.
+    for (const listedKey of [null, 'another-machine']) {
+      const guest = harness({ manager: false, groupMember: true, listedKey })
+      const refused = await handlePiDeviceCredentialRequest(
+        request(KEYS, { method: 'POST', body: create() }),
+        guest.context
+      )
+      expect(refused?.status).toBe(403)
+      expect(guest.hostCalls).toEqual([])
+    }
+    // Their own machine is known by its key while its host is off, so they can turn it on again.
+    const off = harness({ manager: false, groupMember: true, running: false })
+    const started: string[] = []
+    const start = (signingPublicKey?: string) =>
+      handlePiDeviceCredentialRequest(request(`${KEYS}/host/start`, { method: 'POST' }), {
+        ...off.context,
+        ...(signingPublicKey ? { signingPublicKey: () => signingPublicKey } : {}),
+        control: {
+          status: () => 'host_starting',
+          start: async () => {
+            started.push('start')
+            return 'host_starting'
+          },
+        },
+      })
+    expect((await start())?.status).toBe(403)
+    expect((await start(identity.signingPublicKey))?.status).toBe(200)
+    expect(started).toEqual(['start'])
   })
 
   test('a caller without this machine session, or not a manager, never reaches the host', async () => {

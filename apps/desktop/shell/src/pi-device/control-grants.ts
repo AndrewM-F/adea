@@ -103,8 +103,11 @@ export function controlAccessScope(access: ControlAccess): 'commands' | 'content
   return access === 'full' ? 'commands' : 'content'
 }
 
-/** The access a keyring entry's scope gives (absent scope: commands). */
-export function controlAccessFromScope(scope: 'content' | undefined): ControlAccess {
+/**
+ * The access a keyring entry's scope gives (absent scope: commands). `own` is full access too: the
+ * protocol lets such a key command only a machine of the same person.
+ */
+export function controlAccessFromScope(scope: 'content' | 'own' | undefined): ControlAccess {
   return scope === 'content' ? 'view' : 'full'
 }
 

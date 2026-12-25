@@ -38,6 +38,7 @@ function session(state: 'approved' | 'pending' = 'approved', pinned = true) {
     asked,
     session: {
       pinned: async () => pinned,
+      identity: async () => ({ keyId: 'key-1' }),
       approval: async () => {
         asked.push('route')
         return state === 'approved' ? { state, keyring } : { state }

@@ -517,7 +517,7 @@ export type ApprovedRelaySession = Readonly<{
   /** The code the operator compared when approving it; `adea sessions revoke` takes it. */
   fingerprint: string
   kind: 'device' | 'session'
-  access: 'commands' | 'content'
+  access: 'commands' | 'own' | 'content'
   approvedAt: string
   revokedAt?: string
 }>
@@ -547,7 +547,7 @@ function readSessionListing(dataDir: string, route: 'account' | 'direct'): Appro
   return value.sessions.flatMap((entry: Partial<ApprovedRelaySession> | null) =>
     typeof entry?.fingerprint === 'string' &&
     (entry.kind === 'device' || entry.kind === 'session') &&
-    (entry.access === 'commands' || entry.access === 'content') &&
+    (entry.access === 'commands' || entry.access === 'own' || entry.access === 'content') &&
     typeof entry.approvedAt === 'string'
       ? [
           {

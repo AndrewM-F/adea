@@ -31,13 +31,13 @@
     },
     "apps/desktop": {
       "name": "@adea-ai/desktop",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-framework": "0.83.3",
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/runtime-gateway-protocol": "1.20.1",
+        "@adea-ai/runtime-gateway-protocol": "1.21.0",
         "@adea-ai/runtime-sdk": "3.4.0",
         "@adea-ai/types": "workspace:*",
         "@adea-ai/voice": "0.8.55",
@@ -50,7 +50,7 @@
     },
     "apps/mobile": {
       "name": "@adea-ai/mobile",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@capacitor/android": "9.2.0",
         "@capacitor/app": "9.0.2",
@@ -66,7 +66,7 @@
     },
     "apps/web": {
       "name": "@adea-ai/web",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
@@ -76,11 +76,11 @@
         "@adea-ai/apps": "workspace:*",
         "@adea-ai/audio": "workspace:*",
         "@adea-ai/auth": "workspace:*",
-        "@adea-ai/contracts": "5.8.0",
+        "@adea-ai/contracts": "5.8.2",
         "@adea-ai/data": "workspace:*",
         "@adea-ai/db": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/runtime-gateway-protocol": "1.20.1",
+        "@adea-ai/runtime-gateway-protocol": "1.21.0",
         "@adea-ai/sdk": "4.11.0",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -120,9 +120,9 @@
     },
     "packages/api-client": {
       "name": "@adea-ai/api-client",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
-        "@adea-ai/runtime-gateway-protocol": "1.20.1",
+        "@adea-ai/runtime-gateway-protocol": "1.21.0",
         "@adea-ai/types": "workspace:*",
         "@hpke/core": "1.10.1",
       },
@@ -132,7 +132,7 @@
     },
     "packages/app-core": {
       "name": "@adea-ai/app-core",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -157,7 +157,7 @@
     },
     "packages/apps": {
       "name": "@adea-ai/apps",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
@@ -193,7 +193,7 @@
     },
     "packages/auth": {
       "name": "@adea-ai/auth",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/types": "workspace:*",
         "better-auth": "1.7.30",
@@ -206,11 +206,11 @@
     },
     "packages/config": {
       "name": "@adea-ai/config",
-      "version": "0.170.0",
+      "version": "0.171.0",
     },
     "packages/data": {
       "name": "@adea-ai/data",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -226,7 +226,7 @@
     },
     "packages/db": {
       "name": "@adea-ai/db",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -240,7 +240,7 @@
     },
     "packages/dev-view": {
       "name": "@adea-ai/dev-view",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -286,7 +286,7 @@
     },
     "packages/state": {
       "name": "@adea-ai/state",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/types": "workspace:*",
         "solid-js": "2.0.5",
@@ -294,7 +294,7 @@
     },
     "packages/types": {
       "name": "@adea-ai/types",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@noble/curves": "2.5.0",
         "@noble/hashes": "2.5.0",
@@ -302,7 +302,7 @@
     },
     "packages/ui": {
       "name": "@adea-ai/app-ui",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/ui": "0.183.1",
         "@lucide/solid": "1.92.0",
@@ -317,7 +317,7 @@
     },
     "packages/workspace-nav": {
       "name": "@adea-ai/workspace-nav",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -334,7 +334,7 @@
     },
     "packages/workspace-ui": {
       "name": "@adea-ai/workspace-ui",
-      "version": "0.170.0",
+      "version": "0.171.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
@@ -410,7 +410,7 @@
 
     "@adea-ai/config": ["@adea-ai/config@workspace:packages/config"],
 
-    "@adea-ai/contracts": ["@adea-ai/contracts@5.8.0", "", { "dependencies": { "zod": "4.6.7" } }, "sha512-MhLGKwsadSkWh7w7ZlNaWDAcitkOLQLjSmCvJ88dh5WeVnCNd+7ZxE4gkzSLxwwLov1j6aZwCfi9MjC5eZtrKg=="],
+    "@adea-ai/contracts": ["@adea-ai/contracts@5.8.2", "", { "dependencies": { "zod": "4.6.7" } }, "sha512-d+UsXzLLIQ6GVSdE3rZprLF3kEQ4ogDRTZyGPGG5B0vy+2mz4CiH7ZbFdk6gSbNDTsS5wj+BSjN/myqWvs+kBQ=="],
 
     "@adea-ai/data": ["@adea-ai/data@workspace:packages/data"],
 
@@ -422,7 +422,7 @@
 
     "@adea-ai/mobile": ["@adea-ai/mobile@workspace:apps/mobile"],
 
-    "@adea-ai/runtime-gateway-protocol": ["@adea-ai/runtime-gateway-protocol@1.20.1", "", { "dependencies": { "@adea-ai/contracts": "^5.2.6", "@hpke/core": "1.10.1", "zod": "4.6.7" } }, "sha512-uCd7PNqMrVn22sQE9hxhWZSZKFuPhI1hchKN/C43ErxQT/C7urf2kT7QZWwCUc9KmSfSDqLj62NOarts3TzBEQ=="],
+    "@adea-ai/runtime-gateway-protocol": ["@adea-ai/runtime-gateway-protocol@1.21.0", "", { "dependencies": { "@adea-ai/contracts": "^5.8.2", "@hpke/core": "1.10.1", "zod": "4.6.7" } }, "sha512-+ZEwHhKtJDx95d11If82D9mPchw2MG95R03MXLliOR11Tior9LqL2JwZpNUUti09NIJwlTEyd39GHCr0NUYtlg=="],
 
     "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@3.4.0", "", { "dependencies": { "@adea-ai/contracts": "^5.7.0", "zod": "4.6.7" } }, "sha512-iS4hcrAdxueidHaJCnBVPZd/vmJrCDSwySCJEDRErRP01Xfqru6pJhiJi55uyt18eh0ibi4JeyCELPTrtmu7Xg=="],
 

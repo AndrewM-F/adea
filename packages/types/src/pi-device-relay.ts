@@ -129,6 +129,25 @@ function parseFrame(text: unknown): Record<string, unknown> | null {
  */
 export const KEYRING_V2_MINIMUM_SOFTWARE_VERSION = '0.146.0'
 
+/**
+ * The first release that reads a key limited to its own person's machines (the keyring scope
+ * `own`, adea-ai/adea#503). An older release refuses the whole keyring that holds one, so a
+ * manager signs the first only once every live machine runs this release or newer.
+ */
+export const KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION = '0.172.0'
+
+/**
+ * What a relay key may do. `commands`: run work on any machine of the workspace. `own`: run work
+ * only on machines its own person paired; on a machine's key, take work only from that person.
+ * `content`: read history only.
+ */
+export type RelayKeyAccess = 'commands' | 'own' | 'content'
+
+/** The access a signed keyring entry's scope gives. */
+export function relayKeyAccess(scope: 'content' | 'own' | undefined): RelayKeyAccess {
+  return scope ?? 'commands'
+}
+
 /** How long a session's approval request waits for a manager device. */
 export const PI_RELAY_SESSION_APPROVAL_TTL_MS = 10 * 60_000
 

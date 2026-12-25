@@ -18,20 +18,25 @@ export const LOCAL_HOST_UNREACHABLE_COPY =
   'This computer’s agent host isn’t responding. Nothing runs until it’s back.'
 
 /**
- * Asking a group's Agent starts a run as the person who asks, on a machine they command. Only
- * workspace owners and admins (`runtime.invoke`) command one: the signed sender keyring lists a
- * plain member's session for reading only and cannot list their machine at all, so a member's turn
- * could never start. Members read and write in the group. It lives here because every page reads this
+ * Asking a group's Agent starts a run as the person who asks, on a machine they command. Owners and
+ * admins (`runtime.invoke`) command the workspace's; a plain member only machines they paired
+ * (adea#503), and none at all while a machine of the workspace is too old to read that limit. It
+ * lives here because every page reads this
  * module, and only a group's composer reads addressed-turn-model.
  */
 export const LEAD_RUN_NOT_PERMITTED_COPY = 'Only workspace owners and admins can ask Agents here.'
 
-/** A member without `runtime.invoke` commands no machine, so no machine is offered to them. */
+/** A member without `runtime.invoke` who paired no machine runs nothing here. */
 export const NO_OWN_MACHINE_COPY = LEAD_RUN_NOT_PERMITTED_COPY
+
+/** What a group says to such a member when a computer of their own could run their turns. */
+export const CONNECT_OWN_MACHINE_COPY = 'Connect your computer to ask Agents here.'
 
 export type MachineSelection = Readonly<{
   machines: readonly RelayMachine[]
   choice: RelayMachineChoice | null
+  /** The person runs none of the workspace's machines, but could connect a computer of their own. */
+  ownMachineOffered?: boolean
 }>
 
 const [chosen, setChosen] = createSignal<Readonly<Record<string, string | 'off' | null>>>({})
@@ -186,6 +191,7 @@ function sameMachine(
 function sameMachineSelection(a: MachineSelection, b: MachineSelection): boolean {
   if (a === b) return true
   if (a.machines.length !== b.machines.length) return false
+  if (Boolean(a.ownMachineOffered) !== Boolean(b.ownMachineOffered)) return false
   if (!a.machines.every((machine, index) => sameMachine(machine, b.machines[index]))) return false
   if (a.choice === b.choice) return true
   if (!a.choice || !b.choice) return false

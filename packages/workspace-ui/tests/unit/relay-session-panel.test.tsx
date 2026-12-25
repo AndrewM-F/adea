@@ -168,3 +168,50 @@ test("a member's browser reads as read only, and can ask again once they may run
   expect(opened).toEqual(['w'])
   unsubscribe()
 })
+
+test("a member's browser may ask again once the workspace takes their own computers", async () => {
+  let scope: 'content' | 'own' = 'content'
+  let ready = false
+  const session = {
+    identity: async () => ({ keyId: 'k', publicKey: 'p', fingerprint: 'ABCD-EFGH-JKMN-PQRS' }),
+    approval: async () => ({
+      state: 'approved' as const,
+      keyring: { entries: [{ senderKeyId: 'k', principalId: 'user:dana', scope }] } as never,
+    }),
+    ownMachines: async () => ready,
+    requestApproval: async () => {
+      scope = 'own'
+      return {} as never
+    },
+    trustPrimary: async () => {},
+  }
+  const client = {
+    listWorkspaceMembers: async () => ({ members: [{ userId: 'dana', role: 'member' }] }),
+  } as never
+  const mount = () => {
+    dispose?.()
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(
+      () => <RelaySessionPanel client={client} workspaceId="w" session={async () => session} />,
+      root
+    )
+    return root
+  }
+  const early = mount()
+  await until(() => early.textContent!.includes('Read only'), 'the read-only state')
+  expect(button('Ask my machines')).toBeUndefined()
+
+  ready = true
+  const later = mount()
+  await until(() => button('Ask my machines') !== undefined, 'the ask button')
+  button('Ask my machines')!.click()
+  await until(
+    () =>
+      later.textContent!.includes('This browser can ask Agents in groups, on your own computers.'),
+    'the approval for their own computers'
+  )
+  // Approved, with nothing wider to ask for.
+  expect(later.textContent).toContain('Approved')
+  expect(button('Ask again')).toBeUndefined()
+})

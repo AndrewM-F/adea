@@ -354,7 +354,12 @@ export function createMachineConnection(options: {
               setRoute((count) => count + 1)
               return
             }
-            publishMachineSelection(workspaceId, read)
+            // Presence says nothing about that offer, so the one the connection read stays.
+            const offered = machineSelection(workspaceId)?.ownMachineOffered
+            publishMachineSelection(workspaceId, {
+              ...read,
+              ...(offered && !read.choice?.machine ? { ownMachineOffered: true } : {}),
+            })
             // The chosen machine came back: model reads that failed while it was offline are
             // read again now, so "Couldn't load models" clears without a reload (Dec 3 VPS run).
             if (shown?.state !== 'online' && read.choice?.machine?.state === 'online')
@@ -482,6 +487,7 @@ export function createMachineConnection(options: {
           publishMachineSelection(workspaceId, {
             machines: connection.machines,
             choice: connection.choice,
+            ...(connection.ownMachineOffered ? { ownMachineOffered: true } : {}),
           })
           // The saved machine could not run Octy and one approved machine could: it runs Octy
           // now, and the person is told which, so nothing runs somewhere they did not see.

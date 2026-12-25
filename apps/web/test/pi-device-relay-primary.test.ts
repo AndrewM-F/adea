@@ -13,6 +13,7 @@ import {
 import {
   forgetVerifiedRelayKeyrings,
   relayApprovers,
+  relayOwnMachinesReady,
   relayKeyringAnchor,
   relayPrimaryDevice,
   verifiedRelayKeyring,
@@ -259,6 +260,30 @@ describe('relay keyring anchor and approvers', () => {
       { deviceId: GENESIS, name: 'Mac', online: false },
       { deviceId: LAPTOP, name: 'MacBook Pro', online: false },
     ])
+  })
+
+  test("a member's own computer is offered only when every live machine reads its limit (adea#503)", async () => {
+    const { r4, r5, nodes } = await world()
+    const anchor = relayKeyringAnchor(nodes, r4)
+    const both = await verifiedRelayKeyring(r4, anchor, WORKSPACE)
+    const running = (versions: Record<string, string>) =>
+      nodes.map((candidate) => ({
+        ...candidate,
+        softwareVersion:
+          versions[candidate.controlPlaneRuntimeNodeRefId ?? ''] ?? candidate.softwareVersion,
+      }))
+    const current = running({ [GENESIS]: '0.172.0', [LAPTOP]: '0.180.1' })
+    expect(relayOwnMachinesReady(current, both)).toBe(true)
+    const old = running({ [GENESIS]: '0.171.4', [LAPTOP]: '0.172.0' })
+    expect(relayOwnMachinesReady(old, both)).toBe(false)
+    expect(relayOwnMachinesReady(running({ [GENESIS]: 'dev', [LAPTOP]: '0.172.0' }), both)).toBe(
+      false
+    )
+    // A machine Adea does not list counts as too old, and without a keyring nothing is known.
+    expect(relayOwnMachinesReady([], both)).toBe(false)
+    expect(relayOwnMachinesReady(current, null)).toBe(false)
+    // A revoked machine holds nobody back.
+    expect(relayOwnMachinesReady(old, await verifiedRelayKeyring(r5, anchor, WORKSPACE))).toBe(true)
   })
 
   test('a stored keyring is verified once per revision, anchor and workspace', async () => {

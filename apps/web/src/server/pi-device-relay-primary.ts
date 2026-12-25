@@ -1,5 +1,10 @@
 import type { RuntimeNodeView } from '@adea-ai/db'
-import type { PiDeviceRelayPresence } from '@adea-ai/types/pi-device-relay'
+import { isReleaseVersion, versionLessThan } from '@adea-ai/app-framework/release-version'
+import {
+  isPiRelayRecoveryDeviceId,
+  KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION,
+  type PiDeviceRelayPresence,
+} from '@adea-ai/types/pi-device-relay'
 import {
   AuthorizedSenderKeyringSchema,
   keyringGenesis,
@@ -235,6 +240,35 @@ function deepFreeze<T>(value: T): T {
 export function forgetVerifiedRelayKeyrings() {
   verifiedStoredKeyrings.clear()
   parsedKeyrings.clear()
+}
+
+/**
+ * Whether every live machine of the verified keyring runs a release that reads a key limited to
+ * its own person's machines, so a manager can list a plain member's computer (adea#503). It only
+ * decides whether the app offers that: the manager checks the same again before it signs.
+ */
+export function relayOwnMachinesReady(
+  nodes: readonly RuntimeNodeView[],
+  keyring: AuthorizedSenderKeyring | null
+): boolean {
+  if (!keyring) return false
+  return keyring.entries.every((entry) => {
+    if (
+      entry.kind !== 'device' ||
+      entry.revokedAt !== undefined ||
+      isPiRelayRecoveryDeviceId(entry.deviceId)
+    )
+      return true
+    const version = nodes.find(
+      (node) =>
+        node.controlPlaneRuntimeNodeRefId === entry.deviceId && node.pairingState === 'paired'
+    )?.softwareVersion
+    return (
+      version !== undefined &&
+      isReleaseVersion(version) &&
+      !versionLessThan(version, KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION)
+    )
+  })
 }
 
 /**

@@ -287,6 +287,17 @@ export function createRelaySession(options: {
       return parsePiRelayApprovers(answer)
     },
 
+    /**
+     * Whether a plain member's own computer can be approved in this workspace now; false when Adea
+     * cannot say.
+     */
+    async ownMachines(): Promise<boolean> {
+      const answer = await options
+        .request<{ ownMachines?: unknown } | null>(`${base}/keyring?approvers=1`, { method: 'GET' })
+        .catch(() => null)
+      return answer?.ownMachines === true
+    },
+
     /** Whether this session already trusts the workspace key, without making a key or a request. */
     async pinned(): Promise<boolean> {
       return (await options.store.load())?.primary !== undefined
