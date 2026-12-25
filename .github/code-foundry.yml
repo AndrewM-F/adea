@@ -69,7 +69,7 @@ release_defer_publication: true
 release_prerelease: true
 turbo_remote: false
 
-# Preserve the existing application formatter explicitly.
-formatter: oxfmt
+# The application formatter is `bun fmt` (see [fmt] in bunfig.toml and the format:check script).
+formatter: bun
 release_qualification_receipts: false
 npm_publish_auth: auto

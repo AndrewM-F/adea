@@ -777,7 +777,9 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
                 source={source()}
                 variant="outline"
                 size="icon-sm"
-                onDictated={(heard) => props.onInsert(heard)}
+                // One line, so nothing it heard can run a command, with a space after it like an
+                // attached path, so the next dictation starts a new word.
+                onDictated={(heard) => props.onInsert(`${heard.replace(/\s+/g, ' ')} `)}
               />
             )}
           </Show>

@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -291,10 +292,17 @@ export function createCompletionSoundPlayer(input: {
       if (statSync(picked).size > CUSTOM_SOUND_MAX_BYTES)
         return { chosen: false, reason: 'too_large' }
       mkdirSync(soundsDir, { recursive: true, mode: 0o700 })
-      const previous = customFile()
-      if (previous) rmSync(previous, { force: true })
+      // Copied beside the clip in use first: a file that cannot be read leaves that one as it was.
       const target = join(soundsDir, `custom${extension}`)
-      copyFileSync(picked, target)
+      const incoming = join(soundsDir, `incoming-${randomUUID()}${extension}`)
+      try {
+        copyFileSync(picked, incoming)
+        const previous = customFile()
+        renameSync(incoming, target)
+        if (previous && previous !== target) rmSync(previous, { force: true })
+      } finally {
+        rmSync(incoming, { force: true })
+      }
       writeFileSync(join(soundsDir, 'custom-name.txt'), basename(picked).slice(0, 200))
       return { chosen: true, customName: readCustomName(target) }
     },
@@ -321,6 +329,21 @@ export function observedKinds(
 ): ReadonlySet<ChatNotificationKind> {
   if (settings.completionSound === 'off') return settings.enabledKinds
   return new Set([...settings.enabledKinds, 'completed'])
+}
+
+/**
+ * Whether a finished turn whose notification was not sent still chimes: the person turned Turn
+ * finished off, or the system mutes ADEA's notifications. The chime is its own setting and needs
+ * neither. Quiet hours and replays stay silent.
+ */
+export function chimesWithoutNotification(
+  kind: ChatNotificationKind,
+  outcomes: readonly Readonly<{ reason: string }>[]
+): boolean {
+  return (
+    kind === 'completed' &&
+    outcomes.some(({ reason }) => reason === 'opted_out' || reason === 'muted_destination')
+  )
 }
 
 /**

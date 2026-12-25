@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
+  channels,
   createDatabase,
   createDirectAgentTopic,
   createLeadTurn,
@@ -101,10 +102,12 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
       )
   })
   /**
-   * Through the relay adapter a status poll starts from its own one-transaction read of the turn:
-   * a turn with nothing to ask (prepared) and a dispatch-pending turn whose receipt is not there yet
-   * cost that read alone, and a running turn adds only the transaction that records the machine's
-   * answer. It used to cost 83 statements in six transactions.
+   * Through the relay adapter a status poll starts from its own single read of the turn, which in an
+   * active direct conversation is one statement and no transaction: a turn with nothing to ask
+   * (prepared) and a dispatch-pending turn whose receipt is not there yet cost that read alone, and a
+   * running turn adds only the transaction that records the machine's answer. A turn that needs the
+   * full proof (an archived conversation here) costs that one transaction. It used to cost 83
+   * statements in six transactions.
    */
   test('a status poll through the relay adapter reads the turn once', async () => {
     const db = connection.db
@@ -185,8 +188,9 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
     const preparedSnapshot = await counted(() => relay.snapshot(scope))
     const prepared = await counted(() => relay.status(scope))
     expect(prepared.result).toEqual(preparedSnapshot.result)
-    expect(prepared.statements).toBe(preparedSnapshot.statements)
-    expect(prepared.transactions).toBe(1)
+    expect(preparedSnapshot.statements).toBe(1)
+    expect(prepared.statements).toBe(1)
+    expect(prepared.transactions).toBe(0)
     expect(calls).toEqual([])
 
     // Dispatch pending with no receipt yet: the machine is asked, nothing is recorded, and the
@@ -197,9 +201,24 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
     expect(calls).toEqual(['lookup'])
     expect(pending.result).toEqual(pendingSnapshot.result)
     expect(pending.result?.state).toBe('dispatch_pending')
-    expect(pending.statements).toBe(pendingSnapshot.statements)
-    expect(pending.transactions).toBe(1)
-    expect(pending.statements).toBeLessThanOrEqual(STATEMENT_BUDGET)
+    expect(pendingSnapshot.statements).toBe(1)
+    expect(pending.statements).toBe(1)
+    expect(pending.transactions).toBe(0)
+
+    // The same turn in an archived conversation takes the full proof: one transaction, read once.
+    const setLifecycle = (lifecycleState: 'active' | 'archived') =>
+      db.update(channels).set({ lifecycleState }).where(eq(channels.id, topic.id))
+    await setLifecycle('archived')
+    calls.length = 0
+    const archivedSnapshot = await counted(() => relay.snapshot(scope))
+    const archived = await counted(() => relay.status(scope))
+    expect(calls).toEqual(['lookup'])
+    expect(archived.result).toEqual(archivedSnapshot.result)
+    expect(archived.result?.state).toBe('dispatch_pending')
+    expect(archived.statements).toBe(archivedSnapshot.statements)
+    expect(archived.transactions).toBe(1)
+    expect(archived.statements).toBeLessThanOrEqual(STATEMENT_BUDGET)
+    await setLifecycle('active')
 
     // Running: the poll records the machine's answer, which costs that write's transaction only.
     await observeLeadTurnRuntime(db, workspace.id, intentId, owner.principal, {
@@ -213,7 +232,7 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
     expect(running.result?.state).toBe('running')
     const after = await relay.snapshot(scope)
     expect(running.result).toEqual(after)
-    expect(running.transactions).toBe(2)
-    expect(running.statements).toBeLessThanOrEqual(2 * STATEMENT_BUDGET)
+    expect(running.transactions).toBe(1)
+    expect(running.statements).toBeLessThanOrEqual(1 + STATEMENT_BUDGET)
   })
 })

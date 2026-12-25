@@ -863,6 +863,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               <SourceDictationButton
                 source={source()}
                 disabled={disabled()}
+                target={`${chatDraftScopeKey(props.conversation.scope)}:${props.conversation.runtimeSessionId}`}
                 onDictated={(text) => {
                   if (composerSection) insertFromWorkspace(composerSection, text)
                 }}

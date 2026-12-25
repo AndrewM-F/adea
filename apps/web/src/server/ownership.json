@@ -124,7 +124,7 @@
   "retention-status-request.ts": "boundary-route-helper",
   "roam-spending-person.ts": "effect-helper",
   "roam-spending-ticket.ts": "effect-helper",
-  "roam-spending-trust.ts": "effect-helper",
+  "roam-spending-trust.ts": "promise-legacy",
   "runtime-node-proof.ts": "promise-legacy",
   "runtime-node-request.ts": "promise-legacy",
   "runtime-node-route.ts": "promise-legacy",

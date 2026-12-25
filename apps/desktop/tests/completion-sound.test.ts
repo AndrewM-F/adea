@@ -2,7 +2,7 @@
 // synthesized clips, the fixed player argv per platform, one chime for runs finishing together,
 // the custom clip copy, and how a finished turn's chime and notification share the sound.
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,6 +10,7 @@ import { createCommandSurface } from '../shell/src/commands'
 import {
   completionSoundCommand,
   createCompletionSoundPlayer,
+  chimesWithoutNotification,
   deliverRunNotification,
   observedKinds,
   synthesizeCompletionSound,
@@ -211,7 +212,41 @@ describe('completion sound player', () => {
     }))
 })
 
+describe('a custom clip that cannot be copied', () => {
+  test('keeps the clip the person already had', () =>
+    withDir(async (dir) => {
+      const source = join(dir, 'ding.mp3')
+      writeFileSync(source, 'mp3 bytes')
+      const folder = join(dir, 'unreadable.wav')
+      mkdirSync(folder)
+      let picks: readonly string[] = [source]
+      const player = createCompletionSoundPlayer({
+        dataDir: dir,
+        platform: 'darwin',
+        spawn: async () => true,
+        pickFile: async () => picks,
+      })
+      await player.chooseCustom()
+      picks = [folder]
+      await expect(player.chooseCustom()).rejects.toThrow()
+      expect(player.status()).toEqual({ customName: 'ding.mp3' })
+      // Picking ADEA's own copy keeps it too.
+      const kept = join(dir, 'desktop-state', 'sounds', 'custom.mp3')
+      picks = [kept]
+      expect((await player.chooseCustom()).chosen).toBe(true)
+      expect(readFileSync(kept, 'utf8')).toBe('mp3 bytes')
+    }))
+})
+
 describe('finished turn delivery', () => {
+  test('the chime plays on its own when Turn finished is off or the OS mutes ADEA', () => {
+    expect(chimesWithoutNotification('completed', [{ reason: 'opted_out' }])).toBe(true)
+    expect(chimesWithoutNotification('completed', [{ reason: 'muted_destination' }])).toBe(true)
+    for (const reason of ['quiet_hours', 'replay', 'transport_failed'])
+      expect(chimesWithoutNotification('completed', [{ reason }])).toBe(false)
+    expect(chimesWithoutNotification('failed', [{ reason: 'muted_destination' }])).toBe(false)
+  })
+
   const settings = (patch: Partial<RunNotificationSettings>): RunNotificationSettings => ({
     enabledKinds: new Set(['completed', 'failed']),
     sound: true,

@@ -1472,6 +1472,8 @@ export function createCommandSurface(
       })),
     desktop_update_check: () => updates.check(),
     desktop_update_status: () => updates.status(),
+    // The installed changelog's text: a status carries only its digest.
+    desktop_update_changelog: () => updates.changelog(),
     desktop_update_install: (args) => updates.install(parseUpdateInstall(args)),
     desktop_update_channel: () => updates.channel(),
     desktop_update_channel_save: (args) => updates.saveChannel(parseUpdateChannel(args)),

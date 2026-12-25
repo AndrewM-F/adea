@@ -37,6 +37,7 @@ describe('the microphone note under Settings › Voice', () => {
       permission: async () => denied,
       capabilities: async () => ({ permission: permission({ state: 'granted' }) }),
       voices: async () => [],
+      settings: { subscribe: () => () => {} },
     } as unknown as VoiceClient
     const observed = observePermission(client, (next) => seen.push(next))
     expect(await observed.permission(true)).toBe(denied)

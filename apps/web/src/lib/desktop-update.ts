@@ -39,6 +39,8 @@ function invokeWithDownloadProgress(): DesktopServiceInvoke {
     if (command === 'desktop_update_status') return updater.getStatus()
     if (command === 'desktop_update_check') return updater.check()
     if (command === 'desktop_update_install') return updater.install(String(args?.expectedVersion))
+    // A status names the installed changelog by digest; the adapter then asks for its text.
+    if (command === 'desktop_update_changelog') return invoke<string>('desktop_update_changelog')
     return invoke(command, args)
   }
 }
