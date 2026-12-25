@@ -69,7 +69,15 @@ export function HomeBackupSettings(props: {
         }
         if (props.workspaceId !== workspaceId) return
         savePortableFile('adea-home.adea-backup', result.data.file)
-        setStatus({ text: 'Home backup downloaded.' })
+        const omitted = result.data.omittedChats ?? 0
+        setStatus(
+          omitted === 0
+            ? { text: 'Home backup downloaded.' }
+            : {
+                text: `Home backup downloaded without ${omitted} Pi Roam ${omitted === 1 ? 'chat' : 'chats'}. Turn on Pi Roam, let running chats finish, and download it again to include them.`,
+                error: true,
+              }
+        )
         return
       }
       if (chosen!.size > MAX_FILE_BYTES) {

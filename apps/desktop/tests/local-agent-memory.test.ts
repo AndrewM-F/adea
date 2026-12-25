@@ -140,6 +140,26 @@ describe("an agent's memory review", () => {
     expect((await memoryOf(context, octy.id)).memory).toEqual([])
   })
 
+  test('a proposal from a Pi Roam chat waits for the same review and is filed once', async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { roamMemory } = context.local
+    const proposal = { chatId: 'roam-chat', text: 'Prefers green tea', key: 'k1' }
+    expect(await roamMemory.propose(proposal)).toEqual({ status: 201 })
+    expect(await roamMemory.propose(proposal)).toEqual({ status: 200 })
+    const { memory, proposals } = await memoryOf(context, octy.id)
+    expect(memory).toEqual([])
+    expect(proposals).toHaveLength(1)
+    expect(proposals[0].source).toEqual({ kind: 'conversation', available: false })
+    expect(await roamMemory.recall()).toEqual([])
+    await context.call('POST', `/agents/${octy.id}/memory/${proposals[0].id}/review`, {
+      decision: 'accept',
+      expectedRevision: 1,
+    })
+    expect(await roamMemory.recall()).toEqual([expect.stringContaining('Prefers green tea')])
+    expect((await roamMemory.propose({ ...proposal, text: '', key: 'k2' })).status).toBe(400)
+  })
+
   test('save applies the reviewed revision once, as edited; a stale review changes nothing', async () => {
     const context = setup()
     const octy = (await context.call('GET', '/agents/lead')).body.lead

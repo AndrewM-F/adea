@@ -12,6 +12,7 @@ import type { MachineProviderKeys } from '../pi-device/machine-provider-keys'
 import type { PiDeviceLocalHost, PiHostControl } from '../pi-device/local-credentials'
 import type { DirectMachines } from '../pi-device/direct-machines'
 import type { DeviceHomeHistory } from './home-backup'
+import type { RoamHistoryAccess } from '../pi-device/roam-history'
 import { inventorySkills } from '../dev-runtime/skills/inventory'
 import type { AgentSkillSource } from './agent-profile'
 import { directLeadHost } from './direct-host'
@@ -118,6 +119,7 @@ export function createDeviceLocalAgent(
     authorizeProjects?: LocalProjectAuthorization
     authorizeProjectConversations?: ProjectConversationAuthorization
     deviceHomeHistory?: DeviceHomeHistory
+    roamHistory?: () => RoamHistoryAccess | undefined
     /** Adea as the signed-in person, for agents that live with a provider; undefined signed out. */
     externalAgentCloud?: () => ExternalAgentCloud | undefined
     /** Where the links' keys are kept; without it no agent can be linked from this machine. */
@@ -160,6 +162,7 @@ export function createDeviceLocalAgent(
     ...(options.machineKeys ? { machineKeys: options.machineKeys } : {}),
     boundProjects: options.boundProjects,
     deviceHomeHistory: options.deviceHomeHistory,
+    roamHistory: options.roamHistory,
     authorizeProjects: options.authorizeProjects,
     authorizeProjectConversations: options.authorizeProjectConversations,
     ...(options.activity ? { activity: options.activity } : {}),

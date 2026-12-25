@@ -21,6 +21,7 @@ import {
   rows,
   text,
 } from './home-backup-format'
+import { roamSaid, type RoamChat, type RoamHistoryAccess } from '../pi-device/roam-history'
 import { projectChannelKey, type ProjectConversationAuthorization } from './project-conversations'
 import type { LocalAgentStore, StoredChannel, StoredMessage } from './store'
 
@@ -243,12 +244,80 @@ function transcript(events: readonly RuntimeEvent[]) {
   return lines
 }
 
+const CHAT_TEXT_PART = HOME_BACKUP_TEXT_LIMIT / 2
+
+/** A long answer becomes several messages. Redacted first: a cut must never split a secret. */
+function textParts(whole: string): string[] {
+  const safe = portableText(whole, Number.POSITIVE_INFINITY)
+  const parts: string[] = []
+  for (let from = 0; from < safe.length;) {
+    let to = Math.min(from + CHAT_TEXT_PART, safe.length)
+    const last = safe.charCodeAt(to - 1)
+    if (to < safe.length && last >= 0xd800 && last <= 0xdbff) to -= 1
+    parts.push(safe.slice(from, to))
+    from = to
+  }
+  return parts
+}
+
+/**
+ * One Pi Roam chat as an ordinary direct conversation, so a restored one opens in the history and any
+ * Adea version that reads this format can restore it.
+ */
+async function chatRows(roam: RoamHistoryAccess, chat: RoamChat) {
+  const messages = []
+  let after = 0
+  for (;;) {
+    const { said, next, more } = await roamSaid(roam, chat.id, after)
+    for (const { entry, role, text: whole, at } of said) {
+      const createdAt = at === undefined ? chat.createdAt : new Date(at).toISOString()
+      for (const [part, body] of textParts(whole).entries()) {
+        messages.push({
+          id: `${chat.id}:${entry}${part === 0 ? '' : `.${part}`}`,
+          channelId: chat.id,
+          sequence: messages.length + 1,
+          sender: role === 'user' ? 'user' : 'agent',
+          body,
+          field: 'body',
+          replyToMessageId: null,
+          threadRootMessageId: null,
+          deleted: false,
+          deletedAt: null,
+          editedAt: null,
+          createdAt,
+          updatedAt: createdAt,
+        })
+        if (messages.length > HOME_BACKUP_MAX_ROWS) throw new HomeBackupError('too_large')
+      }
+    }
+    if (!more) break
+    after = next
+  }
+  return {
+    channel: {
+      id: chat.id,
+      kind: 'direct_agent',
+      title: chat.title.slice(0, 512),
+      lifecycleState: 'active',
+      visibility: 'participants',
+      sortOrder: 0,
+      createdAt: chat.createdAt,
+      updatedAt: chat.updatedAt,
+      projectId: null,
+      primary: false,
+    },
+    messages,
+  }
+}
+
 export type DeviceHomeHistory = (scope: Scope) => DevSource
 
 type HomeBackupOptions = Readonly<{
   store: LocalAgentStore
   authorize?: ProjectConversationAuthorization
   deviceHistory?: DeviceHomeHistory
+  /** This machine's Pi Roam chats, once Roam was set up here. */
+  roamHistory?: () => RoamHistoryAccess | undefined
   userId(): string
   leadAgentId(): string
   open(sealed: SealedMessageBody): Promise<string>
@@ -300,7 +369,7 @@ export function createHomeBackup(options: HomeBackupOptions) {
           repoIds: bindings.get(row.id) ?? previous.get(row.id) ?? [],
         }))
         const projectIds = new Set(projects.map((row) => row.id))
-        const channels = stored.channels.flatMap((row) => {
+        const channels: unknown[] = stored.channels.flatMap((row) => {
           const binding = row.kind === 'project' ? store.projectChannelBinding(row.id) : undefined
           if (
             row.kind === 'project' &&
@@ -311,8 +380,8 @@ export function createHomeBackup(options: HomeBackupOptions) {
             { ...row, projectId: binding?.projectId ?? null, primary: binding?.primary ?? false },
           ]
         })
-        const channelIds = new Set(channels.map((row) => row.id))
-        const messages = []
+        const channelIds = new Set((channels as { id: string }[]).map((row) => row.id))
+        const messages: unknown[] = []
         for (const row of stored.messages) {
           if (!channelIds.has(row.channelId)) continue
           messages.push({
@@ -321,6 +390,20 @@ export function createHomeBackup(options: HomeBackupOptions) {
             field: row.bodySealed?.field ?? 'body',
             body: row.bodySealed && !row.deleted ? await options.open(row.bodySealed) : null,
           })
+        }
+        // A chat Roam can't read now is left out and counted, never silently missing.
+        let omittedChats = 0
+        const roam = options.roamHistory?.()
+        for (const chat of (await roam?.chats(workspaceId)) ?? []) {
+          if (channelIds.has(chat.id)) continue
+          try {
+            const rowsOfChat = await chatRows(roam!, chat)
+            channels.push(rowsOfChat.channel)
+            messages.push(...rowsOfChat.messages)
+          } catch (error) {
+            if (error instanceof HomeBackupError) throw error
+            omittedChats += 1
+          }
         }
         const turns = stored.turns
           .filter((row) => channelIds.has(row.channelId))
@@ -358,12 +441,13 @@ export function createHomeBackup(options: HomeBackupOptions) {
           request.passphrase
         )
         access.assertCurrent()
-        return { file }
+        return { file, ...(omittedChats > 0 ? { omittedChats } : {}) }
       }
       if (
         store.hasHomeBackupData(workspaceId) ||
         device?.projects.length ||
-        device?.sessions.length
+        device?.sessions.length ||
+        (await options.roamHistory?.()?.chats(workspaceId))?.length
       )
         throw new HomeBackupError('not_empty')
       const data = decode(await decryptHomeBackup(request.file, request.passphrase))

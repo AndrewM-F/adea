@@ -110,6 +110,7 @@ import {
 import { parsePiRuntime } from './pi-runtime'
 import { pinRelayPrimary, PiDeviceRelayPinStoreError } from './relay-pin'
 import type { startPiDeviceSync } from './sync'
+import type { RoamHistoryAccess } from './roam-history'
 import type { HarnessSessionAccess } from './sync/harness-sessions'
 import type { PiDeviceSyncHandle } from './sync/surface'
 import {
@@ -365,6 +366,8 @@ export function createPiDeviceManager(
     deviceSync?: Readonly<{ root: string }> | (() => Readonly<{ root: string }> | undefined)
     /** The Dev runtime's harness sessions, which the synced folder adds to session history. */
     harnessSessions?: () => HarnessSessionAccess | undefined
+    /** This machine's Pi Roam chats, once Roam was set up; they join the history the same way. */
+    roamHistory?: () => RoamHistoryAccess | undefined
     /**
      * This app's Dev Runtime, for Dev work another of the person's machines asks of it through the
      * relay (adea#315). Read on each request; while it is undefined such requests are refused as
@@ -1348,6 +1351,7 @@ export function createPiDeviceManager(
             piHost: () => (running === entry ? entry.local : undefined),
             enrollment: () => (running === entry ? entry.pendingEnrollment?.() : undefined),
             ...(options.harnessSessions ? { harness: options.harnessSessions } : {}),
+            ...(options.roamHistory ? { roam: options.roamHistory } : {}),
           }),
         }
       : undefined

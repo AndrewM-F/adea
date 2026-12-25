@@ -103,6 +103,7 @@ import {
 import { createSignedInExternalAgents } from './signed-in-external-agents'
 import { isExternalAgentProvider } from '@adea-ai/api-client/external-agents'
 import { createHomeBackup, type DeviceHomeHistory } from './home-backup'
+import type { RoamHistoryAccess } from '../pi-device/roam-history'
 import {
   AgentProfileRefusal,
   agentModelOverride,
@@ -194,6 +195,8 @@ export type LocalAgentOptions = Readonly<{
   authorizeProjects?: LocalProjectAuthorization
   authorizeProjectConversations?: ProjectConversationAuthorization
   deviceHomeHistory?: DeviceHomeHistory
+  /** This machine's Pi Roam chats, for the Home backup. */
+  roamHistory?: () => RoamHistoryAccess | undefined
   now?: () => Date
   /** App workspace from the desktop identity authority, not the Pi host pairing or a request. */
   trustedTaskWorkspaceId?: () => string | undefined
@@ -1845,6 +1848,19 @@ export function createLocalAgent(options: LocalAgentOptions) {
     })
   }
 
+  /** The answer for a proposal that is already filed or has no room; nothing when it may be filed. */
+  function memoryRoom(
+    agentId: string,
+    key: string | undefined
+  ): Readonly<{ status: number; code?: string }> | undefined {
+    if (key && store.agentMemoryByKey(agentId, key)) return { status: 200 }
+    if (store.agentMemoryCount(agentId, 'pending') >= AGENT_MEMORY_PENDING_MAX)
+      return { status: 409, code: 'agent_memory_review_full' }
+    if (store.agentMemoryCount(agentId) >= AGENT_MEMORY_MAX)
+      return { status: 409, code: 'agent_memory_full' }
+    return undefined
+  }
+
   /**
    * A fact the agent proposes during one of its turns (#440). It is recorded `pending`, with the
    * turn's conversation (or that conversation's task) as its source, and is given to no turn until
@@ -1864,11 +1880,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (!memoryApplies(channel)) return { status: 409, code: 'memory_not_applicable' }
     const agentId = agentOfTurn(turn, channel).id
     const key = input.key === undefined ? undefined : `proposal:${input.intentId}:${input.key}`
-    if (key && store.agentMemoryByKey(agentId, key)) return { status: 200 }
-    if (store.agentMemoryCount(agentId, 'pending') >= AGENT_MEMORY_PENDING_MAX)
-      return { status: 409, code: 'agent_memory_review_full' }
-    if (store.agentMemoryCount(agentId) >= AGENT_MEMORY_MAX)
-      return { status: 409, code: 'agent_memory_full' }
+    const settled = memoryRoom(agentId, key)
+    if (settled) return settled
     const task = store.taskOfChannel(channel.id)
     await insertMemory(agentId, text, key, {
       status: 'pending',
@@ -1878,6 +1891,34 @@ export function createLocalAgent(options: LocalAgentOptions) {
       sourceTaskId: task?.id ?? null,
     })
     return { status: 201 }
+  }
+
+  /**
+   * Octy's memory for this person's own one-to-one Pi Roam chats: its accepted facts, and proposals
+   * that wait for the person's review exactly like a turn's. The source names the Roam chat, whose
+   * messages Adea does not keep, so it reads as a conversation that no longer opens here.
+   */
+  const roamMemory = {
+    recall: () => agentMemoryTexts(leadAgentId()),
+    async propose(
+      input: Readonly<{ chatId: string; text: string; key: string }>
+    ): Promise<Readonly<{ status: number; code?: string }>> {
+      const text = memoryTextOf(input.text)
+      if (!text || !input.key || input.key.length > 128)
+        return { status: 400, code: 'invalid_request' }
+      const agentId = leadAgentId()
+      const key = `proposal:roam:${input.key}`
+      const refusal = memoryRoom(agentId, key)
+      if (refusal) return refusal
+      await insertMemory(agentId, text, key, {
+        status: 'pending',
+        sourceKind: 'conversation',
+        sourceMessageId: null,
+        sourceChannelId: input.chatId,
+        sourceTaskId: null,
+      })
+      return { status: 201 }
+    },
   }
 
   // ---- agent profiles (#437) ------------------------------------------------------------------
@@ -3945,10 +3986,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
     request: (request: LocalAgentRequest) => route(request),
     /** A fact an agent proposes in one of its turns, waiting for the person's review (#440). */
     proposeAgentMemory,
+    /** The same memory for this person's Pi Roam chats (pi-device/roam-memory.ts). */
+    roamMemory,
     backup: createHomeBackup({
       store,
       authorize: options.authorizeProjectConversations,
       deviceHistory: options.deviceHomeHistory,
+      roamHistory: options.roamHistory,
       userId,
       leadAgentId,
       ...content,
