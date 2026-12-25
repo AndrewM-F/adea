@@ -21,6 +21,8 @@ import {
   type RemoteConversation,
 } from '../../../lib/remote-chat'
 import { conversationKey } from '../../../lib/remote-conversation-list'
+import { roamConversations } from '../../../lib/remote-roam'
+import { roamSessionAt } from '../../../lib/remote-roam-conversations'
 import { useRemoteShell } from '../shell/remote-shell-context'
 
 // The desktop app's own rename dialog; its chunk loads when someone renames.
@@ -44,6 +46,12 @@ export function ConversationActions(props: {
   const navigate = useNavigate()
   const [asking, setAsking] = createSignal<'rename' | 'delete'>()
   const [busy, setBusy] = createSignal(false)
+  // A Pi Roam conversation is changed on the machine that keeps it. Reading it there marks it read.
+  const onMachine = () => roamSessionAt(props.conversation.channelId) !== undefined
+  const rename = (title: string) =>
+    onMachine()
+      ? roamConversations.rename(props.conversation, title)
+      : renameRemoteConversation(props.conversation, title)
 
   async function run(work: () => Promise<void>) {
     setBusy(true)
@@ -60,7 +68,9 @@ export function ConversationActions(props: {
     )
   const remove = () =>
     void run(async () => {
-      await deleteRemoteConversation(props.conversation)
+      await (onMachine()
+        ? roamConversations.remove(props.conversation)
+        : deleteRemoteConversation(props.conversation))
       setAsking(undefined)
       const last = lastConversation()
       if (last && conversationKey(last) === conversationKey(props.conversation))
@@ -92,10 +102,12 @@ export function ConversationActions(props: {
             <Pencil aria-hidden="true" />
             Rename
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => markUnread(!props.conversation.unread)}>
-            <MailOpen aria-hidden="true" />
-            {props.conversation.unread ? 'Mark read' : 'Mark unread'}
-          </DropdownMenuItem>
+          <Show when={!onMachine()}>
+            <DropdownMenuItem onSelect={() => markUnread(!props.conversation.unread)}>
+              <MailOpen aria-hidden="true" />
+              {props.conversation.unread ? 'Mark read' : 'Mark unread'}
+            </DropdownMenuItem>
+          </Show>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onSelect={() => setAsking('delete')}>
             <Trash2 aria-hidden="true" />
@@ -109,7 +121,7 @@ export function ConversationActions(props: {
           busy={busy()}
           initialTitle={props.conversation.savedTitle}
           onClose={() => setAsking(undefined)}
-          onSave={(title) => run(() => renameRemoteConversation(props.conversation, title.trim()))}
+          onSave={(title) => run(() => rename(title.trim()))}
         />
       </Show>
       <Show when={asking() === 'delete'}>
@@ -117,7 +129,11 @@ export function ConversationActions(props: {
           open
           onClose={() => setAsking(undefined)}
           title="Delete this conversation?"
-          description={`“${props.conversation.title}” is removed on all your devices.`}
+          description={
+            onMachine()
+              ? `“${props.conversation.title}” is removed for good, with the files its agents made for it on your computer.`
+              : `“${props.conversation.title}” is removed on all your devices.`
+          }
         >
           <div class="flex justify-end gap-2">
             <Button variant="ghost" touchTarget="comfortable" onClick={() => setAsking(undefined)}>

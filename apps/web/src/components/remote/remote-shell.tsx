@@ -29,6 +29,7 @@ import {
 } from '../../lib/remote-navigation'
 import { noteRemotePage } from '../../lib/remote-back'
 import { pollWhileVisible } from '../../lib/remote-dev-watch'
+import { NEW_ROAM_SESSION, roamSessionAt } from '../../lib/remote-roam-conversations'
 import { readRemoteProfile } from '../../lib/remote-profile'
 import { useTasksWaiting } from '../../lib/remote-tasks'
 import { watchVisibleViewport } from '../../lib/remote-viewport'
@@ -133,7 +134,9 @@ export function RemoteShell(props: { children: JSX.Element }) {
   createEffect(
     () => conversationAt(location().pathname),
     (conversation) => {
-      if (!conversation) return
+      // One that is not made yet is nothing to come back to.
+      if (!conversation || roamSessionAt(conversation.channelId)?.session === NEW_ROAM_SESSION)
+        return
       setLastConversation(conversation)
       writeLastConversation(conversation)
     }

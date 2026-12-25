@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { Link, useLocation } from '@tanstack/solid-router'
 import { FolderOpen, MessageCircle, Plus, Search, Users } from '@lucide/solid'
@@ -18,6 +18,8 @@ import {
 } from '../../../lib/remote-conversation-list'
 import { RemoteSignedOutError, seenAgo } from '../../../lib/remote-machines'
 import { conversationAt } from '../../../lib/remote-navigation'
+import { roamConversations } from '../../../lib/remote-roam'
+import { withRoamConversations } from '../../../lib/remote-roam-conversations'
 import { ConversationActions } from '../agents/conversation-actions'
 import { useRemoteShell } from './remote-shell-context'
 
@@ -36,7 +38,12 @@ export function ConversationList(props: { onOpen?: () => void }) {
     const at = conversationAt(location().pathname)
     return at && conversationKey(at)
   }
-  const groups = createMemo(() => groupConversations(conversations.latest ?? [], pinned(), query()))
+  // Those of Pi Roam come from the person's machines, and only while a list is on screen.
+  onCleanup(roamConversations.follow())
+  const all = createMemo(() =>
+    withRoamConversations(conversations.latest ?? [], roamConversations.rows())
+  )
+  const groups = createMemo(() => groupConversations(all(), pinned(), query()))
   const empty = () => groups().pinned.length + groups().recent.length === 0
 
   function togglePin(conversation: RemoteConversation) {

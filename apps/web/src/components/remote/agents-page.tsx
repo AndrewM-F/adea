@@ -1,9 +1,11 @@
 import { useNavigate } from '@tanstack/solid-router'
 import { MessagesSquare } from '@lucide/solid'
-import { createEffect, Show } from 'solid-js'
+import { createEffect, onCleanup, Show } from 'solid-js'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 
 import { conversationKey } from '../../lib/remote-conversation-list'
+import { roamConversations } from '../../lib/remote-roam'
+import { roamSessionAt } from '../../lib/remote-roam-conversations'
 import { ConversationList } from './shell/conversation-list'
 import { RemotePage } from './shell/remote-page'
 import { useRemoteShell } from './shell/remote-shell-context'
@@ -14,10 +16,13 @@ import { useRemoteShell } from './shell/remote-shell-context'
  */
 export function AgentsPage() {
   const { conversations, lastConversation } = useRemoteShell()
+  onCleanup(roamConversations.follow())
   const navigate = useNavigate()
   const returning = () => {
     const last = lastConversation()
     if (!last) return undefined
+    // A Pi Roam conversation is on a machine, which its own page asks.
+    if (roamSessionAt(last.channelId)) return last
     return conversations.latest?.find((entry) => conversationKey(entry) === conversationKey(last))
   }
   // Once: this page stays until the conversation's page is ready, and going there again meanwhile
@@ -35,7 +40,7 @@ export function AgentsPage() {
   return (
     <RemotePage title="Agents">
       <Show
-        when={conversations.latest?.length !== 0}
+        when={conversations.latest?.length !== 0 || roamConversations.rows().length > 0}
         fallback={
           <EmptyState
             icon={<MessagesSquare aria-hidden="true" />}

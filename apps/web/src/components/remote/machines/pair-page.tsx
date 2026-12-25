@@ -9,7 +9,7 @@ import {
   untrack,
 } from 'solid-js'
 import { useLocation, useNavigate } from '@tanstack/solid-router'
-import { CircleCheck, Smartphone, TriangleAlert } from '@lucide/solid'
+import { CircleCheck, TriangleAlert } from '@lucide/solid'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -17,7 +17,6 @@ import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { RemoteSignedOutError } from '../../../lib/remote-machines'
@@ -32,6 +31,7 @@ import {
 } from '../../../lib/remote-pairing'
 import { RemotePage } from '../shell/remote-page'
 import { SignedOut } from '../signed-out'
+import { WaitingForApproval } from './waiting-for-approval'
 
 const POLL_MS = 4_000
 
@@ -164,24 +164,7 @@ export function PairPage(props: { workspaceId?: string | undefined }) {
         </Match>
         <Match when={waiting()}>
           {(now) => (
-            <div class="flex flex-col items-center gap-4 py-8 text-center">
-              <Smartphone class="text-muted-foreground size-8" aria-hidden="true" />
-              <h2 class="text-lg font-semibold">Approve this device on your machine</h2>
-              <p
-                class="font-mono text-xl font-semibold select-text"
-                aria-label="This device’s code"
-              >
-                {now().ownCode}
-              </p>
-              <p class="text-muted-foreground max-w-sm text-sm">
-                Your machine asks whether to let this device in. Approve it there only if it shows
-                this code.
-              </p>
-              <p class="text-muted-foreground flex items-center gap-2 text-sm" role="status">
-                <Spinner size="inline" label="Waiting" />
-                Waiting for approval
-              </p>
-            </div>
+            <WaitingForApproval title="Approve this device on your machine" code={now().ownCode} />
           )}
         </Match>
         <Match when={workspaces.error instanceof RemoteSignedOutError}>
