@@ -40,14 +40,7 @@ import {
   type StoredPair,
 } from './store'
 import { devError } from '../dev-error'
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** A project's folder on this computer: its first repository binding. */
 export function projectRootOf(projects: readonly Project[], projectId: string): string | undefined {

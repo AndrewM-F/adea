@@ -59,6 +59,7 @@ import {
 } from './session-groups'
 import { sha256Text } from '../sha256-text'
 import { devError } from '../dev-error'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 type ProjectRepoBindingView = Readonly<{
   repoId: string
@@ -483,14 +484,6 @@ function withExecutionMode(
     ...(Object.fromEntries(entries) as ProjectBinding),
     ...(mode !== null ? { executionMode: mode } : {}),
   }
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 function page<T>(items: readonly T[], nextCursor?: string): DevRuntimePage<T> {

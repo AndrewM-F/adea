@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 import {
   LEAD_JOB_MOVES,
@@ -40,8 +40,9 @@ import {
   taskExecutionAttempts,
   taskMutations,
   tasks,
-  workspaceMemberships,
 } from './schema'
+import { hashPayload } from './stable-hash'
+import { isWorkspaceMember } from './workspace-membership'
 
 export type TaskCommand = Readonly<{
   correlationId?: string
@@ -82,40 +83,13 @@ export type TaskUpdateInput = Readonly<{
 type Database = AgentHqDatabase | AgentHqTransaction
 type TaskRow = typeof tasks.$inferSelect
 
-function stableValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stableValue)
-  if (value && typeof value === 'object')
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, entry]) => entry !== undefined)
-        .toSorted(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, stableValue(entry)])
-    )
-  return value
-}
-
-function hashPayload(value: unknown): string {
-  return createHash('sha256')
-    .update(JSON.stringify(stableValue(value)))
-    .digest('hex')
-}
-
 async function requireMembership(
   database: Database,
   workspaceId: string,
   principal: UserPrincipalRef
 ) {
-  const [membership] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!membership) throw new Error('Task unavailable')
+  if (!(await isWorkspaceMember(database, workspaceId, principal)))
+    throw new Error('Task unavailable')
 }
 
 async function requireActiveProject(database: Database, workspaceId: string, projectId: string) {

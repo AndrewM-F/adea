@@ -42,7 +42,6 @@ import {
   createWorkspaceConnectionsStore,
   isHarnessAccountFamily,
   profileOwnerOf,
-  sameScope,
   scopeDigest,
   type StoredHarnessAccountProfile,
   type StoredWorkspaceConnections,
@@ -51,6 +50,7 @@ import {
 import type { GitHostingResolution } from './transport-env'
 import { machineInstallerLanes, updateLane, type InstallerLanes } from '../harness/installer-lanes'
 import { unchangedUpdateNotice, type ResolvedHarnessUpdate } from '../harness/update'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** Provider API hosts an account profile may name, and the one environment
  *  variable each delivers its key through (the harness sanitized-env

@@ -27,16 +27,9 @@ import type { ChannelAuthority } from '../channel/authority'
 import { ProjectFolderStoreError, type ProjectFolderStore } from './project-folders'
 import type { ProjectInstanceStore } from './project-instances'
 import { devError } from '../dev-error'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
 
 type Remote = Readonly<{ name: string; url: string }>
 

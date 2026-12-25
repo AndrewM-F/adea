@@ -13,6 +13,7 @@ import type { RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES } from './status'
 import { createFollowUpQueue, type FollowUpAttachmentReader } from './follow-ups'
 import type { FirstReplyRecorder } from '../../../../../../packages/types/src/first-reply-latency'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** The delivery binding of a run that takes follow-ups typed into its terminal. */
 const TYPED_BINDING = 'terminal:'
@@ -105,9 +106,7 @@ export function registerFollowUpQueue(input: {
       const run =
         candidate &&
         candidate.runtimeSessionId === session.id &&
-        candidate.scope.accountId === session.scope.accountId &&
-        candidate.scope.workspaceId === session.scope.workspaceId &&
-        candidate.scope.runtimeNodeId === session.scope.runtimeNodeId &&
+        sameScope(candidate.scope, session.scope) &&
         RUN_ACTIVE_STATES.includes(candidate.state)
           ? candidate
           : undefined

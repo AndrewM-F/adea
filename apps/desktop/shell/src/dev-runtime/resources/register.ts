@@ -52,6 +52,7 @@ import type { TerminalProcessObservation } from './terminal-processes'
 import type { WorktreeStorage } from './worktree-storage'
 import { page, paginate } from '../listing-page'
 import { devError } from '../dev-error'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 const PLAN_TTL_MS = 10 * 60_000
 /** Exited launch records stay visible (as `exited`) for this window. */
@@ -374,15 +375,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
   async function portsForScope(): Promise<readonly PortRecord[]> {
     if (!input.ports) return []
     const snapshot = await input.ports.snapshot()
-    return snapshot.ports.filter((record) => sameScope(record.scope))
-  }
-
-  function sameScope(candidate: Scope): boolean {
-    return (
-      candidate.accountId === input.scope.accountId &&
-      candidate.workspaceId === input.scope.workspaceId &&
-      candidate.runtimeNodeId === input.scope.runtimeNodeId
-    )
+    return snapshot.ports.filter((record) => sameScope(record.scope, input.scope))
   }
 
   function recordSample(record: ProcessRecord, sample: ResourceSample): void {
@@ -471,7 +464,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
       const ports = sessionPorts ?? (await portsForScope())
       const records = ports.filter(
         (record) =>
-          sameScope(record.scope) &&
+          sameScope(record.scope, input.scope) &&
           (sessionId === undefined || record.runtimeSessionId === sessionId)
       )
       const { slice, nextCursor } = paginate(
@@ -518,7 +511,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
           (body.worktreeId === undefined || record.ownerId === (body.worktreeId as string)) &&
           (body.runtimeSessionId === undefined ||
             record.scope === undefined ||
-            sameScope(record.scope))
+            sameScope(record.scope, input.scope))
       )
       const { slice, nextCursor } = paginate(
         records,

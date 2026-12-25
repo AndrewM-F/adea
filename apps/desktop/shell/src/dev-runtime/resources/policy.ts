@@ -34,6 +34,7 @@ import { DevAuthorityError } from '../authority'
 import type { ChannelAuthority } from '../channel/authority'
 import type { OwnerApprovalVerifier } from '../authority'
 import { createDurableJsonStore } from '../host-store'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 const POLICY_STORE_FILE = join('dev-runtime', 'resources', 'cleanup-policies.json')
 const POLICY_SCHEMA_VERSION = 1
@@ -92,14 +93,6 @@ function isScope(value: unknown): value is Scope {
     typeof record.accountId === 'string' &&
     typeof record.workspaceId === 'string' &&
     typeof record.runtimeNodeId === 'string'
-  )
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
   )
 }
 

@@ -14,6 +14,7 @@ import type {
   ProfilePolicy,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 export type LaneKind = BrowserLane['kind']
 type AutomationOwner = BrowserLane['automationOwner']
 export type LaneState = BrowserLane['state']
@@ -258,10 +259,7 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
       const all = [...lanes.values()]
         .filter(
           (record) =>
-            (filter.scope === undefined ||
-              (record.scope.accountId === filter.scope.accountId &&
-                record.scope.workspaceId === filter.scope.workspaceId &&
-                record.scope.runtimeNodeId === filter.scope.runtimeNodeId)) &&
+            (filter.scope === undefined || sameScope(record.scope, filter.scope)) &&
             (filter.runtimeSessionId === undefined ||
               record.runtimeSessionId === filter.runtimeSessionId) &&
             (filter.kind === undefined || record.kind === filter.kind) &&

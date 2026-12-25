@@ -37,6 +37,7 @@ import { join } from 'node:path'
 
 import { createDurableJsonStore } from '../host-store'
 import { ChannelRejection } from './rejection'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 export type Scope = Readonly<{
   accountId: string
@@ -172,14 +173,6 @@ function activeIdentityOf(
     }
   }
   return { kind: 'guest', scope: localScope }
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 export type DesktopIdentityAuthority = Readonly<{

@@ -9,6 +9,7 @@ import { devOperationDecoders } from '../../../../../../packages/types/src/dev-r
 import type { ChannelAuthority } from '../channel/authority'
 import { DevAuthorityError } from '../authority'
 import { rootScanFingerprint, scanDirectoryRoot, type ScanBudgets } from './scan'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 export type ProjectScanRuntime = Readonly<{
   providers: Partial<Record<DevOperation, (command: DevCommand) => unknown>>
@@ -61,14 +62,6 @@ function decodeCursor(raw: string): ScanCursor {
     throw new DevAuthorityError('not_found', 'unknown scan cursor')
   }
   return parsed as ScanCursor
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 export function registerProjectScanRuntime(input: {

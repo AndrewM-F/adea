@@ -35,6 +35,7 @@ import type { DirectMachines } from '../../pi-device/direct-machines'
 import { octyAccess, setOctyAccess } from '../../pi-device/octy-gate'
 import type { ChannelAuthority } from '../channel/authority'
 import { devError } from '../dev-error'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 /** One store of grants and how a grant in it is revoked. */
 export type ControlGrantSource = Readonly<{
@@ -77,14 +78,6 @@ export function controlGrantSources(
     })
   }
   return sources
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 /**

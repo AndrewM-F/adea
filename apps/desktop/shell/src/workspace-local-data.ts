@@ -23,6 +23,7 @@ import {
   createFollowUpStorage,
   assertFollowUpQueueStoragePath,
 } from './dev-runtime/harness/follow-up-storage'
+import { sameScope } from '../../../../packages/types/src/dev-runtime-scope'
 
 const CONTENT_ID =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/
@@ -42,13 +43,6 @@ function regularFile(path: string): boolean {
   if (!stat) return false
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('workspace_cleanup_ambiguous_data')
   return true
-}
-function sameScope(a: Scope, b: Scope): boolean {
-  return (
-    a.accountId === b.accountId &&
-    a.workspaceId === b.workspaceId &&
-    a.runtimeNodeId === b.runtimeNodeId
-  )
 }
 function atomicJson(path: string, value: unknown) {
   const temp = `${path}.tmp-${randomUUID()}`

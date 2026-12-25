@@ -34,6 +34,7 @@ import {
 } from '../../../../../../packages/types/src/dev-runtime-registry-dto'
 import { createDurableJsonStore } from '../host-store'
 import { isRecord } from '../../is-record'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 const CONNECTIONS_STORE_DIRECTORY = join('dev-runtime', 'connections')
 const SCHEMA_VERSION = 1
@@ -57,14 +58,6 @@ export function scopeDigest(scope: Scope): string {
   return createHash('sha256')
     .update(JSON.stringify([scope.accountId, scope.workspaceId, scope.runtimeNodeId]))
     .digest('hex')
-}
-
-export function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {

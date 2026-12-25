@@ -23,6 +23,7 @@ import {
 import type { DeviceEngine } from './engine'
 import { DevCommandProviderError } from '../browser/providers'
 import type { ScreenshotRecorder } from '../browser/providers'
+import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
 export type DeviceProvidersInput = Readonly<{
   sessions: DeviceSessionRegistry
@@ -137,12 +138,7 @@ export function createDeviceProviders(input: DeviceProvidersInput) {
         kind: typeof req.kind === 'string' ? (req.kind as 'responsive') : undefined,
       })
       return {
-        items: items.filter(
-          (session) =>
-            session.scope.accountId === command.scope.accountId &&
-            session.scope.workspaceId === command.scope.workspaceId &&
-            session.scope.runtimeNodeId === command.scope.runtimeNodeId
-        ),
+        items: items.filter((session) => sameScope(session.scope, command.scope)),
         observedAt: new Date().toISOString(),
       }
     },
