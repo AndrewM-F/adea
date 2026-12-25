@@ -65,6 +65,8 @@ function positiveInteger(value: string | undefined, maximum: number): number | u
 // installations, not explicit --dir instances, and omits launch/version identity.
 // `status --json` is unsupported. Accept only the precise status shape confirmed
 // by the resolved release and fail closed on change (no internal socket protocol).
+// Roam adds to that shape after trouble, and an instance that had some must still start: why the
+// last start failed, until one works; the failed starts before this one; and plugins that fail.
 export function parseStatus(
   result: Captured,
   directory: string,
@@ -73,12 +75,22 @@ export function parseStatus(
   const lines = result.stdout.replace(/\r\n/g, '\n').trimEnd().split('\n')
   if (
     result.exitCode === 1 &&
-    lines.length === 2 &&
     lines[0] === 'not running' &&
-    lines[1] === `  data directory  ${directory}`
+    lines[1] === `  data directory  ${directory}` &&
+    (lines.length === 2 ||
+      /^ {2}last start {6}failed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(lines[2] ?? ''))
   )
     return 'stopped'
-  if (result.exitCode !== 0 || lines[0] !== 'running' || lines.length !== 8) return undefined
+  if (result.exitCode !== 0 || lines[0] !== 'running') return undefined
+  if (
+    !/^(?: {2}failed starts {3}\S.*\n)?(?: {2}failing {9}\S.*\n)?$/.test(
+      lines
+        .slice(8)
+        .map((line) => `${line}\n`)
+        .join('')
+    )
+  )
+    return undefined
   const names = ['data directory', 'port', 'pid', 'supervisor', 'workers', 'version', 'started']
   const values = names.map((name, i) => {
     const prefix = `  ${name.padEnd(16)}`

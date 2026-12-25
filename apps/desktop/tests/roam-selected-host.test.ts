@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { Scope } from '../shell/src/dev-runtime/channel/identity'
-import { createSelectedRoamHost } from '../shell/src/pi-device/roam-selected-host'
+import { createSelectedRoamHost, parseStatus } from '../shell/src/pi-device/roam-selected-host'
 
 const roots: string[] = []
 afterEach(() => {
@@ -171,6 +171,37 @@ test.skipIf(!posix)(
     expect(f.listenerCount()).toBe(0)
   }
 )
+
+test('an instance that had trouble is still stopped or running', () => {
+  const dir = join(tmpdir(), 'pi')
+  const status = (exitCode: number, ...lines: string[]) =>
+    parseStatus({ exitCode, stdout: `${lines.join('\n')}\n` }, dir, '1.10.0')
+  const stopped = ['not running', `  data directory  ${dir}`]
+  // As Roam 1.10.0 prints it after a start that failed, until one works.
+  const failed = '  last start      failed 2026-12-25T04:22:59.623Z'
+  expect(status(1, ...stopped, failed, '    cannot listen on 127.0.0.1:1: in use')).toBe('stopped')
+  expect(status(1, ...stopped, '  something else')).toBeUndefined()
+
+  const running = [
+    'running',
+    `  data directory  ${dir}`,
+    '  port            20001',
+    '  pid             1001',
+    '  supervisor      900',
+    '  workers         none',
+    '  version         1.10.0',
+    '  started         2026-12-25T04:23:10.000Z',
+  ]
+  const good = { port: 20001, launch: '1001:900:2026-12-25T04:23:10.000Z' }
+  const starts = '  failed starts   1 before this one: exit 1 at 2026-12-25T04:23:00.000Z'
+  const failing = '  failing         notes (the Plugins page, or server.log)'
+  expect(status(0, ...running)).toEqual(good)
+  expect(status(0, ...running, starts)).toEqual(good)
+  expect(status(0, ...running, failing)).toEqual(good)
+  expect(status(0, ...running, starts, failing)).toEqual(good)
+  expect(status(0, ...running, '  something      else')).toBeUndefined()
+  expect(status(0, ...running, failing, starts)).toBeUndefined()
+})
 
 test.skipIf(!posix)(
   'foreign paths, incompatible release, and changed scope remain unavailable',
