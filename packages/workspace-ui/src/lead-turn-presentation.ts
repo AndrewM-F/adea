@@ -98,6 +98,9 @@ export const LEAD_TURN_SPEND_CAP_COPY =
 /** The machine's code for a turn its spend cap refused (the Pi host's typed refusal). */
 export const LEAD_TURN_SPEND_CAP_REFUSAL = 'PI_LEAD_SPEND_CAP_REACHED'
 
+/** A refused prepare of a turn whose machine could not say whether it had started (api-client). */
+const LEAD_TURN_MAYBE_SENT = 'LEAD_TURN_MAYBE_SENT'
+
 /** Where the spend cap toast's action goes: Settings › Octy, its models and who pays. */
 export const LEAD_TURN_SPEND_SETTINGS_SECTION = 'machine-octy'
 
@@ -120,6 +123,10 @@ export function leadTurnMachineRefusalCopy(code: string): string | undefined {
       return 'Nothing ran. Octy is still answering an earlier message here. Try again when it’s done.'
     case 'PI_LEAD_DEADLINE_EXPIRED':
       return 'Nothing ran. This turn expired before the machine prepared it. Send again.'
+    // Its start reached the machine, or may have: never "Nothing ran".
+    case 'PI_LEAD_DISPATCH_CONFLICT':
+    case LEAD_TURN_MAYBE_SENT:
+      return 'This turn may already be running. Refresh to check. Don’t resend.'
     case 'PI_LEAD_SCOPE_REJECTED':
     case 'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED':
       return 'Nothing ran. The machine doesn’t serve Octy for this workspace.'
@@ -151,6 +158,28 @@ export const LEAD_TURN_HOST_UNREACHABLE_COPY =
  */
 export const LEAD_TURN_PROVIDER_UNREACHABLE_LABEL = 'Model provider unreachable'
 export const LEAD_TURN_PROVIDER_UNREACHABLE_COPY = 'Nothing more will run.'
+
+/** What a turn that failed part way says, by its reason: something may have run. */
+const FAILURE_PRESENTATION: Readonly<
+  Partial<Record<LeadTurnReasonCode, Readonly<{ label: string; text: string }>>>
+> = {
+  RUN_INTERRUPTED: {
+    label: 'Interrupted',
+    text: 'Octy closed during this reply. Part of it may have run.',
+  },
+  PROVIDER_BUSY: {
+    label: 'Model provider busy',
+    text: 'It had too many requests. Wait a few minutes, then send again.',
+  },
+  PROVIDER_UNREACHABLE: {
+    label: LEAD_TURN_PROVIDER_UNREACHABLE_LABEL,
+    text: 'Octy couldn’t get an answer. Send again, or check Settings › Octy.',
+  },
+  SPEND_CAP_REACHED: {
+    label: 'Spend limit reached',
+    text: 'Octy stopped at the workspace spend cap. Raise it in Settings › Octy.',
+  },
+}
 
 /** The reason a follow-up waits for its conversation's earlier turn (the machine's record). */
 export const LEAD_TURN_HELD_REASON: LeadTurnReasonCode = 'CONVERSATION_BUSY'
@@ -239,7 +268,7 @@ function reasonCopy(reasonCode: string | undefined): string | undefined {
 const LEAD_TURN_ANSWER_INVALID_COPY = 'Nothing ran. The machine’s answer couldn’t be checked.'
 
 /** A prepared turn whose preparation lapsed before it was started. */
-export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
+export const LEAD_TURN_EXPIRED_COPY = 'Not started in time. Review to try again.'
 
 export type LeadTurnNotice = Readonly<{
   kind:
@@ -251,6 +280,7 @@ export type LeadTurnNotice = Readonly<{
     | 'setup'
     | 'host'
     | 'provider'
+    | 'failure'
     | 'read'
     | 'unknown'
     | 'version'
@@ -290,6 +320,8 @@ export function leadTurnPresentation(
   // Final: an update means the machine can never serve this turn again.
   if (turn.state === 'failed' && turn.reasonCode === LEAD_TURN_RUNTIME_CHANGED_REASON)
     return { label, tone, notice: { kind: 'version', text: LEAD_TURN_RUNTIME_CHANGED_COPY } }
+  const ended = turn.state === 'failed' && turn.reasonCode && FAILURE_PRESENTATION[turn.reasonCode]
+  if (ended) return { label: ended.label, tone, notice: { kind: 'failure', text: ended.text } }
   // The host's silence is the newest fact about an unprepared turn: it reads as that at once, never
   // as preparing or as a model connection problem.
   if (hostUnreachable && turn.state === 'blocked' && !turn.dispatchId)
@@ -386,6 +418,12 @@ export function leadTurnPresentation(
     }
   if (turn.state === 'unknown')
     return { label, tone, notice: { kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY } }
+  if (turn.state === 'prepared' && !preparationCurrent && setupFailure)
+    return {
+      label: 'Expired',
+      tone: 'neutral',
+      notice: { kind: 'setup', text: leadTurnSetupCopy(turn.reasonCode, setupFailure) },
+    }
   if (turn.state === 'prepared' && !preparationCurrent)
     return { label: 'Expired', tone: 'neutral', notice: null, detail: LEAD_TURN_EXPIRED_COPY }
   const detail =

@@ -41,7 +41,10 @@ export type LeadTurnReasonCode =
   | 'REQUESTED_MODEL_MISMATCH'
   | 'REQUESTED_PAYER_MISMATCH'
   | 'MODEL_NOT_READY'
-  /** This computer's Pi host refused the turn: its ceiling would pass the spend cap. Nothing ran. */
+  /**
+   * This computer's Pi host refused the turn: its ceiling would pass the spend cap. Nothing ran,
+   * unless the turn is `failed`: then the run reached the cap part way.
+   */
   | 'SPEND_CAP_REACHED'
   /** A follow-up waits on its machine for its conversation's earlier turn to finish. Nothing ran. */
   | 'CONVERSATION_BUSY'
@@ -50,6 +53,12 @@ export type LeadTurnReasonCode =
    * since the turn started (an upgrade). The turn is `failed`, and nothing in it can be answered.
    */
   | 'RUNTIME_CHANGED'
+  /** The machine's host ended during the run (the app closed or crashed). The turn is `failed`. */
+  | 'RUN_INTERRUPTED'
+  /** The model provider refused, dropped or never answered the run's request. The turn is `failed`. */
+  | 'PROVIDER_UNREACHABLE'
+  /** The model provider kept refusing the run's request for now (too many). The turn is `failed`. */
+  | 'PROVIDER_BUSY'
 /** What the accepted lead plan holds back for child executions. Absent means not disclosed. */
 export type ApiLeadChildAllowance =
   | Readonly<{

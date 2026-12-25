@@ -177,6 +177,9 @@ function harness(
     signals,
     states,
     timers,
+    advance: (ms: number) => {
+      clock += ms
+    },
     killAttempts: () => killAttempts,
   }
 }
@@ -194,6 +197,8 @@ describe('Pi host parent guard', () => {
       expect.stringMatching(/pi-host\.js$/),
     ])
     expect(readFileSync(guard, 'utf8')).toBe(PI_HOST_PARENT_GUARD_SOURCE)
+    // The process that spawns it names itself, for a host still loading when that process dies.
+    expect(launches[0]!.env.PI_HOST_PARENT_PID).toBe(String(process.pid))
     host.stop()
   })
 
@@ -276,6 +281,24 @@ setInterval(() => {}, 1000)
     await shell.exited
     expect(await waitFor(() => existsSync(marker), 5_000)).toBe(true)
     expect(readFileSync(marker, 'utf8')).toBe('SIGTERM')
+  }, 15_000)
+
+  test('a host still loading when its shell dies stops too: the shell it was named is not its parent', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-guard-'))
+    directories.push(directory)
+    const guard = join(directory, 'parent-guard.mjs')
+    writeFileSync(guard, PI_HOST_PARENT_GUARD_SOURCE)
+    writeFileSync(join(directory, 'host.mjs'), 'setInterval(() => {}, 1000)')
+    const gone = Bun.spawn([process.execPath, '--version'], { stdout: 'ignore' })
+    await gone.exited
+    // This process is the host's parent, as init is after the shell died; the named one is gone.
+    const host = Bun.spawn([process.execPath, '--preload', guard, join(directory, 'host.mjs')], {
+      env: { PATH: process.env.PATH ?? '', PI_HOST_PARENT_PID: String(gone.pid) },
+      stdout: 'ignore',
+      stderr: 'ignore',
+    })
+    await host.exited
+    expect(host.signalCode).toBe('SIGTERM')
   }, 15_000)
 })
 
@@ -668,11 +691,39 @@ describe('Pi host store ownership', () => {
     expect(launches).toHaveLength(0)
     alive = false
     // Retry the recorded store-held timer after the previous process has exited.
-    expect(timers.map((timer) => timer.ms)).toEqual([30_000])
+    expect(timers.map((timer) => timer.ms)).toEqual([1_000])
     timers[0]!.callback()
     await settle()
     expect(launches).toHaveLength(1)
     expect(readPiHostOwner(dataDir)?.instanceId).toBe(launches[0]!.env.INSTANCE_ID!)
+    host.stop()
+  })
+
+  test('a store another host holds is looked at every second at first, then every 30 seconds', async () => {
+    let alive = true
+    const { host, launches, signals, timers, advance } = harness({
+      previous: PREVIOUS,
+      previousHealth: () => (alive ? PREVIOUS.instanceId : 'down'),
+      previousGone: () => !alive,
+    })
+    await settle()
+    const look = async () => {
+      const { callback, ms } = timers.at(-1)!
+      advance(ms)
+      callback()
+      await settle()
+    }
+    for (let index = 0; index < 16; index += 1) await look()
+    expect(timers.map((timer) => timer.ms)).toEqual([
+      ...Array.from({ length: 15 }, () => 1_000),
+      30_000,
+      30_000,
+    ])
+    expect(launches).toHaveLength(0)
+    expect(signals).toEqual([])
+    alive = false
+    await look()
+    expect(launches).toHaveLength(1)
     host.stop()
   })
 
@@ -710,7 +761,7 @@ describe('Pi host store ownership', () => {
     expect(launches).toHaveLength(0)
     expect(states).toEqual(['store_held'])
     // Asked again later rather than starting a second host on the store.
-    expect(timers.map((timer) => timer.ms)).toEqual([30_000])
+    expect(timers.map((timer) => timer.ms)).toEqual([1_000])
     host.stop()
   })
 
@@ -770,7 +821,7 @@ describe('Pi host legacy orphans (no owner record)', () => {
     expect(signals).toEqual([])
     expect(launches).toHaveLength(0)
     expect(states).toEqual(['store_held'])
-    expect(timers.map((timer) => timer.ms)).toEqual([30_000])
+    expect(timers.map((timer) => timer.ms)).toEqual([1_000])
     await host.stop()
   })
 
@@ -784,7 +835,7 @@ describe('Pi host legacy orphans (no owner record)', () => {
     expect(signals).toEqual([])
     expect(launches).toHaveLength(0)
     expect(states).toEqual(['store_held'])
-    expect(timers.map((timer) => timer.ms)).toEqual([30_000])
+    expect(timers.map((timer) => timer.ms)).toEqual([1_000])
     // Named for serve's line and `adea status`, with the holder, not a guess at a damaged store.
     expect(host.notReadyReason?.()).toBe(`PI_HOST_STORE_HELD: in use by pid ${ORPHAN.pid}`)
     await host.stop()
@@ -921,7 +972,7 @@ describe('Pi host legacy orphans (no owner record)', () => {
     expect(signals).toEqual([[ORPHAN.pid, 'SIGTERM']])
     expect(launches).toHaveLength(0)
     expect(states).toEqual(['store_held'])
-    expect(timers.map((timer) => timer.ms)).toEqual([30_000])
+    expect(timers.map((timer) => timer.ms)).toEqual([1_000])
     host.stop()
   })
 

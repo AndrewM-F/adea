@@ -1195,6 +1195,58 @@ describe('recording a lead turn from the host answers', () => {
     expect(JSON.stringify(out)).not.toContain('PI_INFERENCE_RECONCILIATION_REQUIRED')
   })
 
+  test('names why the host ended a run as failed, and keeps it', () => {
+    const read = (from: object, state: string, code?: string, status = 200) =>
+      recordLeadStep(
+        'status',
+        from as never,
+        [
+          answer(
+            'pi-durable.lead.status',
+            status,
+            status === 200
+              ? { data: { state, status: { state, ...(code ? { error: { code } } : {}) } } }
+              : { error: { code } }
+          ),
+        ] as never,
+        { now, publish: () => 'never' }
+      )
+    const running = { ...current, state: 'running', dispatchId: 'dsp' }
+    for (const [code, reasonCode] of [
+      ['PI_RUN_INTERRUPTED', 'RUN_INTERRUPTED'],
+      ['PI_PROVIDER_REQUEST_FAILED', 'PROVIDER_UNREACHABLE'],
+      ['PI_PROVIDER_THROTTLED', 'PROVIDER_BUSY'],
+      ['PI_LEAD_SPEND_CAP_REACHED', 'SPEND_CAP_REACHED'],
+    ] as const) {
+      const failed = read(running, 'failed', code)
+      expect(failed).toMatchObject({ state: 'failed', availability: 'available', reasonCode })
+      // A machine that stops answering later does not take the reason away.
+      expect(read(failed, 'failed', 'PI_LEAD_UNAVAILABLE', 503)).toEqual(failed)
+    }
+    // A code ADEA has no words for, or one on another state, names nothing.
+    expect(read(running, 'failed', 'PI_RUN_FAILED').reasonCode).toBeUndefined()
+    expect(read(running, 'timed_out', 'PI_RUN_INTERRUPTED').reasonCode).toBeUndefined()
+  })
+
+  test('takes the run a found receipt names', () => {
+    const found = recordLeadStep(
+      'status',
+      { ...current, state: 'prepared', executionId: 'exe-1', attemptId: 'att-1' },
+      [
+        answer('pi-durable.lead.lookup', 200, {
+          data: { receipt: { dispatchId: 'dsp', executionId: 'exe-2', attemptId: 'att-2' } },
+        }),
+      ] as never,
+      { now, publish: () => 'never' }
+    )
+    expect(found).toMatchObject({
+      state: 'starting',
+      dispatchId: 'dsp',
+      executionId: 'exe-2',
+      attemptId: 'att-2',
+    })
+  })
+
   test('drops progress that is out of order instead of guessing', () => {
     const events = [
       { sequence: 2, occurredAt: now(), type: 'status', data: { state: 'running' } },

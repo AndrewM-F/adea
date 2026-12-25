@@ -3,6 +3,7 @@
 // Adea's lead calls to the loopback Pi host.
 import { PI_DEVICE_RELAY_HANDOVER_HEADER } from '../../../packages/types/src/pi-device-relay'
 import { hostContentKeyWrapsPath } from '../shell/src/pi-device/host-content-keys'
+import type { OctySpendCapUsd } from '../../../packages/types/src/octy-spend-cap'
 import { piSyncWrapsPath } from '../shell/src/pi-device/sync/content-keys'
 import { describe, expect, test } from 'bun:test'
 import { createHash, createPublicKey, verify } from 'node:crypto'
@@ -907,8 +908,8 @@ describe('Pi device host', () => {
       CONTROL_PLANE_BIND_HOST: '127.0.0.1',
       LOCAL_CONTROL_PLANE_PORT: '3210',
       PI_HOST_CHILD_WORKSPACE_ID: CP_WORKSPACE,
-      PI_HOST_SPEND_CAP_USD: '50',
-      PI_HOST_SPEND_ALERT_USD: '20',
+      PI_HOST_SPEND_CAP_USD: '1000000',
+      PI_HOST_SPEND_ALERT_USD: '1000000',
       // The packaged host accepts only an origin-only issuer; the node issuer's path is for Adea.
       CONTROL_PLANE_SERVICE_AUTH_ISSUER: 'https://runtime-nodes.adea.invalid/',
       PI_HOST_RELAY_WORKSPACE_ID: CP_WORKSPACE,
@@ -1896,7 +1897,7 @@ describe('Pi device manager', () => {
   })
 
   test('a new spend cap restarts the host once, with that cap', async () => {
-    let cap = '50'
+    let cap: OctySpendCapUsd = '50'
     const { instance, hostInputs, stopped } = manager({
       spendCapUsd: (workspaceId) => (workspaceId === WORKSPACE ? cap : undefined),
       fetchImpl: (async () => {

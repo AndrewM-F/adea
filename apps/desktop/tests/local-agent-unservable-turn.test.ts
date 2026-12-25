@@ -13,6 +13,7 @@ import { MAX_RELAY_INTENT_LIFETIME_MS } from '@adea-ai/runtime-gateway-protocol/
 
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../packages/types/src/device-lead-profile'
 import { recordLeadStep } from '../shell/src/local-agent/lead-record'
+import { createServedProfile } from '../shell/src/local-agent/served-profile'
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
@@ -516,6 +517,102 @@ describe('recording the host answer for a turn prepared under another lead profi
       effects
     ) as any
     expect(other.state).toBe('awaiting_input')
+  })
+})
+
+// Host 10.23.0 serves a later profile than the one agents name (`DEVICE_LEAD_PROFILE_PIN`). Judged
+// against that pin, each of its turns read as an old one, and a passing outage ended it for good.
+describe("on this machine's own host", () => {
+  const profile = (letter: string) => `pfv_01K8Z0CTYEAD0000000000000${letter}`
+
+  async function ownHost() {
+    const dir = mkdtempSync(join(tmpdir(), 'local-agent-own-'))
+    dirs.push(dir)
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+    const store = openLocalAgentStore(join(dir, 'own.sqlite'))
+    const local = createLocalAgent({
+      store,
+      scope: () => ({ identity, pairing }),
+      host: () => undefined,
+    })
+    const call = async (method: string, path: string, body?: unknown) => {
+      const result = await local.request({ method, path: `${base}${path}`, body })
+      if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
+      return result.body as any
+    }
+    const octy = (await call('GET', '/agents/lead')).lead
+    const turn = async (messageId: string) => {
+      const { channel } = await call('POST', '/channels', {
+        kind: 'direct_agent',
+        agentId: octy.id,
+      })
+      await call('POST', `/channels/${channel.id}/messages`, {
+        messageId,
+        bodySealed: await local.content.seal(messageId, 'prompt', 'hello'),
+        leadTurn: true,
+      })
+      return store.leadTurnForMessage(messageId)!.intentId
+    }
+    const answered = async (intentId: string, step: string, status: number, body: unknown) =>
+      (
+        await call('POST', `/lead-turns/${intentId}/relay/${step}`, {
+          answers: [answerOf(`pi-durable.lead.${step}`, status, body)],
+        })
+      ).leadTurn
+    const prepare = (intentId: string, version: string) =>
+      answered(intentId, 'prepare', 200, {
+        data: {
+          executionId: 'exe',
+          attemptId: 'att',
+          selectionRef: 'sel',
+          selectionRevision: 1,
+          preparationRef: `prep_${'a'.repeat(32)}`,
+          childAllowance: {
+            schemaVersion: 'pi-lead-child-allowance/v1',
+            state: 'not_stated',
+            executionPlanDigest: 'x',
+            profile: { profileId: DEVICE_LEAD_PROFILE_PIN.profileId, profileVersionId: version },
+          },
+        },
+      })
+    const outage = (intentId: string) =>
+      answered(intentId, 'status', 503, { error: { code: 'PI_LEAD_UNAVAILABLE' } })
+    return { turn, prepare, outage }
+  }
+
+  test('a passing outage leaves a turn it prepared open', async () => {
+    const { turn, prepare, outage } = await ownHost()
+    const intentId = await turn('msg-1')
+    expect((await prepare(intentId, profile('E'))).state).toBe('prepared')
+    expect(await outage(intentId)).toMatchObject({
+      state: 'prepared',
+      availability: 'unavailable',
+      reasonCode: 'RUNTIME_UNAVAILABLE',
+    })
+  })
+
+  test('a turn an earlier host prepared fails once the host states another profile', async () => {
+    const { turn, prepare, outage } = await ownHost()
+    const [older, newer] = [await turn('msg-1'), await turn('msg-2')]
+    await prepare(older, profile('E'))
+    await prepare(newer, profile('F'))
+    expect(await outage(older)).toMatchObject({ state: 'failed', reasonCode: 'RUNTIME_CHANGED' })
+    expect((await outage(newer)).state).toBe('prepared')
+  })
+
+  test("the pin's profile tells an earlier host's turn before the host states its own", () => {
+    const status = (letter: string, state = 'prepared') =>
+      ({ state, childAllowance: { profile: { profileVersionId: profile(letter) } } }) as never
+    expect(createServedProfile(undefined).current()).toBe(undefined)
+    const served = createServedProfile(profile('F'))
+    expect(served.current()).toBe(profile('F'))
+    // An unanswered prepare returns the record as it was: that is no word of the host's.
+    const before = status('E')
+    served.prepared(before, before)
+    expect(served.current()).toBe(profile('F'))
+    served.prepared(before, status('G'))
+    expect(served.current()).toBe(profile('G'))
   })
 })
 

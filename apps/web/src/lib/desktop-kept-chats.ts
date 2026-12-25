@@ -1,7 +1,5 @@
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 
-import { OCTY_DEFAULT_SPEND_CAP_USD } from '@adea-ai/types/octy-spend-cap'
-
 import { invoke } from './desktop-bridge'
 
 /** Says once that this computer's damaged chats file was replaced, and where it was kept. */
@@ -30,7 +28,7 @@ export async function showSpendCapStandIn(
     description:
       standIn === 'last'
         ? 'The last caps you set still apply. Pick a cap in Settings › Octy to save it again.'
-        : `A cap of $${OCTY_DEFAULT_SPEND_CAP_USD} applies until you pick one in Settings › Octy.`,
+        : 'No cap applies until you pick one in Settings › Octy.',
     persistent: true,
   })
 }

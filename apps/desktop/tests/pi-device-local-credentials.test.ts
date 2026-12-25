@@ -11,6 +11,7 @@ import {
   handlePiDeviceCredentialRequest,
   type PiDeviceLocalHost,
 } from '../shell/src/pi-device/local-credentials'
+import type { OctySpendCapUsd } from '../../../packages/types/src/octy-spend-cap'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 
 const WORKSPACE = '0b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e'
@@ -634,10 +635,7 @@ describe('Settings › Octy › Who pays sets the workspace spend cap', () => {
         start: async () => 'running',
         enabled: () => true,
         spendCapUsd: (workspaceId: string) => caps.get(workspaceId) ?? '50',
-        setSpendCapUsd: async (
-          workspaceId: string,
-          capUsd: '25' | '50' | '100' | '250' | '500'
-        ) => {
+        setSpendCapUsd: async (workspaceId: string, capUsd: OctySpendCapUsd) => {
           calls.push([workspaceId, capUsd])
           caps.set(workspaceId, capUsd)
           return 'host_starting'

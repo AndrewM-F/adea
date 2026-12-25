@@ -18,7 +18,11 @@ import {
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { isOctySpendCap, OCTY_SPEND_CAP_PRESETS_USD } from '@adea-ai/types/octy-spend-cap'
+import {
+  isOctySpendCap,
+  OCTY_NO_SPEND_CAP,
+  OCTY_SPEND_CAP_PRESETS_USD,
+} from '@adea-ai/types/octy-spend-cap'
 import { useQueryClient } from '@tanstack/solid-query'
 import { notify } from '@adea-ai/app-ui/lib/notify'
 import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
@@ -361,7 +365,7 @@ export function OctyRunsOnSection(props: {
 }
 
 /** "$50", the way a cap reads in its menu. */
-const capLabel = (capUsd: string) => `$${capUsd}`
+const capLabel = (cap: string) => (cap === OCTY_NO_SPEND_CAP ? 'No cap' : `$${cap}`)
 
 /**
  * Settings › Octy › Who pays, "Spend cap": the most this workspace's Octy turns may spend and set
@@ -421,14 +425,14 @@ export function OctySpendCapRow(props: { client: AgentHqApiClient; workspaceId: 
       {(current) => (
         <SettingsRow
           label="Spend cap"
-          help="The most Octy’s turns in this workspace may spend and set aside on this computer. A turn that would go past it doesn’t start. Changing it restarts Octy here."
+          help="Stop agents in this workspace when they have spent this much on this computer. Changing it restarts Octy here."
         >
           <NativeSelect
             aria-label="Spend cap"
             size="sm"
             disabled={busy()}
             value={current()}
-            options={OCTY_SPEND_CAP_PRESETS_USD.map((preset) => ({
+            options={[OCTY_NO_SPEND_CAP, ...OCTY_SPEND_CAP_PRESETS_USD].map((preset) => ({
               value: preset,
               label: capLabel(preset),
             }))}

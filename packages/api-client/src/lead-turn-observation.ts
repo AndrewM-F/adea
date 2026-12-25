@@ -1,5 +1,7 @@
 import type {
   ApiLeadTurnProgress,
+  ApiLeadTurnStatus,
+  LeadTurnReasonCode,
   LeadTurnRuntimeState,
   LeadTurnUnknownCause,
 } from './lead-turns.js'
@@ -34,6 +36,13 @@ const UNKNOWN_CAUSES: ReadonlySet<unknown> = new Set<LeadTurnUnknownCause>([
   'aborted',
   'other',
 ])
+/** Why a run ended as `failed`, by the Control Plane's code; any other code has no words here. */
+const FAILURE_REASONS: ReadonlyMap<unknown, LeadTurnReasonCode> = new Map([
+  ['PI_RUN_INTERRUPTED', 'RUN_INTERRUPTED'],
+  ['PI_PROVIDER_REQUEST_FAILED', 'PROVIDER_UNREACHABLE'],
+  ['PI_PROVIDER_THROTTLED', 'PROVIDER_BUSY'],
+  ['PI_LEAD_SPEND_CAP_REACHED', 'SPEND_CAP_REACHED'],
+])
 const EVENT_TYPES: ReadonlySet<unknown> = new Set<ApiLeadTurnProgress['type']>([
   'status',
   'output',
@@ -45,6 +54,32 @@ const EVENT_TYPES: ReadonlySet<unknown> = new Set<ApiLeadTurnProgress['type']>([
 /** Whether a machine's word is one of the states a lead turn runs through. */
 export const isLeadTurnRuntimeState = (value: unknown): value is LeadTurnRuntimeState =>
   STATES.has(value)
+
+/** Why a machine's answer to a turn's status read says its run failed; undefined when it does not. */
+export function leadTurnFailureReason(
+  answer: Readonly<Record<string, unknown>>
+): LeadTurnReasonCode | undefined {
+  const status = isRecord(answer.status) ? answer.status : answer
+  return status.state === 'failed' && isRecord(status.error)
+    ? FAILURE_REASONS.get(status.error.code)
+    : undefined
+}
+
+/**
+ * A preparation with less than this left is prepared again before its turn starts, so the run gets
+ * its machine's full window. A machine that renews one that never started answers with new ids; any
+ * other repeats the answer it gave.
+ */
+const PREPARATION_SHORT_MS = 4 * 60_000
+
+/** Whether a prepared turn should be prepared again before it starts. */
+export function leadPreparationShort(
+  turn: Pick<ApiLeadTurnStatus, 'preparationExpiresAt'>,
+  now: number
+): boolean {
+  const expires = Date.parse(turn.preparationExpiresAt ?? '')
+  return Number.isFinite(expires) && expires - now < PREPARATION_SHORT_MS
+}
 
 /**
  * A machine's page of progress after `afterSequence`, as Adea exposes it: allowlisted fields only.

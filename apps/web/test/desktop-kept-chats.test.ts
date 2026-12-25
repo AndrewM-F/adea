@@ -28,6 +28,6 @@ test('unreadable spend caps are said, with the cap that applies', async () => {
   await showSpendCapStandIn(() => Promise.reject(new Error('unknown command')))
   expect(shown.map(({ description }) => description)).toEqual([
     'The last caps you set still apply. Pick a cap in Settings › Octy to save it again.',
-    'A cap of $50 applies until you pick one in Settings › Octy.',
+    'No cap applies until you pick one in Settings › Octy.',
   ])
 })

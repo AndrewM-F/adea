@@ -1316,7 +1316,9 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   total: { rawBytes: 10_000_000, gzipBytes: 3_455_000, fileCount: 905 },
   startup: { rawBytes: 1_440_000, gzipBytes: 523_500 },
   views: {
-    virtual: { rawBytes: 156_000, gzipBytes: 61_900 },
+    // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads
+    // the lead turn modules, and measures 158,653 raw / 62,841 gzip.
+    virtual: { rawBytes: 159_700, gzipBytes: 63_300 },
     chat: { rawBytes: 355_000, gzipBytes: 136_900 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_450 },
     devShell: { rawBytes: 544_700, gzipBytes: 201_700 },

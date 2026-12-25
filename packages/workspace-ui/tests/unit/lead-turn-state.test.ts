@@ -260,14 +260,16 @@ for (const patch of [
   { preparationExpiresAt: '2026-10-08T09:59:59Z' },
   { preparationExpiresAt: '2026-10-08T10:00:00Z' },
 ]) {
-  test(`already-prepared attempt cannot renew missing, invalid or expired preparation: ${JSON.stringify(patch)}`, async () => {
-    const turn = { ...admitted(), ...patch }
-    const h = fixture(turn)
-    await h.controller.prepare()
-    expect(h.calls).toEqual([])
-    expect(h.controller.view.turn).toEqual(turn)
-    expect(h.controller.view.funding).toBeNull()
-  })
+  // One whose window passed is prepared again; one that names no valid preparation never is.
+  if (!patch.preparationExpiresAt?.startsWith('2026-10-08'))
+    test(`already-prepared attempt cannot renew missing or invalid preparation: ${JSON.stringify(patch)}`, async () => {
+      const turn = { ...admitted(), ...patch }
+      const h = fixture(turn)
+      await h.controller.prepare()
+      expect(h.calls).toEqual([])
+      expect(h.controller.view.turn).toEqual(turn)
+      expect(h.controller.view.funding).toBeNull()
+    })
   test(`missing, invalid or expired preparation rejects explicit start: ${JSON.stringify(patch)}`, async () => {
     const turn = { ...admitted(), ...patch }
     const h = fixture(turn)
@@ -1092,6 +1094,16 @@ test('the allowance chip is short and exact', () => {
       maximumTokens: 200_000,
     })
   ).toBe('$5.00 · 200k tokens')
+  // The ceiling a plan without a limit names is no amount to show a person.
+  const unlimited = {
+    state: 'stated',
+    executionPlanDigest: digest,
+    currency: 'USD',
+    maximumMicrounits: 1_000_000_000_000,
+    maximumTokens: 41_943_040_000,
+  } as const
+  expect(leadChildAllowanceChip(unlimited)).toBe('No limit')
+  expect(leadChildAllowanceText(unlimited)).toBe('Child allowance: no limit.')
 })
 
 test("a machine that already holds a turn for the message reads as that state, never 'unavailable'", async () => {
@@ -1828,6 +1840,148 @@ test('the polls of a running turn read its payer every 30 s, and every other rea
   await read(scope, binding, 'dsp_4')
   await read(scope, binding, 'dsp_4')
   expect(reads).toBe(9)
+})
+
+/** A renewed preparation, as a machine that proved the attempt before never started answers. */
+const renewed = (): ApiLeadTurnStatus => ({
+  ...admitted(),
+  executionId: `exe_${'1'.repeat(26)}`,
+  attemptId: `att_${'1'.repeat(26)}`,
+  selectionRef: `msel_${'d'.repeat(32)}`,
+  preparationRef: `prep_${'e'.repeat(32)}`,
+  preparationExpiresAt: '2026-10-08T10:05:00Z',
+})
+const renewedFunding = () => ({
+  ...funded(),
+  executionId: renewed().executionId!,
+  attemptId: renewed().attemptId!,
+  selectionRef: renewed().selectionRef!,
+  expiresAt: '2026-10-08T10:05:00Z',
+})
+/** Funding is answered for the attempt it is asked about, as the machine does. */
+const fundingByAttempt: LeadTurnPort['funding'] = async (_scope, binding) => ({
+  funding: binding.attemptId === renewed().attemptId ? renewedFunding() : funded(),
+})
+
+test('a prepared turn whose window passed is prepared again and shows its new payer', async () => {
+  const lapsed = { ...admitted(), preparationExpiresAt: '2026-10-08T09:59:59Z' }
+  const h = fixture(lapsed)
+  h.overrides.prepare = async () => ({ leadTurn: renewed() })
+  h.overrides.status = async () => ({ leadTurn: renewed() })
+  h.overrides.funding = fundingByAttempt
+  expect(h.controller.prepareSkip()).toBeNull()
+  expect(await h.controller.prepare()).toBe(true)
+  expect(h.calls).toEqual(['prepare', 'status', 'funding'])
+  expect(h.controller.view.turn?.attemptId).toBe(renewed().attemptId)
+  expect(h.controller.view.funding?.state).toBe('ready')
+})
+
+test('a host that cannot prepare a lapsed turn again (10.23.0) says to send again', async () => {
+  const lapsed = { ...admitted(), preparationExpiresAt: '2026-10-08T09:59:59Z' }
+  const h = fixture(lapsed)
+  h.overrides.prepare = async () => ({ leadTurn: lapsed, machineRefusal: 'PI_LEAD_UNAVAILABLE' })
+  await h.controller.prepare()
+  expect(h.controller.view.setupFailure).toBe('PI_LEAD_DEADLINE_EXPIRED')
+  // The poll keeps it: Adea's plain record says only that the turn is prepared.
+  await h.controller.refresh()
+  expect(h.controller.view.setupFailure).toBe('PI_LEAD_DEADLINE_EXPIRED')
+  expect(h.calls).not.toContain('start')
+})
+
+test('a start with little time left prepares again first, then sends once', async () => {
+  const short = { ...admitted(), preparationExpiresAt: '2026-10-08T10:03:59Z' }
+  // Either machine: one renews with new ids, 10.23.0 repeats the answer it gave.
+  for (const again of [renewed(), short]) {
+    const h = fixture(short)
+    h.overrides.prepare = async () => ({ leadTurn: again })
+    h.overrides.funding = fundingByAttempt
+    await h.controller.start(funded())
+    expect(h.calls).toEqual(['prepare', 'funding', 'start'])
+    expect(h.controller.view.turn?.state).toBe('running')
+    expect(h.controller.lastStart?.code).toBe('STARTED')
+  }
+  const enough = fixture({ ...admitted(), preparationExpiresAt: '2026-10-08T10:04:00Z' })
+  await enough.controller.start(funded())
+  expect(enough.calls).toEqual(['funding', 'start'])
+})
+
+// The new host names a payer by its account and the preparation's own grant, so preparing again
+// changes that name while the payer stays; read whole, every late start said "Payer changed".
+test('a turn prepared again keeps its payer when only the grant in its name is new', async () => {
+  const owned = (funding: ReturnType<typeof funded>, ownerRef: string) => ({
+    ...funding,
+    fundingOwner: { ...funding.fundingOwner, ownerRef },
+  })
+  const start = async (again: string, patch: object = {}) => {
+    const h = fixture({ ...admitted(), preparationExpiresAt: '2026-10-08T10:01:00Z' })
+    h.overrides.prepare = async () => ({ leadTurn: renewed() })
+    h.overrides.funding = async () => ({ funding: { ...owned(renewedFunding(), again), ...patch } })
+    await h.controller.start(owned(funded(), 'payer:account/grant-1'))
+    return h.controller.lastStart?.code
+  }
+  expect(await start('payer:account/grant-2')).toBe('STARTED')
+  for (const other of ['payer:other/grant-2', 'payer:account-2/grant-2', 'payer:account/x/y'])
+    expect(await start(other)).toBe('START_FUNDING_CHANGED')
+  for (const patch of [
+    { accountRef: 'other' },
+    { providerModel: 'other' },
+    { authorityRevision: 2 },
+  ])
+    expect(await start('payer:account/grant-2', patch)).toBe('START_FUNDING_CHANGED')
+  // The same preparation read again names the same grant, or its payer did change.
+  const h = fixture()
+  h.overrides.funding = async () => ({ funding: owned(funded(), 'payer:account/grant-2') })
+  await h.controller.start(owned(funded(), 'payer:account/grant-1'))
+  expect(h.controller.lastStart?.code).toBe('START_FUNDING_CHANGED')
+})
+
+test('a turn prepared again never starts with another payer, or when it already runs', async () => {
+  const short = { ...admitted(), preparationExpiresAt: '2026-10-08T10:01:00Z' }
+  const changed = fixture(short)
+  changed.overrides.prepare = async () => ({ leadTurn: renewed() })
+  changed.overrides.funding = async () => ({
+    funding: { ...renewedFunding(), accountRef: 'another-account' },
+  })
+  await changed.controller.start(funded())
+  expect(changed.calls).toEqual(['prepare', 'funding'])
+  expect(changed.controller.view.requiresNewAdmission).toBe(true)
+  expect(changed.controller.lastStart?.code).toBe('START_FUNDING_CHANGED')
+
+  for (const [answer, code] of [
+    [{ leadTurn: running() }, 'START_NOT_PREPARED'],
+    [{ leadTurn: short, machineRefusal: 'LEAD_TURN_MAYBE_SENT' }, 'LEAD_TURN_MAYBE_SENT'],
+  ] as const) {
+    const h = fixture(short)
+    h.overrides.prepare = async () => answer
+    await h.controller.start(funded())
+    expect(h.calls).toEqual(['prepare'])
+    expect(h.controller.lastStart).toMatchObject({ step: 'prepare', code })
+  }
+})
+
+test('a start its machine no longer takes is prepared again once, and a lost answer never is', async () => {
+  const stale = {
+    leadTurn: admitted(),
+    machineRefusal: 'PI_LEAD_FUNDING_CONFIRMATION_STALE',
+  }
+  const h = fixture()
+  h.overrides.funding = fundingByAttempt
+  h.overrides.prepare = async () => ({ leadTurn: renewed() })
+  h.overrides.start = async () => ({ ...stale, leadTurn: h.controller.view.turn! })
+  await h.controller.start(funded())
+  expect(h.calls).toEqual(['funding', 'start', 'prepare', 'funding', 'start'])
+  expect(h.controller.lastStart?.code).toBe('PI_LEAD_FUNDING_CONFIRMATION_STALE')
+
+  const lost = fixture()
+  lost.overrides.start = async () => {
+    throw new Error('connection lost')
+  }
+  lost.overrides.status = async () => ({ leadTurn: running() })
+  lost.overrides.progress = async () => ({ leadTurn: running(), events: [], nextSequence: 0 })
+  await lost.controller.start(funded())
+  expect(lost.calls.filter((call) => call === 'start')).toHaveLength(1)
+  expect(lost.calls).not.toContain('prepare')
+  expect(lost.controller.view.turn?.state).toBe('running')
 })
 
 test('a stop that did not go through says so, not that a draft was kept', async () => {

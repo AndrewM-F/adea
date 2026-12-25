@@ -665,7 +665,7 @@ export function LeadTurnControls(props: {
   const reviewable = () =>
     !currentTurn()?.dispatchId &&
     !view().requiresNewAdmission &&
-    (currentTurn()?.state !== 'prepared' || preparationCurrent()) &&
+    (currentTurn()?.state !== 'prepared' || preparationCurrent() || !view().setupFailure) &&
     (currentTurn()?.state === 'blocked' || currentTurn()?.state === 'prepared')
   /** Nothing has tried to prepare it, or not any more, and nobody waits for it: the person may. */
   const neverPrepared = () => {
