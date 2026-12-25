@@ -2,7 +2,7 @@
 // a Compare candidate on Claude Code both run Claude over its stream-json lane, so their terminal
 // runs a plain shell and its foreground names nothing; their tab and pane header read "Terminal".
 // A session whose harness the host launched is named for that harness whatever the foreground says.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -14,10 +14,20 @@ const { DevWorkspaceSidebar, sessionHarnessesOf } =
   await import('../src/sidebar/dev-workspace-sidebar')
 const { reportSessionPanes } = await import('../src/layout/session-panes')
 const { sessionHarnessAgent } = await import('../src/terminal/running-agents')
+const { pause, sidebarChunksLoaded } = await import('./until')
+await sidebarChunksLoaded()
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(() => GlobalRegistrator.unregister())
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => pause(ms)
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
   workspaceId: '00000000-0000-4000-8000-000000000002',

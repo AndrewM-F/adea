@@ -4,7 +4,7 @@
 // once the host says the process exited the pane says so at once, keeping the last output. The DOM
 // is registered before the components load because Solid's browser build decides what it is when
 // it is imported.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
 
@@ -20,6 +20,17 @@ if (!('fonts' in document))
 
 const { render } = await import('@solidjs/web')
 const { RuntimeTerminalPane } = await import('../src/terminal/runtime-terminal-pane')
+const { pause } = await import('./until')
+// The pane loads its terminal on first use; loaded here, no test waits for the disk.
+await import('../src/terminal/terminal-pane')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -57,7 +68,7 @@ function reply(command: DevCommand, value: unknown): DevReply {
   } as DevReply
 }
 
-const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
+const settle = (ms = 20) => pause(ms)
 
 test('a terminal whose process exited says it ended without a reload', async () => {
   let lists = 0

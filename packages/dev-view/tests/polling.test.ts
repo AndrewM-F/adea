@@ -1,7 +1,16 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { createRoot, createSignal, flush } from 'solid-js'
 
 import { createDebouncedRefresh, createLatest, createPoll } from '../src/polling'
+import { pause } from './until'
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 type FakeDocument = EventTarget & { hidden: boolean }
 const previousDocument = (globalThis as { document?: unknown }).document
@@ -23,7 +32,7 @@ function setHidden(hidden: boolean): void {
   flush()
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const sleep = (ms: number) => pause(ms)
 
 /** Waits for a timer-driven condition without betting on a fixed delay (a loaded runner is slow). */
 async function waitFor(condition: () => boolean, timeoutMs = 2_000): Promise<void> {
@@ -192,10 +201,12 @@ describe('createLatest', () => {
     let shown = ''
     const read = async (value: string, delay: number) => {
       const current = latest.begin()
-      await sleep(delay)
+      await new Promise((resolve) => setTimeout(resolve, delay))
       if (current()) shown = value
     }
-    await Promise.all([read('old', 20), read('new', 1)])
+    const reads = Promise.all([read('old', 20), read('new', 1)])
+    await sleep(20)
+    await reads
     expect(shown).toBe('new')
   })
 })

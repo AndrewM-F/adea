@@ -4,7 +4,7 @@
 // reads. The agent each terminal last ran is now remembered and a pane attaching again starts from
 // it, until the shell reports again. The DOM is registered before the components load because
 // Solid's browser build decides what it is when it is imported.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { DevStreamFrame } from '@adea-ai/types/dev-runtime'
 
@@ -28,6 +28,15 @@ const {
   runningTerminalAgent,
   setRememberedAgentStore,
 } = await import('../src/terminal/running-agents')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   setRememberedAgentStore(undefined)
@@ -35,7 +44,7 @@ afterAll(async () => {
 })
 
 const codex: CliAgent = { id: 'codex', name: 'Codex' }
-const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+const settle = (ms = 30) => pause(ms)
 const encoder = new TextEncoder()
 const event = (kind: string, payload: string) => `\x1b]6974;${kind};${payload}\x07`
 

@@ -2,7 +2,7 @@
 // takes only the rows the host added (diagnostics-tail.ts); a hidden page reads nothing until it
 // shows again, then takes the rows it missed. The DOM is registered before the components load, as
 // in the other pane tests.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -25,7 +25,15 @@ const SCOPE: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+// The poll's interval runs on a fake clock, so a test moves through it instead of waiting for it.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
+
+const settle = () => jest.advanceTimersByTimeAsync(5)
 
 const until = async (predicate: () => boolean) => {
   const expires = performance.now() + 2_500
@@ -191,7 +199,7 @@ describe('console tool reads its lane diagnostics while it is shown', () => {
     const baseline = reads().length
     ring.append(2)
     // The next interval tick (1.5 s) reads from the newest row taken, which comes back first.
-    await Bun.sleep(1_700)
+    await jest.advanceTimersByTimeAsync(1_700)
     expect(reads().length).toBeGreaterThan(baseline)
     const lastRead = reads().at(-1)
     expect((lastRead?.body as { cursor?: string } | undefined)?.cursor).toBe('2')
@@ -244,7 +252,7 @@ describe('console tool reads its lane diagnostics while it is shown', () => {
       olderReply.resolve()
       dispose()
     }
-  }, 12_000)
+  })
 
   test('a hidden page reads nothing, and shows the rows it missed once visible again', async () => {
     const ring = hostRing(3)
@@ -258,10 +266,10 @@ describe('console tool reads its lane diagnostics while it is shown', () => {
     for (let tick = 0; tick < 3; tick += 1) await settle()
     const whileHidden = reads().length
     ring.append(2)
-    await Bun.sleep(1_700)
+    await jest.advanceTimersByTimeAsync(1_700)
     expect(reads().length).toBe(whileHidden)
     setPageHidden(false)
-    await Bun.sleep(1_700)
+    await jest.advanceTimersByTimeAsync(1_700)
     expect(reads().length).toBeGreaterThan(whileHidden)
     const shown = [...container.querySelectorAll('.dev-browser__diagnostic')].map(
       (row) => row.textContent ?? ''
@@ -285,10 +293,10 @@ describe('console tool reads its lane diagnostics while it is shown', () => {
       for (let tick = 0; tick < 3; tick += 1) await settle()
       const whileHidden = reads().length
       ring.append(2)
-      await Bun.sleep(1_700)
+      await jest.advanceTimersByTimeAsync(1_700)
       expect(reads().length).toBe(whileHidden)
       setVisible(true)
-      await Bun.sleep(1_700)
+      await jest.advanceTimersByTimeAsync(1_700)
       expect(reads().length).toBeGreaterThan(whileHidden)
       const shown = [...container.querySelectorAll('.dev-browser__diagnostic')].map(
         (row) => row.textContent ?? ''

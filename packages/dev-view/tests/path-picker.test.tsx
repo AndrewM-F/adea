@@ -3,7 +3,7 @@
 // native picker, and in file mode a folder row is a step toward the file, never the pick. The DOM
 // is registered before the components load because Solid's browser build decides what it is when
 // imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -11,6 +11,15 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { PathPicker } = await import('../src/path-picker/path-picker')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 type PathBrowse = import('../src/path-picker/path-browser').PathBrowse
 
 const disposers: Array<() => void> = []
@@ -23,7 +32,7 @@ afterAll(async () => {
 })
 
 const settle = async () => {
-  for (let tick = 0; tick < 5; tick += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  for (let tick = 0; tick < 5; tick += 1) await pause(5)
 }
 
 const HOME = '/home/me'

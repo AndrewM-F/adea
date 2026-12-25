@@ -1,7 +1,7 @@
 // The terminals of one location (an approved folder on an SSH machine), without a DOM: a location
 // has no project session, the terminal list is the root's, a harness is named by family, and what a
 // terminal shows is only what its program reported.
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { createRoot } from 'solid-js'
 
 import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
@@ -13,6 +13,15 @@ import {
   terminalStatusLabel,
   type LocationRef,
 } from '../src/locations/location-controller'
+import { pause } from './until'
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -20,7 +29,7 @@ const SCOPE: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 const REF: LocationRef = { rootId: 'root-1', machine: 'lab', runtimeSessionId: 'session-1' }
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 type World = {
   terminals: Partial<TerminalRecord>[]

@@ -1,7 +1,7 @@
 // New task folder (adea#401): a `master` repository's row starts from `master`, and a Preview the
 // host refuses says why in a toast every time, not only the first. The DOM is registered before
 // Solid loads because its browser build decides what it is when imported.
-import { afterAll, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -31,13 +31,22 @@ mock.module(TOAST_MODULE, () => ({
 
 const { render } = await import('@solidjs/web')
 const { TaskFoldersDialog } = await import('../src/task-folders/task-folders-dialog')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+const settle = () => pause(20)
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',

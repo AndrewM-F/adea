@@ -1,6 +1,6 @@
 // A git change to a worktree on screen re-reads that worktree's diff count alone (the sidebar used
 // to re-read every visible worktree's count on any change).
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -11,6 +11,16 @@ const { render } = await import('@solidjs/web')
 const { createRoot, flush } = await import('solid-js')
 const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
 const { createDevPendingStarts } = await import('../src/sidebar/pending-starts')
+const { pause, sidebarChunksLoaded } = await import('./until')
+await sidebarChunksLoaded()
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -28,7 +38,7 @@ const SCOPE: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 const PROJECT = '00000000-0000-4000-8000-0000000000a1'
-const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const settle = (ms: number) => pause(ms)
 
 type Handler = (event: { worktreeId: string; generation: number; revision: number }) => void
 

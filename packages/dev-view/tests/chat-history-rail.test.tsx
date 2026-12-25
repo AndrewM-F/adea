@@ -1,6 +1,6 @@
 // The transcript's message history rail: one line per message the person sent, a jump on press,
 // the arrow keys between lines, and no rail for a conversation of one message.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
@@ -10,12 +10,21 @@ const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { ChatTranscript } = await import('../src/chat/chat-transcript')
 const { nativeClaudeTurnEvents } = await import('../src/chat/visual-fixture-data')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(() => GlobalRegistrator.unregister())
 
 async function settle() {
   flush()
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await pause(20)
   flush()
 }
 

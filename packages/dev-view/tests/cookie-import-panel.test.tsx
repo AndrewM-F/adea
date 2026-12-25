@@ -1,20 +1,29 @@
 // The cookie import panel: each browser profile is its own source, its domains are listed with
 // counts only, and the plan is asked for exactly the domains the person checked or typed (the
 // panel used to send none, and every preview failed "no importable domains remain").
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { CookieImportPanel } = await import('../src/browser/cookie-import-panel')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
 const settle = async () => {
-  for (let tick = 0; tick < 4; tick += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  for (let tick = 0; tick < 4; tick += 1) await pause(5)
 }
 
 const button = (container: HTMLElement, text: string) =>

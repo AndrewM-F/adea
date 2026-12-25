@@ -1,7 +1,7 @@
 // The Files section's bar in the Dev sidebar: its Collapse / Expand control explains itself in a
 // tip with the Show or hide Files keys the person has now, in both states. The DOM is registered
 // before Solid loads because its browser build decides what it is when it is imported.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -12,6 +12,15 @@ const { TooltipProvider } = await import('@adea-ai/ui/components/ui/tooltip')
 const { FilesSectionBar } = await import('../src/sidebar/files-section-bar')
 const { resetShortcuts, setShortcutChord } = await import('../src/shortcuts')
 const { shortcutTooltip } = await import('../src/shortcut-tooltip')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -24,7 +33,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => pause(ms)
 
 async function hoverTip(control: HTMLElement): Promise<string | null> {
   control.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))

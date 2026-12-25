@@ -2,7 +2,7 @@
 // named and created, took the whole app down ("Unable to open ADEA"), and every reload that read
 // the group back did too: a memo made before the tree it reads kept a ReferenceError and threw it
 // at the first group member drawn. The Groups section now draws the group with its session.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope, SessionGroup } from '@adea-ai/types/dev-runtime'
@@ -13,6 +13,16 @@ const { render } = await import('@solidjs/web')
 const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
 const { setDevSessionLayout } = await import('../src/layout/session-layout')
 const { DEV_NAV_MARKS_STORAGE_KEY } = await import('../src/sidebar/nav-marks')
+const { pause, sidebarChunksLoaded } = await import('./until')
+await sidebarChunksLoaded()
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -25,7 +35,7 @@ const SCOPE: Scope = {
 }
 const PROJECT = '00000000-0000-4000-8000-0000000000a1'
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 async function mountSidebar(groups: SessionGroup[]) {
   localStorage.removeItem(DEV_NAV_MARKS_STORAGE_KEY)

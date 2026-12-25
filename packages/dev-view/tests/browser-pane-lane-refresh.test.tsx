@@ -3,7 +3,7 @@
 // for the same lane; the page used to be keyed on the object, so every re-read tore the page
 // down and attached both streams again, and reset an open cookie import. The DOM is registered before the components load because
 // Solid's browser build decides what it is when imported.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -13,6 +13,15 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
 const { BrowserPane } = await import('../src/browser/browser-pane')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 type DevUtilityContext = import('../src/utility-context').DevUtilityContext
 
@@ -26,7 +35,7 @@ const SCOPE: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 /** Opens one of the toolbar's menus and picks an item: Import cookies sits in Site settings. */
 async function pickMenuItem(container: HTMLElement, trigger: string, item: string) {

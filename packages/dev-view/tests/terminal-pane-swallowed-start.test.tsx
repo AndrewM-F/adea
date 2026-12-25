@@ -4,7 +4,7 @@
 // mark at once: the toolbar, the tab and Home showed "Terminal bash". The pane now names the agent it
 // started until the shell draws its next prompt. The DOM is registered before the components load
 // because Solid's browser build decides what it is when it is imported.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { DevStreamFrame } from '@adea-ai/types/dev-runtime'
 
@@ -21,12 +21,21 @@ if (!('fonts' in document))
 
 const { render } = await import('@solidjs/web')
 const { TerminalPane } = await import('../src/terminal/terminal-pane')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+const settle = (ms = 30) => pause(ms)
 const encoder = new TextEncoder()
 const event = (kind: string, payload: string) => `\x1b]6974;${kind};${payload}\x07`
 

@@ -2,7 +2,7 @@
 // server for agents, a custom server can be removed, and a refused save says why and keeps the
 // saved state. The DOM is registered before the components load because Solid's browser build
 // decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevRuntimeService } from '../src/platform'
@@ -39,6 +39,15 @@ afterAll(() => {
 
 const { render } = await import('@solidjs/web')
 const { DesignToolsSettings } = await import('../src/design-app/design-tools-settings')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -90,7 +99,7 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 5_000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Design tools never showed ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await pause(10)
   }
 }
 

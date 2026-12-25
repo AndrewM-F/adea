@@ -3,7 +3,7 @@
 // person used (Open System Settings) keeps keyboard focus instead of dropping it to the page.
 // The DOM is registered before the components load because Solid's browser build decides what it
 // is when imported.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -11,13 +11,22 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { PermissionsPane } = await import('../src/permissions/permissions-pane')
 const { macPermissionIds } = await import('@adea-ai/types/desktop-permissions')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 type Service = import('../src/permissions/service').MacPermissionsPageService
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 let snapshots = 0
 const service: Service = {

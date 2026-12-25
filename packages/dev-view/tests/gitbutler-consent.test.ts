@@ -1,5 +1,14 @@
-import { afterAll, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
+import { pause } from './until'
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 // Bun's module mocks last for the whole `bun test` process, so a later file in the lane sees this
 // toast module. Keep every real export and method, record only the tones the poll uses, and put
@@ -88,7 +97,7 @@ function fakeClient(states: GitButlerState[]) {
 // delays the poll's timers well past their interval (an empty toast list after 2.4 s, Nov 13).
 async function until(done: () => boolean, ms = GITBUTLER_INSTALL_POLL_MS * 20) {
   const deadline = Date.now() + ms
-  while (!done() && Date.now() < deadline) await Bun.sleep(10)
+  while (!done() && Date.now() < deadline) await pause(10)
   expect(done()).toBe(true)
 }
 

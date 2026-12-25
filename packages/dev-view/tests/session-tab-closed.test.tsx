@@ -1,6 +1,6 @@
 // Andrew, Dec 11: a closed Worktree session's tab stays, muted, with a trash can in place of its X
 // and Delete worktree in its menu; right-clicking any tab opens its menu without its hover card.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -8,7 +8,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
-const { until } = await import('./until')
+const { pause: wait, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -27,7 +27,14 @@ const mount = (view: () => unknown) => {
 }
 
 const card = () => document.querySelector('[data-dev-session-tab-panes]')
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Hover cards and tooltips open after a rest. The rests run on a fake clock the test moves.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 test('a closed worktree tab is muted, picks on click, and deletes its worktree from the trash can', async () => {
   const selected: string[] = []

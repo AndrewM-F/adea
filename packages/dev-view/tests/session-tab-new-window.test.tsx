@@ -2,7 +2,7 @@
 // horizontal layout the sidebar lists projects only and a project's sessions are its tabs, so a
 // session has no sidebar row to right-click, and the tab's menu offered only Rename and Close. The
 // tab's menu now offers "Open in new window" wherever the host can make windows.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -14,10 +14,20 @@ const { flush } = await import('solid-js')
 const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
 const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
 const { DEFAULT_DEV_SESSION_LAYOUT } = await import('../src/layout/session-layout')
+const { pause, sidebarChunksLoaded } = await import('./until')
+await sidebarChunksLoaded()
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(() => GlobalRegistrator.unregister())
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => pause(ms)
 const newWindowItem = () =>
   document.querySelector<HTMLElement>('[data-dev-session-tab-new-window-item]')
 const rightClick = async (trigger: HTMLElement) => {

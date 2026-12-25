@@ -5,7 +5,7 @@
 // superseded answered early, so the session was selected before it was listed and recovered as
 // "That session link is no longer available". Now the session is shown, with what its first
 // terminal needs, as soon as the runtime creates it; the reads catch up behind it.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -16,6 +16,16 @@ const { render } = await import('@solidjs/web')
 const { createRoot, flush } = await import('solid-js')
 const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
 const { createDevPendingStarts } = await import('../src/sidebar/pending-starts')
+const { pause, sidebarChunksLoaded } = await import('./until')
+await sidebarChunksLoaded()
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -28,7 +38,7 @@ const SCOPE: Scope = {
 }
 const PROJECT = '00000000-0000-4000-8000-0000000000a1'
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 function fakeRuntime(options: { worktreeRefusal?: { code: string; message: string } } = {}) {
   const operations: string[] = []

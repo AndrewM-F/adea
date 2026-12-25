@@ -3,7 +3,7 @@
 // UI and our custom visual components instead of the default TUI." Where the host follows the
 // harness's own session log (Claude Code, Pi), the run's events are the session's transcript: chat
 // draws them with its own components and only types the person's messages into the TUI.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
@@ -17,6 +17,15 @@ const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
 const { resetTuiTurns } = await import('../src/chat/tui-conversation')
 const { nativeCallOpen, nativeTurnOpen, sessionTerminalRun } =
   await import('../src/chat/model/terminal-run')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -151,7 +160,7 @@ function fakeCli(
   return { bridge, written, draw }
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => pause(ms)
 
 async function until(check: () => boolean, ms = 5_000) {
   const start = Date.now()
