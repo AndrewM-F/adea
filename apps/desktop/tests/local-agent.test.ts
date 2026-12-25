@@ -111,6 +111,23 @@ describe('the local conversation store', () => {
   })
 })
 
+test('every Roam request is answered on this machine, as off while Roam is not in use', async () => {
+  const local = agent()
+  for (const path of [
+    `${base}/roam/call`,
+    `${base}/%72oam/watch`,
+    `${base}/roam`,
+    `${base}/roam/a/b`,
+  ])
+    expect(await local.request({ method: 'POST', path, body: {} })).toMatchObject({
+      handled: true,
+      body: { error: {} },
+    })
+  expect(
+    await local.request({ method: 'POST', path: `${base}/roam/call`, body: { id: '1', op: 'a.b' } })
+  ).toEqual({ handled: true, status: 200, body: { error: { code: 'off' } } })
+})
+
 describe('the reserved Roam pilot route', () => {
   test('is unavailable by default and never falls through to a legacy or hosted request', async () => {
     const local = agent()

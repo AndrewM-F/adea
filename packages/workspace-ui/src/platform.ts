@@ -256,6 +256,8 @@ export type WorkspacePreferences = Readonly<{
   executionMode: ExecutionMode | null
   /** Desktop launch preference, read once when the native shell starts. */
   desktopClientOnly?: boolean
+  /** This computer's own chats run on Pi Roam. Off unless turned on. */
+  roamRuntime?: boolean
   /**
    * Settings › Machines › Providers › After a usage limit (adea#403): a chat stopped by a usage
    * limit sends one "continue" message when the provider's reported reset passes, under the account

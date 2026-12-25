@@ -6,6 +6,11 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./roam": {
+      "types": "./dist/roam.d.ts",
+      "development": "./src/roam.ts",
+      "import": "./dist/roam.js"
+    },
     "./account-directory": {
       "types": "./dist/account-directory.d.ts",
       "development": "./src/account-directory.ts",

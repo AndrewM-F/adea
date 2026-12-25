@@ -73,6 +73,7 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
     ...(typeof candidate.desktopClientOnly === 'boolean'
       ? { desktopClientOnly: candidate.desktopClientOnly }
       : {}),
+    ...(typeof candidate.roamRuntime === 'boolean' ? { roamRuntime: candidate.roamRuntime } : {}),
     worktrees:
       candidate.worktrees === 'on' || candidate.worktrees === 'off' ? candidate.worktrees : 'auto',
     worktreeCopyEnv:
