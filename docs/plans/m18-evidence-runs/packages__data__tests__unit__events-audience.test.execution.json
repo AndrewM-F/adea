@@ -1,8 +1,8 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
-  "executedAtHead": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
+  "sourceSha": "e446ffff4cdd293e95b2889ea4b84f8ef165f503",
+  "executedAtHead": "e446ffff4cdd293e95b2889ea4b84f8ef165f503",
   "file": "packages/data/tests/unit/events-audience.test.ts",
   "command": "cd packages/data && bun test --preload @adea-ai/ui/testing/solid-transform tests/unit/events-audience.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
@@ -12,5 +12,5 @@
     "fail": 0
   },
   "ids": ["A03", "A07", "A24"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"2\" assertions=\"21\" failures=\"0\" skipped=\"0\" time=\"0.180812104\">\n  <testsuite name=\"tests/unit/events-audience.test.ts\" file=\"tests/unit/events-audience.test.ts\" tests=\"2\" assertions=\"21\" failures=\"0\" skipped=\"0\" time=\"0.176472899\" hostname=\"omarchy\">\n    <testcase name=\"an audience change erases active observers, selection and resident bodies before denied refetch and late responses\" classname=\"\" time=\"0.010444\" file=\"tests/unit/events-audience.test.ts\" line=\"53\" assertions=\"16\" />\n    <testcase name=\"withheld events preserve authorized caches and audience frames reject identifier payloads\" classname=\"\" time=\"0.001562\" file=\"tests/unit/events-audience.test.ts\" line=\"195\" assertions=\"5\" />\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"2\" assertions=\"21\" failures=\"0\" skipped=\"0\" time=\"0.197451645\">\n  <testsuite name=\"tests/unit/events-audience.test.ts\" file=\"tests/unit/events-audience.test.ts\" tests=\"2\" assertions=\"21\" failures=\"0\" skipped=\"0\" time=\"0.194099091\" hostname=\"vm\" timestamp=\"2026-12-25T00:28:39.696Z\">\n    <testcase name=\"an audience change erases active observers, selection and resident bodies before denied refetch and late responses\" classname=\"\" time=\"0.011484\" file=\"tests/unit/events-audience.test.ts\" line=\"53\" assertions=\"16\" />\n    <testcase name=\"withheld events preserve authorized caches and audience frames reject identifier payloads\" classname=\"\" time=\"0.001217\" file=\"tests/unit/events-audience.test.ts\" line=\"195\" assertions=\"5\" />\n  </testsuite>\n</testsuites>\n"
 }

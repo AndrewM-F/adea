@@ -1,16 +1,16 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
-  "executedAtHead": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
+  "sourceSha": "e446ffff4cdd293e95b2889ea4b84f8ef165f503",
+  "executedAtHead": "e446ffff4cdd293e95b2889ea4b84f8ef165f503",
   "file": "packages/api-client/tests/unit/model-connections.test.ts",
   "command": "bun test packages/api-client/tests/unit/model-connections.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
   "status": "passed",
   "summary": {
-    "pass": 1,
+    "pass": 4,
     "fail": 0
   },
   "ids": ["A39"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"1\" assertions=\"3\" failures=\"0\" skipped=\"0\" time=\"0.054031346\">\n  <testsuite name=\"packages/api-client/tests/unit/model-connections.test.ts\" file=\"packages/api-client/tests/unit/model-connections.test.ts\" tests=\"1\" assertions=\"3\" failures=\"0\" skipped=\"0\" time=\"0.042289383\" hostname=\"omarchy\">\n    <testcase name=\"an approved relay routes one workspace’s model metadata to its machine\" classname=\"\" time=\"0.000485\" file=\"packages/api-client/tests/unit/model-connections.test.ts\" line=\"4\" assertions=\"3\" />\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"4\" assertions=\"11\" failures=\"0\" skipped=\"0\" time=\"0.25027007\">\n  <testsuite name=\"packages/api-client/tests/unit/model-connections.test.ts\" file=\"packages/api-client/tests/unit/model-connections.test.ts\" tests=\"4\" assertions=\"11\" failures=\"0\" skipped=\"0\" time=\"0.236139726\" hostname=\"vm\" timestamp=\"2026-12-25T00:28:36.998Z\">\n    <testcase name=\"an approved relay routes one workspace’s model metadata to its machine\" classname=\"\" time=\"0.000642\" file=\"packages/api-client/tests/unit/model-connections.test.ts\" line=\"4\" assertions=\"3\" />\n    <testcase name=\"this computer’s models answer only while no machine is connected for the workspace\" classname=\"\" time=\"0.000244\" file=\"packages/api-client/tests/unit/model-connections.test.ts\" line=\"28\" assertions=\"2\" />\n    <testcase name=\"a page mounted again keeps this computer’s models after the page it replaced is cleaned up\" classname=\"\" time=\"0.000232\" file=\"packages/api-client/tests/unit/model-connections.test.ts\" line=\"55\" assertions=\"2\" />\n    <testcase name=\"a workspace that leaves or joins this machine drops the old route’s drivers and says so\" classname=\"\" time=\"0.000253\" file=\"packages/api-client/tests/unit/model-connections.test.ts\" line=\"75\" assertions=\"4\" />\n  </testsuite>\n</testsuites>\n"
 }

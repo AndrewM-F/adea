@@ -8,13 +8,13 @@
       "name": "adea-ai/adea",
       "remote": "https://gitlab.com/adea-ai/ade/adea.git",
       "rootCommit": "52b1a9c97279925d496f8260f25efc9c968db18b",
-      "sourceSha": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af"
+      "sourceSha": "e446ffff4cdd293e95b2889ea4b84f8ef165f503"
     },
     "control-plane": {
       "name": "adea-ai/control-plane",
       "remote": "https://gitlab.com/adea-ai/ade/control-plane.git",
       "rootCommit": "f4deb08eba7ccaa16c46a34afa3bc040cc5aa709",
-      "sourceSha": "fcddfee084a182f74cb92f8a8f1f174503e73b7c"
+      "sourceSha": "7cea17a774b99f9704b5ae1aeb3f252ad3dde700"
     }
   },
   "compatibility": {
@@ -63,31 +63,31 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
-          "sha256": "b1fbb09fbf6835a0e53e68ea8ba09377b1e883b97ad07f380b924fb6722074b8"
+          "sha256": "f900d764c7b69e528035dc51a23418ab93de6aba271ed83a98e4c72d549fc8f7"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__zero-model-call-journey.test.execution.json",
-          "sha256": "376f871a082f04a45b76f2ce57bee7b91b051547b42ccab452b4c05cde224bc6"
+          "sha256": "37de329279bfbf46ea5f95c987018cdafb72b1cf0fae194b90d9c3beefe1187b"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__blank-workspace-isolation.test.execution.json",
-          "sha256": "5d48de7a2b1d258fdc08ac12725a8438a3931e0d73d14085bda2a7353ebb92a8"
+          "sha256": "a711840ebafeeffe440e44eebf4e98adc65b7e00398d808557006eac978de88d"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-setup-blocked-independence.test.execution.json",
-          "sha256": "65825ed95b7fd11cce1d8510ad61d4429eaa98de9c8669b31bd101404bf72830"
+          "sha256": "15feaad61130304d9bc5cbbfe5e63d1356e8036c9d6bcad818a8989eed97e0a1"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
-          "sha256": "755bb0871abd9e8467a7325ed7f19fd9dbd6eac7a66f2f27439f63719d17d845"
+          "sha256": "90c4d29539e10c150ef71e38a60089928309ca7bba13f623aa6f2172e422ddd4"
         }
       ],
       "candidateEvidence": [],
@@ -208,7 +208,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         }
       ],
       "candidateEvidence": [],
@@ -234,19 +234,19 @@
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "scripts/shared-ui-lint-config.test.ts",
+          "path": "scripts/checks/shared-ui-lint-config.test.ts",
           "name": "Oxlint rejects control, class, inline-style, and icon-tooltip drift"
         },
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "scripts/shared-ui-lint-config.test.ts",
+          "path": "scripts/checks/shared-ui-lint-config.test.ts",
           "name": "consumer source does not suppress shared UI rules inline"
         },
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "scripts/shared-ui-lint-config.test.ts",
+          "path": "scripts/checks/shared-ui-lint-config.test.ts",
           "name": "consumer enforcement has no path exemptions"
         },
         {
@@ -259,13 +259,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__ai-elements-composition.test.execution.json",
-          "sha256": "548a8e7fe3439e97e0ebeea6eefd8283d3ab546c5436e9a383d2f0a2d49c9921"
+          "sha256": "34185370605adf627018284625ae214918aaa8344a6ad45ca08124ed71770d61"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/scripts__shared-ui-lint-config.test.execution.json",
-          "sha256": "dd1833a33833204ae04a693f1ae59099827f9cd6838431b17e4aae7655ad41e6"
+          "path": "docs/plans/m18-evidence-runs/scripts__checks__shared-ui-lint-config.test.execution.json",
+          "sha256": "b648bb6617b8d497651c8af1270891258e9670800b25bae1008ba68bf0946d88"
         }
       ],
       "candidateEvidence": [],
@@ -299,17 +299,17 @@
           "tests": [
             {
               "repository": "adea",
-              "path": "scripts/shared-ui-lint-config.test.ts",
+              "path": "scripts/checks/shared-ui-lint-config.test.ts",
               "name": "Oxlint rejects control, class, inline-style, and icon-tooltip drift"
             },
             {
               "repository": "adea",
-              "path": "scripts/shared-ui-lint-config.test.ts",
+              "path": "scripts/checks/shared-ui-lint-config.test.ts",
               "name": "consumer source does not suppress shared UI rules inline"
             },
             {
               "repository": "adea",
-              "path": "scripts/shared-ui-lint-config.test.ts",
+              "path": "scripts/checks/shared-ui-lint-config.test.ts",
               "name": "consumer enforcement has no path exemptions"
             }
           ]
@@ -386,19 +386,19 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-vault-keychain.test.execution.json",
-          "sha256": "912cec4a22eb0053dc013a1355daa00a260cd4740b7ae9d5df9df74e7a4ed198"
+          "sha256": "271527bddee11befafff513fef16a7bf7d82d536f6c3c891df3a31134bc08d60"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device-local-credentials.test.execution.json",
-          "sha256": "4d4a6e1d3e8c3217c830121db8f97821a96882090d01cc57a446def6faf7def8"
+          "sha256": "fe4fc2a3c9217d5e5bd0eec58afbed1db63dffb8876272ed5e8336b87eca0cde"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
-          "sha256": "127d786efda3677c77b514b8ca876930f3a1be271cbfa845a157dba808a19ec2"
+          "sha256": "c5cb6bed17a9c36e0ab7a7b895dad181a9d4d62c1d08560027b16ec56b8849ea"
         }
       ],
       "candidateEvidence": [],
@@ -479,31 +479,31 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
-          "sha256": "127d786efda3677c77b514b8ca876930f3a1be271cbfa845a157dba808a19ec2"
+          "sha256": "c5cb6bed17a9c36e0ab7a7b895dad181a9d4d62c1d08560027b16ec56b8849ea"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-request.test.execution.json",
-          "sha256": "1f7d9cf5e846d07022342dbae1df90094699eab79f0015249042d1f9e6a0c00c"
+          "sha256": "0c737e1837c3dae4aed051624929ea8ba2fca3843e159a273bcaca64568feed1"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-state.test.execution.json",
-          "sha256": "4b8aa9c37e4ac7d0d411dd20e5d24a3526bf1731a7207e942a1adacc2f0310d5"
+          "sha256": "660883473535d400a42cca04cf5f4fecd62dec9b8236dfc2a2c327355d6420bd"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+          "sha256": "b4bedb756bba62296468da2004bd3f2e521a97ae9f5a5165266eeb47f2a49147"
         },
         {
           "kind": "execution-reference",
           "repository": "control-plane",
           "path": "docs/plans/m18-evidence-runs/control-plane__packages__model-gateway__src__byo-eligibility-rules.test.execution.json",
-          "sha256": "b03857e52cf027371772ab431aca0dce3ba374828dec89b577acbc16057473d7"
+          "sha256": "487577455c75eff19fe170f5928e24f6feee1d03015cbdce825ab30cbfce8f79"
         }
       ],
       "candidateEvidence": [],
@@ -609,7 +609,7 @@
           "kind": "test-reference",
           "repository": "adea",
           "path": "packages/workspace-ui/tests/unit/lead-model-request.test.ts",
-          "name": "no explicit choice invokes no metadata; child-only never inherits lead"
+          "name": "no explicit choice and no workspace default sends none; child-only never inherits lead"
         },
         {
           "kind": "test-reference",
@@ -633,25 +633,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
-          "sha256": "127d786efda3677c77b514b8ca876930f3a1be271cbfa845a157dba808a19ec2"
+          "sha256": "c5cb6bed17a9c36e0ab7a7b895dad181a9d4d62c1d08560027b16ec56b8849ea"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-request.test.execution.json",
-          "sha256": "1f7d9cf5e846d07022342dbae1df90094699eab79f0015249042d1f9e6a0c00c"
+          "sha256": "0c737e1837c3dae4aed051624929ea8ba2fca3843e159a273bcaca64568feed1"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-state.test.execution.json",
-          "sha256": "4b8aa9c37e4ac7d0d411dd20e5d24a3526bf1731a7207e942a1adacc2f0310d5"
+          "sha256": "660883473535d400a42cca04cf5f4fecd62dec9b8236dfc2a2c327355d6420bd"
         }
       ],
       "candidateEvidence": [],
@@ -730,37 +730,37 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
-          "sha256": "b1fbb09fbf6835a0e53e68ea8ba09377b1e883b97ad07f380b924fb6722074b8"
+          "sha256": "f900d764c7b69e528035dc51a23418ab93de6aba271ed83a98e4c72d549fc8f7"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-setup-blocked-independence.test.execution.json",
-          "sha256": "65825ed95b7fd11cce1d8510ad61d4429eaa98de9c8669b31bd101404bf72830"
+          "sha256": "15feaad61130304d9bc5cbbfe5e63d1356e8036c9d6bcad818a8989eed97e0a1"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-conversation-model.test.execution.json",
-          "sha256": "3b4dca4fea0d280bc74b7680f0e7dcc9a977dc1899d4236b1b55cd5814ef89d1"
+          "sha256": "5b220401e4b5375166f9d101f4e896640e049e19a478cf672c69e8050d89e5ad"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-presentation.test.execution.json",
-          "sha256": "cc78f118264e179c38a923e2dc5d4a7d0d3bdad6938f1720284c489a0d664d26"
+          "sha256": "55abef1c933a66cfb3ba1ff8cdff22aff993cf76fff6f8d96d8580a9ca8e1de0"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+          "sha256": "b4bedb756bba62296468da2004bd3f2e521a97ae9f5a5165266eeb47f2a49147"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
-          "sha256": "755bb0871abd9e8467a7325ed7f19fd9dbd6eac7a66f2f27439f63719d17d845"
+          "sha256": "90c4d29539e10c150ef71e38a60089928309ca7bba13f623aa6f2172e422ddd4"
         }
       ],
       "candidateEvidence": [],
@@ -806,13 +806,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__types__tests__device-lead-profile.test.execution.json",
-          "sha256": "d06398b091ed2ec6f6542f6fe65c295cb2f387a7ae1f59c904f391adb08a1589"
+          "sha256": "0da44691b36d8ca25641913bb5155c982ab1a7e2c3c905623334e6f13a5b474f"
         }
       ],
       "candidateEvidence": [],
@@ -859,7 +859,7 @@
           "kind": "test-reference",
           "repository": "adea",
           "path": "packages/workspace-ui/tests/unit/workspace-list-masking.test.tsx",
-          "name": "an Agent in a Project the reader cannot see names it Unavailable Project, never its id"
+          "name": "an Agent in a Project the reader cannot see never shows that Project id on its card"
         },
         {
           "kind": "test-reference",
@@ -883,31 +883,31 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__account-directory-pages.test.execution.json",
-          "sha256": "ea19f779a1881a35db439d20fa45afe6010a8a62ac9589f903441a09dc4d442a"
+          "sha256": "70153f98fd3c1d856f7018033974f6379659c883ff420c7cedba926ec89a424a"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-children.test.execution.json",
-          "sha256": "0cadd96e62cc950c43efe513115e42445579fa9963b658b3a4fd93cc09974173"
+          "sha256": "7f7dd1cf0ea976700fdda14be0585c8c006817dcba2cabd825c7cbe58aef64bf"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-child-jobs.test.execution.json",
-          "sha256": "2bc426b19fe8653af06ce3be1ba1e7062432b1962a2acadb74e1fbc1c3373466"
+          "sha256": "3b0bf6ebec4edbb4ce61b5278e900d91d2b007ccf59efa10c206d937dc880c73"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-presentation.test.execution.json",
-          "sha256": "cc78f118264e179c38a923e2dc5d4a7d0d3bdad6938f1720284c489a0d664d26"
+          "sha256": "55abef1c933a66cfb3ba1ff8cdff22aff993cf76fff6f8d96d8580a9ca8e1de0"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-list-masking.test.execution.json",
-          "sha256": "7080e25ac4b9052a03851b86ce677645bec001220fa2d2fe46827c18fe902613"
+          "sha256": "369ace9ef026dc5e6411c10d39ed196b7eda7060a4813ffcb40013cc22052693"
         }
       ],
       "candidateEvidence": [],
@@ -944,12 +944,12 @@
           ]
         },
         {
-          "text": "A denied Agent, Project or task assignee is masked by name and never shown by id.",
+          "text": "A denied Agent or Project on a task is masked by name, and neither a task nor an Agent card shows a denied id.",
           "tests": [
             {
               "repository": "adea",
               "path": "packages/workspace-ui/tests/unit/workspace-list-masking.test.tsx",
-              "name": "an Agent in a Project the reader cannot see names it Unavailable Project, never its id"
+              "name": "an Agent in a Project the reader cannot see never shows that Project id on its card"
             },
             {
               "repository": "adea",
@@ -1047,37 +1047,37 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__lead-turns.test.execution.json",
-          "sha256": "1d2a01d0a71b0ab053cab3632226f2d8486a03a80956fd282cb386c76b0948bc"
+          "sha256": "60d798b9f4c409adb62c01d22eff72651a972a07fce9a1295f55b511c5f4e694"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
-          "sha256": "bdff106bdbcd201b2bfa459d0994bb951a858cd94b14a6c18d0a0fea53c592cc"
+          "sha256": "52d4805b425a4777a4911d76eacc82049d62f5848efe87633e5c9cd5c68ae460"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
-          "sha256": "127d786efda3677c77b514b8ca876930f3a1be271cbfa845a157dba808a19ec2"
+          "sha256": "c5cb6bed17a9c36e0ab7a7b895dad181a9d4d62c1d08560027b16ec56b8849ea"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__chat-handoff-model.test.execution.json",
-          "sha256": "fc68e654887125ca27d8b7903a1afdbe2285f74109043c7b1ebcda72a9436804"
+          "sha256": "3ba2f5ee05d206af5a4f213e3ae5aefd8b681d01559a25309a8f5561bd9177e5"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__composer-submission-identity.test.execution.json",
-          "sha256": "65999ed9029fcfc3a0f5382ded4fd49f4e626152afbf6c5af3d4cb20261bcc84"
+          "sha256": "50adccd25dae5943c0c25c8225099cd2aa6a6dc7a37c835e0928b6d7ecc0eb77"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__composer-reconnect-draft.test.execution.json",
-          "sha256": "2ce9fe0b2537ead2a4e7c4c8950f46ef68142587d112e5e18419294d3064f9be"
+          "sha256": "397e36126dc67c09e86398d231bc821d8d413fd753c4f02e2a1df94ba24670bb"
         }
       ],
       "candidateEvidence": [],
@@ -1208,25 +1208,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-child-cancel.test.execution.json",
-          "sha256": "e0153729b1bf574edcbb92c197ce13ff076dcb7bc959c51d90ace412f0fc29e7"
+          "sha256": "f48cdec5eef80131b837abe4a7f557e747c7069c5e86fc15074df4b8de041ea3"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
-          "sha256": "bdff106bdbcd201b2bfa459d0994bb951a858cd94b14a6c18d0a0fea53c592cc"
+          "sha256": "52d4805b425a4777a4911d76eacc82049d62f5848efe87633e5c9cd5c68ae460"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-child-jobs.test.execution.json",
-          "sha256": "2bc426b19fe8653af06ce3be1ba1e7062432b1962a2acadb74e1fbc1c3373466"
+          "sha256": "3b0bf6ebec4edbb4ce61b5278e900d91d2b007ccf59efa10c206d937dc880c73"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+          "sha256": "b4bedb756bba62296468da2004bd3f2e521a97ae9f5a5165266eeb47f2a49147"
         }
       ],
       "candidateEvidence": [],
@@ -1287,25 +1287,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-relay.test.execution.json",
-          "sha256": "46619f317b1284269db7aa88f39332724630c0cd28d4885754c6234a3cb233aa"
+          "sha256": "60b97bff82a818a339cfa26593626f4902625dc6f962754ab7d626967c6d8b28"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
-          "sha256": "bdff106bdbcd201b2bfa459d0994bb951a858cd94b14a6c18d0a0fea53c592cc"
+          "sha256": "52d4805b425a4777a4911d76eacc82049d62f5848efe87633e5c9cd5c68ae460"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-request.test.execution.json",
-          "sha256": "1f7d9cf5e846d07022342dbae1df90094699eab79f0015249042d1f9e6a0c00c"
+          "sha256": "0c737e1837c3dae4aed051624929ea8ba2fca3843e159a273bcaca64568feed1"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-presentation.test.execution.json",
-          "sha256": "cc78f118264e179c38a923e2dc5d4a7d0d3bdad6938f1720284c489a0d664d26"
+          "sha256": "55abef1c933a66cfb3ba1ff8cdff22aff993cf76fff6f8d96d8580a9ca8e1de0"
         }
       ],
       "candidateEvidence": [],
@@ -1356,25 +1356,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "a2436e667ad50c7895a6fadd2a068c6bdecf57a8a3bf8ce763b5087cc68f30b1"
+          "sha256": "f4a950963a05cfeb469d53db538c8ecc70dd99322de952a449bc5197a3a3ed26"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__machine-lead-turns.test.execution.json",
-          "sha256": "c1d9402e0b09ffe8fe9b957d186098cde763bc406d606c0774bd60f91c8899e7"
+          "sha256": "452d72a8bda458f1aa81e3e47f637644941aa1bc75220dcfde6a0b3c7ea00821"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+          "sha256": "b4bedb756bba62296468da2004bd3f2e521a97ae9f5a5165266eeb47f2a49147"
         }
       ],
       "candidateEvidence": [],
@@ -1401,7 +1401,7 @@
       "sourceReferences": [
         {
           "repository": "adea",
-          "path": "scripts/audit-a11y-dev-view.mjs"
+          "path": "scripts/e2e/audit-a11y-dev-view.ts"
         }
       ]
     },
@@ -1421,7 +1421,7 @@
       "sourceReferences": [
         {
           "repository": "adea",
-          "path": "scripts/audit-a11y-dev-view.mjs"
+          "path": "scripts/e2e/audit-a11y-dev-view.ts"
         }
       ]
     },
@@ -1448,7 +1448,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         }
       ],
       "candidateEvidence": [],
@@ -1482,7 +1482,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         }
       ],
       "candidateEvidence": [],
@@ -1565,7 +1565,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
-          "sha256": "5aa490aa92c41883668176a3ec5372409938e6dda9f6766f57c9817d7d43c990"
+          "sha256": "2c22a251ed1463a767621507e01fded5ea03fdba32ecdc638ba2aec3db5ef8ae"
         }
       ],
       "candidateEvidence": [],
@@ -1648,13 +1648,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__migration-snapshot-capture.test.execution.json",
-          "sha256": "1812e811720331a055171c597069be6a230a2011e8241af7450244d73be6daa5"
+          "sha256": "bae60d740644e799a15dd1a7985d0c5d5ab6b807313ae4e81e1b87ddb2292aa1"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__migration-snapshot-comparator.test.execution.json",
-          "sha256": "52c2afa53a8e625294017ab051f1245a41ce71a011b4660dfe2503af8b7e6f34"
+          "sha256": "12017605a54f557e80947a9167c155c734f877413761e8ca784e3cc6e3dc87ab"
         }
       ],
       "candidateEvidence": [],
@@ -1749,7 +1749,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
-          "sha256": "5aa490aa92c41883668176a3ec5372409938e6dda9f6766f57c9817d7d43c990"
+          "sha256": "2c22a251ed1463a767621507e01fded5ea03fdba32ecdc638ba2aec3db5ef8ae"
         }
       ],
       "candidateEvidence": [],
@@ -1853,25 +1853,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__workspace-leads.test.execution.json",
-          "sha256": "7a7b86c905128a0833c9f610821f95cd4464c58965523c45d78f128df6b30c84"
+          "sha256": "b1be727869d42e80a0698df41dab2a64bfa82032676fa4a16344aa76bca73641"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-conversation-model.test.execution.json",
-          "sha256": "3b4dca4fea0d280bc74b7680f0e7dcc9a977dc1899d4236b1b55cd5814ef89d1"
+          "sha256": "5b220401e4b5375166f9d101f4e896640e049e19a478cf672c69e8050d89e5ad"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-load.test.execution.json",
-          "sha256": "478fd29b66ef7d872711afc71bf519250dac5b8b8fff6ea8b119bc43bd5baa65"
+          "sha256": "81746e823a188232b12546dff9d8479de22a64e5e53653ece979681c964c9833"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-presentation.test.execution.json",
-          "sha256": "cce2d5f6b4f8f492c34493e08bbcbd3e881774abfb5dc9700b5d2b6b3b36508a"
+          "sha256": "986274ab267a70f8b4e71efc567b89d582aca952a4dc4fe2989bbaaef01d9d71"
         }
       ],
       "candidateEvidence": [],
@@ -1945,25 +1945,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__conversations.test.execution.json",
-          "sha256": "d686f6b7379b36e0282b4340490e31f268a4a1fa0ba0e049b2fcdad8f1dd21e1"
+          "sha256": "1faa21b68c070b1d10c7534d49d056a67de90d235ba4b47c10a18cc0707f5e5e"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__conversations.test.execution.json",
-          "sha256": "4aef2c6b10051e7224cdf3e392b3910fc2a03ce2bc41d66d828b3f74309872f7"
+          "sha256": "66ca74440751e0ed829cac3f4ff27e5c456734d5782c3f3f9c21e2ab2b847b71"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__conversations.test.execution.json",
-          "sha256": "24bf9d70ed3a2d4890c12e9c7f565d638b2ce6b503adae907add744b70bc10b3"
+          "sha256": "73c4785024a5e497822a8db27d70579cbd3494136b10da17230cddc8232734df"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
-          "sha256": "5aa490aa92c41883668176a3ec5372409938e6dda9f6766f57c9817d7d43c990"
+          "sha256": "2c22a251ed1463a767621507e01fded5ea03fdba32ecdc638ba2aec3db5ef8ae"
         }
       ],
       "candidateEvidence": [],
@@ -1996,7 +1996,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__events-audience.test.execution.json",
-          "sha256": "4b1186864765ee1b646e1a6fd26f068236f9aac292fdedc482fb1d2223769043"
+          "sha256": "9d8713397ed295f3b5fc974e33d72762868fff77deef9ec1c8f2b5dce68f7348"
         }
       ],
       "candidateEvidence": [],
@@ -2043,13 +2043,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__account-directory-pages.test.execution.json",
-          "sha256": "ea19f779a1881a35db439d20fa45afe6010a8a62ac9589f903441a09dc4d442a"
+          "sha256": "70153f98fd3c1d856f7018033974f6379659c883ff420c7cedba926ec89a424a"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__account-directory-keys.test.execution.json",
-          "sha256": "fdaad2eec8ee077c897325820651a7e41bfec5170fa5c0c5d2f875bce5d5cf39"
+          "sha256": "b0bb4db5b45ee34212d6bd2f3399ea43d3c0e0cdb8acd2043493f99cab36a9dc"
         }
       ],
       "candidateEvidence": [],
@@ -2140,37 +2140,37 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__addressed-turns.test.execution.json",
-          "sha256": "157b19d31e4b8e1d0ae45620093c666450eb05d970c23db3c3af210cf66fe109"
+          "sha256": "7e4f691ffa4f203e26da80c897b8ab9854dc025ed8df684c93800d022b73074f"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__group-agent-candidates.test.execution.json",
-          "sha256": "4635c9ae73ac0436c55c9b0df22ebb5b059155abeabdc0f8dd115ed901fa53e8"
+          "sha256": "b4d19116b822e6cec12faaeb52599b44d2694bc2f08e976b8618b20bc9222ad7"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__group-channels.test.execution.json",
-          "sha256": "bc1565faaa554100c0af8200a4d3cba768ba1295a46391d904aeaa58d26d704d"
+          "sha256": "a6e41eece595b233a9d90b29b1b12c073031444510d7f35629a1cc0f50f4374a"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__group-grant-issuance.test.execution.json",
-          "sha256": "b0ea21b2114122c9c1981015ec423d9dcfcb9331516fce4d3a7978be67ea956f"
+          "sha256": "4e46437293cfc0135143f469c6155f24f085c0a8ac3787b329dc3e5c69a24078"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__group-participation-policy.test.execution.json",
-          "sha256": "f7465d5745c21a42b8d1782456c5c0212974d6ea160da4fc1306d3588f5314c0"
+          "sha256": "d3fa79ba135140b7dd126b7eb32cf512a78de56d08a33174bcec9a0df8df271b"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__group-audience-model.test.execution.json",
-          "sha256": "9ffbfaae427ac49588f3e65f3ef5ae917fcb0624d31dd10c848d4803dda5cf50"
+          "sha256": "21d973eca48e024cefe9c0462b3348d1e8e5310f5b00fd0dd80414fac9c924a4"
         }
       ],
       "candidateEvidence": [],
@@ -2269,13 +2269,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__group-agent-candidates.test.execution.json",
-          "sha256": "a148c10441be9ad9e6f9556247d6d33f1331b196d90030f913cdc09533cbcd41"
+          "sha256": "eac26191602bab6f476dcd0852304ebc934e2e9dcc695120be9814cc77087b27"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__group-channel-routes.test.execution.json",
-          "sha256": "ea267f473e70eac224136ae2a54d2802e2d8467a4947c3e98352795e525a9995"
+          "sha256": "f54d708c0eea6577426c40ab8aef81e2451a4a4ba2004ef2b25e6399dd031c6d"
         }
       ],
       "candidateEvidence": [],
@@ -2344,25 +2344,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__group-turn-authority-journey.test.execution.json",
-          "sha256": "ca56a8aeec99296fe3e7ac0f7627c2518df4fa87ed9674a5644f07591b9b9e66"
+          "sha256": "de299a7dfe76dfafac4258700bf7cdf614b40757bf5aff15df8cf4c95c95faf7"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__events-audience.test.execution.json",
-          "sha256": "4b1186864765ee1b646e1a6fd26f068236f9aac292fdedc482fb1d2223769043"
+          "sha256": "9d8713397ed295f3b5fc974e33d72762868fff77deef9ec1c8f2b5dce68f7348"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__mutations-audience.test.execution.json",
-          "sha256": "8135158e7ee9cdb563c5ddf373b774ffcfb92ddbe8f4d0d817b971a49bed59bf"
+          "sha256": "1bc30122f5686cdf84d4f30350e724f34bbfff95d7ca7e0f0a8c52979f4244b2"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__group-participation-policy.test.execution.json",
-          "sha256": "f7465d5745c21a42b8d1782456c5c0212974d6ea160da4fc1306d3588f5314c0"
+          "sha256": "d3fa79ba135140b7dd126b7eb32cf512a78de56d08a33174bcec9a0df8df271b"
         }
       ],
       "candidateEvidence": [],
@@ -2393,7 +2393,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__addressed-turns.test.execution.json",
-          "sha256": "157b19d31e4b8e1d0ae45620093c666450eb05d970c23db3c3af210cf66fe109"
+          "sha256": "7e4f691ffa4f203e26da80c897b8ab9854dc025ed8df684c93800d022b73074f"
         }
       ],
       "candidateEvidence": [],
@@ -2452,19 +2452,19 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__artifact-reference-routes.test.execution.json",
-          "sha256": "89c48f920e406165deff426dea394aa9c4892389969a4abd412d8031b6431997"
+          "sha256": "40f57b3c51432c520f62caaaef7737410cc2ec781fdfc5ad141cd5e4c2298ac9"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__artifact-reference-service.test.execution.json",
-          "sha256": "e1e5c62abf57748c4c50bef52f845c9085f95c39a2df3f2d8c3e049a25c40962"
+          "sha256": "55a89fcfa7271819405f912e7574723d4ceed64cae5811821a9caf0554b81353"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__artifact-reference-policy.test.execution.json",
-          "sha256": "21e94e35be96bc2c0ce73a7469cfbff3a12cd8d988932a1099a38a70a8aed04f"
+          "sha256": "b5c0f32dfd4d647dfd46536aba6c8c11b92b493590f212e2f4bd3568d47a1f62"
         }
       ],
       "candidateEvidence": [],
@@ -2574,19 +2574,19 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
-          "sha256": "b1fbb09fbf6835a0e53e68ea8ba09377b1e883b97ad07f380b924fb6722074b8"
+          "sha256": "f900d764c7b69e528035dc51a23418ab93de6aba271ed83a98e4c72d549fc8f7"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__protected-home-lifecycle.test.execution.json",
-          "sha256": "9fac9040c657d2fbe732b6ea1962857a6a00494613b1b2471897e6dd89980e84"
+          "sha256": "23b0120b0c19427a7ba73d0ff43cf97784bb58096e90a70c1e23585ea855e9cf"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__blank-workspace-isolation.test.execution.json",
-          "sha256": "5d48de7a2b1d258fdc08ac12725a8438a3931e0d73d14085bda2a7353ebb92a8"
+          "sha256": "a711840ebafeeffe440e44eebf4e98adc65b7e00398d808557006eac978de88d"
         }
       ],
       "candidateEvidence": [],
@@ -2663,31 +2663,31 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-pin.test.execution.json",
-          "sha256": "83475065da4b58e82f4292bf61b14a231625e6bb57f6006f39f1e300dbc93fc0"
+          "sha256": "779dec50f934fadc04955c84e53cddc0d478b920e0f40526c557984942a2d0ba"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
-          "sha256": "bdff106bdbcd201b2bfa459d0994bb951a858cd94b14a6c18d0a0fea53c592cc"
+          "sha256": "52d4805b425a4777a4911d76eacc82049d62f5848efe87633e5c9cd5c68ae460"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-product.test.execution.json",
-          "sha256": "1433541f6866ccf06140ca185a17a00cd3374d0b2eb6cac629a53449e385e708"
+          "sha256": "099f7a2f571f7c8ac66b893606161d24de9e65a6920a5b8b77a49ebf3a6bb3bb"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__types__tests__device-lead-profile.test.execution.json",
-          "sha256": "d06398b091ed2ec6f6542f6fe65c295cb2f387a7ae1f59c904f391adb08a1589"
+          "sha256": "0da44691b36d8ca25641913bb5155c982ab1a7e2c3c905623334e6f13a5b474f"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
-          "sha256": "755bb0871abd9e8467a7325ed7f19fd9dbd6eac7a66f2f27439f63719d17d845"
+          "sha256": "90c4d29539e10c150ef71e38a60089928309ca7bba13f623aa6f2172e422ddd4"
         }
       ],
       "candidateEvidence": [],
@@ -2782,13 +2782,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__direct-session-model.test.execution.json",
-          "sha256": "480189a1d41aab6545c271d2876ca17a6fe7eaa13db834294cf49bc6f20ce22a"
+          "sha256": "0e12b50fcbe3c479d91ffa307439b3cd4229ad16e34140c44c854bb61c4d4c36"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
-          "sha256": "755bb0871abd9e8467a7325ed7f19fd9dbd6eac7a66f2f27439f63719d17d845"
+          "sha256": "90c4d29539e10c150ef71e38a60089928309ca7bba13f623aa6f2172e422ddd4"
         }
       ],
       "candidateEvidence": [],
@@ -2859,13 +2859,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__project-session-handoff-journey.test.execution.json",
-          "sha256": "da6a28f6bd6c0e4dce64a1fd97e65b930f08178d0d785852bcc096efd7f236c7"
+          "sha256": "8491c21520d9738869e44b08126cc79631be86bf4c94509aefe106daea1ab29e"
         },
         {
           "kind": "execution-reference",
           "repository": "control-plane",
           "path": "docs/plans/m18-evidence-runs/control-plane__apps__control-api__src__pi-durable__pi-durable-lead-target.test.execution.json",
-          "sha256": "2cbdc4520e4996f20b74af28627cef0617b53359807f4b36db67d8f65c2ec78e"
+          "sha256": "f6c1083cbdecb80d1652453374d9620b16d9b64e69985ff2e15df002404b262a"
         }
       ],
       "candidateEvidence": [],
@@ -2968,19 +2968,19 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-files-provider.test.execution.json",
-          "sha256": "d1f5f2a80f72002aa767ede349b878b9b42c806c4c2c5923994075068f18c66c"
+          "sha256": "1b273076884c407fe413662bce259a89e2e06d76ebc10d64b8934c12f385bcba"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__worktree-cleanup-preview.test.execution.json",
-          "sha256": "a78c5e91ad4742a4465a8593122a8aac89fafc47000a9a229fc8b73b11940ba5"
+          "sha256": "90be8b0bf171ce05f477d8aa205cde33bbf7dda07be64f31da17ee76623af8ac"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__worktree-service.test.execution.json",
-          "sha256": "c56dd7a42bf3faa2daa89289d184e69555fceee017e40393cd9816e4cc5069b6"
+          "sha256": "8d5e2ad5dec855ed94f569bd45616c4f62caca476728ed731bf3bbf0b2cd4629"
         }
       ],
       "candidateEvidence": [],
@@ -3076,25 +3076,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-relay.test.execution.json",
-          "sha256": "46619f317b1284269db7aa88f39332724630c0cd28d4885754c6234a3cb233aa"
+          "sha256": "60b97bff82a818a339cfa26593626f4902625dc6f962754ab7d626967c6d8b28"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-events.test.execution.json",
-          "sha256": "c19b5f1fdfea15f01b69e5c0763ddb8e586476e1dd28312fd36f75c09e339eb9"
+          "sha256": "fa109f3db774ff496b420b506159e627fcd3367aae308d9bf4f22859ab3ac193"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-question.test.execution.json",
-          "sha256": "9f94796a64cb111366a28cc2f38f075938738a77aa208922ea4c2b8efc1dd22f"
+          "sha256": "2f70370b539c60965ea8b5e8fc43d38dc360dca9abd20902fa157a4f8904d35f"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
-          "sha256": "bdff106bdbcd201b2bfa459d0994bb951a858cd94b14a6c18d0a0fea53c592cc"
+          "sha256": "52d4805b425a4777a4911d76eacc82049d62f5848efe87633e5c9cd5c68ae460"
         }
       ],
       "candidateEvidence": [],
@@ -3132,13 +3132,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "a2436e667ad50c7895a6fadd2a068c6bdecf57a8a3bf8ce763b5087cc68f30b1"
+          "sha256": "f4a950963a05cfeb469d53db538c8ecc70dd99322de952a449bc5197a3a3ed26"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-child-publications.test.execution.json",
-          "sha256": "b4caf44977b39a59306f7f02e7e7050fa008c3b0483698bd36c08918bec3309c"
+          "sha256": "fd6b8f193123cbb332ece5e56d6d5a726eea8476cebceb624ca75a85479e2c3c"
         }
       ],
       "candidateEvidence": [],
@@ -3181,19 +3181,19 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-children.test.execution.json",
-          "sha256": "0cadd96e62cc950c43efe513115e42445579fa9963b658b3a4fd93cc09974173"
+          "sha256": "7f7dd1cf0ea976700fdda14be0585c8c006817dcba2cabd825c7cbe58aef64bf"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
-          "sha256": "bdff106bdbcd201b2bfa459d0994bb951a858cd94b14a6c18d0a0fea53c592cc"
+          "sha256": "52d4805b425a4777a4911d76eacc82049d62f5848efe87633e5c9cd5c68ae460"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-child-publications.test.execution.json",
-          "sha256": "b4caf44977b39a59306f7f02e7e7050fa008c3b0483698bd36c08918bec3309c"
+          "sha256": "fd6b8f193123cbb332ece5e56d6d5a726eea8476cebceb624ca75a85479e2c3c"
         }
       ],
       "candidateEvidence": [],
@@ -3238,13 +3238,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "a2436e667ad50c7895a6fadd2a068c6bdecf57a8a3bf8ce763b5087cc68f30b1"
+          "sha256": "f4a950963a05cfeb469d53db538c8ecc70dd99322de952a449bc5197a3a3ed26"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+          "sha256": "b4bedb756bba62296468da2004bd3f2e521a97ae9f5a5165266eeb47f2a49147"
         }
       ],
       "candidateEvidence": [],
@@ -3282,7 +3282,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-computeruse.test.execution.json",
-          "sha256": "45bdd86fae01bd97d3ec5a3bbf19c0c30b098799a741694f45fdd139c83053ee"
+          "sha256": "93ed072e7b48cd6ba5368ef02f62cfdd82555636bdddbd9b610dd1f6663bd802"
         }
       ],
       "candidateEvidence": []
@@ -3315,13 +3315,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "a2436e667ad50c7895a6fadd2a068c6bdecf57a8a3bf8ce763b5087cc68f30b1"
+          "sha256": "f4a950963a05cfeb469d53db538c8ecc70dd99322de952a449bc5197a3a3ed26"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
-          "sha256": "5aa490aa92c41883668176a3ec5372409938e6dda9f6766f57c9817d7d43c990"
+          "sha256": "2c22a251ed1463a767621507e01fded5ea03fdba32ecdc638ba2aec3db5ef8ae"
         }
       ],
       "candidateEvidence": [],
@@ -3404,25 +3404,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__claude-stream-driver.test.execution.json",
-          "sha256": "9619d4e5032a87525fb952229b665ce8adf44ae52add3d4fdeae41b751ec907a"
+          "sha256": "c68b2c2bb564608e1874021ee44ea8db3104861b54e0b6829cae61d56c018651"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-follow-up-register.test.execution.json",
-          "sha256": "91cbc7af39e61211dbc33f2f2937cce06c04f97f49458d86fd9f2de93f9bc4f3"
+          "sha256": "6757f85a24545b99a1b8ca685dedd7ebc145da5b475422959ae875ec2ff4f6fc"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__harness-status-model.test.execution.json",
-          "sha256": "5acc971be1510083fb45c3de888d0cc4e2bfad2ccd0576cc8dbdf6a8f77dfa70"
+          "sha256": "a286ad13940d9acaaeda63c4ef008f2eb606de18e8bafb1778e20184b464e34b"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__history-all-sessions.test.execution.json",
-          "sha256": "df898ff8d67e2c7b856f9a54f3c6b76f1b3e59155d5e97fb5266f005d0f0a597"
+          "sha256": "d02d57cb5d2bca5b2e2b26bf822e3d357cfa5da1c00384fe629f4eaeb941123d"
         }
       ],
       "candidateEvidence": [],
@@ -3523,7 +3523,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__harness-status-model.test.execution.json",
-          "sha256": "5acc971be1510083fb45c3de888d0cc4e2bfad2ccd0576cc8dbdf6a8f77dfa70"
+          "sha256": "a286ad13940d9acaaeda63c4ef008f2eb606de18e8bafb1778e20184b464e34b"
         }
       ],
       "candidateEvidence": []
@@ -3568,25 +3568,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__pi-device-relay.test.execution.json",
-          "sha256": "03731b5251102ac13d86838eee054b99aecf5fdf26751d7ba4410c23fd8cbf25"
+          "sha256": "24c211ae063f3a1ce264c9c09cc704e0d35dff317da233edfc0bcca25f9f3aab"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-session.test.execution.json",
-          "sha256": "c552ad0b27380029aaabf02ef616be7bfa7e3fc29d9f5d44ddb3e8681e4f0d66"
+          "sha256": "e4a7276512a839b8978982e4e9cd7ed66bbbe68382665097c950e149de86e95d"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__mutations-audience.test.execution.json",
-          "sha256": "8135158e7ee9cdb563c5ddf373b774ffcfb92ddbe8f4d0d817b971a49bed59bf"
+          "sha256": "1bc30122f5686cdf84d4f30350e724f34bbfff95d7ca7e0f0a8c52979f4244b2"
         }
       ],
       "candidateEvidence": [],
@@ -3629,13 +3629,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__events-audience.test.execution.json",
-          "sha256": "4b1186864765ee1b646e1a6fd26f068236f9aac292fdedc482fb1d2223769043"
+          "sha256": "9d8713397ed295f3b5fc974e33d72762868fff77deef9ec1c8f2b5dce68f7348"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+          "sha256": "b4bedb756bba62296468da2004bd3f2e521a97ae9f5a5165266eeb47f2a49147"
         }
       ],
       "candidateEvidence": [],
@@ -3667,14 +3667,14 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__harness-status-model.test.execution.json",
-          "sha256": "5acc971be1510083fb45c3de888d0cc4e2bfad2ccd0576cc8dbdf6a8f77dfa70"
+          "sha256": "a286ad13940d9acaaeda63c4ef008f2eb606de18e8bafb1778e20184b464e34b"
         }
       ],
       "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
-          "path": "scripts/audit-a11y-dev-view.mjs"
+          "path": "scripts/e2e/audit-a11y-dev-view.ts"
         }
       ]
     },
@@ -3701,7 +3701,7 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         }
       ],
       "candidateEvidence": [],
@@ -3772,37 +3772,37 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__workspace-local-data.test.execution.json",
-          "sha256": "1d4484d7e2cfb40cca87a29c572401688a8d754b52f22f1f1130fed57c725904"
+          "sha256": "c999d982b22b16ec50ed7bcb272677c1151f71a0455dc5ff1020ca2e6b8ea0e4"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__portable-export-authenticated-path.test.execution.json",
-          "sha256": "d92d67e56e9dab8bf5f241f9f425fd616a7b5ad5cd98b3637c9d49c16638ce78"
+          "sha256": "ad7526d91d7926a2d603afd65ea41ac548c14daa8d192e7af2be19b0ebbb0915"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__workspace-deletion.test.execution.json",
-          "sha256": "58f34d7e8ff4e07d8738a491ac51c5ec61e1a4ef249fa7d1a1e6559d509497f9"
+          "sha256": "5b428db24b3976bd8a38e60eef3a84433d17794a935c78c51bce9179064bfbf6"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__portable-export-sealed-residency.test.execution.json",
-          "sha256": "daba7eb379322f2db185761300e245a44edaa44214ddcef658e760730d2da666"
+          "sha256": "6470aedc301cacc76369b9174df3a39ae9b5f6a1f38d56c6eac7ccb435c7e1c9"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__portable-export-content.test.execution.json",
-          "sha256": "7d7e28b7b27dea76725b38072fa660e23a3a4a09e22be02fef30d6e232a88ca9"
+          "sha256": "c9ef07bbdc89d3bd95ab4957e18b00f7bc32c6e65b3d1bec189bc1fed634d17b"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__retention-policy.test.execution.json",
-          "sha256": "dbf26f3c8797847269694468722bc7dcc9a30a281959e0661db9e27211e38292"
+          "sha256": "bc7bb184fe7b6b3a054538b6badf2bc2d6488aead40ec24c321564988c1d441d"
         }
       ],
       "candidateEvidence": [],
@@ -3923,13 +3923,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-product-reader.test.execution.json",
-          "sha256": "f36b45240b8df71477f76195a8918122985b62dc139f241140142da4242e79f2"
+          "sha256": "32f477d3353adafb5656b86065c680607670ff8e67e2e877456201d3c91b014f"
         }
       ],
       "candidateEvidence": [],
@@ -4000,25 +4000,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-historical.test.execution.json",
-          "sha256": "5ffd3bf07e486a55b8c5fa28c5833a66a357a420b7f51123c185d83a68aca998"
+          "sha256": "a93aec5cf278b907e8d3c715f35e1497c69d0e0f76f2a674c4949df57483e55b"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
-          "sha256": "5aa490aa92c41883668176a3ec5372409938e6dda9f6766f57c9817d7d43c990"
+          "sha256": "2c22a251ed1463a767621507e01fded5ea03fdba32ecdc638ba2aec3db5ef8ae"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__migration-snapshot-domains.test.execution.json",
-          "sha256": "4e7abee2647764ad8625937bd88f79fcdd2947f80339d5998141bad5c4db27d7"
+          "sha256": "7d10c06c14a3aab5680f0c08dcf0fcb737f6d0b4168daabb908f01e30a158fde"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__migration-snapshot-comparator.test.execution.json",
-          "sha256": "52c2afa53a8e625294017ab051f1245a41ce71a011b4660dfe2503af8b7e6f34"
+          "sha256": "12017605a54f557e80947a9167c155c734f877413761e8ca784e3cc6e3dc87ab"
         }
       ],
       "candidateEvidence": [],
@@ -4138,13 +4138,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-historical.test.execution.json",
-          "sha256": "5ffd3bf07e486a55b8c5fa28c5833a66a357a420b7f51123c185d83a68aca998"
+          "sha256": "a93aec5cf278b907e8d3c715f35e1497c69d0e0f76f2a674c4949df57483e55b"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
-          "sha256": "5aa490aa92c41883668176a3ec5372409938e6dda9f6766f57c9817d7d43c990"
+          "sha256": "2c22a251ed1463a767621507e01fded5ea03fdba32ecdc638ba2aec3db5ef8ae"
         }
       ],
       "candidateEvidence": [],
@@ -4180,13 +4180,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-historical.test.execution.json",
-          "sha256": "5ffd3bf07e486a55b8c5fa28c5833a66a357a420b7f51123c185d83a68aca998"
+          "sha256": "a93aec5cf278b907e8d3c715f35e1497c69d0e0f76f2a674c4949df57483e55b"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turns-recent.test.execution.json",
-          "sha256": "bf04d59ae45e2549d6c3e8b6988246a30cd2c678b52f394d69389b5479e7be06"
+          "sha256": "4605a516c96dc841fe569d62998c229b8b41b583aba160bebbdde95beb0a4089"
         }
       ],
       "candidateEvidence": []
@@ -4278,37 +4278,37 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
-          "sha256": "b1fbb09fbf6835a0e53e68ea8ba09377b1e883b97ad07f380b924fb6722074b8"
+          "sha256": "f900d764c7b69e528035dc51a23418ab93de6aba271ed83a98e4c72d549fc8f7"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
-          "sha256": "bdff106bdbcd201b2bfa459d0994bb951a858cd94b14a6c18d0a0fea53c592cc"
+          "sha256": "52d4805b425a4777a4911d76eacc82049d62f5848efe87633e5c9cd5c68ae460"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-setup-blocked-independence.test.execution.json",
-          "sha256": "65825ed95b7fd11cce1d8510ad61d4429eaa98de9c8669b31bd101404bf72830"
+          "sha256": "15feaad61130304d9bc5cbbfe5e63d1356e8036c9d6bcad818a8989eed97e0a1"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-state.test.execution.json",
-          "sha256": "4b8aa9c37e4ac7d0d411dd20e5d24a3526bf1731a7207e942a1adacc2f0310d5"
+          "sha256": "660883473535d400a42cca04cf5f4fecd62dec9b8236dfc2a2c327355d6420bd"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+          "sha256": "b4bedb756bba62296468da2004bd3f2e521a97ae9f5a5165266eeb47f2a49147"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
-          "sha256": "755bb0871abd9e8467a7325ed7f19fd9dbd6eac7a66f2f27439f63719d17d845"
+          "sha256": "90c4d29539e10c150ef71e38a60089928309ca7bba13f623aa6f2172e422ddd4"
         }
       ],
       "candidateEvidence": [],
@@ -4406,13 +4406,13 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__desktop-workspace-deletion.test.execution.json",
-          "sha256": "c9852b07da9433a49346713606b6a2e88cc139fcc19c17dca9c109efc83d1ec4"
+          "sha256": "d848de17b82eda0079c8e7c91ce54c91bc58296b1acd0800aa7a8e9500e22888"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__workspace-deletion.test.execution.json",
-          "sha256": "58f34d7e8ff4e07d8738a491ac51c5ec61e1a4ef249fa7d1a1e6559d509497f9"
+          "sha256": "5b428db24b3976bd8a38e60eef3a84433d17794a935c78c51bce9179064bfbf6"
         }
       ],
       "candidateEvidence": [],
@@ -4506,31 +4506,31 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__pi-device-relay.test.execution.json",
-          "sha256": "03731b5251102ac13d86838eee054b99aecf5fdf26751d7ba4410c23fd8cbf25"
+          "sha256": "24c211ae063f3a1ce264c9c09cc704e0d35dff317da233edfc0bcca25f9f3aab"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__machine-lead-turns.test.execution.json",
-          "sha256": "c1d9402e0b09ffe8fe9b957d186098cde763bc406d606c0774bd60f91c8899e7"
+          "sha256": "452d72a8bda458f1aa81e3e47f637644941aa1bc75220dcfde6a0b3c7ea00821"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-session.test.execution.json",
-          "sha256": "c552ad0b27380029aaabf02ef616be7bfa7e3fc29d9f5d44ddb3e8681e4f0d66"
+          "sha256": "e4a7276512a839b8978982e4e9cd7ed66bbbe68382665097c950e149de86e95d"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
-          "sha256": "5aa490aa92c41883668176a3ec5372409938e6dda9f6766f57c9817d7d43c990"
+          "sha256": "2c22a251ed1463a767621507e01fded5ea03fdba32ecdc638ba2aec3db5ef8ae"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__portable-export-sealed-residency.test.execution.json",
-          "sha256": "daba7eb379322f2db185761300e245a44edaa44214ddcef658e760730d2da666"
+          "sha256": "6470aedc301cacc76369b9174df3a39ae9b5f6a1f38d56c6eac7ccb435c7e1c9"
         }
       ],
       "candidateEvidence": [],
@@ -4546,10 +4546,9 @@
       "coverage": "partial",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Desktop dev-runtime consent and deny policy are enforced before effect; a changed harness configuration gains no new MCP, shell or network tool; Claude spawns with --setting-sources \"\" and --strict-mcp-config, so the person's hooks and MCP servers load only after a per-workspace opt-in (adea#262), and project MCP servers only in a folder Claude itself trusts. Pi-host tool authority is tested in control-plane: authority cannot create an approval, a pending approval cannot reach an effect, and revocation denies every guarded boundary. Lead decision 2026-11-29 (for the owner): MVP scope is that a harness Adea launches picks up none of the person's own hooks or MCP config unless Adea passes it; Claude is proven, and OpenCode and Codex each need a test that launches them with a planted user hook and MCP config and shows it is not loaded, confirmed live on the Mac. Both leaked at the pin and are fixed by adea !755, whose tests (apps/desktop/tests/harness-native-config-isolation.test.ts, and the real-binary harness-native-config-isolation.real.test.ts) are not at the pin."
+        "note": "Desktop dev-runtime consent and deny policy are enforced before effect; a changed harness configuration gains no new MCP, shell or network tool; Claude spawns with --setting-sources \"\" and --strict-mcp-config, so the person's hooks and MCP servers load only after a per-workspace opt-in (adea#262), and project MCP servers only in a folder Claude itself trusts. Pi-host tool authority is tested in control-plane: authority cannot create an approval, a pending approval cannot reach an effect, and revocation denies every guarded boundary. Lead decision 2026-11-29 (for the owner): MVP scope is that a harness Adea launches picks up none of the person's own hooks or MCP config unless Adea passes it; Claude is proven, and OpenCode and Codex each need a test that launches them with a planted user hook and MCP config and shows it is not loaded, confirmed live on the Mac. adea !755 fixed the leak in both. Its stand-in tests (apps/desktop/tests/harness-native-config-isolation.test.ts) are receipted here; its real-binary tests (harness-native-config-isolation.real.test.ts) need the codex and opencode binaries, so they have no receipt."
       },
       "gaps": [
-        "OpenCode and Codex isolation (adea !755: each launch turns off the person's own hooks, plugins, notify program and MCP servers, fail closed) is after the pin; its tests become receipts at the next re-pin",
         "the live Mac check that Codex and OpenCode launched from the app run no planted user or project hook, plugin or MCP server is queued with the S1 device run"
       ],
       "repoEvidence": [
@@ -4611,37 +4610,85 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__acp-stdio-tool-consent.test.execution.json",
-          "sha256": "087b1c41a05bc696ad239cb82f25549c48581e9065516679519dba74fdaebb56"
+          "sha256": "c9e06c28c0e620f83f7111403b01785bdd76ea6a95081ee912c1fd17ee0c360a"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__claude-stream-driver.test.execution.json",
-          "sha256": "9619d4e5032a87525fb952229b665ce8adf44ae52add3d4fdeae41b751ec907a"
+          "sha256": "c68b2c2bb564608e1874021ee44ea8db3104861b54e0b6829cae61d56c018651"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-computeruse.test.execution.json",
-          "sha256": "45bdd86fae01bd97d3ec5a3bbf19c0c30b098799a741694f45fdd139c83053ee"
+          "sha256": "93ed072e7b48cd6ba5368ef02f62cfdd82555636bdddbd9b610dd1f6663bd802"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-deny-policy.test.execution.json",
-          "sha256": "29e09aa1b504982c473e91299d0a04f5c27deea5d82558dd9d4962e87e98752d"
+          "sha256": "9454c0a2d0b7eef8113280f9ffaef6e5d0bbbc00060d5989abca634d109f1ea5"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-follow-up-register.test.execution.json",
-          "sha256": "91cbc7af39e61211dbc33f2f2937cce06c04f97f49458d86fd9f2de93f9bc4f3"
+          "sha256": "6757f85a24545b99a1b8ca685dedd7ebc145da5b475422959ae875ec2ff4f6fc"
         },
         {
           "kind": "execution-reference",
           "repository": "control-plane",
           "path": "docs/plans/m18-evidence-runs/control-plane__apps__control-api__src__pi-durable__current-tool-authority.test.execution.json",
-          "sha256": "9d43d10493c0f7628d4b551a0254e7707e6e8fbc63863f313a5a0bb0186c0c4e"
+          "sha256": "b512eadde66d2f8384d0bb176dc2ea231941b15895ae7bf94de6b84283afd2c1"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/harness-native-config-isolation.test.ts",
+          "name": "a codex launch lists its MCP servers in the session folder and turns each one off"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/harness-native-config-isolation.test.ts",
+          "name": "an opencode launch runs pure and disables every MCP server it resolves for the folder"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/harness-native-config-isolation.test.ts",
+          "name": "a listing that fails, cannot be parsed or throws refuses the launch rather than starting it with the servers on"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/harness-native-config-isolation.test.ts",
+          "name": "opencode started over ACP runs pure, with the planted user and project MCP servers disabled"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/harness-native-config-isolation.test.ts",
+          "name": "codex launched in a terminal gets the flags that turn off hooks, plugins, notify and the planted MCP servers"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/harness-native-config-isolation.test.ts",
+          "name": "opencode launched in a terminal runs pure with the planted MCP servers disabled"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/harness-native-config-isolation.test.ts",
+          "name": "a terminal launch whose MCP servers cannot be read starts nothing"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__harness-native-config-isolation.test.execution.json",
+          "sha256": "75e4b739b4db1027bdd72d2c77bdc2ff0935493930a9b34ef3484c1130eb6f32"
         }
       ],
       "candidateEvidence": [],
@@ -4736,55 +4783,55 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-deny-policy.test.execution.json",
-          "sha256": "29e09aa1b504982c473e91299d0a04f5c27deea5d82558dd9d4962e87e98752d"
+          "sha256": "9454c0a2d0b7eef8113280f9ffaef6e5d0bbbc00060d5989abca634d109f1ea5"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
-          "sha256": "6e2cb2288554aae9fcdb55029997adaed81cf816115097132511e38fb1027a5b"
+          "sha256": "f3c33ff40466c42f3a8ef7a1106c15bd1405602034ac72d9c235673e68c3ba43"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__workspace-local-data.test.execution.json",
-          "sha256": "1d4484d7e2cfb40cca87a29c572401688a8d754b52f22f1f1130fed57c725904"
+          "sha256": "c999d982b22b16ec50ed7bcb272677c1151f71a0455dc5ff1020ca2e6b8ea0e4"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__portable-export-authenticated-path.test.execution.json",
-          "sha256": "d92d67e56e9dab8bf5f241f9f425fd616a7b5ad5cd98b3637c9d49c16638ce78"
+          "sha256": "ad7526d91d7926a2d603afd65ea41ac548c14daa8d192e7af2be19b0ebbb0915"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__vps-provider-key-canary.test.execution.json",
-          "sha256": "e78fd56198cab2b59d5336435bc08d9ec8771fd63b6ae9a1e281b95980ece702"
+          "sha256": "2cc8d6a517954eb15fa20ab5e47468e8cc2d910ead7d1fab7bbd0f03a96d1632"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-session.test.execution.json",
-          "sha256": "c552ad0b27380029aaabf02ef616be7bfa7e3fc29d9f5d44ddb3e8681e4f0d66"
+          "sha256": "e4a7276512a839b8978982e4e9cd7ed66bbbe68382665097c950e149de86e95d"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__server-credential-residency.test.execution.json",
-          "sha256": "4df3d9b3b3d863ff9f455e0468b3df5c16bbb0ad7ea54f37dba4fcfcc9289482"
+          "sha256": "ce3dab6efbccd70e01c92ef78f24d813e6238ff8a06a0e44fe46242863a5fa87"
         },
         {
           "kind": "execution-reference",
           "repository": "control-plane",
           "path": "docs/plans/m18-evidence-runs/control-plane__packages__pi-durable-adapter__src__journal-secret-canary.test.execution.json",
-          "sha256": "99e2bae403069a74ec86ae75a6c54aadeda534a8c5a3bd408b9b2cd49ead72a5"
+          "sha256": "235f7d2ede193bc5f9e766e1aeeddd2ae10a1e765c728b89dbfe0b7c08a16379"
         },
         {
           "kind": "execution-reference",
           "repository": "control-plane",
           "path": "docs/plans/m18-evidence-runs/control-plane__apps__control-api__src__pi-durable__lead-preparation.test.execution.json",
-          "sha256": "d813101586c5e1d5d042994287b1ba9d13d7682a141b544620f31315700df1d8"
+          "sha256": "4881f35cde4777c6fba4877a4ae796ebc73f17a641f86080f0758a2cd0647239"
         }
       ],
       "candidateEvidence": [],
@@ -4984,49 +5031,49 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device-local-credentials.test.execution.json",
-          "sha256": "4d4a6e1d3e8c3217c830121db8f97821a96882090d01cc57a446def6faf7def8"
+          "sha256": "fe4fc2a3c9217d5e5bd0eec58afbed1db63dffb8876272ed5e8336b87eca0cde"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__model-connections.test.execution.json",
-          "sha256": "c19b37910d583bd3ece87583f56927fa48f7df7150ba149c684e61cec01d5632"
+          "sha256": "98309d7559103ba90c3e713524320bffddcb01279eef06d1cafc9955198213d2"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-events.test.execution.json",
-          "sha256": "c19b5f1fdfea15f01b69e5c0763ddb8e586476e1dd28312fd36f75c09e339eb9"
+          "sha256": "fa109f3db774ff496b420b506159e627fcd3367aae308d9bf4f22859ab3ac193"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
-          "sha256": "bdff106bdbcd201b2bfa459d0994bb951a858cd94b14a6c18d0a0fea53c592cc"
+          "sha256": "52d4805b425a4777a4911d76eacc82049d62f5848efe87633e5c9cd5c68ae460"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
-          "sha256": "127d786efda3677c77b514b8ca876930f3a1be271cbfa845a157dba808a19ec2"
+          "sha256": "c5cb6bed17a9c36e0ab7a7b895dad181a9d4d62c1d08560027b16ec56b8849ea"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__direct-session-model.test.execution.json",
-          "sha256": "480189a1d41aab6545c271d2876ca17a6fe7eaa13db834294cf49bc6f20ce22a"
+          "sha256": "0e12b50fcbe3c479d91ffa307439b3cd4229ad16e34140c44c854bb61c4d4c36"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-state.test.execution.json",
-          "sha256": "4b8aa9c37e4ac7d0d411dd20e5d24a3526bf1731a7207e942a1adacc2f0310d5"
+          "sha256": "660883473535d400a42cca04cf5f4fecd62dec9b8236dfc2a2c327355d6420bd"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-events.test.execution.json",
-          "sha256": "c85aeebceb31a9ff4a23e5fe58f1b9a9da0a19a740f43d228f288d5b2b4d9ccf"
+          "sha256": "c5f54f4307c1c4646ce9f37b14a0b1653d5f645889a566f6a02b0893d1ac9488"
         }
       ],
       "candidateEvidence": [],
@@ -5081,25 +5128,25 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "a2436e667ad50c7895a6fadd2a068c6bdecf57a8a3bf8ce763b5087cc68f30b1"
+          "sha256": "f4a950963a05cfeb469d53db538c8ecc70dd99322de952a449bc5197a3a3ed26"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
-          "sha256": "127d786efda3677c77b514b8ca876930f3a1be271cbfa845a157dba808a19ec2"
+          "sha256": "c5cb6bed17a9c36e0ab7a7b895dad181a9d4d62c1d08560027b16ec56b8849ea"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__direct-session-model.test.execution.json",
-          "sha256": "480189a1d41aab6545c271d2876ca17a6fe7eaa13db834294cf49bc6f20ce22a"
+          "sha256": "0e12b50fcbe3c479d91ffa307439b3cd4229ad16e34140c44c854bb61c4d4c36"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+          "sha256": "b4bedb756bba62296468da2004bd3f2e521a97ae9f5a5165266eeb47f2a49147"
         }
       ],
       "candidateEvidence": [],
