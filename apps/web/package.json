@@ -8,7 +8,7 @@
     "build:cloudflare": "bun run --cwd ../.. build:cloudflare",
     "build:e2e": "node start/build-e2e.ts",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
-    "deploy": "bun run build:cloudflare && cf-wrangler build && cf deploy --prebuilt",
+    "deploy": "bun run build:cloudflare && cf-wrangler build && cf deploy --prebuilt --message \"octy-web@$(git describe --always --dirty --abbrev=40 --exclude '*')\"",
     "desktop:build": "bun ../../scripts/build/assets/sync-assets.ts && vite build --config vite.desktop.config.ts",
     "dev": "bun ../../scripts/build/assets/sync-assets.ts && vite",
     "desktop:live": "bun ../../scripts/build/assets/sync-assets.ts && vite --config vite.desktop.config.ts",

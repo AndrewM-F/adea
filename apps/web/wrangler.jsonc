@@ -60,6 +60,8 @@
     // Production Control Plane on Railway's private network, reached only through the
     // CONTROL_PLANE_API VPC service below. Mirrored in cloudflare.config.ts.
     "CONTROL_PLANE_ORIGIN": "http://control-planecontrol-api.railway.internal:8080",
+    // The release chain's readiness check signs for this workspace, which names no real one.
+    "CONTROL_PLANE_PROBE_WORKSPACE_ID": "wsp_00000000000000000000000000",
     // Per-request signer (ADR 0013, docs/control-plane-credentials.md). The
     // issuer must equal the Control Plane's CONTROL_PLANE_SERVICE_AUTH_ISSUER.
     "CONTROL_PLANE_SIGNING_KEY_ID": "octy-web-signer-2026-10-30",

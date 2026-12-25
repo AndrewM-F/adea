@@ -18,6 +18,8 @@ const controlPlaneStore = 'b3a1b4e8427a4d23ac7925cc18a7a2ac'
 /** The Workers VPC service `octy-control-api`: control-api's private host and port on Railway. */
 export const CONTROL_PLANE_VPC_SERVICE_ID = '01a28981-6a63-7a33-b74c-9c876d9e2829'
 export const CONTROL_PLANE_PRIVATE_ORIGIN = 'http://control-planecontrol-api.railway.internal:8080'
+/** Names no real workspace: the release chain's readiness check signs for this one only. */
+const CONTROL_PLANE_PROBE_WORKSPACE_ID = 'wsp_00000000000000000000000000'
 
 // A Preview build is evaluated with `ctx.isPreview` (cf-wrangler build --mode
 // preview with CLOUDFLARE_PREVIEW_BUILD=true). Nothing below swaps bindings by
@@ -160,6 +162,9 @@ export function productionEnv() {
     // the binding a plain-HTTP origin fails closed. Mirrored in wrangler.jsonc.
     CONTROL_PLANE_ORIGIN: bindings.text(CONTROL_PLANE_PRIVATE_ORIGIN),
     CONTROL_PLANE_API: bindings.vpcService({ id: CONTROL_PLANE_VPC_SERVICE_ID }),
+    // The release chain's readiness check (src/server/production-private-probe.ts). Mirrored in
+    // wrangler.jsonc.
+    CONTROL_PLANE_PROBE_WORKSPACE_ID: bindings.text(CONTROL_PLANE_PROBE_WORKSPACE_ID),
     // Per-request signer (ADR 0013, docs/control-plane-credentials.md).
     // The issuer must equal the Control Plane's
     // CONTROL_PLANE_SERVICE_AUTH_ISSUER. Mirrored in wrangler.jsonc.
