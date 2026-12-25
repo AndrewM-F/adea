@@ -37,10 +37,10 @@ means unbounded.
 
 ## Project naming
 
-The New Project dialog limits names to 80 characters, matching local and hosted
-project metadata validation. It validates submission before invoking the host,
-retaining an invalid draft with an inline error instead of treating it as a
-workspace connectivity failure and opening the folder-only fallback.
+The Add project palette (`packages/dev-view/src/sidebar/project-picker.tsx`)
+names a project after what was picked, or after the typed name for New project.
+It trims the name to 80 characters before it calls the host. A source with no
+usable name is refused inline.
 
 ## Pi host public-envelope version
 
@@ -669,6 +669,17 @@ type DevCapability =
   | 'dev.resources.stop'
   | 'dev.resources.stopForeign'
   | 'dev.cleanup.approve'
+  | 'dev.computeruse.control'
+  | 'dev.computeruse.read'
+  | 'dev.gitlab.read'
+  | 'dev.gitlab.write'
+  | 'dev.harness.manage'
+  | 'dev.harness.read'
+  | 'dev.machine.manage'
+  | 'dev.machine.read'
+  | 'dev.machine.write'
+  | 'dev.memory.propose'
+  | 'dev.resources.janitor'
   | 'dev.appearance.read'
   | 'dev.appLibrary.manage'
 
@@ -690,6 +701,7 @@ type Project = {
   defaultBaseRef?: string
   bootstrapWorkflowId?: string
   defaultHarnessId?: string
+  executionMode?: 'local' | 'worktree' | 'sandbox' // overrides the machine's default
   lifecycle: ProjectState
   version: number
 }
@@ -734,7 +746,6 @@ type Worktree = {
   projectId: string
   canonicalRoot: string
   rootIdentity: FileIdentity
-  gitDirIdentity?: FileIdentity
   provenance: 'adea' | 'external'
   branchRef?: string
   title?: string // local display title; workspace private, never leaves the device
@@ -903,7 +914,7 @@ type ProfilePolicy = {
 }
 
 // A CleanupJobRecord summarizes one cleanup attempt for listing and
-// rediscovery after a restart; the full CleanupPlan/CleanupResult records
+// rediscovery after a restart; the MutationPlan and CleanupResult replies
 // remain authoritative.
 type CleanupJobRecord = {
   id: string
@@ -947,7 +958,9 @@ type HarnessPreference = {
   default: boolean
   agentProfileId?: string
   modelId?: string
+  nativeSettings?: boolean
   version: number
+  rootDefault?: true
 }
 
 type HarnessRun = {
@@ -993,12 +1006,6 @@ type ProcessRecord = {
   processGroupIdentity?: string
   generation: number
   state: 'starting' | 'running' | 'stopping' | 'exited' | 'unknown'
-}
-
-type ResourceIdentity = {
-  kind: 'file' | 'repo' | 'process' | 'port' | 'sidecar' | 'browser_profile' | 'device'
-  value: string
-  observedAt: string
 }
 
 type PortRecord = {
@@ -1077,60 +1084,20 @@ type CleanupStepKind =
   | 'delete_branch'
   | 'prune_retained_data'
 
-type CleanupStep = {
-  id: string
-  kind: CleanupStepKind
-  targetId: string
-  expectedIdentity: string
-  expectedGeneration?: number
-  dependsOn: string[]
-}
-
+// `dev.worktree.cleanupPlan` answers a `MutationPlan` whose steps are cleanup
+// step kinds; the host keeps the observed facts and binds them by `digest`.
 type CleanupStepResult = {
-  stepId: string
-  state: 'pending' | 'running' | 'completed' | 'blocked' | 'failed' | 'rolled_back'
-  errorCode?: DevErrorCode
+  stepId: string // the CleanupStepKind
+  state: 'pending' | 'completed' | 'failed' | 'rolled_back' // a skipped step reads `pending`
+  message?: string
   observedAt: string
-}
-
-type CleanupRecovery = {
-  action: 'resume' | 'restore_from_quarantine' | 'manual'
-  nextStepId?: string
-  instructions?: string
-}
-
-type CleanupPlan = {
-  id: string
-  cleanupJobId: string
-  scope: Scope
-  worktreeId: string
-  worktreeGeneration: number
-  factVersions: Record<string, string>
-  blockers: CleanupBlocker[]
-  selectedOwnedResourceIds: string[]
-  steps: CleanupStep[]
-  digest: string
-  expiresAt: string
 }
 
 type CleanupResult = {
   cleanupJobId: string
-  state: CleanupJobState
+  state: 'completed' | 'partial' | 'blocked' | 'recovery_required'
   stepResults: CleanupStepResult[]
-  recovery?: CleanupRecovery
   observedAt: string
-}
-
-type PaneLease = {
-  id: string
-  scope: Scope
-  runtimeSessionId: string
-  paneId: string
-  resource: { kind: 'terminal' | 'editor' | 'browser' | 'device'; id: string }
-  resourceGeneration: number
-  state: 'active' | 'suspect' | 'released'
-  acquiredAt: string
-  heartbeatAt: string
 }
 
 type ArchiveRecord = {
@@ -1171,6 +1138,7 @@ type PaneLeaf = {
   id: string
   pane: 'terminal' | 'editor'
   resourceId?: string
+  title?: string // the name a person gave the pane, at most 80 characters
 }
 type PaneSplit = {
   kind: 'split'
@@ -1232,22 +1200,6 @@ type DevLayoutPreferencesV2 = {
   focusTargetId?: string // MUST identify a leaf in center, never a split node
 }
 
-type TaskProjection = {
-  taskId: string
-  runtimeSessionId: string
-  state:
-    | 'queued'
-    | 'running'
-    | 'awaiting_input'
-    | 'awaiting_approval'
-    | 'completed'
-    | 'failed'
-    | 'cancelled'
-  approvalIds: string[]
-  observedAt: string
-  version: number
-}
-
 type WorkspacePath = {
   worktreeId: string
   rootIdentity: FileIdentity
@@ -1265,7 +1217,7 @@ type ProjectMutableFields = Partial<
     Project,
     'preferredRuntimeNodeId' | 'defaultBaseRef' | 'bootstrapWorkflowId' | 'defaultHarnessId'
   >
->
+> & { executionMode?: Project['executionMode'] | null } // null clears the override
 type CapabilitySnapshot = {
   scope: Scope
   granted: DevCapability[]
@@ -1286,15 +1238,26 @@ type MutationPlan = {
     dependsOn: string[]
   }>
   blockers: CleanupBlocker[]
+  consequences?: Array<{ kind: string; blocking: boolean; detail: string }> // display only
   requiredApprovalIds: string[]
   digest: string
   expiresAt: string
 }
+type ProjectScanEntry = {
+  name: string
+  relativeDir: string
+  manifestPath: string
+  packageManager: 'npm' | 'pnpm' | 'yarn' | 'bun' | 'cargo' | 'pip' | 'poetry' | 'uv' | 'unknown'
+  languages: string[]
+  suggestedScripts: string[] // names only; the host never runs them
+  diagnostics: string[]
+}
 type ProjectScanPage = {
-  items: Project[]
-  nextCursor?: string
-  fingerprint: string
-  truncated: boolean
+  rootBookmarkId: string
+  items: ProjectScanEntry[]
+  partial: boolean
+  diagnostics: string[]
+  nextCursor?: string // binds the cached fingerprint
   observedAt: string
 }
 type RepoInspection = {
@@ -1350,6 +1313,7 @@ type ExternalOpenResult = {
   accepted: true
   path: WorkspacePath
   applicationLabel?: string
+  position?: { line: number; column: number }
 }
 
 type GitStatus = {
@@ -1397,11 +1361,15 @@ type GitCheckpoint = {
   label?: string
 }
 type GitPushResult = {
-  remoteName: string
+  repoId: string
+  worktreeId: string
   ref: string
-  beforeSha?: string
-  afterSha: string
-  forcedWithLease: boolean
+  remoteName: string
+  headSha: string
+  remoteSha: string
+  forced: boolean
+  upstreamSet: boolean
+  observedAt: string
 }
 
 type BrowserTarget = {
@@ -1440,6 +1408,14 @@ type BrowserInspection = {
   role?: string
   name?: string
   bounds?: { x: number; y: number; width: number; height: number }
+  element?: {
+    tag: string
+    elementId?: string
+    classes: string[]
+    selector: string
+    html: string
+    text: string
+  }
   observedAt: string
 }
 type BrowserDiagnostic = {
@@ -1501,23 +1477,30 @@ type DeviceCapabilityReport = {
   observedAt: string
 }
 
+// The GitHub DTOs also carry GitLab projects and merge requests.
 type GitHubAccount = {
-  id: string
+  provider: 'github' | 'gitlab'
   host: string
   login: string
-  scopes: string[]
+  name?: string
+  profileUrl?: string
+  avatarUrl?: string
   observedAt: string
 }
 type GitHubRepository = {
-  id: string
   repoId: string
+  provider: 'github' | 'gitlab'
   host: string
   owner: string
   name: string
+  fullName: string
   defaultBranch: string
-  permissions: string[]
-  generation: number
+  url: string
+  visibility: 'public' | 'private'
+  fork: boolean
+  freshness: 'fresh' | 'stale'
   observedAt: string
+  defaultBranchHead?: { sha: string; checks: GitHubCheckRollupState }
 }
 type GitHubIssue = {
   id: string
@@ -1526,8 +1509,7 @@ type GitHubIssue = {
   state: 'open' | 'closed'
   url: string
   labels: string[]
-  milestoneId?: string
-  generation: number
+  milestone?: string
   updatedAt: string
 }
 type GitHubMilestone = {
@@ -1535,39 +1517,55 @@ type GitHubMilestone = {
   number: number
   title: string
   state: 'open' | 'closed'
-  dueAt?: string
-  generation: number
-  updatedAt: string
+  dueOn?: string
+  openIssues: number
+  closedIssues: number
+  url: string
 }
 type GitHubCheck = {
   id: string
   name: string
-  state: 'queued' | 'running' | 'success' | 'failure' | 'cancelled' | 'neutral'
-  url?: string
-  generation: number
-  updatedAt: string
+  status: 'queued' | 'in_progress' | 'completed'
+  conclusion?:
+    | 'success'
+    | 'failure'
+    | 'neutral'
+    | 'cancelled'
+    | 'skipped'
+    | 'timed_out'
+    | 'action_required'
+    | 'stale'
+  title?: string
+  detailsUrl?: string
+  startedAt?: string
+  completedAt?: string
 }
-type GitHubPullRequestMutableFields = Partial<{
-  title: string
-  body: string
-  draft: boolean
-  baseRef: string
-}>
 type GitHubPullRequest = {
   id: string
-  number: number
   repoId: string
+  number: number
+  host: string
+  owner: string
+  repo: string
   title: string
-  body: string
+  body?: string
   state: 'open' | 'closed' | 'merged'
   draft: boolean
   headRef: string
   headSha: string
   baseRef: string
-  mergeable: 'yes' | 'no' | 'unknown'
+  baseSha: string
+  authorLogin?: string
   url: string
-  generation: number
+  mergeable: 'mergeable' | 'conflicting' | 'unknown'
+  reviewDecision?: 'approved' | 'changes_requested' | 'review_required'
+  aheadBehind?: GitHubAheadBehind
+  labels: string[]
+  version: number
   updatedAt: string
+  observedAt: string
+  reconciled?: boolean
+  headBranchDeleted?: boolean
 }
 
 type ResourceMetric = {
@@ -1668,6 +1666,7 @@ type MachineResourceSummary = {
     bytes: string
   }[] // display order, at most one entry per component
   adeaMemoryMeasure?: 'footprint' | 'resident' | 'mixed'
+  otherWorkspaceTerminals?: number
   cpuPercent?: number
   diskFreeBytes?: string
   diskTotalBytes?: string
@@ -1708,6 +1707,7 @@ type ResourcePreferencesInput = {
   }
   protectedExecutables: string[] // basenames or `prefix*`, no `/`, at most 32
   sampling: { visibleSeconds: number; backgroundSeconds: number }
+  janitorSearchFolders?: string[]
 }
 type ResourcePreferences = ResourcePreferencesInput & {
   version: number // optimistic-concurrency revision
@@ -1722,15 +1722,6 @@ type CleanupPolicyEvaluation = {
   blockers: CleanupBlocker[]
   evaluatedAt: string
   executesNothing: true
-}
-type TerminalCheckpoint = {
-  id: string
-  terminalId: string
-  generation: number
-  throughSequence: string
-  segmentSha256: string
-  byteLength: string
-  createdAt: string
 }
 type TerminalSearchMatch = {
   terminalId: string
@@ -2435,8 +2426,7 @@ the displayed text is the exact payload text. Attachments, context
 usage and test results are not drawn, because no producer supplies them. A checkpoint is a
 marker; it offers Restore (after a confirmation) only when its own payload says
 `restore.supported` and the host supplies `dev.session.restoreCheckpoint`, and a restore
-is reported only as the host's typed outcome; each is a separate backend dependency documented in
-`docs/evidence/chat-canvas-2026-10-15.md`.
+is reported only as the host's typed outcome.
 
 How much of a turn's work the canvas opens is the reader's output detail, a
 device preference per view (`chat-preferences.ts`: `agentDetail`, default
@@ -2703,7 +2693,8 @@ resolved fail-closed through the roots authority inside the host — a
 client-supplied path never reaches the register — and a second binding for the
 same bookmark is refused with `identity_mismatch` instead of silently
 duplicating. `dev.project.update` patches only binding fields (preferred
-runtime node, default base ref, bootstrap workflow, default harness); a `name`
+runtime node, default base ref, bootstrap workflow, default harness, execution
+mode); a `name`
 or `groupIds` key is an unknown key the body decoder refuses.
 `dev.project.unbind { projectId, expectedVersion }` (`dev.project.manage`,
 `project` resource binding) removes the binding record and publishes
@@ -2859,8 +2850,8 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
 - **Projects** come from the cloud project list (names and order, active
   lifecycle only), joined by project id with the register's local bindings
   (`DevWorkspaceProjection`); the host's names also feed `projectNames`. A
-  cloud project with no binding on this device renders as source `none` with
-  an "Add repository…" menu item; a binding with no cloud row is hidden and
+  cloud project with no binding on this device renders as source `none`, and
+  New session on it opens the Add project palette for its folder; a binding with no cloud row is hidden and
   logged once (`hiddenBindingIds`). The Dev selection resolves against the
   same list (`selectableDevProjects`): a hidden binding is never selected or
   recovered to, and a listed project with no binding is selectable with no
@@ -2918,11 +2909,10 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   variant. When two folders of a project hold the same repository (the same
   canonical git remote, `origin` first), each mark's hover adds "Also on" and
   the other machines. New session (the + on a row or over the tabs, ⌘N)
-  starts at once in that row's own folder: a folder on this computer other
+  starts at once in that row's own folder (a project with several folders also has "New session in"): a folder on this computer other
   than the first starts on its repository's checkout (worktrees off) or on a
   new worktree of it branched from its own checkout (worktrees on); a folder
-  on a machine opens as its row does and never starts on this computer. There
-  is no "Start in" list. The project row menu's "Add on another machine" picks
+  on a machine opens as its row does and never starts on this computer. The project row menu's "Add on another machine" picks
   This computer (the folder picker, then `dev.project.authorizeRoot` and
   `dev.project.folderAdd`) or Another machine (an approved folder there, or a
   path typed in the shared path field, whose typeahead lists folders inside
@@ -2986,10 +2976,8 @@ center terminal leaf keeps its mounted terminal (the leaf re-renders only when
 its scope, session, worktree or terminal changes) instead of re-attaching and
 replaying its scrollback. A leaf with no session starts
 one with `dev.session.create` on that worktree and selects it once the
-projection reloads. A project's "+" is "New worktree" (`dev.worktree.create`
-with an inline branch name, based on the binding's default base ref, else the
-checkout's branch) when it has a repository and "New session" otherwise, which
-first asks for a repository. Worktree menus offer Rename (`dev.worktree.rename`,
+projection reloads. A project's "+" is "New session"; a project with no folder on this
+device asks for one first. Worktree menus offer Rename (`dev.worktree.rename`,
 local title), Copy link (the leaf's Dev deep link), Open in Finder
 (`dev.files.openExternal` on the worktree root), Archive (`dev.worktree.archive`)
 and Delete (`dev.worktree.cleanupPlan`, then a destructive confirmation listing
@@ -3004,18 +2992,17 @@ window", which asks the host to show that
 session or project in a pop-out window
 ([desktop authentication](./desktop-auth.md#pop-out-windows-adea404)); Copy
 link leaves the pop-out's `adeaWindow` id out of the link. Project menus
-offer Rename (cloud project update), Project settings (the cloud name and, for
-a bound project, the repository registry), Add repository… (unbound projects;
-the import binds that project's id) and Archive/Delete (cloud archive or soft
-delete, then `dev.project.unbind` when bound — files are never touched). The
-active workspace header's "New project" names a cloud project and then offers
-the repository step. Mutations load on first use; refusals are shown inline
+offer Project settings, Task folders, Add on another machine, the checkout
+folder's actions, Mark all as read, Archive sessions and Remove project (cloud
+soft delete, then `dev.project.unbind` when bound; files are never touched).
+Share, Archive and Delete for the project are in Project settings. "Add
+project" opens the Add project palette. Mutations load on first use; refusals are shown inline
 and announced, never swallowed.
 
 The sidebar's shell is the published `@adea-ai/ui` `ContextualSidebar` and
 `PixelResizeHandle` composition, shared with the Agent/Virtual
 `AgentSidebar`: landmark "Workspace navigation", one stored width
-(`adea:workspace-sidebar-width`, 208–448px, owned by the one
+(`adea:workspace-sidebar-width`, 243 to 448px, owned by the one
 `@adea-ai/workspace-nav/sidebar-width` module) projected into the workspace
 frame, the archive shelf in the footer. Shared UI owns the responsive
 desktop/mobile shell, heading, scrolling and footer slots, collapse semantics,
@@ -3135,7 +3122,9 @@ destructive step; expiry is checked again before every step.
 
 ## Command envelope and authorization
 
-All privileged commands use a versioned authenticated channel:
+All privileged commands use a versioned authenticated channel. The operation
+list here is a selection; the [operation registry](./dev-runtime-operations.json)
+is the complete one:
 
 ```ts
 type DevOperation =
@@ -3448,6 +3437,7 @@ type DevStreamFrame =
       height: number
       keyframe: boolean
       bytes: Uint8Array
+      page?: BrowserVideoPage
     }
   | { type: 'input'; sequence: string; generation: number; bytes: Uint8Array }
   | {
@@ -3619,36 +3609,46 @@ reply also carries `windowSecret`, the key that renews its credential
 
 ## Command catalog
 
-Exact transport method names are stable once shipped. M12 begins with these
-families; adding a privileged command requires this spec, decoder, M10 policy,
+Exact transport method names are stable once shipped. These are the families;
+adding a privileged command requires this spec, decoder, M10 policy,
 audit classification, and deny-by-default tests in the same change.
 
-| Family                       | Required operations                                                                                                                                                                                                                                                                                                    |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dev.capability`             | `snapshot`                                                                                                                                                                                                                                                                                                             |
-| `dev.project`                | `list`, `get`, `import`, `clone`, `scan`, `create`, `update`, `archive`, `unbind`, `bookmarks`                                                                                                                                                                                                                         |
-| `dev.repo`                   | `list`, `inspect`, `refresh`, `authorize`, `adopt`, `remove`, `credentialRefs`                                                                                                                                                                                                                                         |
-| `dev.connections`            | `get`, `setGitHosting`, `setHarnessAccount`                                                                                                                                                                                                                                                                            |
-| `dev.worktree`               | `list`, `create`, `retryBootstrap`, `lease`, `releaseLease`, `mergePlan`, `mergeCommit`, `archive`, `unarchive`, `rename`, `diffSummary`, `cleanupPlan`, `cleanupCommit`, `cleanupResume`, `cleanupJobs`                                                                                                               |
-| `dev.action`                 | `list`, `approve`, `configure`, `run`, `cancel`, `runs`                                                                                                                                                                                                                                                                |
-| `dev.taskFolder`             | `plan`, `create`, `list`, `review`, `archive`, `removePreview`, `remove` (adea#401)                                                                                                                                                                                                                                    |
-| `dev.terminal`               | `create`, `attach`, `detach`, `input`, `resize`, `signal`, `terminate`, `search`, `list`, `shellProfiles`                                                                                                                                                                                                              |
-| `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `answerHarnessApproval`, `events`, `transferInput`, `archive`, `unarchive`, `sleep`, `wake`                                                                     |
-| `dev.sessionGroup`           | `list`, `put`, `delete`                                                                                                                                                                                                                                                                                                |
-| `dev.summary`                | `workspaces`                                                                                                                                                                                                                                                                                                           |
-| `dev.harness`                | `install`, `installStatus`, `acpConnect`, `acpConnections`, `acpClose`, `preferences`, `preferenceUpdate`, `preferenceReset`, `runStatus`, `runs`, `accountProfiles.list`, `accountProfiles.create`, `accountProfiles.delete`                                                                                          |
-| `dev.memory`                 | `propose`                                                                                                                                                                                                                                                                                                              |
-| `dev.files`                  | `list`, `stat`, `read`, `write`, `create`, `rename`, `delete`, `copy`, `search`, `openExternal`, `readStream`, `writeStream`, `renameOverwritePlan`, `renameOverwriteCommit`, `deleteTreePlan`, `deleteTreeCommit`, `copyTreePlan`, `copyTreeCommit`                                                                   |
-| `dev.git`                    | `status`, `history`, `diff`, `stage`, `unstage`, `discardPlan`, `discardCommit`, `commit`, `fetch`, `checkpoint`, `restorePlan`, `restoreCommit`                                                                                                                                                                       |
-| `dev.browser`                | `laneCreate`, `laneClose`, `lanes`, `attach`, `navigate`, `targets`, `viewport`, `screenshot`, `annotate`, `inspect`, `diagnostics`, `takeover`, `release`, `input`, `capture`, `cookieImportPlan`, `cookieImportCommit`, `cookieSources`, `cookieSourceDomains`, `profileReset`, `profilePolicies`                    |
-| `dev.computeruse`            | `capabilities`, `lanes`, `laneCreate`, `laneClose`, `consent`, `attach`, `input`, `takeover`, `release`                                                                                                                                                                                                                |
-| `dev.device`                 | `capabilities`, `list`, `sessions`, `start`, `attach`, `input`, `screenshot`, `stop`                                                                                                                                                                                                                                   |
-| `dev.github`                 | `account`, `repository`, `issues`, `milestones`, `pullRequest`, `pullRequests`, `checks`, `pushPlan`, `pushCommit`, `createPullRequest`, `updatePlan`, `updateCommit`, `mergePlan`, `mergeCommit`                                                                                                                      |
-| `dev.github` (collaboration) | `pullRequestSummaries`, `pullRequestSummary`, `timeline`, `commits`, `files`, `checkLog`, `labels`, `assignableUsers`, `branches`, `compare`, `comment`, `threadReply`, `threadResolve`, `metadataUpdate`, `submitReview`, `rerunFailedJobs`, `autoMergePlan`, `autoMergeCommit`, `syncBranchPlan`, `syncBranchCommit` |
-| `dev.resources`              | `snapshot`, `processes`, `ports`, `metrics`, `usage`, `stopPlan`, `stopCommit`, `retainedData`, `restartPlan`, `restartCommit`, `foreignStopPlan`, `foreignStopCommit`, `worktreeStorage`, `preferences`, `preferencesUpdate`                                                                                          |
-| `dev.cleanupPolicy`          | `list`, `createDraft`, `approve`, `disable`, `evaluate`                                                                                                                                                                                                                                                                |
-| `dev.appearance`             | client preference only; privileged host command only for capability snapshot                                                                                                                                                                                                                                           |
-| `dev.appLibrary`             | existing verified catalog/install-plan authority; no new dynamic-code command                                                                                                                                                                                                                                          |
+| Family                       | Required operations                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev.capability`             | `snapshot`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `dev.project`                | `list`, `get`, `import`, `clone`, `scan`, `create`, `update`, `archive`, `unbind`, `bookmarks`, `authorizeRoot`, `browse`, `createNew`, `folderAdd`, `folderList`, `folderRemove`                                                                                                                                                                                                                                                                                                               |
+| `dev.repo`                   | `list`, `inspect`, `refresh`, `authorize`, `adopt`, `remove`, `credentialRefs`                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `dev.connections`            | `get`, `setGitHosting`, `setHarnessAccount`                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `dev.worktree`               | `list`, `create`, `retryBootstrap`, `lease`, `releaseLease`, `mergePlan`, `mergeCommit`, `archive`, `unarchive`, `rename`, `diffSummary`, `cleanupPlan`, `cleanupCommit`, `cleanupResume`, `cleanupJobs`, `prepare`                                                                                                                                                                                                                                                                             |
+| `dev.action`                 | `list`, `approve`, `configure`, `run`, `cancel`, `runs`                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `dev.taskFolder`             | `plan`, `create`, `list`, `review`, `archive`, `removePreview`, `remove` (adea#401)                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `dev.terminal`               | `create`, `attach`, `detach`, `input`, `resize`, `signal`, `terminate`, `search`, `list`, `shellProfiles`, `pathComplete`                                                                                                                                                                                                                                                                                                                                                                       |
+| `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `answerHarnessApproval`, `events`, `transferInput`, `archive`, `unarchive`, `sleep`, `wake`, `attachRemote`, `delete`, `history`, `followUps`, `rename`, `restoreCheckpoint`, `steer`                                                                                                                                                    |
+| `dev.sessionGroup`           | `list`, `put`, `delete`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `dev.summary`                | `workspaces`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `dev.harness`                | `install`, `installStatus`, `acpConnect`, `acpConnections`, `acpClose`, `preferences`, `preferenceUpdate`, `preferenceReset`, `runStatus`, `runs`, `accountProfiles.list`, `accountProfiles.create`, `accountProfiles.delete`, `signIn`, `updateCheck`, `update`, `deviceDefault`, `deviceDefaultUpdate`, `inventory`, `inventoryRefresh`, `launchDefaults`, `launchDefaultsUpdate`                                                                                                             |
+| `dev.memory`                 | `propose`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `dev.files`                  | `list`, `stat`, `read`, `write`, `create`, `rename`, `delete`, `copy`, `search`, `openExternal`, `readStream`, `writeStream`, `renameOverwritePlan`, `renameOverwriteCommit`, `deleteTreePlan`, `deleteTreeCommit`, `copyTreePlan`, `copyTreeCommit`, `find`                                                                                                                                                                                                                                    |
+| `dev.git`                    | `status`, `history`, `diff`, `stage`, `unstage`, `discardPlan`, `discardCommit`, `commit`, `fetch`, `checkpoint`, `restorePlan`, `restoreCommit`, `checkpointPrune`, `hunkStagingCommit`, `hunkStagingPlan`, `pushCommit`, `pushPlan`, `watch`                                                                                                                                                                                                                                                  |
+| `dev.browser`                | `laneCreate`, `laneClose`, `lanes`, `attach`, `navigate`, `targets`, `viewport`, `screenshot`, `annotate`, `inspect`, `diagnostics`, `takeover`, `release`, `input`, `capture`, `cookieImportPlan`, `cookieImportCommit`, `cookieSources`, `cookieSourceDomains`, `profileReset`, `profilePolicies`                                                                                                                                                                                             |
+| `dev.computeruse`            | `capabilities`, `lanes`, `laneCreate`, `laneClose`, `consent`, `attach`, `input`, `takeover`, `release`                                                                                                                                                                                                                                                                                                                                                                                         |
+| `dev.device`                 | `capabilities`, `list`, `sessions`, `start`, `attach`, `input`, `screenshot`, `stop`                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `dev.github`                 | `account`, `repository`, `issues`, `milestones`, `pullRequest`, `pullRequests`, `checks`, `pushPlan`, `pushCommit`, `createPullRequest`, `updatePlan`, `updateCommit`, `mergePlan`, `mergeCommit`, `repositories`, `updateBranchCommit`, `updateBranchPlan`                                                                                                                                                                                                                                     |
+| `dev.github` (collaboration) | `pullRequestSummaries`, `pullRequestSummary`, `timeline`, `commits`, `files`, `checkLog`, `labels`, `assignableUsers`, `branches`, `compare`, `comment`, `threadReply`, `threadResolve`, `metadataUpdate`, `submitReview`, `rerunFailedJobs`, `autoMergePlan`, `autoMergeCommit`, `syncBranchPlan`, `syncBranchCommit`                                                                                                                                                                          |
+| `dev.resources`              | `snapshot`, `processes`, `ports`, `metrics`, `usage`, `stopPlan`, `stopCommit`, `retainedData`, `restartPlan`, `restartCommit`, `foreignStopPlan`, `foreignStopCommit`, `worktreeStorage`, `preferences`, `preferencesUpdate`, `janitorCommit`, `janitorMeasure`, `janitorPlan`, `janitorScan`                                                                                                                                                                                                  |
+| `dev.cleanupPolicy`          | `list`, `createDraft`, `approve`, `disable`, `evaluate`                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `dev.appearance`             | client preference only; privileged host command only for capability snapshot                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `dev.appLibrary`             | existing verified catalog/install-plan authority; no new dynamic-code command                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `dev.design`                 | `save`, `state`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `dev.gitbutler`              | `cancelInstall`, `install`, `openApp`, `setPreferences`, `status`                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `dev.gitlab`                 | `account`, `assignableUsers`, `autoMergeCommit`, `autoMergePlan`, `branches`, `checkLog`, `checks`, `comment`, `commits`, `compare`, `createPullRequest`, `files`, `labels`, `mergeCommit`, `mergePlan`, `metadataUpdate`, `pullRequest`, `pullRequestSummaries`, `pullRequestSummary`, `repositories`, `repository`, `rerunFailedJobs`, `submitReview`, `syncBranchCommit`, `syncBranchPlan`, `threadReply`, `threadResolve`, `timeline`, `updateCommit`, `updatePlan`                         |
+| `dev.machine`                | `add`, `askpassAnswer`, `askpassList`, `describe`, `directCheck`, `directList`, `directPair`, `directRemove`, `directUse`, `grantList`, `grantRevoke`, `adeaSetup`, `adeaService`, `grantSet`, `octyGet`, `octySet`, `linkList`, `nearby`, `fileList`, `fileRead`, `fileWrite`, `gitDiff`, `gitStatus`, `rootAdd`, `rootRemove`, `roots`, `harnesses`, `harnessLaunch`, `terminalCreate`, `list`, `reconnect`, `remove`, `rename`, `scanHostKeys`, `sshHosts`, `trustHostKey`, `trustKnownHost` |
+| `dev.peer`                   | `exec`, `list`, `placementPlan`, `placementStart`, `previewOpen`, `previewClose`, `projects`, `sessions`, `worktrees`                                                                                                                                                                                                                                                                                                                                                                           |
+| `dev.prerequisites`          | `cancel`, `defer`, `install`, `status`                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `dev.sandbox`                | `status`, `restart`, `gitIndex`, `saveFile`, `guest`                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `dev.skills`                 | `installed`, `inventory`, `search`, `preview`, `plan`, `apply`, `cancel`                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `dev.sync`                   | `list`, `now`, `set`                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `dev.usage`                  | `report`, `setEnabled`, `status`                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 `dev.appearance` and `dev.appLibrary` intentionally have no operation in this
 contract: `dev.capability.snapshot` is their only consumer — it reports each as
@@ -3657,26 +3657,34 @@ preference storage or the existing verified App Library surfaces accordingly.
 
 Capability/resource binding is deny-by-default:
 
-| Family        | Read operations                                                             | Mutation operations                                                                                                                                                                                                                    | Resource kind                                                       |
-| ------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| capability    | authenticated channel; no feature capability (this snapshot reports grants) | none                                                                                                                                                                                                                                   | no resource                                                         |
-| project       | `dev.project.read`                                                          | `dev.project.manage`                                                                                                                                                                                                                   | `project` except top-level list/create/import/clone                 |
-| repo          | `dev.repo.read`                                                             | `dev.repo.manage`                                                                                                                                                                                                                      | `repository`                                                        |
-| connections   | `dev.harness.read` + `dev.repo.read` (`get`)                                | git hosting `dev.repo.manage`; harness account `dev.harness.manage`                                                                                                                                                                    | no resource; optimistic `expectedVersion` on the binding document   |
-| worktree      | `dev.worktree.read`; `diffSummary` additionally `dev.git.read`              | `dev.worktree.manage`; cleanup additionally `dev.cleanup.approve`                                                                                                                                                                      | `worktree`; `diffSummary` none (ids in the body)                    |
-| terminal      | `dev.terminal.attach`                                                       | input requires `dev.terminal.input`; lifecycle/signal requires `dev.terminal.manage`                                                                                                                                                   | `terminal`                                                          |
-| session       | `dev.session.read`                                                          | harness lifecycle/input transfer requires `dev.session.manage`                                                                                                                                                                         | `runtime_session`                                                   |
-| summary       | `dev.summary.read` (counts only; same account + runtime node)               | none                                                                                                                                                                                                                                   | no resource                                                         |
-| harness       | `dev.harness.read`                                                          | installation/connection/run/account-profile control requires `dev.harness.manage`                                                                                                                                                      | `acp_connection`, or `runtime_session` for `acpConnect`/`runStatus` |
-| memory        | none (entries are read through the trusted `memory_*` shell commands)       | `propose` requires `dev.memory.propose` and an active harness run; it writes `pending` entries only, and records the run, session, profile and harness the host resolved as the entry's origin (the body names none)                   | `runtime_session`                                                   |
-| files         | `dev.files.read`                                                            | `dev.files.write`                                                                                                                                                                                                                      | `workspace_path` plus current root identity                         |
-| git           | `dev.git.read`                                                              | `dev.git.write`; commit/restore/discard additionally require their current M11 approval when policy says so                                                                                                                            | `repository` or `worktree` as named by request                      |
-| browser       | `dev.browser.read`                                                          | `dev.browser.control`; cookie/profile additionally `dev.browser.cookies`                                                                                                                                                               | `browser_lane`                                                      |
-| computeruse   | `dev.computeruse.read`                                                      | `dev.computeruse.control`; input additionally requires an active consent record                                                                                                                                                        | `computeruse_lane`                                                  |
-| device        | `dev.device.read`                                                           | `dev.device.control`                                                                                                                                                                                                                   | `device_session`                                                    |
-| github        | `dev.github.read`                                                           | `dev.github.write`; merge/push additionally require plan digest and current M11 approval/policy                                                                                                                                        | `repository` or `pull_request`                                      |
-| resources     | `dev.resources.read`                                                        | stop and restart require `dev.resources.stop`; stopping a process Adea did not start requires `dev.resources.stopForeign`; settings updates require `dev.resources.configure`; destructive cleanup also requires `dev.cleanup.approve` | target process/port/worktree resource                               |
-| cleanupPolicy | `dev.resources.read`                                                        | create/approve/disable requires `dev.cleanup.approve`; evaluate executes nothing                                                                                                                                                       | `cleanup_policy`                                                    |
+| Family                             | Read operations                                                                                               | Mutation operations                                                                                                                                                                                                                        | Resource kind                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| capability                         | authenticated channel; no feature capability (this snapshot reports grants)                                   | none                                                                                                                                                                                                                                       | no resource                                                                          |
+| project                            | `dev.project.read`; `scan` additionally `dev.files.read`                                                      | `dev.project.manage`; `clone` and `createNew` additionally `dev.repo.manage`                                                                                                                                                               | `project` for `get`, `update`, `archive` and `unbind`; no resource for the rest      |
+| repo                               | `dev.repo.read`                                                                                               | `dev.repo.manage`                                                                                                                                                                                                                          | `repository`                                                                         |
+| connections                        | `dev.harness.read` + `dev.repo.read` (`get`)                                                                  | git hosting `dev.repo.manage`; harness account `dev.harness.manage`                                                                                                                                                                        | no resource; optimistic `expectedVersion` on the binding document                    |
+| worktree                           | `dev.worktree.read`; `diffSummary` additionally `dev.git.read`; `cleanupJobs` needs `dev.resources.read` only | `dev.worktree.manage`; cleanup additionally `dev.cleanup.approve`                                                                                                                                                                          | `worktree`; none for `list`, `create`, `prepare` and `diffSummary` (ids in the body) |
+| action                             | `dev.worktree.read`                                                                                           | `dev.worktree.manage`                                                                                                                                                                                                                      | `worktree`                                                                           |
+| taskFolder                         | `dev.worktree.read`; `plan` additionally `dev.repo.read`; `review` additionally `dev.git.read`                | `dev.worktree.manage`; `create` additionally `dev.repo.read`; `remove` and `removePreview` additionally `dev.cleanup.approve`                                                                                                              | no resource                                                                          |
+| terminal                           | `dev.terminal.attach`                                                                                         | input requires `dev.terminal.input`; lifecycle/signal requires `dev.terminal.manage`                                                                                                                                                       | `terminal`                                                                           |
+| session                            | `dev.session.read`                                                                                            | harness lifecycle/input transfer requires `dev.session.manage`                                                                                                                                                                             | `runtime_session`                                                                    |
+| sessionGroup                       | `dev.session.read`                                                                                            | `dev.session.manage`                                                                                                                                                                                                                       | no resource                                                                          |
+| sandbox                            | `status` `dev.session.read`; `guest` `dev.files.read` + `dev.git.read`                                        | `restart` `dev.session.manage`; `gitIndex` `dev.git.write`; `saveFile` `dev.files.write`                                                                                                                                                   | no resource                                                                          |
+| summary                            | `dev.summary.read` (counts only; same account + runtime node)                                                 | none                                                                                                                                                                                                                                       | no resource                                                                          |
+| harness                            | `dev.harness.read`                                                                                            | installation/connection/run/account-profile control requires `dev.harness.manage`                                                                                                                                                          | `acp_connection`, or `runtime_session` for `acpConnect`/`runStatus`                  |
+| skills                             | `dev.harness.read`                                                                                            | `dev.harness.manage`                                                                                                                                                                                                                       | no resource                                                                          |
+| memory                             | none (entries are read through the trusted `memory_*` shell commands)                                         | `propose` requires `dev.memory.propose` and an active harness run; it writes `pending` entries only, and records the run, session, profile and harness the host resolved as the entry's origin (the body names none)                       | `runtime_session`                                                                    |
+| files                              | `dev.files.read`                                                                                              | `dev.files.write`                                                                                                                                                                                                                          | `workspace_root`                                                                     |
+| git                                | `dev.git.read`                                                                                                | `dev.git.write`; commit/restore/discard additionally require their current M11 approval when policy says so                                                                                                                                | `worktree`                                                                           |
+| browser                            | `dev.browser.read`                                                                                            | `dev.browser.control`; cookie/profile additionally `dev.browser.cookies`                                                                                                                                                                   | `browser_lane`                                                                       |
+| computeruse                        | `dev.computeruse.read`                                                                                        | `dev.computeruse.control`; input additionally requires an active consent record                                                                                                                                                            | `computeruse_lane`                                                                   |
+| device                             | `dev.device.read`                                                                                             | `dev.device.control`                                                                                                                                                                                                                       | `device_session`; `device_inventory` for `start`                                     |
+| github                             | `dev.github.read`                                                                                             | `dev.github.write`; merge/push additionally require plan digest and current M11 approval/policy                                                                                                                                            | `repository` or `pull_request`; none for `account` and `repositories`                |
+| gitlab                             | `dev.gitlab.read`                                                                                             | `dev.gitlab.write`; plan and commit pairs as for github                                                                                                                                                                                    | `repository` or `pull_request`; none for `account` and `repositories`                |
+| resources                          | `dev.resources.read`                                                                                          | stop and restart require `dev.resources.stop`; stopping a process Adea did not start requires `dev.resources.stopForeign`; settings updates require `dev.resources.configure`; the janitor plan and commit require `dev.resources.janitor` | `process`, `foreign_process` or `janitor_plan`; none for reads and settings          |
+| design, gitbutler, usage           | `dev.resources.read`                                                                                          | `dev.resources.configure`                                                                                                                                                                                                                  | no resource                                                                          |
+| cleanupPolicy                      | `dev.resources.read`                                                                                          | create, approve, disable and evaluate require `dev.cleanup.approve`; evaluate executes nothing                                                                                                                                             | `cleanup_policy`                                                                     |
+| machine, peer, prerequisites, sync | `dev.machine.read`                                                                                            | `dev.machine.manage`; `fileWrite` requires `dev.machine.write`                                                                                                                                                                             | no resource                                                                          |
 
 An operation not present in this matrix is rejected at registration and dispatch.
 Read operations still require scope and capability. “Plan” responses contain a
@@ -3744,14 +3752,14 @@ Event constraints:
 - dedupe by `(runtimeSessionId, generation, source, sourceEventId)`. The exact
   same canonical digest is an ignored duplicate; a different digest under that
   key is `idempotency_conflict`, is quarantined, and cannot update projections;
-- unknown kinds/versions are retained as bounded opaque records but not
-  projected as known success;
+- unknown kinds and envelope versions are refused by the decoder;
 - JSON payload maximum 256 KiB, maximum nesting 32, maximum string 64 KiB;
 - authenticated hook frame maximum 8 KiB; OSC payload maximum 2 KiB;
-- parser rate maximum 1,000 frames/second/session before degradation;
+- parser rate maximum 1,000 frames/second/session before degradation (this rate
+  and the hook and OSC maximums are constants in `terminal/limits.ts` that nothing enforces yet);
 - event page maximum 500; default 100;
-- event metadata retention default 30 days, maximum 100,000 events/session;
-  older terminal bodies are references to separately bounded terminal storage;
+- event retention at most 1,000 events per session and 5,000 per scope, oldest
+  dropped first, with no age limit; older terminal bodies are references to separately bounded terminal storage;
 - gaps return `resync_required` with checkpoint anchor; clients never advance
   past an unexplained gap.
 
@@ -4689,105 +4697,6 @@ Implementation is isolated in
 append/restart/retention and canonical-CBOR replay tests live in
 `apps/desktop/tests/runtime-response-references-replay.test.ts`.
 
-### Structured questions and correlated outcomes (#1395)
-
-`packages/types/src/dev-runtime-interactions.ts` defines the versioned producer
-contract for the six approval/question kinds. A payload with `schemaVersion: 1`
-MUST pass its kind-specific decoder; unknown keys and versions are refused.
-The complete decoder also bounds the entire canonical CBOR event to 65,536
-bytes, including UTF-8 expansion and envelope fields. Replay candidates retain
-separate pre-dedup validation and exact-fit retry semantics; the lean browser
-decoder does not import interaction validators.
-Legacy text or unversioned objects remain opaque: they establish neither a
-structured question, response eligibility, nor an approved/denied outcome.
-An unversioned payload carrying `eligibility` is refused rather than elevated to
-a host permission fact. This contract does not change Chat presentation or
-introduce an approval/question response operation.
-
-A versioned request carries a nonblank `requestId` from the owning protocol and
-the host's validated `eligibility`. An approval request also carries `prompt`.
-A question request carries 1–32 questions with unique nonblank `id`, `prompt`,
-explicit `required`, and one of:
-
-- `kind: 'text'` for a free-text answer;
-- `kind: 'choice'`, explicit `multiple`, and 1–32 options with unique nonblank
-  `id`, `label`, and optional `description`.
-
-IDs are bounded to 256 characters, prompts to 4,096, option labels to 512, and
-option descriptions to 2,048. Questions may mix required choices and optional
-free text within one request. Option IDs are scoped to their question; question
-IDs are scoped to their request. No display label serves as identity.
-
-Every versioned outcome MUST carry both the protocol `requestId` and the
-canonical `requestEventId` of the exact requested event. Decisions are explicit:
-`approval.resolved` uses `approved | denied`, `question.resolved` uses
-`answered`, and either `expired` kind uses `expired` (never approved or denied).
-`actorId` and UTC `decidedAt` are optional facts from the authenticated owning
-adapter; the host MUST NOT fill them from the viewer, receipt clock, or event
-ordering when the source does not know them. Actor IDs have the same 256-character
-bound. They are observations, not grants of response authority.
-
-A question resolution carries at most 32 uniquely keyed answers. Each names
-`questionId` and exactly one of `text` (1–65,536 characters), `optionIds`
-(1–32 unique IDs), or `skipped: true`. Admission checks these answers against
-the retained request: required questions must be answered, skipped answers are
-allowed only for optional questions, unknown questions/options are refused,
-text/choice forms must match, and a single-choice question accepts exactly one
-option. Omitted optional questions are unanswered. Expiry carries no answers.
-The enclosing event's 256 KiB encoded payload budget also applies.
-
-For example, the payloads for one optional-note question and its known answer
-are:
-
-```ts
-// question.requested (canonical eventId: 'event-1')
-{
-  schemaVersion: 1,
-  requestId: 'provider-request-1',
-  questions: [{ id: 'notes', prompt: 'Any notes?', required: false, kind: 'text' }],
-  eligibility: { eligible: false, reason: 'response_unavailable' },
-}
-// question.resolved; actor/time remain absent when unknown
-{
-  schemaVersion: 1,
-  requestId: 'provider-request-1',
-  requestEventId: 'event-1',
-  decision: 'answered',
-  answers: [{ questionId: 'notes', text: 'Keep the existing defaults.' }],
-}
-```
-
-The host admits versioned interactions only from the trusted adapter append
-path, with authoritative provenance, `workspace_private` classification, and
-a `harnessRunId`. Immediately before persistence/publication it resolves the
-existing canonical session and rechecks account/workspace/runtime-node scope,
-session identity, current generation, current harness run, and archive state.
-New requests require a ready or active session; an already admitted request may
-still receive its observed outcome when that same generation/run completes.
-It requires a retained request in that same binding and from the same adapter
-source; a lower event tier cannot close another source's request. Missing
-retained requests return `resync_required`. Kind/ID/source mismatches are
-`identity_mismatch`; a reused request ID is `idempotency_conflict`. A second
-distinct outcome is `already_completed`. Exact source-event replay stays
-idempotent, including across restart. Refusals persist and publish nothing.
-
-Eligibility is deliberately fail-closed: outside the closed list of response
-commands (the Pi lead's relay answers, and `dev.harness.approval-answer` for a
-local harness's permission request, see "Harness permission requests"), the
-only admitted fact is `{ eligible: false, reason: 'response_unavailable' }`. `eligible: true`, caller
-authority fields, missing reasons, or a claimed callback cannot create
-permission. Positive eligibility and dispatch require the separately owned
-M11 authorization contract described above: authenticated scope and capability,
-canonical session/generation/run/request binding, current input owner, expiry,
-and single-use/idempotency enforcement revalidated at the side effect. An
-observed resolution from an owning native/ACP/hook adapter does not imply that
-Chat was authorized to submit that response. No PTY response or parallel
-approval authority is introduced by this producer contract.
-
-`packages/types/tests/dev-runtime-interactions.test.ts` pins the schema and
-wire boundary; `apps/desktop/tests/dev-runtime-interactions.test.ts` pins host
-admission, correlation, answer validation, restart/replay, and retention refusal.
-
 ### Explicit user-visible summaries (#1388)
 
 `turn.reasoning_summary` and `turn.method_step_summary` are separate, opt-in
@@ -4886,222 +4795,6 @@ durable replay tests are `packages/types/tests/dev-runtime-visible-summaries.tes
 and `apps/desktop/tests/runtime-visible-summaries-replay.test.ts`. The Chat canvas
 consumes these summaries through the shared Reasoning and Chain of Thought
 presentation (see the Chat section above); the contract itself does not.
-
-### Context and token usage observations (#1391)
-
-`usage.observed` has a strict, versioned `RuntimeUsageObservedPayload`. The
-canonical event decoder and the host event log validate it before projection,
-persistence, or subscriber delivery. `RuntimeEvent<'usage.observed'>` gives
-producers the typed payload; other kinds retain their existing opaque payloads.
-The codec and payload type are exported by both `@adea-ai/types/dev-runtime-wire`
-and the complete `@adea-ai/types/dev-runtime` entry.
-
-```ts
-type RuntimeUsageObservedPayload = {
-  schemaVersion: 1
-  model: { providerId: string; modelId: string }
-  generation: number
-  context: { used: number | null; total: number | null }
-  breakdown?: {
-    input?: number
-    output?: number
-    cacheRead?: number
-    cacheWrite?: number
-    reasoning?: number
-  }
-  cost?: { amount: string; currency: string }
-}
-```
-
-- A payload is a reported snapshot for exactly one provider/model and runtime
-  session generation. Both model identifiers are required, 1–256 characters,
-  without controls or surrounding whitespace. They must contain well-formed
-  Unicode: lone surrogate code units are refused before snapshot/admission;
-  valid astral pairs survive UTF-8/CBOR round trips unchanged. If model identity is unknown,
-  the producer MUST NOT emit a usage observation. `generation` is a nonnegative
-  safe integer and MUST equal the enclosing event's generation. Session and
-  optional harness-run identity come from the event envelope.
-- `context.used` is the source-reported **current context occupancy**;
-  `context.total` is that model's source-reported effective context window for
-  this session. Each is independently `null` when unknown. Both keys are
-  required; unknown MUST NOT become zero or a guessed model default. Counts
-  are safe integers: used is nonnegative, total is positive, and used MUST NOT
-  exceed a known total. Reject invalid/overflow values rather than clamp them.
-- `breakdown` contains only known, source-reported cumulative token counts for
-  this model in this generation. Every count is a nonnegative safe integer;
-  omit unknown counters and omit the entire block when none is known.
-  `input` includes cache-read/cache-write tokens; those two counters are
-  disjoint subsets whose sum cannot exceed known input. `reasoning` is a
-  subset of output and cannot exceed known output. A source with different
-  semantics MUST omit counters it cannot faithfully map. Input/output totals
-  can exceed current context occupancy across multiple requests. They MUST NOT
-  be added to derive context usage or a missing total, and cache/reasoning
-  MUST NOT be counted again. Partial breakdowns do not fill missing counters.
-- `cost`, when present, is the source-reported cumulative cost for this model
-  in this generation. `amount` is an exact nonnegative decimal string of at
-  most 64 characters (integer part `0` or no leading zeros, optional decimal
-  point followed by digits; no sign, exponent or whitespace). `currency` is
-  exactly three uppercase ASCII letters supplied by the source. Preserve both
-  verbatim; do not convert to floating point, calculate a rate-card estimate,
-  infer currency, or convert between currencies. Omit the block if unknown.
-- Usage requires `authoritative` confidence from an authenticated source.
-  Terminal fallback cannot emit it. Validation establishes shape and bounds;
-  the authenticated adapter remains responsible for proving the figures and
-  their semantics. Do not relabel estimates as observations.
-- Usage envelopes and nested payload records contain enumerable own data
-  properties only; accessors, hidden serialization hooks and symbols are
-  refused. The usage codec returns a detached, deeply frozen payload, and the
-  event decoder returns a frozen detached usage envelope. The host persists
-  and delivers that same admitted snapshot, so subsequent caller mutation
-  cannot change figures or serialize required keys away. Ordinary JSON values
-  retain their exact meaning. Other event kinds keep their existing behavior.
-- All payload/model/context/breakdown/cost keys are exact; unknown keys,
-  versions, malformed values and generation mismatches fail closed. This is
-  a strict producer-contract change: legacy opaque usage payloads are rejected,
-  rather than translated into fabricated figures. Other event kinds retain
-  their existing envelope and payload rules.
-- Existing schema-version-1 event files are not assumed to satisfy the new
-  usage schema. Before a read, latest-sequence calculation, or append into a
-  generation, validate every retained usage observation in that selected
-  session/generation, even observations before the requested cursor or outside
-  the requested page. An incompatible observation logically quarantines that
-  **whole generation** with typed `recovery_required` (not retryable); no row
-  is dropped, rewritten, resequenced, or replaced with invented usage. Scope-wide
-  event introspection also refuses incompatible retained usage. Healthy
-  sessions and explicitly selected healthy generations remain usable.
-- A stream whose retained generation requires recovery closes `incompatible`
-  with the fixed reason `runtime event history requires recovery` before any
-  replay data, checkpoint/resync frame, completion heartbeat or live
-  subscription. A cursor beyond the incompatible row cannot skip this check.
-  This is a recovery state, not a sequence gap or evidence of complete replay.
-- There is no automatic legacy backfill or migration. Reads preserve the
-  original durable bytes for operator review/export. Recovery requires
-  source-backed compatible records that preserve canonical IDs and sequences,
-  or an explicitly authorized resume/new generation; a new generation does
-  not make the quarantined history readable. Resume preflights the old
-  generation before mutating the run; when quarantined, it records the
-  superseded run's disconnection in the new generation and completes in that
-  command. Repeating the old generation-bound request is stale and cannot
-  create another run. Ordinary status changes refuse before mutating a
-  quarantined generation. Command refusals project the typed error onto the
-  strict wire fields, including the message, on both dispatch lanes.
-  Do not delete a single row or
-  resequence the log to bypass recovery. Normal bounded retention still
-  applies; this contract adds no unbounded quarantine store or hidden copy.
-- Consumers key observations by session, generation and provider/model, use
-  existing event ordering/deduplication, and treat each snapshot as a
-  replacement, never an increment. A newer `null` clears an earlier known
-  figure; do not carry values across models or generations. Draw a context
-  proportion only when both figures are known. No usage producer, provider
-  lookup, model window catalog, pricing table, or Context UI is fabricated by
-  this contract; sources that do not report these facts remain unavailable.
-
-### Structured activity producer contracts (#1394)
-
-`packages/types/src/dev-runtime-activity/` owns the six version-1 payload
-schemas. The focused `@adea-ai/types/dev-runtime-activity` entry exports their
-types, bounds, status vocabularies and shape decoder; the full runtime entry
-re-exports the same implementations. These Adea-specific schemas are not
-supplied by the mapped donor lifecycle/write-gate units; no donor code is
-copied. The wire entry's `decodeRuntimeActivityEvent` validates the envelope,
-schema and producer ownership before returning typed activity facts.
-
-| Kind                | Required observed data                                                 | Optional observed data                                                                                   |
-| ------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `test_run.observed` | `testRunId`, explicit status                                           | Summary counts/duration, suites, test cases, failures, collection completeness                           |
-| `terminal.output`   | Terminal/command IDs, canonical uint64 sequence, phase, status, stream | Exact text, command label, worktree-relative cwd, exit code, observed duration                           |
-| `failure.observed`  | Failure ID and message                                                 | Error name, test reference, raw stack and structured frames                                              |
-| `files.changed`     | Change-set ID and files with explicit change kinds                     | Rename/copy origin, line-count claims, summary counts, collection completeness, attribution line digests |
-| `plan.observed`     | Plan ID, explicit status and ordered items with IDs/titles/statuses    | Plan title, item descriptions, summary counts, collection completeness                                   |
-| `task.observed`     | Task ID, title and explicit status                                     | Parent/plan references, description, todos with IDs/titles/statuses, inert HTTPS URL                     |
-
-Every payload requires `schemaVersion: 1` and rejects unknown keys, versions,
-non-JSON values, duplicate record identities and malformed records. IDs are
-opaque 1–256 character tokens beginning with an ASCII alphanumeric and then
-ASCII alphanumerics, `.`, `_`, `:` or `-`. They grant no authority over a cloud
-task, command, file or source. An absent field remains absent; no decoder
-inserts a count, duration, completion, location, test result or success.
-Every new structured string and map key, including envelope identifiers, MUST
-be well-formed Unicode. Lone UTF-16 surrogates are refused before comparison or
-admission; the CBOR encoder also refuses them instead of substituting U+FFFD.
-Valid surrogate pairs and an explicitly supplied U+FFFD remain unchanged.
-
-Test statuses are `unknown`, `pending`, `running`, `passed`, `failed`,
-`skipped`, `cancelled`. Work statuses are `unknown`, `pending`, `in_progress`,
-`completed`, `failed`, `cancelled`. Parent/summary statuses and counts are
-independent producer claims; they MUST NOT be calculated or reconciled from
-the retained child rows. Missing/partial collections do not establish a total.
-Counts and observed durations are nonnegative safe integers. Test/suite and
-failure references may point outside the retained partial list and do not
-establish that an unlisted row exists or was successful.
-
-Payload JSON has a 64 KiB encoded UTF-8 maximum, depth 12, 4,096 value nodes,
-256 array/object entries per container and 16,384 UTF-16 code units per string.
-The encoder budget includes key escaping and JSON punctuation and is checked
-incrementally before encoding. Narrower bounds are 64 suites, 256 tests,
-64 failures, 64 stack frames, 256 changed files, and 128 plan items or todos.
-Titles/test names are at most 512 code units, descriptions 4,096, error messages
-8,192, source URLs 2,048, and portable relative paths 1,024. The entire
-canonical-CBOR `RuntimeEvent`, including IDs, timestamps, provenance and every
-payload field, MUST also fit the existing 65,536-byte runtime-events data-frame
-grant before admission. Independent field or JSON budgets do not waive this
-aggregate check. An authenticated-hook event additionally fits an 8 KiB JSON
-envelope; its adapter still owns the raw hook-frame bound.
-
-Paths are canonical portable worktree-relative data: no absolute/drive/UNC or
-home paths, traversal/dot/empty segments, backslashes, controls/bidi controls,
-encoded traversal/separators, Git-internal paths, reserved device names or
-ambiguous trailing dot/space. The terminal cwd alone permits `.` as an explicit
-worktree root. Stack locations are either a relative path or an inert public
-HTTPS source URL, never both; a column needs a line and line/column need a
-location. URLs reject credentials, IP/loopback/local addresses, unsafe schemes,
-whitespace/backslashes, malformed escapes and raw/encoded controls. No path or
-URL authorizes navigation, retrieval, execution or filesystem access; a future
-resolver must separately prove scope, classification and network/filesystem
-admission, including DNS and redirects.
-The bidi ban includes U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069
-in paths and both raw and percent-decoded URL text.
-
-Terminal phases are `started`, `output`, `finished`. Started/output status is
-`unknown` or `running`; finished status is `unknown`, `succeeded`, `failed` or
-`cancelled`. Output requires exact text, including inert markup/ANSI; there is
-no semantic parsing. An exit code may appear only on a finished observation,
-and even zero never implies success. Chunk identity binds session, generation,
-optional harness run, producer source, terminal, command, stream and sequence.
-Identical retained chunks are ignored; conflicting content or classification
-is refused. Missing/evicted chunks or a terminal phase do not synthesize other
-output or success.
-
-New host-log activity appends receive a separate trusted adapter provenance
-argument and explicitly supplied source, confidence and classification; host
-lifecycle defaults do not fill those facts. Known activity requires authoritative native/ACP/owned-hook
-provenance and an exact `ownedActivityKinds` allowlist from that adapter;
-capabilities, process exit, payload fields and host lifecycle receipts cannot
-provide ownership. Validation and aggregate size checks precede persistence,
-retention, sequence consumption and subscription delivery. Published snapshots
-are detached and deeply frozen. A repeated source event with changed run,
-classification, explicit observation time, kind or canonical payload is an
-`idempotency_conflict`; key order and host-assigned IDs/times do not create new
-facts.
-
-Replay candidates still validate all schema, Unicode, provenance, ownership
-and identity/content constraints before duplicate comparison. An identical
-source event or terminal chunk returns only a duplicate result and creates no
-new envelope. It MUST NOT be rejected because a provisional new host sequence
-or receipt would be larger (for example, sequence 9 becoming 10). Changed
-valid claims conflict; malformed claims and missing ownership are refused.
-Every new record then passes the full 65,536-byte CBOR and, when applicable,
-8 KiB hook envelope checks before receiving a publishable event value.
-
-Generic replay continues returning an opaque `RuntimeEvent`: legacy payloads
-without a version remain bounded and readable, and well-formed versioned rows
-can remain plain Trace lines without an ownership allowlist. Versioned claims
-are shape/provenance/size checked, but only the explicit activity decoder and
-host admission establish owned typed facts. Legacy data is never upgraded and
-new legacy appends are refused. No production adapter currently emits these
-six kinds; no runner, terminal parser, UI renderer, queue or reasoning producer
-is added. The integration handoff lists the shared aggregation conflicts in
-the #1394 evidence note.
 
 ## Terminal protocol
 
@@ -5251,7 +4944,8 @@ that run is a release check, as is confirming that no other local user can open
 the pipe.
 
 OSC sequences in the stream are unauthenticated hints from the program. The
-renderer ignores OSC 52 (a program may not write the clipboard); cwd and
+renderer accepts an OSC 52 clipboard write of up to 1 MiB, never answers an OSC
+52 read, and blanks OSC 52 from a controlled machine's terminal; cwd and
 prompt-marker hints only improve display and never carry authority. Agent
 status comes from OSC 7501 as reported by Core, never from guessed output.
 
@@ -5454,7 +5148,7 @@ then every peer but this machine's own keys is refused.
   machine's controllers `view` or `full` on an SSH machine this computer added, or changes it;
   `dev.machine.grantRevoke` with a target grant's id turns it off, and revoking a controller here
   revokes its grants on SSH machines too.
-- Octy as a controller (Settings › Octy › Machines): the workspace's Octy holds a grant of its own
+- Octy as a controller (Settings › Machines › Octy): the workspace's Octy holds a grant of its own
   on each machine, kept under `octy:<workspace>` (`peerKind: 'octy'`, label `Octy`) whichever
   machine runs it. The machine that runs Octy signs with an Octy key of its own per workspace
   (`pi-device/octy-identity.ts`, sealed under the device seed, never copied), which its device key
@@ -5462,7 +5156,7 @@ then every peer but this machine's own keys is refused.
   through the account relay as `payloadSchemaVersion` 3 (`PEER_DEV_OCTY_RELAY_SCHEMA_VERSION`) with
   an `octy` assertion beside the request; the machine skips the sender's own grant, checks the
   assertion, that the sender is the workspace's Octy host now, and Octy's grant
-  (`pi-device/octy-gate.ts`): none asks its person (`Octy wants to control this machine.`),
+  (`pi-device/octy-gate.ts`): none asks its person (`Octy wants to control this computer.`),
   `view` refuses work. A change (an `operate` operation) also carries `octyAsked: 1` beside the
   assertion, set only where the running agent host asks the person or matches a standing rule first
   (workspace-v10.19.0 or later); without it the machine that runs Octy sends nothing and the machine
@@ -5816,8 +5510,8 @@ weaker mode:
 - `dev.machine.terminalCreate` starts a terminal on the machine in a directory
   proven under a root; it is labelled with the root as its worktree and is
   adopted after an app restart for its own scope only.
-- `dev.machine.harnesses` reports which of the known harnesses (`claude`,
-  `codex`, `pi`, `opencode`) Adea finds on a machine, on its PATH and in the
+- `dev.machine.harnesses` reports which of the known harnesses
+  (`HARNESS_FAMILIES` in `herdr-core/machines.ts`) Adea finds on a machine, on its PATH and in the
   places such tools install to. `dev.machine.harnessLaunch` starts one of those
   families in a remote terminal under a root. The program is the path Adea
   found on that machine; a caller names a family, never a program or an
@@ -5830,16 +5524,13 @@ weaker mode:
 - Stated limit: the check and the use are separate remote calls, so a process
   on that machine that swaps a directory for a link between them can still win
   that race. Locally the worktree service holds file descriptors; over ssh
-  there is nothing to hold. The Machines section does not yet open a remote
-  terminal or harness: the terminal pane lists terminals by local worktree, and
-  a remote root has no entry there.
+  there is nothing to hold.
 
 ### Local stack supervision
 
 The desktop shell is the one supervisor for the bundled local stack (M10
-#185): Control Plane, optional Cortana, local drivers, and the
-and local drivers register with the lifecycle below; M12 adapters never
-supervise their own processes and M12 adds no second supervisor. The
+#185). Every component in the manifest runs under the lifecycle below; M12
+adapters never supervise their own processes and M12 adds no second supervisor. The
 bundled **component manifest** records, per component, the exact product
 version, platform/architecture, artifact digest and signature, app-version
 compatibility window, install and data locations, install kind, startup
@@ -5993,8 +5684,8 @@ client DTOs.
 
 OSC 133/7 are accepted as shell protocol observations only through an
 Adea-installed authenticated wrapper. Wrapper authentication binds session,
-terminal, generation, nonce, event kind, and payload digest. OSC 52 is denied
-unless a user explicitly approves the exact clipboard action. Titles, links,
+terminal, generation, nonce, event kind, and payload digest. An OSC 52 write
+reaches the clipboard and a read is never answered. Titles, links,
 notifications, and cwd URLs are sanitized and bounded.
 
 The terminal pane presents shell-integration truthfully across two separated
@@ -6362,57 +6053,47 @@ collapse is `packages/state` UI state (`collapsedProjectIds`), not a host
 command; Dev, Chat and Virtual render the same cloud project ids, so they
 share that one collapse set.
 
-The add surface supports recent/indexed folders, picker/import, clone URL,
-authenticated GitHub selection, monorepo package, and known external worktree.
-It displays host, canonical identity, duplicate state, and authorization before
-mutation.
+The add surface is one palette, **Add project** (`ProjectPicker`,
+`packages/dev-view/src/sidebar/project-picker.tsx`), opened from the Dev
+sidebar. It also adds code to a project that has no folder on this device
+("Add code to {project}"). Its sources are:
 
-The Dev sidebar reaches the add surface from the active workspace header's
-"New project" (name the cloud project, then optionally add its repository) and
-from a project's "Add repository…" item; Project settings lists the bound
-project's repositories through the repository registry. The dialog loads its
-form and requests authorized roots only when it first opens. Closing it never
-initiates project imports or bootstrap commands. Each confirmed import sends
-`{ projectId, rootBookmarkId }`, where the dialog's `mintProjectId` seam
-supplies the id of the cloud project being bound; a host without a cloud
-project list falls back to a client UUID (the register never mints one). A
-successful import records the cloud project's `sourceKind` as `repository`.
-On desktop hosts that authorize step also offers the shell's native folder
-picker (`desktop_folder_pick`); the typed path input remains the fallback.
+- **New project**: `dev.project.createNew` starts a Git repository named after
+  the project on the host.
+- **Local folder**: `dev.project.browse` lists folder names for a typed path.
+  Folders this device already authorized are offered first, then folders found
+  under home and the usual code folders. A folder is added with
+  `dev.project.authorizeRoot`, then `dev.project.import` with
+  `{ projectId, rootBookmarkId }`.
+- **GitHub repository** and **GitLab repository**: `dev.github.repositories` or
+  `dev.gitlab.repositories` lists the signed-in account's repositories in a
+  bounded, client-filtered list. A pick is a **managed** `dev.project.clone`
+  whose body carries only redacted remote parts, never a raw URL and never
+  credential material. The host re-proves every admission at clone time as the
+  clone contract below requires.
+- **Git URL**: a managed clone from any Git host.
+- **On {machine}**: a folder on another of the person's machines. There the
+  palette offers only that machine's folders; cloning and New project stay on
+  this computer.
 
-One create-project flow everywhere a runtime can back it: a host that mounts
-the Chat/Virtual sidebars with a ready, scoped Dev Runtime injects the same
-detailed flow (`createProjectFlow` — scope, `dev.project.*` command channel,
-live project names, and the cloud create that resolves the binding id), so
-their "Add project" opens this exact dialog instead of the basic name-and-icon
-create. A host without a Dev Runtime (web-only, cloud-only contexts) injects
-nothing and keeps its basic dialog; which dialog opens is decided only by the
-injected flow, never by a second surface implementation. The host supplies
-its lazy detailed renderer and owns its live announcements; the shared
-Chat/Virtual dialog samples that flow once when it opens, so background
-project-list refreshes cannot discard a typed draft. The production web
-host keeps the basic renderer outside the desktop dependency graph. On desktop hosts the
-authorize step can fill its path input from the shell's native folder picker
-(`desktop_folder_pick`; directory-only, single selection, `[]`/refusal when
-the user cancels or the shell predates the command). The picker only fills
-the field: the chosen path is still proven by `dev.project.authorizeRoot`, so
-the picker never widens authorization, and the typed absolute path remains
-the fallback on hosts without a picker.
+The client mints the project id, so the cloud project's create and the local
+bind run side by side (the register never mints one), and the cloud project is
+created with `sourceKind` `repository`. When the workspace service cannot create
+the project, the source is still added on this device. The palette closes as
+soon as a source is picked and the sidebar shows the project while it is added;
+a failure is reported there. For a folder on another machine that runs Adea the
+project is created first, and the palette stays open until the folder is added
+and shows a failure itself. Opening and closing the palette imports nothing.
 
-The repository step offers a source choice: **On this Mac** (the authorize →
-scan → import flow above) and **From GitHub** — the authenticated GitHub
-selection. The GitHub source lists the authenticated `gh` account's
-repositories through `dev.github.repositories`, renders a bounded,
-client-filtered pick list, and binds each pick with a **managed**
-`dev.project.clone`: the body carries only redacted remote parts
-(`provider: 'github'`, host, owner, repository — never a raw URL and never
-credential material), and the host re-proves every admission at clone time
-exactly as the clone contract below requires. The picked row shows a busy
-state for the duration of the clone, typed failures surface as inline error
-text, and a successful clone closes the dialog and refreshes the sidebar like
-the folder path's import. A dialog without a cloud project id (a host without
-a cloud project list) falls back to the same client-UUID `mintProjectId` seam
-the folder path uses.
+A folder that a project the workspace no longer lists still holds is released
+and authorized again for the new project. A folder that a listed project holds
+is refused.
+
+On desktop hosts the palette can fill its path from the shell's native folder
+picker (`desktop_folder_pick`; directory-only, single selection, `[]`/refusal
+when the user cancels). The chosen path is still proven by
+`dev.project.authorizeRoot`, so the picker never widens authorization, and the
+typed path remains on hosts without a picker.
 
 Scanner defaults:
 
@@ -6422,9 +6103,9 @@ Scanner defaults:
 - do not follow symlinks;
 - maximum depth 16, examined entries 100,000, discovered packages 10,000,
   manifest bytes 2 MiB/file, elapsed 10 seconds per root;
-- concurrency 8, cancellation check at least every 100 entries;
+- cancellation check at least every 100 entries;
 - return partial results with `budget_exhausted`, never silent truncation;
-- cache by repo/common-dir identity plus manifest/ignore fingerprints;
+- cache by bookmark identity plus manifest/ignore fingerprints;
 - recommendations are previews; scanning never executes install/bootstrap.
 
 Watchers coalesce bursts for 500 ms, prioritize
@@ -6450,10 +6131,9 @@ never follows symlinks, treats a `[workspace]`-only root as a non-package, and
 reports malformed manifests as per-entry diagnostics with fallback names.
 Import/create/scan replies decode through strict provider-owned decoders
 (`Project`, `ProjectScanPage`); a success DTO without its decoder
-still fails closed. The sidebar's add surface renders scan results as previews
-requiring confirmation — duplicates are flagged against live projects and the
-register's bookmark-binding check remains authoritative — and the sidebar's
-session rows render the canonical `RuntimeSession` lifecycle from the register
+still fails closed. No client surface calls the scan: the Add project palette
+imports the folder itself. The register's bookmark-binding check is
+authoritative for duplicates. The sidebar's session rows render the canonical `RuntimeSession` lifecycle from the register
 (states outside the historical `active`/`ready`/`archived` set render a
 neutral dot with their own accessible name, never a coerced state).
 
@@ -6637,8 +6317,8 @@ served by the durable project/session register. All carry the `project`
 envelope resource whose generation must equal the record's optimistic
 `version` (projects carry no `generation` field). `update` patches only
 `ProjectMutableFields` (preferred runtime node, default base ref, bootstrap
-workflow, default harness) under the expected version — names and grouping
-are not binding fields — and an archived project is frozen: `update` refuses
+workflow, default harness, execution mode) under the expected version (names and grouping
+are not binding fields), and an archived project is frozen: `update` refuses
 with `invalid_state` until the project is unarchived. `unbind` removes the
 binding under the expected version and refuses with `invalid_state` while any
 non-archived session on the project is live, exactly like archive; it revokes
@@ -6906,8 +6586,9 @@ that finds no login because its remote is plain http answers `auth_required` and
 `gh` children receive `GH_TOKEN`
 (`GH_ENTERPRISE_TOKEN` + `GH_HOST` for an enterprise host) and `glab` children
 `GITLAB_TOKEN` + `GITLAB_HOST`, keyed by each argv's `--hostname`. Harness
-launches deliver the profile's key through the terminal runtime's
-owner-only launch pipe and credential allowlist (see the launch transaction below). The repo
+launches do not deliver the profile's key yet: a launch that resolves to a
+workspace-bound account is refused before the secret is read or a process starts
+(see the launch transaction below). The repo
 registry's offline-safe `ls-remote` probe and ACP lane spawns stay on the
 device default in this slice.
 
@@ -6919,8 +6600,9 @@ the operation. Identical resolutions coalesce inside 60 seconds so read-model
 polling cannot grow the trail without bound; failures always record. Past
 8 MiB a trail drops its oldest entries and keeps the newest 4 MiB.
 
-**Client.** Workspace settings › Connections (`packages/workspace-ui`,
-lazy-loaded like the permissions pane) renders one git hosting row per host
+**Client.** `ConnectionsPane` (`packages/workspace-ui`, lazy-loaded like the
+permissions pane) draws the git hosting part on the workspace's Overrides page and
+the harness account part under Settings › Machines › Harnesses. It renders one git hosting row per host
 (`github.com`, every bound host, and every non-provider host in
 `dev.repo.credentialRefs`) with a credential select whose first option is "Use
 device default", and one harness account row per connectable family with a
@@ -7387,7 +7069,7 @@ the set are not part of this feature.
 
 ### Locks and leases
 
-One sidecar is the preferred repository mutation owner. If a filesystem lock is
+One host process is the preferred repository mutation owner. If a filesystem lock is
 used, it stores owner process identity, runtime-node ID, nonce, operation,
 heartbeat, and acquisition time; creation is exclusive and stale recovery
 requires proving the owner process is gone. Default acquisition timeout is 30
@@ -7714,16 +7396,18 @@ repeating those two destinations in a vertical rail. Browser, Devices, Agents,
 and History use the published collapsed SideRail, including its selected
 accent and hover/focus labels. Utility separators use the shared resizable
 handle with a full-height pointer target and centered grip; their ruler maps
-the persisted 240–384 CSS-pixel left-pane range and 240–600 CSS-pixel right-pane
-range and remains keyboard operable. An empty layout defaults left utility
-panes to 336 CSS pixels and right utility panes, including Browser, to 600 CSS
-pixels to fit their lane and viewport controls. This default fills missing
-preferences only; saved widths continue through the existing migration and
-snap rules, with one tolerant exception: the v0.83.0 build wrote its 512
-default into stored documents on first run, so a stored right-side width of
-exactly 512 resolves to 600 on decode (the two states are indistinguishable on
-disk, so a deliberate 512 also resolves to 600; every other stored width,
-including the pre-v0.83.0 448 default, stays verbatim).
+the persisted 240 to 384 CSS-pixel left-pane range and the right pane's 240
+CSS-pixel minimum (it has no maximum; the layout keeps a sliver of the centre on
+screen) and remains keyboard operable. An empty layout defaults left utility
+panes to 240 CSS pixels and right utility panes, including Browser, to twice the
+projects sidebar's default width (`SIDEBAR_DEFAULT_WIDTH * 2`, 486 CSS pixels).
+This default fills missing preferences only; saved widths continue through the
+existing migration and snap rules, with one tolerant exception: earlier builds
+wrote their defaults into stored documents on first run, so a stored right-side
+width of exactly 512, 480 or 336 and a stored left-side width of 336 or 288
+resolve to the current default on decode (a deliberate choice of one of those
+widths is indistinguishable on disk, so it resolves too; every other stored
+width stays verbatim).
 
 Every operation carries scope, live worktree ID/generation, authorized root,
 canonical relative path, and expected file identity where relevant.
@@ -7757,7 +7441,7 @@ Save uses content SHA-256 plus stat identity/version compare-and-swap, then an
 owner-only same-directory temporary file, write, fsync file, preserve reviewed
 permissions, atomic rename where supported, and directory fsync. Revalidate
 before replacement. On mismatch return current identity/digest and no write;
-UI offers Reload, Diff, Save As, or explicit Overwrite.
+the UI offers Reload or an explicit Overwrite.
 
 Preserve BOM, supported encoding, per-line mixed EOL, final newline, and
 permissions. Invalid UTF-8, unsupported UTF-16/other encodings, binary, and
@@ -8318,8 +8002,9 @@ Launch transaction:
    verified credential-release fence and safe failed-admission cleanup;
 6. attach native/ACP, else authenticated hook, else mark terminal fallback;
 7. compile the session workspace's memory preamble (ADR 0012) and deliver it
-   with the initial prompt through native/ACP, harness API, or guarded PTY in
-   that order, recording acknowledgement/provenance;
+   with the initial prompt through native/ACP, harness API, the harness's
+   command line, or guarded PTY in that order, recording
+   acknowledgement/provenance;
 8. publish status/history.
 
 A timeout/ambiguous acknowledgement does not retry prompt delivery blindly.
@@ -8780,7 +8465,7 @@ workspace. Its reply, `MemoryProposalReceipt { memoryEntryId, status:
 `limit_exceeded`, a host without a memory store refuses
 `capability_unavailable`, and the audit trail records the entry id and
 outcome only. A proposal becomes memory only when the user accepts it in
-Workspace settings › Memory.
+Settings › Workspaces › Memory.
 
 ### Harness installs
 
@@ -9072,7 +8757,7 @@ caller that holds a run re-reads the session, and stops it only while
 `activeHarnessRunId` still names that run.
 
 Steer is its own
-separately authorized operation (`dev.session.steer`, below): enqueue never
+separately authorized operation (`dev.session.steer`, above): enqueue never
 invokes it and it never drains this queue. Queue delivery refuses
 working/approval/unknown, archived and disconnected states.
 
@@ -9292,7 +8977,7 @@ Kinds:
 - `human_embedded`: an isolated context in Electrobun's bundled CEF, which also
   renders the shell; no automation grant;
 - `task_owned`: a separate headless Chromium the shell drives over CDP (its own
-  process per lane; Bun 1.4 `Bun.WebView` remains a fallback), persistent
+  process per lane; `Bun.WebView` remains a fallback), persistent
   per-task owner-only profile, supervised by the authorized host. It may use macOS WebKit or a
   dedicated local Chromium/CDP target as ADR 0006 permits; it is not the shell's
   CEF context and cannot share its profile;
@@ -9550,7 +9235,7 @@ default flags (without `--disable-gpu`), the per-lane profile directory and
 the `url: false` start. GPU raster is requested on macOS (ANGLE Metal) and
 Windows (ANGLE D3D11); Linux keeps SwiftShader unless `ADEA_BROWSER_GPU=1`,
 and `ADEA_BROWSER_GPU=0` keeps it everywhere. `ADEA_BROWSER_HOST=bun-webview`
-selects the Bun 1.4 `Bun.WebView` host instead, and `=pipe` forces the pipe.
+selects the `Bun.WebView` host instead, and `=pipe` forces the pipe.
 Page events count only when they come from the page's own session once it is
 known; an attach announced from the browser session (Chrome's own attach of
 the page, sent before the reply that names it) is never taken as a frame.
@@ -9840,7 +9525,7 @@ so a compromised harness can never extend, replay, or widen a grant.
 
 ## GitHub provider
 
-`RemoteSourceProvider` exposes host-neutral IDs and DTOs. GitHub response objects
+The provider exposes host-neutral IDs and DTOs. GitHub response objects
 never enter UI state. Reads prefer API/GraphQL and use ETags/cursors; `gh` is an
 authenticated transport option, never output to scrape.
 
@@ -10013,7 +9698,7 @@ auth is the user's `gh` CLI context, and Adea stores no GitHub token.
 
 ### GitLab provider (source control app)
 
-`dev.gitlab.*` mirrors the 29 source control operations of `dev.github.*`
+`dev.gitlab.*` mirrors 30 source control operations of `dev.github.*`
 with identical request bodies, the same reply DTOs, and the capability pair
 `dev.gitlab.read`/`dev.gitlab.write`. The host provider
 (`apps/desktop/shell/src/dev-runtime/gitlab/register.ts`) follows the GitHub
@@ -10678,8 +10363,8 @@ installation is uninstalled or lost in a rescan the record stays listed and
 
 `dev.harness.deviceDefault` (`dev.harness.read`) and
 `dev.harness.deviceDefaultUpdate` (`dev.harness.manage`) hold the device
-default: one harness family (`claude-code`, `codex`, `opencode`, `pi`) shared by
-every workspace on this device, so a new workspace needs no reconfiguring. It
+default: one known harness family (`harnessFamilySpecs`: `claude-code`, `codex`,
+`opencode`, `pi`, `gemini` and the others there) shared by every workspace on this device, so a new workspace needs no reconfiguring. It
 names a family, not an installation, because installation ids are bound to one
 workspace scope. The update is fenced by `expectedVersion` (0 when never set,
 `stale_version` with the current version otherwise); omitting `family` clears
@@ -10784,7 +10469,6 @@ management and all resource settings live in this one sheet
   retained data), the worktree list with state badges and sizes, and the
   read-only retained-data breakdown. The tab trigger carries a badge: the
   measured total once storage has been measured, the worktree count before.
-  read-only retained-data breakdown.
 - **Junk & leftovers tab:** the machine-wide janitor's sections (Git
   worktrees first, then Derived Data, Xcode archives & device support,
   Developer tool caches, Caches, Application logs, Old temporary files,
@@ -10813,7 +10497,6 @@ management and all resource settings live in this one sheet
   workspace navigates to Dev with the `devProject` (from the launch's
   registered worktree) and `devSession` deep-link params, which Dev View
   resolves like any deep link.
-  and foreign-stop confirmation in the shared `AlertDialog`.
 - **Section lists:** a servers section with more than 8 rows collapses to its
   first 8 behind a `Show n more` control, with `Show less` restoring the full
   section; the expanded choice persists for the session. A section at or
@@ -10870,7 +10553,7 @@ gives the view the selected project and runtime session, and adds
 `ADEA_APP_AGENT_PANE_SESSION_ID` to the installed apps' stdio MCP servers for
 that same primary session. External HTTP servers and alongside terminal runs
 receive no pane identity. The app can correlate its own local activity with the
-pane without putting a preview in the conversation transcript. Agent Threads can
+pane without putting a preview in the conversation transcript. Agent Tasks can
 show the same contribution when a scope-checked local session read confirms the
 exact runtime session and its project binding.
 
@@ -10923,10 +10606,15 @@ this view. Missing preference ownership must not throw, reset the document's
 theme, or prevent navigation to other settings sections.
 
 Settings is the one place for app and workspace configuration, deep-linked as
-`#settings/<section>`. Its groups are Account (Account & app, Appearance),
-Workspaces (Your workspaces, then the selected workspace's General, Memory,
-Skills and Connections), Workflows (Agents, Input & notifications) and Data &
-access (Privacy & data, Integrations & capabilities, Permissions). Your
+`#settings/<section>`. Its groups are Account (Account & app, then Appearance,
+Terminal and Code, which open the Appearance panel on their tab), Machines (Your
+machines, Execution, Harnesses, Providers, Octy, Connections, Permissions &
+capabilities), Workspaces (Your workspaces, then the selected workspace's
+General, Machines, Overrides and Memory), Automations (Agents,
+Source control, Input & notifications, Voice, Prompt templates, Keyboard shortcuts) and Data & access
+(Privacy & data, Sync, Archived sessions). `settingsSections` in
+`packages/workspace-ui/src/settings-section.ts` owns the order; an app adds its
+own pages after them. Your
 workspaces lists the member's workspaces in their own order with Open and
 Customize actions and a New workspace entry; the workspace sections show a
 "Settings for <name>" banner with a Change workspace action, so the active
@@ -10935,10 +10623,9 @@ Home or box mark, another icon from the picker, an uploaded image, or one
 emoji), accent and Virtual world as they change against the workspace version.
 The sections keep their scope: nothing about whether a setting applies to the
 account, a workspace, a project or a device changes. The retired
-`#workspace-settings/<section>` links and the older `#settings/workspace`,
-`#settings/memory`, `#settings/skills` and `#settings/connections` links open
-the matching section and are rewritten to the canonical hash
-(`#settings/workspace-general`, `-memory`, `-skills`, `-connections`).
+`#settings/workspace-providers` and `#settings/workspace-connections` links open
+`machine-providers` and `machine-connections`, and are rewritten to that hash
+(`retiredSettingsSections`).
 
 The workspace selector lives in the top bar beside the sidebar toggle
 (`WorkspaceSwitcher` from `@adea-ai/ui`), with Workspace settings… and New
@@ -11045,6 +10732,8 @@ type AppearancePreferencesV2 = {
   darkThemeId: string
   /** `'theme'` follows the interface theme; a theme id pins that palette. */
   terminalThemeId: 'theme' | string
+  /** The code palette, on the terminal's rule. Absent reads as `'theme'`. */
+  codeThemeId?: 'theme' | string
   /** A preset id (the default is the Violet preset), a theme-carried
     `ansi-<slot>` id, or a validated `#rrggbb` color. Legacy documents may
     still store `'theme'`; normalization migrates it. */
@@ -11060,14 +10749,16 @@ type AppearancePreferencesV2 = {
 }
 ```
 
-The `surface` also drives the native window on the desktop shell: the web
-mirrors the user-facing glass choice into the persisted workspace preferences
-(`windowSurface`, normalized to `theme`/`frosted`/`opaque`), and the shell
-reads that file when it creates the window — `frosted` creates the window
-see-through on macOS so the alpha-mixed background composites over the
-desktop. Electrobun 2.0.5 sets transparency at window creation only, so a
-change applies on relaunch; `theme` and `opaque` (and reduced transparency)
-stay fully opaque, and a missing or unreadable preference stays opaque.
+The stored `surface` is kept but drives nothing: panels are always opaque and the
+editor has no Glass row. A see-through window is the desktop's Window Opacity row
+(Opaque, Transparent or Glass, `apps/desktop/shell/src/window-opacity.ts`), stored
+as `windowOpacity` in the workspace preferences with an optional strength
+(`windowTransparency` 0.5 to 1, `windowGlass` 0.3 to 1). `system`, the default,
+follows the desktop's own choice where it has one (Omarchy) and is otherwise
+opaque. On Hyprland the shell fades its windows through `hyprctl`; on macOS and
+Windows native helpers make the window see-through and the page paints its own
+fills at the level's opacity. A change applies to open windows. Elsewhere the row
+is not offered.
 
 Font choices are device-local and use the shared UI's supported family IDs and
 normalizer, with System defaults at 14px for UI/content and 12px for code. The
@@ -11139,8 +10830,8 @@ defaults (the Violet accent). Its `custom-theme-library` owns the
 imported-theme library and its own recovery key,
 `appearance.library.recovery`, so a corrupt library can no longer overwrite the
 preference's quarantine. Its `appearance-host` configures the provider
-(`persistence`, imported `themes`, the surface policy and native-translucency
-capability, `accentContrastFloor: 3`, `editorRoles: 'floor'`, hex tokens, font
+(`persistence`, imported `themes`, the stylesheet palette,
+`accentContrastFloor: 3`, `editorRoles: 'floor'`, hex tokens, font
 zoom) and exposes the V2 `update`/`preview` seam the appearance editor
 (`appearance-surface`) writes through; the shell (workspace accent, identity
 marks) reads the shared context directly, and `accentRolesFor` derives a
@@ -11171,8 +10862,10 @@ open. Save commits and closes; Cancel, Escape, and outside dismissal restore
 the opening snapshot and close. Reopening takes a fresh snapshot of committed
 preferences. Both the toolbar Sheet and the Settings section render the
 published `AppearanceEditor`/`AppearancePopover` from `@adea-ai/ui`, configured
-through its options rather than recomposed: the text (font) settings rows close
-the option list (`fontSettingsPlacement: 'end'`), the accent row draws the six
+through its options rather than recomposed: the Sheet splits its rows into
+Global, Terminal and Code tabs, the text (font) settings rows close the option
+list (`fontSettingsPlacement: 'end'`) unless the app supplies rows to follow them
+(`'after-rows'`, as Adea's Sheet does), the accent row draws the six
 presets in one equally spaced line with a Custom button that opens the native
 colour selector and changes nothing until a colour is chosen
 (`accentEntryStyle: 'row'`), there is no theme-default entry because the default
@@ -11180,15 +10873,13 @@ accent is the Violet preset (`showThemeDefaultAccent: false`), the mode cards
 carry their sun, moon and monitor glyphs (`showModeIcons`), and the toolbar
 trigger holds the pressed rung while the Sheet is open (`triggerVariant:
 'toolbar'`). The mode cards keep their miniature previews, the light, dark and
-terminal menus render the published preview-card items, and the glass choices
-render as the published chips. Adea owns no copy of the editor or its
+terminal menus render the published preview-card items. Adea owns no copy of the editor or its
 primitives: row order, keyboard and focus handling and narrow-panel layout are
 the published component's, and the theme API Adea needs (accent presets,
 canonical records, the projection helpers the importer uses) comes from
 `@adea-ai/ui` rather than a direct `@adea-ai/themes` dependency.
 Its host remains responsible for the V2 draft snapshot,
-live preview, persistence, cancellation, native transparency capability, custom
-accent validation, and the verified App Library contract. The app-local package
+live preview, persistence, cancellation, custom accent validation, and the verified App Library contract. The app-local package
 is temporarily named `@adea-ai/app-ui` so the published package can be consumed
 without a second package alias; app-specific shell styles and preference/host
 adapters remain there until the broader package migration is reviewed.
@@ -11216,9 +10907,8 @@ unread key; rail storage quarantines malformed and future records the same
 way. Storage-level round-trip tests, not only normalizer tests, pin each of
 these behaviors.
 
-Theme imports are deferred until signed App Library support and require a known
-license/provenance or explicit `unknown/unverified`; “User supplied” does not
-prove redistribution permission.
+A theme import stays on the device. “User supplied” does not prove redistribution
+permission.
 
 The workspace shell has one themed top bar, built from the published `TopBar`.
 On macOS the pinned Electrobun window uses `hiddenInset`: native close,
@@ -11247,9 +10937,8 @@ slot's browser/devices/agents/history panes, reopening the pane last shown —
 rides the trailing mount after the workspace actions, separated by a vertical
 divider, and both hide while no view supplies it. Dev keeps this collapse
 control available while a utility pane is full width. Dev pane actions
-mount only while Dev owns the active surface. Chat, Dev, and Virtual consume
-the same contextual utility owner and lazy Browser/Devices/Agents/History host,
-with view-specific session binding and the shared trailing collapse control.
+mount only while Dev owns the active surface. In Agent and Virtual the same
+toggle opens Tasks; the Browser/Devices/Agents/History host is Dev's alone.
 The integrated global shell owns that right slot and toggle once across all
 three main views; standalone Dev integrations lazy-load the same host locally
 only when a right utility is visible. Shell-owned Dev must not load a second
@@ -11263,63 +10952,39 @@ utility pane's heading, and focus mode stays on its keyboard chord with no
 top-bar control.
 The outer rail remains visible in every view, including focus mode. Its header
 is the static, non-interactive Adea mark at one rail-item height; the rail has
-no workspace switcher (ADR 0011). Chat and Virtual mount the shared
-`@adea-ai/workspace-nav` accordion inside the published `ContextualSidebar`
-(landmark "Workspace navigation", width key `adea:workspace-sidebar-width`):
-quick actions, a "Needs you" strip that totals mentions across workspaces
-(hidden at zero; the desktop Dev summary adds input-needing runs once it
-ships; activating it switches to the first other workspace that needs the
-user, else groups the active workspace by status — the same fallback as
-Dev), the Workspaces heading with always-visible group-by and New workspace
-actions, the active workspace expanded with its projects, and every other
-workspace as one row with unread and mention chips whose click switches
-through the same guarded helper `?workspace=` links use. New workspace is an
-inline draft row: Enter creates it with a fresh idempotency key and the home
-world, then switches; a repeat Enter while that create is pending is ignored,
-and a failure shows inline and keeps the typed name. The grouping (project,
-status, recent: the one `sidebarGroupModes` list in `@adea-ai/types`) is
-persisted per workspace. A project's
-primary channel is its default leaf; its other channels and open tasks are
-leaves whose status is running for a task in progress, in review for a task in
-review, and idle otherwise; unread activity is a count, never a status. Project
-menus offer rename and settings (the edit dialog), archive and soft delete
-behind a confirmation, and Share only when the sharing host is present; leaf
-menus offer only actions the cloud supports. Virtual uses the same tree with
-its own nouns (rooms and desks), independent of engine entitlement. The
+no workspace switcher (ADR 0011): the top bar's switcher lists the workspaces,
+switches through the same guarded helper `?workspace=` links use, and opens the
+New workspace dialog. Dev mounts the shared `@adea-ai/workspace-nav` accordion
+inside the published `ContextualSidebar` (landmark "Workspace navigation", width
+key `adea:workspace-sidebar-width`). It lists the selected workspace only: quick
+actions, then the Projects heading with its group-by menu and add-project action,
+then the projects. The grouping (project, status, recent: the one
+`sidebarGroupModes` list in `@adea-ai/types`) is persisted per workspace, and its
+menu is hidden while a project's sessions show as tabs. The
 active workspace's accent themes the app while it is active, overriding the
 appearance accent; a workspace without an accent keeps the appearance accent,
-and collapsed workspace marks show their own accent (or the appearance accent)
-rather than the active one.
+and each workspace mark in the switcher shows that workspace's own accent (or the
+appearance accent) rather than the active one.
 Agent view and Virtual view are separate from Dev's projects. Their sidebar
 (`@adea-ai/workspace-ui/agent-sidebar`) lists only conversations with the
 durable agents, one-on-one or in groups, with Octy's direct conversation
-first, under the Agents and Mark all read quick actions. Their right sidebar is
-Threads (`@adea-ai/workspace-ui/agent-threads`): the open conversation's current
-lead turn and the child sessions it started, each with its state and cancel,
-and the lead's session opens in Dev. The Dev sidebar lists projects only.
+first, under the Agents, Synced (Agent view) and Mark all read quick actions.
+Their right sidebar is Tasks (`@adea-ai/workspace-ui/agent-tasks`): the
+workspace's Tasks, the lead turns that run them and wait on the person, and each
+turn's child jobs with their state and cancel. The Dev sidebar lists projects only.
 Dev shows each agent session as its terminal or as a chat of the same
-RuntimeSession (`@adea-ai/dev-view/session-surface`): Settings › Agents ›
-Session UI sets the device default, the Dev toolbar flips one session, and the
+RuntimeSession (`@adea-ai/dev-view/session-surface`): Appearance › Global ›
+Agent view (Agent TUI or Chat UI) sets the device default, a pane's Show Chat UI
+or Show Agent TUI action moves that pane alone, and the
 chat renders in the session's primary terminal pane. While the runtime has no
 session, Dev's centre shows first-run onboarding.
-The top bar's existing title slot shows the Workspace › Project › Leaf path as
-published `Breadcrumb` crumbs instead of the plain workspace name; there is no
-extra row and the slot keeps its single-line ellipsis and its sub-48rem hiding.
-The path comes from the pure `breadcrumbsFor` in `@adea-ai/workspace-nav` over
-the same tree and selection the sidebar renders: the workspace mark and name,
-the project (or room), then the leaf labelled by the view adapter — the task
-or channel title in Chat, the desk in Virtual — with each crumb's noun given to
-assistive technology. A Chat or Virtual default leaf is named after its
-project, so the path ends at the project rather than repeating it. The last
-crumb is the current page; an earlier crumb is a link that opens its default
-leaf (the workspace's first project's default leaf, or the project's) and is
-plain text when that would reopen what is already shown. Dev, not yet on the
-shared sidebar, reports its selected project and checked-out branch, shown in
-mono; branch names stay on the client and Dev crumbs are a readout. App
-Library, the designers and views without a path keep the plain title. Source
+The top bar's title slot shows the open conversation's name in Agent and Virtual,
+as a published `Breadcrumb` crumb. The workspace switcher names the workspace, so
+no crumb repeats it, and Dev supplies no crumb: its session tabs take the slot. App
+Library shows its plain title. Source
 control is the one view that owns the slot instead: it portals its
-pull-request search into the title mount, so the centered field replaces the
-plain workspace-name title, while its sync state and control stay in the
+pull-request search into the title mount, so the centered field takes
+the slot, while its sync state and control stay in the
 leading actions group — the search and that group both sit strictly right of
 the view divider aligned to the contextual sidebar's edge, never over the
 sidebar column.
@@ -11340,22 +11005,22 @@ alone is insufficient.
 Owner correction #757
 separates **App Library** from the external **Plugins** marketplace. Library is
 an always-reachable full-screen destination directly below the rail's app
-icons. Fresh installs enable Chat and Dev only. Virtual, Kanban and Source
-control are compiled optional destinations, enabled explicitly in Library;
+icons. Fresh installs enable Agent and Dev only. Virtual, Kanban, Source control
+and Usage are compiled optional destinations, enabled explicitly in Library;
 future extra destinations are opt-in too. Kanban
-is the only full task list (the workspace sidebar has no Tasks entry; open tasks
-appear only as leaves under their project, and closed ones leave the sidebar):
+is the only full task board (Agent and Virtual list the workspace's Tasks in their
+right sidebar; the left sidebars have no Tasks entry):
 it mounts the task board full width, with no workspace sidebar, through a
-route-scoped surface without changing the previous Chat surface. A search
+route-scoped surface without changing the Agent view surface. A search
 result or link to a task opens Kanban; with Kanban disabled, the board opens
-inside Chat instead. The board and the task
+inside Agent view instead. The board and the task
 panel are lazy: the Tasks surface loads the board chunk on entry (a skeleton
 shows meanwhile, and a failed load offers Retry, which reloads the page because a
 browser keeps a failed module fetch for the life of the page), and the panel chunk
 loads when a task is created or opened (a failed load closes the request and says
 so on the board). A changed selection or disposed board invalidates its pending
 load callbacks, so a stale failure cannot clear a newer task selection. Neither
-is in Chat's initial graph.
+is in Agent view's initial graph.
 Library retains rail reorder and reset controls.
 Add-ons are Library entries without a rail destination. The first is Cortana
 ([ADR 0019](https://adea.dev/docs/decisions/adea/adr-052-cortana-app-library-add-on/)): installing it is the
@@ -11378,14 +11043,14 @@ rewriting the Dev pane preferences. Code browsing remains available in Dev.
 Enablement reuses the versioned rail order/hidden record, preserving unknown
 IDs and quarantined data. The version-one record remains readable: explicitly
 listed extra destinations, hidden choices and their order survive reload and
-migration unchanged. Missing or unreadable records use Chat/Dev defaults;
-normalization never appends optional IDs. Only the canonical Chat/Dev core IDs
+migration unchanged. Missing or unreadable records use Agent/Dev defaults;
+normalization never appends optional IDs. Only the canonical `agent`/`dev` core IDs
 can default on; new registry destinations require a stored explicit ID and
 must not be hidden. Reordering or browsing Library never enables an extra.
-Disabling an active app resolves to an enabled Chat, then Dev; if both are
+Disabling an active app resolves to an enabled Agent, then Dev; if both are
 disabled, Library remains available rather than initializing another optional
 app. Disabled destinations and stale designer links cannot mount or preload
-their optional entries. Chat/Dev need no Sim configuration, grant or entitlement
+their optional entries. Agent and Dev need no Sim configuration, grant or entitlement
 check until the user enables and opens Virtual. Enablement never installs external code, deletes
 app data, replaces a RuntimeSession, or stops its harness. External metadata
 cannot register or retarget a workspace destination.
@@ -11572,6 +11237,7 @@ type DevErrorCode =
   | 'idempotency_conflict'
   | 'unauthorized_root'
   | 'path_escape'
+  | 'path_denied'
   | 'symlink_rejected'
   | 'special_file_rejected'
   | 'file_changed'
@@ -11647,8 +11313,9 @@ Stable codes include:
 - identity/state: `not_found`, `identity_mismatch`, `stale_generation`,
   `stale_version`, `invalid_state`, `unsupported_version`, `corrupt_state`,
   `already_completed`, `idempotency_conflict`;
-- filesystem/git: `unauthorized_root`, `path_escape`, `symlink_rejected`,
-  `special_file_rejected`, `file_changed`, `not_git_repo`, `gitdir_unproven`,
+- filesystem/git: `unauthorized_root`, `path_escape`, `path_denied` (inside the
+  root but private: credential stores, worktree administration),
+  `symlink_rejected`, `special_file_rejected`, `file_changed`, `not_git_repo`, `gitdir_unproven`,
   `remote_unavailable`, `base_not_found`, `name_collision`, `path_collision`,
   `bootstrap_denied`, `bootstrap_failed`, `dirty`, `unpushed`, `behind`,
   `conflicted`, `protected_branch`, `external_ownership`, `dangerous_path`,
@@ -11704,44 +11371,44 @@ single lookup. A lower upstream M10/M11 limit wins. Limit exhaustion returns
 partial metadata plus `limit_exceeded` or the more specific typed error; it
 never truncates silently or allocates an unbounded fallback.
 
-| Surface               | M12 initial limit                                                                                                                                                                                                                                                              |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| center layout         | 8 leaves, depth 8, ratio 0.1–0.9                                                                                                                                                                                                                                               |
-| command               | 256 KiB control body; 60-second expiry; 30-second clock skew                                                                                                                                                                                                                   |
-| nonce/idempotency     | ≥128-bit nonce; key 1–128 printable ASCII; completed mutation 24 hours–7 days                                                                                                                                                                                                  |
-| event                 | 256 KiB JSON; depth 32; string 64 KiB; 1,000 frames/s; page 500/default 100; 100,000/session or 30 days                                                                                                                                                                        |
-| hook/OSC              | authenticated hook frame 8 KiB; OSC payload 2 KiB                                                                                                                                                                                                                              |
-| terminal              | 64 KiB chunks; 4 MiB/10,000-chunk memory ring; 256 MiB/session; 2 GiB/workspace; 4,096 sealed segments/session; 8 subscribers; 1 MiB input/subscriber queue                                                                                                                    |
-| terminal liveness     | 15-second heartbeat; unhealthy at 45 seconds; reconnect 250 ms exponential to 30 seconds; checkpoint ≤5 seconds and each 1 MiB                                                                                                                                                 |
-| scanner               | depth 16; 100,000 entries; 10,000 packages; 2 MiB/manifest; 10 seconds; concurrency 8                                                                                                                                                                                          |
-| watcher/status        | 500 ms coalesce into one invalidation naming at most 64 changed directories, else `all` (the lane runs no git beyond bounded ignore answers); degraded fingerprint no faster than 60 seconds                                                                                   |
-| include copy          | 1,000 regular files; 100 MiB total; 16 MiB/file                                                                                                                                                                                                                                |
-| bootstrap/teardown    | 15 minutes/step; 10 MiB output; one owned process group                                                                                                                                                                                                                        |
-| project actions       | manifest 64 KiB, 32 actions; non-dev runs 15 min default/60 max and 10 MiB output; dev runs no default timeout (24 h max) and a 64 KiB output tail; 8 runs per host; 20 runs per worktree and 8 approved digests per action kept                                               |
-| files                 | directory page 500; inline read/write 256 KiB on the control path; bulk via `file-bytes-v1` stream (64 MiB, 64 KiB frames, 1 MiB read credit); editable 8 MiB; preview 64 MiB; 30-second operation; tree plans: depth 64, 5,000 items, 256 MiB copy volume, 10-minute plan TTL |
-| editor/diff           | reduced tokenization after 10,000 lines or 5 MiB; 10,000 hunks/20 MiB rendered diff before metadata fallback                                                                                                                                                                   |
-| search                | 10,000 matches; 1,000 matched files; 50 MiB scan-result budget; 1 MiB emitted; 30 seconds                                                                                                                                                                                      |
-| git child             | 60 seconds and 10 MiB output unless an operation-specific lower limit applies; a timed-out, cancelled, or over-budget child gets `SIGTERM`, then `SIGKILL` after 1 s, and is reaped (5 s grace) before the run rejects                                                         |
-| harness discovery     | 1 MiB input; 1,000 models/commands; 64 KiB/record; 10 seconds                                                                                                                                                                                                                  |
-| workspace memory      | entry 2,000 characters; 200 entries and 20 pending proposals per workspace; launch preamble 16 KiB of whole entries, overflow reported as `memory_truncated`                                                                                                                   |
-| cookie import         | 10,000 cookies; 16 MiB serialized; atomic transaction                                                                                                                                                                                                                          |
-| screencast            | 30 FPS default/60 max (60 at ≤1.6M device px); 4096×4096; 8 MiB/frame; one in-flight plus newest; 240 inputs/s                                                                                                                                                                 |
-| computer-use frames   | same bounded publication and input caps as screencast; consent record ≤60 seconds and single-use                                                                                                                                                                               |
-| screenshot/annotation | 25 MiB/item; 1 GiB/workspace; 30 days unless user pins it                                                                                                                                                                                                                      |
+| Surface                | M12 initial limit                                                                                                                                                                                                                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| center layout          | 8 leaves, depth 8, ratio 0.1–0.9                                                                                                                                                                                                                                                                           |
+| command                | 256 KiB control body; 60-second expiry; 30-second clock skew                                                                                                                                                                                                                                               |
+| nonce/idempotency      | ≥128-bit nonce; key 1–128 printable ASCII; completed mutation 24 hours–7 days                                                                                                                                                                                                                              |
+| event                  | 256 KiB JSON; depth 32; string 64 KiB; 1,000 frames/s (constant, not enforced yet); page 500/default 100; 1,000/session, 5,000/scope                                                                                                                                                                       |
+| hook/OSC               | authenticated hook frame 8 KiB; OSC payload 2 KiB (constants, not enforced yet)                                                                                                                                                                                                                            |
+| terminal               | 1 MiB read window and 1 MiB input queue; screen and scrollback live in Herdr Core, which keeps up to its 4 MiB ring of unsent output for a paused viewer ("Output")                                                                                                                                        |
+| terminal liveness      | 15-second heartbeat; unhealthy at 45 seconds; reconnect 250 ms exponential to 30 seconds                                                                                                                                                                                                                   |
+| scanner                | depth 16; 100,000 entries; 10,000 packages; 2 MiB/manifest; 10 seconds; concurrency 8                                                                                                                                                                                                                      |
+| watcher/status         | 500 ms coalesce into one invalidation naming at most 64 changed directories, else `all` (the lane runs no git beyond bounded ignore answers); degraded fingerprint no faster than 60 seconds                                                                                                               |
+| include copy           | 1,000 regular files; 100 MiB total; 16 MiB/file                                                                                                                                                                                                                                                            |
+| bootstrap/teardown     | 15 minutes/step; 10 MiB output; one owned process group                                                                                                                                                                                                                                                    |
+| project actions        | manifest 64 KiB, 32 actions; non-dev runs 15 min default/60 max and 10 MiB output; dev runs no default timeout (24 h max) and a 64 KiB output tail; 8 runs per host; 20 runs per worktree and 8 approved digests per action kept                                                                           |
+| files                  | directory page 500; inline read/write 256 KiB on the control path; bulk via `file-bytes-v1` stream (64 MiB, 64 KiB frames, 1 MiB read credit); editable 8 MiB; preview 64 MiB; 30-second operation; tree plans: depth 64, 5,000 items, 256 MiB copy volume, 10-minute plan TTL                             |
+| editor/diff            | reduced tokenization after 10,000 lines or 5 MiB; 10,000 hunks/20 MiB rendered diff before metadata fallback                                                                                                                                                                                               |
+| search                 | 10,000 matches; 1,000 matched files; 50 MiB scan-result budget; 1 MiB emitted; 30 seconds                                                                                                                                                                                                                  |
+| git child              | 60 seconds and 10 MiB output unless an operation-specific lower limit applies; a timed-out, cancelled, or over-budget child gets `SIGTERM`, then `SIGKILL` after 1 s, and is reaped (5 s grace) before the run rejects                                                                                     |
+| harness discovery      | 1 MiB input; 1,000 models/commands; 64 KiB/record; 10 seconds                                                                                                                                                                                                                                              |
+| workspace memory       | entry 2,000 characters; 200 entries and 20 pending proposals per workspace; launch preamble 16 KiB of whole entries, overflow reported as `memory_truncated`                                                                                                                                               |
+| cookie import          | 10,000 cookies; 16 MiB serialized; atomic transaction                                                                                                                                                                                                                                                      |
+| screencast             | 30 FPS default/60 max (60 at ≤1.6M device px); 4096×4096; 8 MiB/frame; one in-flight plus newest; 240 inputs/s                                                                                                                                                                                             |
+| computer-use frames    | same bounded publication and input caps as screencast; consent record ≤60 seconds and single-use                                                                                                                                                                                                           |
+| screenshot/annotation  | 25 MiB/item; 1 GiB/workspace; 30 days unless user pins it                                                                                                                                                                                                                                                  |
+| metrics                | 2 s active, 10 s visible idle, 60 s hidden; concurrency 4/node; 5-second/1 MiB child limits; 720 points and 24 hours                                                                                                                                                                                       |
+| usage refresh          | provider backoff plus 60-second manual-refresh floor                                                                                                                                                                                                                                                       |
+| cleanup lock/lease     | lock acquire 30 s; heartbeat 5 s/stale consideration 30 s; lease heartbeat 15 s/suspect 45 s                                                                                                                                                                                                               |
+| device workspace scope | verified membership cached 24 hours per credential digest; 256 cached memberships (`IDENTITY_LIMITS`)                                                                                                                                                                                                      |
+| managed clone          | 10 minutes per network git child; SSH connect 30 s in batch mode; kill escalation 1 s `SIGTERM` then 5 s reap grace after `SIGKILL`; 4 GiB on disk (500 ms size watchdog, 1,000,000 entries per sample); 2 clones in flight per node, 1 per project id; remote URL 2,048 chars; default base ref 256 chars |
 
 Screenshot references include lane/profile provenance, origin, viewport, and redaction state. The bounded encoded bytes remain retrievable by reference until expiry; metadata-only capture records are not valid evidence.
-| metrics | 2 s active, 10 s visible idle, 60 s hidden; concurrency 4/node; 5-second/1 MiB child limits; 720 points and 24 hours |
-| usage refresh | provider backoff plus 60-second manual-refresh floor |
-| cleanup lock/lease | lock acquire 30 s; heartbeat 5 s/stale consideration 30 s; lease heartbeat 15 s/suspect 45 s |
-| device workspace scope | verified membership cached 24 hours per credential digest; 256 cached memberships (`IDENTITY_LIMITS`) |
-| managed clone | 10 minutes per network git child; SSH connect 30 s in batch mode; kill escalation 1 s `SIGTERM` then 5 s reap grace after `SIGKILL`; 4 GiB on disk (500 ms size watchdog, 1,000,000 entries per sample); 2 clones in flight per node, 1 per project id; remote URL 2,048 chars; default base ref 256 chars |
 
 ## Performance and retention budgets
 
 These are release gates on reference hardware unless an owner-approved measured
 ADR waiver changes them:
 
-- Chat/Virtual initial graphs contain no Dev/xterm/CodeMirror/browser code;
+- Agent/Virtual initial graphs contain no Dev/xterm/CodeMirror/browser code;
 - cached Dev shell useful paint within 200 ms after chunk load;
 - terminal local input-to-paint p95 ≤16 ms under ordinary output and no source
   byte loss under the burst fixture;
@@ -11816,22 +11483,14 @@ verified release archive), then runs the packaged proof suite against the
 real bundled layout and retains one JSON artifact per proof under
 git-ignored `artifacts/packaged/`:
 
-1. **Install-location resolution + supervision proofs** (`supervision-smoke`):
-   every packaged component's manifest label resolves inside the `.app` with
-   its real SHA-256 digest (the launcher resolution-only, managed Pi by its
-   data-dir label), and proof 0 additionally exercises the production
-   composition path: the shell entry's own manifest loader
-   (`loadPackagedManifestForEntry`) must resolve the same components with the
-   same digests from the bundled entry directory. A missing bundle is a
-   labeled dev fallback, never packaged evidence.
-2. **Terminals on the bundled Core** (`packaged-terminal-smoke`): the bundled
+1. **Terminals on the bundled Core** (`packaged-terminal-smoke`): the bundled
    binary passes the app's provenance and compatibility checks and runs a
    real terminal through the production backend; the terminal survives the
    app connection dropping and is re-found by its own scope only, repaints
    its earlier output on reattach, and — when its program is killed — is
    replaced by a fresh shell under a new generation. Startup, create, first
    paint, input-to-output and recovery times are retained as evidence.
-3. **Worktree digest containment** (`packaged-worktree-smoke`): worktree
+2. **Worktree digest containment** (`packaged-worktree-smoke`): worktree
    creation through the production registrar over the M10 gate, dependency-
    template promotion and per-file CoW materialization into a registrar-
    created worktree, post-promotion digest-tamper refusal
@@ -11839,7 +11498,7 @@ git-ignored `artifacts/packaged/`:
    (`stale_generation`). Host-side modules run on the packaged lane; running
    them inside the packaged app process arrives with the production
    composition root and stays named work, not packaged evidence.
-4. **Browser/devices matrix** (`packaged-browser-matrix`): organized by the
+3. **Browser/devices matrix** (`packaged-browser-matrix`): organized by the
    host's engine era — what its Bun reports for `Bun.WebView` — so every row
    passes on both host classes and the proof never leaves a lane crashed.
    Era-agnostic rows: lane registration through the M10 gate with per-kind
@@ -11862,8 +11521,8 @@ git-ignored `artifacts/packaged/`:
    typed `capability_unavailable` — the engine-less era contract — never
    faked.
 
-The `bun test` wrappers in `apps/desktop/tests/` shell out to the same
-scripts and skip loudly when the bundle has not been built; the packaged
+The `bun test` wrappers in `apps/desktop/tests/` for the worktree and browser
+proofs shell out to the same scripts and skip loudly when the bundle has not been built; the packaged
 lane is the enforcement point. Run packaged test files one at a time in
 fresh worktrees.
 
@@ -11888,7 +11547,7 @@ real-process lane therefore owns its own truth: deadline-based readiness
 polls (never fixed attempt counts sized for an idle machine), a per-test
 budget with headroom over the sum of its inner bounds, drained child pipes,
 and teardown that escalates SIGTERM to SIGKILL on observed exit so no
-evidence lane can leak a sidecar orphan or hang the shared runner. Fixture
+evidence lane can leak a Core orphan or hang the shared runner. Fixture
 helpers that shell out synchronously (`git` in the worktree fixtures) pass an
 explicit spawn timeout for the same reason.
 
@@ -12839,7 +12498,7 @@ can distinguish intentional spec evolution from drift:
   the 256 KiB control limit, and promoted the terminal UX requirements
   (styled default profile with system-terminal opt-out, bottom editor with
   raw-mode escape, authenticated prompt blocks, deferred link sharing, and the
-  AGPL clean-room boundary) from #396. Total operations: 133. Issue bodies for
+  AGPL clean-room boundary) from #396. The registry held 133 operations at the time of this entry (2026-09-16). Issue bodies for
   #394/#397/#400/#424 were corrected to the pinned Muxy revision
   `5c5be8697c57a2fe70cda97fdbaf7c912e2e31b6`; #394 remains closed.
   `RuntimeSession.terminalId` is documented as the primary terminal only —
@@ -12966,11 +12625,10 @@ files in the same commit:
   proof that the inline helper answers only the bound host and overrides a
   device helper;
 - `apps/desktop/tests/dev-runtime-connections-launch.test.ts` — through the
-  full composition and the real sidecar: a harness launch injects exactly the
-  bound profile's key into the PTY child env and nowhere else (reply, events,
-  any persisted file), provenance records the profile id, an unbound
-  workspace launches `device_default`, a revoked bound account refuses the
-  launch, `gh` receives `GH_TOKEN` only after a binding, and the channel
+  full composition and the real Herdr Core: a bound account refuses the
+  terminal launch before any key is read or process starts, an unbound
+  workspace launches `device_default` with no credential env, a revoked bound
+  account refuses the launch, `gh` receives `GH_TOKEN` only after a binding, and the channel
   refuses forged capabilities and foreign scopes for every connection
   operation;
 - `apps/web/test/desktop-workspace-connections.test.ts` and
@@ -13321,8 +12979,8 @@ All of these are local reads under `dev.harness.read` with no account behind the
   digest is `modified`, a lock entry with nothing on disk is `missing`, a folder without a readable
   `name` and `description` or over the read budget is `invalid`, and same-name copies with
   different bytes are kept apart, name each other in `conflictsWith`, and are `conflicting` unless
-  the lock vouches for them. Presence keeps four facts apart: on disk, managed by ADEA (always false
-  until #276 adds the manifest), visible to which harnesses, and `loadedInSession`, which turns
+  the lock vouches for them. Presence keeps four facts apart: on disk, managed by ADEA (its
+  manifest names that folder), visible to which harnesses, and `loadedInSession`, which turns
   `reload-required` when a skill changed or appeared after the first inventory of this run. Locks
   are never rewritten. A malformed lock, an unreadable folder or a broken link is a warning. The
   scan is bounded per directory, per skill and in total. A result is reused for 30 seconds per

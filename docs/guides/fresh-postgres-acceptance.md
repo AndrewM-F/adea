@@ -4,24 +4,19 @@ This acceptance plan covers a new PostgreSQL target for fresh accounts. It recor
 what must be proved before a Railway database change can proceed. It does not
 authorize provisioning, traffic changes, deployment or the start of the cost week.
 
-For the current post-migration state, see the
-fresh-account acceptance status.
-
 The application, authentication provider and Control Plane own separate migration
 boundaries. A successful migration of one does not initialize the others.
 
 ## Implementation prerequisites
 
-The proposed self-hosted authentication boundary is tracked in
-[Adea #1466](https://github.com/adea-ai/adea/pull/1466), and direct/pooled connection
-qualification in [Adea #1465](https://github.com/adea-ai/adea/pull/1465). Their reviewed
-resulting heads and applicable passing checks are prerequisites for combined
-acceptance. A test of an earlier candidate cannot qualify a later repair.
+The self-hosted authentication boundary (#1466) and the direct and pooled
+connection qualification (#1465) are on main. A test of an earlier head cannot
+qualify a later repair.
 
-The #1466 candidate documents that provider schema initialization is not yet wired
-into a deployment step. Its PostgreSQL fixture initializes provider tables directly
-and disables verification for its persistence test. Record these limits explicitly;
-neither fact proves a fresh deployment with verification required.
+Provider schema initialization is a separate operator command
+(`bun run --cwd packages/auth schema-init`), not part of the application
+migrations. A fixture that initializes provider tables directly does not prove a
+fresh deployment.
 
 Do not import old identities, passwords, sessions or application data. Do not add
 dual writes or reconcile old records. Create synthetic accounts through the new
@@ -68,9 +63,16 @@ delivery. Use synthetic `example.test` addresses and passwords. Never send real
 email or include passwords, URLs with credentials, cookies, reset tokens or
 verification tokens in receipts.
 
-The executable acceptance harness is a separate proposed test-only slice. Until its
-paths, dependencies and implementation are approved, this plan supplies no runnable
-combined acceptance command and makes no claim that the combined lifecycle passed.
+The harness is `scripts/database/fresh-postgres-acceptance/`; its
+[matrix](../../scripts/database/fresh-postgres-acceptance/MATRIX.md) lists what each
+file proves. Run it from the repository root:
+
+```sh
+node scripts/database/fresh-postgres-acceptance/run.ts --memory  # no database
+node scripts/database/fresh-postgres-acceptance/run.ts           # disposable PostgreSQL
+```
+
+CI runs the second form in the `db-proof-fresh-account` job.
 
 ## Desktop principal lifecycle
 
@@ -109,10 +111,10 @@ run rather than leaving it green.
 
 Two dependencies stay open and are recorded rather than implied:
 
-- **The built Worker route registration.** The desktop authorize and exchange
-  routes bind the framework request scope and, for the authorize route, the
-  hosted provider adapter. The acceptance phase exercises the request path the
-  exchange route composes; it does not prove that a built Worker registers it.
+- **The built Worker route registration.** This phase exercises the request path
+  the exchange route composes; it does not prove that a built Worker registers
+  it. The `db-proof-built-worker` CI job proves that separately
+  (`scripts/checks/auth/built-worker-desktop-auth-cli.ts`).
 - **The joined delivery qualification.** It stays blocked until the active
   server-only delivery work merges, and the joined qualification must record the
   exact joined head it ran against. A pending head is a dependency, not a joined
@@ -129,9 +131,9 @@ Two dependencies stay open and are recorded rather than implied:
 | Origin and cache boundaries | Missing or untrusted origins are refused for state-changing requests without delivery side effects. Successful and denied auth responses carry `Cache-Control: no-store`, `Pragma: no-cache` and `Expires: 0`. |
 | Desktop handoff             | Qualify the existing PKCE challenge/verifier, callback/state binding, expiry and replay refusal through the desktop authorization boundary. An email/password lifecycle does not prove PKCE.                   |
 
-Use the installed provider's documented behavior for replay assertions. In the
-#1466 candidate's Better Auth 1.6.23, already-verified email links may replay
-successfully; password-reset token consumption is single-use. Do not invent a
+Use the installed provider's documented behavior for replay assertions. The pinned version is in
+`packages/auth/package.json`. When #1466 was qualified on Better Auth 1.6.23,
+already-verified email links could replay successfully and password-reset token consumption was single-use; confirm both on the pinned version. Do not invent a
 verification-token single-use requirement or infer verified identity solely from
 the verification response body.
 
@@ -159,7 +161,5 @@ Record exact source and dependency heads, tool and PostgreSQL image versions,
 fixture identity without credentials, migration/catalog replay results, each
 lifecycle assertion, privilege results, connection/idle measurements, cleanup
 verification and every failed or skipped check. Separate local fixture evidence
-from hosted TLS, real delivery configuration and deployment acceptance.
-
-or close the remaining migration and product acceptance gates. Those decisions
-require their own approved evidence and authorization.
+from hosted TLS, real delivery configuration and deployment acceptance. A passing receipt does not authorize a deployment or
+close the remaining migration and product acceptance gates.

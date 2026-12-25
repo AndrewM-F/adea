@@ -368,9 +368,10 @@ function keyringFailure(
 export type KeySlot = Readonly<{ service: string; account: string }>
 
 /**
- * Slots that hold no secret and are not set up at boot, so the keyring store keeps them elsewhere:
- * the relay primary pins (pi-device/relay-pin.ts), one per workspace this machine pairs with,
- * named only once it pairs. `holds` picks them out; every other unknown slot is still refused.
+ * Slots that are not set up at boot, so another store keeps them: the relay primary pins
+ * (pi-device/relay-pin.ts), which are no secret, one per workspace this machine pairs with, named
+ * only once it pairs; and the secrets the owner gives by name (bun/named-secrets.ts), in the OS
+ * credential store. `holds` picks them out; every other unknown slot is still refused.
  */
 export type OutsideKeyringSlots = Readonly<{
   holds(service: string, account: string): boolean
@@ -485,7 +486,7 @@ export async function createBunSecretsVaultKeyStore(options?: {
   runtimeVersion?: string
   /** Further slots the Linux keyring must hold (the device seed), created at boot if absent. */
   extraSlots?: readonly KeySlot[]
-  /** On Linux and Windows, the non-secret slots kept outside the keyring (the relay pins). */
+  /** On Linux and Windows, the slots not set up at boot (relay pins, named secrets). */
   outside?: OutsideKeyringSlots
 }): Promise<VaultKeyStore> {
   const runtime = currentBunRuntime()

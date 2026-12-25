@@ -104,6 +104,13 @@ const UNPOSTED_STATES = new Set(['failed', 'cancelled', 'timed_out'])
 /** How long a finished turn is still read for an answer that is not posted yet. */
 const ANSWER_WAIT_MS = 5 * 60_000
 
+/** Finished, with an answer that is neither posted yet nor refused for good. */
+const answerUnposted = (turn: ApiLeadTurnStatus | null | undefined) =>
+  turn?.state === 'completed' &&
+  Boolean(turn.dispatchId) &&
+  !turn.publishedMessageId &&
+  !turn.publicationRefusal
+
 /** "42m left" until the earliest of the given deadlines, or nothing once they have passed. */
 function timeLeft(now: number, ...deadlines: (string | undefined)[]): string | undefined {
   const ends = deadlines.map((value) => Date.parse(value ?? '')).filter(Number.isFinite)
@@ -189,15 +196,30 @@ export function LeadTurnControls(props: {
   })
   /** The newest message already looked up, or there when the turn on show was read. */
   let looked: string | undefined
-  // Turns still running when a newer message's turn took their place here, by their workspace. They
-  // are read until they end: only a read posts a turn's answer and only this view re-reads the
-  // conversation for it, so an answer to the message before the last stayed unseen until the
-  // conversation was reopened.
-  const replacedTurns = new Map<string, string>()
+  // Turns still running, or with an answer still to post, when a newer message's turn took their
+  // place here. They are read until that answer is there: only a read posts a turn's answer and only
+  // this view re-reads the conversation for it, so an answer to the message before the last stayed
+  // unseen until the conversation was reopened. `answerUntil` is set once one has finished.
+  const replacedTurns = new Map<string, Readonly<{ workspaceId: string; answerUntil?: number }>>()
+  /** Keeps following the turn on show once `next` takes its place. */
+  const keepReplaced = (next: ApiLeadTurnStatus) => {
+    const turn = controller.view.turn
+    if (!turn || turn.intentId === next.intentId) return
+    const { workspaceId } = props
+    if (leadTurnFollowed(turn.state)) replacedTurns.set(turn.intentId, { workspaceId })
+    else if (answerUnposted(turn) && Date.now() < answerWaitUntil)
+      replacedTurns.set(turn.intentId, { workspaceId, answerUntil: answerWaitUntil })
+  }
   const settleReplaced = (turn: ApiLeadTurnStatus) => {
     // Another read of it, or a change of conversation, may have settled it meanwhile.
-    if (!leadTurnFollowed(turn.state) && replacedTurns.delete(turn.intentId))
-      props.onTimelineChange()
+    const replaced = replacedTurns.get(turn.intentId)
+    if (!replaced || leadTurnFollowed(turn.state)) return
+    const { answerUntil = Date.now() + ANSWER_WAIT_MS } = replaced
+    const waiting = answerUnposted(turn)
+    if (waiting && Date.now() < answerUntil)
+      replacedTurns.set(turn.intentId, { ...replaced, answerUntil })
+    else replacedTurns.delete(turn.intentId)
+    if (!waiting || replaced.answerUntil === undefined) props.onTimelineChange()
   }
   /** The turn the shown one waits behind, while `EarlierTurnRequests` reads it: once is enough. */
   let readBelow: string | undefined
@@ -207,7 +229,7 @@ export function LeadTurnControls(props: {
     if (readingReplaced) return
     readingReplaced = true
     try {
-      for (const [intentId, workspaceId] of replacedTurns) {
+      for (const [intentId, { workspaceId }] of replacedTurns) {
         if (intentId === readBelow) continue
         const read = await readLeadTurnStatus(props.client, workspaceId, intentId).catch(
           () => undefined
@@ -221,15 +243,9 @@ export function LeadTurnControls(props: {
   createEffect(
     () => [props.workspaceId, props.channelId, props.audienceEpoch, props.receipt ?? null] as const,
     ([, , , receipt]) => {
-      const replaced = controller.view.turn
       // Without a receipt the view is starting over, for another conversation perhaps.
-      if (!receipt) replacedTurns.clear()
-      else if (
-        replaced &&
-        replaced.intentId !== receipt.intentId &&
-        leadTurnFollowed(replaced.state)
-      )
-        replacedTurns.set(replaced.intentId, props.workspaceId)
+      if (receipt) keepReplaced(receipt)
+      else replacedTurns.clear()
       looked = untrack(() => props.newestUserMessageId)
       controller.reset(receipt)
       setConfirmed(false)
@@ -261,6 +277,7 @@ export function LeadTurnControls(props: {
             looked = before
             return
           }
+          keepReplaced(leadTurn)
           controller.reset(leadTurn)
           setConfirmed(false)
           void controller.refresh()
@@ -396,12 +413,7 @@ export function LeadTurnControls(props: {
   // a while: the read that posts it is what brings the answer into the chat.
   const answerPending = createMemo(() => {
     const turn = currentTurn()
-    return turn?.state === 'completed' &&
-      turn.dispatchId &&
-      !turn.publishedMessageId &&
-      !turn.publicationRefusal
-      ? turn.intentId
-      : undefined
+    return answerUnposted(turn) ? turn?.intentId : undefined
   })
   let answerWaitUntil = 0
   createEffect(answerPending, (pending) => {
@@ -925,7 +937,7 @@ export function LeadTurnControls(props: {
             onRead={(earlier) => {
               // Also one this view never showed: its answer is missing here all the same.
               if (leadTurnFollowed(earlier.state))
-                replacedTurns.set(earlier.intentId, props.workspaceId)
+                replacedTurns.set(earlier.intentId, { workspaceId: props.workspaceId })
               else settleReplaced(earlier)
             }}
           />

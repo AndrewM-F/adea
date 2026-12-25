@@ -7,7 +7,7 @@ contract to read before touching
 
 > **Implementation note (2026-09-12):** the desktop shell is now Electrobun
 > (Bun; the system webview on macOS, CEF on Windows and Linux); see [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/).
-> Rust module paths below refer to the previous shell. The shell implements the
+> Rust module paths under Health and Pinned by refer to the previous shell. The shell implements the
 > `local_content_*` commands in `apps/desktop/shell/src/commands.ts` over a
 > file-backed AES-GCM store; the client reaches them through
 > `apps/web/src/lib/desktop-bridge.ts` (module
@@ -170,8 +170,8 @@ it is never assigned a session or run afterwards, and a user note without a
 stored origin reads as `{ kind: 'user' }`. Accept, edit, the injection switch
 and a profile, persona or connection change all leave the origin exactly as
 it was, and promotion refuses `memory_provenance_mismatch` if a different
-origin is presented. Settings › Memory states the origin on each agent entry
-(a recorded session and run, or "Origin not recorded"). The origin is
+origin is presented. The workspace's Memory settings state the origin on each agent entry
+(a recorded session and run, or "Origin unknown"). The origin is
 workspace metadata beside the ciphertext, authenticated no more than `source`
 and `status` are; it is a display and audit record, not a grant, and it
 widens no audience.

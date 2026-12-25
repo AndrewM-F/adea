@@ -427,6 +427,28 @@ describe('a group on this machine', () => {
     expect(request.body.groupAddressRequest.outcomes).toEqual(outcomes)
   })
 
+  test('the turns behind one already read are read without the ones before it', async () => {
+    const context = setup()
+    const { octy, researcher, group } = await groupOfThree(context)
+    for (const id of ['msg-1', 'msg-10', 'msg-2'])
+      await post(context, group.id, id, 'Both of you.', [octy.id, researcher.id])
+    const read = async (after?: string) =>
+      (
+        await context.call(
+          'GET',
+          `/channels/${group.id}/turns${after ? `?after=${encodeURIComponent(after)}` : ''}`
+        )
+      ).body
+    const all = await read()
+    expect(all.appendOnly).toBe(true)
+    expect(all.turns).toHaveLength(6)
+    // From the middle of a message, from its end, from the newest turn, and from one it has not.
+    expect((await read(all.turns[0].id)).turns).toEqual(all.turns.slice(1))
+    expect((await read(all.turns[3].id)).turns).toEqual(all.turns.slice(4))
+    expect((await read(all.turns[5].id)).turns).toEqual([])
+    expect((await read('turn:gone:agent:1')).turns).toEqual(all.turns)
+  })
+
   test('an unaddressed message runs nobody, and an answer never starts another agent', async () => {
     const context = setup()
     const { octy, researcher, group } = await groupOfThree(context)

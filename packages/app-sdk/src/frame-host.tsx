@@ -6,8 +6,9 @@
  * definition the shell registers: every view, widget and Settings page of it is a frame.
  */
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Package } from '@lucide/solid'
-import { createEffect, createSignal, onCleanup, onSettled, Show, type Accessor } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show, type Accessor } from 'solid-js'
 
 import { defineApp, fullWidth, type AppDefinition, type AppIcon } from './define'
 import {
@@ -24,6 +25,7 @@ import {
   type FrameRequest,
   type FrameResponse,
   type FrameState,
+  type FrameStorageChanges,
   type FrameTheme,
   type FrameToWindow,
   type WindowToFrame,
@@ -100,11 +102,57 @@ async function serializeResponse(response: Response): Promise<FrameResponse> {
   }
 }
 
+async function readLocalStorage(host: AppHost): Promise<Record<string, string>> {
+  const stored = await host.storage.get(FRAME_LOCAL_STORAGE_KEY)
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return {}
+  return Object.fromEntries(
+    Object.entries(stored).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string'
+    )
+  )
+}
+
+type LocalStorageSave = { changes: Record<string, string | null>; done: Promise<void> }
+
+/** Each app's last `localStorage` save, until it is written; `queued` takes later changes in. */
+const lastSaves = new Map<string, LocalStorageSave>()
+const queuedSaves = new Map<string, LocalStorageSave>()
+
+/**
+ * Writes one frame's `localStorage` changes over what is stored. An app's frames (main view,
+ * sidebar, widgets) each hold a copy, so a frame's whole copy would undo what another one wrote.
+ */
+function saveLocalStorage(host: AppHost, changes: FrameStorageChanges): Promise<void> {
+  const { id } = host.app
+  const queued = queuedSaves.get(id)
+  if (queued) {
+    Object.assign(queued.changes, changes)
+    return queued.done
+  }
+  const write = async (previous: Promise<void> | undefined): Promise<void> => {
+    await previous?.catch(() => undefined)
+    queuedSaves.delete(id)
+    const values = await readLocalStorage(host)
+    for (const [key, value] of Object.entries(save.changes))
+      if (value === null) delete values[key]
+      else values[key] = value
+    await host.storage.set(FRAME_LOCAL_STORAGE_KEY, values)
+  }
+  const save: LocalStorageSave = { changes: { ...changes }, done: Promise.resolve() }
+  queuedSaves.set(id, save)
+  save.done = write(lastSaves.get(id)?.done).finally(() => {
+    if (lastSaves.get(id) === save) lastSaves.delete(id)
+  })
+  lastSaves.set(id, save)
+  return save.done
+}
+
 /** Answers one frame call with the app's host. Anything the host refuses rejects. */
 export function frameCallHandlers(
   host: AppHost,
   watchSidecar: (scope?: string) => void
 ): { [Name in FrameCallName]: (...args: Parameters<FrameCalls[Name]>) => unknown } {
+  const requests = new Map<number, AbortController>()
   return {
     openExternal(url) {
       if (typeof url !== 'string' || !isWebLink(url)) throw new Error('only web links open')
@@ -131,18 +179,27 @@ export function frameCallHandlers(
       return host.clipboard.writeImage(new Blob([png], { type: 'image/png' }))
     },
     async sidecarFetch(path: string, init: FrameRequest, scope?: string) {
-      const response = await host.sidecarFetch(
-        String(path),
-        {
-          ...(init.method ? { method: init.method } : {}),
-          headers: init.headers ? ([...init.headers] as [string, string][]) : [],
-          ...(init.body !== undefined ? { body: init.body } : {}),
-        },
-        scope
-      )
-      return serializeResponse(response)
+      const { cancel } = init
+      const controller = new AbortController()
+      if (cancel !== undefined) requests.set(cancel, controller)
+      try {
+        const response = await host.sidecarFetch(
+          String(path),
+          {
+            ...(init.method ? { method: init.method } : {}),
+            headers: init.headers ? ([...init.headers] as [string, string][]) : [],
+            ...(init.body !== undefined ? { body: init.body } : {}),
+            signal: controller.signal,
+          },
+          scope
+        )
+        return await serializeResponse(response)
+      } finally {
+        if (cancel !== undefined) requests.delete(cancel)
+      }
     },
-    localStorageSave: (values) => host.storage.set(FRAME_LOCAL_STORAGE_KEY, values),
+    sidecarCancel: (cancel) => requests.get(cancel)?.abort(),
+    localStorageSave: (changes) => saveLocalStorage(host, changes),
     saveFile(name, data, type) {
       if (!(data instanceof ArrayBuffer) || data.byteLength > FRAME_SAVE_FILE_LIMIT)
         throw new Error('the file is too large to save')
@@ -222,7 +279,12 @@ type BootOptions = Readonly<{
   theme: () => FrameTheme
   /** Told each sidecar scope the frame starts reading, so the caller can follow its state. */
   onWatchSidecar?: (scope: string) => void
+  /** Told why the app failed, as it opened or later. */
+  onFailed?: (message: string) => void
 }>
+
+/** How long a closed frame's last calls are still answered. */
+const FRAME_LAST_CALLS_MS = 5_000
 
 /** Opens the port to a frame whose document has loaded and boots it. */
 export function bootFrame(options: BootOptions): FrameBridge {
@@ -244,11 +306,19 @@ export function bootFrame(options: BootOptions): FrameBridge {
     if (message?.type === 'call') {
       void answerFrameCall(handlers, message).then(reply)
     } else if (message?.type === 'key') {
-      // The window's shortcuts read keydown where it bubbles; the frame's element stands in.
+      // The window's shortcuts read keydown where it bubbles; the frame's element stands in, as a
+      // text field while the person types in one (Ctrl+B there is the app's, not the sidebar's).
+      if (message.editable) iframe.setAttribute('role', 'textbox')
       iframe.dispatchEvent(
         new KeyboardEvent('keydown', { ...message.key, bubbles: true, cancelable: true })
       )
-    } else if (message?.type) settle(message)
+      if (message.editable) iframe.removeAttribute('role')
+    } else if (message?.type === 'press') {
+      iframe.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }))
+    } else if (message?.type) {
+      settle(message)
+      if (message.type === 'failed') options.onFailed?.(message.message)
+    }
   })
   port.start()
   const sidecars = (): Record<string, AppSidecarState> =>
@@ -260,18 +330,12 @@ export function bootFrame(options: BootOptions): FrameBridge {
   const stopTheme = watchTheme(iframe.ownerDocument, () =>
     reply({ type: 'theme', theme: options.theme() })
   )
-  void host.storage
-    .get(FRAME_LOCAL_STORAGE_KEY)
+  // What a frame that just closed wrote is read back only once it is stored.
+  void Promise.resolve(lastSaves.get(host.app.id)?.done)
     .catch(() => undefined)
-    .then((stored) => {
-      const localStorage =
-        typeof stored === 'object' && stored !== null && !Array.isArray(stored)
-          ? Object.fromEntries(
-              Object.entries(stored).filter(
-                (entry): entry is [string, string] => typeof entry[1] === 'string'
-              )
-            )
-          : {}
+    .then(() => readLocalStorage(host))
+    .catch((): Record<string, string> => ({}))
+    .then((localStorage) => {
       const boot: FrameBoot = {
         type: FRAME_BOOT_MESSAGE,
         runtime: source.runtime,
@@ -301,7 +365,8 @@ export function bootFrame(options: BootOptions): FrameBridge {
     pushState: () => pushState(),
     dispose() {
       stopTheme()
-      port.close()
+      // The frame's last calls (a save as its view closes) are still on their way.
+      setTimeout(() => port.close(), FRAME_LAST_CALLS_MS)
     },
   }
 }
@@ -335,6 +400,7 @@ export type AppFrameProps = Readonly<{ source: FrameSource; region: FrameRegion 
 export function AppFrame(props: AppFrameProps) {
   const host = useAppHost()
   const [failure, setFailure] = createSignal<string>()
+  const [drawn, setDrawn] = createSignal(false)
   const [watchedSidecars, setWatchedSidecars] = createSignal<readonly string[]>([])
   let iframe: HTMLIFrameElement | undefined
   let bridge: FrameBridge | undefined
@@ -361,9 +427,10 @@ export function AppFrame(props: AppFrameProps) {
       theme: () => captureTheme(iframe?.ownerDocument),
       onWatchSidecar: (scope) =>
         setWatchedSidecars((scopes) => (scopes.includes(scope) ? scopes : [...scopes, scope])),
+      onFailed: setFailure,
     })
     void bridge.settled.then((message) => {
-      if (message.type === 'failed') setFailure(message.message)
+      if (message.type !== 'failed') setDrawn(true)
     })
   }
   // Settings, project, sidecars and the rest follow the host while the view shows. A sidecar
@@ -376,29 +443,50 @@ export function AppFrame(props: AppFrameProps) {
     () => bridge?.pushState()
   )
   onCleanup(() => bridge?.dispose())
-  onSettled(() => {
-    iframe?.addEventListener('load', onLoad)
-  })
+  const open = (element: HTMLIFrameElement) => {
+    iframe = element
+    element.addEventListener('load', onLoad)
+  }
+  const openAgain = () => {
+    bridge?.dispose()
+    bridge = undefined
+    booted = false
+    setDrawn(false)
+    setFailure(undefined)
+  }
   return (
     <Show
       when={failure()}
       keyed
       fallback={
-        <iframe
-          ref={(element) => (iframe = element)}
-          src={frameSrc(props.source, props.region)}
-          sandbox={SANDBOX}
-          title={props.source.name}
-          referrerpolicy="no-referrer"
-          class="block size-full min-h-0 flex-1 border-0 bg-transparent"
-        />
+        <>
+          <Show when={!drawn()}>
+            <LoadingBar label={`Loading ${props.source.name}`} />
+          </Show>
+          <iframe
+            ref={open}
+            src={frameSrc(props.source, props.region)}
+            sandbox={SANDBOX}
+            title={props.source.name}
+            referrerpolicy="no-referrer"
+            // Until the app's document has ADEA's look, the browser paints it white in a dark
+            // window. See-through rather than hidden, so it can already take focus.
+            class={
+              drawn()
+                ? 'block size-full min-h-0 flex-1 border-0 bg-transparent'
+                : 'block size-full min-h-0 flex-1 border-0 bg-transparent opacity-0'
+            }
+          />
+        </>
       }
     >
       {(message) => (
         <EmptyState
-          title={`${props.source.name} couldn't open`}
+          title={`${props.source.name} ${drawn() ? 'stopped working' : "couldn't open"}`}
           detail={message}
           announceAs="alert"
+          action={openAgain}
+          actionLabel="Try again"
         />
       )}
     </Show>
@@ -546,6 +634,7 @@ export function frameAppDefinition(
         : fullWidth,
     surface: 'dev',
     ...(descriptor.main ? { main: view({ kind: 'main' }) } : {}),
+    ...(descriptor.keepMounted ? { keepMounted: true } : {}),
     ...(descriptor.sidebar ? { sidebar: view({ kind: 'sidebar' }) } : {}),
     ...(descriptor.utilities ? { utilities: view({ kind: 'utilities' }) } : {}),
     ...(settings?.length ? { settings } : {}),

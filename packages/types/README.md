@@ -51,7 +51,8 @@ Full history and host admission continue to use `decodeRuntimeEvent` through
 The complete Dev Runtime entry exports the `FollowUpQueueRequest`,
 `FollowUpQueueSnapshot`, and `FollowUpQueueEventPayload` types. Host and queue
 consumers that need the full validators should import them from the focused
-`dev-runtime-follow-ups` entry; it also exports `decodeFollowUpQueueReply`.
+`dev-runtime-follow-ups` entry. `decodeFollowUpQueueReply` is exported by the full
+`dev-runtime` entry.
 The focused wire entry strictly decodes `queue.updated` authority, identity,
 bounds, and prompt-free payload shape, while the host event log applies the
 same complete payload validator before persistence and replay. These host

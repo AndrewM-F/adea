@@ -61,8 +61,8 @@ launch state. A failed Sim launch does not revoke their workspace identity.
 
 The source provides the two service compositions behind explicit ports. The Adea
 route now connects its issuer to the current app database, workspace principal,
-`workspace.read` authorization, and deny-by-default allowlist. The separate host
-composition remains inert until deployed with its required bindings.
+`workspace.read` authorization, and deny-by-default allowlist. Production points `ADEA_SIM_ORIGIN` at the
+separately deployed frame Worker (`apps/web/cloudflare.config.ts`).
 
 - `apps/web/src/server/sim-launch-service.ts` composes the launch. The authenticated principal, the
   workspace read authorization and an explicit entitlement policy decide it, in that order. Only
@@ -114,10 +114,7 @@ live session on its next asset read, and a revocation that commits while a read 
 refuses the bytes already read. The private lookup and body read have a 15-second deadline and a
 16 MiB per-file limit; the chosen export must fit that limit.
 
-The approved service composition records the
-route wiring and remaining deployment prerequisites. Migrations 0059 and 0064
-remain source only; no test grant, host, binding, or live asset location is
-created by this change.
+Migrations 0059 and 0064 create the launch, session and allowlist tables.
 
 ## Local acceptance
 
@@ -223,13 +220,9 @@ targets the application database.
 The first-cohort policy is a deny-by-default per-workspace allowlist. The hosted service serves the
 purchased third-party packs only to signed-in sessions inside the product (owner decision,
 2026-11-28) and withholds content of unknown source, and the next stable desktop release treats
-Virtual as online-only. See the decisions table in the approved service composition.
+Virtual as online-only.
 
 The local reference stores and entitlement fixture are not production substitutes.
 
-The earlier hosted Sim bridge follow-up
-records the coordination proposal; merged PR #1450 supplies the bridge contract.
-The parent-save evidence
-records the actual-client designer round trips and fresh installed payload proof.
-The production composition proposal
-specifies the remaining entitlement, storage, runtime policy, and live authority decisions.
+The scene messages are specified in
+[the Agent Sim bridge scene channel](../specs/sim-bridge-scene.md).

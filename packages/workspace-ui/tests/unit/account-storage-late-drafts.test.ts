@@ -3,7 +3,7 @@
 // device for whoever opens the app next.
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import { createComponent, createRenderEffect, createRoot } from 'solid-js'
+import { createComponent, createRenderEffect, createRoot, flush } from 'solid-js'
 import { workspaceStore } from '@adea-ai/state'
 
 import {
@@ -53,6 +53,8 @@ async function openWorkspace(owner: WorkspacePersistenceOwner) {
   }
 }
 const settle = async () => {
+  // A flush the last test left scheduled never runs here, so nothing would mount without this one.
+  flush()
   for (let step = 0; step < 40; step += 1) {
     jest.advanceTimersByTime(10)
     await Promise.resolve()

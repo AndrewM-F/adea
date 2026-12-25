@@ -349,7 +349,8 @@ export type CatalogVerification =
 export function verifyCatalog(
   raw: unknown,
   options: Readonly<{
-    source: string
+    /** The source the catalog must name; omitted for a pasted link, whose id its author can't know. */
+    source?: string
     keys: readonly CatalogKey[]
     now?: number
     lastSequence?: number
@@ -359,7 +360,8 @@ export function verifyCatalog(
 ): CatalogVerification {
   const signed = parseSignedCatalog(raw)
   if (!signed) return { ok: false, code: 'catalog_invalid' }
-  if (signed.catalog.source !== options.source) return { ok: false, code: 'wrong_source' }
+  if (options.source !== undefined && signed.catalog.source !== options.source)
+    return { ok: false, code: 'wrong_source' }
   if (options.keys.length === 0) {
     if (options.lastSequence !== undefined) return { ok: false, code: 'signature_invalid' }
     return {

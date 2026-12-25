@@ -121,4 +121,34 @@ describe('local agent store schema', () => {
       store.close()
     }
   })
+
+  test("an agent's answer to a message is found without reading the channel", () => {
+    const path = storePath()
+    openLocalAgentStore(path).close()
+    const older = new Database(path)
+    older.exec('DROP INDEX messages_by_reply')
+    older.close()
+
+    const store = openLocalAgentStore(path)
+    const db = new Database(path)
+    const asked: string[] = []
+    const query = Database.prototype.query
+    Database.prototype.query = function (this: Database, sql: string) {
+      asked.push(sql)
+      return query.call(this, sql)
+    } as typeof query
+    try {
+      store.agentReply('c', 'm', 'a')
+    } finally {
+      Database.prototype.query = query
+    }
+    try {
+      expect(asked.map((sql) => plan(db, sql.replaceAll('?', "'c'")))).toEqual([
+        expect.stringContaining('USING INDEX messages_by_reply'),
+      ])
+    } finally {
+      db.close()
+      store.close()
+    }
+  })
 })

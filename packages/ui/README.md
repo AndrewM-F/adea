@@ -7,7 +7,7 @@ local primitive or a forwarding barrel here. Scene branding and Three.js runtime
 behavior stay in their owning packages. The Solid stack is recorded in
 [decision 0007](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/).
 
-The root lint configuration also enforces the published consumer rules for
+The root lint configuration (`[lint]` in `bunfig.toml`) also enforces the published consumer rules for
 inline CSS and icon actions. Use shared `ActionButton` with a nonblank tooltip
 and `aria-label` for icon-size actions; labelled text buttons may use `Button`.
 Use component variants and documented layout hooks instead of inline style
@@ -21,52 +21,19 @@ role, and decorative `aria-hidden` state. It does not forward activation
 handlers, tab stops, or arbitrary SVG props. Compose a shared control around
 the mark when an action needs branding.
 
-The unused local Toggle, ToggleGroup, RadioGroup, Tabs, Card, and Spinner copies
-and their private exports have been removed. Workspace overlays and controls
-compose published shared components; this package keeps only host preference
-adapters, layout, branding, and surface policy.
+The package holds only what the host adds: `ChoiceGroup`, `LoadingIndicator`,
+`LoadingSkeleton`, `MessageScroller`, `WorkspaceIdentityMark`, `WorkspaceLogo`,
+the workspace accent roles, and helpers for toasts (`lib/notify`), side sheets,
+app icons and read-aloud. Everything else (menus, dialogs, tooltips, sheets,
+forms, badges, empty states, skeletons) is imported from `@adea-ai/ui` at the
+caller, which keeps its own domain validation, state and layout hooks.
+`lib/utils` re-exports the shared class merger, so token-derived size overrides
+follow the shared design-system contract.
 
-Workspace dividers and plugin loading placeholders now use published Separator
-and Skeleton directly. The persistent plugin count status reports loading and completion outside the
-busy placeholder region. The shared Skeleton hides each decorative placeholder from assistive technology and
-respects reduced motion. Existing layout hooks remain at their callers. Capability and plugin status
-labels use published Badge with the same default, secondary, outline, and
-destructive semantics; the private Badge implementation is removed. Plugin empty states use published
-Empty composition, with caller layout preserving flexible list sizing; the
-private Empty copy is removed. Project and conversation forms compose published Label and Input with native form
-validation and published Alert for request failures. The private Field variant
-system is removed; native `for` associations and form data remain at the domain callers. Shared Tooltip now supplies the
-workspace status and toolbar hints. The host keeps its 200/300/300 ms timing,
-arrow-free placement, and informational pointer transparency; the private Tooltip
-implementation and unused class-variance-authority dependency are removed.
-
-Workspace action and filter menus use published DropdownMenu, preserving their
-placement, scroll bounds, action callbacks, and retained radio selections. The
-private menu implementation and its appearance overrides are removed. The
-remaining `lib/utils` compatibility path re-exports the shared class merger so
-token-derived size overrides follow the shared design-system contract.
-
-Workspace task detail drawers use the published Drawer, retaining their
-controlled state, actions, keyboard dismissal, and focus restoration. Named
-layout hooks bound their widths; the shared component supplies the scrim,
-scrolling surface, and outward drag behavior. The copied Drawer and its private
-exports and direct dependency have been removed.
-
-VersionDialog is a thin Adea adapter to the published UpdateDialog. It maps
-native update snapshots and forwards install version checks without owning the
-generic renderer or release-note formatter. Controlled callers forward the
-persistent opener accessor to the shared focus-restoration contract.
-
-The theme-library contract view also uses the published ModalDialog. It keeps
-the live appearance editor mounted beneath the nested dialog and restores its
-Manage themes opener after Close or Escape without closing Settings or losing
-the unsaved preview. The final copied Dialog primitives, private exports, and
-unused direct Kobalte dependency have been removed.
-
-Workspace dialogs use the published ModalDialog with their existing non-modal
-Kobalte mode and product layout hooks. Shared background containment restores
-previous inert states after dismissal or asynchronous close. The copied
-workspace ModalDialog and its overlay/header appearance styles are removed.
+`VersionDialog` lives in `apps/web`. It composes the framework's
+`ApplicationUpdateSurface` (`@adea-ai/app-framework/update-surface`) and maps
+native update snapshots without owning the generic renderer or release-note
+formatter.
 
 ## Theming contract: the published palette is the color authority
 
@@ -88,7 +55,7 @@ light/dark palette come from the published `@adea-ai/themes` catalogue.
 ```
 
 `scripts/checks/ui/check-theme-colors.ts` enforces the rule across `packages/ui`,
-`packages/workspace-ui`, `packages/dev-view`, and `apps/web/src`;
+`packages/workspace-ui`, `packages/workspace-nav`, `packages/dev-view`, and `apps/web/src`;
 `scripts/checks/theme-color-boundary.test.ts` also checks that every source stylesheet
 under a `src` directory in `packages` or `apps` is covered by a configured scan root,
 including nested hosts such as `apps/desktop/shell/src`,
@@ -117,9 +84,7 @@ led by the `adea-light`/`adea-dark` pair. Every theme passes the host's 4.5:1
 editor floor; no palette is waived. The stylesheet that paints each palette
 before hydration is the published `@adea-ai/ui/theme-variants.css`. The
 app-authored theme sheet contains host aliases, branding hooks, and surface
-policy. The logo asset uses the published scrim contrast pair, and the shell
-mark uses the selected palette's primary pair. The shell no longer replaces
-the selected catalogue palette with a hand-authored light/dark palette.
+policy.
 A scanner regression rejects palette literals in consumer properties and
 direct overrides of shared color roles.
 
@@ -129,7 +94,7 @@ document, its keys and legacy migration, and the boot script rendered from the
 same schema), `custom-theme-library` (imported themes and their own recovery
 key), `appearance-host` (the provider configuration plus the V2
 `update`/`preview` seam the appearance editor writes through) and
-`theme-registry`, which keeps the 34-theme catalogue in the lazy editor chunk
+`theme-registry`, which keeps the theme catalogue in the lazy editor chunk
 rather than start-up. This package keeps no copies of them. Shell code
 reads the shared context (`useOptionalTheme` from
 `@adea-ai/ui/components/theme/lazy`), and a workspace accent is derived by its

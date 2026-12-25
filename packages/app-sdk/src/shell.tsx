@@ -21,6 +21,7 @@ import {
   createContext,
   createMemo,
   createSignal,
+  Errored,
   For,
   Loading,
   onSettled,
@@ -44,6 +45,9 @@ type Loaded = { component?: Component; failure?: string }
 const loaded = new Map<AppViewLoader, ReturnType<typeof createSignal<Loaded>>>()
 const started = new Map<AppViewLoader, Promise<void>>()
 
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
 function viewState(loader: AppViewLoader) {
   let state = loaded.get(loader)
   if (!state) {
@@ -65,7 +69,7 @@ function preloadView(loader: AppViewLoader | undefined): Promise<void> {
           state[1]({ component })
         },
         (error: unknown) => {
-          state[1]({ failure: error instanceof Error ? error.message : String(error) })
+          state[1]({ failure: errorText(error) })
         }
       )
     started.set(loader, promise)
@@ -93,13 +97,16 @@ export type AppViewProps = Readonly<{
 
 /**
  * One lazy view of an app (a region, a Home widget, a Settings page, a utility pane) under the
- * app's host. A view that fails to load shows an empty state with the reason instead of taking the
- * frame down with it, so one broken app never breaks the shell.
+ * app's host. A view that fails to load, or throws while it draws, shows an empty state with the
+ * reason instead of taking the frame down with it, so one broken app never breaks the shell.
  */
 export function AppView(props: AppViewProps) {
   const installed = () => (props.app as Partial<RegisteredApp>).origin === 'installed'
   const state = (): Loaded =>
     props.load ? viewState(props.load)[0]() : { failure: `it has no ${props.view} view` }
+  const failed = (reason: string) => (
+    <EmptyState title={`${props.app.name} couldn't open`} detail={reason} announceAs="alert" />
+  )
   onSettled(() => {
     void preloadView(props.load)
   })
@@ -114,27 +121,28 @@ export function AppView(props: AppViewProps) {
             keyed
             fallback={props.loading?.() ?? <LoadingBar label={`Loading ${props.app.name}`} />}
           >
-            {(component) =>
-              installed() ? (
-                // An installed app's stylesheet is scoped to this element (app-stylesheet.ts);
-                // `display: contents` keeps it out of the layout.
-                <div class="contents" {...{ [APP_VIEW_ATTRIBUTE]: props.app.id }}>
-                  {createComponent(component, {})}
-                </div>
-              ) : (
-                createComponent(component, {})
-              )
-            }
+            {(component) => (
+              <Errored
+                fallback={(error) => {
+                  console.error(`${props.app.name} (${props.view}) stopped`, error())
+                  return failed(errorText(error()))
+                }}
+              >
+                {installed() ? (
+                  // An installed app's stylesheet is scoped to this element (app-stylesheet.ts);
+                  // `display: contents` keeps it out of the layout.
+                  <div class="contents" {...{ [APP_VIEW_ATTRIBUTE]: props.app.id }}>
+                    {createComponent(component, {})}
+                  </div>
+                ) : (
+                  createComponent(component, {})
+                )}
+              </Errored>
+            )}
           </Show>
         }
       >
-        {(failure) => (
-          <EmptyState
-            title={`${props.app.name} couldn't open`}
-            detail={failure}
-            announceAs="alert"
-          />
-        )}
+        {failed}
       </Show>
     </AppHostProvider>
   )

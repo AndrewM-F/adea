@@ -1,0 +1,118 @@
+// The secrets an owner gives installed apps on Linux and Windows: saved in the OS credential store
+// under names the boot didn't know, and never reported saved when they weren't.
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { resolveBootCredentialStore } from '../shell/src/bun/boot-credential-store'
+import { createNamedSecretStore } from '../shell/src/bun/named-secrets'
+
+type Ask = NonNullable<Parameters<typeof createNamedSecretStore>[0]>
+
+const SERVICE = 'com.adea.desktop.app-secrets'
+const NAME = 'dev.example.app/apiKey'
+
+function memoryKeyring() {
+  const items = new Map<string, string>()
+  const asked: string[] = []
+  const ask: Ask = ({ action, service, name, value }) => {
+    asked.push(action)
+    const key = `${service}|${name}`
+    if (action === 'set') items.set(key, value!)
+    if (action === 'delete') items.delete(key)
+    return { ok: true, value: items.get(key) ?? null }
+  }
+  return { ask, asked, items }
+}
+
+describe('secrets kept by name', () => {
+  test('one is saved, read by a later run, replaced and removed', () => {
+    const { ask } = memoryKeyring()
+    const store = createNamedSecretStore(ask)
+    expect(store.get(SERVICE, NAME)).toBeUndefined()
+    store.set(SERVICE, NAME, Buffer.from('fake ü 1'))
+    expect(createNamedSecretStore(ask).get(SERVICE, NAME)?.toString()).toBe('fake ü 1')
+    store.set(SERVICE, NAME, Buffer.from('fake 2'))
+    expect(store.get(SERVICE, NAME)?.toString()).toBe('fake 2')
+    store.delete(SERVICE, NAME)
+    expect(createNamedSecretStore(ask).get(SERVICE, NAME)).toBeUndefined()
+  })
+
+  test('the credential store is asked once for a value, not at every read', () => {
+    const { ask, asked } = memoryKeyring()
+    const store = createNamedSecretStore(ask)
+    store.get(SERVICE, NAME)
+    store.get(SERVICE, NAME)
+    expect(asked).toEqual(['get'])
+  })
+
+  test('a refusal, or a write that didn’t stay, is an error', () => {
+    const refusing = createNamedSecretStore(() => ({ ok: false }))
+    expect(() => refusing.get(SERVICE, NAME)).toThrow('refused to get')
+    expect(() => refusing.set(SERVICE, NAME, Buffer.from('fake'))).toThrow('refused to set')
+    const forgetting = createNamedSecretStore(() => ({ ok: true, value: null }))
+    expect(() => forgetting.set(SERVICE, NAME, Buffer.from('fake'))).toThrow('refused to set')
+  })
+})
+
+test('the boot store refuses a name no service holds', async () => {
+  if (process.platform === 'darwin') return
+  const items = new Map<string, string>()
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-named-secrets-'))
+  const { store } = await resolveBootCredentialStore({
+    dataDir,
+    runtimeVersion: Bun.version,
+    namedSecretServices: [SERVICE],
+    secrets: {
+      get: async ({ service, name }) => items.get(`${service}|${name}`) ?? null,
+      set: async ({ service, name, value }) => void items.set(`${service}|${name}`, value),
+    },
+  })
+  rmSync(dataDir, { recursive: true, force: true })
+  expect(() => store.set('com.adea.desktop.other', NAME, Buffer.from('fake'))).toThrow(
+    'unknown key slot'
+  )
+})
+
+const realKeyring =
+  process.platform === 'linux' &&
+  ['gnome-keyring-daemon', 'dbus-run-session'].every((program) => Bun.which(program))
+
+test.skipIf(!realKeyring)(
+  'a real Secret Service keeps an app’s secret across starts, and no file holds it in the clear',
+  () => {
+    const home = mkdtempSync(join(tmpdir(), 'adea-keyring-'))
+    const runtimeDir = join(home, 'run')
+    mkdirSync(runtimeDir, { mode: 0o700 })
+    const start = (code: string) =>
+      `"$1" -e ${JSON.stringify(
+        `const { resolveBootCredentialStore } = await import('${join(import.meta.dir, '../shell/src/bun/boot-credential-store.ts')}'); const { store, degraded } = await resolveBootCredentialStore({ dataDir: '${home}/data', runtimeVersion: Bun.version, namedSecretServices: ['${SERVICE}'] }); if (degraded) throw new Error('degraded'); ${code}`
+      )}`
+    const script = [
+      'eval "$(printf test | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"',
+      start(`store.set('${SERVICE}', '${NAME}', Buffer.from('fake-real-value'))`),
+      start(`console.log(String(store.get('${SERVICE}', '${NAME}')))`),
+      start(`store.delete('${SERVICE}', '${NAME}')`),
+      start(`console.log(String(store.get('${SERVICE}', '${NAME}')))`),
+    ].join(' && ')
+    try {
+      const run = Bun.spawnSync(
+        ['dbus-run-session', '--', 'bash', '-c', script, 'test', process.execPath],
+        {
+          env: { ...process.env, HOME: home, XDG_DATA_HOME: home, XDG_RUNTIME_DIR: runtimeDir },
+          stderr: 'pipe',
+        }
+      )
+      expect([run.stdout.toString(), run.exitCode]).toEqual(['fake-real-value\nundefined\n', 0])
+      for (const entry of readdirSync(home, { recursive: true, withFileTypes: true }))
+        if (entry.isFile())
+          expect(readFileSync(join(entry.parentPath, entry.name)).includes('fake-real-value')).toBe(
+            false
+          )
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  },
+  30_000
+)

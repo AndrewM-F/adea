@@ -169,9 +169,10 @@ export function RoamLocationPill(props: {
                   void move()
                 }}
               >
-                <FormField label="Folder" error={problem() ?? ''}>
-                  {/* The dialog cuts off what leaves it, so the list has its room inside. */}
-                  <div class="min-h-72">
+                {/* The dialog cuts off what leaves it, so the list has its room inside, under the
+                    field and its error. */}
+                <div class="min-h-80">
+                  <FormField label="Folder" error={problem() ?? ''}>
                     <PathPicker
                       aria-label="Folder"
                       placeholder="Type / or ~/ to look through the folders"
@@ -179,8 +180,8 @@ export function RoamLocationPill(props: {
                       onValueChange={setFolder}
                       browse={browse()}
                     />
-                  </div>
-                </FormField>
+                  </FormField>
+                </div>
               </form>
               <DialogFooter>
                 <Button

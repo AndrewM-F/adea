@@ -810,7 +810,7 @@ test('a reply past its claim’s limit is refused as the tool’s answer', async
   const { result } = (await response.json()) as { result: Record<string, unknown> }
   expect(result).toEqual({
     content: [
-      { type: 'text', text: 'That message already has as many replies as Adea takes for one.' },
+      { type: 'text', text: 'That message already has as many replies as ADEA takes for one.' },
     ],
     isError: true,
     structuredContent: { refused: 'reply_limit' },

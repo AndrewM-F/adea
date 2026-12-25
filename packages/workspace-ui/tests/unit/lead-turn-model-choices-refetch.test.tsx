@@ -153,7 +153,7 @@ test('a picked model whose provider key was replaced keeps its name and its reas
     })
   )
   await settle()
-  expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: model-0-2')
+  expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: Model 0.2')
   expect(pill('Reasoning')?.getAttribute('aria-label')).toBe('Reasoning: High')
 })
 
@@ -208,11 +208,11 @@ test('New conversation: a chosen model that is gone goes back to Default in the 
   pill('Model')!.click()
   await settle()
   const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-    (element) => element.textContent?.includes('model-1-2')
+    (element) => element.textContent?.includes('Model 1.2')
   )!
   option.click()
   await settle()
-  expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: model-1-2')
+  expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: Model 1.2')
   connections = connections.slice(0, 1)
   void queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all(WORKSPACE) })
   await settle()

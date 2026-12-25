@@ -20,3 +20,19 @@ export function thirdPartyReleaseRepository(input: string | undefined): string |
   }
   return undefined
 }
+
+/**
+ * The project a package link on GitHub or GitLab.com belongs to: anyone can publish there, so the
+ * site says nothing about who did.
+ */
+export function linkRepository(input: string): string | undefined {
+  const release = thirdPartyReleaseRepository(input)
+  if (release || !URL.canParse(input)) return release
+  const url = new URL(input)
+  if (url.host !== 'github.com' && url.host !== 'gitlab.com') return undefined
+  // GitLab projects may sit in subgroups; `/-/` ends the project's path.
+  const path = url.pathname.split('/-/')[0]!.split('/').filter(Boolean)
+  const project =
+    url.host === 'gitlab.com' && url.pathname.includes('/-/') ? path : path.slice(0, 2)
+  return `${url.host}/${project.join('/').toLowerCase()}`
+}

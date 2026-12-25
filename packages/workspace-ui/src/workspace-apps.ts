@@ -169,6 +169,24 @@ export function setWorkspaceAppEnabled(
   return setRailItemHidden(ordered, id, !enabled)
 }
 
+/**
+ * Turns an app that was just installed on. Recorded even when it isn't loaded in this window (safe
+ * mode is on), so it is in the rail once it loads.
+ */
+export function enableInstalledApp(preferences: RailPreferencesV1, id: string): RailPreferencesV1 {
+  const order = preferences.order.includes(id)
+    ? preferences.order
+    : Object.freeze([...preferences.order, id])
+  return setRailItemHidden({ ...preferences, order }, id, false)
+}
+
+/** The apps Reset Navigation turns off: every one that is on now and isn't by default. */
+export function appsTurnedOffByReset(preferences: RailPreferencesV1): readonly WorkspaceAppId[] {
+  return enabledWorkspaceApps(preferences)
+    .map((app) => app.id)
+    .filter((id) => !defaultRailPreferences.order.includes(id))
+}
+
 /** Undefined means Library: it remains reachable when every app is disabled. */
 export function resolveWorkspaceApp(
   preferences: RailPreferencesV1,

@@ -2,7 +2,7 @@
 
 A thin Capacitor shell around the deployed web client in `apps/web`. The web client owns every
 screen, all state and all data; this folder owns the app's identity, its permissions, its links and
-the page shown when the web client cannot load.
+the page shown when the web client cannot load. The apps are not in any store: build them from source.
 
 ## Builds
 

@@ -106,6 +106,6 @@ describe('a copy of a conversation', () => {
 
   test('the file name keeps letters of any language and nothing else', () => {
     expect(copyFileName('Launch: plan / Größe')).toBe('Launch-plan-Größe.md')
-    expect(copyFileName('../..')).toBe('conversation.md')
+    expect(copyFileName(['..', '..'].join('/'))).toBe('conversation.md')
   })
 })

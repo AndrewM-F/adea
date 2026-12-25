@@ -475,7 +475,7 @@ cross-workspace status").
   counts them, but only for threads whose root the caller can see (below). `mentions`
   counts live, unread top-level messages in those channels that mention the
   caller (`message_mentions`, indexed by `message_mentions_user_idx`).
-- **Threads follow their root.** A reply is shown in history, search and read
+- **Threads follow their root.** A reply is shown in history and read
   state, and counted in thread and inbox unread, only while its thread root is
   visible to the caller under the publication gates (#1217). A thread whose root
   is a job publication the caller is no longer authorized for, or a root that is
@@ -490,11 +490,10 @@ cross-workspace status").
   `Message unavailable` before any version check, so a wrong version reveals nothing and nothing
   changes. An edited message keeps its sender's name, so only that sender may edit it; anyone else,
   an owner or admin included, gets the same refusal. A lead turn on a message the caller cannot see is `Lead turn unavailable`.
-- **Search fills its window from visible matches.** Matching messages are read in sequence order
-  and gated a page at a time until the page's window is full, or the scan budget (5051 raw rows)
-  is spent. A hidden publication or a reply in a hidden thread never takes a place in the window.
-  `privateResultsUnavailable` is set only when the caller can see an encrypted-content message, so
-  a hidden one is never reported.
+- **The server does not search messages.** Workspace search (`searchWorkspaceForUser`,
+  `packages/db/src/search.ts`) matches projects, conversations, agents, tasks and artifacts by name
+  under the caller's access scope. Message text is searched on the reader's own device, over the
+  history it has opened.
 - **The frontier column.** `channels.latest_message_sequence` (migration
   `0031`) is the newest live top-level message sequence, 0 when there is none.
   It is the stored starting point only: the frontier a reader is shown, and the
@@ -524,9 +523,10 @@ cross-workspace status").
 ## Control Plane execution event privacy boundary
 
 `apps/web/src/server/control-plane-events.ts` decodes the pinned public
-`AgentHqExecutionEventEnvelopeSchema` from `@adea-ai/contracts` 1.14.0. This is
+`AgentHqExecutionEventEnvelopeSchema` from `@adea-ai/contracts`. This is
 a prerequisite for #39's inbox, not the inbox or an authenticated delivery
-endpoint. Raw Control Plane events are never WorkspaceEvents or Messages.
+endpoint. Only its test imports it today. Raw Control Plane events are never
+WorkspaceEvents or Messages.
 
 The encoded envelope is capped at 24 KiB before UTF-8 decoding. Structural
 preflight refuses `__proto__` keys and caps depth at 16 and visited values at 512 before the public recursive

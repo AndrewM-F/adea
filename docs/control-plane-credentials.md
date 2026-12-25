@@ -5,19 +5,18 @@ service JWT that it signs itself, scoped to exactly the Adea workspace (and
 project) the request is for. This is the Adea half of
 [ADR 0013](https://adea.dev/docs/decisions/adea/adr-045-control-plane-workspace-mapping/). This page covers
 how the mapping and signer work, and the owner runbook for provisioning,
-verifying, rotating and finally removing the static-token fallback.
+verifying and rotating the signer.
 
-The production signer was provisioned on 2026-10-06 with key id
-`adea-web-signer-2026-10`, and the static-token fallback has since been
-removed from the code (step 6). Run the commands below only as the owner,
+The production signer's key id is `octy-web-signer-2026-10-30`
+(`CONTROL_PLANE_SIGNING_KEY_ID` in `apps/web/cloudflare.config.ts`). There is no
+static-token fallback. Run the commands below only as the owner,
 against the environment you mean to change.
 
 ## Contract 4 consumer boundary
 
 The SDK administration, marketplace, project-state, Dev launch decision and local
 lead relay requests now use public contract 4.0. The desktop local provider-key,
-decision and Pi-session producers use the same outer version. Runtime gateway protocol 1.17.0
-retains the buffered device-sync APIs used here. Runtime discovery accepts only
+decision and Pi-session producers use the same outer version. Runtime discovery accepts only
 machine-owned `local_device` connections (`managed_local` or `external_local`);
 the pinned SDK rejects retired cloud/remote-host vocabulary before projection.
 Major-3 SDK responses fail closed rather than silently falling back. The separate
@@ -27,15 +26,10 @@ storage are unchanged. Deploy these consumers only against a Control Plane and
 local Pi hosts supporting contract 4; no production deployment is performed by
 this source migration.
 
-The desktop build now pins `workspace-v8.0.0`, built from Control Plane commit
-`696b1853a7a0ff54b7598dc6ba7c92b2fd206d6c`. Its published bundle has SHA-256
-`19baed98faec0537dd1a1052abf671936f13b1ecdf3cd8990b9e06c548f7c1a0`;
-[release metadata](https://adea.dev/releases/control-plane/workspace-v8.0.0/release.json)
-and [qualification](https://adea.dev/releases/control-plane/workspace-v8.0.0/qualification.json)
-record the source, toolchain and tests. The standalone bundle accepts signed
-contract-4 session reads through SDK4. This verifies the published JavaScript
-host, not native desktop installation or production backend readiness. The local
-build has recorded hashes, not a GitHub OIDC provenance attestation.
+The desktop build pins one published Pi host bundle by release and SHA-256 in
+`apps/desktop/shell/src/pi-device/pi-host-pin.json`. The pin identifies the
+JavaScript host only. It says nothing about native desktop installation or
+production backend readiness.
 
 ## How it works
 
@@ -101,7 +95,7 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   compaction (CP !84) refuses the field there and every pull would fail.
   Leave it unset until that Control Plane is deployed.
 - **Provider keys never reach a hosted Control Plane.** Model provider API
-  keys (Workspace settings › Connections › Providers) live only in the
+  keys (Settings › Machines › Providers) live only in the
   vault of the Pi host on the workspace's machine. No Adea web route accepts
   one: the desktop app on that machine answers every
   `/api/workspaces/{id}/provider-keys` call itself against the loopback host
@@ -127,11 +121,9 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   runs need the person's approval of that exact version, and the Control
   Plane enforces that.
 
-  The administration hop uses the published `@adea-ai/sdk` **4.0.0** and
-  `@adea-ai/contracts` **4.0.0**, pinned exactly in the web manifest and Bun
-  lockfile. The SDK owns request and response validation and contract-version
-  compatibility. The repository pins Node 26.13.1 to meet both packages' runtime
-  requirement. Adea also verifies response request/trace identity, sends
+  The administration hop uses the published `@adea-ai/sdk` and
+  `@adea-ai/contracts`, pinned exactly in `apps/web/package.json` and the Bun lockfile. The SDK owns request and response validation and contract-version
+  compatibility. Adea also verifies response request/trace identity, sends
   both correlation headers, refuses redirects, and bounds each hop to five
   seconds. An incompatible, malformed, or miscorrelated response is unavailable;
   upstream error text and validation details never reach clients or logs.
@@ -157,11 +149,11 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   closed the same way. `CONTROL_PLANE_SERVICE_TOKEN` and
   `CONTROL_PLANE_SCOPE_WORKSPACE_ID` are no longer read.
 
-| Name                           | Kind                   | Value                                                              |
-| ------------------------------ | ---------------------- | ------------------------------------------------------------------ |
-| `CONTROL_PLANE_SIGNING_KEY`    | Secret (Secrets Store) | Ed25519 private key, PKCS#8 PEM or private JWK                     |
-| `CONTROL_PLANE_SIGNING_KEY_ID` | Text binding           | Key id, `^[A-Za-z0-9._:-]{1,128}$`, e.g. `adea-web-signer-2026-10` |
-| `CONTROL_PLANE_SIGNING_ISSUER` | Text binding           | Exactly the Control Plane's `CONTROL_PLANE_SERVICE_AUTH_ISSUER`    |
+| Name                           | Kind                   | Value                                                                 |
+| ------------------------------ | ---------------------- | --------------------------------------------------------------------- |
+| `CONTROL_PLANE_SIGNING_KEY`    | Secret (Secrets Store) | Ed25519 private key, PKCS#8 PEM or private JWK                        |
+| `CONTROL_PLANE_SIGNING_KEY_ID` | Text binding           | Key id, `^[A-Za-z0-9._:-]{1,128}$`, e.g. `octy-web-signer-2026-10-30` |
+| `CONTROL_PLANE_SIGNING_ISSUER` | Text binding           | Exactly the Control Plane's `CONTROL_PLANE_SERVICE_AUTH_ISSUER`       |
 
 Workspace-paid Roam chats are off unless all five of these are set. They hold no secret:
 
@@ -187,8 +179,7 @@ All three signing values are in the client-bundle denylist (`apps/web/start/clie
 
 ### Provision and rotate the signer
 
-Use a fresh Ed25519 key pair and a unique key ID. The production cutover uses
-`octy-web-signer-2026-10-30`. Generate and transfer the private key only inside a
+Use a fresh Ed25519 key pair and a unique key ID. Generate and transfer the private key only inside a
 protected execution environment; never print it or put it in command arguments,
 Git, chat or logs. The Worker accepts PKCS8 PEM or a private JWK.
 
@@ -201,7 +192,6 @@ Control Plane's Railway `CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS` contains the
 matching key ID and base64url raw Ed25519 public key. Preserve unrelated trusted
 keys. Replace only the explicitly approved retired signer. Keep
 `CONTROL_PLANE_SERVICE_AUTH_ISSUER` and the Worker's signing issuer equal.
-The current maintenance-window cutover does not require dual-key compatibility.
 
 Deploy the coordinated configurations, then verify a fresh workspace-scoped
 request to `/v1/authentication/verify`, a real marketplace operation, and rejection
@@ -209,8 +199,7 @@ of the retired signer. Check that the envelope workspace matches the signed
 workspace and that the route requires the intended scopes. A successful deployment
 alone is not authentication acceptance.
 
-Follow the production credential rotation checklist
-for database/session/email coordination and evidence. Revoke an individual
+Revoke an individual
 credential through `CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS`; revoke a
 signer by removing its public key. Never remove an unrelated key or erase the
 shared secret store as part of a signer rotation.

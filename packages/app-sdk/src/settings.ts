@@ -7,6 +7,8 @@
  * through `host.secrets`, never into the settings values, and only the app's sidecar reads it
  * (`readAppSecret` in `@adea-ai/app-sdk/sidecar`). The view can set or clear it, not read it.
  */
+import { TEXT_SETTING_MAX_LENGTH } from './setting-input'
+
 type Base = Readonly<{ key: string; label: string; description?: string; help?: string }>
 
 /** Where installed apps' values sit in the store Adea keeps for each app (its storage file). */
@@ -60,7 +62,8 @@ export function coerceSetting(field: AppValueSettingField, value: unknown): AppS
         ? value
         : field.default
     case 'text':
-      return typeof value === 'string' && value.length <= (field.maxLength ?? 2000)
+      return typeof value === 'string' &&
+        value.length <= (field.maxLength ?? TEXT_SETTING_MAX_LENGTH)
         ? value
         : field.default
     case 'number':

@@ -16,6 +16,8 @@ import {
   OCTY_DEFAULT_SPEND_CAP_USD,
   OCTY_SPEND_ALERT_SHARE,
   OCTY_SPEND_CAP_PRESETS_USD,
+  hasSpendCap,
+  spendCapAmount,
 } from '../src/octy-spend-cap'
 
 describe('public workspace primitive guards', () => {
@@ -147,7 +149,12 @@ test('every configured spend-cap preset round-trips without coercion', () => {
     expect(isOctySpendCap(value)).toBe(false)
 })
 
-test('the default cap and its warning amount remain consistent', () => {
-  expect(OCTY_DEFAULT_SPEND_CAP_USD).toBe('50')
-  expect(Number(OCTY_DEFAULT_SPEND_CAP_USD) * OCTY_SPEND_ALERT_SHARE).toBe(20)
+test('there is no cap until someone picks one, and a preset is always a real cap', () => {
+  expect(OCTY_DEFAULT_SPEND_CAP_USD).toBe('none')
+  expect(hasSpendCap(spendCapAmount(OCTY_DEFAULT_SPEND_CAP_USD))).toBe(false)
+  for (const preset of OCTY_SPEND_CAP_PRESETS_USD) {
+    expect(spendCapAmount(preset)).toBe(Number(preset))
+    expect(hasSpendCap(spendCapAmount(preset))).toBe(true)
+  }
+  expect(spendCapAmount('50') * OCTY_SPEND_ALERT_SHARE).toBe(20)
 })

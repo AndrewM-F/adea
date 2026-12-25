@@ -6,7 +6,7 @@ GlobalRegistrator.register()
 const { recordedTitles, recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { AppPackagesSection } = await import('../../src/app-packages-section')
-const { appPackageFailureCopy, appPermissionCopy, formatAppSize } =
+const { appPackageFailureCopy, appPackageSandboxCopy, appPermissionCopy, formatAppSize } =
   await import('../../src/app-packages')
 type Service = import('../../src/app-packages').AppPackagesLibraryService
 type State = import('../../src/app-packages').AppPackagesState
@@ -243,13 +243,19 @@ test('sources that are not ready, revocations and search are shown', async () =>
       { id: 'team', name: 'Team apps', kind: 'gitlab', status: 'needs_token', needsToken: true },
     ],
     apps: [NOTES],
-    revoked: [{ id: 'dev.example.old', reason: 'security issue' }],
+    revoked: [
+      { id: 'dev.example.old', reason: 'security issue' },
+      { id: 'dev.example.keys', reason: 'It leaked keys.' },
+    ],
   })
   dispose = render(() => <AppPackagesSection service={service} search="zzz" />, document.body)
   await settle()
   expect(recordedDetails()).toContain('Team apps needs a token.')
   expect(recordedDetails()).toContain(
     'dev.example.old was removed by its publisher: security issue.'
+  )
+  expect(recordedDetails()).toContain(
+    'dev.example.keys was removed by its publisher: It leaked keys. Its data was kept.'
   )
   expect(text()).toContain('No apps to install match this search.')
 })
@@ -365,6 +371,23 @@ test('the Community section waits for its catalog, and search covers it', async 
   expect(document.querySelector('[data-app-package="community.base64"]')).not.toBeNull()
   expect(document.querySelector('[data-app-package="dev.example.notes"]')).toBeNull()
   expect(text()).not.toContain('No apps to install')
+})
+
+test('an installed Community app that is not loaded can be uninstalled while Community is down', async () => {
+  const { service } = fakeService({
+    ...COMMUNITY_READY,
+    sources: COMMUNITY_READY.sources.map((source) =>
+      source.id === 'community' ? { ...source, status: 'unreachable' as const } : source
+    ),
+    apps: COMMUNITY_READY.apps
+      .filter((app) => app.source === 'community')
+      .map((app) => ({ ...app, installed: { version: '0.1.0', grants: [] } })),
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  const tile = document.querySelector('[data-app-package="community.base64"]')
+  expect(tile?.textContent).toContain('Uninstall')
+  expect(recordedDetails()).toContain("Community couldn't be reached.")
 })
 
 test('a verified app shows no warning', async () => {
@@ -502,4 +525,260 @@ test('with listed off the lists hide, but installed tiles can still uninstall', 
   controls!.uninstall('dev.example.notes')
   await settle()
   expect(text()).toContain('Uninstall Notes?')
+})
+
+test('the dialogs say how an app runs for its permissions, never that an unsandboxed one is confined', () => {
+  const framed = { runtime: 'frame', verified: false } as const
+  const confined = 'It can only do what you allow'
+  const free = 'read and change your files, run commands and use the network'
+  expect(appPackageSandboxCopy(framed, ['clipboard-write'])).toContain(confined)
+  const unsandboxed = appPackageSandboxCopy(framed, ['project-files', 'unsandboxed'])
+  expect(unsandboxed).not.toContain(confined)
+  expect(unsandboxed).toContain(free)
+  // Windows: outside the sandbox until it is set up, and for what its account can't serve yet.
+  expect(appPackageSandboxCopy(framed, [], 'needs-setup')).toContain(free)
+  expect(appPackageSandboxCopy(framed, [], 'unavailable')).toContain(free)
+  expect(appPackageSandboxCopy(framed, ['config:aws'], 'ready')).toContain(free)
+  expect(appPackageSandboxCopy(framed, ['clipboard-write'], 'ready')).toContain(confined)
+  // The owner's own folder runs in the window, where no permission limits it.
+  expect(appPackageSandboxCopy({ runtime: 'page', verified: false }, [])).toContain(
+    'not in a sandbox'
+  )
+  expect(appPackageSandboxCopy({ runtime: 'page', verified: true }, [])).toBeUndefined()
+})
+
+test('a permission is worded as the shell grants it', () => {
+  // `~/.ssh/config` and `known_hosts` only: no key and no sign-in.
+  expect(appPermissionCopy('config:ssh-config')).toBe('Read your list of SSH hosts, not your keys')
+  // Folders the background process may write to, and ones it only reads.
+  expect(appPermissionCopy('config:aws')).toBe('Use and change your AWS settings and sign-in')
+  expect(appPermissionCopy('config:docker')).toBe('Use your Docker settings and sign-in')
+  expect(appPermissionCopy('unsandboxed')).toBe('Run its background process outside the sandbox')
+})
+
+test('install, update and access dialogs all say that an unsandboxed app is not confined', async () => {
+  const monitor: AppPackage = {
+    ...NOTES,
+    id: 'dev.example.monitor',
+    name: 'Monitor',
+    verified: false,
+    runtime: 'frame',
+    permissions: ['unsandboxed'],
+  }
+  const free = "background process doesn't: it can read and change your files"
+  const { service } = fakeService({ ...READY, apps: [monitor] })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Install Monitor"]')!.click()
+  await settle()
+  expect(document.querySelector('[data-step="consent"]')?.textContent).toContain(free)
+  dispose()
+  document.body.innerHTML = ''
+
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  const installed: AppPackage = {
+    ...monitor,
+    installed: { version: '0.9.0', grants: ['unsandboxed'] },
+    installedPermissions: ['unsandboxed'],
+    permissions: ['unsandboxed', 'notifications'],
+    fullAccess: false,
+    updateAvailable: true,
+  }
+  const second = fakeService(
+    { ...READY, apps: [installed] },
+    { setFullAccess: async () => ({ ...READY, apps: [installed] }) }
+  )
+  dispose = render(
+    () => (
+      <AppPackagesSection
+        service={second.service}
+        search=""
+        controls={(next) => (controls = next)}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  controls!.update(installed.id)
+  await settle()
+  expect(document.querySelector('[data-step="update-permissions"]')?.textContent).toContain(free)
+  button('Cancel')!.click()
+  await settle()
+  controls!.access!(installed.id)
+  await settle()
+  expect(document.querySelector('[data-step="access"]')?.textContent).toContain(free)
+})
+
+test('a publisher trusted by one install is not asked about again for its next app', async () => {
+  const base = { ...NOTES, verified: false, runtime: 'frame', publisherTrusted: false } as const
+  const other: AppPackage = { ...base, id: 'dev.example.other', name: 'Other' }
+  const { service } = fakeService(
+    { ...READY, apps: [base, other] },
+    {
+      install: async () => ({
+        ...READY,
+        apps: [
+          { ...base, publisherTrusted: true, installed: { version: '1.0.0', grants: [] } },
+          { ...other, publisherTrusted: true },
+        ],
+      }),
+    }
+  )
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Install Notes"]')!.click()
+  await settle()
+  button('Trust and install')!.click()
+  await settle()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Install Other"]')!.click()
+  await settle()
+  expect(document.querySelector('[data-trust-publisher]')).toBeNull()
+  expect(button('Trust and install')).toBeUndefined()
+})
+
+test('switching Full access keeps the open access dialog, and its focus', async () => {
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  const app: AppPackage = {
+    ...NOTES,
+    runtime: 'frame',
+    installed: { version: '1.0.0', grants: [] },
+    fullAccess: false,
+  }
+  const { service } = fakeService(
+    { ...READY, apps: [app] },
+    {
+      setFullAccess: async (_id, on) => ({
+        ...READY,
+        apps: [{ ...app, runtime: 'page', fullAccess: on }],
+      }),
+    }
+  )
+  dispose = render(
+    () => <AppPackagesSection service={service} search="" controls={(next) => (controls = next)} />,
+    document.body
+  )
+  await settle()
+  controls!.access!(app.id)
+  await settle()
+  const dialog = document.querySelector('[data-step="access"]')!
+  const toggle = dialog.querySelector<HTMLElement>('[aria-label="Full access for Notes"]')!
+  toggle.click()
+  await settle()
+  expect(document.querySelector('[data-step="access"]')).toBe(dialog)
+  expect(toggle.isConnected).toBe(true)
+  expect(recordedTitles()).toContain(
+    'Notes has Full access from the next start. Restart ADEA to apply it.'
+  )
+})
+
+test('an update reports an update, never an install that would turn the app on again', async () => {
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  const app: AppPackage = {
+    ...NOTES,
+    installed: { version: '0.9.0', grants: [] },
+    updateAvailable: true,
+  }
+  const { service } = fakeService({ ...READY, apps: [app] })
+  const events: string[][] = []
+  dispose = render(
+    () => (
+      <AppPackagesSection
+        service={service}
+        search=""
+        controls={(next) => (controls = next)}
+        onInstalled={(id) => events.push(['installed', id])}
+        onUpdated={(id) => events.push(['updated', id])}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  controls!.update(app.id)
+  await settle()
+  controls!.updateAll()
+  await settle()
+  expect(events).toEqual([
+    ['updated', app.id],
+    ['updated', app.id],
+  ])
+})
+
+/** Installs Notes from the list on a shell where no app loads; the ids reported as installed. */
+async function installUnloaded(state: State) {
+  const { service } = fakeService(state, { load: async () => [] })
+  const events: string[] = []
+  dispose = render(
+    () => <AppPackagesSection service={service} search="" onInstalled={(id) => events.push(id)} />,
+    document.body
+  )
+  await settle()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Install Notes"]')!.click()
+  await settle()
+  button('Install')!.click()
+  await settle()
+  dispose()
+  document.body.innerHTML = ''
+  return events
+}
+
+test('an install that did not start says so, and one in safe mode says it stays off', async () => {
+  expect(await installUnloaded(READY)).toEqual([NOTES.id])
+  expect(recordedTitles()).toEqual(["Notes was installed, but it couldn't start."])
+  clearRecordedToasts()
+  expect(await installUnloaded({ ...READY, safeMode: { on: true, forced: false } })).toEqual([
+    NOTES.id,
+  ])
+  expect(recordedTitles()).toContain('Notes was installed. It stays off while safe mode is on.')
+})
+
+test('while the catalogs are still being read, installed apps can be managed and nothing is called missing', async () => {
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  const { promise, resolve } = Promise.withResolvers<State>()
+  const mine: AppPackage = { ...MINE, installed: { version: '0.1.0', grants: [] } }
+  const before: State = {
+    sources: [{ ...COMMUNITY_READY.sources[1]!, status: 'not_checked' }],
+    apps: [mine],
+    revoked: [],
+  }
+  const { service } = fakeService(before, { refresh: () => promise })
+  dispose = render(
+    () => <AppPackagesSection service={service} search="" controls={(next) => (controls = next)} />,
+    document.body
+  )
+  await settle()
+  expect(document.querySelector('[data-app-packages-reading]')).not.toBeNull()
+  expect(recordedDetails()).toBe('')
+  expect(button('Install from link')).toBeDefined()
+  controls!.uninstall(mine.id)
+  await settle()
+  expect(document.querySelector('[data-step="uninstall"]')).not.toBeNull()
+  resolve({ ...before, sources: [{ ...before.sources[0]!, status: 'unreachable' }] })
+  await settle()
+  expect(document.querySelector('[data-app-packages-reading]')).toBeNull()
+  expect(recordedDetails()).toContain("Community couldn't be reached")
+})
+
+test('a refused link keeps the focus in its field', async () => {
+  const { service } = fakeService(READY, {
+    addLink: async () => {
+      throw new Error('unreachable')
+    },
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  button('Install from link')!.click()
+  await settle()
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="App or catalog link"]')!
+  input.value = 'https://example.dev/app.tar.gz'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  let disabled = false
+  const observer = new MutationObserver(() => (disabled ||= input.disabled))
+  observer.observe(input, { attributes: true })
+  input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  observer.disconnect()
+  expect(recordedTitles()).toEqual(["The app source couldn't be reached. Try again."])
+  // A disabled field loses the focus, and nothing gives it back.
+  expect(disabled).toBe(false)
 })

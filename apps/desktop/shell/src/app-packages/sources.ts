@@ -94,7 +94,7 @@ const RESERVED_SOURCE_IDS: readonly string[] = [
   LOCAL_SOURCE_ID,
 ]
 const KEY_ID = /^[a-z0-9][a-z0-9.-]{1,63}$/
-const APP_SOURCE_TOKEN_SERVICE = 'com.adea.desktop.app-sources'
+export const APP_SOURCE_TOKEN_SERVICE = 'com.adea.desktop.app-sources'
 
 type SourcesFile = Readonly<{ schemaVersion: 1; sources: readonly AppSource[] }>
 
@@ -218,7 +218,12 @@ export function createAppSourceStore(
     /** The header to send to the source's origin, or null when it needs none (or has none yet). */
     auth(source: AppSource): SourceAuth | null {
       if (!source.auth) return null
-      const token = options.vault.get(APP_SOURCE_TOKEN_SERVICE, source.id)?.toString('utf8')
+      let token: string | undefined
+      try {
+        token = options.vault.get(APP_SOURCE_TOKEN_SERVICE, source.id)?.toString('utf8')
+      } catch {
+        // The credential store didn't answer: this source needs its token; the others still list.
+      }
       if (!token) return null
       if (source.auth === 'private-token') return { header: 'PRIVATE-TOKEN', value: token }
       if (source.auth === 'deploy-token') return { header: 'DEPLOY-TOKEN', value: token }

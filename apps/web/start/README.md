@@ -3,8 +3,7 @@
 The web host for the Adea browser workspace: a TanStack Start Worker built with
 Vite and the Cloudflare Vite plugin.
 
-**Deploy paths:** `bun run build:cloudflare` (repository root) then
-`wrangler deploy` from `apps/web`. See [CLOUDFLARE.md](../CLOUDFLARE.md) for
+**Deploy:** `bun run deploy` from `apps/web`. See [CLOUDFLARE.md](../CLOUDFLARE.md) for
 Worker setup, secrets, and caching.
 
 ## Architecture
@@ -46,12 +45,13 @@ Worker setup, secrets, and caching.
   list.
 - Solid compiles hydratable output only where a server-rendered page needs it
   (`start/solid-compile.ts`). The workspace route is `ssr: false` inside
-  `ClientOnly`, so the browser build compiles `packages/dev-view` and the
-  published shared-UI components the sign-in and invite pages do not import
-  without the hydration helpers (about 11 KB raw in the Dev utility panes). The
+  `ClientOnly`, so the browser build compiles `packages/dev-view`,
+  `packages/workspace-ui`, `packages/workspace-nav`, the web app's own components
+  and the published shared-UI components, except those a server-rendered page
+  uses, without the hydration helpers. The
   production build fails if one of those modules lands in the server bundle; a
   shared component that a server-rendered page starts using joins
-  `SERVER_RENDERED_UI` in that file.
+  `SERVER_RENDERED_UI` in that file, and an app component `SERVER_RENDERED_PAGE`.
 
 Tailwind source scanning for the published `@adea-ai/ui` package follows the
 web client entry's runtime imports, including nested component imports and
@@ -68,10 +68,9 @@ nonrecursive chunk group in `vite.config.ts`; shared UI primitives use another.
 Other pane components and model dependencies retain their existing boundaries,
 and model dependencies must not become Chat dependencies. Short internal names
 for the navigation-icon and shared-primitive groups reduce repeated preload-path
-bytes without changing those boundaries. At the #1385 repair,
-consolidating the existing small shared chunks reduced the measured Dev utility
-closure from 185,636 to 185,165 raw bytes and 16 to 12 files, within the unchanged
-185,344-byte budget. Every route/startup closure remains checked by `start:verify`.
+bytes without changing those boundaries. The byte budgets are in
+`scripts/build/client-bundle-budgets.ts`, and `start:verify` checks every
+route/startup closure.
 Runtime-contract grouping is nonrecursive so focused reply DTO dependencies keep
 their existing lazy boundaries. The lean envelope, kind discriminators, Unicode
 and CBOR length helpers stay together; complete event semantics remain a separate
@@ -81,12 +80,13 @@ using the same grouping qualified on the runtime queue integration.
 
 ## Entry policy
 
-Root documents run the account allowlist in the Worker before rendering
+Documents pass the entry policy in the Worker before rendering
 (`src/server/workspace-entry-access.ts`):
 
-- No configured allowlist: the workspace renders (guests allowed).
-- Allowlist configured and no session: `307` to `/auth/sign-in`.
+- No session: `307` to `/auth/sign-in`, on every page that is not open.
 - Allowlist configured and a non-listed account: the early-access notice.
+- Local development renders the workspace at `/`, and lets guests in when no
+  allowlist is configured.
 
 The decision travels to the document render on an internal header that is
 stripped from inbound requests first, so a caller cannot forge it;
@@ -94,7 +94,7 @@ stripped from inbound requests first, so a caller cannot forge it;
 
 ## Validation
 
-Use Node 26.13.1 and Bun 1.5.0. From the repository root:
+Use Node 26.15.0 and Bun 1.5.0. From the repository root:
 
 ```sh
 bun install --frozen-lockfile
@@ -113,7 +113,7 @@ plugin's module evidence and fails rather than reporting success without them.
 Web and canonical desktop client builds fail if they render a shared UI module
 the selective Tailwind sources missed (`@adea-ai/ui/vite` checks the bundle).
 The client graph disallows database, auth-server, and Worker-entry modules;
-only four explicitly public environment variables are substituted (no blanket
+only three explicitly public environment variables are substituted (no blanket
 `process.env` or `VITE_*` export).
 
 `start:test:local` starts a disposable Docker Compose PostgreSQL project,
@@ -138,23 +138,22 @@ the Playwright browser suite.
 Local HTTPS is required because production-built sessions use `Secure`
 cookies; do not strip that attribute to make HTTP tests pass. The checks keep
 certificate verification on: each run mints an ephemeral loopback certificate
-with `openssl` (`start/loopback-tls.mjs`), hands it to `wrangler dev`, and
-trusts exactly that certificate for loopback requests. No other origin is
-affected, so nothing needs `rejectUnauthorized: false`.
+with `openssl` (`start/loopback-tls.ts`), hands it to `wrangler dev`, and
+trusts exactly that certificate for loopback requests, so nothing needs
+`rejectUnauthorized: false`. The browser suite in `start/browser/` ignores
+certificate errors, on loopback origins only.
 
 `start:check-routes` boots the built Worker on its own and asserts the URL
-surface against a real HTTP client: the root document (200) and its method
-contract (405 for POST), both auth documents, the auth proxy mount (never
-404), the entry-gate endpoint, unknown API/document paths (404), and the
-immutable `Cache-Control` on hashed assets.
+surface against a real HTTP client: the signed-out root (sent to sign-in) and its
+method contract (405 for POST), both auth documents, the auth proxy mount (never
+404), the entry-gate endpoint, unknown API paths (404), unknown pages (sent to
+sign-in), and the immutable `Cache-Control` on hashed assets.
 
 ### Browser acceptance
 
-The browser suite reuses `apps/web/e2e/workspace-guest.spec.ts` unchanged and
-adds host-specific checks (`start/browser/`): the document is really served by
-Start, unknown paths cannot become an unguarded workspace shell, a failed
-workspace import produces a recoverable route error, view switching preserves
-query state, and guest cookies/durable writes/tenant isolation hold.
+The browser suite is `start/browser/`. It checks that guest cookies, durable
+writes and tenant isolation hold, and that a device can pair, prove it is live,
+rotate its key and be revoked, while an untrusted desktop origin cannot pair.
 
 The root Playwright config gives its managed dev Worker the same validated
 `DATABASE_URL` as the Node fixtures, using Hyperdrive's
@@ -169,10 +168,7 @@ override to the same test database when starting it.
 ### Visual regression
 
 `bun run test:e2e:visual` runs `apps/web/e2e/conventional-workspace.spec.ts`
-with the committed `-darwin` pixel baselines on a workstation. The same spec
-runs per pull request in the `Workspace visual lane` workflow against the
-`-linux` baselines, inside the pinned Playwright container so the rendering
-stays reproducible. A UI change that moves pixels refreshes both sets with
+with the committed pixel baselines, `-darwin` on macOS and `-linux` on Linux. A UI change that moves pixels refreshes both sets with
 `--update-snapshots`; the spec mocks every API response and needs no database.
 
 ### Hosted acceptance
@@ -188,8 +184,8 @@ ADEA_ACCEPTANCE_URL=https://<isolated-worker>.workers.dev bun run --cwd apps/web
 
 `start:accept:allowlist create` makes the accounts for the allowlist phases;
 enable `ADEA_ALLOWED_EMAILS` on that isolated Worker, then run
-`start:accept:allowlist verify`. See [VALIDATION.md](VALIDATION.md) for results
-and the hosted bug these checks caught.
+`start:accept:allowlist verify`. See [VALIDATION.md](VALIDATION.md) for what to
+record.
 
 ### Performance
 
@@ -208,16 +204,17 @@ desktop lab measurement, not field INP or production LCP.
 
 ## Rollback
 
-The migration changes no database schema and no stored data. Rolling back is a
-code revert plus redeploying the previous Worker version; no data migration or
-cleanup is required. Do not reset or delete user data.
+Revert the code and deploy again. Cloudflare refuses a rollback to a version from
+before the `RequestRunner` class; see
+[CLOUDFLARE.md](../CLOUDFLARE.md#requests-run-in-a-durable-object). Do not reset or
+delete user data.
 
 ## References
 
 - [TanStack Start](https://tanstack.com/start/latest/docs/framework/solid/overview)
 - [TanStack Solid Router search params](https://tanstack.com/router/latest/docs/framework/solid/guide/search-params)
 - [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/)
-- [Decision 0007: SolidJS on TanStack Start](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/)
+- [Decision: SolidJS on TanStack Start](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/)
 
 ## Stream disconnect qualification
 
@@ -230,8 +227,7 @@ authorization and cleanup ordering are unchanged.
 
 Disconnect notification is write-driven in the native local fixture. An idle
 connection can wait until the next 15-second heartbeat; this is not a promise of
-immediate TCP-disconnect detection or a hosted timing bound. Wrangler's local
-HTTP proxy added another heartbeat interval in the 2026-10-18 diagnostic.
+immediate TCP-disconnect detection or a hosted timing bound.
 
 After building, run `bun run --cwd apps/web start:test:disconnect`. It resolves
 workerd from the locked Wrangler dependency and serves the current built Worker
@@ -243,9 +239,5 @@ windows. The client closes its response, request and socket explicitly. The
 fixture passes no production credentials, restricts Worker outbound traffic to
 loopback, and removes only its own processes, database and compose volume.
 `start:test:local` includes this regression after the existing browser checks.
-
-The timestamped evidence is in
-`docs/evidence/worker-disconnect-2026-10-18.json`.
-The captured 12:09 UTC deployment used for diagnosis predates the later release
-#1463 deployment. These local results do not establish current production CPU,
+These local results do not establish current production CPU,
 Hyperdrive usage, hosted-database cost reductions, or browser hidden/resume behavior.

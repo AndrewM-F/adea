@@ -283,6 +283,9 @@ CREATE TABLE IF NOT EXISTS messages (
 -- is why the older messages_by_channel index on the same columns is dropped below.
 CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (channel_id, thread_root_message_id, sequence);
 DROP INDEX IF EXISTS messages_by_channel;
+-- An agent's answer to one message, found without reading the channel.
+CREATE INDEX IF NOT EXISTS messages_by_reply ON messages (reply_to_message_id)
+  WHERE reply_to_message_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS lead_turns (
   intent_id TEXT PRIMARY KEY,
   channel_id TEXT NOT NULL REFERENCES channels(id),
@@ -1452,8 +1455,9 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     },
     /** An agent's first answer to one message, as the message it replied to records it. */
     agentReply(channelId: string, replyToMessageId: string, agentId: string) {
+      // `+` keeps the lookup on the few replies: in sequence order SQLite reads the whole channel.
       const row = one(
-        `SELECT * FROM messages WHERE channel_id = ? AND reply_to_message_id = ?
+        `SELECT * FROM messages WHERE +channel_id = ? AND reply_to_message_id = ?
            AND json_extract(sender, '$.agentId') = ? ORDER BY sequence LIMIT 1`,
         channelId,
         replyToMessageId,
@@ -1596,9 +1600,11 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
      * group's agents take their turns side by side, each one at a time).
      */
     openLeadTurns(channelId: string, agentId?: string): StoredLeadTurn[] {
+      // The first state condition is the lead_turns_open index's own, word for word, so SQLite uses it.
       return all(
         `SELECT * FROM lead_turns WHERE channel_id = ? AND restored = 0
-           AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled', 'timed_out')
+           AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled')
+           AND json_extract(status, '$.state') <> 'timed_out'
            ${agentId === undefined ? '' : 'AND agent_id = ?'}
            ORDER BY created_seq`,
         ...(agentId === undefined ? [channelId] : [channelId, agentId])

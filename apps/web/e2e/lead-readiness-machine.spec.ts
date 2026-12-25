@@ -177,10 +177,10 @@ test('a key on this machine makes the lead ready on its own provider; revoking t
   // Steps 3-4: the key goes to the machine's vault once, its model connection is registered, and
   // the first provider becomes the lead's model without a visit to Agent models.
   await addKey(page, 'OpenAI', SECRET, 'OpenAI connected. The lead now uses gpt-fixture.')
-  await expect(defaultTrigger(page, 'Lead')).toContainText('gpt-fixture')
+  await expect(defaultTrigger(page, 'Lead')).toContainText('Gpt Fixture')
   await expect(defaultTrigger(page, 'Lead')).toContainText('OpenAI')
   // The child selection is its own saved default, following the lead's first model.
-  await expect(defaultTrigger(page, 'Tasks')).toContainText('gpt-fixture')
+  await expect(defaultTrigger(page, 'Tasks')).toContainText('Gpt Fixture')
   await expect(leadState(page)).toHaveAttribute('data-state', 'setup_ready')
 
   // A second provider's key and connection exist on the same machine, ready but never chosen.
@@ -217,7 +217,7 @@ test('a key on this machine makes the lead ready on its own provider; revoking t
   // The lead reads blocked again. It keeps the same saved model, now not ready, and does not move
   // to the other provider's ready model.
   await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')
-  await expect(defaultTrigger(page, 'Lead')).toContainText('gpt-fixture')
+  await expect(defaultTrigger(page, 'Lead')).toContainText('Gpt Fixture')
   await expect(defaultTrigger(page, 'Lead')).not.toContainText('Anthropic')
 
   snapshot = await machine(page)

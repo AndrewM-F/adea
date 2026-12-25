@@ -638,3 +638,63 @@ describe('addressedTurnQueryOptions.list', () => {
     ).toEqual([arrival.id])
   })
 })
+
+const read = async (turns: () => readonly ApiAddressedTurn[], appendOnly?: true) => {
+  const asked: (string | undefined)[] = []
+  const client = {
+    listAddressedTurns: async (_workspace: string, _channel: string, page: { after?: string }) => {
+      asked.push(page.after)
+      const from = turns().findIndex(({ id }) => id === page.after) + 1
+      return {
+        ...(appendOnly ? { appendOnly } : {}),
+        nextAfter: null,
+        turns: turns().slice(from),
+      }
+    },
+  } as never
+  const options = addressedTurnQueryOptions.list(client, homeA, 'channel-1')
+  const queryClient = new QueryClient()
+  const poll = async () => (await queryClient.fetchQuery({ ...options, staleTime: 0 })).turns
+  return { asked, poll }
+}
+
+describe('a list that is only ever added to', () => {
+  test('a poll asks only for the turns from the first one that can still change', async () => {
+    const settled = [at(turn(), 'responded', 1), at(turn(), 'failed', 2)]
+    const live = turn()
+    let turns: readonly ApiAddressedTurn[] = [...settled, live]
+    const { asked, poll } = await read(() => turns, true)
+    expect(await poll()).toEqual(turns)
+    const answered = at(live, 'responded', 5)
+    const newer = turn()
+    turns = [...settled, answered, newer]
+    expect(await poll()).toEqual(turns)
+    // The answer is in, so the next poll starts at the newer turn; with nothing live, all are read.
+    turns = [...settled, answered, at(newer, 'cancelled', 6)]
+    expect(await poll()).toEqual(turns)
+    expect(await poll()).toEqual(turns)
+    expect(asked).toEqual([undefined, settled[1]!.id, answered.id, undefined])
+  })
+
+  test('an answered turn whose answer is not named yet is read again', async () => {
+    const unnamed = { ...at(turn(), 'responded', 1), responseMessageId: null }
+    const live = turn()
+    let turns: readonly ApiAddressedTurn[] = [unnamed, live]
+    const { asked, poll } = await read(() => turns, true)
+    await poll()
+    turns = [at(unnamed, 'responded', 2), live]
+    expect((await poll())[0]!.responseMessageId).not.toBeNull()
+    expect(asked).toEqual([undefined, undefined])
+  })
+
+  test('any other list is always read whole, so a withdrawn turn goes', async () => {
+    const withdrawn = at(turn(), 'responded', 1)
+    const live = turn()
+    let turns: readonly ApiAddressedTurn[] = [withdrawn, live]
+    const { asked, poll } = await read(() => turns)
+    await poll()
+    turns = [live]
+    expect(await poll()).toEqual([live])
+    expect(asked).toEqual([undefined, undefined])
+  })
+})

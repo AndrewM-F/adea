@@ -162,6 +162,7 @@ import type {
   WorkspaceDeepLink,
   WorkspaceNavHost,
 } from '@adea-ai/workspace-ui/conventional-workspace-shell'
+import { createInstalledAppSettings } from '../lib/installed-app-settings'
 import {
   appLibraryNavigationForPreferenceChange,
   appLibraryNavigationForRecovery,
@@ -174,7 +175,9 @@ import {
 } from '@adea-ai/app-ui/components/workspace-accent'
 import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
 import {
+  appsTurnedOffByReset,
   enabledWorkspaceApps,
+  enableInstalledApp,
   orderedWorkspaceApps,
   reorderWorkspaceAppsRelativeTo,
   resolveWorkspaceApp,
@@ -188,16 +191,14 @@ import {
 import {
   AppHostProvider,
   createAppHost,
-  fetchFromSidecar,
   type AppHost,
   type AppNotice,
   type AppProject,
   type AppServices,
-  type AppSidecarState,
 } from '@adea-ai/app-sdk/host'
 import { AppTopbarButtons, syncFileIconSlot } from './app-slot-contributions'
 import { provideFrameCommandHosts } from '@adea-ai/app-sdk/frame-commands'
-import { resolveSettings, type AppSettingValue } from '@adea-ai/app-sdk/settings'
+import type { AppSettingValue } from '@adea-ai/app-sdk/settings'
 import type { AppAgentPaneProps, AppDefinition } from '@adea-ai/app-sdk/define'
 import {
   findApp,
@@ -228,6 +229,7 @@ import { workspaceTopBarSlots } from './workspace-top-bar'
 import { installWindowDragRegions } from '../lib/window-drag-regions'
 import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
 import { createWorkspaceSelectionAuthorityGuard } from '../lib/workspace-selection-authority'
+import { createInstalledAppSidecars } from '../lib/installed-app-sidecars'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
 import { watchPromptLinks } from '../lib/prompt-link-host'
 import { openAgentSessionWithFallback } from '../lib/workspace-agent-session'
@@ -528,11 +530,6 @@ const unreachableWorkspace: WorkspaceSummary = {
   sortOrder: 0,
   updatedAt: new Date(0).toISOString(),
   version: 0,
-}
-
-/** An installed app's sidecar key as the shell takes it: `''` is the app's own sidecar. */
-function sidecarProject(key: string): string | undefined {
-  return key === '' ? undefined : key
 }
 
 function preloadPanel(panel: 'plugins' | 'settings') {
@@ -1180,6 +1177,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     // either.
     const app = enabled ? undefined : findWorkspaceApp(id)
     if (app) void app.definition.onDisabled?.(appHostFor(app).services)
+    // The shell stopped its sidecars: turned on again, the app starts fresh ones.
+    if (app?.origin === 'installed') appHosts.delete(id)
   }
   // Installed apps get the project open in Dev (its first repository's root bookmark and folder)
   // when they hold project-files; read only while an installed app is registered.
@@ -1202,91 +1201,40 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       })
     }
   )
+  // Asks the shell again for each installed app's sidecar (installed-app-sidecars.ts).
+  const installedSidecarRefresh = new Map<string, () => void>()
   const installedAppHostInput = (app: WorkspaceApp) => {
     const granted = (permission: string) =>
       appPackages?.grants(app.id)?.includes(permission) ?? false
-    const sidecars = new Map<
-      string,
-      Readonly<{ state: Accessor<AppSidecarState>; set: (state: AppSidecarState) => void }>
-    >()
-    const sidecarFor = (scope?: string) => {
-      const key = scope ?? installedAppProject()?.id ?? ''
-      let entry = sidecars.get(key)
-      if (!entry) {
-        const [state, setState] = createSignal<AppSidecarState>({ status: 'starting' })
-        entry = { state, set: (next) => void setState(next) }
-        sidecars.set(key, entry)
-      }
-      return { key, entry }
-    }
+    const { refresh, ...sidecars } = createInstalledAppSidecars({
+      ...(appPackages
+        ? {
+            start: (project) => appPackages.startSidecar(app.id, project),
+            restart: (project) => appPackages.restartSidecar(app.id, project),
+          }
+        : {}),
+      project: () => installedAppProject()?.id,
+    })
+    installedSidecarRefresh.set(app.id, refresh)
     // Settings as data, like a built-in app's: the stored values are re-read through the app's
     // fields, so an update that drops or changes a field never sees a stale value.
-    const fields = app.definition.settings ?? []
-    const [settings, setSettings] = createSignal(resolveSettings(fields, undefined))
-    if (appPackages && fields.length > 0)
-      void appPackages
-        .settings(app.id)
-        .read()
-        .then(
-          (stored) => setSettings(resolveSettings(fields, stored)),
-          () => undefined
-        )
-    const sidecar = (scope?: string): Accessor<AppSidecarState> => {
-      const key = scope ?? installedAppProject()?.id ?? ''
-      const existing = sidecars.get(key)
-      if (existing) return existing.state
-      const { entry } = sidecarFor(scope)
-      if (!appPackages) entry.set({ status: 'unavailable' })
-      else
-        void appPackages
-          .startSidecar(app.id, sidecarProject(key))
-          .then(entry.set, () => entry.set({ status: 'failed', message: 'start_failed' }))
-      return entry.state
-    }
+    const { settings, setSetting } = createInstalledAppSettings({
+      fields: app.definition.settings ?? [],
+      ...(appPackages ? { store: appPackages.settings(app.id) } : {}),
+      onFailure: () =>
+        void notify('error', `${app.name}'s setting wasn't saved.`, {
+          key: `app-setting-${app.id}`,
+        }),
+    })
     return {
       // Installed apps reach ADEA only through what they were granted: no Dev Runtime.
       services: {},
       settings,
-      setSetting: (key: string, value: AppSettingValue) => {
-        const next = resolveSettings(fields, { ...settings(), [key]: value })
-        setSettings(next)
-        void appPackages
-          ?.settings(app.id)
-          .write(next)
-          .catch(() => undefined)
-      },
+      setSetting: (key: string, value: AppSettingValue) => void setSetting(key, value),
       ...(appPackages ? { storage: appPackages.storage(app.id) } : {}),
       granted,
       project: () => (granted('project-files') ? installedAppProject() : undefined),
-      sidecar,
-      // A fresh sidecar (new settings and secrets); views reading `sidecar()` follow it.
-      restartSidecar: async (scope?: string): Promise<AppSidecarState> => {
-        const { key, entry } = sidecarFor(scope)
-        if (!appPackages) {
-          entry.set({ status: 'unavailable' })
-          return entry.state()
-        }
-        entry.set({ status: 'starting' })
-        const next = await appPackages
-          .restartSidecar(app.id, sidecarProject(key))
-          .catch((): AppSidecarState => ({ status: 'failed', message: 'start_failed' }))
-        entry.set(next)
-        return next
-      },
-      sidecarFetch: (path: string, init?: RequestInit, scope?: string) => {
-        const state = sidecar(scope)
-        const { key, entry } = sidecarFor(scope)
-        // Nothing answered: the sidecar may have exited. The shell says what runs now, and starts
-        // one again if it did.
-        return fetchFromSidecar(state, path, init, () => {
-          void appPackages?.startSidecar(app.id, sidecarProject(key)).then(
-            (next) => {
-              if (JSON.stringify(next) !== JSON.stringify(entry.state())) entry.set(next)
-            },
-            () => undefined
-          )
-        })
-      },
+      ...sidecars,
       ...(appPackages ? { secrets: appPackages.secrets(app.id) } : {}),
       assetUrl: (path: string) => appPackages?.assetUrl(app.id, path),
     }
@@ -1333,8 +1281,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     }
     return entry.scoped
   }
-  const appHostFor = (app: WorkspaceApp): AppHost =>
-    hostOf(app.id, () =>
+  // The build each installed app's host was made for: a personal app that changed on disk loads
+  // again, and the shell stopped the sidecars its old host knows.
+  const installedHostBuilds = new Map<string, AppDefinition>()
+  const appHostFor = (app: WorkspaceApp): AppHost => {
+    if (app.origin === 'installed' && installedHostBuilds.get(app.id) !== app.definition) {
+      installedHostBuilds.set(app.id, app.definition)
+      appHosts.delete(app.id)
+    }
+    return hostOf(app.id, () =>
       createAppHost({
         app: { id: app.id, name: app.name },
         ...(app.origin === 'installed'
@@ -1350,6 +1305,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         },
       })
     )
+  }
   const systemAppHost = (app: AppDefinition): AppHost =>
     hostOf(app.id, () =>
       createAppHost({
@@ -1456,6 +1412,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   )
   // Installed apps' file icon mappings (`files.icon`) go before ADEA's own in every file list.
   syncFileIconSlot()
+  // An installed app that comes on screen asks for its sidecar again: one that failed or exited
+  // starts again, so opening the app again is how a person retries it. Home shows their widgets.
+  createEffect(
+    () => (surface() === 'home' ? 'home' : shownAppId()),
+    (shown) => {
+      if (shown === 'home') for (const refresh of installedSidecarRefresh.values()) refresh()
+      else if (shown) installedSidecarRefresh.get(shown)?.()
+    }
+  )
   // An app on screen is no longer new.
   createEffect(
     () => (surface() === 'workspace' ? activeAppId() : undefined),
@@ -2329,7 +2294,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         return appLibraryMoveAnnouncementFor(id, previous, next)
       },
       onSetEnabled: (id, enabled) => setAppEnabled(id, enabled),
-      onReset: () => persistRailPreferences(defaultRailPreferences),
+      onReset: () => {
+        // Turned off like any other, so an installed app's background process and tools stop too.
+        for (const id of appsTurnedOffByReset(railPreferences())) setAppEnabled(id, false)
+        persistRailPreferences(defaultRailPreferences)
+      },
       get cortanaAddOn() {
         return props.services.cortanaAddOn
       },
@@ -2338,8 +2307,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       },
       onAppInstalled: (id) => {
         appHosts.delete(id)
-        setAppEnabled(id as WorkspaceAppId, true)
+        persistRailPreferences(enableInstalledApp(railPreferences(), id))
+        markRailApp(id, true)
+        void props.services.appPackages?.setEnabled(id, true).catch(() => undefined)
       },
+      onAppUpdated: (id) => void appHosts.delete(id),
       onAppUninstalled: (id) => {
         appHosts.delete(id)
         persistRailPreferences(setWorkspaceAppEnabled(railPreferences(), id, false))
@@ -3530,8 +3502,6 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         settingsShortcut: shortcuts()
           ? appChordCaps('app.settings', []).join(detectShortcutPlatform() === 'mac' ? '' : '+')
           : settingsShortcutLabel(detectShortcutPlatform()),
-        // Only this platform's chord: the default names ⌘, and Ctrl+, and Help listed both.
-        settingsKeyshortcuts: detectShortcutPlatform() === 'mac' ? 'Meta+,' : 'Control+,',
         appearance: false,
         // Updates are desktop-only; the web menu leaves the item out.
         updates: props.platform === 'desktop' ? 'always' : 'updater',

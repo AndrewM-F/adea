@@ -8,7 +8,7 @@ boots.
 
 ```
 apps/desktop/shell          Electrobun shell (Bun main process and the webview)
-apps/desktop/scripts        build orchestration (client.mjs, shell.mjs, cloud-config.mjs)
+apps/desktop/scripts        build orchestration (client.ts, shell.ts, cloud-config.ts)
 apps/web                    the one UI source (desktop-only surfaces are flag-guarded)
 apps/web/dist-desktop       the SPA output the shell serves (built, not committed)
 ```

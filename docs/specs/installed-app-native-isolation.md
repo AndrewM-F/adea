@@ -8,9 +8,11 @@ mode refuses non-macOS hosts and Darwin releases older than 23 (macOS 14).
 The shell passes `persist:adea-acceptance-<uuid>` to the stock Electrobun
 2.0.5 `BrowserWindow` through the framework's `constructPartitionedWindow`,
 which applies it to the `BrowserView` and its native FFI create call and fails
-closed unless the view reports it. The pinned macOS
-native wrapper maps persistent partitions to `WKWebsiteDataStore` identifiers
-on macOS 14 and newer. CEF remains outside this contract and must not be used
+closed unless the view reports it. The pinned macOS native wrapper
+maps persistent partitions to `WKWebsiteDataStore` identifiers on macOS 14 and
+newer. The acceptance-only native patch checks the partition name but always
+uses one in-memory (`nonPersistentDataStore`) store, so an acceptance build
+cannot prove restart persistence. CEF remains outside this contract and must not be used
 for this acceptance lane.
 
 The startup log records the renderer, SDK view ID, and partition value returned
@@ -22,15 +24,17 @@ second isolated profile, and repeated-launch evidence. No path is inferred
 from the UUID, and this mode does not move app data, OS credentials, or
 Application Support contents.
 
-The acceptance-only native patch is a build input only. Existing signed
+The acceptance-only native patch is a build input only. Existing
 releases, including Adea v0.104.0, do not contain it and are not qualified by
 it. CEF, first-install, Chat/Dev journeys, accessibility,
 performance, and the 24-hour soak remain separate acceptance gates.
 
-The same patch installs Electrobun's CEF bridges only in the main frame (#1834).
-Upstream 2.0.5 creates them in `OnContextCreated` for every frame, so a
-cross-origin iframe (the hosted Agent Sim) would reach the internal RPC. A
-source check proves the guard; whether a built app really leaves the child frame
+Every build, not only acceptance, ships native bridges in the main frame only
+(#1834). Stock Electrobun 2.0.5 creates them in every frame, so a cross-origin
+iframe (the hosted Agent Sim) would reach the internal RPC. The framework's
+`desktop-build-hook`, run by `apps/desktop/shell/scripts/secure-windows-build.ts`,
+swaps in the main-frame-only native builds, and `release:inspect` refuses the
+stock ones. Whether a built app really leaves the child frame
 bare is observed by `scripts/installed-app/installed_app_frame_bridge_probe.py` on the Mac and
 is not claimed until that receipt passes.
 

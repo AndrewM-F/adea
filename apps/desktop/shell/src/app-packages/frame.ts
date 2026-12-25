@@ -76,6 +76,32 @@ function framePolicy(
 }
 
 /**
+ * ADEA's colours under the names Tailwind gives a theme (`--color-border`), which apps' own styles
+ * use. ADEA's theme is inlined, so only its short names (`--border`) exist at run time.
+ */
+const THEME_COLORS = [
+  'background',
+  'foreground',
+  'border',
+  'input',
+  ...['card', 'popover', 'secondary', 'muted', 'accent', 'primary', 'destructive'].flatMap(pair),
+  ...['success', 'warning', 'info'].flatMap(pair),
+  ...['primary', 'destructive', 'success', 'warning', 'info'].map((name) => `${name}-subtle`),
+  'primary-hover',
+  'surface',
+  ...['hover', 'active', 'sunken', 'raised', 'overlay'].map((name) => `surface-${name}`),
+]
+
+function pair(name: string): string[] {
+  return [name, `${name}-foreground`]
+}
+
+/** In Tailwind's `theme` layer with no specificity, so an app that sets one itself wins. */
+const THEME_COLOR_STYLE = `@layer theme{:where(:root){${THEME_COLORS.map(
+  (name) => `--color-${name}:var(--${name})`
+).join(';')}}}`
+
+/**
  * The frame document: a bootstrap that waits for the window's boot message, checks that the
  * runtime it names is Adea's (same origin as this document's URL), and starts it with the port.
  */
@@ -100,7 +126,7 @@ addEventListener('message', function boot(event) {
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<style nonce="${input.nonce}">html,body,#app{height:100%;margin:0}body{background:transparent}#app{display:flex;flex-direction:column;min-height:0}</style>
+<style nonce="${input.nonce}">html,body,#app{height:100%;margin:0}body{background:transparent}#app{display:flex;flex-direction:column;min-height:0}${THEME_COLOR_STYLE}</style>
 <script type="module" nonce="${input.nonce}">${bootstrap}
 </script>
 </head>

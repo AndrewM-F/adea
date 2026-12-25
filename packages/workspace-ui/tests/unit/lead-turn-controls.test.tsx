@@ -177,14 +177,14 @@ test('the model of a running turn stays shown while the turn is re-read', async 
     if (hold) await new Promise<void>((resolve) => (release = resolve))
     return { leadTurn: running }
   })
-  expect(model()).toContain('model-one')
+  expect(model()).toContain('Model One')
   hold = true
   await advance(5_000)
   expect(release).toBeDefined()
-  expect(model()).toContain('model-one')
+  expect(model()).toContain('Model One')
   release!()
   await land()
-  expect(model()).toContain('model-one')
+  expect(model()).toContain('Model One')
 })
 
 test('the work of a finished turn is read once its machine connects', async () => {
@@ -416,4 +416,93 @@ test('a question the turn was stopped on no longer shows a form nobody can fill 
   expect(document.body.textContent).toContain('Cancelled')
   expect(document.body.textContent).not.toContain('Which island?')
   expect(document.body.textContent).toContain('Which season?')
+})
+
+/** The chat while a turn runs in it, then the turn of a newer message on show. */
+async function mountReplaced(how: 'sent here' | 'read for a newer message', first = running) {
+  jest.useFakeTimers()
+  jest.setSystemTime(Date.parse('2026-10-08T10:00:00Z'))
+  const next = {
+    ...running,
+    intentId: 'intent-2',
+    messageId: 'message-2',
+    dispatchId: `dispatch_${'b'.repeat(32)}`,
+  } as ApiLeadTurnStatus
+  const seen = { earlier: first, earlierReads: 0, timeline: 0 }
+  let latest = first
+  const status = async (_workspaceId: string, intentId: string) => {
+    if (intentId === next.intentId) return { leadTurn: next }
+    seen.earlierReads += 1
+    return { leadTurn: seen.earlier }
+  }
+  const client = {
+    getChannelLeadTurn: async () => ({ leadTurn: latest }),
+    getLeadTurnStatus: status,
+    getLeadTurnProgress: async (workspaceId: string, intentId: string) => ({
+      ...(await status(workspaceId, intentId)),
+      events: [],
+      nextSequence: 0,
+    }),
+    getModelSelectionFunding: async () => ({ funding }),
+    getLeadTurnChildren: async () => ({ leadTurn: next, childObservations: null }),
+    leadTurnEvents: () => undefined,
+    localAgentPort: () => undefined,
+    hasLocalAgent: () => false,
+  }
+  const [receipt, setReceipt] = createSignal<ApiLeadTurnStatus | null>(null)
+  const [newest, setNewest] = createSignal(first.messageId)
+  dispose = render(
+    () => (
+      <LeadTurnControls
+        client={client as never}
+        workspaceId="w-controls"
+        channelId="c-controls"
+        audienceEpoch={0}
+        receipt={receipt()}
+        newestUserMessageId={newest()}
+        onTimelineChange={() => {
+          seen.timeline += 1
+        }}
+      />
+    ),
+    document.body
+  )
+  await land()
+  latest = next
+  if (how === 'sent here') setReceipt(next)
+  setNewest(next.messageId)
+  await land()
+  return seen
+}
+
+test('the answer of a running turn still arrives after a newer message’s turn was read', async () => {
+  const seen = await mountReplaced('read for a newer message')
+  expect(seen.timeline).toBe(0)
+  seen.earlier = { ...running, state: 'completed', publishedMessageId: 'message-answer' }
+  await advance(5_000)
+  expect(seen.timeline).toBe(1)
+})
+
+test('a replaced turn is followed until its answer is posted', async () => {
+  const seen = await mountReplaced('sent here')
+  const withheld = { ...running, state: 'completed' } as ApiLeadTurnStatus
+  seen.earlier = withheld
+  await advance(5_000)
+  const before = seen.timeline
+  seen.earlier = { ...withheld, publishedMessageId: 'message-answer' }
+  await advance(5_000)
+  expect(seen.timeline).toBe(before + 1)
+  const reads = seen.earlierReads
+  await advance(30_000)
+  expect(seen.earlierReads).toBe(reads)
+})
+
+test('a finished turn replaced before its answer was posted is still followed', async () => {
+  const withheld = { ...running, state: 'completed' } as ApiLeadTurnStatus
+  const seen = await mountReplaced('sent here', withheld)
+  await advance(5_000)
+  const before = seen.timeline
+  seen.earlier = { ...withheld, publishedMessageId: 'message-answer' }
+  await advance(5_000)
+  expect(seen.timeline).toBe(before + 1)
 })

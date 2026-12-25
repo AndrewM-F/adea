@@ -87,7 +87,12 @@ export type FrameRequest = Readonly<{
   method?: string
   headers?: readonly (readonly [string, string])[]
   body?: string | ArrayBuffer
+  /** Names the request, when the app can give it up (`sidecarCancel`). */
+  cancel?: number
 }>
+
+/** `localStorage` keys an app's frame set, or removed (null). Its other frames have keys too. */
+export type FrameStorageChanges = Readonly<Record<string, string | null>>
 
 export type FrameResponse = Readonly<{
   status: number
@@ -120,8 +125,10 @@ export type FrameCalls = {
   /** Copies a PNG picture, given as its bytes. */
   clipboardWriteImage(png: ArrayBuffer): void
   sidecarFetch(path: string, init: FrameRequest, scope?: string): FrameResponse
-  /** The frame's `localStorage` shim, written back so it survives the frame. */
-  localStorageSave(values: Readonly<Record<string, string>>): void
+  /** Gives up the `sidecarFetch` that named itself `cancel`. */
+  sidecarCancel(cancel: number): void
+  /** What changed in the frame's `localStorage` shim, written back so it survives the frame. */
+  localStorageSave(changes: FrameStorageChanges): void
   /** A download the app started (`<a download>`): the window saves it, as a page's download. */
   saveFile(name: string, data: ArrayBuffer, type: string): void
 }
@@ -147,6 +154,7 @@ export const FRAME_CALL_NAMES: readonly FrameCallName[] = Object.freeze([
   'clipboardWrite',
   'clipboardWriteImage',
   'sidecarFetch',
+  'sidecarCancel',
   'localStorageSave',
   'saveFile',
 ])
@@ -162,6 +170,7 @@ export type FrameKey = Readonly<{
   ctrlKey: boolean
   metaKey: boolean
   shiftKey: boolean
+  repeat: boolean
 }>
 
 /** What an app is, as the frame reads it from the app's definition, for the window to register. */
@@ -173,6 +182,7 @@ export type AppDescriptor = Readonly<{
   layout: AppLayout
   surface: AppSurface
   main: boolean
+  keepMounted?: boolean
   sidebar?: boolean
   utilities: boolean
   settings?: readonly AppSettingField[]
@@ -200,7 +210,10 @@ export type FrameToWindow =
   | Readonly<{ type: 'described'; descriptor: AppDescriptor }>
   | Readonly<{ type: 'done' }>
   | Readonly<{ type: 'failed'; message: string }>
-  | Readonly<{ type: 'key'; key: FrameKey }>
+  /** `editable`: the key was pressed in a text field, where some shortcuts leave it alone. */
+  | Readonly<{ type: 'key'; key: FrameKey; editable: boolean }>
+  /** The person pressed somewhere in the frame. */
+  | Readonly<{ type: 'press' }>
 
 export type WindowToFrame =
   | Readonly<{ type: 'reply'; id: number; ok: true; value: unknown }>
@@ -271,6 +284,7 @@ export function checkDescriptor(value: unknown, id: string): AppDescriptor {
     },
     surface: 'dev',
     main: raw.main === true,
+    ...(raw.keepMounted === true && raw.main === true ? { keepMounted: true } : {}),
     ...(raw.sidebar === true && Boolean(layout?.sidebar) ? { sidebar: true } : {}),
     utilities: raw.utilities === true && Boolean(layout?.utilities),
     ...(Array.isArray(raw.settings) ? { settings: raw.settings as AppSettingField[] } : {}),

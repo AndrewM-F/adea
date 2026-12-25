@@ -1575,14 +1575,16 @@
   color: var(--muted-foreground);
   font-weight: 500;
 }
+/* A block, not a flex box: text-overflow only ellipsizes a block's own text, and centred flex text
+   that doesn't fit is cut at both ends. */
 .workspace-app-library__tile-name {
   display: block;
   max-width: 100%;
   overflow: hidden;
-  line-height: 1.75rem;
   color: var(--foreground);
   font-size: var(--text-xs);
   font-weight: 600;
+  line-height: 1.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

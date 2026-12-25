@@ -67,6 +67,7 @@ import {
   type PiHostMachine,
   type PiHostState,
 } from './host'
+import type { OctySpendCapUsd } from '../../../../../packages/types/src/octy-spend-cap'
 import { hostContentKeyWrapsPath, keepHostContentKeyWraps } from './host-content-keys'
 import { keptSyncContentKeys } from './sync/content-keys'
 import { reapStalePiHost } from './stale-host'
@@ -345,7 +346,7 @@ export function createPiDeviceManager(
      * The workspace's spend cap in dollars (Settings › Octy › Who pays, spend-cap.ts). Read on
      * every reconcile; a change restarts the host with the new cap, as a new Cortana lane does.
      */
-    spendCapUsd?: (workspaceId: string) => string | undefined
+    spendCapUsd?: (workspaceId: string) => OctySpendCapUsd | undefined
     /** The executable that runs the pi-host bundle; this process's own Bun when not named. */
     runtime?: string
     /**

@@ -23,6 +23,13 @@ describe('App Library layout', () => {
     expect(rule('.workspace-app-library')).not.toContain('max-width')
   })
 
+  test('a long app name ends in an ellipsis instead of being cut at both ends', () => {
+    const name = rule('.workspace-app-library__tile-name')
+    expect(name).toContain('text-overflow: ellipsis')
+    // text-overflow does nothing for the text of a flex or grid box.
+    expect(name).not.toMatch(/display: (?:inline-)?(?:flex|grid)/)
+  })
+
   test('the footer holds the reorder hint and plugins note on one wrapping row', () => {
     const footer = rule('.workspace-app-library__footer')
     expect(footer).not.toContain('max-width')

@@ -1,9 +1,10 @@
 # Legacy local Agent archive projection (S02, migration boundary)
 
-F04 establishes the split: the legacy store is retained read-only; new conversations are created
-in Roam with native IDs. This module implements only the historic read side, independently of
-native identity or production activation. It does not open a live store, query Roam, deploy anything
-or authorize the current signed-in user to read an archive. Existing live local Agent APIs are unchanged.
+F04 establishes the split: the legacy store is retained read-only; while Pi Roam is on, new
+conversations are created in Roam with native IDs. This module implements only the historic read
+side, independently of native identity or production activation. It does not open a live store, query
+Roam, deploy anything or authorize the current signed-in user to read an archive. Existing live local
+Agent APIs are unchanged.
 
 ## Field-level map and deletion candidates
 
@@ -20,7 +21,7 @@ or authorize the current signed-in user to read an archive. Existing live local 
 | read_state                                                                                       | Stable marks and last sequence                                                                                   | Adapt native read marks where available; never change archived marks                                                         |
 | idempotency keys                                                                                 | Not exported; messaging reserved channels excluded                                                               | Retain live uniqueness until native create/retry semantics qualify                                                           |
 | lead_turns, admission, execution, receipt and external connector tables                          | Not exposed by historical reader; untouched in preserved snapshot                                                | Native session lifecycle candidate; do not delete or dispatch old pending turns                                              |
-| agents, memory, tasks, messaging credentials/receipts, restored Home transfers                   | Untouched in preserved snapshot, not exposed as conversation history                                             | Retain separately; no blanket table deletion                                                                                 |
+| agents, memory, tasks, messaging credentials/receipts, restored Home transfers                   | Untouched in preserved snapshot, not exposed as conversation history except an agent's name                      | Retain separately; no blanket table deletion                                                                                 |
 
 Deletion candidates are conditional, not removed today: live channel/message writes, lead turn
 admission/dispatch/status polling, and duplicate cursor/read-mark state. Their owners are S01,
@@ -42,8 +43,9 @@ Adea responsibilities where no native equivalent is qualified.
   remainder of the historical URL, including query cursors, is unchanged. Only a host-injected
   bound reader can serve it. The desktop supplies one on every start (below). The dispatcher rejects aliases,
   mutations and unavailable sources locally; it never retries them through the live or native
-  service. No renderer or public hosted API is enabled by this seam.
-  A later consumer must not retry an unavailable local archive via the network.
+  service. No public hosted API is enabled by this seam. The app's client (`readLegacyArchive` in
+  `packages/api-client`) sends channel, message and read-state reads to this machine only, never the
+  export route, and never retries an unavailable archive via the network.
 - The per-channel archive-export route returns bounded pages including replies and tombstones.
   Original seals retain AAD and IDs. Export never includes dispatch state or idempotency keys.
   No key is copied or exported. Hidden messaging and foreign/deleted project records remain inaccessible.
@@ -57,14 +59,17 @@ Adea responsibilities where no native equivalent is qualified.
 `archive-host.ts` makes the archive and serves it to this machine's owner, with no account, network
 or agent host:
 
-- The first read after a start takes a closed copy of the conversation store into
+- The first read takes a closed copy of the conversation store into
   `<data folder>/local-agent/archive`, owner-only and read-only, and records its digest. It is copied
   again only when the store has changed, and one copy is kept. The store itself is never written,
   moved or deleted. A store from an older layout is brought up to date in the copy alone.
 - Message bodies are opened on the device, with the key it already holds. Each message is served with
-  `text`: what it says, or null when it was deleted or was sealed for another device. The export
-  route keeps the original seals.
-- Each message also carries `senderName`, the name its agent had, and `replies`, the number of
-  messages in its thread.
+  `text`: what it says, or null when it was deleted, has only a status, or can't be opened with this
+  device's key. The export route keeps the original seals.
+- Each message also carries `replies`, the number of messages in its thread. An agent's message
+  carries `senderName`, and a direct conversation carries `agentName`.
+- While Pi Roam is on, Agent view lists them under **Earlier conversations**, in this computer's own
+  workspace only. The list has active conversations with messages, except those already in Agent
+  view's own list (`earlier-list.tsx` and `areas.ts` in `packages/workspace-ui/src/roam`).
 - Project conversations stay hidden from anyone but their owner, and a workspace that is being
   removed closes at once.

@@ -260,6 +260,9 @@ type ArtifactListCache = Readonly<{
   named?: readonly ArtifactSummary[]
 }>
 
+/** The artifacts each mounted transcript names (`useArtifactBackfill`). */
+const shownArtifacts = new WeakMap<QueryClient, Set<readonly string[]>>()
+
 export const artifactQueryOptions = {
   detail: (client: AgentHqApiClient, workspaceId?: string, artifactId?: string) => ({
     queryKey: artifactQueryKeys.detail(workspaceId ?? '', artifactId ?? ''),
@@ -275,8 +278,12 @@ export const artifactQueryOptions = {
       // Those rows are read again before the new page is shown: without them every refresh showed an
       // attachment older than the page as "Unavailable Artifact" until the backfill asked again.
       const held = context.client.getQueryData<ArtifactListCache>(artifactQueryKeys.list(workspace))
+      // Only while a transcript shows them: one left behind would cost a read at every refresh.
+      const shown = shownArtifacts.get(context.client)
       const ids = missingArtifactIds(
-        (held?.workspace === workspace ? (held.named ?? []) : []).map(({ id }) => id),
+        (held?.workspace === workspace ? (held.named ?? []) : [])
+          .map(({ id }) => id)
+          .filter((id) => !shown || [...shown].some((named) => named.includes(id))),
         first.artifacts
       ).slice(-ARTIFACT_PAGE_LIMIT)
       if (ids.length === 0) return { workspace, first }
@@ -1995,6 +2002,13 @@ export function useArtifactBackfill(
   const list = useArtifactListQuery(client, workspaceId)
   // Share pending reads only between surfaces using the same API client and cache.
   const inflight = artifactBackfillReadsFor(queryClient, client)
+  createEffect(artifactIds, (ids) => {
+    let shown = shownArtifacts.get(queryClient)
+    if (!shown) shownArtifacts.set(queryClient, (shown = new Set()))
+    const named = [...ids]
+    shown.add(named)
+    return () => void shown.delete(named)
+  })
   const inflightIn = (workspace: string) => {
     const known = inflight.get(workspace)
     if (known) return known

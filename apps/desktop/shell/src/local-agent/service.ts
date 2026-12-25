@@ -1109,7 +1109,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           if (typeof dispatchId === 'string') {
             const request: LeadTurnEventsRequest = {
               dispatchId,
-              messageId: turn.messageId,
+              messageId: hostMessageId(turn),
               afterSeq,
               waitMs: TURN_FOLLOW_WAIT_MS,
             }
@@ -1123,7 +1123,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
           if (!isOpen(turn)) return
           if (changed) await invoke('turns', 'status', [intentId, turn.status])
           if (complete) return
-          failures = 0
+          // A start its host never took has nothing to wait for: it is asked ever more rarely.
+          const asked = store.leadTurn(intentId)?.status
+          if (asked?.state !== 'dispatch_pending' || asked.dispatchId) failures = 0
+          else if (++failures > TURN_FOLLOW_RETRIES) return
         } catch {
           // The host is away. An open conversation, or the next list of them, picks the turn up.
           failures += 1
@@ -1269,13 +1272,25 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
   }
 
-  /** A group's turns, in the order they were taken: by message, then as the message named them. */
-  function groupTurns(workspaceId: string, channel: StoredChannel): AddressedTurnView[] {
-    return store.channelAddresses(channel.id).flatMap(({ messageId, agentIds }) => {
+  /**
+   * A group's turns, in the order they were taken: by message, then as the message named them. With
+   * `after`, only the ones behind that turn; one this group does not have reads them all.
+   */
+  function groupTurns(
+    workspaceId: string,
+    channel: StoredChannel,
+    after: string | null
+  ): AddressedTurnView[] {
+    const addressed = store.channelAddresses(channel.id)
+    const from = after
+      ? addressed.findIndex(({ messageId }) => after.startsWith(`turn:${messageId}:`))
+      : 0
+    const turns = addressed.slice(Math.max(from, 0)).flatMap(({ messageId, agentIds }) => {
       const message = store.message(messageId)
       if (!message) return []
       return agentIds.flatMap((agentId) => addressedTurn(workspaceId, message, agentId) ?? [])
     })
+    return turns.slice(turns.findIndex(({ id }) => id === after) + 1)
   }
 
   const channelSummary = (workspaceId: string, channel: StoredChannel): ChannelSummary => {
@@ -3184,7 +3199,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
                     : null,
               })
             }
-            return ok(200, { turns: groupTurns(workspaceId, channel), nextAfter: null })
+            return ok(200, {
+              turns: groupTurns(workspaceId, channel, url.searchParams.get('after')),
+              nextAfter: null,
+              appendOnly: true,
+            })
           }
           if (segments.length === 3 && method === 'POST') {
             // Asked again for an agent the message addressed: the same turn, never a second one.
@@ -3835,15 +3854,21 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   /**
    * The turn an event call belongs to, whose host is the one it was admitted to: found by the
-   * turn's prompt message or, for an approval, by its dispatch. Undefined when no turn here names it.
+   * turn's prompt message or, for an approval and a group agent's turn (whose prompt has an id of its
+   * own there), by its dispatch. Undefined when no turn here names it.
    */
   function turnOfEvent(request: unknown): StoredLeadTurn | undefined {
     if (!isRecord(request)) return undefined
-    return typeof request.messageId === 'string'
-      ? store.leadTurnForMessage(request.messageId)
-      : typeof request.dispatchId === 'string'
-        ? store.leadTurnForDispatch(request.dispatchId)
+    const named =
+      typeof request.messageId === 'string'
+        ? store.leadTurnForMessage(request.messageId)
         : undefined
+    return (
+      named ??
+      (typeof request.dispatchId === 'string'
+        ? store.leadTurnForDispatch(request.dispatchId)
+        : undefined)
+    )
   }
 
   /**

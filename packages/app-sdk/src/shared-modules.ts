@@ -72,6 +72,12 @@ export type SharedModules = Readonly<
 
 /** Module URLs being loaded, each waiting for its module to announce its default export. */
 const pending = new Map<string, (module: unknown) => void>()
+/**
+ * Each module URL's load, kept unless it failed. A window runs a module URL once: an app loaded
+ * again under the same URL (safe mode turned off, removed and installed again), or by two loads at
+ * the same time, never announces a second time.
+ */
+const loads = new Map<string, Promise<unknown>>()
 
 /**
  * Called by an installed app's entry (the `@adea-ai/app-sdk/vite` build adds the call) with its
@@ -105,16 +111,27 @@ const ANNOUNCE_TIMEOUT_MS = 20_000
 /**
  * Runs a module through a `<script type="module">` and resolves with what its entry announced.
  * A script element rather than `import()`: the URL is only known at run time, and a module
- * script needs no opaque dynamic import in the host's code.
+ * script needs no opaque dynamic import in the host's code. A module that throws while it runs is
+ * reported on the window, never on its script, so an error from the module's own folder ends the
+ * wait instead of leaving every app after it waiting for the timeout.
  */
 function importByScript(url: string): Promise<unknown> {
   const absolute = new URL(url, globalThis.location?.href).href
-  return new Promise((resolve, reject) => {
+  const known = loads.get(absolute)
+  if (known) return known
+  const folder = new URL('.', absolute).href
+  const loading = new Promise<unknown>((resolve, reject) => {
     const script = document.createElement('script')
     const done = () => {
       clearTimeout(timer)
       pending.delete(absolute)
+      globalThis.removeEventListener('error', failed)
       script.remove()
+    }
+    const failed = (event: ErrorEvent) => {
+      if (!event.filename?.startsWith(folder)) return
+      done()
+      reject(new AppModuleError(`the module failed: ${event.message}`))
     }
     const timer = setTimeout(() => {
       done()
@@ -124,6 +141,7 @@ function importByScript(url: string): Promise<unknown> {
       done()
       resolve(module)
     })
+    globalThis.addEventListener('error', failed)
     script.type = 'module'
     script.src = absolute
     script.addEventListener('error', () => {
@@ -132,6 +150,9 @@ function importByScript(url: string): Promise<unknown> {
     })
     document.head.append(script)
   })
+  loads.set(absolute, loading)
+  loading.catch(() => loads.delete(absolute))
+  return loading
 }
 
 /** `dev.example` for `dev.example.notes`: the reverse-DNS part an installed id's publisher owns. */
