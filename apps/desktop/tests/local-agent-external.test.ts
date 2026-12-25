@@ -17,7 +17,10 @@ import {
 
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
-import type { ExternalAgentCloud } from '../shell/src/local-agent/external-agents'
+import {
+  createExternalAgentRelay,
+  type ExternalAgentCloud,
+} from '../shell/src/local-agent/external-agents'
 import { createSignedInExternalAgents } from '../shell/src/local-agent/signed-in-external-agents'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 
@@ -743,5 +746,37 @@ describe('a link made from this machine in a signed-in workspace', () => {
     ).rejects.toMatchObject({ code: 'forbidden' })
     expect(context.relay.revoked).toBe(true)
     expect(local.signedInExternalAgents!.list(CLOUD_WORKSPACE)).toEqual([])
+  })
+})
+
+describe('checking for replies in the background', () => {
+  test('a check that fails is reported once, does not end the shell, and is tried again', async () => {
+    const lines: string[] = []
+    let resolveThreeChecks = () => {}
+    const threeChecks = new Promise<void>((resolve) => {
+      resolveThreeChecks = resolve
+    })
+    let checks = 0
+    const relay = createExternalAgentRelay({
+      store: { openExternalDeliveries: () => [] } as never,
+      // Without a keyring the sign-in cannot be read.
+      cloud: () => {
+        checks++
+        if (checks >= 3) resolveThreeChecks()
+        throw new Error('keyring unavailable')
+      },
+      secrets: { get: () => undefined, set: () => {}, delete: () => {} },
+      workspaceId: () => WORKSPACE,
+      createAgent: () => 'agent',
+      messageText: async () => undefined,
+      history: async () => [],
+      appendReply: () => {},
+      log: (line) => lines.push(line),
+    })
+    stops.push(() => relay.stop())
+    relay.start(1)
+    await threeChecks
+    await Bun.sleep(5)
+    expect(lines).toEqual(['external agent: checking failed: Error: keyring unavailable'])
   })
 })

@@ -775,7 +775,21 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
     tick,
     start(intervalMs = 3_000) {
-      timer ??= setInterval(() => void tick(), intervalMs)
+      // A failed pass is tried again at the next one. Without a keyring the sign-in cannot be read,
+      // and that must not end the shell.
+      let lastProblem: string | undefined
+      timer ??= setInterval(
+        () =>
+          void tick().then(
+            () => (lastProblem = undefined),
+            (error: unknown) => {
+              const problem = String(error)
+              if (problem !== lastProblem) log(`external agent: checking failed: ${problem}`)
+              lastProblem = problem
+            }
+          ),
+        intervalMs
+      )
       ;(timer as { unref?: () => void }).unref?.()
     },
     stop() {
