@@ -1495,6 +1495,30 @@ test('Escape in search or the attach menu leaves the thread under it open', asyn
   await expect(thread).toHaveCount(0)
 })
 
+for (const close of ['Escape', 'its Close button'] as const)
+  test(`a thread closed with ${close} in a narrow window gives focus back to its button`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await mockWorkspace(page)
+    await page.goto('/')
+    await openProjectConversation(page, 'Product')
+    const opener = page.getByRole('button', { name: 'Thread', exact: true }).first()
+    await opener.focus()
+    await page.keyboard.press('Enter')
+    const closeButton = page.getByRole('button', { name: 'Close thread' })
+    await expect(closeButton).toBeVisible()
+    // The conversation is hidden under the thread, so the focus moves on into it.
+    await expect(page.locator('[data-conventional-thread]:focus-within')).toHaveCount(1)
+    if (close === 'Escape') await page.keyboard.press('Escape')
+    else {
+      await closeButton.focus()
+      await page.keyboard.press('Enter')
+    }
+    await expect(closeButton).toHaveCount(0)
+    await expect(opener).toBeFocused()
+  })
+
 test('renders empty and populated workspace states', async ({ page }) => {
   await page.clock.setFixedTime(snapshotTime)
   await mockWorkspace(page, true)
