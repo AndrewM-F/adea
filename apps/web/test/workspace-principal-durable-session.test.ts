@@ -5,7 +5,7 @@
 // resolved the account and read workspaces. The resolver therefore reads the durable row
 // (`refreshSession`) on the path that grants workspace access, and never the cacheable read.
 import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
-import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { Effect } from 'effect'
 
 const ACCOUNT_SESSION = {
@@ -18,6 +18,7 @@ const ACCOUNT_SESSION = {
 const reads = { cacheable: 0, durable: 0 }
 let cacheableSession: typeof ACCOUNT_SESSION | null = null
 let durableSession: typeof ACCOUNT_SESSION | null = null
+let durableFailure: Error | undefined
 
 mock.module('server-only', () => ({}))
 mock.module('@tanstack/solid-router', () => ({
@@ -38,6 +39,7 @@ mock.module('@adea-ai/auth/server', () => ({
     },
     refreshSession: async () => {
       reads.durable += 1
+      if (durableFailure) throw durableFailure
       return durableSession
     },
   }),
@@ -50,7 +52,8 @@ mock.module(
   }))
 )
 
-const { resolveWorkspacePrincipal } = await import('../src/server/workspace-principal')
+const { resolveWorkspacePrincipal, WorkspacePrincipalUnavailableError } =
+  await import('../src/server/workspace-principal')
 
 const dependencies = {
   database: () => ({}) as never,
@@ -71,6 +74,7 @@ beforeEach(() => {
   reads.durable = 0
   cacheableSession = null
   durableSession = null
+  durableFailure = undefined
   delete process.env.ADEA_ALLOWED_EMAILS
 })
 
@@ -98,5 +102,17 @@ describe('workspace principal session reads', () => {
 
     expect(await resolveWorkspacePrincipal(cookieRequest(), { dependencies })).toBeNull()
     expect(reads.cacheable).toBe(0)
+  })
+
+  test('answers 503, not signed out, when the session row could not be read', async () => {
+    durableFailure = new actualAuthServer.AuthSessionUnavailableError({
+      cause: new Error('Usage limit for account exceeded'),
+    })
+    const logged = spyOn(console, 'error').mockImplementation(() => {})
+    const refused = await resolveWorkspacePrincipal(cookieRequest(), { dependencies }).catch(
+      (error: unknown) => error
+    )
+    logged.mockRestore()
+    expect(refused).toBeInstanceOf(WorkspacePrincipalUnavailableError)
   })
 })

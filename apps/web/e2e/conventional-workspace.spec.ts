@@ -1721,15 +1721,15 @@ test('inline workspace create keeps the name on failure and switches on success'
   await expect(workspaceSwitcher(page, 'Side Quest')).toBeVisible()
   await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL(/scene=home/)
-  // Each attempt is its own request with a fresh idempotency key and the
-  // home world.
+  // The second attempt keeps the idempotency key, so an answer that was lost cannot make the
+  // workspace twice. Both ask for the home world.
   expect(requests).toHaveLength(2)
   expect(requests.map(({ body }) => body)).toEqual([
     { name: 'Side Quest', scene: 'home' },
     { name: 'Side Quest', scene: 'home' },
   ])
   expect(requests[0]!.key).toMatch(/^[0-9a-f-]{36}$/)
-  expect(requests[1]!.key).not.toBe(requests[0]!.key)
+  expect(requests[1]!.key).toBe(requests[0]!.key)
 })
 
 test('the active workspace accent themes the app and a workspace without one keeps the app accent', async ({
@@ -2144,7 +2144,7 @@ test('Synced opens from the sidebar, says an unapproved browser has nothing to r
   await expect(main.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
 })
 
-test('a New conversation draft does not carry into another workspace', async ({ page }) => {
+test('a New conversation draft stays with its own workspace', async ({ page }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'New conversation', exact: true }).click()
@@ -2153,16 +2153,17 @@ test('a New conversation draft does not carry into another workspace', async ({ 
   await expect(composer).toHaveValue('Draft for Work')
   await switchWorkspace(page, 'Home')
   await expect(page).toHaveURL(/scene=home/)
-  // A different workspace is a different conversation: the empty chat closes with its draft.
+  // A different workspace is a different conversation: the empty chat closes.
   await expect(
     page.locator('#workspace-main').getByRole('heading', { name: 'What should we work on?' })
   ).toHaveCount(0)
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click()
+  await expect(composer).toHaveValue('')
+  // The draft was never sent, so it is still there in the workspace it was typed in.
   await switchWorkspace(page, 'Work')
   await expect(page).toHaveURL(/scene=work/)
   await page.getByRole('button', { name: 'New conversation', exact: true }).click()
-  await expect(
-    page.locator('#workspace-main').getByRole('textbox', { name: 'Message' })
-  ).toHaveValue('')
+  await expect(composer).toHaveValue('Draft for Work')
 })
 
 test('toggles Agent and Virtual views without losing shared selection or drafts', async ({
@@ -2221,8 +2222,10 @@ test('toggles Agent and Virtual views without losing shared selection or drafts'
   await expect(page).toHaveURL(/scene=work/)
   await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
   await openProjectConversation(page, 'Product')
-  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('')
-  await page.getByRole('textbox', { name: 'Message' }).fill('Keep this connected draft.')
+  // The unsent message is still in its own conversation.
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Keep this connected draft.'
+  )
 
   await globalNavigation.getByRole('button', { name: 'Virtual view' }).click()
   await expect(page).toHaveURL(/view=virtual/)

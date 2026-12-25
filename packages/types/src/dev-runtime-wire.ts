@@ -67,7 +67,7 @@ export {
   HARNESS_APPROVAL_ANSWER_COMMAND,
   validateRuntimeQuestionAnswers,
 } from './dev-runtime-interactions'
-export type { RuntimeQuestionAnswer } from './dev-runtime-interactions'
+export type { RuntimeQuestionAnswer, RuntimeQuestionRequest } from './dev-runtime-interactions'
 export { isRuntimeActivityEventKind } from './dev-runtime-event-kinds'
 export {
   decodeCheckpointRestoreOutcome,

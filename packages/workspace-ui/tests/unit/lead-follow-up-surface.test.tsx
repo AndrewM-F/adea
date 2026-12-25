@@ -155,9 +155,9 @@ async function send() {
 async function sendWhileRunning(
   steer: 'delivered' | 'refused' | 'lost',
   failPosts = 0,
-  opened: Accessor<boolean> = () => true
+  opened: Accessor<boolean> = () => true,
+  host = workspace(steer, failPosts)
 ) {
-  const host = workspace(steer, failPosts)
   const [draft, setDraft] = createSignal('')
   const surface = () => (
     <ConversationSurface
@@ -208,6 +208,51 @@ test('a follow-up sent while the lead works joins its run and starts no turn of 
   })
   expect(String(host.steered[0]!.requestId)).toMatch(/^pi-lead-message:[0-9a-f]{32}$/)
   // The message stays in the transcript, the one authority, without a second turn.
+  expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])
+})
+
+const waiting = async () => ({ leadTurn: { ...running('m-first'), state: 'awaiting_input' } })
+
+test('a message sent while the turn waits on a question answers it and starts no turn', async () => {
+  const host = workspace('delivered')
+  const requestId = `pi-question:${'0'.repeat(32)}`
+  const answered: Record<string, unknown>[] = []
+  Object.assign(host.client, {
+    getChannelLeadTurn: waiting,
+    getLeadTurnStatus: waiting,
+    leadTurnEvents: () => ({
+      events: async (afterSeq: number) => ({
+        events: afterSeq
+          ? []
+          : [
+              {
+                kind: 'question.requested',
+                eventId: 'q',
+                payload: {
+                  schemaVersion: 1,
+                  requestId,
+                  eligibility: { eligible: true, command: 'pi-durable.lead.question-answer' },
+                  questions: [{ id: 'c', prompt: 'Which color?', required: true, kind: 'text' }],
+                },
+              },
+            ],
+        nextSeq: 1,
+        complete: true,
+      }),
+    }),
+    answerLeadQuestion: async (_workspaceId: string, request: Record<string, unknown>) => {
+      answered.push(request)
+      return {}
+    },
+  })
+  await sendWhileRunning('delivered', 0, () => true, host)
+  expect(answered).toHaveLength(1)
+  expect(answered[0]).toMatchObject({
+    requestId,
+    messageId: 'm-first',
+    answers: [{ questionId: 'c', text: 'Use the blue palette' }],
+  })
+  expect(host.steered).toEqual([])
   expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])
 })
 

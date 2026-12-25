@@ -376,14 +376,19 @@ export function createRemoteTaskActions(
       await settled(client().cancelTask(task.workspaceId, task.id, command('cancel', task.version)))
       const channelId = task.conversation.channelId
       if (!channelId || task.lifecycleState !== 'in_progress') return { stopped: true }
+      const latest = async () =>
+        (await client().getChannelLeadTurns(task.workspaceId, channelId, { limit: 1 })).leadTurns[0]
+      const over = ['completed', 'failed', 'cancelled', 'timed_out']
       try {
-        const { leadTurns } = await client().getChannelLeadTurns(task.workspaceId, channelId, {
-          limit: 1,
-        })
-        const turn = leadTurns[0]
-        if (!turn || ['completed', 'failed', 'cancelled', 'timed_out'].includes(turn.state))
-          return { stopped: true }
-        await client().cancelLeadTurn(task.workspaceId, turn.intentId)
+        const turn = await latest()
+        if (!turn || over.includes(turn.state)) return { stopped: true }
+        try {
+          await client().cancelLeadTurn(task.workspaceId, turn.intentId)
+        } catch {
+          // An agent can take longer to stop than its answer may take: the turn says it is stopping.
+          const now = await latest()
+          return { stopped: !now || now.state === 'cancelling' || over.includes(now.state) }
+        }
         return { stopped: true }
       } catch {
         return { stopped: false }

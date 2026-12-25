@@ -1234,6 +1234,16 @@ export function ConversationSurface(props: {
           throw error
         }
         if (steered) steeredSends.add(submission.idempotencyKey)
+      } else if (!steered && running?.state === 'awaiting_input') {
+        // The run waits on an answer, so this message is that answer, posted like a follow-up.
+        const module = await import('./lead-chat')
+        steered = await module.answerLeadFollowUp(
+          submittedClient,
+          submittedWorkspaceId,
+          running,
+          submission
+        )
+        if (steered) steeredSends.add(submission.idempotencyKey)
       }
       const newTurn = useLead && !steered
       // An Agent with a named model profile (#437) asks for its model unless one was picked here.

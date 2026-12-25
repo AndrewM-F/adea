@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
-import { steerLeadFollowUp } from '../../src/lead-follow-up'
+import { answerLeadFollowUp, steerLeadFollowUp } from '../../src/lead-follow-up'
+import { typedQuestionAnswer } from '../../src/lead-turn-events'
 
 const turn = {
   schemaVersion: 'adea-lead-turn/v1',
@@ -138,4 +139,91 @@ test('an answer lost without a code is not taken for a refusal', async () => {
   }
   await expect(steerLeadFollowUp(client, 'wsp_1', turn, submission)).rejects.toThrow()
   expect(taken).toBe(2)
+})
+
+const REQUEST = 'pi-question:0123456789abcdef0123456789abcdef'
+const asked = (questions: unknown[], eligible = true) => ({
+  kind: 'question.requested',
+  payload: {
+    schemaVersion: 1,
+    requestId: REQUEST,
+    eligibility: eligible
+      ? { eligible: true, command: 'pi-durable.lead.question-answer' }
+      : { eligible: false, reason: 'response_unavailable' },
+    questions,
+  },
+})
+const color = { id: 'color', prompt: 'Which color?', required: true, kind: 'text' }
+const size = {
+  id: 'size',
+  prompt: 'Which size?',
+  required: true,
+  kind: 'choice',
+  multiple: false,
+  options: [
+    { id: 's', label: 'Small' },
+    { id: 'l', label: 'Large' },
+  ],
+}
+const read = (events: unknown[], text: string) =>
+  typedQuestionAnswer(events as never, text)?.answers
+
+test('a typed message is read as the answer only to the one question it fits', () => {
+  expect(read([asked([color])], ' blue ')).toEqual([{ questionId: 'color', text: 'blue' }])
+  expect(read([asked([size])], 'large')).toEqual([{ questionId: 'size', optionIds: ['l'] }])
+  expect(read([asked([size])], '1')).toEqual([{ questionId: 'size', optionIds: ['s'] }])
+  expect(read([asked([size])], '3')).toBeUndefined()
+  expect(read([asked([size])], 'whatever fits')).toBeUndefined()
+  expect(read([asked([color, size])], 'blue')).toBeUndefined()
+  expect(read([asked([color], false)], 'blue')).toBeUndefined()
+  expect(
+    read([asked([color]), { kind: 'question.resolved', payload: { requestId: REQUEST } }], 'blue')
+  ).toBeUndefined()
+  expect(read([], 'blue')).toBeUndefined()
+})
+
+test('a message to a turn that waits on a question answers it, on any page of its events', async () => {
+  const waiting = { ...turn, state: 'awaiting_input' as const }
+  const sent: unknown[] = []
+  let refusal: string[] = []
+  const client = {
+    leadTurnEvents: () => ({
+      events: async (afterSeq: number) =>
+        afterSeq === 0
+          ? { events: [{ kind: 'text', payload: {} }], nextSeq: 1, complete: false }
+          : { events: afterSeq === 1 ? [asked([color])] : [], nextSeq: 2, complete: false },
+    }),
+    answerLeadQuestion: async (...args: unknown[]) => {
+      sent.push(args)
+      const code = refusal.shift()
+      if (code) throw Object.assign(new Error(code), { code })
+      return {}
+    },
+  } as never
+  expect(await answerLeadFollowUp(client, 'wsp_1', turn, submission)).toBe(false)
+  expect(
+    await answerLeadFollowUp(client, 'wsp_1', waiting, { ...submission, artifactIds: ['a'] })
+  ).toBe(false)
+  expect(sent).toEqual([])
+  expect(await answerLeadFollowUp(client, 'wsp_1', waiting, submission)).toBe(true)
+  expect(sent).toEqual([
+    [
+      'wsp_1',
+      {
+        dispatchId: turn.dispatchId,
+        messageId: turn.messageId,
+        requestId: REQUEST,
+        answers: [{ questionId: 'color', text: 'Use the blue one.' }],
+        question: asked([color]).payload,
+      },
+    ],
+  ])
+  // Closed meanwhile: the message goes as a turn of its own.
+  refusal = ['PI_QUESTION_NOT_PENDING']
+  expect(await answerLeadFollowUp(client, 'wsp_1', waiting, submission)).toBe(false)
+  // Lost once: asked again. Lost twice: the send fails and keeps the message.
+  refusal = ['RELAY_UNAVAILABLE']
+  expect(await answerLeadFollowUp(client, 'wsp_1', waiting, submission)).toBe(true)
+  refusal = ['RELAY_UNAVAILABLE', 'RELAY_UNAVAILABLE']
+  await expect(answerLeadFollowUp(client, 'wsp_1', waiting, submission)).rejects.toThrow()
 })

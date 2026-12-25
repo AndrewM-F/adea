@@ -95,12 +95,22 @@ export function providerError(error: unknown): AuthProviderError {
 }
 
 /**
- * The session store could not answer. This says nothing about whether the person is signed in, so a
- * caller must not treat it as signed out.
+ * The session could not be read (the database or the provider failed), which says nothing about
+ * whether the person is signed in. Reading it as "no session" would sign them out.
  */
 export class AuthSessionUnavailableError extends Error {
-  override readonly name = 'AuthSessionUnavailableError'
-  constructor() {
-    super('Authentication session store is unavailable')
+  constructor(options?: ErrorOptions) {
+    super('The authentication session could not be read', options)
+    this.name = 'AuthSessionUnavailableError'
   }
+}
+
+/** By name: the package's entry points are bundled apart, each with its own copy of the class. */
+export const isAuthSessionUnavailable = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'AuthSessionUnavailableError'
+
+/** Whether a failed session read was a refusal (a 4xx answer) rather than a failure to answer. */
+export function isSessionRefusal(error: unknown): boolean {
+  const status = (error as { statusCode?: unknown } | null)?.statusCode
+  return typeof status === 'number' && status < 500
 }

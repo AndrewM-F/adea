@@ -1,4 +1,8 @@
-import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
+import type {
+  RuntimeEvent,
+  RuntimeQuestionAnswer,
+  RuntimeQuestionRequest,
+} from '@adea-ai/types/dev-runtime-wire'
 import { createEffect, createSignal, untrack, type Accessor } from 'solid-js'
 
 import { leadTurnUnreadable, logUnreadableLeadTurn } from './lead-turn-unreadable'
@@ -65,6 +69,38 @@ export function eventsWithoutOpenQuestions(
   const open = (event: RuntimeEvent) =>
     event.kind === 'question.requested' && !closed.has(requestId(event))
   return events.some(open) ? events.filter((event) => !open(event)) : events
+}
+
+export type TypedQuestionAnswer = Readonly<{
+  answers: readonly RuntimeQuestionAnswer[]
+  question: RuntimeQuestionRequest
+}>
+
+/**
+ * What a typed message says to the question the turn waits on. Nothing when it can't be read as its
+ * answer: no one question is open, it can't be answered from here, it asks several things at once, or
+ * its choices don't include the text (by label, or by number as listed).
+ */
+export function typedQuestionAnswer(
+  events: readonly RuntimeEvent[],
+  text: string
+): TypedQuestionAnswer | undefined {
+  const typed = text.trim()
+  const waiting = eventsWithoutOpenQuestions(events)
+  const open = events.filter(
+    (event) => event.kind === 'question.requested' && !waiting.includes(event)
+  )
+  if (!typed || open.length !== 1) return undefined
+  const question = open[0]!.payload as RuntimeQuestionRequest
+  const asked = question.questions?.[0]
+  if (!asked || question.questions.length !== 1 || question.eligibility?.eligible !== true)
+    return undefined
+  if (asked.kind === 'text') return { question, answers: [{ questionId: asked.id, text: typed }] }
+  const label = typed.toLowerCase()
+  const option =
+    asked.options.find((entry) => entry.label.trim().toLowerCase() === label) ??
+    (/^\d{1,2}$/.test(typed) ? asked.options[Number(typed) - 1] : undefined)
+  return option && { question, answers: [{ questionId: asked.id, optionIds: [option.id] }] }
 }
 
 export type LeadTurnEventsState = 'loading' | 'live' | 'complete' | 'unavailable'

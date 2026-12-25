@@ -703,6 +703,25 @@ async function mountQuestion(answerLeadQuestion: (...args: unknown[]) => Promise
   return { form, submit }
 }
 
+test('a reply typed to a waiting task answers its question instead of queueing behind it', async () => {
+  const calls: unknown[][] = []
+  await mountQuestion(async (...args) => {
+    calls.push(args)
+    return {}
+  })
+  const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply to task"]')!
+  field.value = 'main'
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  await promisesSettled()
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await until(() => calls.length === 1, 'the sent answer')
+  expect(calls[0]![1]).toMatchObject({
+    requestId: REQUEST,
+    answers: [{ questionId: 'branch', text: 'main' }],
+  })
+  await until(() => field.value === '', 'the cleared reply')
+})
+
 test("the lead's question is answered on its machine for the task's turn", async () => {
   const calls: unknown[] = []
   const { form, submit } = await mountQuestion(async (...args) => {

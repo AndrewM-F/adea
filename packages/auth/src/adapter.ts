@@ -1,4 +1,4 @@
-import { AuthSessionUnavailableError } from './errors'
+import { isAuthSessionUnavailable } from './errors'
 import {
   normalizeProviderSession,
   type AuthProviderName,
@@ -30,6 +30,10 @@ export interface AuthDriver {
   signOut(): Promise<void>
 }
 
+/**
+ * `getSession` and `refreshSession` answer null when nobody is signed in. A server adapter throws
+ * `AuthSessionUnavailableError` when the session could not be read.
+ */
 export interface AuthAdapter {
   getSession(): Promise<AuthResult | null>
   /** Throws {@link AuthSessionUnavailableError} when the session store cannot answer. */
@@ -51,7 +55,8 @@ export function createAuthAdapter(
     async getSession() {
       try {
         return normalizeProviderSession(await driver.getSession(), { provider })
-      } catch {
+      } catch (error) {
+        if (isAuthSessionUnavailable(error)) throw error
         return null
       }
     },
@@ -59,7 +64,7 @@ export function createAuthAdapter(
       try {
         return normalizeProviderSession(await driver.refreshSession(), { provider })
       } catch (error) {
-        if (error instanceof AuthSessionUnavailableError) throw error
+        if (isAuthSessionUnavailable(error)) throw error
         return null
       }
     },

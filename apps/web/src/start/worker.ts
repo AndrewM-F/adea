@@ -46,6 +46,7 @@ import {
   guestOriginRequest,
   remoteDocumentPolicy,
   rootDocumentPolicy,
+  sessionUnavailableDocument,
   stripEntryAccessHeader,
   withEntryAccess,
   withoutCookies,
@@ -184,6 +185,7 @@ async function handleRequest(request: Request, opts: ServerEntryOptions): Promis
         )
       )
       gateCookies = gate.cookies
+      if (gate.result === 'unavailable') return sessionUnavailableDocument(stripped, gateCookies)
       // On octy.ink the root is only a way in: it opens Home.
       const octyRoot = gated === 'octy' && pathname === '/'
       if (gate.result === 'sign-in' || octyRoot) {

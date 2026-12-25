@@ -231,6 +231,18 @@ describe('writes', () => {
     expect(settled).toEqual(['cancelled'])
   })
 
+  test('a turn that is still stopping when its answer runs out was reached', async () => {
+    let state = 'running'
+    const { actions } = writer({
+      getChannelLeadTurns: async () => ({ leadTurns: [{ intentId: 'intent', state }] }),
+      cancelLeadTurn: async () => {
+        state = 'cancelling'
+        throw new Error('timed out')
+      },
+    })
+    expect(await actions.cancel(task('a', '1'))).toEqual({ stopped: true })
+  })
+
   test('a refused cancel stops nothing', async () => {
     const { actions, names } = writer({
       cancelTask: async () => {

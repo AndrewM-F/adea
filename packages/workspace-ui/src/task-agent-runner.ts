@@ -429,7 +429,10 @@ const taskRunKey = (taskId: string) => `task-run:${taskId}`
 type OpenedTurn = Readonly<{ intentId: string; turn: ApiLeadTurnStatus; posted?: boolean }>
 type Work = Readonly<{ key: string; body: string; followUp?: TaskFollowUp }>
 /** What the runner asks the lead for, and the key it asks under. */
-const taskWork = (task: TaskSummary): Work => ({ key: taskRunKey(task.id), body: taskPrompt(task) })
+const taskWork = (task: TaskSummary): Work => ({
+  key: taskRunKey(task.id),
+  body: taskPrompt(task),
+})
 const followUpWork = (task: TaskSummary, followUp: TaskFollowUp): Work => ({
   key: `${TASK_FOLLOW_UP_MESSAGE_KEY}${followUp.id}`,
   body: followUpPrompt(task, followUp),
@@ -499,6 +502,11 @@ export function createTaskAgentRunner(options: {
    * task opened before it ran is linked to it. Undefined when it is not known.
    */
   takesLeadTurns?: (channelId: string) => boolean | undefined
+  /**
+   * How far a conversation has got, as the window already knows it. A task the person starts there
+   * is looked at as soon as this moves, not at the end of its wait.
+   */
+  conversationSequence?: (channelId: string) => number | undefined
   /** The person this runner works for. */
   userId?: () => string | undefined
   /** Re-reads the board after the runner moved a task. */
@@ -1713,6 +1721,29 @@ export function createTaskAgentRunner(options: {
       if (busy) lookAgain = true
       else void step(generation)
       wakeForNext()
+    }
+  )
+  // A start left to the person is looked at again when its conversation moves: they may have
+  // started it there, from this window or another device.
+  const sequences = new Map<string, number>()
+  createEffect(
+    () =>
+      (options.tasks() ?? []).flatMap(({ id, conversation: { channelId } }) => {
+        if (!channelId || notes().get(id)?.text !== TASK_RUN_PAYER_COPY) return []
+        const sequence = options.conversationSequence?.(channelId)
+        return sequence === undefined ? [] : [{ id, sequence }]
+      }),
+    (waiting) => {
+      let moved = false
+      for (const { id, sequence } of waiting) {
+        const before = sequences.get(id)
+        sequences.set(id, sequence)
+        if (before === undefined || before === sequence) continue
+        retryAt.delete(id)
+        attempts.delete(id)
+        moved = true
+      }
+      if (moved && options.enabled()) void step(generation)
     }
   )
   // A blocked task is tried again once its wait is over, even if nothing else changed.

@@ -8,6 +8,7 @@ import { createAuthAdapter, type AuthAdapter } from './adapter'
 import { createBetterAuthDriver } from './better-auth-driver'
 import { createBetterAuthOptions, type BetterAuthOptionSources } from './better-auth-options'
 import type { BetterAuthConfig } from './config'
+import { AuthSessionUnavailableError, isSessionRefusal } from './errors'
 import { assertTrustedOrigin } from './security'
 import { authDatabasePoolOptions } from './database-pool'
 import type { ProviderSessionInput } from './session'
@@ -195,8 +196,12 @@ function createServerApi(auth: BetterAuthInstance, context: AuthRequestContext) 
   }
 
   return {
-    getSession: (options?: Parameters<typeof readSession>[1]) =>
-      readSession(requestHeaders, options),
+    getSession: async (options?: Parameters<typeof readSession>[1]) => {
+      const result = await readSession(requestHeaders, options)
+      if (result.error && !isSessionRefusal(result.error))
+        throw new AuthSessionUnavailableError({ cause: result.error })
+      return result
+    },
     async listSessions(): Promise<{
       data: Array<{ id: string; token: string }> | null
       error: unknown

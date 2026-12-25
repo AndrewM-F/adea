@@ -345,6 +345,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'HYPERDRIVE',
       'PASSWORD_HASHER',
       'PI_DEVICE_RELAY',
+      'PUSH_VAPID_KEY',
       'REQUEST_RUNNER',
     ])
     expect(production.AUTH_HYPERDRIVE).toEqual({
@@ -410,6 +411,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'AUTH_SECRET',
       'CONTROL_PLANE_SIGNING_KEY',
       'DATABASE_URL',
+      'PUSH_VAPID_KEY',
     ])
     expect(
       Object.values(worker.env).some((binding) => binding.type === 'secrets-store-secret')

@@ -75,6 +75,9 @@ export function childSteps(children: readonly TaskStepChild[]): readonly TaskSte
   }))
 }
 
+/** The step added when the person is needed and no step is under way. */
+export const WAITING_ON_YOU_STEP = 'Waiting on you'
+
 /**
  * The task's checklist. A question or approval waiting on the person marks the step that is under
  * way as waiting on them (or adds one, when no step is under way), so the step the person is
@@ -95,7 +98,7 @@ export function taskSteps(
     return steps
   }
   if (!steps.some((step) => step.status === 'waiting'))
-    steps.push({ id: 'waiting-on-you', title: 'Waiting on you', status: 'waiting' })
+    steps.push({ id: 'waiting-on-you', title: WAITING_ON_YOU_STEP, status: 'waiting' })
   return steps
 }
 

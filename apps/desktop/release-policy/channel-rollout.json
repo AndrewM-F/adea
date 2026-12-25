@@ -70,7 +70,7 @@
       "asset": "Adea-{tag}-linux-x64.deb",
       "generator": "stage-apt-repository",
       "repository": "https://adea.dev/releases/apt/adea/",
-      "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
+      "keyFingerprint": "DCB961F7A39F5F13706C17E4ECDD460AC398F332",
       "setup": [
         "sudo install -d -m 0755 /etc/apt/keyrings",
         "sh -c 'set -e; key=$(mktemp); trap \"rm -f \\\"\\$key\\\"\" EXIT; curl -fsSL https://adea.dev/releases/apt/adea/adea.gpg -o \"$key\"; keys=$(gpg --show-keys --with-colons \"$key\"); test \"$(printf \"%s\\n\" \"$keys\" | grep -c \"^pub:\")\" = 1; test \"$(printf \"%s\\n\" \"$keys\" | grep -m1 \"^fpr:\")\" = \"fpr:::::::::{fingerprint}:\"; sudo install -m 0644 \"$key\" /etc/apt/keyrings/adea.gpg'",
@@ -95,7 +95,7 @@
       "asset": "Adea-{tag}-linux-x64.tar.zst",
       "generator": "linux-package-feeds",
       "repository": "https://adea.dev/releases/arch/adea/",
-      "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
+      "keyFingerprint": "DCB961F7A39F5F13706C17E4ECDD460AC398F332",
       "setup": [
         "sh -c 'set -e; key=$(mktemp); trap \"rm -f \\\"\\$key\\\"\" EXIT; curl -fsSL https://adea.dev/releases/arch/adea/x86_64/adea.gpg -o \"$key\"; keys=$(gpg --show-keys --with-colons \"$key\"); test \"$(printf \"%s\\n\" \"$keys\" | grep -c \"^pub:\")\" = 1; test \"$(printf \"%s\\n\" \"$keys\" | grep -m1 \"^fpr:\")\" = \"fpr:::::::::{fingerprint}:\"; sudo pacman-key --add \"$key\" && sudo pacman-key --lsign-key {fingerprint}'",
         "printf '\\n[adea]\\nSigLevel = Required TrustedOnly\\nServer = https://adea.dev/releases/arch/adea/$arch\\n' | sudo tee -a /etc/pacman.conf >/dev/null"
@@ -135,7 +135,7 @@
       "asset": "Adea-{tag}-linux-x64.tar.zst",
       "generator": "linux-package-feeds",
       "repository": "https://adea.dev/releases/rpm/adea/",
-      "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
+      "keyFingerprint": "DCB961F7A39F5F13706C17E4ECDD460AC398F332",
       "setup": [
         "sh -c 'set -e; key=$(mktemp); trap \"rm -f \\\"\\$key\\\"\" EXIT; curl -fsSL https://adea.dev/releases/rpm/adea/adea.gpg -o \"$key\"; keys=$(gpg --show-keys --with-colons \"$key\"); test \"$(printf \"%s\\n\" \"$keys\" | grep -c \"^pub:\")\" = 1; test \"$(printf \"%s\\n\" \"$keys\" | grep -m1 \"^fpr:\")\" = \"fpr:::::::::{fingerprint}:\"; sudo rpm --import \"$key\"'",
         "sudo curl -fsSLo /etc/yum.repos.d/adea.repo https://adea.dev/releases/rpm/adea/adea.repo"
