@@ -259,7 +259,7 @@ test('a new chat is on record before and after Roam makes it, and is made only o
   const asked: unknown[] = []
   let providers = [
     { id: 'p1', name: 'mine', models: [{ id: 'other' }] },
-    { id: 'p2', name: 'adea-workspace', models: [{ id: 'standard' }] },
+    { id: 'p2', name: 'adea-workspace', paidBy: 'workspace', models: [{ id: 'standard' }] },
   ]
   const call = createPaidChat(f.launch, async (op, input) => {
     if (op === 'sessions.models') return { ok: { complete: true, providers } }

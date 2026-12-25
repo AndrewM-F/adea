@@ -125,9 +125,20 @@ export function modelOf(
   return model ? { ...model, provider: provider!.name } : undefined
 }
 
-/** The first model that can be used, for a new session before anyone chose. */
+const WORKSPACE_PAYS = 'Paid by the workspace'
+const isPaid = ({ paidBy }: RoamModels['providers'][number]) => paidBy === 'workspace'
+
+/** Whether the workspace pays here: for this choice, or with none for any model on offer. */
+export const workspacePays = (models: RoamModels | undefined, choice?: RoamModelChoice) =>
+  (models?.providers ?? []).some(
+    (provider) => isPaid(provider) && (!choice || provider.id === choice.provider)
+  )
+
+/** The first model that can be used, for a new session before anyone chose. Where the workspace pays
+ * it is the workspace's: a person's own account is only ever used when they pick it. */
 export function firstModel(models: RoamModels | undefined): RoamModelChoice | undefined {
-  for (const provider of models?.providers ?? [])
+  const providers = models?.providers ?? []
+  for (const provider of workspacePays(models) ? providers.filter(isPaid) : providers)
     if (provider.available && provider.models[0])
       return {
         provider: provider.id,
@@ -159,26 +170,35 @@ export function RoamModelControl(props: {
       }
     }
   )
+  // Who pays is said only where there is more than one answer.
+  const heading = (provider: RoamModels['providers'][number]) => {
+    if (isPaid(provider)) return WORKSPACE_PAYS
+    return workspacePays(props.choices.models()) ? `${provider.name}, paid by you` : provider.name
+  }
   const listed = createMemo<ModelOption[]>(() =>
     (props.choices.models()?.providers ?? []).flatMap((provider) =>
       provider.available
         ? provider.models.map((model) => ({
             id: modelId({ provider: provider.id, model: model.id }),
             label: model.name,
-            provider: provider.name,
+            provider: heading(provider),
           }))
         : [
             {
               id: `${provider.id}:unavailable`,
               label: 'Models could not be read',
-              provider: provider.name,
+              provider: heading(provider),
               disabledReason: 'This provider did not answer',
             },
           ]
     )
   )
   const options = () =>
-    capped() ? listed().map((each) => ({ ...each, disabledReason: SPEND_CAP.reached })) : listed()
+    capped()
+      ? listed().map((each) =>
+          each.provider === WORKSPACE_PAYS ? each : { ...each, disabledReason: SPEND_CAP.reached }
+        )
+      : listed()
   const current = () => modelOf(props.choices.models(), props.value)
   const shown = () => {
     if (props.value) return current() ? modelId(props.value) : props.value.model
@@ -191,9 +211,14 @@ export function RoamModelControl(props: {
         models={options()}
         value={shown()}
         providerIcon={(name) => {
-          const id =
-            props.choices.models()?.providers.find((each) => each.name === name)?.id ?? name
-          return <ProviderMark providerId={id} name={name} class="size-4" />
+          const provider = props.choices.models()?.providers.find((each) => heading(each) === name)
+          return (
+            <ProviderMark
+              providerId={provider?.id ?? name}
+              name={provider?.name ?? name}
+              class="size-4"
+            />
+          )
         }}
         footer={
           capped()

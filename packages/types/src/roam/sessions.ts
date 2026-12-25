@@ -94,7 +94,14 @@ export type RoamModelRow = { id: string; name: string; reasoning: boolean; conte
 export type RoamModels = {
   /** False while Roam still reads its providers. */
   complete: boolean
-  providers: { id: string; name: string; available: boolean; models: RoamModelRow[] }[]
+  providers: {
+    id: string
+    name: string
+    /** Set when the workspace pays for this one. Every other one is on the person's own account. */
+    paidBy?: 'workspace'
+    available: boolean
+    models: RoamModelRow[]
+  }[]
 }
 export type RoamMachines = {
   machines: {

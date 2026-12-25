@@ -34,7 +34,13 @@ import {
   type RoamUnanswered,
 } from './conversation-composer'
 import type { RoamConversationState } from './conversation-store'
-import { modelOf, readRoamChoices, RoamFoldingPill, RoamModelControl } from './session-controls'
+import {
+  modelOf,
+  readRoamChoices,
+  RoamFoldingPill,
+  RoamModelControl,
+  workspacePays,
+} from './session-controls'
 import { followRoamOp } from './session-follow'
 import { roamFailure, runFailure, spendBlocked, spendWords } from './session-words'
 import { conversationDraftKey, keptUnanswered, readDraft, watchDraft, writeDraft } from './unsent'
@@ -119,7 +125,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
     const ended = spend.ended()
     if (ended && ended !== true && ended.reason) return roamFailure(ended, 'send here')
     return (
-      spendBlocked(spend.value()) ??
+      spendBlocked(spend.value(), !!model() && workspacePays(choices.models(), model())) ??
       (choice.value()?.archived
         ? 'This agent is archived. Restore it to write to it.'
         : undefined) ??

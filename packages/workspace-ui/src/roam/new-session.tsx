@@ -40,6 +40,7 @@ import {
   RoamFoldingPill,
   RoamLocationControl,
   RoamModelControl,
+  workspacePays,
 } from './session-controls'
 import { followRoamOp } from './session-follow'
 import { roamFailure, spendBlocked } from './session-words'
@@ -182,7 +183,8 @@ export function RoamNewSession(props: {
   const model = (): RoamModelChoice | undefined => {
     if (picked()) return picked()
     const usual = setup.value()?.model
-    if (usual?.offered) {
+    // It is on the person's own account, so it is not used unasked where the workspace pays.
+    if (usual?.offered && !setup.value()?.workspacePays) {
       const { provider, model: name, thinking } = usual
       return { provider, model: name, thinking }
     }
@@ -198,7 +200,7 @@ export function RoamNewSession(props: {
     const ended = spend.ended()
     if (ended && ended !== true && ended.reason) return roamFailure(ended, 'start here')
     return (
-      spendBlocked(spend.value()) ??
+      spendBlocked(spend.value(), !!model() && workspacePays(choices.models(), model())) ??
       (noModel() ? 'Pi Roam has no model to use yet. Add a provider first.' : undefined)
     )
   }

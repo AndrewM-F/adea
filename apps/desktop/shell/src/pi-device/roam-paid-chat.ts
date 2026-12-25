@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { RoamAnswer, RoamSession } from '../local-agent/roam-routes'
 import type { RoamModels } from '../../../../../packages/types/src/roam/sessions'
 import type { RoamPaidChat, RoamWorkspaceLaunch } from './roam-workspace-launch'
-import { RoamWorkspaceRefused, ROAM_WORKSPACE_PROVIDER } from './roam-workspace-provider'
+import { RoamWorkspaceRefused } from './roam-workspace-provider'
 
 const MAKES: ReadonlySet<string> = new Set(['sessions.create', 'turns.create'])
 const TRIES = 3
@@ -27,7 +27,7 @@ const chatIn = (answer: RoamAnswer): RoamPaidChat | undefined => {
 async function workspaceModel(call: RoamSession['call'], signal: AbortSignal) {
   const answer = await call('sessions.models', {}, signal)
   const { providers = [] } = ('ok' in answer ? answer.ok : {}) as Partial<RoamModels>
-  const paying = providers.find(({ name }) => name === ROAM_WORKSPACE_PROVIDER)
+  const paying = providers.find(({ paidBy }) => paidBy === 'workspace')
   const model = paying?.models[0]
   return paying && model && { provider: paying.id, model: model.id, thinking: 'off' as const }
 }

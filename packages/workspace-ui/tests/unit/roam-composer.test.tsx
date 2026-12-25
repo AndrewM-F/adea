@@ -947,6 +947,37 @@ describe('a new session', () => {
     await until(() => button(gone.root, 'Model: M') !== undefined)
   })
 
+  test('where the workspace pays, it starts with that model, and says who pays beside each', async () => {
+    const mixed = structuredClone(models) as { providers: Record<string, unknown>[] }
+    const work = [{ id: 'standard', name: 'Workspace', reasoning: false }]
+    mixed.providers.push({
+      id: 'w',
+      name: 'adea-workspace',
+      paidBy: 'workspace',
+      available: true,
+      models: work,
+    })
+    const usual = { provider: 'p', model: 'm', thinking: 'off', offered: true }
+    const view = start({ 'sessions.models': () => mixed }, undefined, (send) =>
+      send({ ...setup(usual), workspacePays: true })
+    )
+    await until(() => button(view.root, 'Model: Workspace') !== undefined)
+    // The person's own cap says nothing about what the workspace pays for.
+    for (const { handlers } of view.live('spend.watch'))
+      handlers.onEvent(spend({ state: 'reached', spentUsd: 51 }))
+    await settle()
+    expect(view.root.innerHTML).not.toContain('$51.00 of the $50.00')
+    button(view.root, 'Model: Workspace')!.click()
+    await until(() => document.body.textContent!.includes('Paid by the workspace'))
+    expect(document.body.textContent).toContain('P, paid by you')
+    expect(document.body.textContent).not.toContain('adea-workspace')
+    expect(firstModel(mixed as never)).toEqual({
+      provider: 'w',
+      model: 'standard',
+      thinking: 'off',
+    })
+  })
+
   test('without a provider it leads to the provider settings, and has the models once one is connected', async () => {
     let offered: unknown = { complete: true, providers: [] }
     const view = start({ 'sessions.models': () => offered })
