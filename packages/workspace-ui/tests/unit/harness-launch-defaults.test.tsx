@@ -119,3 +119,37 @@ test('a refused save is a toast', async () => {
   expect(failure?.title).toContain('these flags cannot be passed')
   expect(container.querySelector('[role="alert"]')).toBeNull()
 })
+
+test('the controls stay enabled during a save, and the next save waits for it', async () => {
+  const { service, updates } = fakeService()
+  let release: (() => void) | undefined
+  const container = mount({
+    ...service,
+    update: async (input) => {
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return service.update(input)
+    },
+  })
+  await settle()
+  const control = (name: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!
+  control('Full screen').focus()
+  control('Full screen').click()
+  await settle()
+  // Disabling them dropped focus from the switch, or from the field the person tabbed to.
+  expect(control('Full screen').disabled).toBe(false)
+  expect(control('Extra flags for Antigravity').disabled).toBe(false)
+  expect(document.activeElement).toBe(control('Full screen'))
+  control('Skip permission prompts').click()
+  await settle()
+  release?.()
+  await settle()
+  release?.()
+  await settle()
+  expect(updates).toEqual([
+    { fullscreen: false, expectedVersion: 0 },
+    { skipPermissions: true, expectedVersion: 1 },
+  ])
+})

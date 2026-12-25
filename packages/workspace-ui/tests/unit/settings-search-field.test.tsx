@@ -115,6 +115,36 @@ describe('Settings search field', () => {
   })
 })
 
+describe('Settings search field, for the keyboard', () => {
+  test('the field names the result the arrows are on, which Enter picks', () => {
+    const { type, key, rows, input } = mount()
+    const named = () => {
+      const id = input.getAttribute('aria-activedescendant')
+      return id === null ? undefined : document.getElementById(id)
+    }
+    expect(input.hasAttribute('aria-activedescendant')).toBe(false)
+    type('notify')
+    expect(named() === rows()[0]).toBe(true)
+    key('ArrowDown')
+    expect(named() === rows()[1]).toBe(true)
+    type('zzzqqq')
+    expect(input.hasAttribute('aria-activedescendant')).toBe(false)
+  })
+
+  test('picking a result moves focus to the setting itself', async () => {
+    const { type, key } = mount()
+    const section = document.createElement('div')
+    section.innerHTML =
+      '<div data-slot="settings-row"><span data-slot="settings-row-label">Open at login</span>' +
+      '<button data-slot="settings-row-help">About</button><button id="wanted">On</button></div>'
+    document.body.appendChild(section)
+    type('open at login')
+    key('Enter')
+    await Promise.resolve()
+    expect(document.activeElement?.id).toBe('wanted')
+  })
+})
+
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
 describe('Settings navigation search placement', () => {

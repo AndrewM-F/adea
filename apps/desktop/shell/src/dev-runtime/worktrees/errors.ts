@@ -49,6 +49,7 @@ export type WorktreeErrorCode =
   | 'cleanup_partial'
   | 'recovery_required'
   | 'rollback_failed'
+  | 'unavailable'
 
 const RETRYABLE_CODES: ReadonlySet<WorktreeErrorCode> = new Set([
   'remote_unavailable',

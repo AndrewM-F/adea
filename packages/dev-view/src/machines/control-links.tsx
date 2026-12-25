@@ -8,6 +8,7 @@
  * machine reaches its SSH machines only through a grant naming each one (adea#313), which this
  * machine keeps and checks before it dials.
  */
+import { focusWhenDrawn, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { MachineControlGrant, MachineControlLink } from '@adea-ai/types/dev-runtime'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -16,7 +17,7 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { HostKindIcon, HostRow } from '@adea-ai/workspace-nav/host-mark'
 import { AppWindow, Bot } from '@lucide/solid'
-import { For, Show, createSignal, onCleanup } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { createCurrentSignal } from '../current-signal'
@@ -94,7 +95,8 @@ export function createControlLinksController(readContext: DevUtilityContextReade
   const fences = createDevUtilityFenceSource(() => readContext())
   onCleanup(() => fences.dispose())
   const [tick, setTick] = createSignal(0)
-  const [busy, setBusy] = createCurrentSignal(false)
+  const [busy, markBusy] = createCurrentSignal(false)
+  const setBusy = keepFocusWhile(markBusy)
   const [error, setError] = createSignal<string | undefined>()
   const key = () => {
     const current = readContext()
@@ -184,9 +186,21 @@ export function ControlLinksPane(props: {
   const live = () => props.grants.filter((grant) => grant.revokedAt === undefined)
   const groups = () => grantsByMachine(live())
   createNoticeToast(() => props.error, { key: 'control-links-error' })
+  let section: HTMLElement | undefined
+  // A revoked row leaves with the button that had focus: the next Revoke, or the section, takes it.
+  createEffect(
+    () => groups().length,
+    (count, before) => {
+      if (before !== undefined && count < before)
+        focusWhenDrawn(
+          () => section?.querySelector<HTMLElement>('li button') ?? section?.querySelector('button')
+        )
+    }
+  )
   return (
     <>
       <SettingsSection
+        ref={(element) => (section = element)}
         title="Who can control this computer?"
         help={GRANTS_HELP}
         aria-label="Who can control this computer"
@@ -295,7 +309,8 @@ export function createSshMachineGrantsController(
   const fences = createDevUtilityFenceSource(() => readContext())
   onCleanup(() => fences.dispose())
   const [tick, setTick] = createSignal(0)
-  const [busy, setBusy] = createCurrentSignal(false)
+  const [busy, markBusy] = createCurrentSignal(false)
+  const setBusy = keepFocusWhile(markBusy)
   const [error, setError] = createSignal<string | undefined>()
   const key = () => {
     const current = readContext()

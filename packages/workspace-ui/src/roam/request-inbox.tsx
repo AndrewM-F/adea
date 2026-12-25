@@ -12,6 +12,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { ItemEmpty } from '@adea-ai/ui/components/ui/item'
 import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { keyedRows } from '../keyed-rows'
 import { RoamRequestCard } from './request-card'
 import { requestFailure } from './request-model'
@@ -97,7 +98,7 @@ export function RoamRequestInbox(props: {
     }
   }
   return (
-    <section aria-label="Requests from agents" class="flex min-w-0 flex-col gap-3">
+    <section ref={keepFocus} aria-label="Requests from agents" class="flex min-w-0 flex-col gap-3">
       <div class="flex items-center justify-between gap-2">
         <h3 class="truncate text-sm font-medium">Requests from agents</h3>
         <ChoiceGroup

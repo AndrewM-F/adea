@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createRelayDeviceCall, RelayDeviceError } from '../../src/relay-device-fetch'
+import { createRelayDeviceCall } from '../../src/relay-device-fetch'
 
 type Sealed = { commandId: string; revision: number }
 
@@ -65,9 +65,7 @@ test('without a kept keyring a call reads it first, as before', async () => {
 
 test('a command its machine may have run is posted again as it was, never sealed anew', async () => {
   const relay = setup([refusal(502, 'RELAY_UNAVAILABLE'), ok])
-  const failed = await relay.call(request).catch((error: unknown) => error)
-  if (!(failed instanceof RelayDeviceError) || !failed.resend) throw new Error('unreachable')
-  await failed.resend()
+  expect((await relay.call(request)).body).toEqual({ ok: true })
   expect(relay.posted.map((post) => post.path)).toEqual([
     `${route}?keyring=1`,
     `${route}?keyring=1`,
@@ -77,11 +75,10 @@ test('a command its machine may have run is posted again as it was, never sealed
 })
 
 test('no re-send goes out under a keyring that is no longer the newest, nor is it sealed anew', async () => {
-  // Resent by its caller after the answer was lost.
+  // Sent again by the call itself after the answer was lost. The first post may have run, so the
+  // caller hears of the lost answer, not of the refusal.
   const lost = setup([refusal(502, 'RELAY_UNAVAILABLE'), refusal(409, 'RELAY_KEYRING_STALE')])
-  const failed = await lost.call(request).catch((error: unknown) => error)
-  if (!(failed instanceof RelayDeviceError) || !failed.resend) throw new Error('unreachable')
-  await expect(failed.resend()).rejects.toMatchObject({ code: 'RELAY_KEYRING_STALE' })
+  await expect(lost.call(request)).rejects.toMatchObject({ code: 'RELAY_UNAVAILABLE' })
   // Sent again by the call itself after a rate limit.
   const limited = setup([refusal(429, 'RATE_LIMITED'), refusal(409, 'RELAY_KEYRING_STALE')])
   await expect(limited.call(request)).rejects.toMatchObject({ code: 'RELAY_KEYRING_STALE' })

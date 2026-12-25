@@ -369,6 +369,36 @@ describe('machine harness inventory', () => {
     dispose()
   })
 
+  test('a sign-in abandoned in the browser can be started again, and only the last one counts', async () => {
+    const waiting: ((error: Error) => void)[] = []
+    const { runtime } = fakeRuntime({
+      'dev.harness.inventory': (command) =>
+        snapshot(command.scope, [
+          installation(command.scope, 'claude-code', 'Claude Code', { auth: 'required' }),
+          installation(command.scope, 'codex', 'Codex', { auth: 'required' }),
+        ]),
+      'dev.harness.signIn': () => new Promise((_resolve, reject) => waiting.push(reject)),
+    })
+    const { container, dispose } = mount(runtime, 'local')
+    await settle()
+    const button = (name: string) =>
+      container.querySelector<HTMLButtonElement>(`[aria-label="Sign in to ${name}"]`)!
+    toasts.length = 0
+    button('Claude Code').click()
+    await settle()
+    expect(button('Claude Code').querySelector('[data-slot="spinner"]')).not.toBeNull()
+    expect(button('Codex').disabled).toBe(false)
+    button('Codex').click()
+    await settle()
+    expect(waiting).toHaveLength(2)
+    // The host ends the first one; that says nothing about the sign-in the person is in now.
+    waiting[0]!(new Error('another sign-in was started'))
+    await settle()
+    expect(toasts).toEqual([])
+    expect(button('Codex').querySelector('[data-slot="spinner"]')).not.toBeNull()
+    dispose()
+  })
+
   test('rescan runs discovery on the selected machine', async () => {
     const { runtime, commands } = fakeRuntime()
     const { controller, dispose } = controllerFor(runtime)

@@ -4,11 +4,12 @@
 // keys are unverified. Tokens live in the OS credential store, never in the
 // sources file, and are sent only to the source's own origin (fetch.ts).
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
+import { readStateFile } from '../state-file'
 import type { CatalogKey } from './catalog'
 import type { SourceAuth } from './fetch'
 import { THIRD_PARTY_SOURCE_ID } from './third-party-origin'
@@ -173,7 +174,7 @@ export function createAppSourceStore(
   function added(): readonly AppSource[] {
     if (!existsSync(file)) return []
     try {
-      const raw = JSON.parse(readFileSync(file, 'utf8')) as SourcesFile
+      const raw = readStateFile(file, {}) as SourcesFile
       if (raw.schemaVersion !== 1 || !Array.isArray(raw.sources)) return []
       return raw.sources.flatMap((source) => {
         const parsed = parseAppSource(source)

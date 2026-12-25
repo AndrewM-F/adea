@@ -26,6 +26,7 @@ import {
   type BackgroundWorkHold,
   type BackgroundWorkSources,
 } from './background-work-model'
+import { focusDropped } from './keep-focus'
 import type { AutomationsService } from './platform'
 
 /** How often an open card reads the hold again, so another device's change shows up. */
@@ -44,6 +45,7 @@ export function BackgroundWorkCard(props: {
   /** The hold after each read or change (undefined while unknown), e.g. for a paused tab mark. */
   onHold?: (hold: BackgroundWorkHold | undefined) => void
 }) {
+  let card: HTMLElement | undefined
   const agentRef = () => ({ id: props.agent.id, lead: props.agent.isWorkspaceLead === true })
   const [read, setRead] = createSignal<{ hold?: BackgroundWorkHold; error?: string }>()
   const [confirming, setConfirming] = createSignal(false)
@@ -85,6 +87,7 @@ export function BackgroundWorkCard(props: {
     const service = props.service
     const current = hold()
     if (!service?.setBackground || !current || busy()) return
+    const fromKeyboard = document.activeElement?.matches(':focus-visible') === true
     setBusy(true)
     try {
       const next = await service.setBackground(
@@ -118,11 +121,19 @@ export function BackgroundWorkCard(props: {
       await refresh()
     } finally {
       setBusy(false)
+      // Pause and Resume take each other's place, and the one pressed goes: the other takes the focus.
+      if (fromKeyboard)
+        requestAnimationFrame(() => {
+          if (focusDropped()) card?.querySelector('button')?.focus()
+        })
     }
   }
 
   return (
     <section
+      ref={(element) => {
+        card = element
+      }}
       aria-label="Background work"
       data-state={status().kind}
       class="flex min-w-0 flex-wrap items-center justify-end gap-3 rounded-lg border p-3"
@@ -166,7 +177,8 @@ export function BackgroundWorkCard(props: {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={busy() || !props.service?.setBackground}
+                  disabled={!props.service?.setBackground}
+                  aria-disabled={busy() ? 'true' : undefined}
                 >
                   <Pause aria-hidden="true" />
                   Pause
@@ -184,7 +196,7 @@ export function BackgroundWorkCard(props: {
                       </Button>
                       <Button
                         type="button"
-                        disabled={busy()}
+                        aria-disabled={busy() ? 'true' : undefined}
                         aria-busy={busy() ? 'true' : 'false'}
                         onClick={() => void change('paused')}
                       >
@@ -203,7 +215,8 @@ export function BackgroundWorkCard(props: {
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={busy() || !props.service?.setBackground}
+                disabled={!props.service?.setBackground}
+                aria-disabled={busy() ? 'true' : undefined}
                 aria-busy={busy() ? 'true' : 'false'}
                 onClick={() => void change('running')}
               >

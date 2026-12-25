@@ -21,6 +21,8 @@ export function CreateWorkspaceDialog(props: {
   context?: WorkspaceCreationContext
   onClose: () => void
   onCreate: (name: string) => Promise<void>
+  /** Set while nobody is signed in on a desktop: the dialog offers this instead of a form that can only fail. */
+  onSignIn?: () => void
   open: boolean
 }) {
   const [name, setName] = createSignal('')
@@ -33,40 +35,61 @@ export function CreateWorkspaceDialog(props: {
       open={props.open}
       onClose={props.onClose}
       title="New workspace"
-      description={describeWorkspaceCreationContext(props.context)}
+      description={
+        props.onSignIn
+          ? 'More workspaces need an ADEA account.'
+          : describeWorkspaceCreationContext(props.context)
+      }
     >
-      <form
-        class="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          const value = name().trim()
-          if (value === '' || props.busy) return
-          setError(null)
-          void props
-            .onCreate(value)
-            .then(() => props.onClose())
-            .catch(() => setError('Workspace could not be created. Try again.'))
-        }}
-      >
-        <div class="flex flex-col gap-2">
-          <Label for="new-workspace-name">Workspace name</Label>
-          <Input
-            id="new-workspace-name"
-            name="name"
-            required
-            maxlength={80}
+      <Show
+        when={!props.onSignIn}
+        fallback={
+          <Button
+            type="button"
             autofocus
-            value={name()}
-            onInput={(event) => setName(event.currentTarget.value)}
-          />
-        </div>
-        <Button type="submit" disabled={props.busy || name().trim() === ''}>
-          <Show when={props.busy}>
-            <Spinner size="inline" label={false} />
-          </Show>
-          Create workspace
-        </Button>
-      </form>
+            disabled={props.busy}
+            onClick={() => {
+              props.onClose()
+              props.onSignIn?.()
+            }}
+          >
+            Sign in
+          </Button>
+        }
+      >
+        <form
+          class="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const value = name().trim()
+            if (value === '' || props.busy) return
+            setError(null)
+            void props
+              .onCreate(value)
+              .then(() => props.onClose())
+              .catch(() => setError('Workspace could not be created. Try again.'))
+          }}
+        >
+          <div class="flex flex-col gap-2">
+            <Label for="new-workspace-name">Workspace name</Label>
+            <Input
+              id="new-workspace-name"
+              name="name"
+              required
+              maxlength={80}
+              autofocus
+              value={name()}
+              onInput={(event) => setName(event.currentTarget.value)}
+            />
+          </div>
+          <Button type="submit" disabled={props.busy || name().trim() === ''}>
+            <Show when={props.busy}>
+              <Spinner size="inline" label={false} />
+            </Show>
+            Create workspace
+          </Button>
+        </form>
+      </Show>
     </ModalDialog>
   )
 }

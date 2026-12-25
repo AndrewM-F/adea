@@ -180,6 +180,33 @@ describe('device sync settings', () => {
     expect(text(container)).not.toContain(note)
   })
 
+  test('signed out with sync on, the row offers the sign-in it waits for', async () => {
+    const { service } = fakeService({ state: 'unavailable' })
+    let signIns = 0
+    const account = {
+      authenticated: false,
+      onSignIn: () => void (signIns += 1),
+      onSignOut: () => undefined,
+    }
+    const container = mount(panel({ deviceSync: service, account }))
+    await waitFor(() => button(container, 'Sign in') !== undefined, 'the sign-in button')
+    button(container, 'Sign in')!.click()
+    expect(signIns).toBe(1)
+  })
+
+  test('signed in, sync that is not running yet never asks for a sign-in', async () => {
+    const { service } = fakeService({ state: 'unavailable' })
+    const account = {
+      authenticated: true,
+      onSignIn: () => undefined,
+      onSignOut: () => undefined,
+    }
+    const container = mount(panel({ deviceSync: service, account }))
+    await waitFor(() => recordedTitles().length > 0, 'the toast')
+    expect(recordedTitles()).toEqual(['Sync starts when Octy runs on this computer.'])
+    expect(button(container, 'Sign in')).toBeUndefined()
+  })
+
   test('the switch asks the shell to turn sync off and on', async () => {
     const { service, calls } = fakeService()
     const container = mount(() => <DeviceSyncSettings service={service} />)

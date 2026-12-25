@@ -23,6 +23,7 @@ const TIP_SHORTCUTS = [
   'dev.close-pane',
   'dev.new-terminal',
   'dev.terminal-search',
+  'dev.terminal-leave',
   'app.search',
 ]
 

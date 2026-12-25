@@ -459,6 +459,7 @@ describe('terminal preferences', () => {
       cursorStyle: 'block',
       cursorBlink: true,
       blockDensity: 'comfortable',
+      screenReader: false,
     })
     expect(parsed.agentToolbar).toEqual(['cwd', 'agent'])
   })

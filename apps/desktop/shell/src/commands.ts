@@ -12,8 +12,8 @@
 // own window. Privileged `dev.*` operations do NOT register here — they belong
 // to the authenticated Dev Runtime channel under src/dev-runtime/.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
-import { basename, isAbsolute, join } from 'node:path'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { version as packagedVersion } from '../../package.json'
 import {
   createDesktopAuthStore,
@@ -40,9 +40,11 @@ import { runVoiceCommand } from './voice'
 import { FileChooserMissingError, FilePickerBusyError } from './folder-picker'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
+import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { HomeBackupError } from './local-agent/home-backup-format'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
+import { readStateFile } from './state-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { desktopRendererFor } from './desktop-renderer'
 import { saveRendererStorageSnapshot } from './renderer-storage-carryover'
@@ -154,38 +156,6 @@ export function localContentSearchLimit(value: unknown): number {
   return Number.isFinite(requested) && requested > 0
     ? Math.min(requested, LOCAL_CONTENT_SEARCH_MAX_RESULTS)
     : LOCAL_CONTENT_SEARCH_MAX_RESULTS
-}
-
-/**
- * Parse a JSON state file. Absent, it is `fallback`. Unreadable or malformed,
- * it is also `fallback`, but no longer silently: the failure is logged by file
- * name and error class only (never contents), and a malformed file is moved
- * aside as `<name>.corrupt-<time>` so the next write cannot destroy what a
- * person could still recover.
- */
-export function readStateFile(path: string, fallback: unknown): unknown {
-  let text: string
-  try {
-    text = readFileSync(path, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-      console.warn(
-        `[desktop-state] cannot read ${basename(path)}: ${(error as NodeJS.ErrnoException).code ?? 'error'}`
-      )
-    return fallback
-  }
-  try {
-    return JSON.parse(text)
-  } catch {
-    const aside = `${path}.corrupt-${Date.now()}`
-    try {
-      renameSync(path, aside)
-      console.warn(`[desktop-state] ${basename(path)} is malformed; moved to ${basename(aside)}`)
-    } catch {
-      console.warn(`[desktop-state] ${basename(path)} is malformed`)
-    }
-    return fallback
-  }
 }
 
 export function isAuthorizationUrlOn(url: string, cloudOrigin: string): boolean {
@@ -1724,7 +1694,13 @@ export function createCommandSurface(
         typeof method !== 'string'
       )
         throw new Error('local_agent_invalid')
-      return agent.invoke(area, method, Array.isArray(args?.args) ? args.args : [])
+      try {
+        return await agent.invoke(area, method, Array.isArray(args?.args) ? args.args : [])
+      } catch (error) {
+        // The bridge carries only the message, so a refused model call names its reason code in it.
+        if (error instanceof ModelMetadataUnavailable) throw new Error(error.code, { cause: error })
+        throw error
+      }
     },
     // Agents that live with a provider (#387), linked from this machine in a signed-in workspace:
     // the window hands over message text and posts the answers (signed-in-external-agents.ts).

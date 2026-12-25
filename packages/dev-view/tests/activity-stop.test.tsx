@@ -71,6 +71,8 @@ test('Stop names the generation the session is at now, not the one the window re
   )
   const stop = () => container.querySelector<HTMLButtonElement>('button[title="Cancel this run"]')
   await until(() => stop() !== null, 'Stop')
+  // Runs of two agents must not both read as just Stop.
+  expect(stop()!.getAttribute('aria-label')).toMatch(/^Stop \S/)
   stop()!.click()
   const sent = () => commands.find((command) => command.operation === 'dev.session.cancelHarness')
   await until(() => sent() !== undefined, 'the stop')

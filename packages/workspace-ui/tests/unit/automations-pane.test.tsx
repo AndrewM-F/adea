@@ -896,3 +896,112 @@ test('Run now with agent steps and no checkout starts nothing, and a toast says 
     'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Octy › Automations.'
   )
 })
+
+test('a refused save ties each problem to its field and goes to the first one', async () => {
+  const { container, button } = mount(service())
+  await settle()
+  button('New automation').click()
+  await settle()
+  container
+    .querySelector('form[aria-label="New automation"]')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  const field = (name: string) => container.querySelector(`[aria-label="${name}"]`)!
+  const problem = (name: string) =>
+    document.getElementById(field(name).getAttribute('aria-describedby') ?? '')?.textContent
+  expect(field('Automation name').getAttribute('aria-invalid')).toBe('true')
+  expect(problem('Automation name')).toBe('Give the automation a name.')
+  expect(problem('Step 1 title')).toBe('Give the step a title.')
+  expect(problem('Step 1 prompt')).toBe('Say what the agent should do.')
+  expect(document.activeElement).toBe(field('Automation name'))
+})
+
+test('removing a step or an input keeps the keyboard in the editor', async () => {
+  const { container, button } = mount(service())
+  await settle()
+  button('New automation').click()
+  await settle()
+  const named = (name: string) =>
+    container.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
+  button('Add step').click()
+  await settle()
+  named('Remove step 2').focus()
+  named('Remove step 2').click()
+  await settle()
+  expect(document.activeElement).toBe(named('Step 1 title'))
+  button('Add input').click()
+  await settle()
+  named('Remove input 1').focus()
+  named('Remove input 1').click()
+  await settle()
+  expect(document.activeElement).toBe(button('Add input'))
+  button('Add output field').click()
+  await settle()
+  named('Remove step 1 output 1').focus()
+  named('Remove step 1 output 1').click()
+  await settle()
+  expect(document.activeElement).toBe(button('Add output field'))
+})
+
+test('the keyboard stays on an automation while it is changed, edited and saved', async () => {
+  const { container, button } = mount(service())
+  await settle()
+  const row = container.querySelector('[data-slot="automation-row"]')!
+  const history = button('History')
+  history.focus()
+  button('Approve schedule').click()
+  await settle()
+  expect(button('Revoke approval')).toBeDefined()
+  // The same row, not a new one drawn from the answer.
+  expect(container.querySelector('[data-slot="automation-row"]')).toBe(row)
+  expect(document.activeElement).toBe(history)
+  button('Edit').focus()
+  button('Edit').click()
+  await settle()
+  button('Cancel').focus()
+  button('Cancel').click()
+  await settle()
+  expect(document.activeElement).toBe(button('Edit'))
+})
+
+test('a run read again keeps its row, the typed reason and the keyboard', async () => {
+  const { container, button, type } = mount(
+    service({
+      runs: async () => [
+        run({ steps: [{ stepId: 'ok', kind: 'approval', state: 'waiting', attempts: 1 }] }),
+      ],
+      pause: async () =>
+        run({
+          paused: { at: '2026-12-15T10:06:00Z' },
+          steps: [{ stepId: 'ok', kind: 'approval', state: 'waiting', attempts: 1 }],
+        }),
+    })
+  )
+  await settle()
+  button('History').click()
+  await settle()
+  const reason = container.querySelector<HTMLInputElement>('input[aria-label="Reason for ok"]')!
+  type('input[aria-label="Reason for ok"]', 'Not today')
+  reason.focus()
+  button('Pause').click()
+  await settle()
+  expect(button('Resume')).toBeDefined()
+  expect(container.querySelector('input[aria-label="Reason for ok"]')).toBe(reason)
+  expect(reason.value).toBe('Not today')
+  expect(document.activeElement).toBe(reason)
+})
+
+test('each automation’s buttons are named with the automation', async () => {
+  const { container } = mount(service())
+  await settle()
+  const names = [...container.querySelectorAll('[data-slot="automation-row"] button')].map(
+    (entry) => entry.getAttribute('aria-label')
+  )
+  expect(names).toEqual([
+    'Run now: Morning triage',
+    'Approve schedule: Morning triage',
+    'Set up webhook: Morning triage',
+    'Edit Morning triage',
+    'History: Morning triage',
+  ])
+})

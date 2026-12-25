@@ -1077,7 +1077,9 @@ export function createWorkspaceEventSubscription(
         signal,
       })
       if (!response.ok || !response.body) {
-        if (TERMINAL_HTTP_STATUSES.has(response.status))
+        // Adea refuses in JSON. A web page comes from the network in between (a hotel's sign-in page).
+        const webPage = /html/i.test(response.headers.get('content-type') ?? '')
+        if (TERMINAL_HTTP_STATUSES.has(response.status) && !webPage)
           throw new StreamRevoked(`http-${response.status}`)
         throw new Error(`workspace event stream unavailable: ${response.status}`)
       }

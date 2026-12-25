@@ -2,7 +2,10 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 import { SignInForm } from '../../../components/sign-in-form'
-import { normalizeDesktopAuthorizationReturnTo } from '../../../lib/desktop-auth-navigation'
+import {
+  normalizeDesktopAuthorizationReturnTo,
+  takeLinkError,
+} from '../../../lib/desktop-auth-navigation'
 import { OCTY_HOME } from '../../../lib/remote-navigation'
 import { PageToaster } from '../../../components/page-toaster'
 
@@ -22,7 +25,13 @@ function SignInPage() {
     if (Array.isArray(value)) return value[0] ?? null
     return typeof value === 'string' ? value : null
   }
-  const returnTo = () => normalizeDesktopAuthorizationReturnTo(requested())
+  const target = () => {
+    const opened = normalizeDesktopAuthorizationReturnTo(requested())
+    const url = new URL(opened ?? OCTY_HOME, 'https://octy.invalid')
+    const linkExpired = takeLinkError(url)
+    return { linkExpired, returnTo: linkExpired ? `${url.pathname}${url.search}` : opened }
+  }
+  const returnTo = () => target().returnTo
   const desktopFlow = () => returnTo()?.startsWith('/api/auth/desktop/authorize?') ?? false
   // Desktop sign-in connects the Adea app; everything else signs in to Octy.
   const copy = () =>
@@ -42,7 +51,7 @@ function SignInPage() {
           {copy().title}
         </Heading>
         <p class="auth-introduction">{copy().intro}</p>
-        <SignInForm returnTo={returnTo() ?? OCTY_HOME} />
+        <SignInForm returnTo={returnTo() ?? OCTY_HOME} linkExpired={target().linkExpired} />
       </section>
       <PageToaster />
     </main>

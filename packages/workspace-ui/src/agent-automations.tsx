@@ -28,7 +28,7 @@ import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/st
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { cn } from '@adea-ai/ui/lib/utils'
 import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Pencil, Play } from '@lucide/solid'
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js'
 
 import { AutomationPayerDialog } from './automation-payer-dialog'
 import { askPayer, showRunToast, type PayerGate } from './automation-run-toast'
@@ -71,6 +71,7 @@ import type {
   AutomationStepWorker,
   AutomationsService,
 } from './platform'
+import { keepFocus } from './keep-focus'
 import { visibleInterval } from './visible-interval'
 
 /** How often the list and last outcomes are read again while the panel shows. */
@@ -274,7 +275,26 @@ export function AgentAutomations(props: {
     }, LIVE_RUNS_MS)
   })
 
+  // In the sidebar an open automation, its editor and the list take each other's place, and a run
+  // form or a button goes once it was used: the keyboard follows to what took its place.
+  let root: HTMLDivElement | undefined
+  let lastShown: string | undefined
+  onSettled(() =>
+    root
+      ? keepFocus(root, () => {
+          const rows = [...(root?.querySelectorAll<HTMLElement>('[data-automation-row]') ?? [])]
+          return (
+            root?.querySelector<HTMLElement>('[data-automation-heading]') ??
+            rows.find((row) => row.dataset.automationRow === lastShown) ??
+            rows[0] ??
+            root?.querySelector<HTMLElement>('[data-agent-automations-add] input')
+          )
+        })
+      : undefined
+  )
+
   function show(automationId: string | undefined) {
+    lastShown = automationId ?? lastShown
     setOpenId(automationId)
     setRuns(undefined)
     setInputs(undefined)
@@ -381,6 +401,9 @@ export function AgentAutomations(props: {
     for (const input of automation.spec.inputs)
       values[input.name] = input.type === 'boolean' ? false : ''
     setInputs(values)
+    queueMicrotask(() =>
+      root?.querySelector<HTMLElement>('[data-automation-run-inputs] input')?.focus()
+    )
   }
   /** Ends a run: its agent, if one is working, is stopped, and no other starts. */
   const cancelRun = async (run: AutomationRun) => {
@@ -618,6 +641,7 @@ export function AgentAutomations(props: {
 
   return (
     <div
+      ref={(element) => (root = element)}
       class="flex min-h-0 flex-1 flex-col"
       data-agent-automations=""
       data-agent-automations-scope={props.agent?.id}
@@ -867,8 +891,10 @@ function AutomationDetail(props: {
         <div class="flex min-w-0 flex-1 basis-40 items-center gap-1">
           {props.back}
           <h3
-            class="m-0 min-w-0 flex-1 truncate text-sm font-medium"
+            tabindex={-1}
+            class="m-0 min-w-0 flex-1 truncate text-sm font-medium outline-none"
             title={automation().spec.name}
+            data-automation-heading=""
           >
             {automation().spec.name}
           </h3>
@@ -952,6 +978,7 @@ function AutomationDetail(props: {
         {(typed) => (
           <form
             aria-label={`Run ${automation().spec.name}`}
+            data-automation-run-inputs=""
             autocomplete="off"
             class="flex flex-col gap-2 rounded-lg border border-border p-3"
             onSubmit={(event) => {
@@ -1159,7 +1186,7 @@ function AutomationDetail(props: {
                               variant="ghost"
                               class="h-auto min-w-0 flex-1 basis-40 justify-start"
                               data-run-link={target().kind}
-                              aria-label={`${outcome().text}, ${target().kind === 'task' ? 'open task' : 'open in Dev'}`}
+                              aria-label={`${runTime(run())} ${outcome().text}, ${target().kind === 'task' ? 'open task' : 'open in Dev'}`}
                               onClick={() => props.onOpenLink(target())}
                             >
                               {line()}

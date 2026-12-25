@@ -110,6 +110,7 @@ export function TaskSuggestions(props: {
           size="xs"
           class="min-w-0 justify-start self-start"
           aria-expanded={open() ? 'true' : 'false'}
+          data-suggestions-toggle=""
           onClick={() => setOpen(!open())}
         >
           <span class="truncate">Suggested · {items().length}</span>
@@ -139,6 +140,8 @@ export function TaskSuggestions(props: {
                         variant="outline"
                         disabled={busy() !== undefined}
                         aria-busy={busy() === item().messageId ? 'true' : 'false'}
+                        aria-label={`Accept ${item().suggestion.title}`}
+                        data-suggestion-action=""
                         onClick={() => void accept(item())}
                       >
                         <Show when={busy() === item().messageId}>
@@ -151,6 +154,8 @@ export function TaskSuggestions(props: {
                         size="xs"
                         variant="ghost"
                         disabled={busy() !== undefined}
+                        aria-label={`Dismiss ${item().suggestion.title}`}
+                        data-suggestion-action=""
                         onClick={() => void dismiss(item())}
                       >
                         Dismiss

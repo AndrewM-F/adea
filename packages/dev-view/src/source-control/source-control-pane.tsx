@@ -52,6 +52,8 @@ import {
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { focusWasDropped } from '../focus-return'
+
 import { isMacPlatform } from '../keyboard'
 
 import type { DevRuntimeService } from '../platform'
@@ -326,6 +328,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   >()
   const reviewDiffRead = createLatest()
   let diffElement: HTMLDivElement | undefined
+  let paneElement: HTMLElement | undefined
 
   // Line attribution (#405): the open diff's added lines, keyed `hunk:line`,
   // marked only from recorded evidence; everything else is unknown.
@@ -545,6 +548,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     setComposer({ kind: 'lines', hunk: at.hunk, from, to })
   }
 
+  /** Closes the composer and goes back to the button that opened it. */
+  function closeComposer(): void {
+    const at = composer()
+    if (!at) return
+    const opener = at.kind === 'file' ? 'file' : at.hunk
+    paneElement?.querySelector<HTMLElement>(`[data-review-add="${opener}"]`)?.focus()
+    setComposer(undefined)
+  }
+
   function addReviewNote(body: string): void {
     const at = composer()
     if (!at || !worktree()) return
@@ -582,7 +594,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       return
     }
     setNotes(next)
-    setComposer(undefined)
+    closeComposer()
     setReviewNotice(undefined)
     // The new note is not readable until the write settles, so the read is forced.
     void refreshReviewDiff(true)
@@ -861,9 +873,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         limit: 500,
       })
       if (!isLatest() || !sameWorktree(context)) return
+      const place = untrack(() => {
+        const path = focusedPath()
+        return path === undefined ? -1 : rows().findIndex((row) => row.path === path)
+      })
       setStatusCache((current) =>
         cacheStatus(keepStatusEntries(current.value, reply), context.generation)
       )
+      // The focused file can leave the list (committed, discarded, reverted): stay in the list.
+      if (place >= 0) setTimeout(() => focusWasDropped() && focusChangeRow(place), 0)
       // Status moved: check every draft note against the diffs as they are now.
       void refreshReviewDiff()
     } catch (reply) {
@@ -939,7 +957,10 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         planDigest: plan.digest,
       })
       if (diffTarget() === entry.path) closeDiff()
+      const place = rows().findIndex((row) => row.path === entry.path)
       await refreshStatus()
+      // The dialog gave focus back to a row that is gone now.
+      setTimeout(() => focusWasDropped() && focusChangeRow(place), 0)
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -1069,6 +1090,16 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         if (!isLatest()) return
         setDiffRendered(outcome)
         setDiffFocus(firstDiffPosition(outcome.files))
+        const place = focusHunkAfterRender
+        focusHunkAfterRender = undefined
+        // The staged hunk took its button along: the hunk now in its place, else Close.
+        if (place)
+          setTimeout(() => {
+            if (!focusWasDropped()) return
+            const buttons = [...hunkButtons.values()].filter((button) => button.isConnected)
+            const close = paneElement?.querySelector<HTMLElement>('[data-diff-close]')
+            ;(buttons[Math.min(place.hunk, buttons.length - 1)] ?? close)?.focus()
+          }, 0)
       })
     } catch (reply) {
       if (worktree() !== context) return
@@ -1079,10 +1110,17 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     }
   }
 
+  /** Where the staged hunk was, so the re-rendered diff can take the focus back there. */
+  let focusHunkAfterRender: DiffPosition | undefined
+
   /** Per-hunk staging (#399 residue): plan/commit a `git apply --cached`
    *  patch over exactly the selected hunk, then re-read status and the open
    *  diff so the pane shows the post-application state. */
-  async function stageHunk(hunk: DiffHunk, direction: 'stage' | 'unstage'): Promise<void> {
+  async function stageHunk(
+    hunk: DiffHunk,
+    direction: 'stage' | 'unstage',
+    position: DiffPosition
+  ): Promise<void> {
     if (props.indexOnly) return
     const context = worktree()
     const activeScope = scope()
@@ -1105,7 +1143,10 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       setNotice(undefined)
       await refreshStatus()
       const target = diffTarget()
-      if (target) await showDiff(target, direction === 'stage' ? 'worktree' : 'staged')
+      if (target) {
+        focusHunkAfterRender = position
+        await showDiff(target, direction === 'stage' ? 'worktree' : 'staged')
+      }
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -1175,6 +1216,13 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const mountedRows = createMemo(() => rows().slice(changes.range().start, changes.range().end))
   const rowButtons = () =>
     [...(list?.querySelectorAll<HTMLElement>('[data-sc-row]') ?? [])] as HTMLElement[]
+  /** Focuses the changed file at `index`, or the nearest one; with none left, the section's head. */
+  function focusChangeRow(index: number): void {
+    const row = rows()[Math.min(Math.max(index, 0), rows().length - 1)]
+    const button = rowButtons()[mountedRows().findIndex((entry) => entry.path === row?.path)]
+    const head = paneElement?.querySelector<HTMLElement>('.dev-sc__section-head button')
+    ;(button ?? head)?.focus()
+  }
   function onListKeyDown(event: KeyboardEvent): void {
     const listChord =
       matchShortcut(event, 'focus.changes-stage') || matchShortcut(event, 'focus.changes-discard')
@@ -1223,7 +1271,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   })
 
   return (
-    <section class="dev-sc" aria-label="Source control">
+    <section class="dev-sc" aria-label="Source control" ref={(element) => (paneElement = element)}>
       {/* The standalone pane names its branch with Fetch and Refresh beside it. Inside the Dev
           sidebar the section bar names the branch and the Changes header carries Refresh (Fetch
           sits in its More actions), so the pane drops this line there. */}
@@ -1387,7 +1435,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                     }
                     checked={listCheck() === 'checked'}
                     indeterminate={listCheck() === 'indeterminate'}
-                    disabled={busy() === 'stage'}
+                    // Not `disabled`: that would drop the keyboard's place while git works.
+                    readOnly={busy() === 'stage'}
                     onChange={() => void toggleAll()}
                   />
                   <span>{listCheck() === 'checked' ? 'All staged' : 'Stage all'}</span>
@@ -1537,6 +1586,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                   size="icon-xs"
                   aria-label={`Add a review note on ${target()}`}
                   tooltip="Add file note"
+                  data-review-add="file"
                   onClick={() => setComposer({ kind: 'file', path: target() })}
                 >
                   <MessageSquarePlus aria-hidden="true" />
@@ -1547,7 +1597,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                   size="icon-xs"
                   aria-label="Close diff"
                   tooltip="Close"
-                  onClick={closeDiff}
+                  data-diff-close=""
+                  onClick={() => {
+                    // The button goes with the dock: back to the row whose diff it was.
+                    focusChangeRow(rows().findIndex((row) => row.path === target()))
+                    closeDiff()
+                  }}
                 >
                   <X aria-hidden="true" />
                 </ActionButton>
@@ -1584,7 +1639,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                       <ReviewNoteComposer
                         path={target()}
                         onAdd={addReviewNote}
-                        onCancel={() => setComposer(undefined)}
+                        onCancel={closeComposer}
                       />
                     </Show>
                     <For each={inlineNotes().fileNotes}>
@@ -1628,6 +1683,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                         ? 'Add note on selected lines'
                                         : 'Add note on this hunk'
                                     }
+                                    data-review-add={entry.index}
                                     onClick={() => composeOnHunk(entry.index)}
                                   >
                                     <MessageSquarePlus aria-hidden="true" />
@@ -1654,7 +1710,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                       }
                                       onClick={() => {
                                         const hunk = diffHunks()[entry.index]
-                                        if (hunk) void stageHunk(hunk, direction())
+                                        if (hunk)
+                                          void stageHunk(hunk, direction(), {
+                                            group: groupIndex(),
+                                            hunk: hunkIndex(),
+                                          })
                                       }}
                                     >
                                       <Show
@@ -1683,7 +1743,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                       numbered={numberedHunk(entry.index)}
                                       onRange={narrowComposer}
                                       onAdd={addReviewNote}
-                                      onCancel={() => setComposer(undefined)}
+                                      onCancel={closeComposer}
                                       onEdit={(id, body) =>
                                         setNotes(editNote(notes(), id, body, new Date()))
                                       }
@@ -1860,7 +1920,8 @@ function ChangeRow(props: {
               aria-label={`${staged() ? 'Unstage' : 'Stage'} ${props.row.path}`}
               checked={staged()}
               indeterminate={props.row.check === 'indeterminate'}
-              disabled={props.busy}
+              // Not `disabled`: that would drop the keyboard's place while git works.
+              readOnly={props.busy}
               onChange={() => props.onToggleStage?.()}
             />
           </Show>

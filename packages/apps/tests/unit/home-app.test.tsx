@@ -196,7 +196,7 @@ test('Needs you answers inline and Focus hides the widgets', async () => {
   )
   await settle()
   expect(text()).toContain('Merge the theme fix?')
-  button('Merge')!.click()
+  button('Merge: Merge the theme fix?')!.click()
   await settle()
   expect(answers).toEqual(['a1:yes'])
   expect(text()).toContain('All clear')
@@ -497,10 +497,148 @@ test('Needs you shows an item again when its answer failed', async () => {
     document.body
   )
   await settle()
-  button('Merge')!.click()
+  button('Merge: Merge the theme fix?')!.click()
   await settle()
   expect(text()).not.toContain('Merge the theme fix?')
   setApprovals([item])
   await settle()
   expect(text()).toContain('Merge the theme fix?')
+})
+
+const reminders = (...texts: string[]) =>
+  localStorage.setItem(
+    'adea:home-reminders:v1',
+    JSON.stringify(texts.map((line) => ({ id: line, text: line, done: false })))
+  )
+const active = () => document.activeElement as HTMLElement | null
+const painted = () => new Promise((resolve) => requestAnimationFrame(resolve))
+
+const ask = (id: string, title: string) => ({
+  id,
+  who: 'Octy',
+  title,
+  choices: [
+    { id: 'yes', label: 'Merge', primary: true },
+    { id: 'no', label: 'Not yet' },
+  ],
+})
+
+test('answers name their ask, and answering by key moves focus to the next ask', async () => {
+  dispose = render(
+    () => <Home data={{ approvals: [ask('a1', 'Theme fix?'), ask('a2', 'Relay pin?')] }} />,
+    document.body
+  )
+  await settle()
+  expect(button('Not yet: Relay pin?')).toBeDefined()
+  const first = button('Merge: Theme fix?')!
+  first.focus()
+  first.click()
+  await settle()
+  expect(button('Merge: Theme fix?')).toBeUndefined()
+  expect(active()!.closest('[data-home-row]')?.textContent).toContain('Relay pin?')
+  button('Merge: Relay pin?')!.focus()
+  button('Merge: Relay pin?')!.click()
+  await settle()
+  expect(active()!.closest('[data-home-widget]')).toBe(card('needs-you'))
+})
+
+test('ticking a reminder keeps focus on its checkbox', async () => {
+  reminders('Send notes', 'Call back')
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  const box = card('reminders')!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  box.focus()
+  box.click()
+  await settle()
+  expect(box.checked).toBe(true)
+  expect(box.isConnected).toBe(true)
+  expect(active()).toBe(box)
+})
+
+test('removing a reminder by key moves focus to the next one, then to the add field', async () => {
+  reminders('Send notes', 'Call back')
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  button('Remove Call back')!.focus()
+  button('Remove Call back')!.click()
+  await settle()
+  expect(active()!.getAttribute('aria-label')).toBe('Remove Send notes')
+  active()!.click()
+  await settle()
+  expect(active()!.tagName).toBe('INPUT')
+  expect(active()!.closest('[data-home-widget]')).toBe(card('reminders'))
+})
+
+test('Enter on Today’s focus moves keyboard focus to its Edit button', async () => {
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  const focus = document.querySelector<HTMLInputElement>('#home-focus')!
+  focus.focus()
+  focus.value = 'Ship Home'
+  focus.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await settle()
+  focus.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await settle()
+  await painted()
+  await settle()
+  expect(active()!.getAttribute('aria-label')).toBe('Edit focus')
+})
+
+const said = () =>
+  [...document.querySelectorAll('[role="status"]')]
+    .map((status) => status.textContent ?? '')
+    .find((line) => line.includes(' moved'))
+
+test('each keyboard move says where the card is now', async () => {
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  const press = async (key: string) => {
+    button('Move Needs you')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key, altKey: true, bubbles: true })
+    )
+    await settle()
+  }
+  await press('ArrowLeft')
+  expect(said()).toBe('Needs you moved to column 1 of 2, position 1 of 4.')
+  await press('ArrowDown')
+  expect(said()).toBe('Needs you moved to column 1 of 2, position 2 of 4.')
+})
+
+test('a row says its status in words, not only by the color of its dot', async () => {
+  dispose = render(
+    () => <Home data={{ running: [{ ...homeRow('r1', 'Fix the header'), status: 'Waiting' }] }} />,
+    document.body
+  )
+  await settle()
+  expect(rowOf('Fix the header')!.querySelector('button')!.textContent).toContain('Waiting')
+})
+
+test('Focus keeps one name while its pressed state changes', async () => {
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  const toggle = button('Focus')!
+  expect(toggle.getAttribute('aria-pressed')).toBe('false')
+  toggle.click()
+  await settle()
+  expect(toggle.getAttribute('aria-label')).toBe('Focus')
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+})
+
+test('with reduced motion a scene shows its still, not its endless loop', async () => {
+  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(sceneSettings))
+  const matchMedia = window.matchMedia
+  window.matchMedia = ((query: string) => ({
+    ...matchMedia.call(window, query),
+    matches: query.includes('reduced-motion'),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as typeof window.matchMedia
+  try {
+    dispose = render(() => <Home />, document.body)
+    await settle()
+    const shown = [...document.querySelectorAll('img')].map((image) => image.getAttribute('src'))
+    expect(shown).toEqual([expect.stringMatching(/-still\.webp$/)])
+  } finally {
+    window.matchMedia = matchMedia
+  }
 })

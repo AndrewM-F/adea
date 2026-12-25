@@ -89,9 +89,25 @@ export function createStartupRestoreHandoff(options: {
 }
 
 /**
+ * Resolves when the computer reports a connection, or after a minute: a network can also come back
+ * (a hotel sign-in page answered) with no event.
+ */
+export function waitForReconnect(target: EventTarget, everyMs = 60_000): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      target.removeEventListener('online', done)
+      resolve()
+    }
+    const timer = setTimeout(done, everyMs)
+    target.addEventListener('online', done)
+  })
+}
+
+/**
  * Opens a saved sign-in's cloud workspace behind the local startup workspace, and tries again a
  * couple of times when the open fell back to local (a transient failure, such as the page reloading
- * mid-launch). Stops as soon as the cloud workspace is open, the restore was deferred because the
+ * mid-launch), then after each `reconnected`. Stops as soon as the cloud workspace is open, the restore was deferred because the
  * person is working locally, or the request is no longer current (signed out, a newer sign-in).
  */
 export async function openRestoredWithRetry(options: {
@@ -100,14 +116,21 @@ export async function openRestoredWithRetry(options: {
   isCurrent(): boolean
   delaysMs?: readonly number[]
   wait?(ms: number): Promise<void>
+  /** Resolves when the connection may be back. Absent: the delays are all there is. */
+  reconnected?(): Promise<void>
 }): Promise<void> {
   const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
+  const fellBack = () => options.isCurrent() && options.stillLocal()
   await options.open()
   for (const delay of options.delaysMs ?? [2_000, 6_000]) {
-    if (!options.isCurrent() || !options.stillLocal()) return
+    if (!fellBack()) return
     await wait(delay)
-    if (!options.isCurrent() || !options.stillLocal()) return
+    if (!fellBack()) return
     await options.open()
+  }
+  while (options.reconnected && fellBack()) {
+    await options.reconnected()
+    if (fellBack()) await options.open()
   }
 }
 
@@ -177,12 +200,34 @@ export async function loadTemporaryWorkspaceCredential(
   }
 }
 
+/** How long Adea may take to answer one request that a window opening its workspace waits for. */
+const WORKSPACE_ANSWER_TIMEOUT_MS = 15_000
+
+/** Ends a wait a hanging connection would hold for minutes; the window then opens locally. */
+async function answeredInTime<T>(answer: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      answer,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new TypeError(`ADEA did not answer within ${timeoutMs} ms`)),
+          timeoutMs
+        )
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function bootstrapDesktopWorkspace({
   createClient,
   session,
   storedTemporaryCredential,
   onTemporaryCredentialClaimed,
   temporaryVault,
+  timeoutMs = WORKSPACE_ANSWER_TIMEOUT_MS,
 }: Readonly<{
   createClient(
     input: Readonly<{
@@ -194,13 +239,17 @@ export async function bootstrapDesktopWorkspace({
   storedTemporaryCredential: string | null
   onTemporaryCredentialClaimed?(): void
   temporaryVault: TemporaryWorkspaceVault
+  timeoutMs?: number
 }>): Promise<DesktopWorkspaceBootstrap> {
   let temporaryCredential = storedTemporaryCredential
   let temporaryCredentialPersisted = Boolean(storedTemporaryCredential)
 
   if (session && temporaryCredential) {
     const claimingClient = createClient({ session, temporaryCredential })
-    const claimed = await claimingClient.claimTemporaryWorkspace(temporaryCredential).then(
+    const claimed = await answeredInTime(
+      claimingClient.claimTemporaryWorkspace(temporaryCredential),
+      timeoutMs
+    ).then(
       () => true,
       (error: unknown) => {
         // The guest workspace is gone (expired, or another account took it), so the account opens
@@ -222,7 +271,7 @@ export async function bootstrapDesktopWorkspace({
     ...(session ? { session } : {}),
     ...(temporaryCredential ? { temporaryCredential } : {}),
   })
-  const result = await client.bootstrapWorkspace()
+  const result = await answeredInTime(client.bootstrapWorkspace(), timeoutMs)
 
   if (result.principal.temporary) {
     // The cloud issues a credential only when it created the guest session: either this device
@@ -330,8 +379,9 @@ export function desktopWorkspaceFailureMessage(error: unknown): string {
  * replaces it once a newer request (a sign-in, a workspace switch) has started. A refused local
  * scope keeps the existing authenticated restore flow. The returned `signedIn` settles when that
  * background restore does. A restore that could not check the sign-in (offline, or the credential
- * store was slow while the shell booted) is tried again after `retryDelaysMs`, so a relaunch does
- * not leave the window signed out while the shell still holds the sign-in. */
+ * store was slow while the shell booted) is tried again after `retryDelaysMs`, then after each
+ * `reconnected`, so a relaunch does not leave the window signed out while the shell still holds the
+ * sign-in. */
 export async function openDesktopWorkspaceForStartup(options: {
   requestIsCurrent(): boolean
   openLocal(): Promise<boolean>
@@ -339,6 +389,8 @@ export async function openDesktopWorkspaceForStartup(options: {
   openRestored(session?: DesktopSession): Promise<void>
   retryDelaysMs?: readonly number[]
   wait?(ms: number): Promise<void>
+  /** Resolves when the connection may be back. Absent: the delays are all there is. */
+  reconnected?(): Promise<void>
 }): Promise<{ signedIn?: Promise<void> }> {
   if (!options.requestIsCurrent()) return {}
   const opened = await options.openLocal().catch(() => false)
@@ -359,6 +411,7 @@ async function restoreSignInBehindLocal(options: {
   openRestored(session?: DesktopSession): Promise<void>
   retryDelaysMs?: readonly number[]
   wait?(ms: number): Promise<void>
+  reconnected?(): Promise<void>
 }): Promise<void> {
   const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
   const delays = options.retryDelaysMs ?? STARTUP_RESTORE_RETRY_MS
@@ -368,6 +421,11 @@ async function restoreSignInBehindLocal(options: {
   for (const delay of delays) {
     if (restored?.status !== 'offline' || !options.requestIsCurrent()) break
     await wait(delay)
+    if (!options.requestIsCurrent()) return
+    restored = await options.restore().catch(() => undefined)
+  }
+  while (options.reconnected && restored?.status === 'offline' && options.requestIsCurrent()) {
+    await options.reconnected()
     if (!options.requestIsCurrent()) return
     restored = await options.restore().catch(() => undefined)
   }

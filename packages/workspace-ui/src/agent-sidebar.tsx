@@ -353,8 +353,23 @@ function GlobalQuickActions(props: {
   onOpenAgents: () => void
   onOpenSynced?: () => void
 }) {
+  // Mark all read turns itself off as it is pressed, which would drop the focus it holds.
+  let region: HTMLElement | undefined
+  createEffect(
+    () => props.hasUnread,
+    (hasUnread) => {
+      const active = document.activeElement
+      if (!hasUnread && active?.matches(':disabled') && region?.contains(active))
+        region.querySelector('button')?.focus()
+    }
+  )
   return (
-    <div class="conventional-sidebar__quick-actions">
+    <div
+      ref={(element) => {
+        region = element
+      }}
+      class="conventional-sidebar__quick-actions"
+    >
       <SidebarNavItem
         as="button"
         type="button"

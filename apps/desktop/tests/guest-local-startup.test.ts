@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
@@ -19,6 +19,12 @@ const directory = () => {
   const path = mkdtempSync(join(tmpdir(), 'guest-startup-'))
   directories.push(path)
   return path
+}
+const offline = {
+  verifySession: async () => [],
+  verifyNodeEligibility: async () => {
+    throw new Error('no cloud binding')
+  },
 }
 const WORKSPACE = '00000000-0000-4000-8000-000000000012'
 
@@ -171,4 +177,37 @@ test('an expired retained guest scope is refused without clearing it or doing a 
   })
   expect((await surface.invoke('desktop_identity_startup_scope')).ok).toBe(true)
   expect(identity.currentScope()).toEqual(selected)
+})
+
+test('a damaged identity file keeps the identity, and so every project filed under it', () => {
+  const dataDir = directory()
+  const file = join(dataDir, 'dev-runtime', 'identity', 'local.json')
+  const open = () =>
+    createDesktopIdentityAuthority({ dataDir, verifier: offline, readSession: () => null })
+  const original = open().currentScope()
+  for (const damage of ['', '{"schemaVersion":1,"rec', 'null']) {
+    writeFileSync(file, damage)
+    expect(open().currentScope()).toEqual(original)
+    // The file is whole again, so the next start needs no copy.
+    expect(JSON.parse(readFileSync(file, 'utf8')).records[0].scope).toEqual(original)
+  }
+  // An install from before the copy existed gets one at its next start.
+  rmSync(join(dataDir, 'dev-runtime', 'identity', 'local-copy.json'))
+  open()
+  writeFileSync(file, '')
+  expect(open().currentScope()).toEqual(original)
+})
+
+test('damaged remembered selections are set aside, and the shell starts signed out of them', () => {
+  const dataDir = directory()
+  const folder = join(dataDir, 'dev-runtime', 'identity')
+  const open = () =>
+    createDesktopIdentityAuthority({ dataDir, verifier: offline, readSession: () => null })
+  const original = open().currentScope()
+  for (const name of ['binding.json', 'memberships.json', 'device-scope.json'])
+    writeFileSync(join(folder, name), '')
+  const identity = open()
+  expect(identity.identityKind()).toBe('guest')
+  expect(identity.currentScope()).toEqual(original)
+  expect(readdirSync(folder).filter((name) => name.includes('.corrupt-'))).toHaveLength(3)
 })

@@ -33,6 +33,7 @@ import {
 import { type JSX } from '@solidjs/web'
 
 import { ReadAloudButton, type VoiceClient } from '@adea-ai/app-framework/voice'
+import { scrollMotion } from './scroll-motion'
 import type { PrivateContentResolver } from './platform'
 import { artifactAttachment } from './artifact-attachment'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -111,11 +112,11 @@ export function scrollToSearchHit(row: HTMLElement) {
     'scrollend',
     ({ target }) => {
       if (target instanceof Element && target.contains(row))
-        row.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        row.scrollIntoView({ behavior: scrollMotion(), block: 'center' })
     },
     { capture: true, signal }
   )
-  row.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  row.scrollIntoView({ behavior: scrollMotion(), block: 'center' })
 }
 
 /** Drops every opened private body, when another account takes over the window. */

@@ -3,7 +3,17 @@
 // a harness start refuses a session whose root was revoked, removed, symlinked or replaced.
 import { describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -157,6 +167,45 @@ describe('revoking a removed project root', () => {
       f.cleanup()
     }
   })
+})
+
+/** Whether this process is held to folder permissions: root usually reads everything. */
+function permissionsHold(): boolean {
+  const folder = mkdtempSync(join(tmpdir(), 'adea-permissions-'))
+  try {
+    chmodSync(folder, 0o000)
+    accessSync(folder, constants.R_OK)
+    return false
+  } catch {
+    return true
+  } finally {
+    chmodSync(folder, 0o700)
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+describe('authorizing a folder this computer cannot read', () => {
+  test.skipIf(process.platform === 'win32' || !permissionsHold())(
+    'is refused in words, not with the errno, and leaves no root behind',
+    () => {
+      const f = fixture()
+      const { folder } = f.authorize('parent')
+      const locked = join(folder, 'locked')
+      mkdirSync(locked)
+      mkdirSync(join(locked, 'inside'))
+      chmodSync(locked, 0o000)
+      try {
+        for (const absolutePath of [locked, join(locked, 'inside')])
+          expect(() => f.roots.authorize({ scope, absolutePath })).toThrow(
+            'ADEA does not have permission to read that folder'
+          )
+        expect(f.roots.list({ scope }).items).toHaveLength(1)
+      } finally {
+        chmodSync(locked, 0o700)
+        f.cleanup()
+      }
+    }
+  )
 })
 
 describe('the session root check at harness start', () => {

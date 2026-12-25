@@ -25,9 +25,18 @@ let homeSources: Promise<typeof import('@adea-ai/dev-view/home-sources')> | unde
  */
 export async function readHomeDev(
   runtime: DevRuntimeService,
-  options: { attentionOnly?: boolean; onSessions?: (snapshot: HomeDevSnapshot) => void } = {}
-): Promise<HomeDevSnapshot> {
+  options: {
+    attentionOnly?: boolean
+    /** Whether the caller stopped waiting: a read that has not started then never does. */
+    cancelled?: () => boolean
+    onSessions?: (snapshot: HomeDevSnapshot) => void
+  } = {}
+): Promise<HomeDevSnapshot | undefined> {
   homeSources ??= import('@adea-ai/dev-view/home-sources')
+  // Home can open before the shell has said whose data this is. A read then finds nothing, which
+  // Home would show as nothing running until the next poll.
+  await runtime.ready?.catch(() => undefined)
+  if (options.cancelled?.()) return undefined
   return (await homeSources).readHomeDevSources(runtime, options)
 }
 

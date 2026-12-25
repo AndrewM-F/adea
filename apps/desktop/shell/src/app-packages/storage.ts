@@ -2,7 +2,7 @@
 // folder (`<data>/apps/data/<id>/adea-storage.json`), so it survives restarts and updates and goes
 // when the owner uninstalls with "delete data". Every write is checked against the caps below and
 // written durably; a write past a cap is refused and changes nothing.
-import { closeSync, lstatSync, readSync } from 'node:fs'
+import { closeSync, lstatSync, readSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
@@ -44,7 +44,8 @@ export function createAppStorage(dataDir: (id: string) => string | undefined) {
     writeFileDurably(join(dir, APP_STORAGE_FILE), json, { mode: 0o600, directoryMode: 0o700 })
   }
 
-  function read(id: string): Values {
+  /** `forWrite` keeps a malformed file under another name, since the write that follows replaces it. */
+  function read(id: string, forWrite = false): Values {
     const dir = folder(id)
     let fd: number | undefined
     try {
@@ -57,7 +58,15 @@ export function createAppStorage(dataDir: (id: string) => string | undefined) {
       const length = readSync(fd, bytes, 0, bytes.length, 0)
       const raw = JSON.parse(bytes.toString('utf8', 0, length)) as unknown
       return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Values) : {}
-    } catch {
+    } catch (error) {
+      if (forWrite && error instanceof SyntaxError) {
+        const path = join(dir, APP_STORAGE_FILE)
+        try {
+          renameSync(path, `${path}.corrupt-${Date.now()}`)
+        } catch {
+          // It stays where it is; the write then replaces it, as before.
+        }
+      }
       return {}
     } finally {
       if (fd !== undefined) closeSync(fd)
@@ -82,7 +91,7 @@ export function createAppStorage(dataDir: (id: string) => string | undefined) {
       if (json === undefined) throw new Error('storage_value_invalid')
       if (Buffer.byteLength(json) > APP_STORAGE_LIMITS.valueBytes)
         throw new Error('storage_value_too_large')
-      const values = { ...read(id), [key]: JSON.parse(json) as unknown }
+      const values = { ...read(id, true), [key]: JSON.parse(json) as unknown }
       const all = JSON.stringify(values)
       if (
         Object.keys(values).length > APP_STORAGE_LIMITS.keys ||

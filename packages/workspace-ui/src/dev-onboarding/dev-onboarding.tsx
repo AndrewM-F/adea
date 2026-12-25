@@ -31,12 +31,14 @@ import { ExecutionModeIcon } from '@adea-ai/dev-view/execution-mode'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { EXECUTION_MODE_LABELS, type ExecutionMode } from '@adea-ai/types/execution-mode'
 import { LOCAL_FOLDER_HOST_ID, type FolderHostId } from '@adea-ai/types/machine-host'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { Box, Layers, Network } from '@lucide/solid'
 import {
+  createEffect,
   createMemo,
   createSignal,
   For,
@@ -195,12 +197,40 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
     update((current) => advanceDevOnboarding(current, outcome))
   const back = () => update(backDevOnboarding)
   const stageIndex = () => DEV_ONBOARDING_STAGES.indexOf(state().stage)
+  // The button that changed the stage goes with it, which left the keyboard at the top of the
+  // window. The setup itself takes the focus, so Tab carries on in it and its new title is read out.
+  let setup: HTMLElement | undefined
+  createEffect(
+    () => state().stage,
+    () => {
+      if (setup?.isConnected) setup.focus()
+    },
+    { defer: true }
+  )
+
+  // Each step takes the button just pressed with it, so focus follows to what replaced it: the
+  // next stage's title, or Dev view's own content once the setup is left.
+  let title: HTMLHeadingElement | undefined
+  let finished: HTMLDivElement | undefined
+  createEffect(
+    () => ({ shown: showsDevOnboarding(state()), stage: state().stage }),
+    (now, before) => {
+      if (!before || (now.shown === before.shown && now.stage === before.stage)) return
+      const next = now.shown ? title : finished
+      next?.focus()
+    }
+  )
 
   return (
     <Show
       when={showsDevOnboarding(state())}
       fallback={
-        <div class="flex h-full min-h-0 flex-col" data-dev-onboarding="finished">
+        <div
+          ref={(element) => (finished = element)}
+          class="flex h-full min-h-0 flex-col"
+          tabindex={-1}
+          data-dev-onboarding="finished"
+        >
           <div class="min-h-0 flex-1">{props.fallback}</div>
           <Show when={state().status === 'dismissed'}>
             <div class="flex justify-center pb-6">
@@ -218,7 +248,9 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
       }
     >
       <section
-        class="flex h-full min-h-0 flex-col items-center overflow-y-auto px-6 py-10"
+        ref={(element: HTMLElement) => (setup = element)}
+        tabindex={-1}
+        class="flex h-full min-h-0 flex-col items-center overflow-y-auto px-6 py-10 outline-none"
         aria-labelledby="dev-onboarding-title"
         data-dev-onboarding={state().stage}
       >
@@ -238,7 +270,12 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
               Skip setup
             </Button>
           </div>
-          <Heading size="page" id="dev-onboarding-title">
+          <Heading
+            size="page"
+            id="dev-onboarding-title"
+            tabindex={-1}
+            ref={(element) => (title = element)}
+          >
             {TITLES[state().stage]}
           </Heading>
           <Switch>
@@ -264,6 +301,12 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
                   advance('done')
                 }}
               />
+            </Match>
+            {/* These read each chosen machine as they open, so a reload waits for the list. */}
+            <Match
+              when={!targets() && (state().stage === 'execution' || state().stage === 'agents')}
+            >
+              <LoadingSkeleton label="Finding your machines" count={2} />
             </Match>
             <Match when={state().stage === 'execution'}>
               <ExecutionStage

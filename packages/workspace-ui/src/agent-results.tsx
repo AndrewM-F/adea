@@ -29,7 +29,7 @@ import {
 } from '@adea-ai/ui/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { ChevronDown, ChevronRight, Search } from '@lucide/solid'
-import { For, Show, createEffect, createMemo, createSignal, untrack } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js'
 
 import { ResultRow } from './agent-result-row'
 import {
@@ -45,6 +45,7 @@ import {
   type ResultGroup,
   type ResultsAgent,
 } from './agent-results-model'
+import { keepFocus } from './keep-focus'
 import { visibleInterval } from './visible-interval'
 
 /** The reads Results makes, all through the viewer's own authorized client. */
@@ -299,6 +300,20 @@ export function AgentResults(props: {
   const filtering = () =>
     query().trim() !== '' || shownGroup() !== 'all' || shownProject() !== ALL_PROJECTS
 
+  // Show older goes with the last page: the keyboard goes to the last result shown.
+  let root: HTMLDivElement | undefined
+  onSettled(() =>
+    root
+      ? keepFocus(root, () =>
+          [
+            ...(root?.querySelectorAll<HTMLElement>(
+              '[data-result-key] a, [data-result-key] button:not(:disabled)'
+            ) ?? []),
+          ].at(-1)
+        )
+      : undefined
+  )
+
   const empty = () => {
     if (!props.agent) return 'Open a conversation to see its agent’s results.'
     if (failed()) return 'Results are not available right now.'
@@ -307,7 +322,18 @@ export function AgentResults(props: {
   }
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col" data-agent-results="">
+    <div
+      ref={(element) => (root = element)}
+      class="flex min-h-0 flex-1 flex-col"
+      data-agent-results=""
+    >
+      <span class="sr-only" role="status" data-result-filter-result="">
+        {filtering() && results()
+          ? shown().length > 0
+            ? `${shown().length} of ${results()!.length} results`
+            : 'No results match'
+          : ''}
+      </span>
       <Show when={props.agent && (results()?.length ?? 0) > 0}>
         <div class="flex flex-col gap-2 px-3 pb-2">
           <div class="flex min-w-0 flex-wrap items-center gap-2">

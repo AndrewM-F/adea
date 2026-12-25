@@ -177,6 +177,7 @@ export function ActivityPane(props: ActivityPaneProps) {
                         type="button"
                         variant="outline"
                         size="xs"
+                        aria-label={`Stop ${row.agent}`}
                         disabled={busy() || generationFor(row.runtimeSessionId) === undefined}
                         title={
                           generationFor(row.runtimeSessionId) === undefined

@@ -146,6 +146,10 @@ function useWindowWidth() {
   return width
 }
 
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+
 /** Scenes whose failed download was already told, so an offline launch says it once. */
 const toldScenes = new Set<string>()
 
@@ -161,6 +165,8 @@ function HomePicture(props: { src: string; picking: boolean }) {
   // Drawn once per scene: Home keys it by `src`.
   const src = untrack(() => props.src)
   const scene = homeCatalog.find((entry) => entry.src === src)
+  // A scene's loop never ends, so with reduced motion its still is the whole picture.
+  const still = scene !== undefined && prefersReducedMotion()
   const retry = () => {
     if (untrack(load) === undefined) setLoad((loads += 1))
   }
@@ -182,9 +188,9 @@ function HomePicture(props: { src: string; picking: boolean }) {
   return (
     <>
       <Show keyed when={load()}>
-        <img alt="" class="size-full object-cover" onError={fail} src={src} />
+        <img alt="" class="size-full object-cover" onError={fail} src={still ? scene.still : src} />
       </Show>
-      <Show when={scene}>
+      <Show when={!still && scene}>
         <img alt="" class="absolute inset-0 -z-10 size-full object-cover" src={scene?.still} />
       </Show>
     </>
@@ -371,6 +377,7 @@ export function HomeView(props: HomeViewProps) {
   const [editingFocus, setEditingFocus] = createSignal(false)
   const focusSet = () => !editingFocus() && Boolean(focusText().trim())
   let focusInput: HTMLInputElement | undefined
+  let focusEdit: HTMLButtonElement | undefined
   const commitFocus = () => {
     const text = focusText().trim()
     setFocusText(text)
@@ -434,7 +441,7 @@ export function HomeView(props: HomeViewProps) {
     if (bg.kind !== 'color') return undefined
     return !bg.custom && bg.swatch === 'bg-background' ? 'theme' : 'color'
   }
-  const [homeRoot, setHomeRoot] = createSignal<HTMLDivElement>()
+  const [homeRoot, setHomeRoot] = createSignal<HTMLElement>()
   createEffect(
     () => ({ element: homeRoot(), color: ground() }),
     ({ element, color }) => {
@@ -516,6 +523,16 @@ export function HomeView(props: HomeViewProps) {
     endDrag()
   }
   const [announcement, setAnnouncement] = createSignal('')
+  /** Where a moved card is now. The place also makes each move a new message: a repeated one is silent. */
+  const moveAnnouncement = (id: HomeWidgetId, layout: HomeColumns) => {
+    const drawn = homeDisplayColumns(layout, count()).map((ids) => ids.filter(shown))
+    const column = drawn.findIndex((ids) => ids.includes(id))
+    const ids = drawn[column] ?? []
+    const place = `position ${ids.indexOf(id) + 1} of ${ids.length}`
+    return drawn.length > 1
+      ? `${titleOf(id)} moved to column ${column + 1} of ${drawn.length}, ${place}.`
+      : `${titleOf(id)} moved to ${place}.`
+  }
   const setLayout = (layout: HomeColumns) =>
     update(
       layout.length === 3
@@ -606,7 +623,7 @@ export function HomeView(props: HomeViewProps) {
       const next = stepHomeWidget(placed(), id, direction, shown, count() === 1)
       if (next === placed()) return
       setLayout(next)
-      setAnnouncement(`${titleOf(id)} moved.`)
+      setAnnouncement(moveAnnouncement(id, next))
       requestAnimationFrame(() =>
         document.querySelector<HTMLElement>(`button[aria-label="Move ${titleOf(id)}"]`)?.focus()
       )
@@ -674,7 +691,8 @@ export function HomeView(props: HomeViewProps) {
 
   return (
     <HomeSettingsProvider value={{ settings, update }}>
-      <div
+      <main
+        aria-label="Home"
         ref={setHomeRoot}
         data-home-ground={groundKind()}
         class={cn(
@@ -702,7 +720,8 @@ export function HomeView(props: HomeViewProps) {
           <ActionButton
             variant="ghost"
             size="icon-sm"
-            aria-label={focusMode() ? 'Show widgets' : 'Focus'}
+            // One name for both states: `aria-pressed` says whether it is on.
+            aria-label="Focus"
             aria-pressed={focusMode() ? 'true' : 'false'}
             tooltip={focusMode() ? 'Show widgets' : 'Focus'}
             onClick={() => setFocusMode((value) => !value)}
@@ -786,6 +805,10 @@ export function HomeView(props: HomeViewProps) {
                           if (event.key === 'Enter' && !event.isComposing) {
                             event.preventDefault()
                             commitFocus()
+                            // The text takes the field's place, so keyboard focus moves to its Edit.
+                            requestAnimationFrame(() => {
+                              if (focusSet()) focusEdit?.focus()
+                            })
                           }
                         }}
                         onBlur={() => {
@@ -809,6 +832,7 @@ export function HomeView(props: HomeViewProps) {
                       </span>
                       <span class="flex shrink-0 items-center opacity-60 transition-opacity group-hover/focus:opacity-100 focus-within:opacity-100">
                         <ActionButton
+                          ref={(element: HTMLButtonElement) => (focusEdit = element)}
                           variant="ghost"
                           size="icon-xs"
                           aria-label="Edit focus"
@@ -843,7 +867,7 @@ export function HomeView(props: HomeViewProps) {
           </Show>
           <Show
             when={!focusMode()}
-            fallback={<p class="mt-6 text-sm opacity-80">Approvals still notify you.</p>}
+            fallback={<p class="mt-6 text-sm">Approvals still notify you.</p>}
           >
             <div
               ref={setGrid}
@@ -939,7 +963,7 @@ export function HomeView(props: HomeViewProps) {
             />
           </Loading>
         </Show>
-      </div>
+      </main>
     </HomeSettingsProvider>
   )
 }

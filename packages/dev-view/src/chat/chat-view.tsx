@@ -87,6 +87,7 @@ import {
 } from './model/terminal-run'
 import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from './model/usage'
 import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
+import { createFocusKeeper } from '../focus-return'
 import { keepEqual } from '../source-control-app/model/keep-equal'
 import { tuiBridge } from '../terminal/tui-bridge'
 import { createTuiConversation } from './tui-conversation'
@@ -1196,8 +1197,23 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     { key: `chat-session-state-${noticeKey}`, tone: 'warning' }
   )
 
+  // Reconnect transcript and Start again go once they have worked: the message box, or what is left
+  // of the header, takes their focus.
+  let chat: HTMLElement | undefined
+  const place = createFocusKeeper(() =>
+    (
+      chat?.querySelector<HTMLElement>('[data-chat-composer] textarea:not(:disabled)') ??
+      chat?.querySelector('button')
+    )?.focus()
+  )
+  createEffect(() => [streamError(), needsReconnect(), endedRun(), canRestart()], place.settle)
+
   return (
     <Chat
+      ref={(element: HTMLElement) => {
+        chat = element
+        place.watch(element)
+      }}
       data-dev-chat=""
       aria-label={`Conversation ${conversation().title}`}
       header={
@@ -1239,7 +1255,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={restarting() || handingOff()}
+                    disabled={handingOff()}
+                    // Not disabled by its own press, which would drop the focus it holds.
+                    aria-disabled={restarting() ? 'true' : undefined}
                     onClick={() => void restart()}
                   >
                     <Show when={restarting()}>

@@ -972,23 +972,8 @@
   }
 }
 
-/* A pane without focus is dimmed; the focused one keeps full strength and its accent border. */
-.dev-center-panes [data-slot='split-layout'] > section[data-pane-id] > *,
-.dev-floating-pane > * {
-  transition: opacity 120ms ease;
-}
-
-.dev-center-panes [data-slot='split-layout'] > section[data-pane-id]:not([data-focused]) > *,
-.dev-floating-pane:not([data-focused]) > * {
-  opacity: 0.55;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dev-center-panes [data-slot='split-layout'] > section[data-pane-id] > *,
-  .dev-floating-pane > * {
-    transition: none;
-  }
-}
+/* A pane without focus keeps full strength: people read one pane while they type in another, and
+   any fade takes the themes' muted text under 4.5:1. The accent border marks the focused one. */
 
 /* Zoom Pane: the zoomed pane covers the whole center. The others stay mounted underneath, so
    their terminals keep their size, stream and scrollback. */

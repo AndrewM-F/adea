@@ -2,6 +2,8 @@
 // grant the Control Plane keeps and checks when an action is admitted. An approval's Always allow
 // adds one here; Add rule makes one by hand; each can be edited or removed. Below them, what always
 // asks whatever the rules say. Shown only where the workspace's client can reach the rules.
+import { focusWithAttentionOnMount } from './focus-attention'
+import { focusWhenDrawn, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { AgentSummary } from '@adea-ai/types'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -49,7 +51,9 @@ export function AgentRulesSection(props: {
   const [available, setAvailable] = createSignal<boolean>()
   const [rules, setRules] = createSignal<readonly OctyRule[]>()
   const [editing, setEditing] = createSignal<Editing>()
-  const [busy, setBusy] = createSignal(false)
+  const [busy, markBusy] = createSignal(false)
+  let addButton: HTMLButtonElement | undefined
+  const setBusy = keepFocusWhile(markBusy, () => addButton)
   const [notice, setNotice] = createSignal<string>()
   createNoticeToast(() => notice(), { key: 'agent-rules' })
   let alive = true
@@ -136,6 +140,16 @@ export function AgentRulesSection(props: {
         if (served) void load()
       })
   })
+  /** Closes the form and returns to the button that opened it. */
+  const stopEditing = (ruleId: string | undefined) => {
+    setEditing(undefined)
+    focusWhenDrawn(
+      () =>
+        (ruleId
+          ? document.querySelector<HTMLElement>(`[data-rule-edit="${CSS.escape(ruleId)}"]`)
+          : null) ?? addButton
+    )
+  }
   const save = async () => {
     const current = editing()
     if (!current || busy()) return
@@ -161,7 +175,7 @@ export function AgentRulesSection(props: {
           : props.service.grant(owner(), draft),
       'The rule could not be saved. Try again.'
     )
-    if (done && alive) setEditing(undefined)
+    if (done && alive) stopEditing(current.ruleId)
   }
   const field = (key: keyof OctyRuleDraft) => (event: { currentTarget: HTMLInputElement }) =>
     setEditing((current) =>
@@ -177,6 +191,7 @@ export function AgentRulesSection(props: {
             Rules · what {props.agent.name} may do without asking
           </h3>
           <Button
+            ref={(element) => (addButton = element)}
             type="button"
             variant="outline"
             size="sm"
@@ -222,6 +237,7 @@ export function AgentRulesSection(props: {
                             variant="ghost"
                             size="icon-xs"
                             aria-label={`Edit rule: ${rule.label}`}
+                            data-rule-edit={rule.ruleId}
                             tooltip="Edit rule"
                             disabled={busy() || editing() !== undefined}
                             onClick={() =>
@@ -284,6 +300,7 @@ export function AgentRulesSection(props: {
               <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
                 <FormField label="Tool">
                   <Input
+                    ref={current().ruleId ? undefined : focusWithAttentionOnMount}
                     value={current().draft.tool}
                     disabled={current().ruleId !== undefined}
                     placeholder="gitlab"
@@ -300,6 +317,7 @@ export function AgentRulesSection(props: {
                 </FormField>
                 <FormField label="Scope">
                   <Input
+                    ref={current().ruleId ? focusWithAttentionOnMount : undefined}
                     value={current().draft.scope}
                     placeholder="project:adea"
                     onInput={field('scope')}
@@ -322,7 +340,7 @@ export function AgentRulesSection(props: {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => setEditing(undefined)}
+                  onClick={() => stopEditing(current().ruleId)}
                 >
                   Cancel
                 </Button>

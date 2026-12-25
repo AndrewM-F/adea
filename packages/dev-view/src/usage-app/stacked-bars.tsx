@@ -191,6 +191,31 @@ export function StackedBars(props: {
           </For>
         </svg>
       </div>
+      {/* The bars' numbers: the picture gives a period's total only to the pointer. */}
+      <div class="sr-only">
+        <table aria-label={props.summary}>
+          <thead>
+            <tr>
+              <th scope="col">Period</th>
+              <For each={props.series}>{(entry) => <th scope="col">{entry.label}</th>}</For>
+              <th scope="col">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={props.labels}>
+              {(label, index) => (
+                <tr>
+                  <th scope="row">{label}</th>
+                  <For each={props.series}>
+                    {(entry) => <td>{props.format(entry.data[index()] ?? 0)}</td>}
+                  </For>
+                  <td>{props.format(totals()[index()] ?? 0)}</td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </div>
       <figcaption class="dev-usage__legend">
         <For each={props.series}>
           {(entry) => (

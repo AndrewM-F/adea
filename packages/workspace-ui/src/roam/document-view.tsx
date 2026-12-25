@@ -428,7 +428,7 @@ function CommentPanel(props: {
                   size="icon-xs"
                   class="shrink-0"
                   tooltip="Remove comment"
-                  aria-label="Remove comment"
+                  aria-label={`Remove comment: ${draft().text.slice(0, 80)}`}
                   disabled={sending()}
                   onClick={() => props.onRemove(draft().id)}
                 >

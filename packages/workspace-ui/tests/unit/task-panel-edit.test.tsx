@@ -273,6 +273,15 @@ test('a large board lists the linked task first and a page of the others', async
   expect(rows()).toEqual(['Other 250'])
 })
 
+test('the keyboard stays on the task’s actions when the one used is replaced', async () => {
+  const panel = await openPanel(task({ lifecycleState: 'created' }))
+  button('Start')!.focus()
+  button('Start')!.click()
+  await panel.update(task({ lifecycleState: 'queued' }))
+  expect(button('Start')).toBeUndefined()
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Task actions')
+})
+
 test('Reopen puts a resolved task back in the state it left', async () => {
   const moves: string[] = []
   const panel = await openPanel(task({ lifecycleState: 'completed' }), {

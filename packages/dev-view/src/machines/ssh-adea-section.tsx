@@ -3,6 +3,7 @@
  * there yet, and once it is, its state with Start, Restart, Stop, Update and Logs, all over the
  * machine's SSH connection (dev.machine.adeaService). The SSH link is kept for exactly this.
  */
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type {
   MachineAdeaAction,
   MachineAdeaService,
@@ -40,7 +41,8 @@ export function createSshAdeaController(
 ) {
   const fences = createDevUtilityFenceSource(() => readContext())
   const [service, setService] = createSignal<MachineAdeaService>()
-  const [busy, setBusy] = createCurrentSignal<MachineAdeaAction | undefined>(undefined)
+  const [busy, markBusy] = createCurrentSignal<MachineAdeaAction | undefined>(undefined)
+  const setBusy = keepFocusWhile(markBusy)
   const [error, setError] = createSignal<string>()
   const [logs, setLogs] = createSignal<readonly string[]>()
 

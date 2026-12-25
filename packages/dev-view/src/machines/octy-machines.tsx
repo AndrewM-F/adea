@@ -8,6 +8,7 @@
  * here, never wider. Every other machine keeps its own: it is read here, and changed on that
  * machine, whose person is also asked the first time Octy reaches it.
  */
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type {
   Machine,
   MachineControlGrant,
@@ -93,7 +94,8 @@ export function createOctyMachinesController(
   const fences = createDevUtilityFenceSource(() => readContext())
   onCleanup(() => fences.dispose())
   const [tick, setTick] = createSignal(0)
-  const [busy, setBusy] = createCurrentSignal(false)
+  const [busy, markBusy] = createCurrentSignal(false)
+  const setBusy = keepFocusWhile(markBusy)
   const [error, setError] = createSignal<string | undefined>()
   const key = () => {
     const current = readContext()

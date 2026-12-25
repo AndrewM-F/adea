@@ -4,6 +4,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { clearRecordedToasts } = await import('./toast-recorder')
+const { until } = await import('./until')
 
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
@@ -673,4 +674,76 @@ const skippedBrief = (connected: boolean) =>
 test('a brief skipped for want of a connected app says so', () => {
   expect(skippedBrief(false)).toBe('Skipped · no apps are connected')
   expect(skippedBrief(true)).toBe('Quiet · nothing changed')
+})
+
+// ---- Keyboard and names ---------------------------------------------------------------------------
+
+test('the keyboard follows from the list to an automation, its editor and back', async () => {
+  const { container, button } = mount(service())
+  await settle()
+  const row = () => container.querySelector<HTMLButtonElement>('[data-automation-row]')!
+  row().focus()
+  row().click()
+  await settle()
+  const heading = () => container.querySelector('[data-automation-heading]')
+  expect(heading()).not.toBeNull()
+  expect(document.activeElement).toBe(heading())
+  const edit = container.querySelector<HTMLButtonElement>('[aria-label="Edit automation"]')!
+  edit.focus()
+  edit.click()
+  await until(
+    () => document.activeElement?.getAttribute('aria-label') === 'Automation name',
+    'focus in the editor'
+  )
+  button('Cancel')!.focus()
+  button('Cancel')!.click()
+  await settle()
+  expect(document.activeElement).toBe(heading())
+  const back = container.querySelector<HTMLButtonElement>('[aria-label="Back to automations"]')!
+  back.focus()
+  back.click()
+  await settle()
+  expect(document.activeElement).toBe(row())
+})
+
+test('an automation restored on load does not take the keyboard', async () => {
+  const first = mount(service())
+  await settle()
+  first.container.querySelector<HTMLButtonElement>('[data-automation-row]')!.click()
+  await settle()
+  dispose?.()
+  document.body.innerHTML = ''
+  const { container } = mount(service())
+  await settle()
+  expect(container.querySelector('[data-automation-heading]')).not.toBeNull()
+  expect(document.activeElement).toBe(document.body)
+})
+
+test('a run’s link is named with its time as well as its outcome', async () => {
+  const { container } = mount(
+    service({
+      runs: async () => [
+        run({
+          steps: [
+            {
+              stepId: 'list',
+              kind: 'agent',
+              state: 'succeeded',
+              attempts: 1,
+              outputReference: 'task:tsk_42',
+            },
+          ],
+        }),
+      ],
+    }),
+    {},
+    { onOpenTask: () => undefined }
+  )
+  await settle()
+  container.querySelector<HTMLButtonElement>('[data-automation-row]')!.click()
+  await settle()
+  const link = container.querySelector('[data-run-link="task"]')!
+  const time = link.querySelector('.tabular-nums')!.textContent!
+  expect(time).not.toBe('')
+  expect(link.getAttribute('aria-label')).toStartWith(time)
 })

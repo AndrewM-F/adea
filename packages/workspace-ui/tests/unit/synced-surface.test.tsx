@@ -419,13 +419,19 @@ describe('Synced section', () => {
     await waitFor(() => text().includes('Sync is off'), 'the off note')
     expect(text()).toContain('Turn on Sync in Settings')
     expect(text()).not.toContain('Could not read the log')
-    // Nothing to list, so the section's own empty state says why and offers Try again.
+    // Nothing to list, so the section's own empty state says why and opens the Sync settings.
     const note = document.querySelector<HTMLElement>('[data-synced-unavailable]')!
     expect(note.getAttribute('data-slot')).toBe('empty')
-    expect(note.querySelector('button')?.textContent).toBe('Try again')
+    expect(note.querySelector('button')?.textContent).toBe('Open settings')
+    button('Open settings')!.click()
+    expect(window.location.hash).toBe('#settings/device-sync')
+    window.location.hash = ''
     reason = 'starting'
-    button('Try again')!.click()
+    button('Refresh')!.click()
     await waitFor(() => text().includes('Sync is starting'), 'the starting note')
+    expect(document.querySelector('[data-synced-unavailable] button')?.textContent).toBe(
+      'Try again'
+    )
   })
 
   test('an empty tab says what will appear there', async () => {

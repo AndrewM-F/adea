@@ -167,7 +167,10 @@ asserted by the renderer, so the "renderer never self-asserts a scope" rule
 holds with no account in the picture; a command naming any other scope is
 refused `channel_unauthorized` exactly as before. The guest scope is never
 rotated or deleted: projects, sessions, worktrees, and history keyed to it
-survive restarts and every sign-in/sign-out cycle.
+survive restarts and every sign-in/sign-out cycle. `local-copy.json` beside it
+holds the same record and stands in when `local.json` is damaged. A damaged
+binding, membership or selection file is set aside (`.corrupt-<time>`) and the
+shell starts without it; the next selection proves it again.
 
 Cloud sign-in supersedes the guest scope until sign-out. `desktop_identity_bind`
 keeps its full cloud verification (credential liveness, workspace membership,
@@ -322,7 +325,9 @@ session is refused `unauthenticated`.
   The listing is authoritative: the workspace must appear in it, otherwise the
   call is refused `unauthorized` (403). A cloud refusal of the credential
   (`unauthenticated`, malformed listing) also forgets that credential's cached
-  memberships.
+  memberships. A web page in place of an answer comes from the network in between
+  (a hotel's or an office's sign-in page), so it counts as unreachable whatever its
+  status; each request also ends as unreachable after 15 seconds.
 - **Membership cache.** Every workspace in a verified listing is cached owner-
   only at `dev-runtime/identity/memberships.json`, keyed by a SHA-256 digest of
   the credential (the credential itself is never written), with an expiry of
@@ -330,7 +335,7 @@ session is refused `unauthenticated`.
   `maxCachedMemberships` = 256 entries). A fresh listing replaces the
   credential's entries, so a removed membership stops admitting selection at
   the next online check.
-- **Offline.** Only when the cloud is unreachable (network failure,
+- **Offline.** Only when the cloud is unreachable (network failure, a web page,
   `unavailable`) does the shell consult the cache: an unexpired entry for the
   same credential digest and workspace admits the selection; anything else is
   refused `workspace_unavailable` (503, retryable). Offline switching is
@@ -476,6 +481,10 @@ callback returns to the app that started it even when an installed Adea, which a
 accepts exactly these two targets, binds the issued code to the one requested, and refuses an
 exchange whose `redirect_uri` differs. A release build always uses `adea://`.
 
+An authorize request may carry one extra parameter, Better Auth's `error` for a verification link
+that no longer works (`TOKEN_EXPIRED`, `INVALID_TOKEN`, `USER_NOT_FOUND`): the route ignores it and
+the sign-in page says so, so a late link continues the same attempt. Any other parameter is refused.
+
 The completion page also shows the validated return link in a read-only field, for `adea login`
 on a machine without a desktop, which finishes the same handoff by pasting it (see
 [the `adea` CLI](./adea-cli.md)). The link carries only the one-time code; it is useless without
@@ -559,7 +568,13 @@ keyring.
   machine's Pi device manager once the store has it (`desktop-session-writes.ts`), so its relay
   rounds present the rotated credential at once; Adea refuses the retired one.
 - A startup restore that cannot check the saved sign-in (offline, or the vault did not answer
-  within its startup timeout) keeps it and checks again after 3, 10, 30 and 60 seconds.
+  within its startup timeout) keeps it and checks again after 3, 10, 30 and 60 seconds, then each
+  minute and as soon as the computer reports a connection, for as long as the window is open. A
+  workspace that did not open behind the local one is tried again the same way.
+- Finishing a sign-in gives the code exchange 30 seconds; after that it ends as an unreachable
+  server does, with a toast and Sign in.
+- A window opening its cloud workspace gives each request 15 seconds; a connection that hangs then
+  opens the local workspace, like one that fails.
 - Network failure produces an explicit offline state. Stale credentials are not
   treated as authorization for cloud work.
 - A saved session is cleared only when Adea refuses it for good: a 401 whose body names a refusal
@@ -575,6 +590,8 @@ keyring.
   credential is derived from the retired one with the server's `AUTH_SECRET`, so the same refresh
   gets the same answer and nothing rotates. After that window, or once the new credential has
   itself been refreshed, the retired one is refused as `superseded`.
+- Sign-out clears the saved sign-in first, then asks Adea to end the session and waits at most five
+  seconds for the answer, so an unreachable service never holds it up.
 - Resetting the account password ends every desktop session of the account and its unused
   authorization codes, together with the web sessions. Each desktop is refused as `revoked`.
 - Sign-out and user-session revocation do **not** delete or revoke the separate

@@ -19,7 +19,13 @@ import {
   predictedShift,
   scrollLimit,
 } from '../src/browser/browser-scroll-prediction'
-import { installLabel, connectingSpinnerLabel, pageTakesKey } from '../src/browser/browser-viewport'
+import {
+  LEAVE_PAGE_MS,
+  connectingSpinnerLabel,
+  createPageExit,
+  installLabel,
+  pageTakesKey,
+} from '../src/browser/browser-viewport'
 import { controlMessage } from '../src/browser/browser-viewport-stream'
 
 const move = (x: number, y: number, b = 0): PaneInputEvent => ({ t: 'move', x, y, b, m: 0 })
@@ -377,5 +383,26 @@ describe('keys the page takes while the canvas is focused', () => {
     expect(pageTakesKey(keyEvent('w', { metaKey: true }), true)).toBe(false)
     expect(pageTakesKey(keyEvent('t', { ctrlKey: true }), false)).toBe(false)
     expect(pageTakesKey(keyEvent('Dead'), true)).toBe(false)
+  })
+
+  // The page takes Tab, so without a way out the keyboard is trapped in it (WCAG 2.1.2).
+  test("Escape, then Tab, leaves the page; every other Tab is the page's", () => {
+    let now = 1000
+    const leaves = createPageExit(() => now)
+    expect(leaves(keyEvent('Tab'))).toBe(false)
+    expect(leaves(keyEvent('Escape'))).toBe(false)
+    expect(leaves(keyEvent('Tab'))).toBe(true)
+    // Once only, and Shift+Tab leaves backwards.
+    expect(leaves(keyEvent('Tab'))).toBe(false)
+    leaves(keyEvent('Escape'))
+    leaves(keyEvent('Shift', { shiftKey: true }))
+    expect(leaves(keyEvent('Tab', { shiftKey: true }))).toBe(true)
+    // A key in between, or too long a wait, gives Tab back to the page.
+    leaves(keyEvent('Escape'))
+    leaves(keyEvent('a'))
+    expect(leaves(keyEvent('Tab'))).toBe(false)
+    leaves(keyEvent('Escape'))
+    now += LEAVE_PAGE_MS + 1
+    expect(leaves(keyEvent('Tab'))).toBe(false)
   })
 })

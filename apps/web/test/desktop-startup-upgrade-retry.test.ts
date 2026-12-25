@@ -69,3 +69,24 @@ test('a sign-out during the backoff stops the retry before it opens again', asyn
   })
   expect(opens).toBe(1)
 })
+
+test('a cloud open that kept failing is tried again once the connection is back', async () => {
+  let opens = 0
+  let online = false
+  let reconnects = 0
+  await openRestoredWithRetry({
+    open: async () => {
+      opens++
+    },
+    stillLocal: () => !online,
+    isCurrent: () => true,
+    delaysMs: [1, 2],
+    wait: noWait,
+    reconnected: async () => {
+      reconnects++
+      online = reconnects === 3
+    },
+  })
+  expect(reconnects).toBe(3)
+  expect(opens).toBe(5)
+})

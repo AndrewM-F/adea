@@ -3,12 +3,25 @@
 // (`onAddStarted`), the picker closes the moment a folder is picked, the workspace project is
 // created beside the bind (never before it), and a folder a removed project still held on this
 // device is freed and bound to the new project instead of leaving it without a folder.
-import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record them instead of mounting a toaster.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const warnings: string[] = []
+void mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    warning: (title: string, options?: { description?: string }) =>
+      warnings.push(`${title}: ${options?.description}`),
+  },
+}))
 
 const { render } = await import('@solidjs/web')
 const { ProjectPicker } = await import('../src/sidebar/project-picker')
@@ -24,6 +37,7 @@ afterEach(() => {
 type Started = import('../src/sidebar/project-picker').ProjectAddStarted
 
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -76,6 +90,16 @@ function fakeRuntime(options: { holdImport?: boolean; refuseFirstImport?: boolea
         } as DevReply
       return { ...base, ok: true, value: { id: body.projectId } } as DevReply
     }
+    if (command.operation === 'dev.project.createNew')
+      return {
+        ...base,
+        ok: true,
+        value: {
+          project: { id: body.projectId },
+          workspaceRoot: '/Users/me/Adea/Projects/first',
+          commitError: 'Git has no name or email on this machine.',
+        },
+      } as DevReply
     return { ...base, ok: true, value: { items: [], entries: [], parentPath: '/' } } as DevReply
   }
   return { calls, execute, releaseImport: () => gate.resolve() }
@@ -124,6 +148,11 @@ async function pickWithFinder(
   for (let tick = 0; tick < 4; tick += 1) await settle()
   return { started, closed, dispose }
 }
+
+const item = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+    option.textContent?.includes(name)
+  )!
 
 describe('Project picker, instant add', () => {
   test('the picker closes and hands the project over before the runtime import answers', async () => {
@@ -198,6 +227,25 @@ describe('Project picker, instant add', () => {
       message: 'Could not add site: That folder is already the project Site.',
     })
     expect(runtime.calls).toEqual(['authorize:/Users/me/Code/site', 'import:root-1'])
+    picker.dispose()
+  })
+
+  // A person who never set up Git has no name to commit under, and every worktree session then
+  // needs that commit. Only a screen reader was told.
+  test('a new project Git could not commit in says why', async () => {
+    const picker = await pickWithFinder(fakeRuntime())
+    item('New project').click()
+    await settle()
+    const input = document.querySelector<HTMLInputElement>('input')!
+    input.value = 'First'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    item('First').click()
+    await settle()
+    expect((await picker.started.at(-1)!.bound).ok).toBe(true)
+    expect(warnings).toEqual([
+      'Created First without a first commit: Git has no name or email on this machine.',
+    ])
     picker.dispose()
   })
 })

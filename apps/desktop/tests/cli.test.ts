@@ -457,6 +457,21 @@ describe('sign-in by pasted return link', () => {
     ).toBe('refused')
     expect(liveCliSession(store)).toEqual(SESSION)
   })
+
+  test('a server that cannot answer a refresh is an outage, not a refusal', async () => {
+    const store = createInMemoryVaultKeyStore()
+    saveCliSession(store, SESSION)
+    for (const status of [408, 429, 500, 503]) {
+      const failing = createCliSessionBroker(
+        'https://adea.example',
+        (async () => new Response(null, { status })) as unknown as typeof fetch
+      )
+      expect(
+        await refreshCliSession({ cloudOrigin: 'https://adea.example', store, broker: failing })
+      ).toBe('offline')
+    }
+    expect(liveCliSession(store)).toEqual(SESSION)
+  })
 })
 
 describe('operator approval of relay sessions', () => {

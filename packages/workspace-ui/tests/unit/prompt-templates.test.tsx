@@ -181,3 +181,31 @@ test('Settings lists the templates to edit, reorder and delete', async () => {
   await settle()
   expect(document.body.textContent).toContain('No templates yet.')
 })
+
+const said = () => document.querySelector('[role="status"]')!.textContent
+
+test('editing, moving and deleting a template keep keyboard focus and say what changed', async () => {
+  for (const title of ['Standup', 'Triage']) addPromptTemplate({ title, prompt: title })
+  dispose = render(() => <PromptTemplatesSettings />, document.body)
+  await settle()
+  const press = async (name: string) => {
+    button(name)!.focus()
+    button(name)!.click()
+    await settle()
+  }
+  await press('Move Triage up')
+  expect(said()).toContain('Triage')
+  expect(said()).toContain('1 of 2')
+  await press('Edit Standup')
+  const dialog = document.querySelector('[role="dialog"]')!
+  type(dialog.querySelector<HTMLInputElement>('#prompt-template-title')!, 'Daily')
+  dialog.querySelector('form')!.requestSubmit()
+  await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  expect(document.activeElement).toBe(button('Edit Daily')!)
+  await press('Delete Triage')
+  expect(said()).toContain('Triage')
+  expect(document.activeElement).toBe(button('Delete Daily')!)
+  await press('Delete Daily')
+  expect(document.activeElement).toBe(button('Add template')!)
+})

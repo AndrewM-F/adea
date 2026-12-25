@@ -233,6 +233,7 @@ export function createMachineHarnessesController(input: {
   const [selected, setSelected] = createCurrentSignal<FolderHostId>(LOCAL_FOLDER_HOST_ID)
   const sequence = new Map<string, number>()
   const installers = new Map<string, HarnessInstallController>()
+  let signIns = 0
 
   const viewOf = (machineId: FolderHostId) => views()[machineId] ?? emptyView(machineId)
   const patch = (machineId: FolderHostId, change: Partial<MachineHarnessView>) =>
@@ -454,16 +455,25 @@ export function createMachineHarnessesController(input: {
       const target = viewOf(machineId).target
       if (target?.kind !== 'ready' || !target.local || !SIGN_IN_HARNESSES.has(harnessId))
         return Promise.resolve()
+      // Pressing it again starts over: the host ends the sign-in left open in the browser, and
+      // that one's outcome is no longer the person's.
+      const attempt = ++signIns
       patch(machineId, { signingIn: harnessId })
       return act(
         machineId,
         async (ready) => {
-          await run(execute, devOperationMetadataFor_dev_harness_signIn, ready.scope, {
-            harnessId,
-          })
+          try {
+            await run(execute, devOperationMetadataFor_dev_harness_signIn, ready.scope, {
+              harnessId,
+            })
+          } catch (error) {
+            if (attempt === signIns) throw error
+          }
         },
         'The sign-in did not complete.'
-      ).finally(() => clear(machineId, 'signingIn'))
+      ).finally(() => {
+        if (attempt === signIns) clear(machineId, 'signingIn')
+      })
     },
   }
 }

@@ -6,7 +6,7 @@
 // revalidates the bookmark and the target identity immediately before the side
 // effect: no string-prefix authorization, no ambient absolute paths, symlinked
 // spellings rejected, and identity drift marked stale instead of trusted.
-import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import {
   DevAuthorityError,
@@ -35,6 +35,17 @@ export function isHostAbsolutePath(
   if (platform === 'win32') return /^[a-zA-Z]:[\\/]/.test(value) || /^\\\\[^\\/]/.test(value)
   return value.startsWith('/')
 }
+
+const isPermissionError = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code === 'EACCES' || code === 'EPERM'
+}
+
+/** A folder this computer's own permissions keep ADEA out of, in words instead of an errno. */
+const unreadableRoot = (error: unknown): unknown =>
+  isPermissionError(error)
+    ? new DevAuthorityError('path_denied', 'ADEA does not have permission to read that folder')
+    : error
 
 export type FileIdentityValue = Readonly<{
   device?: string
@@ -372,12 +383,18 @@ export function createRootBookmarkAuthority(options: {
     ) {
       throw new DevAuthorityError('invalid_state', 'root bookmark requires an absolute host path')
     }
-    const presented = lstatSync(input.absolutePath, { throwIfNoEntry: false })
+    let presented: ReturnType<typeof lstatSync> | undefined
+    try {
+      presented = lstatSync(input.absolutePath, { throwIfNoEntry: false })
+    } catch (error) {
+      throw unreadableRoot(error)
+    }
     if (!presented) throw new DevAuthorityError('not_found', 'root path does not exist')
     let canonicalRoot: string
     try {
       canonicalRoot = realpathSync(input.absolutePath)
-    } catch {
+    } catch (error) {
+      if (isPermissionError(error)) throw unreadableRoot(error)
       throw new DevAuthorityError('not_found', 'root path does not resolve to a directory')
     }
     const canonical = statSync(canonicalRoot, { throwIfNoEntry: false })
@@ -385,6 +402,12 @@ export function createRootBookmarkAuthority(options: {
       throw new DevAuthorityError('not_found', 'root path does not resolve to a directory')
     if (!canonical.isDirectory()) {
       throw new DevAuthorityError('special_file_rejected', 'root path must be a directory')
+    }
+    // Refused here, so a folder nobody can read never becomes a project that opens to nothing.
+    try {
+      accessSync(canonicalRoot, constants.R_OK | constants.X_OK)
+    } catch (error) {
+      throw unreadableRoot(error)
     }
     const kind = lstatSync(join(canonicalRoot, '.git'), { throwIfNoEntry: false })
       ? 'repository'

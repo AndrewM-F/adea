@@ -108,15 +108,28 @@ export function openDesktopWindowOrToast(
   void open(target).catch((caught: unknown) => toast(desktopWindowOpenFailure(caught)))
 }
 
+/** What a folder button says when this Linux desktop has no file chooser. */
+export const FOLDER_CHOOSER_MISSING =
+  'No file chooser found. Type the path, or install zenity to browse.'
+
+const sayFolderChooserMissing = (message: string): void => {
+  void import('@adea-ai/app-ui/lib/notify').then(({ notifyError }) =>
+    notifyError(message, { key: 'folder-chooser-missing' })
+  )
+}
+
 /**
  * The shell's native folder picker (`desktop_folder_pick`). The shell owns the
  * native open panel and disables multiple selection, so the renderer receives
  * at most one absolute path. Resolves null when the user cancelled, the
  * command failed, or the running shell predates the command — the typed path
  * input remains the fallback in every one of those cases, and the picked path
- * still goes through the Dev Runtime's `dev.project.authorizeRoot`.
+ * still goes through the Dev Runtime's `dev.project.authorizeRoot`. A Linux
+ * desktop with no chooser to show says what to install, as a toast.
  */
-export async function pickDesktopFolder(): Promise<string | null> {
+export async function pickDesktopFolder(
+  onChooserMissing: (message: string) => void = sayFolderChooserMissing
+): Promise<string | null> {
   // The shell may not be able to answer at all: a fresh install whose bridge
   // injection has not landed yet, or the web lane, where there is no bridge. `invoke`
   // throws synchronously in that case, before it can return a promise for the catch to
@@ -124,8 +137,11 @@ export async function pickDesktopFolder(): Promise<string | null> {
   // contract: the picker fails closed to `null`, and the typed path stays the
   // fallback exactly as it does for a cancelled or failed pick.
   const result = await Promise.resolve()
-    .then(() => invoke<{ paths?: readonly string[] } | null>('desktop_folder_pick'))
+    .then(() =>
+      invoke<{ paths?: readonly string[]; chooserMissing?: boolean } | null>('desktop_folder_pick')
+    )
     .catch(() => null)
+  if (result?.chooserMissing === true) onChooserMissing(FOLDER_CHOOSER_MISSING)
   const path = result?.paths?.[0]
   return typeof path === 'string' && path !== '' ? path : null
 }

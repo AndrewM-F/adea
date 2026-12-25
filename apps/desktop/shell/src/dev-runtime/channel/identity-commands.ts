@@ -13,6 +13,7 @@
 // the request was already proven with the revoked channel's secret from the
 // trusted origin.
 import type { BridgeResult } from '../../commands'
+import { DevAuthorityError } from '../authority'
 import type { KeyringProblem } from '../vault'
 import type { WorkspaceCleanup } from '../../workspace-cleanup'
 import { ChannelRejection } from './rejection'
@@ -51,6 +52,18 @@ export type DevRuntimeStatus =
       /** On Linux, which piece of the system keyring is missing; a fixed value, never the store's text. */
       keyringProblem?: KeyringProblem
     }>
+  /** A local store the host needs is damaged, or was written by a newer Adea. It was kept as it is. */
+  | Readonly<{ status: 'unavailable'; reason: LocalDataProblem }>
+
+export type LocalDataProblem = 'corrupt_state' | 'unsupported_version'
+
+/** Why the host could not read its own data, or undefined when that is not what failed. */
+export function localDataProblem(error: unknown): LocalDataProblem | undefined {
+  return error instanceof DevAuthorityError &&
+    (error.code === 'corrupt_state' || error.code === 'unsupported_version')
+    ? error.code
+    : undefined
+}
 
 export type IdentityCommandSurface = Readonly<{
   handles(cmd: string): cmd is IdentityCommand

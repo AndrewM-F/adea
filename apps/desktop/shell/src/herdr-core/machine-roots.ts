@@ -16,9 +16,10 @@
 // still win that race. The local worktree service has no such window because it
 // holds file descriptors; over ssh there is nothing to hold.
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { readStateFile } from '../state-file'
 import { sshFolderHostId, type FolderHostId } from '../../../../../packages/types/src/machine-host'
 import { parseGitRemoteConfig } from '../../../../../packages/types/src/project-folders'
 import type { Machines } from './machines'
@@ -169,7 +170,7 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
   let roots: MachineRoot[] = []
   if (existsSync(input.storePath)) {
     try {
-      const parsed = JSON.parse(readFileSync(input.storePath, 'utf8')) as {
+      const parsed = readStateFile(input.storePath, {}) as {
         schemaVersion?: number
         roots?: Omit<MachineRoot, 'runtimeSessionId' | 'hostId'>[]
       }

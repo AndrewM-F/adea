@@ -140,6 +140,18 @@ function PanePlaceholder(props: { terminal: boolean; unavailable: boolean }) {
 
 export const paneName = (leaf: PaneLeaf) => (leaf.pane !== 'terminal' ? 'Editor' : 'Terminal')
 
+/** What a pane's header shows, in words: its title, its shell or window title, and its wait. */
+function paneHeaderText(leaf: PaneLeaf, props: DevLayoutViewProps): string {
+  const agent = leaf.pane === 'terminal' ? props.paneAgent?.(leaf) : undefined
+  return [
+    leaf.title ?? agent?.name ?? paneTitle(leaf),
+    agent && props.paneNeedsYou?.(leaf) ? 'Needs you' : undefined,
+    props.paneDetail?.(leaf),
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 function paneLabel(
   leaf: Accessor<PaneLeaf>,
   onRename?: (leafId: string) => void,
@@ -282,6 +294,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
             <FloatingPane
               leaf={leaf}
               label={`${paneName(leaf()).toLowerCase()} pane`}
+              name={paneHeaderText(leaf(), props)}
               focused={props.state.focusedLeafId === id}
               title={paneLabel(
                 leaf,

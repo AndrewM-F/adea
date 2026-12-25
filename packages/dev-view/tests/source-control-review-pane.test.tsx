@@ -210,6 +210,12 @@ const refusals = () =>
 const sendButton = (root: ParentNode) =>
   [...root.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Send')
 
+const focused = () => document.activeElement?.getAttribute('aria-label') ?? ''
+const press = (key: string) =>
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  )
+
 describe('review notes in the Source Control pane', () => {
   test('a note survives a remount, a refused send keeps it, and a send clears only it', async () => {
     let refuse = true
@@ -325,5 +331,36 @@ describe('review notes in the Source Control pane', () => {
     select.value = '2:s2'
     select.dispatchEvent(new Event('change', { bubbles: true }))
     await until(() => !isDisabled(send), 'Send review after a choice')
+  })
+
+  // Each control below leaves the page as it is used. Focus falling to the page sends a keyboard
+  // or screen-reader user back to its top.
+  test('focus stays with the note as its composer, editor and buttons come and go', async () => {
+    const { runtime } = fakeRuntime()
+    const { container } = mount(runtime)
+    const noteButton = 'Add a review note on hunk 1 of src/app.ts'
+    await addNoteOnHunk(container, 'Name the magic number')
+    expect(focused()).toBe(noteButton)
+
+    button(container, noteButton)!.click()
+    await until(() => focused().startsWith('Review note on'), 'focus in the composer')
+    press('Escape')
+    await until(() => focused() === noteButton, 'focus back on the note button')
+
+    const note = container.querySelector('[data-review-note]')!
+    note.querySelector<HTMLElement>('[aria-label^="Edit note on"]')!.click()
+    await until(() => document.activeElement?.tagName === 'TEXTAREA', 'focus in the note editor')
+    press('Escape')
+    await until(
+      () => document.activeElement?.tagName === 'BUTTON' && focused().startsWith('Edit note on'),
+      'focus back on Edit'
+    )
+    note.querySelector<HTMLElement>('[data-review-remove]')!.click()
+    await until(() => container.querySelector('[data-review-note]') === null, 'the note to go')
+    expect(focused()).not.toBe('')
+
+    button(container, 'Close diff')!.click()
+    await until(() => button(container, 'Close diff') === null, 'the diff to close')
+    expect(document.activeElement?.hasAttribute('data-sc-row')).toBe(true)
   })
 })

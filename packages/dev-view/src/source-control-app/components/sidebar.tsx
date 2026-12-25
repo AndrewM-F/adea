@@ -38,6 +38,7 @@ import { CloudDownload, Eye, EyeOff, FolderGit2, GitMerge, Inbox, Plus } from '@
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { focusReturn } from '../../focus-return'
 import { tildePath } from '../model/local-clones'
 
 import {
@@ -75,6 +76,14 @@ type DragRowControls = {
   onPointerUp(event: PointerEvent): void
   onPointerCancel(event: PointerEvent): void
   onLostPointerCapture(event: PointerEvent): void
+}
+
+/** The row that takes this one's place once it moves to the other side of the bar. */
+function nextRepoRow(from: HTMLElement): () => HTMLElement | undefined {
+  const sidebar = from.closest('nav, aside, .dev-sidebar')
+  const rows = () => [...(sidebar?.querySelectorAll<HTMLElement>('[data-repo-id]') ?? [])]
+  const at = rows().findIndex((row) => row.parentElement?.contains(from))
+  return () => rows()[Math.min(Math.max(at, 0), rows().length - 1)]
 }
 
 function ProjectRow(props: {
@@ -121,7 +130,11 @@ function ProjectRow(props: {
                 size="icon-xs"
                 tooltip={control().label}
                 aria-label={control().label}
-                onClick={() => props.state.setRepoHidden(props.row.repoId, props.hidden !== true)}
+                onClick={(event: MouseEvent & { currentTarget: HTMLElement }) => {
+                  const moved = focusReturn(nextRepoRow(event.currentTarget))
+                  props.state.setRepoHidden(props.row.repoId, props.hidden !== true)
+                  moved()
+                }}
               >
                 {control().icon}
               </ActionButton>

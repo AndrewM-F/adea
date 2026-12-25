@@ -3,15 +3,18 @@
 // cards, not from a header button.
 import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
+import type { ComponentProps } from 'solid-js'
 
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { AgentRoster } = await import('../../src/agent-roster')
+const { PI_DURABLE_MODEL_TARGET } = await import('@adea-ai/api-client/model-projections')
 const { externalDeliveryText } = await import('../../src/external-agent-labels')
-const { until } = await import('./until')
+const { promisesSettled, until } = await import('./until')
 
 const mounted: (() => void)[] = []
 afterEach(() => {
@@ -65,7 +68,12 @@ const octy: AgentSummary = {
   isWorkspaceLead: true,
 }
 
-function mount(withService: boolean, agents: readonly AgentSummary[] = [grok]) {
+function mount(
+  withService: boolean,
+  agents: readonly AgentSummary[] = [grok],
+  linking: ComponentProps<typeof AgentRoster>['externalAgents'] = service,
+  models?: Readonly<{ client: AgentHqApiClient; workspaceId: string }>
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const root = document.createElement('div')
   document.body.append(root)
@@ -82,7 +90,8 @@ function mount(withService: boolean, agents: readonly AgentSummary[] = [grok]) {
             onNewConversation={noop}
             onUpdate={noop}
             projects={[]}
-            {...(withService ? { externalAgents: service } : {})}
+            {...(models ? { models } : {})}
+            {...(withService ? { externalAgents: linking } : {})}
           />
         </QueryClientProvider>
       ),
@@ -197,6 +206,32 @@ describe('the providers an agent can be linked from', () => {
     expect(connectCalls).toEqual([{ provider: 'openai_dot', label: 'OpenAI dot' }])
     expect(document.querySelector('[role="radio"]')).toBeNull()
     expect(document.querySelector('input[name="label"]')).toBeNull()
+  })
+})
+
+const named = (text: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent?.trim() === text
+  )
+const signInOffer = () =>
+  [...document.querySelectorAll('button')].find((each) => each.textContent === 'Sign in')
+
+describe('connecting while nobody is signed in', () => {
+  test('Connect says it needs an account and offers the sign-in, without trying to link', async () => {
+    const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
+    let signIns = 0
+    const signedOut = { ...service, signIn: () => void (signIns += 1) }
+    mounted.push(render(() => <Toaster position="bottom-right" />, document.body))
+    const root = mount(true, [octy], signedOut)
+    await until(() => cards(root).length === 3)
+    connectCalls.length = 0
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect Grok Bot"]')?.click()
+    await until(() => signInOffer() !== undefined, 'the sign-in offer')
+    expect(document.body.textContent).toContain('Connecting Grok Bot needs an ADEA account.')
+    signInOffer()!.click()
+    expect(signIns).toBe(1)
+    expect(connectCalls).toEqual([])
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 })
 
@@ -315,6 +350,139 @@ describe('connecting an OpenAI dot', () => {
     await until(() => closed, 'the sheet to close')
     expect(unlinked).toEqual(['agent-dot'])
   })
+
+  test('each check of the connection keeps the buttons, and the answer is announced', async () => {
+    const { ExternalAgentConnectDialog } = await import('../../src/external-agent-connect')
+    const link = {
+      agentId: 'agent-dot',
+      provider: 'openai_dot' as const,
+      state: 'pending' as 'pending' | 'ready',
+      webhookSet: true,
+      capabilities: {
+        sharedContext: true,
+        progress: false,
+        cancel: false,
+        multipleAgents: true,
+        replyNeedsApproval: true,
+        inbound: 'mcp_events' as const,
+      },
+    }
+    let state: 'pending' | 'ready' = 'pending'
+    let checks = 0
+    const dotService = {
+      ...service,
+      connect: async () => ({
+        agent: { ...grok, id: 'agent-dot', name: 'OpenAI dot' },
+        link,
+        connector: { url: 'https://adea.test/api/mcp/external-agents', token: 'xat_key' },
+      }),
+      link: async () => {
+        checks += 1
+        return { ...link, state }
+      },
+    }
+    // The poll runs by hand, not by the clock.
+    const { setTimeout } = globalThis
+    let poll: (() => void) | undefined
+    const root = document.createElement('div')
+    document.body.append(root)
+    try {
+      mounted.push(
+        render(
+          () => (
+            <ExternalAgentConnectDialog
+              open
+              service={dotService}
+              provider="openai_dot"
+              onClose={() => undefined}
+              onConnected={() => undefined}
+              onOpenChat={() => undefined}
+            />
+          ),
+          root
+        )
+      )
+      await until(() => named('Check connection') !== undefined, 'the setup')
+      globalThis.setTimeout = ((run: () => void, ms?: number) => {
+        if (ms !== 3_000) return setTimeout(run, ms)
+        poll = run
+        return 0
+      }) as unknown as typeof setTimeout
+      named('Check connection')!.focus()
+      named('Check connection')!.click()
+      await until(() => named('Open chat') !== undefined, 'the check')
+      await until(
+        () => document.activeElement?.closest('[role="dialog"]') !== null,
+        'focus in the next step'
+      )
+      const openChat = named('Open chat')!
+      const status = openChat.closest('[role="dialog"]')!.querySelector('[role="status"]')!
+      expect(status.textContent).toContain('Waiting for the dot')
+      openChat.focus()
+      const first = poll!
+      first()
+      await until(() => checks === 1 && poll !== first, 'the first check')
+      state = 'ready'
+      poll!()
+      await until(() => status.textContent!.includes('Connected.'), 'the answer in the same status')
+      expect(status.isConnected).toBe(true)
+      expect(document.activeElement === openChat).toBe(true)
+    } finally {
+      globalThis.setTimeout = setTimeout
+    }
+  })
+})
+
+const cardText = (id: string) =>
+  document.querySelector(`[aria-labelledby="agent-card-${id}"]`)?.textContent ?? ''
+
+test('Octy reads Needs setup, not Ready, while the workspace has no provider key', async () => {
+  const client = {
+    listProviderKeys: async () => ({ canManage: false, connections: [] }),
+    listModelConnections: async () => ({
+      availability: 'available',
+      canManage: true,
+      target: PI_DURABLE_MODEL_TARGET,
+      connections: [],
+    }),
+  } as unknown as AgentHqApiClient
+  mount(false, [octy, grok], undefined, { client, workspaceId: 'workspace-1' })
+  await until(() => cardText('agent-octy').includes('Needs setup'), 'the needs-setup status')
+  expect(cardText('agent-octy')).not.toContain('Ready')
+  // An agent that lives with a provider does not run on this machine's models.
+  expect(cardText('agent-grok')).not.toContain('Needs setup')
+})
+
+test('Octy reads Ready once a model can run', async () => {
+  const client = {
+    listProviderKeys: async () => ({ canManage: false, connections: [] }),
+    listModelConnections: async () => ({
+      availability: 'available',
+      canManage: true,
+      target: PI_DURABLE_MODEL_TARGET,
+      connections: [
+        {
+          connectionRef: `mconn_${'1'.repeat(32)}`,
+          revision: 1,
+          authKind: 'api_key',
+          fundingSource: 'byo_api',
+          provider: 'openai',
+          accountRef: 'acct',
+          status: 'active',
+          models: [
+            {
+              providerModel: 'gpt-5.5',
+              readiness: { ready: true, reasonCode: 'READY', remedy: null },
+            },
+          ],
+        },
+      ],
+    }),
+  } as unknown as AgentHqApiClient
+  mount(false, [octy], undefined, { client, workspaceId: 'workspace-1' })
+  await promisesSettled()
+  expect(document.body.textContent).toContain('Ready')
+  expect(document.body.textContent).not.toContain('Needs setup')
 })
 
 describe('taking back a link whose setup was not finished', () => {

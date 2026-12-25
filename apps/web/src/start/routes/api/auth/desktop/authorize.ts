@@ -26,6 +26,7 @@ import {
   createDesktopCompletionUrl,
   createDesktopErrorCompletionUrl,
   createDesktopSignInUrl,
+  takeLinkError,
 } from '../../../../../lib/desktop-auth-navigation'
 import { resolveOrProvisionDesktopPrincipalEffect } from '../../../../../server/desktop-principal'
 function getEffect(
@@ -35,7 +36,11 @@ function getEffect(
   ports: DesktopAuthPorts
 ) {
   return Effect.gen(function* () {
-    const authorization = parseDesktopAuthorizationRequest(request)
+    // The sign-in page still gets the original address, and says that the link is dead.
+    const opened = new URL(request.url)
+    const authorization = parseDesktopAuthorizationRequest(
+      takeLinkError(opened) ? new Request(opened) : request
+    )
     // An installed build that predates the product's move still opens the old
     // host in the browser. Continue on the canonical origin, where the sign-in
     // and completion pages live; the shell's later API calls stay on the old host.

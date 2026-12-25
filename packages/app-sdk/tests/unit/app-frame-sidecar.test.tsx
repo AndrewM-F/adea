@@ -73,3 +73,37 @@ test('a sidecar that starts after the frame asked for it reaches the frame', asy
   port.close()
   dispose()
 })
+
+test('the frames of one app say which part of it each is', () => {
+  const source = {
+    id: 'dev.example.notes',
+    name: 'Notes',
+    frameUrl: '/app/__frame',
+    moduleUrl: '/app/main.js',
+    base: '/app/',
+    sdk: 1,
+    grants: [],
+    runtime: '/runtime.js',
+  }
+  const host = createAppHost({ app: { id: 'dev.example.notes', name: 'Notes' } })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <AppHostProvider host={host}>
+        <AppFrame source={source} region={{ kind: 'main' }} />
+        <AppFrame source={source} region={{ kind: 'sidebar' }} />
+        <AppFrame source={source} region={{ kind: 'utilities' }} />
+      </AppHostProvider>
+    ),
+    root
+  )
+  flush()
+  expect([...root.querySelectorAll('iframe')].map((frame) => frame.title)).toEqual([
+    'Notes',
+    'Notes sidebar',
+    'Notes utilities',
+  ])
+  dispose()
+  root.remove()
+})

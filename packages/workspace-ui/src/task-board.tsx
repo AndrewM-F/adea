@@ -438,7 +438,7 @@ export function TaskBoard(props: Props) {
               <Switch
                 checked={review().required()}
                 onChange={(checked: boolean) => review().onChange(checked)}
-                aria-label="Review Octy’s work before Done"
+                aria-label="Review first: Octy’s work waits for you before Done"
                 children={false}
               />
               <span aria-hidden="true">Review first</span>
@@ -603,6 +603,7 @@ export function TaskBoard(props: Props) {
                     variant="default"
                     size="xs"
                     class="relative ms-auto"
+                    aria-label={`Start ${task().title}`}
                     onClick={(event) => void queueFromCard(task(), event)}
                   >
                     <Play aria-hidden="true" />

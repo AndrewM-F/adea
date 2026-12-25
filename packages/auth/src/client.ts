@@ -8,7 +8,7 @@ import {
 } from './adapter'
 import { createBetterAuthDriver } from './better-auth-driver'
 import { AUTH_ERROR_CODES, AuthProviderError, providerError } from './errors'
-import type { ProviderSessionInput } from './session'
+import { normalizeProviderSession, type AuthResult, type ProviderSessionInput } from './session'
 
 // The browser needs the failure-code mapper to explain a rejected sign-in,
 // and the input normalizer so rejected input never gets submitted.
@@ -45,6 +45,8 @@ export type AuthSignIn = Readonly<{
 }>
 
 export type AuthClientAdapter = AuthAdapter & {
+  /** The session, or null when signed out. Throws when nobody could say, unlike `getSession`. */
+  readSession(): Promise<AuthResult | null>
   /** Where the account is signed in, this browser first, then the most recently used. */
   listSignIns(): Promise<readonly AuthSignIn[]>
   resendVerificationEmail(input: VerificationEmailRequest): Promise<void>
@@ -123,27 +125,13 @@ export type BetterAuthBrowserClient = {
   signOut(): AuthResponse<unknown>
 }
 
-function browserProviderError(error: unknown): AuthProviderError {
-  // Better Auth's rate limiter returns HTTP 429 with a message-only body. Preserve the actionable
-  // rate-limit state without forwarding that provider message (which may contain request details).
-  if (
-    error &&
-    typeof error === 'object' &&
-    'status' in error &&
-    (error as { status?: unknown }).status === 429
-  ) {
-    return new AuthProviderError(AUTH_ERROR_CODES.overRequestRateLimit)
-  }
-  return providerError(error)
-}
-
 /** Runs a call whose only result is success; a provider error leaves as a sanitized code only. */
 async function resultlessCall(request: () => CredentialCallResult): Promise<void> {
   try {
     const result = await request()
-    if (result.error) throw browserProviderError(result.error)
+    if (result.error) throw providerError(result.error)
   } catch (error) {
-    throw browserProviderError(error)
+    throw providerError(error)
   }
 }
 
@@ -155,7 +143,9 @@ async function resultlessCall(request: () => CredentialCallResult): Promise<void
  * response shapes; production callers use the default same-origin client.
  */
 export function createAuthClientAdapter(
-  client: BetterAuthBrowserClient = createAuthClient()
+  // Without the default redirect plugin: it opens `callbackURL` as soon as a sign-in answers, before
+  // the session is read, and drops the fragment (a pairing code) the caller navigates with.
+  client: BetterAuthBrowserClient = createAuthClient({ disableDefaultFetchPlugins: true })
 ): AuthClientAdapter {
   // `signIn.email` / `signUp.email` return the credential payload, never a
   // session: `{ redirect, token, url, user }` on success and `{ token: null,
@@ -167,7 +157,7 @@ export function createAuthClientAdapter(
     call: () => CredentialCallResult
   ): Promise<{ data: ProviderSessionInput | null; error: unknown }> => {
     const result = await call()
-    if (result.error) return { data: null, error: browserProviderError(result.error) }
+    if (result.error) return { data: null, error: providerError(result.error) }
     const payload = readCredentialPayload(result.data)
     if (!payload.token) {
       // Verification-pending signup: the account was created but no session was
@@ -205,9 +195,20 @@ export function createAuthClientAdapter(
 
   return {
     ...adapter,
+    readSession: async () => {
+      const current = await client.getSession().catch((error: unknown) => {
+        throw providerError(error)
+      })
+      if (current.error) throw providerError(current.error)
+      try {
+        return normalizeProviderSession(current.data, { provider: 'better-auth' })
+      } catch {
+        return null
+      }
+    },
     listSignIns: async () => {
       const [listed, current] = await Promise.all([client.listSessions(), client.getSession()])
-      if (listed.error || !listed.data) throw browserProviderError(listed.error)
+      if (listed.error || !listed.data) throw providerError(listed.error)
       return listed.data
         .map((entry) => signIn(entry, current.data?.session?.id))
         .toSorted(

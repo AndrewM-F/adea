@@ -49,6 +49,14 @@ async function capture(promise: Promise<unknown>): Promise<unknown> {
   }
 }
 
+const limited = async () => ({
+  data: null,
+  error: { status: 429, message: 'Too many requests' },
+})
+
+const read = (getSession: BetterAuthBrowserClient['getSession']) =>
+  createAuthClientAdapter(fakeClient({ getSession })).readSession()
+
 describe('Better Auth browser client adapter', () => {
   test('sign-in normalizes the session read after the credential call', async () => {
     const result = await createAuthClientAdapter(fakeClient()).signIn({
@@ -144,6 +152,19 @@ describe('Better Auth browser client adapter', () => {
     expect((failure as Error).message).not.toContain('private rate-limit detail')
   })
 
+  test('a rate-limited sign-in keeps the rate-limit code when the answer has only a message', async () => {
+    const adapter = createAuthClientAdapter(
+      fakeClient({ signIn: { email: limited }, signUp: { email: limited } })
+    )
+    const credentials = { email: user.email, password: 'test password long enough' }
+    expect(await capture(adapter.signIn(credentials))).toMatchObject({
+      code: 'over_request_rate_limit',
+    })
+    expect(await capture(adapter.signUp({ ...credentials, name: user.name }))).toMatchObject({
+      code: 'over_request_rate_limit',
+    })
+  })
+
   test('session reads, refresh, revocation and sign-out use the browser client', async () => {
     const sessionQueries: unknown[] = []
     let revokedToken: string | undefined
@@ -210,6 +231,15 @@ describe('Better Auth browser client adapter', () => {
         lastActiveAt: '2026-12-02T00:00:00.000Z',
       },
     ])
+  })
+
+  test('reading the session tells signed out from no answer', async () => {
+    expect(
+      (await read(async () => ({ data: { session, user }, error: null })))?.profile.email
+    ).toBe(user.email)
+    expect(await read(async () => ({ data: null, error: null }))).toBeNull()
+    await expect(read(async () => ({ data: null, error: { status: 503 } }))).rejects.toThrow()
+    await expect(read(() => Promise.reject(new TypeError('Failed to fetch')))).rejects.toThrow()
   })
 
   test('a successful credential call with no established session is refused', async () => {
@@ -336,6 +366,34 @@ describe('Better Auth browser client adapter', () => {
     // the session endpoint after it.
     expect(requests).toContain('POST /api/auth/sign-in/email')
     expect(requests).toContain('GET /api/auth/get-session')
+  })
+
+  test('the default client leaves the page to its caller after a sign-in', async () => {
+    // Better Auth's redirect plugin would open `url` as soon as the answer lands, before the session
+    // is read, without the fragment the caller carries through sign-in.
+    const opened: string[] = []
+    const location = { origin: 'http://localhost:8787' }
+    Object.defineProperty(location, 'href', { set: (value: string) => opened.push(value) })
+    const realFetch = globalThis.fetch
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { location } })
+    globalThis.fetch = (async (input: RequestInfo | URL) =>
+      Response.json(
+        String(input instanceof Request ? input.url : input).endsWith('/sign-in/email')
+          ? { ...credentialPayload, redirect: true, url: '/machines/pair' }
+          : { session, user }
+      )) as typeof fetch
+    try {
+      const result = await createAuthClientAdapter().signIn({
+        email: user.email,
+        password: 'test password long enough',
+        callbackURL: '/machines/pair',
+      })
+      expect(result.profile.email).toBe(user.email)
+      expect(opened).toEqual([])
+    } finally {
+      globalThis.fetch = realFetch
+      Reflect.deleteProperty(globalThis, 'window')
+    }
   })
 
   test('manual verification resend uses the pinned Better Auth browser endpoint', async () => {

@@ -547,7 +547,7 @@ export function WorkspaceSearchDialog(props: {
           }
           autofocus
         />
-        <CommandList class="max-h-72" aria-label="Search results" aria-live="polite">
+        <CommandList class="max-h-72" aria-label="Search results">
           <For each={resultRows()}>
             {(entry) => {
               const result = entry.item

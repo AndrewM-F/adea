@@ -378,6 +378,22 @@ export function frameSrc(source: FrameSource, region: FrameRegion): string {
   return `${source.frameUrl}?${params}`
 }
 
+/** What a frame is called: an app shows several at once, so each says which part of it it is. */
+function frameTitle(source: FrameSource, region: FrameRegion): string {
+  switch (region.kind) {
+    case 'sidebar':
+      return `${source.name} sidebar`
+    case 'utilities':
+      return `${source.name} utilities`
+    case 'widget':
+      return `${source.name} widget`
+    case 'settings-page':
+      return `${source.name} settings`
+    default:
+      return source.name
+  }
+}
+
 const SANDBOX = 'allow-scripts allow-forms'
 
 /** The frame state an `AppHost` gives a view. */
@@ -467,7 +483,7 @@ export function AppFrame(props: AppFrameProps) {
             ref={open}
             src={frameSrc(props.source, props.region)}
             sandbox={SANDBOX}
-            title={props.source.name}
+            title={frameTitle(props.source, props.region)}
             referrerpolicy="no-referrer"
             // Until the app's document has ADEA's look, the browser paints it white in a dark
             // window. See-through rather than hidden, so it can already take focus.

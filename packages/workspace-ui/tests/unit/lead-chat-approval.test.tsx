@@ -60,6 +60,8 @@ const PROMPT = 'Type into a terminal on omarchy: "echo hi\\n"'
 const card = () => document.querySelector('[aria-label="Waiting for approval"]')
 const button = (name: string) =>
   [...(card()?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.trim() === name)
+/** Offered and not waiting for a decision under way, which marks the buttons `aria-disabled`. */
+const ready = (name: string) => button(name)?.getAttribute('aria-disabled') === null
 
 /** Draws the chat on what the client answers. */
 function open(
@@ -189,13 +191,13 @@ for (const mode of ['signed-in', 'local'] as const) {
     button('Deny')!.click()
     await until(() => decided.length === 1, 'the denial')
     expect(decided[0]).toEqual(decision('deny'))
-    await until(() => button('Allow once')?.disabled === false, 'the card again')
+    await until(() => ready('Allow once'), 'the card again')
     button('Allow once')!.click()
     await until(() => decided.length === 2, 'the approval')
     expect(decided[1]).toEqual(decision('approve'))
     expect(granted).toEqual([])
     await until(
-      () => button('Always allow typing into any terminal on this machine')?.disabled === false,
+      () => ready('Always allow typing into any terminal on this machine'),
       'the card once more'
     )
     button('Always allow typing into any terminal on this machine')!.click()
@@ -275,7 +277,10 @@ test('Always allow reaches the turn it was pressed in when another chat is opene
   })
   await until(() => card() !== null, 'the approval card')
   button('Always allow typing into any terminal on this machine')!.click()
-  await until(() => button('Deny')?.disabled === true, 'the rule being saved')
+  await until(
+    () => button('Deny')?.getAttribute('aria-disabled') === 'true',
+    'the rule being saved'
+  )
   leave()
   await until(() => card() === null, 'the other chat')
   saved()

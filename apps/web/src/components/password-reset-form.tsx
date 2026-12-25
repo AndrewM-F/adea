@@ -7,6 +7,8 @@ import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 
+import { keepFocus } from '../lib/form-focus'
+
 type AuthClientModule = typeof AuthClient
 
 /** The page the emailed reset link lands on; Better Auth appends `?token=` or `?error=`. */
@@ -63,6 +65,7 @@ export function PasswordResetForm(props: {
   const [interactiveReady, setInteractiveReady] = createSignal(false)
   const loadAuthClient = () => (props.loadAuthClient ?? loadDefaultAuthClient)()
   let isMounted = true
+  let emailInput: HTMLInputElement | undefined
   onCleanup(() => (isMounted = false))
   onSettled(() => {
     setInteractiveReady(true)
@@ -77,6 +80,7 @@ export function PasswordResetForm(props: {
     setError('')
     setNewPasswordError('')
     setConfirmError('')
+    const restoreFocus = keepFocus()
     setPending(true)
     let auth: AuthClientModule | undefined
     try {
@@ -87,7 +91,10 @@ export function PasswordResetForm(props: {
       if (!auth) setError(LOAD_FAILURE_MESSAGE)
       else onFailure(auth.authErrorCode(failure))
     } finally {
-      if (isMounted) setPending(false)
+      if (isMounted) {
+        setPending(false)
+        restoreFocus()
+      }
     }
   }
 
@@ -135,8 +142,12 @@ export function PasswordResetForm(props: {
         if (code === 'invalid_token') {
           setError(INVALID_LINK_MESSAGE)
           setPhase('request')
+          // After the form it was typed in is replaced and the pending state clears.
+          queueMicrotask(() => queueMicrotask(() => emailInput?.focus()))
         } else if (code === 'password_too_short' || code === 'weak_password') {
           setNewPasswordError('Use at least 8 characters.')
+        } else if (code === 'password_too_long') {
+          setNewPasswordError('Use at most 128 characters.')
         } else if (isRateLimit(code)) setError(RATE_LIMIT_MESSAGE)
         else setError('ADEA could not change the password. Try again, or ask for a new link.')
       }
@@ -149,6 +160,7 @@ export function PasswordResetForm(props: {
         <form class="grid gap-4" onSubmit={requestLink} aria-label="Ask for a password reset link">
           <FormField label="Email" controlId="email">
             <Input
+              ref={(element) => (emailInput = element)}
               name="email"
               type="email"
               autocomplete="email"

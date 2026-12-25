@@ -150,4 +150,65 @@ describe('Keyboard shortcuts page', () => {
     setShortcutChord('dev.new-terminal', { meta: true, key: 'enter' })
     await waitFor(() => container.textContent!.includes('Omarchy'), 'the desktop warning')
   })
+
+  test('Tab is not recorded: it stops the listening and moves on as from any control', async () => {
+    for (const shiftKey of [false, true]) {
+      const { container, button } = mount()
+      button(CHANGE_UNREAD)!.click()
+      await waitFor(() => container.textContent!.includes('Press the new keys'), 'the prompt')
+      const tab = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(tab)
+      expect(tab.defaultPrevented).toBe(false)
+      await waitFor(() => !container.textContent!.includes('Press the new keys'), 'the cancel')
+      expect(button(RESET_UNREAD)).toBeNull()
+    }
+  })
+
+  test('focus on another control stops the listening, so its keys are its own', async () => {
+    const { container, button } = mount()
+    button(CHANGE_UNREAD)!.click()
+    await waitFor(() => container.textContent!.includes('Press the new keys'), 'the prompt')
+    container.querySelector<HTMLInputElement>('input')!.focus()
+    await waitFor(() => !container.textContent!.includes('Press the new keys'), 'the cancel')
+  })
+
+  test('what a listening row asks, and why it refused, is announced', async () => {
+    const { container, button } = mount()
+    const status = () => container.querySelector('[role="status"]')?.textContent ?? ''
+    expect(status()).toBe('')
+    button(CHANGE_UNREAD)!.click()
+    await waitFor(() => status().includes('Press the new keys'), 'the announced prompt')
+    press({ key: 'k', ctrlKey: true })
+    await waitFor(() => status().includes('Already used by'), 'the announced refusal')
+    press({ key: 'Escape' })
+    await waitFor(() => status() === '', 'the cancel')
+  })
+
+  test('Turn off, Reset and Reset all leave focus on a control that stays', async () => {
+    const { container, button } = mount()
+    const act = (name: string) => {
+      const pressed =
+        button(name) ??
+        [...container.querySelectorAll('button')].find((b) => b.textContent === name)!
+      pressed.focus()
+      pressed.click()
+      return pressed
+    }
+    const off = act('Turn off the shortcut for Mark the channel unread')
+    await waitFor(() => !off.isConnected, 'the button leaving')
+    expect(document.activeElement === button(CHANGE_UNREAD)).toBe(true)
+    const reset = act(RESET_UNREAD)
+    await waitFor(() => !reset.isConnected, 'the button leaving')
+    expect(document.activeElement === button(CHANGE_UNREAD)).toBe(true)
+    act('Turn off the shortcut for Mark the channel unread')
+    await waitFor(() => button(RESET_UNREAD) !== null, 'the change')
+    const all = act('Reset all')
+    await waitFor(() => !all.isConnected, 'the button leaving')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Search shortcuts')
+  })
 })

@@ -9,7 +9,7 @@
  */
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { BrowserInspection, BrowserLane } from '@adea-ai/types/dev-runtime'
-import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { Show, createEffect, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -125,6 +125,27 @@ export function pageTakesKey(
     'Home',
     'End',
   ].includes(key)
+}
+
+/** How long after Escape a Tab leaves the page, as in the code editor (CodeMirror's own rule). */
+export const LEAVE_PAGE_MS = 2000
+
+/**
+ * The way out of the page by keyboard: the page takes Tab like every other key, so Escape, then
+ * Tab or Shift+Tab, is ADEA's and moves focus on. Escape itself still reaches the page.
+ */
+export function createPageExit(now: () => number = () => performance.now()) {
+  let until = 0
+  /** Call for each key the page would take; true when it is the browser's to move focus with. */
+  return (
+    event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>
+  ): boolean => {
+    if (event.key === 'Shift') return false
+    const modified = event.metaKey || event.ctrlKey || event.altKey
+    const leaves = event.key === 'Tab' && !modified && now() <= until
+    until = event.key === 'Escape' && !modified ? now() + LEAVE_PAGE_MS : 0
+    return leaves
+  }
 }
 
 /** The windows virtual key code the lane's key event carries, for keys Chrome cannot infer. */
@@ -686,6 +707,9 @@ export function BrowserViewport(props: {
     held.clear()
   }
 
+  const leavesPage = createPageExit()
+  const keysHintId = createUniqueId()
+
   onCleanup(() => props.canvasRef?.(undefined))
 
   // A fixed zoom draws the page at its size times the zoom; the pane scrolls when it is larger.
@@ -751,6 +775,7 @@ export function BrowserViewport(props: {
         role="img"
         aria-label="Browser page"
         aria-roledescription="live page"
+        aria-describedby={keysHintId}
         hidden={state() !== 'live'}
         onMouseDown={(event) => {
           event.currentTarget.focus()
@@ -844,7 +869,7 @@ export function BrowserViewport(props: {
             }, PASTE_FALLBACK_MS)
             return
           }
-          if (!pageTakesKey(event, mac)) return
+          if (!pageTakesKey(event, mac) || leavesPage(event)) return
           event.preventDefault()
           if (primary && !event.altKey && (key === 'c' || key === 'x')) copyFromPage(key === 'x')
           held.set(event.code || event.key, {
@@ -870,6 +895,11 @@ export function BrowserViewport(props: {
         }}
         onBlur={releaseHeld}
       />
+      <Show when={state() === 'live'}>
+        <p id={keysHintId} class="sr-only">
+          Keys go to the page. Press Escape, then Tab, to leave it.
+        </p>
+      </Show>
       <Show when={props.picker && highlight()}>
         {(box) => (
           <div

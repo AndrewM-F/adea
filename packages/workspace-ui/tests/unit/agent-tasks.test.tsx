@@ -189,6 +189,8 @@ test('Cancel task asks first, then cancels the open task', async () => {
   expect(cancelled).toEqual(['a'])
 })
 
+const filterResult = () => document.querySelector('[data-task-filter-result][role="status"]')
+
 test('search narrows by title and the chips filter by status', async () => {
   const { tasks } = source([
     task({ id: 'a', title: 'Fix the tooltip' }),
@@ -205,6 +207,10 @@ test('search narrows by title and the chips filter by status', async () => {
   input.value = 'release'
   input.dispatchEvent(new Event('input', { bubbles: true }))
   await until(() => row('a') === null && row('b') !== null, 'the search result')
+  expect(filterResult()?.textContent).toBe('1 of 2 tasks')
+  input.value = 'no such task'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await until(() => filterResult()?.textContent === 'No tasks match', 'the empty result, said')
   input.value = ''
   input.dispatchEvent(new Event('input', { bubbles: true }))
   const chips = document.querySelector('[aria-label="Filter by status"]')!
@@ -294,6 +300,10 @@ test('a task opens in place of the list with its steps, and Back returns to the 
   const list = document.querySelector<HTMLElement>('.workspace-tasks__list')!
   expect(list.hasAttribute('data-hidden')).toBe(true)
   expect(steps().map((step) => step.split(':')[0])).toEqual(['done', 'current', 'upcoming'])
+  // Where a step stands is said, not only drawn as a ring.
+  expect(
+    [...document.querySelectorAll('[data-task-step-status]')].map((e) => e.textContent)
+  ).toEqual(['Done', 'In progress', 'Not started'])
   // A long step detail folds to two lines behind Show more.
   buttonNamed('Show more')!.click()
   await until(() => buttonNamed('Show less') !== undefined, 'the unfolded detail')
@@ -577,7 +587,9 @@ test('approval requests and memory proposals sit above the tasks', async () => {
   })
   await shows('No tasks yet.')
   const body = document.querySelector('[data-tasks-body]')!
-  expect(body.firstElementChild?.getAttribute('aria-label')).toBe('Requests')
+  expect(body.firstElementChild?.querySelector('section')?.getAttribute('aria-label')).toBe(
+    'Requests'
+  )
 })
 
 const { MachineNotConnectedError } = await import('@adea-ai/api-client')
@@ -1048,7 +1060,7 @@ test.each([
     })
     await shows('No tasks yet.')
     const body = document.querySelector('[data-tasks-body]')!
-    const sections = [...body.querySelectorAll(':scope > section')].map((section) =>
+    const sections = [...body.querySelectorAll('section[aria-label]')].map((section) =>
       section.getAttribute('aria-label')
     )
     expect(sections.slice(0, 2)).toEqual(['Requests', 'Memories to review'])
@@ -1390,6 +1402,13 @@ test('the keyboard stays in Tasks when its row, task or view goes away', async (
   menuItem('Mark as done')!.click()
   await until(() => row('a') === null, 'the row to leave')
   await until(() => focused() === row('b'), 'focus on the row that took its place')
+  // Gone without the person's doing: the same.
+  setList(tasks.list()!.filter((entry) => entry.id !== 'b'))
+  await until(() => focused() === row('c'), 'focus on the next row')
+  setList(
+    all.map((entry) => (entry.id === 'a' ? { ...entry, lifecycleState: 'completed' } : entry))
+  )
+  await until(() => row('b') !== null, 'the row back')
   buttonNamed('Expand tasks to full size')!.click()
   row('b')!.click()
   await until(() => document.querySelector('[data-task-detail="b"]') !== null, 'the open task')
@@ -1965,4 +1984,98 @@ test('an Adea that refuses the one question is asked the older way from then on'
   setList([task({ id: 'a' }), task({ id: 'b' })])
   await until(() => row('b')?.dataset.taskStatus === 'ready_for_review', 'the other finished task')
   expect(refused).toBe(1)
+})
+
+const scheduledCheck = (id: string, title: string, hours: number) => ({
+  id,
+  title,
+  dueAt: new Date(Date.now() + hours * 60 * 60 * 1000).toISOString(),
+  state: 'scheduled' as const,
+  author: 'person' as const,
+  createdAt: new Date().toISOString(),
+})
+
+test('the keyboard stays in the task when a follow-up is dropped or it is marked done', async () => {
+  const open = task({
+    id: 'a',
+    lifecycleState: 'in_progress',
+    followUps: [scheduledCheck('f1', 'First check', 1), scheduledCheck('f2', 'Second check', 2)],
+  })
+  const { tasks, setList } = source([open])
+  let current = open
+  const put = (next: TaskSummary) => setList([(current = next)])
+  mount({
+    tasks: {
+      ...tasks,
+      followUp: async (_entry: TaskSummary, command: { op: string; followUpId?: string }) => {
+        put({
+          ...current,
+          followUps: current.followUps!.filter((entry) => entry.id !== command.followUpId),
+        })
+      },
+      complete: async () => put({ ...current, lifecycleState: 'completed' }),
+    } as never,
+  })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  const drop = (title: string) => buttonNamed(`Cancel follow-up: ${title}`)
+  await until(() => drop('First check') !== undefined, 'its follow-ups')
+  drop('First check')!.focus()
+  drop('First check')!.click()
+  await until(() => drop('First check') === undefined, 'the first dropped')
+  await until(() => focused().tagName === 'H3', 'focus on the task')
+  drop('Second check')!.focus()
+  drop('Second check')!.click()
+  await until(() => drop('Second check') === undefined, 'the last dropped')
+  await until(() => focused().tagName === 'H3', 'focus on the task')
+  put({ ...current, lifecycleState: 'in_review' })
+  await until(() => buttonNamed('Mark as done') !== undefined, 'Mark as done')
+  buttonNamed('Mark as done')!.focus()
+  buttonNamed('Mark as done')!.click()
+  await until(() => buttonNamed('Mark as done') === undefined, 'the task done')
+  await until(() => focused().tagName === 'H3', 'focus on the done task')
+})
+
+const suggestionMessage = (id: string, title: string, sequence: number) => ({
+  id,
+  channelId: 'octy-channel',
+  sequence,
+  sender: { kind: 'system', systemId: 'octy.suggestion' },
+  bodyText: encodeOctySuggestion({ title, why: '' }),
+  createdAt: '2026-12-19T10:00:00.000Z',
+  updatedAt: '2026-12-19T10:00:00.000Z',
+  deleted: false,
+  version: 1,
+  artifactIds: [],
+  mentions: [],
+})
+
+test('a decided suggestion leaves the keyboard with the suggestions, then the tasks', async () => {
+  const { tasks } = source([task({ id: 't1' })])
+  const client = {
+    listMessages: async () => ({
+      messages: [
+        suggestionMessage('m1', 'Reply to Dana', 1),
+        suggestionMessage('m2', 'Renew the certificate', 2),
+      ],
+    }),
+    deleteMessage: async () => ({ message: {} }),
+  }
+  mount({
+    tasks,
+    suggestions: {
+      client: client as never,
+      agent: { id: 'octy', name: 'Octy' },
+      channelId: 'octy-channel',
+    },
+  })
+  await until(() => buttonNamed('Dismiss Renew the certificate') !== undefined, 'the suggestions')
+  buttonNamed('Dismiss Renew the certificate')!.focus()
+  buttonNamed('Dismiss Renew the certificate')!.click()
+  await until(() => buttonNamed('Dismiss Renew the certificate') === undefined, 'the first gone')
+  // Not the next Accept: a held Enter would take that one too.
+  await until(() => focused().textContent?.trim() === 'Suggested · 1', 'focus on the suggestions')
+  buttonNamed('Dismiss Reply to Dana')!.focus()
+  buttonNamed('Dismiss Reply to Dana')!.click()
+  await until(() => focused() === row('t1'), 'focus on the first task')
 })

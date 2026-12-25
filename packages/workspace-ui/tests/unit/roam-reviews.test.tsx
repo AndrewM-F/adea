@@ -295,3 +295,29 @@ test('a half-written comment and reply are there again after another session was
   await show()
   expect(texts()).toEqual([])
 })
+
+const focusOn = (name: string) =>
+  document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!.focus()
+
+const inside = () =>
+  document.querySelector('[aria-label="Review"]')!.contains(document.activeElement)
+
+test('the keyboard goes back to the line after its comment, and to the next comment', async () => {
+  await show()
+  await press('Comment on a.txt line 2')
+  document.querySelector<HTMLTextAreaElement>('textarea[aria-label]')!.focus()
+  await press('Cancel')
+  expect(inside()).toBe(true)
+
+  comments = [comment({}), comment({ comment: 'd', body: 'and this?' })]
+  emit!()
+  await settle()
+  answers['reviews.remove'] = () => {
+    comments = comments.slice(1)
+    emit!()
+  }
+  focusOn('Remove comment: why?')
+  await press('Remove comment: why?')
+  expect(text()).not.toContain('why?')
+  expect(inside()).toBe(true)
+})

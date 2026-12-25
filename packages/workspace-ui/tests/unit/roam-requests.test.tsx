@@ -334,3 +334,28 @@ test('an answer being written past the first page stays when another request arr
     document.querySelector<HTMLTextAreaElement>('[data-roam-request="r40"] textarea')?.value
   ).toBe('MySQL')
 })
+
+test('the keyboard stays with the requests when the answered one leaves', async () => {
+  const second = request({ request: 'r2', detail: OPEN_QUESTION })
+  let rows = [request({ detail: OPEN_QUESTION }), second]
+  const roam = fakeRoam<RoamInboxOps>({
+    'inbox.list': () => ({ rows }),
+    'inbox.answer': () => {
+      rows = [second]
+      return { accepted: true, request: answered('Ada', 'MySQL') }
+    },
+  })
+  show(() => <RoamRequestInbox roam={roam.connection} now={NOW} onOpen={() => {}} />)
+  roam.emit({ waiting: 2, more: false })
+  await settle()
+  type('textarea', 'MySQL')
+  await settle()
+  button('Send answer')!.focus()
+  button('Send answer')!.click()
+  await settle()
+  expect(document.querySelectorAll('textarea')).toHaveLength(1)
+  expect(document.activeElement).not.toBe(document.body)
+  expect(
+    document.querySelector('[aria-label="Requests from agents"]')!.contains(document.activeElement)
+  ).toBe(true)
+})

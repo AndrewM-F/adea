@@ -25,8 +25,15 @@ const { createSignal, flush } = await import('solid-js')
 const { focusPaneOnHover, rememberPaneFocus } =
   await import('@adea-ai/ui/components/layout/split-layout/pane-focus')
 const { EditorDeck } = await import('../src/editor/editor-deck')
-const { EMPTY_EDITOR_TABS, activateEditorTab, editorTabKey, openEditorTab } =
-  await import('../src/editor/editor-tabs')
+const {
+  EMPTY_EDITOR_TABS,
+  activateEditorTab,
+  closeEditorTab,
+  editorTabKey,
+  openEditorTab,
+  setEditorTabDirty,
+} = await import('../src/editor/editor-tabs')
+const { until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -72,7 +79,7 @@ function mount() {
             state={state()}
             onActivate={(key) => setState((current) => activateEditorTab(current, key))}
             onPin={() => undefined}
-            onClose={() => undefined}
+            onClose={(key) => setState((current) => closeEditorTab(current, key))}
             onDirtyChange={() => undefined}
           />
         </section>
@@ -93,6 +100,9 @@ function mount() {
     dispose: () => (dispose(), host.remove(), tree.remove()),
   }
 }
+
+const named = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+const tabs = () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')]
 
 test('a file opened from the sidebar takes hover focus without a click', () => {
   const view = mount()
@@ -137,5 +147,30 @@ test('hover keeps focus where it last was inside the shown file', () => {
 
   hover(shown)
   expect(document.activeElement).toBe(field)
+  view.dispose()
+})
+
+// Closing a tab, or backing out of discarding its edits, removes the focused button; focus used to
+// fall on the page. The dot for unsaved edits was drawn only.
+test('closing a tab by keyboard moves to the file shown next, and Escape keeps the tab', async () => {
+  const view = mount()
+  view.setState((current) => openEditorTab(current, file('b.ts'), { pin: true }))
+  view.setState((current) => setEditorTabDirty(current, editorTabKey(file('b.ts')), true))
+  expect(tabs().map((tab) => tab.textContent)).toEqual(['a.ts', 'b.ts, unsaved changes'])
+
+  named('Close b.ts')!.focus()
+  named('Close b.ts')!.click()
+  const discard = 'Close b.ts with unsaved changes'
+  await until(() => document.activeElement === named(discard), 'focus on Close anyway')
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+  )
+  await until(() => document.activeElement === named('Close b.ts'), 'focus back on Close')
+
+  named('Close b.ts')!.click()
+  await until(() => document.activeElement === named(discard), 'focus on Close anyway again')
+  named(discard)!.click()
+  await until(() => tabs().length === 1, 'the tab to close')
+  await until(() => document.activeElement === tabs()[0], 'focus on the remaining tab')
   view.dispose()
 })

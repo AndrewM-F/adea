@@ -188,6 +188,19 @@ describe('desktop workspace session', () => {
     expect(saved).toEqual([`adea_tmp_${'a'.repeat(43)}`])
   })
 
+  test('a connection that never answers ends the open instead of holding the window', async () => {
+    const opening = bootstrapDesktopWorkspace({
+      createClient: () => ({
+        bootstrapWorkspace: () => new Promise<never>(() => undefined),
+        claimTemporaryWorkspace: async () => ({ claimed: true as const }),
+      }),
+      storedTemporaryCredential: null,
+      temporaryVault: { clear: async () => undefined, save: async () => undefined },
+      timeoutMs: 1,
+    })
+    await expect(opening).rejects.toThrow('did not answer')
+  })
+
   test('keeps the guest workspace usable when device credential persistence is unavailable', async () => {
     const credential = `adea_tmp_${'d'.repeat(43)}`
     const result = await bootstrapDesktopWorkspace({

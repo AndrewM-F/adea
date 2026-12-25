@@ -371,7 +371,9 @@ test('rows show the title, kind and source; they open, download and jump back', 
   expect(open.getAttribute('target')).toBe('_blank')
   const download = document.querySelector<HTMLAnchorElement>('[data-result-download]')!
   expect(download.getAttribute('download')).toBe('Q4 usage by workspace.csv')
-  document.querySelector<HTMLElement>('[data-result-jump]')!.click()
+  const jump = document.querySelector<HTMLElement>('[data-result-jump]')!
+  expect(jump.getAttribute('aria-label')).toBe('Go to conversation with Octy')
+  jump.click()
   expect(opened.at(-1)).toBe(`conversation:${CHANNEL}`)
   // Titles never wrap.
   expect(document.querySelector('[data-result-title]')!.className).toContain('truncate')
@@ -466,10 +468,13 @@ test('search and the kind chips narrow the shelf, with an empty state when nothi
   search.dispatchEvent(new Event('input', { bubbles: true }))
   await settle()
   expect(titles()).toEqual(['wireframes.png'])
+  const result = document.querySelector('[data-result-filter-result][role="status"]')!
+  expect(result.textContent).toBe('1 of 2 results')
   search.value = 'nothing like it'
   search.dispatchEvent(new Event('input', { bubbles: true }))
   await settle()
   expect(text()).toContain('No results match.')
+  expect(result.textContent).toBe('No results match')
 })
 
 test('an equal agent record re-reads nothing; a new conversation reads again', async () => {

@@ -294,6 +294,22 @@ describe('login shell PATH', () => {
       }
     })
 
+    test('a program the profile leaves running does not lose the PATH', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'adea-login-path-'))
+      try {
+        // It keeps the shell's output open for longer than the reader waits.
+        const shell = scriptedShell(
+          directory,
+          'sleep 7 &\nPATH="$PATH:/opt/profile/bin" exec /bin/sh -c "$2"'
+        )
+        const env: Record<string, string | undefined> = { SHELL: shell, PATH: '/usr/bin:/bin' }
+        await importLoginShellPath(env)
+        expect(env['PATH']).toBe('/usr/bin:/bin:/opt/profile/bin')
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
+    }, 15_000)
+
     test('a shell that prints no marked PATH or fails leaves PATH as it was', async () => {
       const directory = mkdtempSync(join(tmpdir(), 'adea-login-path-'))
       try {

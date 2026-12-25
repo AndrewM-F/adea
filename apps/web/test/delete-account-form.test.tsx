@@ -11,6 +11,8 @@ GlobalRegistrator.register({ url: 'https://octy.test/auth/delete-account' })
 const deletions: Array<{ password: string }> = []
 let signedInEmail: string | null = 'Person@Example.test'
 let deleteError: unknown = null
+let sessionError: unknown = null
+let clientGate: Promise<void> | null = null
 
 const fakeClient = {
   authErrorCode: (failure: unknown) =>
@@ -19,7 +21,10 @@ const fakeClient = {
       : null,
   normalizeEmail,
   createAuthClientAdapter: () => ({
-    getSession: async () => (signedInEmail ? { profile: { email: signedInEmail } } : null),
+    readSession: async () => {
+      if (sessionError) throw sessionError
+      return signedInEmail ? { profile: { email: signedInEmail } } : null
+    },
     deleteAccount: async (input: { password: string }) => {
       deletions.push(input)
       if (deleteError) throw deleteError
@@ -31,7 +36,10 @@ const { render } = await import('@solidjs/web')
 const { DeleteAccountForm } = await import('../src/components/delete-account-form')
 
 type Loader = NonNullable<Parameters<typeof DeleteAccountForm>[0]['loadAuthClient']>
-const loadFake: Loader = () => Promise.resolve(fakeClient as never)
+const loadFake: Loader = async () => {
+  await clientGate
+  return fakeClient as never
+}
 
 const disposers: Array<() => void> = []
 const toastTitles: string[] = []
@@ -48,6 +56,8 @@ afterEach(() => {
   deletions.length = 0
   signedInEmail = 'Person@Example.test'
   deleteError = null
+  sessionError = null
+  clientGate = null
   toastTitles.length = 0
 })
 
@@ -140,6 +150,37 @@ describe('deleting the signed-in account', () => {
     expect(container.querySelector('form')).toBeNull()
     const link = container.querySelector<HTMLAnchorElement>('a')!
     expect(link.getAttribute('href')).toBe('/auth/sign-in?returnTo=%2Fauth%2Fdelete-account')
+  })
+
+  test('no answer is not signed out: it says so and tries again', async () => {
+    sessionError = new TypeError('Failed to fetch')
+    const container = mount()
+    await settle()
+    expect(container.textContent).not.toContain('Sign in to the account')
+    expect(lastToast()).toBe('Couldn’t load. Check your connection.')
+
+    sessionError = null
+    ;[...container.querySelectorAll('button')]
+      .find((button) => button.textContent?.trim() === 'Try again')!
+      .click()
+    await settle()
+    expect(container.textContent).toContain('Signed in as Person@Example.test')
+  })
+
+  test('a second press while the first is starting deletes once', async () => {
+    const container = mount()
+    await settle()
+    input(container, 'password').value = 'account password long'
+    input(container, 'confirm-email').value = 'person@example.test'
+    let release!: () => void
+    clientGate = new Promise((resolve) => (release = resolve))
+    submit(container).click()
+    await settle()
+    submit(container).click()
+    release()
+    await settle()
+    expect(deletions).toHaveLength(1)
+    expect(text(container, 'status')).toContain('Account deleted')
   })
 
   test('a session that ended before the submit goes to sign-in instead of an error', async () => {

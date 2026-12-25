@@ -247,7 +247,7 @@ test('previews open private, and one made public elsewhere can be taken back', a
   expect(text()).toContain('Public')
   button('Open the preview of port 5173')!.click()
   expect(opened).toEqual(['https://preview.example/'])
-  button('Make private')!.click()
+  button('Make private, port 5173')!.click()
   await promisesSettled()
   expect(fake.made('ports.makePrivate')).toMatchObject([{ forward: 'f' }])
   button('Close the preview of port 5173')!.click()
@@ -292,14 +292,18 @@ test('the panel lists boards, makes one and goes back', async () => {
   ))
   fake.push('canvas.watchBoards', [{ board: 'b', name: 'Board', from: null }])
   await promisesSettled()
+  button('New board')!.focus()
   button('New board')!.click()
   await promisesSettled()
   expect(fake.made('canvas.create')).toEqual([{ workspace: 'w', name: 'Board 2' }])
   expect(fake.watching('canvas.watchBoard')).toBe(true)
+  expect(document.activeElement).not.toBe(document.body)
+  button('Back')!.focus()
   button('Back')!.click()
   await promisesSettled()
   expect(fake.watching('canvas.watchBoard')).toBe(false)
   expect(text()).toContain('Board')
+  expect(document.activeElement).not.toBe(document.body)
 })
 
 /** Presses, moves and lets go on the board, in its own units. */
@@ -569,4 +573,54 @@ test('the keys work while the focus is on the region around the board, not on a 
   // The app's main region has the focus after a press inside it.
   await pressDelete(document.querySelector('svg[role="group"]')!.parentElement!)
   expect(fake.made('canvas.erase')).toEqual([{ workspace: 'w', board: 'b', items: ['a'] }])
+})
+
+const keyOn = async (target: Element, key: string) => {
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  await promisesSettled()
+}
+
+test('the keyboard selects, moves and draws on the board', async () => {
+  const fake = fakeRoam({
+    'canvas.change': (input: { changes: { item: string }[] }) => input.changes.map((c) => c.item),
+    'canvas.add': (input: { items: BoardItem[] }) => input.items.map(({ id }) => id),
+  })
+  await show(() => board(fake))
+  fake.push('canvas.watchBoard', access(true, true, false))
+  fake.push('canvas.watchBoard', items(item('a', 'Ship it')))
+  await promisesSettled()
+  const canvas = document.querySelector<SVGSVGElement>('svg[role="group"]')!
+  const seen = canvas.getAttribute('viewBox')
+
+  button('Show as a list')!.click()
+  await promisesSettled()
+  expect(document.querySelector('[role=list] > [role=listitem]')?.textContent).toContain('Ship it')
+  button('Select Ship it on the board')!.click()
+  await promisesSettled()
+  expect(document.activeElement).toBe(canvas)
+  expect(canvas.getAttribute('aria-label')).toContain('Ship it selected')
+  await keyOn(canvas, 'ArrowRight')
+  expect(fake.made('canvas.change')).toMatchObject([{ changes: [{ item: 'a', x: 10 }] }])
+
+  let outside = 0
+  document.body.addEventListener('keydown', () => (outside += 1), { once: true })
+  await keyOn(canvas, 'Escape')
+  expect(outside).toBe(0)
+  await keyOn(canvas, 'ArrowRight')
+  expect(fake.made('canvas.change')).toHaveLength(1)
+  expect(canvas.getAttribute('viewBox')).not.toBe(seen)
+
+  button('Rectangle')!.click()
+  await promisesSettled()
+  canvas.focus()
+  await keyOn(canvas, 'Enter')
+  expect(fake.made('canvas.add')).toMatchObject([{ items: [{ body: { kind: 'rect' } }] }])
+
+  button('Text')!.click()
+  await promisesSettled()
+  await keyOn(canvas, 'Enter')
+  const words = document.querySelector('[aria-label="Text on the board"]')!
+  expect(document.activeElement).toBe(words)
+  await keyOn(words, 'Escape')
+  expect(document.activeElement).toBe(canvas)
 })

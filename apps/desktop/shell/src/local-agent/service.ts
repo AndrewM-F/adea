@@ -674,7 +674,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const signedInExternal = options.externalAgents
     ? createSignedInExternalAgents({
         ...options.externalAgents,
-        tables: store.signedIn,
+        // Read on use: the device store opens then, so one that cannot open never stops the app.
+        tables: new Proxy({} as LocalAgentStore['signedIn'], {
+          get: (_target, key) => Reflect.get(store.signedIn, key),
+        }),
         now,
       })
     : undefined

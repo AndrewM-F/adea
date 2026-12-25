@@ -10,12 +10,18 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Item, ItemDescription, ItemGroup, ItemTitle } from '@adea-ai/ui/components/ui/item'
+import {
+  ItemDescription,
+  ItemGroup,
+  ItemGroupEntry,
+  ItemTitle,
+} from '@adea-ai/ui/components/ui/item'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { ExternalLink, Globe, LockKeyhole, Radio, X } from '@lucide/solid'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { roamNotice } from './roam-notice'
 import { webAddress } from './web-address'
 
@@ -80,7 +86,7 @@ export function PortPreviews(props: {
   )
 
   return (
-    <section class="relative h-full min-h-0 overflow-y-auto" aria-label="Previews">
+    <section ref={keepFocus} class="relative h-full min-h-0 overflow-y-auto" aria-label="Previews">
       <Show when={!access() && !ended()}>
         <LoadingBar label="Reading the previews" />
       </Show>
@@ -183,15 +189,15 @@ function MachinePreviews(props: {
           each={props.machine.forwards}
           fallback={
             <Show when={ready()}>
-              <Item variant="outline" media={<Radio aria-hidden="true" />}>
+              <ItemGroupEntry variant="outline" media={<Radio aria-hidden="true" />}>
                 <ItemTitle>No previews are open</ItemTitle>
                 <ItemDescription>Open a port to see what runs on it from here.</ItemDescription>
-              </Item>
+              </ItemGroupEntry>
             </Show>
           }
         >
           {(preview) => (
-            <Item
+            <ItemGroupEntry
               variant="outline"
               stackTrailing
               media={
@@ -207,6 +213,7 @@ function MachinePreviews(props: {
                       variant="outline"
                       size="sm"
                       disabled={props.machine.stale || !!busy()}
+                      aria-label={`Make private, port ${preview.port}`}
                       onClick={() =>
                         void act(preview.forward, 'The preview is still public.', (at) =>
                           props.roam.call('ports.makePrivate', { ...at, forward: preview.forward })
@@ -259,7 +266,7 @@ function MachinePreviews(props: {
                     ? 'by a person'
                     : 'on the machine'}
               </ItemDescription>
-            </Item>
+            </ItemGroupEntry>
           )}
         </For>
       </ItemGroup>

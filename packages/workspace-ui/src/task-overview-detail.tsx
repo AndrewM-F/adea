@@ -52,7 +52,8 @@ import {
   type PendingLeadApproval,
 } from './lead-approval-decision'
 import type { OctyRuleProposal } from './octy-rules-model'
-import { leadChildJobRows } from './lead-child-jobs-state'
+import { keepFocus } from './keep-focus'
+import { leadChildJobRows, leadChildStateLabel } from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
 import { eventsBesideApprovals, useLeadTurnEvents } from './lead-turn-events'
 import { LEAD_TURN_UNREADABLE_COPY, LEAD_TURN_UNREADABLE_KEY } from './lead-turn-unreadable'
@@ -69,6 +70,7 @@ import {
   updatedLabel,
   type TaskOverviewItem,
 } from './task-overview-model'
+import { scrollMotion } from './scroll-motion'
 import { TaskDictationButton } from './task-dictation'
 import { FOLLOW_UP_PRESETS, followUpPresetCommand, TaskFollowUps } from './task-follow-ups'
 import { taskReopenTarget } from './task-reopen'
@@ -496,6 +498,10 @@ export function TaskOverviewDetail(props: {
     { defer: true }
   )
 
+  // Mark as done, a cancelled follow-up, an answered request and Retry all go with their action.
+  let root: HTMLDivElement | undefined
+  onSettled(() => (root ? keepFocus(root, () => heading) : undefined))
+
   // Far from the newest step, a button brings the person back down to it.
   let body: HTMLDivElement | undefined
   const measureAway = (element: HTMLElement) =>
@@ -524,7 +530,11 @@ export function TaskOverviewDetail(props: {
   const touchTarget = () => (props.touch ? 'comfortable' : undefined)
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col" data-task-detail={props.item.id}>
+    <div
+      ref={(element) => (root = element)}
+      class="flex min-h-0 flex-1 flex-col"
+      data-task-detail={props.item.id}
+    >
       <header class="flex items-center gap-1 px-2 py-2">
         <ActionButton
           type="button"
@@ -870,6 +880,7 @@ export function TaskOverviewDetail(props: {
                               {childHandoff(progress.events(), entry().row.delegationId) ??
                                 entry().row.role}
                             </span>
+                            <span class="sr-only">{leadChildStateLabel(entry().row.state)}</span>
                             <span class="max-w-1/3 shrink-0 truncate text-xs text-muted-foreground">
                               {entry().row.role}
                             </span>
@@ -946,7 +957,7 @@ export function TaskOverviewDetail(props: {
             class="absolute -top-11 left-1/2 -translate-x-1/2"
             tooltip="Scroll to latest"
             aria-label="Scroll to latest"
-            onClick={() => body?.scrollTo({ top: body.scrollHeight, behavior: 'smooth' })}
+            onClick={() => body?.scrollTo({ top: body.scrollHeight, behavior: scrollMotion() })}
           >
             <ArrowDown aria-hidden="true" />
           </ActionButton>
@@ -1023,6 +1034,14 @@ export function TaskOverviewDetail(props: {
   )
 }
 
+const STEP_STATUS_LABELS: Readonly<Record<TaskStep['status'], string>> = {
+  done: 'Done',
+  current: 'In progress',
+  waiting: 'Waiting on you',
+  upcoming: 'Not started',
+  failed: 'Failed',
+}
+
 /** One step: its ring on the rail, its title, its detail, and anything that hangs under it. */
 function TaskStepRow(props: { step: TaskStep; children?: JSX.Element }) {
   const strong = () => props.step.status === 'current' || props.step.status === 'waiting'
@@ -1046,7 +1065,15 @@ function TaskStepRow(props: { step: TaskStep; children?: JSX.Element }) {
         >
           {props.step.title}
         </span>
-        <Show when={props.step.status === 'waiting'}>
+        {/* The ring says where a step stands by shape and colour alone. */}
+        <Show
+          when={props.step.status === 'waiting'}
+          fallback={
+            <span class="sr-only" data-task-step-status="">
+              {STEP_STATUS_LABELS[props.step.status]}
+            </span>
+          }
+        >
           <span class="text-sm text-warning">waiting on you</span>
         </Show>
         <Show when={props.step.detail}>{(detail) => <StepDetail text={detail()} />}</Show>

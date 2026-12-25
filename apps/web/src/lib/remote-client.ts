@@ -47,5 +47,5 @@ export function remoteUserId(): Promise<string | undefined> {
 
 async function signedIn(): Promise<boolean> {
   const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
-  return (await createAuthClientAdapter().getSession()) !== null
+  return (await createAuthClientAdapter().readSession()) !== null
 }

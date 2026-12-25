@@ -27,6 +27,7 @@ import {
   createUniqueId,
   For,
   onCleanup,
+  onSettled,
   Show,
   untrack,
 } from 'solid-js'
@@ -68,6 +69,7 @@ import {
 } from '@adea-ai/ui/components/ui/sheet'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 
+import { keepFocus } from './keep-focus'
 import { keyedRows } from './keyed-rows'
 import type { PrivateContentResolver } from './platform'
 import { ProjectIcon } from './project-icon'
@@ -310,6 +312,25 @@ const kindPickerOptions = kindOptions.map((option) =>
 const priorityPickerOptions = priorityOptions.map((option) =>
   iconOption(option.value, option.label, option.Icon, swatchTone(option.badge))
 )
+
+/**
+ * The moves the task allows now. Each takes the used one's place (Start, then Begin work), so the
+ * keyboard stays on the group: on the next move, a held Enter would make that one too.
+ */
+function TaskActions(props: { children: JSX.Element }) {
+  let section: HTMLElement | undefined
+  onSettled(() => (section ? keepFocus(section, () => section) : undefined))
+  return (
+    <section
+      ref={(element) => (section = element)}
+      tabindex={-1}
+      class="conventional-task-panel__actions outline-none"
+      aria-label="Task actions"
+    >
+      {props.children}
+    </section>
+  )
+}
 
 /**
  * Creates or edits one Task in an inset Sheet — the same docked panel the
@@ -1050,7 +1071,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
           </form>
           <Show when={!gone() && editing()}>
             {(edit) => (
-              <section class="conventional-task-panel__actions" aria-label="Task actions">
+              <TaskActions>
                 <Show when={openTask()!.lifecycleState === 'in_review'}>
                   <p class="conventional-task-panel__note">Waiting on review.</p>
                 </Show>
@@ -1144,7 +1165,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                     </Button>
                   </Show>
                 </div>
-              </section>
+              </TaskActions>
             )}
           </Show>
         </SheetBody>

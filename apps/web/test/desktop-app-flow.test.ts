@@ -33,6 +33,7 @@ import { registerBuiltInApps } from '@adea-ai/apps/registry'
 import {
   FILE_CHOOSER_BUSY,
   FILE_CHOOSER_MISSING,
+  FOLDER_CHOOSER_MISSING,
   isDesktopRuntime,
   listenFileChooserBusy,
   pickDesktopFiles,
@@ -148,6 +149,16 @@ describe('desktop folder flow', () => {
     installShell(async () => ({ paths: [] }))
 
     expect(await pickDesktopFolder()).toBeNull()
+  })
+
+  // Open folder… did nothing on a Linux desktop with no zenity, kdialog or GTK.
+  test('no file chooser says what to install instead of doing nothing', async () => {
+    installShell(async () => ({ paths: [], chooserMissing: true }))
+    const said: string[] = []
+
+    expect(await pickDesktopFolder((message) => said.push(message))).toBeNull()
+    expect(said).toEqual([FOLDER_CHOOSER_MISSING])
+    expect(FOLDER_CHOOSER_MISSING).toContain('zenity')
   })
 
   test('a shell without a native picker resolves null', async () => {

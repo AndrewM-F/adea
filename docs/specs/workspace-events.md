@@ -411,7 +411,7 @@ desktop sessions share one path, and the cursor travels explicitly.
   conversation the reader may not read is left out). One statement proves the
   reader's own direct conversations together; any other is proven on its own.
 - A `stream_unavailable` frame naming `session-revoked` or
-  `membership-revoked`, or a 401, 403 or 404 answer, stops the subscription
+  `membership-revoked`, or a 401, 403 or 404 answer that is not a web page, stops the subscription
   (diagnostic `stopped`) instead of retrying a credential that cannot succeed. A
   revoked membership also refreshes the workspace list. The document becoming
   visible again or an explicit `reconnect()` makes one new attempt, since the

@@ -1,5 +1,6 @@
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import type {
+  AgentHqApiClient,
   ApiAgentModelProfile,
   ApiExternalAgentLink,
   MessagingConnectionsService,
@@ -17,8 +18,10 @@ import {
   Show,
   untrack,
   type Accessor,
+  onSettled,
 } from 'solid-js'
 
+import { keepFocus } from './keep-focus'
 import { AgentChannelsSection } from './agent-channels-section'
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
 import {
@@ -48,6 +51,7 @@ import type { WorkspaceSettingsProvider } from './platform'
 import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-labels'
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
+import { useModelSetup } from './model-setup'
 import { createClientRequestId } from './request-id'
 import { WorkspaceEmpty } from './workspace-states'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -146,6 +150,8 @@ type Props = Readonly<{
     onSaved?: (agent: AgentSummary) => void
   ) => Promise<number | void>
   projects: readonly ProjectSummary[]
+  /** Reads whether this workspace has a model to run, so no Agent reads Ready without one. */
+  models?: Readonly<{ client: AgentHqApiClient; workspaceId: string }>
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
   /** This computer's preferences, for each agent's Notifications; left out where none is kept. */
@@ -325,6 +331,8 @@ function profileProblem(profile: AgentSummary['profile']): string {
 
 function AgentRosterCard(props: {
   agent: Accessor<AgentSummary>
+  /** Why no model can run its turns here yet. */
+  blocked: string | undefined
   onMessage: (agent: AgentSummary) => void
   onNewConversation: (agent: AgentSummary, topic: NewConversationRequest) => Promise<void>
   onCustomize: (agent: AgentSummary) => void
@@ -334,6 +342,9 @@ function AgentRosterCard(props: {
   const [starting, setStarting] = createSignal(false)
   const [startError, setStartError] = createSignal<string | null>(null)
   createNoticeToast(startError, { key: 'agent-start-conversation-error' })
+  // The topic form and the buttons it replaces hand the focus to each other.
+  let actions!: HTMLElement
+  onSettled(() => keepFocus(actions, () => actions.querySelector<HTMLElement>('input, button')))
   // One request per topic asked for: a retry of the same title reuses it, another title never does.
   let pending: NewConversationRequest | undefined
   const role = () => agent().roleSummary ?? 'No role summary yet.'
@@ -358,7 +369,10 @@ function AgentRosterCard(props: {
             </span>
           </Show>
           <span data-agent-corner="end">
-            <Show when={agent().external} fallback={<AgentStatusBadge agent={agent()} short />}>
+            <Show
+              when={agent().external}
+              fallback={<AgentStatusBadge agent={agent()} short blocked={props.blocked} />}
+            >
               {(external) => {
                 const state = () => EXTERNAL_STATES[external().state]
                 return (
@@ -401,7 +415,12 @@ function AgentRosterCard(props: {
           </Show>
         </div>
       </CardContent>
-      <CardFooter class="mt-auto min-w-0">
+      <CardFooter
+        ref={(element: HTMLElement) => {
+          actions = element
+        }}
+        class="mt-auto min-w-0"
+      >
         <Show
           when={naming()}
           fallback={
@@ -490,7 +509,12 @@ function AgentRosterCard(props: {
               placeholder={`Topic for ${agent().name}`}
             />
             <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              <Button type="submit" class="max-w-full flex-1" disabled={starting()}>
+              <Button
+                type="submit"
+                class="max-w-full flex-1"
+                // Not disabled: that would drop the focus of whoever just pressed it.
+                aria-disabled={starting() ? 'true' : undefined}
+              >
                 <Show when={starting()}>
                   <Spinner size="inline" label={false} />
                 </Show>
@@ -519,6 +543,15 @@ export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
   const [connectProvider, setConnectProvider] = createSignal<ExternalProvider | undefined>()
   const [importing, setImporting] = createSignal(false)
+  const models = untrack(() => props.models)
+  const modelSetup = models && useModelSetup(models.client, () => models.workspaceId)
+  /** Only what the person has to fix: a host still starting, or a failed read, is not that. */
+  const blocked = () => {
+    const block = modelSetup?.block()
+    return block && ['host_down', 'no_provider', 'no_ready_model'].includes(block.kind)
+      ? block.text
+      : undefined
+  }
   const setup = createMemo(() => (props.setup ? createAgentSetupService(props.setup) : undefined))
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
@@ -613,6 +646,7 @@ export function AgentRoster(props: Props) {
   const renderAgent = (agent: Accessor<AgentSummary>) => (
     <AgentRosterCard
       agent={agent}
+      blocked={blocked()}
       onMessage={(current) => void props.onMessage(current.id)}
       onNewConversation={(current, topic) => props.onNewConversation(current.id, topic)}
       onCustomize={(current) => {

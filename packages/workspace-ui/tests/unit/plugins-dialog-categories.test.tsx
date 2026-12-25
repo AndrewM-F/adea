@@ -54,3 +54,31 @@ test('Plugins and Skills each show Discover and Installed', async () => {
   dispose()
   root.remove()
 })
+
+test('a catalog that did not load is read again in place', async () => {
+  let offline = true
+  let reads = 0
+  const flaky = {
+    list: async () => {
+      reads += 1
+      if (offline) throw new Error('offline')
+      return []
+    },
+    requestInstall: async () => [],
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => <PluginsDialog open onClose={() => {}} provider={flaky} />, root)
+  await settle()
+  expect(document.body.textContent).toContain('Plugin catalog unavailable')
+  const retry = [...document.querySelectorAll('button')].find(
+    (item) => item.textContent?.trim() === 'Try again'
+  )
+  offline = false
+  retry!.click()
+  await settle()
+  expect(reads).toBe(2)
+  expect(document.body.textContent).not.toContain('Plugin catalog unavailable')
+  dispose()
+  root.remove()
+})

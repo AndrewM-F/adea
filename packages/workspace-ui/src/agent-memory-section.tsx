@@ -3,6 +3,8 @@
 // in every one of its conversations and in no other Agent's; a proposal is given to none until the
 // person saves it. Shown only for an Agent that keeps memory (`keepsMemory`); its conversations'
 // transcripts stay separate whatever is saved here.
+import { focusWithAttentionOnMount } from './focus-attention'
+import { focusWhenDrawn, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { ApiAgentMemoryEntry, ApiAgentMemoryReview } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
@@ -99,6 +101,14 @@ export const UNREADABLE_COPY = 'Can’t be read on this device'
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
+/** The start of a fact, so its buttons say which fact they act on. */
+const excerpt = (entry: ApiAgentMemoryEntry) =>
+  entry.unreadable
+    ? UNREADABLE_COPY
+    : entry.text.length > 60
+      ? `${entry.text.slice(0, 60).trimEnd()}…`
+      : entry.text
+
 export function AgentMemorySection(props: {
   agent: AgentSummary
   service: AgentMemoryService
@@ -110,7 +120,9 @@ export function AgentMemorySection(props: {
   const [adding, setAdding] = createSignal(false)
   const [editing, setEditing] = createSignal<string>()
   const [editText, setEditText] = createSignal('')
-  const [busy, setBusy] = createSignal(false)
+  const [busy, markBusy] = createSignal(false)
+  const setBusy = keepFocusWhile(markBusy, () => addButton)
+  let addButton: HTMLButtonElement | undefined
   // The text the editor opened on: the entry's own differs once it changed elsewhere.
   const [openedText, setOpenedText] = createSignal('')
   const [failed, setFailed] = createSignal<string>()
@@ -170,6 +182,14 @@ export function AgentMemorySection(props: {
       requestId = createClientRequestId()
     }
   }
+  const stopEditing = (entryId: string) => {
+    setEditing(undefined)
+    focusWhenDrawn(
+      () =>
+        document.querySelector<HTMLElement>(`[data-memory-edit="${CSS.escape(entryId)}"]`) ??
+        addButton
+    )
+  }
   const startEdit = (entry: ApiAgentMemoryEntry) => {
     setEditText(entry.text)
     setOpenedText(entry.text)
@@ -191,7 +211,7 @@ export function AgentMemorySection(props: {
           : props.service.edit(agentId(), entry.id, text, revision),
       entry
     )
-    if (done && editText().trim() === text) setEditing(undefined)
+    if (done && editText().trim() === text) stopEditing(entry.id)
   }
   const reviewEntry = (entry: ApiAgentMemoryEntry, decision: ApiAgentMemoryReview['decision']) => {
     const revision = entry.revision
@@ -214,6 +234,7 @@ export function AgentMemorySection(props: {
   const editor = (entry: ApiAgentMemoryEntry) => (
     <div class="flex min-w-0 flex-col gap-2">
       <Textarea
+        ref={focusWithAttentionOnMount}
         rows={2}
         maxlength={AGENT_MEMORY_TEXT_MAX}
         aria-label="Fact"
@@ -231,7 +252,7 @@ export function AgentMemorySection(props: {
           size="xs"
           variant="ghost"
           disabled={busy()}
-          onClick={() => setEditing(undefined)}
+          onClick={() => stopEditing(entry.id)}
         >
           Cancel
         </Button>
@@ -293,6 +314,8 @@ export function AgentMemorySection(props: {
                                 type="button"
                                 size="xs"
                                 variant="ghost"
+                                aria-label={`Edit: ${excerpt(entry)}`}
+                                data-memory-edit={entry.id}
                                 disabled={busy()}
                                 onClick={() => startEdit(entry)}
                               >
@@ -303,6 +326,7 @@ export function AgentMemorySection(props: {
                               type="button"
                               size="xs"
                               variant="ghost"
+                              aria-label={`Reject: ${excerpt(entry)}`}
                               disabled={busy()}
                               onClick={() => reviewEntry(entry, 'reject')}
                             >
@@ -314,6 +338,7 @@ export function AgentMemorySection(props: {
                                 type="button"
                                 size="xs"
                                 variant="outline"
+                                aria-label={`Save: ${excerpt(entry)}`}
                                 disabled={busy()}
                                 onClick={() => reviewEntry(entry, 'accept')}
                               >
@@ -344,7 +369,8 @@ export function AgentMemorySection(props: {
                                 type="button"
                                 variant="ghost"
                                 size="icon-xs"
-                                aria-label="Edit"
+                                aria-label={`Edit: ${excerpt(entry)}`}
+                                data-memory-edit={entry.id}
                                 tooltip="Edit"
                                 disabled={busy()}
                                 onClick={() => startEdit(entry)}
@@ -356,7 +382,7 @@ export function AgentMemorySection(props: {
                               type="button"
                               variant="ghost"
                               size="icon-xs"
-                              aria-label="Forget"
+                              aria-label={`Forget: ${excerpt(entry)}`}
                               tooltip="Forget"
                               disabled={busy()}
                               onClick={() =>
@@ -378,6 +404,7 @@ export function AgentMemorySection(props: {
             <Show when={adding()}>
               <FormField label={`Something ${props.agent.name} should remember in every chat`}>
                 <Textarea
+                  ref={focusWithAttentionOnMount}
                   rows={2}
                   maxlength={AGENT_MEMORY_TEXT_MAX}
                   value={draft()}
@@ -399,6 +426,7 @@ export function AgentMemorySection(props: {
                 when={adding()}
                 fallback={
                   <Button
+                    ref={(element) => (addButton = element)}
                     type="button"
                     variant="outline"
                     size="sm"

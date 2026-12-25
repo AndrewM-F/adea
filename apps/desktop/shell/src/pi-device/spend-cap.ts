@@ -1,12 +1,12 @@
 // The workspace spend cap the Pi host enforces on this machine (Settings › Octy › Who pays). The
-// person may pick one of a few presets per workspace; the host refuses a turn that would take the
-// workspace past it (`PI_LEAD_SPEND_CAP_REACHED`). Until then there is no cap. The choice is one
-// small file in the data directory, read on every reconcile, so a change restarts the host with the
-// new cap. A file that cannot be read counts as the default.
-import { readFileSync } from 'node:fs'
+// person picks one of a few presets per workspace; the host refuses a lead whose ceiling would take
+// the workspace past it (`PI_LEAD_SPEND_CAP_REACHED`). The choice is one small file in the data
+// directory, read on every reconcile, so a change restarts the host with the new cap. A file that
+// cannot be read counts as the default.
 import { join } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
+import { readStateFile } from '../state-file'
 import {
   OCTY_DEFAULT_SPEND_CAP_USD,
   OCTY_SPEND_ALERT_SHARE,
@@ -26,7 +26,7 @@ export function piHostSpendCapPath(dataDir: string): string {
 }
 
 export type PiHostSpendCaps = Readonly<{
-  /** The workspace's pick, or no cap. */
+  /** The workspace's cap: its pick, or the default. */
   capUsd: (workspaceId: string) => OctySpendCapUsd
   setCapUsd: (workspaceId: string, capUsd: OctySpendCapUsd) => void
 }>
@@ -37,7 +37,7 @@ export function createPiHostSpendCaps(path: string): PiHostSpendCaps {
   let cached: Record<string, OctySpendCapUsd> | undefined
   const read = (): Record<string, OctySpendCapUsd> => {
     try {
-      const value = JSON.parse(readFileSync(path, 'utf8')) as { workspaces?: unknown } | null
+      const value = readStateFile(path, null) as { workspaces?: unknown } | null
       const workspaces = value?.workspaces
       if (typeof workspaces !== 'object' || workspaces === null) return {}
       return Object.fromEntries(

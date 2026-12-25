@@ -283,6 +283,7 @@ export function CleanupReview(props: {
                       variant="outline"
                       size="sm"
                       disabled={running()}
+                      aria-label={`Stop… ${flag.row.title}`}
                       onClick={() => props.onStop(flag.row)}
                     >
                       <Square aria-hidden="true" />
@@ -374,6 +375,7 @@ export function CleanupReview(props: {
                           variant="outline"
                           size="sm"
                           disabled={running()}
+                          aria-label={`Stop… ${item().row.title}`}
                           onClick={() => props.onStop(item().row)}
                         >
                           <Square aria-hidden="true" />

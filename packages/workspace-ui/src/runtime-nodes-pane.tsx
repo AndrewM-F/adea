@@ -1,3 +1,4 @@
+import { focusWhenDrawn, keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { AgentHqApiClient, ApiRuntimeConnection, ApiRuntimeNode } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import { useRuntimeNodesQuery, useRuntimeNodeConnectionsQuery } from '@adea-ai/data/runtime-nodes'
@@ -40,6 +41,8 @@ import {
   type NodeProof,
 } from './runtime-inventory-model'
 import { HarnessMark, harnessDisplayName } from './harness-mark'
+import { focusWithAttentionOnMount } from './focus-attention'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { DirectoryEntry, DirectoryRoute } from '@adea-ai/dev-view/machines'
 import {
   forgettablePath,
@@ -457,23 +460,42 @@ function RuntimeNodesContent(props: {
     null
   )
   createNoticeToast(() => changeNotice()?.text, { key: 'machine-change-error' })
+  let refreshControl: HTMLButtonElement | undefined
+  /** A control of a machine's row or path by its data hook, else its first one, else Refresh. */
+  const machineControl = (nodeId: string, action?: 'rename' | 'revoke' | 'confirm-revoke') => {
+    const row = `[data-machine-node="${nodeId}"]`
+    return (
+      (action
+        ? document.querySelector<HTMLElement>(`${row} [data-machine-action="${action}"]`)
+        : null) ??
+      document.querySelector<HTMLElement>(`${row} button:not(:disabled)`) ??
+      refreshControl
+    )
+  }
   async function change(nodeId: string, work: () => Promise<string>) {
     if (changing()) return
+    // Focus stays with the machine: on the control used, or its row's first one when that is gone.
+    const restoreFocus = keepFocus(() => machineControl(nodeId, 'rename'))
     setChanging(nodeId)
     setChangeNotice(null)
     try {
       const text = deviceChangeNotice(await work())
       if (text) setChangeNotice({ nodeId, text })
-      void nodes.refetch()
+      void nodes.refetch().then(restoreFocus)
     } catch {
       setChangeNotice({ nodeId, text: 'That did not work. Try again.' })
     } finally {
       setChanging(undefined)
+      restoreFocus()
     }
+  }
+  const stopRenaming = (node: ApiRuntimeNode) => {
+    setRenaming(undefined)
+    focusWhenDrawn(() => machineControl(node.id, 'rename'))
   }
   async function rename(node: ApiRuntimeNode) {
     const name = draftName().trim()
-    setRenaming(undefined)
+    stopRenaming(node)
     if (!name || name === node.displayName) return
     await change(node.id, async () => {
       await props.client.renameRuntimeNode(props.workspaceId, node.id, name)
@@ -629,7 +651,9 @@ function RuntimeNodesContent(props: {
       document.removeEventListener('visibilitychange', tick)
     }
   })
-  const inventory = () => (nodes.isFetching ? undefined : settledData(nodes))
+  // The machines stay listed while they are read again: taking every row off the page, on Refresh
+  // or on a change to any machine, took the focus and place of whoever was in the list with it.
+  const inventory = () => settledData(nodes)
   const selectedNode = () => inventory()?.nodes.find((node) => node.id === selectedId())
   const relayMachinesByNode = createMemo(
     () =>
@@ -642,14 +666,19 @@ function RuntimeNodesContent(props: {
   )
   const refreshButton = () => (
     <Button
+      ref={(element) => (refreshControl = element)}
       size="sm"
       variant="outline"
-      disabled={nodes.isFetching}
+      aria-busy={nodes.isFetching ? 'true' : undefined}
       onClick={() => {
+        if (nodes.isFetching) return
         setNow(Date.now())
         void nodes.refetch()
       }}
     >
+      <Show when={nodes.isFetching}>
+        <Spinner size="inline" label={false} />
+      </Show>
       Refresh
     </Button>
   )
@@ -704,7 +733,7 @@ function RuntimeNodesContent(props: {
   )
   const inventoryNotices = () => (
     <>
-      <Show when={nodes.isFetching}>
+      <Show when={nodes.isFetching && !inventory()}>
         <div class="p-4">
           <LoadingSkeleton label="Loading" count={2} />
         </div>
@@ -761,12 +790,20 @@ function RuntimeNodesContent(props: {
           variant="destructive"
           class="max-w-full"
           title={`Revoke ${node.displayName}`}
+          data-machine-action="confirm-revoke"
           disabled={busy()}
           onClick={() => void revoke(node)}
         >
           <span class="min-w-0 truncate">Revoke {node.displayName}</span>
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setConfirmingRevoke(undefined)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setConfirmingRevoke(undefined)
+            focusWhenDrawn(() => machineControl(node.id, 'revoke'))
+          }}
+        >
           Cancel
         </Button>
       </div>
@@ -779,7 +816,11 @@ function RuntimeNodesContent(props: {
         variant="outline"
         disabled={busy()}
         aria-label={`Revoke ${label}`}
-        onClick={() => setConfirmingRevoke(node.id)}
+        data-machine-action="revoke"
+        onClick={() => {
+          setConfirmingRevoke(node.id)
+          focusWhenDrawn(() => machineControl(node.id, 'confirm-revoke'))
+        }}
       >
         Revoke
       </Button>
@@ -806,7 +847,11 @@ function RuntimeNodesContent(props: {
         .filter(Boolean)
         .join(' · ')
     return (
-      <li class="flex flex-col gap-2 px-3 py-2" data-machine-path={node.id}>
+      <li
+        class="flex flex-col gap-2 px-3 py-2"
+        data-machine-path={node.id}
+        data-machine-node={node.id}
+      >
         <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <span class="flex min-w-0 max-w-full flex-auto items-center gap-2">
             <span class="truncate text-sm" title={label()}>
@@ -951,6 +996,7 @@ function RuntimeNodesContent(props: {
           <span
             class="flex flex-wrap items-center justify-end gap-1"
             data-runtime-inventory-machine-row
+            data-machine-node={node.id}
           >
             {props.pageLinks?.(self() ? 'local' : `device:${node.id}`, title())}
             <Button
@@ -968,6 +1014,7 @@ function RuntimeNodesContent(props: {
                 variant="ghost"
                 disabled={busy()}
                 aria-label={`Rename ${node.displayName}`}
+                data-machine-action="rename"
                 onClick={() => {
                   setDraftName(node.displayName)
                   setRenaming(node.id)
@@ -983,6 +1030,11 @@ function RuntimeNodesContent(props: {
                 size="sm"
                 variant="ghost"
                 disabled={busy()}
+                aria-label={
+                  role()?.manager
+                    ? `Stop managing: ${node.displayName}`
+                    : `Make manager: ${node.displayName}`
+                }
                 onClick={() =>
                   void change(node.id, () =>
                     props.setDeviceManager!(
@@ -1011,6 +1063,7 @@ function RuntimeNodesContent(props: {
             }}
           >
             <Input
+              ref={focusWithAttentionOnMount}
               class="h-8 w-56 max-w-full"
               aria-label={`New name for ${node.displayName}`}
               maxlength={120}
@@ -1022,12 +1075,16 @@ function RuntimeNodesContent(props: {
             <Button size="sm" type="submit">
               Save
             </Button>
-            <Button size="sm" variant="ghost" type="button" onClick={() => setRenaming(undefined)}>
+            <Button size="sm" variant="ghost" type="button" onClick={() => stopRenaming(node)}>
               Cancel
             </Button>
           </form>
         </Show>
-        <Show when={!paths()}>{revokeConfirm(node)}</Show>
+        <Show when={!paths()}>
+          <div class="contents" data-machine-node={node.id}>
+            {revokeConfirm(node)}
+          </div>
+        </Show>
         <Show when={paths()}>
           <ul
             aria-label={`Ways into ${title()}`}
@@ -1099,16 +1156,18 @@ function RuntimeNodesContent(props: {
             self: <Show when={selfMachine()}>{(machine) => machineRow(machine())}</Show>,
             others: (
               <Show when={!inventory() || otherMachines().length > 0 || nodes.isError}>
-                <div
-                  id={PAIRED_SECTION_ID}
-                  role="list"
-                  aria-label="Machines on your account"
-                  class="flex flex-col divide-y divide-border"
-                >
+                <div id={PAIRED_SECTION_ID} class="flex flex-col divide-y divide-border">
                   {inventoryNotices()}
-                  <For each={otherMachines()}>
-                    {(machine) => <div role="listitem">{machineRow(machine)}</div>}
-                  </For>
+                  <Show when={otherMachines().length > 0}>
+                    <ul
+                      aria-label="Machines on your account"
+                      class="flex flex-col divide-y divide-border"
+                    >
+                      <For each={otherMachines()}>
+                        {(machine) => <li>{machineRow(machine)}</li>}
+                      </For>
+                    </ul>
+                  </Show>
                 </div>
               </Show>
             ),

@@ -75,58 +75,59 @@ export function PrerequisiteList(props: PrerequisiteListProps): JSX.Element {
         )}
       </Show>
       <ItemGroup listLabel={props.label ?? 'Prerequisites'}>
-        <For each={props.rows}>
+        {/* Keyed by id: each progress read is a fresh report, and new rows would drop the focus. */}
+        <For each={props.rows} keyed={(row) => row.id}>
           {(row) => (
-            <ItemGroupEntry variant="outline" size="sm" data-prerequisite={row.id}>
+            <ItemGroupEntry variant="outline" size="sm" data-prerequisite={row().id}>
               <div class="flex min-w-0 flex-wrap items-center gap-2">
                 <ItemTitle class="max-w-full min-w-0 flex-auto">
-                  <span class="block truncate" title={row.label}>
-                    {row.label}
+                  <span class="block truncate" title={row().label}>
+                    {row().label}
                   </span>
                 </ItemTitle>
                 <StatusChip
-                  tone={row.tone}
-                  label={row.stateLabel}
-                  data-prerequisite-state={row.status.state}
+                  tone={row().tone}
+                  label={row().stateLabel}
+                  data-prerequisite-state={row().status.state}
                 />
               </div>
-              <Show when={row.detail}>
+              <Show when={row().detail}>
                 {(text) => (
                   <ItemDescription clamp={false}>
                     <span class="wrap-anywhere">{text()}</span>
                   </ItemDescription>
                 )}
               </Show>
-              <Show when={row.status.install.command && row.actions.includes('copy')}>
+              <Show when={row().status.install.command && row().actions.includes('copy')}>
                 <code
                   class="block truncate text-xs text-muted-foreground"
-                  title={row.status.install.command}
+                  title={row().status.install.command}
                   data-prerequisite-command
                 >
-                  {row.status.install.command}
+                  {row().status.install.command}
                 </code>
               </Show>
-              <Show when={row.status.job.state === 'running'}>
+              <Show when={row().status.job.state === 'running'}>
                 <Progress
                   class="mt-1"
-                  aria-label={`Installing ${row.label}`}
-                  {...(row.percent === undefined
+                  aria-label={`Installing ${row().label}`}
+                  {...(row().percent === undefined
                     ? { indeterminate: true }
-                    : { value: row.percent })}
+                    : { value: row().percent })}
                 />
               </Show>
-              <Show when={row.actions.length > 0}>
+              <Show when={row().actions.length > 0}>
                 <div class="mt-1.5 flex flex-wrap items-center justify-end gap-1.5">
-                  <For each={row.actions}>
+                  <For each={row().actions}>
                     {(action) => (
                       <Button
                         type="button"
                         size="xs"
                         variant={primary(action) ? 'default' : 'outline'}
                         disabled={props.readOnlyReason !== undefined}
-                        aria-label={`${PREREQUISITE_ACTION_LABELS[action]}: ${row.label}`}
+                        aria-label={`${PREREQUISITE_ACTION_LABELS[action]}: ${row().label}`}
                         data-prerequisite-action={action}
-                        onClick={() => run(row, action)}
+                        onClick={() => run(row(), action)}
                       >
                         {PREREQUISITE_ACTION_LABELS[action]}
                       </Button>

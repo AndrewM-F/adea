@@ -31,12 +31,14 @@ import {
 import { For, Match, Show, Switch, createMemo, createSignal, type Component } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { focusReturn } from '../../focus-return'
 import { errorText, type ScmClient } from '../client'
 import { threadExcerpt } from '../model/diff'
 import { displayLogin, relativeTime, shortSha } from '../model/format'
 import { keepEqual } from '../model/keep-equal'
 import { termsOf, type PullRequestView } from '../model/types'
 import type { AppActions } from './actions'
+import { DiffMarker } from './diff-lines'
 import { EventMark, Person, PersonAvatar, RollupChip } from './bits'
 import { RichText } from './rich-text'
 
@@ -136,9 +138,16 @@ export function ThreadCard(props: {
 }): JSX.Element {
   const [reply, setReply] = createSignal('')
   const [busy, setBusy] = createSignal(false)
+  // A changed thread is drawn as a new card: focus goes to the same control on it.
+  const cardControl = (control: 'reply' | 'resolve') =>
+    document.querySelector<HTMLElement>(
+      `[data-thread="${CSS.escape(props.thread.id)}"] [data-thread-${control}]`
+    )
+  const where = () => `${props.thread.path}${props.thread.line ? ` line ${props.thread.line}` : ''}`
   const send = async () => {
     const body = reply().trim()
-    if (!body) return
+    if (!body || busy()) return
+    const returnFocus = focusReturn(() => cardControl('reply'))
     setBusy(true)
     try {
       const updated = await props.client.threadReply(props.pr.id, props.thread.id, body)
@@ -148,9 +157,11 @@ export function ThreadCard(props: {
       props.actions.notify(errorText(error), 'error')
     } finally {
       setBusy(false)
+      returnFocus()
     }
   }
   const resolve = async () => {
+    const returnFocus = focusReturn(() => cardControl('resolve'))
     setBusy(true)
     try {
       const updated = await props.client.threadResolve(
@@ -163,11 +174,16 @@ export function ThreadCard(props: {
       props.actions.notify(errorText(error), 'error')
     } finally {
       setBusy(false)
+      returnFocus()
     }
   }
   const excerpt = () => threadExcerpt(props.thread.diffHunk ?? '')
   return (
-    <article class="dev-scm-card" aria-label={`Review thread on ${props.thread.path}`}>
+    <article
+      class="dev-scm-card"
+      aria-label={`Review thread on ${where()}`}
+      data-thread={props.thread.id}
+    >
       <div class="dev-scm-card__head">
         <Person actor={props.thread.comments[0]?.author} />
         <span class="dev-scm-muted">commented on</span>
@@ -198,9 +214,7 @@ export function ThreadCard(props: {
               >
                 <span class="dev-scm-diff__num">{row.oldLine ?? ''}</span>
                 <span class="dev-scm-diff__num">{row.newLine ?? ''}</span>
-                <span class="dev-scm-diff__marker">
-                  {row.kind === 'add' ? '+' : row.kind === 'delete' ? '-' : ''}
-                </span>
+                <DiffMarker kind={row.kind} />
                 <span class="dev-scm-diff__code">{row.text}</span>
               </div>
             )}
@@ -225,9 +239,11 @@ export function ThreadCard(props: {
             <Input
               class="min-w-48 flex-1"
               placeholder="Reply"
-              aria-label={`Reply to the thread on ${props.thread.path}`}
+              aria-label={`Reply to the thread on ${where()}`}
+              data-thread-reply=""
               value={reply()}
-              disabled={busy()}
+              // Not `disabled`: that would drop focus on the page.
+              readonly={busy()}
               onInput={(event) => setReply(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
@@ -252,6 +268,7 @@ export function ThreadCard(props: {
               size="sm"
               variant="outline"
               disabled={busy()}
+              data-thread-resolve=""
               onClick={() => void resolve()}
             >
               {props.thread.resolved ? 'Unresolve conversation' : 'Resolve conversation'}
@@ -287,9 +304,12 @@ export function Conversation(props: {
   )
   const [comment, setComment] = createSignal('')
   const [posting, setPosting] = createSignal(false)
+  let commentField: HTMLTextAreaElement | undefined
   const post = async () => {
     const body = comment().trim()
-    if (!body) return
+    if (!body || posting()) return
+    // The Comment button turns off with the emptied field.
+    const returnFocus = focusReturn(() => commentField)
     setPosting(true)
     try {
       props.onItem(await props.client.comment(props.pr.id, body))
@@ -298,6 +318,7 @@ export function Conversation(props: {
       props.actions.notify(errorText(error), 'error')
     } finally {
       setPosting(false)
+      returnFocus()
     }
   }
   return (
@@ -469,8 +490,9 @@ export function Conversation(props: {
               class="w-full"
               placeholder="Leave a comment"
               aria-label="Comment"
+              ref={(element) => (commentField = element)}
               value={comment()}
-              disabled={posting()}
+              readonly={posting()}
               onInput={(event) => setComment(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (matchShortcut(event, 'focus.submit')) {

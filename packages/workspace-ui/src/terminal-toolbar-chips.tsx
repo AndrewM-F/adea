@@ -39,6 +39,8 @@ import {
 } from '@lucide/solid'
 import { createSignal, For, Show, type Component } from 'solid-js'
 
+import { focusAfterChange } from './settings-focus'
+
 type Zone = AgentToolbarSide | 'hidden'
 
 const ZONES: readonly Zone[] = ['top', 'bottom', 'hidden']
@@ -114,6 +116,19 @@ function refocus(item: AgentToolbarItem) {
   )
 }
 
+/**
+ * What a chip is called: the words drawn on it first (voice control finds it by them), its full name
+ * when that says more, then its row and place, which change as it moves.
+ */
+export function chipName(item: AgentToolbarItem, zone: Zone, index: number, count: number): string {
+  const shown = CHIP_LABELS[item]
+  const full = AGENT_TOOLBAR_LABELS[item]
+  const name = full.toLowerCase().includes(shown.toLowerCase()) ? full : `${shown}, ${full}`
+  const place =
+    zone === 'hidden' ? 'hidden' : `${ZONE_LABELS[zone].toLowerCase()}, ${index + 1} of ${count}`
+  return `${name}, ${place}. Drag, or use the arrow keys, to move.`
+}
+
 /** The place among a zone's chips that a pointer at `clientX` is over. */
 export function chipDropIndex(
   chips: readonly Pick<DOMRect, 'left' | 'width'>[],
@@ -129,7 +144,8 @@ export function chipDropIndex(
  * across to the other row, or out. The settings button is not a chip: it stays bottom right.
  *
  * From the keyboard a focused chip moves with the arrow keys: Left and Right step through the
- * rows in order (past the end of one is the start of the next), Delete hides it.
+ * rows in order (past the end of one is the start of the next), Delete hides it. From the hidden
+ * chips Left brings any of them back.
  */
 export function TerminalToolbarChips() {
   const preferences = toolbarPreferences
@@ -161,9 +177,15 @@ export function TerminalToolbarChips() {
   const step = (item: AgentToolbarItem, direction: -1 | 1) => {
     const zone = ZONES.find((candidate) => chips(candidate).includes(item)) ?? 'hidden'
     const at = chips(zone).indexOf(item)
+    // The hidden chips keep a fixed order, so a step has no place to go within them: Left shows the
+    // chip, at the end of the bottom row.
+    if (zone === 'hidden') {
+      if (direction === -1) place(item, 'bottom', chips('bottom').length)
+      return
+    }
     const next = at + direction
     if (next >= 0 && next < chips(zone).length) {
-      if (zone !== 'hidden') place(item, zone, next)
+      place(item, zone, next)
       return
     }
     const neighbour = ZONES[ZONES.indexOf(zone) + direction]
@@ -238,7 +260,7 @@ export function TerminalToolbarChips() {
                         data-toolbar-chip={item}
                         data-chip-index={index()}
                         title={AGENT_TOOLBAR_LABELS[item]}
-                        aria-label={`${AGENT_TOOLBAR_LABELS[item]}, ${ZONE_LABELS[zone].toLowerCase()}. Drag, or use the arrow keys, to move.`}
+                        aria-label={chipName(item, zone, index(), chips(zone).length)}
                         class="cursor-grab select-none active:cursor-grabbing"
                         onDragStart={(event) => {
                           event.dataTransfer?.setData(DRAG_TYPE, item)
@@ -283,7 +305,13 @@ export function TerminalToolbarChips() {
           variant="ghost"
           size="xs"
           class="self-end"
-          onClick={() => updateToolbarPreferences(resetAgentToolbar)}
+          onClick={() => {
+            updateToolbarPreferences(resetAgentToolbar)
+            // The button goes with the change it undid; its row's first chip stays.
+            focusAfterChange(() =>
+              zoneElements.get('top')?.querySelector<HTMLElement>('[data-toolbar-chip]')
+            )
+          }}
         >
           Restore default
         </Button>

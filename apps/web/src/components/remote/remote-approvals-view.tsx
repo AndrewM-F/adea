@@ -66,6 +66,7 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
             size="sm"
             touchTarget="comfortable"
             disabled={busy() !== undefined}
+            aria-label={`Deny: ${props.approval.prompt.slice(0, 80)}`}
             onClick={() => void decide('deny')}
           >
             Deny
@@ -75,6 +76,7 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
             size="sm"
             touchTarget="comfortable"
             disabled={busy() !== undefined}
+            aria-label={`Approve: ${props.approval.prompt.slice(0, 80)}`}
             onClick={() => void decide('approve')}
           >
             Approve

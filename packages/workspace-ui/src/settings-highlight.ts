@@ -1,8 +1,8 @@
 // Brings a setting into view and marks it for a moment, after the palette opened its section.
 // The section loads on demand, so the row may not exist yet: watch the page until it appears or
 // a short time passes. The row is found by the label it renders (a row label or a section
-// heading inside the Settings dialog); nothing is clicked or focused, so keyboard focus stays
-// where the dialog put it.
+// heading inside the Settings dialog). Nothing is clicked. From the palette keyboard focus stays
+// where the opening dialog put it; a pick from the Settings search field moves it to the setting.
 
 /** How long the row stays marked. */
 const FLASH_MS = 1600
@@ -24,7 +24,19 @@ export function findSettingTarget(label: string, root: ParentNode = document): H
   return null
 }
 
-function mark(target: HTMLElement): void {
+/** Focuses the setting's own control (not its help button), else the row itself. */
+function focusSetting(target: HTMLElement): void {
+  const control = target.querySelector<HTMLElement>(
+    ['button', 'input', 'select', 'textarea', '[tabindex="0"]']
+      .map((kind) => `${kind}:not(:disabled, [tabindex="-1"], [data-slot$="-help"])`)
+      .join(', ')
+  )
+  if (!control) target.tabIndex = -1
+  ;(control ?? target).focus({ preventScroll: true })
+}
+
+function mark(target: HTMLElement, focus: boolean): void {
+  if (focus) focusSetting(target)
   target.scrollIntoView({ block: 'center', behavior: 'auto' })
   target.dataset.settingHighlighted = 'true'
   target.animate?.(
@@ -41,19 +53,24 @@ function mark(target: HTMLElement): void {
 
 /**
  * Marks the setting named `label` once it is on the page. Returns a function that stops waiting.
+ * With `focus`, keyboard focus moves to the setting's control too.
  * When the label never appears (a renamed row), nothing happens: the section is still open.
  */
-export function highlightSetting(label: string): () => void {
+export function highlightSetting(
+  label: string,
+  options: Readonly<{ focus?: boolean }> = {}
+): () => void {
+  const focus = options.focus === true
   const found = findSettingTarget(label)
   if (found) {
-    mark(found)
+    mark(found, focus)
     return () => undefined
   }
   const observer = new MutationObserver(() => {
     const target = findSettingTarget(label)
     if (!target) return
     stop()
-    mark(target)
+    mark(target, focus)
   })
   const timer = window.setTimeout(() => stop(), WAIT_MS)
   function stop() {

@@ -69,6 +69,8 @@ export type DevShortcutActions = {
   closeSession(): void
   /** Opens the rename dialog for the selected session. */
   renameSession(): void
+  /** Opens the rename dialog for the focused terminal pane, as a double click on its title does. */
+  renamePane?(): void
   /** Opens the sidebar's Files section, or minimizes it to its bar. */
   toggleFiles?(): void
   /** The selected worktree's repository-defined actions (adea#396). */
@@ -264,6 +266,7 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
     },
     bind('dev.close-session', () => actions.closeSession()),
     bind('dev.rename-session', () => actions.renameSession()),
+    bind('dev.rename-pane', () => actions.renamePane?.()),
     bind('dev.pane-equalize', () => actions.equalizePanes()),
     bind('dev.pane-toggle-split', () => actions.toggleSplitDirection?.()),
     bind('dev.pane-swap-split', () => actions.swapSplitChildren?.()),

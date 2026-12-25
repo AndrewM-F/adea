@@ -257,6 +257,13 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     keys: mac('cmd+shift+r', 'alt+shift+r'),
   },
   {
+    // The keyboard's way to what a double click on the pane's title does.
+    id: 'dev.rename-pane',
+    label: 'Rename the focused pane',
+    scope: 'dev',
+    keys: mac('cmd+alt+r', 'ctrl+shift+f2'),
+  },
+  {
     id: 'dev.new-worktree',
     label: 'New worktree',
     scope: 'dev',
@@ -297,6 +304,14 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     label: 'Copy the terminal selection',
     scope: 'dev',
     keys: mac('cmd+c', 'ctrl+shift+c'),
+    terminal: 'only',
+  },
+  {
+    // Tab, Shift+Tab and Escape belong to the program, so leaving by keyboard needs its own key.
+    id: 'dev.terminal-leave',
+    label: 'Leave the terminal',
+    scope: 'dev',
+    keys: 'ctrl+shift+m',
     terminal: 'only',
   },
   {

@@ -49,6 +49,8 @@ export function RemoteTerminalView(props: RemoteTerminalViewProps) {
       scrollback: REMOTE_TERMINAL_SCROLLBACK,
       disableStdin: props.readOnly === true,
       cursorBlink: false,
+      // As in the desktop pane: printed text is moved until it reads at 4.5:1 on its cell.
+      minimumContrastRatio: 4.5,
       // A link in another machine's output is never opened from a tap on the grid.
       linkHandler: { activate: () => undefined },
     })

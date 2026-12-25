@@ -862,7 +862,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       db.exec('ALTER TABLE lead_turns ADD COLUMN agent_id TEXT')
     // Only the few turns still open are in the first; both match their query's own expressions.
     db.exec(`CREATE INDEX IF NOT EXISTS lead_turns_open ON lead_turns (channel_id, created_seq)
-      WHERE restored = 0 AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled')`)
+      WHERE restored = 0 AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled', 'timed_out')`)
     db.exec(
       "CREATE INDEX IF NOT EXISTS lead_turns_by_dispatch ON lead_turns (json_extract(status, '$.dispatchId'))"
     )

@@ -3,6 +3,7 @@ import { CircleCheck } from '@lucide/solid'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemGroup } from '@adea-ai/ui/components/ui/item'
 import { useRouter } from '@tanstack/solid-router'
+import { keepFocus } from '@adea-ai/workspace-ui/roam/keep-place'
 import { RelaySessionPanel } from '@adea-ai/workspace-ui/relay-session-panel'
 
 import { previousRemotePage } from '../../lib/remote-back'
@@ -46,7 +47,7 @@ export function ApprovalsPage() {
           const connected = () =>
             read().workspaces.some((workspace) => workspace.access === 'connected')
           return (
-            <>
+            <div ref={keepFocus} class="contents">
               <Show when={read().approvals.length > 0}>
                 <RemoteSection title="Waiting" count={read().approvals.length}>
                   <ItemGroup listLabel="Waiting for approval">
@@ -82,7 +83,7 @@ export function ApprovalsPage() {
                   </div>
                 )}
               </For>
-            </>
+            </div>
           )
         }}
       </ApprovalsState>

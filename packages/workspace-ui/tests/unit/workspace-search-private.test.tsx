@@ -88,6 +88,10 @@ test('private search runs once per query and reads each matched message once', a
   await search('planning')
   expect(searches).toEqual(['plan', 'planning'])
   expect(reads).toEqual(['m1'])
+  // The palette says how many results there are and which one is active; the list itself is quiet,
+  // or every keystroke would read all of it out.
+  expect(document.querySelector('[role="listbox"]')?.closest('[aria-live]')).toBeNull()
+  expect(document.querySelector('[role="listbox"]')).not.toBeNull()
 })
 
 const conversation = (id: string, title: string, agentId?: string) =>

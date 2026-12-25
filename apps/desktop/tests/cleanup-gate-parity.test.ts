@@ -475,6 +475,25 @@ describe('crash and retry: the recovery preview follows resumeCleanup', () => {
     }
   })
 
+  test('a worktree without a workflow is deleted without a teardown step', async () => {
+    const f = fixture()
+    try {
+      const { worktree } = await readyWorktree(f)
+      const plan = await f.service.planCleanup({
+        scope,
+        worktreeId: worktree.id,
+        expectedGeneration: worktree.generation,
+        selectedSteps: ['run_teardown', ...FULL_STEPS],
+      })
+      expect(plan.selectedSteps).toEqual([...FULL_STEPS])
+      const committed = await f.service.commitCleanup({ scope, plan, digest: plan.digest })
+      expect(committed.state).toBe('completed')
+      expect(existsSync(worktree.canonicalRoot)).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   for (const selectedSteps of [['run_teardown'], ['run_teardown', ...FULL_STEPS]] as const) {
     test(`a completed teardown resumes as completed, never skipped: ${selectedSteps.join(', ')}`, async () => {
       const f = fixture()

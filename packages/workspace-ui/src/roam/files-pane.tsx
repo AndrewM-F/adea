@@ -56,6 +56,7 @@ import {
   untrack,
 } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { fileErrorText, sendFile, wasCancelled, type FilesPlace } from './file-transfer'
 import { RoamFileViewer } from './file-viewer'
 import { roamLeft } from './left'
@@ -413,6 +414,7 @@ export function RoamFilesPane(props: {
 
   return (
     <section
+      ref={keepFocus}
       class="flex h-full min-h-0 min-w-0 flex-col"
       aria-label="Files"
       data-roam-files

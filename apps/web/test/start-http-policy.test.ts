@@ -218,6 +218,9 @@ describe('remote access documents', () => {
       '/invite',
       '/invite/synthetic-token',
       '/guest',
+      // The router opens the same page for these, and its policy already covers them.
+      '/guest/',
+      '/GUEST',
       '/api',
       '/api/workspaces',
       '/api/v1/pi-relay/connect',

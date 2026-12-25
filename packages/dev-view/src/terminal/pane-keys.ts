@@ -26,7 +26,7 @@ export type PaneKeyEvent = Readonly<{
   keyCode?: number
 }>
 
-export type PaneKeyAction = 'search' | 'copy-selection' | 'none'
+export type PaneKeyAction = 'search' | 'copy-selection' | 'leave' | 'none'
 
 /** True while an IME composition owns the keyboard. */
 export function isImeComposing(event: PaneKeyEvent): boolean {
@@ -52,7 +52,7 @@ const isInsertCopy = (event: PaneKeyEvent) =>
 
 /**
  * Routes one surface keydown. `'none'` hands the key to the terminal
- * untouched; the two pane actions execute in the pane and must never reach
+ * untouched; the pane actions execute in the pane and must never reach
  * the PTY. Both modes route identically — raw mode is pass-through by
  * construction, and the editor (compose mode) is a separate element that
  * rarely sees surface keys at all.
@@ -61,5 +61,6 @@ export function routePaneKey(event: PaneKeyEvent, _mode: EditorMode): PaneKeyAct
   if (isImeComposing(event)) return 'none'
   if (isSearchShortcut(event)) return 'search'
   if (isCopyShortcut(event)) return 'copy-selection'
+  if (matchShortcut(event, 'dev.terminal-leave')) return 'leave'
   return 'none'
 }

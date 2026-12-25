@@ -11,7 +11,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { Conversation } = await import('../src/source-control-app/components/conversation')
-const { promisesSettled, until } = await import('./until')
+const { pause, promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -40,6 +40,12 @@ const timeline = () => [
   },
 ]
 
+const focused = () => document.activeElement?.getAttribute('aria-label')
+const answer = async (value: unknown) => {
+  await pause(5)
+  return value
+}
+
 test('a re-read timeline keeps a reply being typed', async () => {
   const [items, setItems] = createSignal(timeline())
   const host = document.createElement('div')
@@ -61,7 +67,9 @@ test('a re-read timeline keeps a reply being typed', async () => {
     host
   )
   const replyField = () =>
-    host.querySelector<HTMLInputElement>('input[aria-label="Reply to the thread on src/a.ts"]')
+    host.querySelector<HTMLInputElement>(
+      'input[aria-label="Reply to the thread on src/a.ts line 3"]'
+    )
   await until(() => replyField() !== null, 'the thread reply field')
   const reply = replyField()
   reply!.value = 'Because'
@@ -77,6 +85,71 @@ test('a re-read timeline keeps a reply being typed', async () => {
   expect(after!.value).toBe('Because')
   expect(host.querySelector('.dev-scm-commit-line')).toBe(commitLine)
 
+  dispose()
+  host.remove()
+})
+
+// Resolving or replying draws the thread as a new card, and the fields and buttons were disabled
+// while the provider answered: both dropped focus on the page.
+test('the keyboard keeps its place through a comment, a reply and a resolve', async () => {
+  const [items, setItems] = createSignal(timeline())
+  const thread = () => items().find((item) => item.kind === 'thread')!
+  const changed = (change: object) => ({ ...thread(), ...change })
+  const client = {
+    threadReply: () => answer(changed({ outdated: true })),
+    threadResolve: () => answer(changed({ resolved: true })),
+    comment: () => answer({ kind: 'comment', id: 'c-9', body: 'Hi', createdAt: NOW }),
+  }
+  const onItem = (item: { id: string }) =>
+    setItems((current) => [...current.filter((entry) => entry.id !== item.id), item as never])
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <Conversation
+        pr={
+          { id: 'gh:acme/widgets#7', state: 'open', createdAt: NOW, authorIsAgent: false } as never
+        }
+        items={items() as never}
+        loading={false}
+        client={client as never}
+        now={Date.parse(NOW)}
+        actions={{} as never}
+        onItem={onItem as never}
+      />
+    ),
+    host
+  )
+  const button = (text: string) =>
+    [...host.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === text)
+  const type = async (label: string, text: string) => {
+    const field = host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!
+    field.value = text
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    await promisesSettled()
+  }
+  const replyLabel = 'Reply to the thread on src/a.ts line 3'
+  await until(() => button('Resolve conversation') !== undefined, 'the thread')
+
+  await type(replyLabel, 'Because')
+  button('Reply')!.focus()
+  button('Reply')!.click()
+  await until(() => host.textContent!.includes('Outdated'), 'the changed thread')
+  await until(() => focused() === replyLabel, 'focus on the reply field')
+
+  button('Resolve conversation')!.focus()
+  button('Resolve conversation')!.click()
+  await until(() => button('Unresolve conversation') !== undefined, 'the resolved thread')
+  await until(
+    () => document.activeElement === button('Unresolve conversation'),
+    'focus on the same button'
+  )
+
+  await type('Comment', 'Hi')
+  button('Comment')!.focus()
+  button('Comment')!.click()
+  await until(() => button('Comment')!.disabled, 'the comment to post')
+  await until(() => focused() === 'Comment', 'focus on the comment field')
   dispose()
   host.remove()
 })

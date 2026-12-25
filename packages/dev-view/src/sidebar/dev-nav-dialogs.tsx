@@ -123,6 +123,7 @@ export function DevNameDialog(props: {
             placeholder={props.placeholder}
             maxlength={props.maxLength ?? 120}
             autofocus
+            aria-invalid={error() ? 'true' : undefined}
             onInput={(event) => setValue(event.currentTarget.value)}
           />
         </div>

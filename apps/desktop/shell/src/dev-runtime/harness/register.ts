@@ -76,7 +76,7 @@ import type { MemoryPreamble } from '../../memory/preamble'
 import type { MemoryAgentTrace } from '../../memory/provenance'
 import type { HarnessAccountResolution } from '../connections/register'
 import { harnessFamilySpec } from '../discovery/families'
-import { HARNESS_SIGN_IN_ARGS, runHarnessCliSignIn } from './sign-in'
+import { createHarnessSignIn, HARNESS_SIGN_IN_ARGS, type HarnessSignInRun } from './sign-in'
 import type { VaultSecret } from '../vault'
 import {
   createSessionEventLog,
@@ -216,7 +216,7 @@ export type HarnessRuntimeInput = {
   discoverySources?: readonly HarnessDiscoverySource[]
   /**
    * Keeps the stored observation fresh without anyone asking: one scan when the runtime starts,
-   * and one in the background whenever a read finds the observation stale. A read still never
+   * and one in the background whenever a read finds the observation stale, empty or not recent. A read still never
    * waits for a probe. The shipped shell sets it; tests leave it off so no scan runs unasked.
    */
   keepInventoryFresh?: boolean
@@ -278,7 +278,7 @@ export type HarnessRuntimeInput = {
     cwd: string | undefined
   ) => readonly HarnessMcpServer[] | Promise<readonly HarnessMcpServer[]>
   /** Test seam for the harness CLI sign-in; production spawns the discovered executable. */
-  runHarnessSignIn?: (executable: string, args: readonly string[]) => Promise<void>
+  runHarnessSignIn?: HarnessSignInRun
   /**
    * #400 residue: sidecar-OBSERVED terminal terminations. The register
    * derives bound-run status only from these observed facts — a signal is
@@ -567,6 +567,11 @@ type InstallationResolution =
  * once, when the session starts.
  */
 const SETTINGS_RESTATED_AFTER = 200
+
+/** How old the last scan may be before an inventory read starts another behind its reply. */
+const RESCAN_AFTER_MS = 30_000
+/** The same while no harness is known, when the person may be installing the first one. */
+const RESCAN_EMPTY_AFTER_MS = 1_000
 
 type ProviderHandler = (
   command: DevCommand,
@@ -1072,24 +1077,16 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return [...families].map(([harnessId, family]) => ({ harnessId, ...family }))
   }
 
-  let signingIn: Promise<void> | undefined
+  const runSignIn = createHarnessSignIn(input.runHarnessSignIn)
   async function signIn(harnessId: 'claude-code' | 'codex'): Promise<void> {
-    if (signingIn) throw devError('invalid_state', 'a sign-in is already open in the browser')
     const entry = inventory
       .read(input.scope)
       .connections.find((candidate) => candidate.family === harnessId)
     if (!entry) throw devError('not_found', `${harnessId} is not installed on this machine`)
-    const run = input.runHarnessSignIn ?? runHarnessCliSignIn
-    signingIn = run(entry.executableIdentity, HARNESS_SIGN_IN_ARGS[harnessId])
-      .then(async () => {
-        // Another account can list other models: read them afresh.
-        forgetAcpModelListings(entry.executableIdentity)
-        await runRescan(probeOnly(harnessId))
-      })
-      .finally(() => {
-        signingIn = undefined
-      })
-    return signingIn
+    await runSignIn(entry.executableIdentity, HARNESS_SIGN_IN_ARGS[harnessId])
+    // Another account can list other models: read them afresh.
+    forgetAcpModelListings(entry.executableIdentity)
+    await runRescan(probeOnly(harnessId))
   }
 
   /** Turns an installation resolution into a launch-eligible installation,
@@ -3554,6 +3551,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   // Scans run one after another: each reads and writes the same stored observation, and a scan
   // that asks to probe a family must not be answered by a detection-only pass already in flight.
   let scansInFlight = 0
+  let lastScanAt = 0
   let scanTail: Promise<unknown> = Promise.resolve()
   function runRescan(probe?: HarnessProbeSelection): Promise<RuntimeConnectionSnapshot> {
     scansInFlight += 1
@@ -3562,6 +3560,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       .catch(() => undefined)
       .finally(() => {
         scansInFlight -= 1
+        lastScanAt = now()
       })
     return next
   }
@@ -3878,8 +3877,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       devOperationDecoders['dev.harness.inventory'].request(command.body)
       const snapshot = inventory.read(input.scope)
       // Opening a session reads this; a stale observation is renewed behind the reply, so the
-      // next read is fresh and nobody waits on a probe to see their harnesses.
-      if (snapshot.connections.some((entry) => entry.freshness === 'stale')) refreshInBackground()
+      // next read is fresh and nobody waits on a probe to see their harnesses. Finding none, or a
+      // scan that is not recent, is looked at again too: a person installs one in a terminal.
+      const sinceScan = now() - lastScanAt
+      if (
+        sinceScan > RESCAN_AFTER_MS ||
+        (snapshot.connections.length === 0 && sinceScan > RESCAN_EMPTY_AFTER_MS) ||
+        snapshot.connections.some((entry) => entry.freshness === 'stale')
+      )
+        refreshInBackground()
       return inventorySnapshot(snapshot)
     },
     'dev.harness.inventoryRefresh': async (command) => {

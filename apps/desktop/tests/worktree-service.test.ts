@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { createNewProjectFolder } from '../shell/src/dev-runtime/projects/create-new'
 import { ensureManagedWorktreeBase } from '../shell/src/dev-runtime/repos/managed'
 import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
 import { registerWorktreeRuntime } from '../shell/src/dev-runtime/worktrees/register'
@@ -140,6 +141,79 @@ describe('worktree base authorization', () => {
       expect(existsSync(result.worktree.canonicalRoot)).toBe(true)
       expect(result.worktree.canonicalRoot.startsWith(realpathSync(baseDir))).toBe(true)
     } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('a repository with no commits', () => {
+  test('a worktree create says there is no commit yet and what to do', async () => {
+    const f = fixture()
+    try {
+      const empty = join(f.workspace, 'empty')
+      mkdirSync(empty)
+      expect(Bun.spawnSync(['git', 'init', '-q', '-b', 'main', empty]).exitCode).toBe(0)
+      const bookmark = f.roots.mint({
+        scope,
+        label: 'Empty',
+        kind: 'repository',
+        absolutePath: empty,
+        approval: approved(),
+      })
+      const repo = await f.service.registerRepo({
+        scope,
+        projectId: projectIdA,
+        absolutePath: empty,
+        bookmarkId: bookmark.id,
+      })
+      const base = join(f.workspace, 'trees')
+      mkdirSync(base)
+      const refused = await f.service
+        .createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'HEAD',
+          worktreeBaseDir: base,
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error as WorktreeError
+        )
+      expect(refused?.code).toBe('base_not_found')
+      expect(refused?.message).toContain('no commits yet')
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('a computer without git', () => {
+  test('a worktree create and a new project say git is missing', async () => {
+    const f = fixture()
+    const repo = await f.registerRepo()
+    const base = join(f.workspace, 'trees')
+    mkdirSync(base)
+    const projectsRoot = join(f.workspace, 'projects')
+    const saved = { path: process.env.PATH, home: process.env.HOME }
+    // No git on PATH nor in the folders under the home the runner also searches.
+    process.env.PATH = base
+    process.env.HOME = base
+    try {
+      const created = f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'HEAD',
+        worktreeBaseDir: base,
+      })
+      await expect(created).rejects.toThrow('Git is not installed')
+      const project = createNewProjectFolder('First', { projectsRoot })
+      await expect(project).rejects.toThrow('Git is not installed')
+      expect(existsSync(join(projectsRoot, 'first'))).toBe(false)
+    } finally {
+      process.env.PATH = saved.path
+      process.env.HOME = saved.home
       f.cleanup()
     }
   })

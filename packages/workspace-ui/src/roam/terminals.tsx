@@ -50,6 +50,7 @@ import {
   untrack,
 } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { roamActionFailed, roamProblem } from './roam-problem'
 import { roamTerminalConnect } from './terminal-stream'
 
@@ -291,7 +292,7 @@ export function RoamTerminals(props: { roam: Roam; session: string }) {
   }
 
   return (
-    <section class="flex h-full min-h-0 flex-col" aria-label="Terminals">
+    <section ref={keepFocus} class="flex h-full min-h-0 flex-col" aria-label="Terminals">
       <Switch>
         <Match when={failure()}>
           {(error) => {

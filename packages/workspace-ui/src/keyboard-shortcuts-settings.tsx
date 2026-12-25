@@ -26,6 +26,7 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { focusAfterChange } from './settings-focus'
 import { shortcutsSynced } from './roam/commands/shortcut-sync'
 
 const scopes: readonly ShortcutScope[] = ['app', 'agent', 'dev', 'focus']
@@ -33,6 +34,12 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
 
 // A row whose id names no single chord stands for a group.
 const isGroup = (id: string) => !effectiveShortcuts().some((entry) => entry.id === id)
+
+/** The Change button of the row a pressed button is in: it stays when Turn off or Reset leaves. */
+const changeButton = (pressed: HTMLElement) =>
+  pressed
+    .closest('[data-slot="settings-row"]')
+    ?.querySelector<HTMLElement>('[data-shortcut-change]')
 
 const labelOf = (id: string) => effectiveShortcuts().find((entry) => entry.id === id)?.label ?? id
 
@@ -44,27 +51,50 @@ export function KeyboardShortcutsSettings() {
   const [listening, setListening] = createSignal<string | undefined>()
   const [refusal, setRefusal] = createSignal<string | undefined>()
 
+  let searchInput: HTMLInputElement | undefined
+  const stopListening = () => {
+    setListening(undefined)
+    setRefusal(undefined)
+  }
+  // Focus moved to another control (a click in the search field): its keys are its own.
+  const onFocusIn = (event: FocusEvent) => {
+    if (!(event.target instanceof Element && event.target.matches('[data-shortcut-change]')))
+      stopListening()
+  }
+  /** What the listening row asks for, or why it refused the last keys. */
+  const prompt = (id: string) =>
+    refusal() ??
+    (isGroup(id)
+      ? 'Press the new modifiers with any key, or Escape to cancel.'
+      : 'Press the new keys, or Escape to cancel.')
+
   // While a row listens, the next chord is taken here in the capture phase so it neither triggers
-  // the action nor reaches the page.
+  // the action nor reaches the page. Tab and Shift+Tab are not taken: they leave the row, as from
+  // any other control, and leaving it stops the listening.
   createEffect(listening, (id) => {
     if (id === undefined) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (MODIFIER_KEYS.has(event.key)) return
+      if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        stopListening()
+        return
+      }
       event.preventDefault()
       event.stopPropagation()
       if (event.key === 'Escape') {
-        setListening(undefined)
-        setRefusal(undefined)
+        stopListening()
         return
       }
       const result = setShortcutChord(id, chordOfEvent(event))
-      if (result.ok) {
-        setListening(undefined)
-        setRefusal(undefined)
-      } else setRefusal(result.reason)
+      if (result.ok) stopListening()
+      else setRefusal(result.reason)
     }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
+    window.addEventListener('focusin', onFocusIn)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('focusin', onFocusIn)
+    }
   })
 
   const sections = createMemo(() => {
@@ -97,6 +127,7 @@ export function KeyboardShortcutsSettings() {
   return (
     <>
       <Input
+        ref={(element: HTMLInputElement) => (searchInput = element)}
         type="search"
         aria-label="Search shortcuts"
         placeholder="Search shortcuts"
@@ -122,9 +153,9 @@ export function KeyboardShortcutsSettings() {
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      setListening(undefined)
-                      setRefusal(undefined)
+                      stopListening()
                       resetShortcuts()
+                      focusAfterChange(() => searchInput)
                     }}
                   >
                     Reset all
@@ -140,10 +171,7 @@ export function KeyboardShortcutsSettings() {
                       label={row().label}
                       description={
                         listening() === row().id
-                          ? (refusal() ??
-                            (isGroup(row().id)
-                              ? 'Press the new modifiers with any key, or Escape to cancel.'
-                              : 'Press the new keys, or Escape to cancel.'))
+                          ? prompt(row().id)
                           : conflicts().has(row().id)
                             ? `Also used by ${conflicts().get(row().id)!.map(labelOf).join(', ')}.`
                             : (revision() >= 0 && shortcutSystemConflict(row().id)) || undefined
@@ -162,6 +190,7 @@ export function KeyboardShortcutsSettings() {
                           type="button"
                           variant="outline"
                           size="sm"
+                          data-shortcut-change=""
                           aria-label={`Change the shortcut for ${row().label}`}
                           aria-pressed={listening() === row().id ? 'true' : 'false'}
                           onClick={() => {
@@ -177,10 +206,11 @@ export function KeyboardShortcutsSettings() {
                             variant="ghost"
                             size="sm"
                             aria-label={`Turn off the shortcut for ${row().label}`}
-                            onClick={() => {
-                              setListening(undefined)
-                              setRefusal(undefined)
+                            onClick={(event) => {
+                              const next = changeButton(event.currentTarget)
+                              stopListening()
                               setShortcutChord(row().id, null)
+                              focusAfterChange(() => next)
                             }}
                           >
                             Turn off
@@ -192,9 +222,11 @@ export function KeyboardShortcutsSettings() {
                             variant="ghost"
                             size="sm"
                             aria-label={`Reset the shortcut for ${row().label}`}
-                            onClick={() => {
-                              setListening(undefined)
+                            onClick={(event) => {
+                              const next = changeButton(event.currentTarget)
+                              stopListening()
                               resetShortcuts(row().id)
+                              focusAfterChange(() => next)
                             }}
                           >
                             Reset
@@ -209,6 +241,9 @@ export function KeyboardShortcutsSettings() {
           )
         }}
       </For>
+      <div class="visually-hidden" role="status">
+        {listening() === undefined ? '' : prompt(listening()!)}
+      </div>
       <Show when={sections().length === 0}>
         <EmptyDescription role="status">No shortcut matches.</EmptyDescription>
       </Show>

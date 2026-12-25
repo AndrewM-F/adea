@@ -509,8 +509,10 @@ export function PairedMachinesBody(props: {
   client?: AgentHqApiClient
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
-  /** A local client-only workspace has just its Direct directory. */
+  /** False on a workspace that lives on this computer: it has just its SSH and direct machines. */
   accountInventory?: boolean
+  /** Signed out: offers the sign-in that phones and account machines need. */
+  signIn?: Readonly<{ busy: boolean; start: () => void }>
   /** Draws these machines in the Your machines table (runtime-nodes-pane.tsx `frame`). */
   frame?: (parts: RuntimeNodeRows) => JSX.Element
   thisNodeId?: string
@@ -563,6 +565,27 @@ export function PairedMachinesBody(props: {
         onLinkedEntries={props.onLinkedEntries}
         workspaceId={props.workspace.id}
       />
+      <Show when={client() === undefined && props.signIn}>
+        {(signIn) => (
+          // Add machine › Adea Connect scrolls to this id.
+          <SettingsSection id="machines-paired" title="Adea Connect">
+            <SettingsRow
+              label="Phones and other machines"
+              description="Sign in to reach this computer from them."
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={signIn().busy}
+                onClick={() => signIn().start()}
+              >
+                Sign in
+              </Button>
+            </SettingsRow>
+          </SettingsSection>
+        )}
+      </Show>
     </Loading>
   )
 }

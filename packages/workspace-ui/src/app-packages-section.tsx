@@ -72,6 +72,22 @@ const FULL_ACCESS = 'full-access'
 const failureCode = (error: unknown) => (error instanceof Error ? error.message : '')
 
 /**
+ * Installing or uninstalling takes the pressed button off the page (its dialog closes, then the
+ * app moves between these lists and the grid), so focus left with nowhere to be goes to the app's
+ * tile, or to the search field when it has none.
+ */
+const followApp = (id: string) =>
+  requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return
+    const key = CSS.escape(id)
+    const target =
+      document.querySelector<HTMLElement>(`[data-app-id="${key}"] [data-tile-open]`) ??
+      document.querySelector<HTMLElement>(`[data-app-package="${key}"] button`) ??
+      document.querySelector<HTMLElement>('.workspace-app-library input[type="search"]')
+    target?.focus()
+  })
+
+/**
  * Every field counts, since the dialogs a tile opens are about its row's app: one left out would
  * show what was true before (a publisher trusted since, a permission granted).
  */
@@ -125,6 +141,7 @@ function AppPackageTile(props: {
             <Button
               size="sm"
               variant="ghost"
+              aria-label={`Update ${props.app().name}`}
               disabled={props.busy() !== undefined}
               onClick={() => props.onUpdate(props.app())}
             >
@@ -134,6 +151,7 @@ function AppPackageTile(props: {
           <Button
             size="sm"
             variant="ghost"
+            aria-label={`Uninstall ${props.app().name}`}
             disabled={props.busy() !== undefined}
             onClick={() => props.onRemove(props.app())}
           >
@@ -593,6 +611,7 @@ export function AppPackagesSection(props: {
       () => {
         setConsent(undefined)
         const { app, token } = target
+        followApp(app.id)
         return token === undefined
           ? props.service.install(app.source, app.id, app.permissions)
           : props.service.installStaged(token, app.permissions)
@@ -605,6 +624,7 @@ export function AppPackagesSection(props: {
         else if (kind === 'module' && !loaded.includes(id))
           setFailure(`${name} was installed, but it couldn't start.`)
         else setNotice(`${name} was installed.`)
+        followApp(id)
       }
     )
   const cancelConsent = () => {
@@ -735,6 +755,7 @@ export function AppPackagesSection(props: {
       app.id,
       () => {
         setRemoving(undefined)
+        followApp(app.id)
         return props.service.uninstall(app.id, keepData)
       },
       async () => {
@@ -743,6 +764,7 @@ export function AppPackagesSection(props: {
         setNotice(
           keepData ? `${app.name} was removed. Its data was kept.` : `${app.name} was removed.`
         )
+        followApp(app.id)
       }
     )
 

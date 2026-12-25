@@ -12,7 +12,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { GUEST_FEEDBACK_MAX_TEXT } from '@adea-ai/api-client/guest-shares'
-import { createSignal, For, Match, onCleanup, onSettled, Show, Switch } from 'solid-js'
+import { createSignal, flush, For, Match, onCleanup, onSettled, Show, Switch } from 'solid-js'
 
 import {
   forgetGuestLink,
@@ -23,6 +23,8 @@ import {
   suggestToOwner,
   takeGuestLink,
 } from '../lib/guest-share-open'
+import { createAnswerFocus } from '../lib/pending-focus'
+import { openNewLinks } from '../lib/open-new-link'
 import { PageToaster } from './page-toaster'
 
 const RECHECK_MS = 60_000
@@ -35,6 +37,8 @@ export function GuestSharePage() {
   const [opened, setOpened] = createSignal<GuestOpened>()
   const [suggestion, setSuggestion] = createSignal('')
   const [sending, setSending] = createSignal(false)
+  const titleRef = createAnswerFocus(() => (state() === 'loading' ? undefined : state()))
+  let suggestionBox: HTMLTextAreaElement | undefined
   let link: GuestLink | undefined
   let binding = ''
   let timer: number | undefined
@@ -75,6 +79,7 @@ export function GuestSharePage() {
     watch()
   }
 
+  onSettled(openNewLinks)
   onSettled(() => {
     link = takeGuestLink()
     if (!link) {
@@ -104,6 +109,9 @@ export function GuestSharePage() {
     setSending(true)
     const outcome = await suggestToOwner(link, binding, suggestion())
     setSending(false)
+    // The box and its button were off while it was sent, which took focus from whichever held it.
+    flush()
+    if (!document.activeElement || document.activeElement === document.body) suggestionBox?.focus()
     if (outcome === 'sent') {
       setSuggestion('')
       notifySuccess('Sent. The person who shared this decides whether to use it.', {
@@ -135,7 +143,7 @@ export function GuestSharePage() {
           <Switch>
             <Match when={state() === 'ask'}>
               <p class="auth-eyebrow">Shared from ADEA</p>
-              <Heading as="h1" size="display" id="guest-share-title">
+              <Heading as="h1" size="display" id="guest-share-title" tabindex={-1} ref={titleRef}>
                 A conversation was shared with you
               </Heading>
               <p class="auth-introduction">
@@ -148,7 +156,7 @@ export function GuestSharePage() {
             </Match>
             <Match when={state() === 'gone'}>
               <p class="auth-eyebrow">Shared from ADEA</p>
-              <Heading as="h1" size="display" id="guest-share-title">
+              <Heading as="h1" size="display" id="guest-share-title" tabindex={-1} ref={titleRef}>
                 This link isn’t available
               </Heading>
               <p class="auth-introduction">
@@ -158,7 +166,7 @@ export function GuestSharePage() {
             </Match>
             <Match when={state() === 'unreachable'}>
               <p class="auth-eyebrow">Shared from ADEA</p>
-              <Heading as="h1" size="display" id="guest-share-title">
+              <Heading as="h1" size="display" id="guest-share-title" tabindex={-1} ref={titleRef}>
                 This link could not be checked
               </Heading>
               <p class="auth-introduction">Check your connection, then reload the page.</p>
@@ -167,7 +175,13 @@ export function GuestSharePage() {
               {(view) => (
                 <div class="flex flex-col gap-4" data-guest-share-page="">
                   <p class="auth-eyebrow">Shared from ADEA</p>
-                  <Heading as="h1" size="display" id="guest-share-title">
+                  <Heading
+                    as="h1"
+                    size="display"
+                    id="guest-share-title"
+                    tabindex={-1}
+                    ref={titleRef}
+                  >
                     <span class="block truncate" title={view().snapshot.title}>
                       {view().snapshot.title}
                     </span>
@@ -196,6 +210,7 @@ export function GuestSharePage() {
                         hint="Only the person who shared this sees it, and nothing is sent unless they choose to."
                       >
                         <Textarea
+                          ref={(element: HTMLTextAreaElement) => (suggestionBox = element)}
                           name="guest-suggestion"
                           rows={4}
                           maxlength={GUEST_FEEDBACK_MAX_TEXT}

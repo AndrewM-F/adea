@@ -13,7 +13,7 @@
 export function normalizeEmail(raw: string): string {
   return raw
     .normalize('NFKC')
-    .replace(/[^A-Za-z0-9@._+-]/g, '')
+    .replace(/[^A-Za-z0-9@._+'-]/g, '')
     .replace(/\.{2,}/g, '.')
     .replace(/^[.]+|[.]+$/g, '')
 }

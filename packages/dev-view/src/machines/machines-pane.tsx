@@ -7,6 +7,7 @@
  * Each machine shows its nickname and kind, which the person can change. Pure
  * rendering: all authority lives behind the controller's typed operations.
  */
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type {
   AdeaInstall,
   AskpassPrompt,
@@ -401,6 +402,7 @@ export function MachinesPane(props: {
       variant="outline"
       size="sm"
       disabled={props.busy || props.add.step !== 'idle'}
+      data-machines-add=""
       onClick={() => openAdd()}
     >
       Add machine
@@ -445,6 +447,7 @@ export function MachinesPane(props: {
                       type="button"
                       size="sm"
                       disabled={props.busy}
+                      aria-label={`Trust this key: ${offer.keyType}`}
                       onClick={() => props.onApproveHostKey(step().draft, offer)}
                     >
                       Trust this key
@@ -505,12 +508,21 @@ export function MachinesPane(props: {
         size="sm"
         disabled={props.busy}
         aria-label={`Edit ${label}`}
+        aria-expanded={editing() === key ? 'true' : 'false'}
+        data-machine-edit={key}
         onClick={() => setEditing(editing() === key ? undefined : key)}
       >
         Edit
       </Button>
     </Show>
   )
+  /** Closes a machine's Edit form and returns to the Edit button that opened it. */
+  const stopEditing = (key: string) => {
+    setEditing(undefined)
+    focusWhenDrawn(() =>
+      document.querySelector<HTMLElement>(`[data-machine-edit="${CSS.escape(key)}"]`)
+    )
+  }
   const describeForm = (
     key: string,
     label: string,
@@ -524,13 +536,20 @@ export function MachinesPane(props: {
         busy={props.busy}
         onSave={(patch) => {
           props.onDescribe?.(ref, patch)
-          setEditing(undefined)
+          stopEditing(key)
         }}
-        onCancel={() => setEditing(undefined)}
+        onCancel={() => stopEditing(key)}
       />
     </Show>
   )
 
+  /** Closes the Allow a folder form and returns to its button. */
+  const stopAllowing = (machine: string) => {
+    setRootFor(undefined)
+    focusWhenDrawn(() =>
+      document.querySelector<HTMLElement>(`[data-allow-folder="${CSS.escape(machine)}"]`)
+    )
+  }
   /** The folders a person allowed on an SSH machine, and Allow a folder. */
   const folders = (machine: Machine) => (
     <>
@@ -547,6 +566,7 @@ export function MachinesPane(props: {
                       type="button"
                       variant="outline"
                       size="sm"
+                      aria-label={`Git status of ${root.label}`}
                       onClick={() => props.onCheckGit(root.id)}
                     >
                       Git status
@@ -556,6 +576,7 @@ export function MachinesPane(props: {
                       variant="outline"
                       size="sm"
                       disabled={props.busy}
+                      aria-label={`Stop allowing ${root.label}`}
                       onClick={() => props.onRemoveRoot(root.id)}
                     >
                       Stop allowing
@@ -577,6 +598,8 @@ export function MachinesPane(props: {
             variant="outline"
             size="sm"
             disabled={props.busy || machine.state !== 'connected'}
+            aria-label={`Allow a folder on ${machine.name}`}
+            data-allow-folder={machine.name}
             onClick={() => setRootFor(machine.name)}
           >
             Allow a folder
@@ -591,12 +614,13 @@ export function MachinesPane(props: {
             const path = String(new FormData(event.currentTarget).get('path') ?? '').trim()
             if (path) {
               props.onAddRoot(machine.name, path)
-              setRootFor(undefined)
+              stopAllowing(machine.name)
             }
           }}
         >
           <span class="flex min-w-0 flex-1 basis-40 flex-col">
             <Input
+              ref={(element) => focusWhenDrawn(() => element)}
               name="path"
               required
               aria-label={`Folder on ${machine.name}`}
@@ -606,7 +630,12 @@ export function MachinesPane(props: {
           <Button type="submit" size="sm" disabled={props.busy}>
             Allow
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => setRootFor(undefined)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => stopAllowing(machine.name)}
+          >
             Cancel
           </Button>
         </form>
@@ -662,7 +691,7 @@ export function MachinesPane(props: {
                   variant="outline"
                   size="sm"
                   disabled={props.busy}
-                  aria-pressed={machine().runsAgents ? 'true' : 'false'}
+                  aria-label={`${machine().runsAgents ? 'Run locally' : 'Run agents here'}: ${entry.title}`}
                   onClick={() =>
                     props.onUseDirect?.(machine().runsAgents ? undefined : machine().id)
                   }
@@ -794,6 +823,7 @@ export function MachinesPane(props: {
                             variant="outline"
                             size="sm"
                             disabled={props.busy}
+                            aria-label={`Reconnect ${machine.nickname ?? machine.name}`}
                             onClick={() => props.onReconnect(machine.name)}
                           >
                             Reconnect
@@ -805,6 +835,7 @@ export function MachinesPane(props: {
                           variant="outline"
                           size="sm"
                           disabled={props.busy}
+                          aria-label={`Remove ${machine.nickname ?? machine.name}`}
                           onClick={() => props.onRemove(machine.name)}
                         >
                           Remove
@@ -851,7 +882,7 @@ export function MachinesPane(props: {
                             variant="outline"
                             size="sm"
                             disabled={props.busy}
-                            aria-pressed={machine.runsAgents ? 'true' : 'false'}
+                            aria-label={`${machine.runsAgents ? 'Run locally' : 'Run agents here'}: ${machine.nickname ?? machine.name}`}
                             onClick={() =>
                               props.onUseDirect?.(machine.runsAgents ? undefined : machine.id)
                             }
@@ -865,6 +896,7 @@ export function MachinesPane(props: {
                             variant="outline"
                             size="sm"
                             disabled={props.busy}
+                            aria-label={`Check ${machine.nickname ?? machine.name}`}
                             onClick={() => props.onCheckDirect?.(machine.id)}
                           >
                             Check
@@ -876,6 +908,7 @@ export function MachinesPane(props: {
                           variant="outline"
                           size="sm"
                           disabled={props.busy}
+                          aria-label={`Remove ${machine.nickname ?? machine.name}`}
                           onClick={() => props.onRemoveDirect?.(machine.id)}
                         >
                           Remove

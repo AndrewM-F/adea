@@ -347,9 +347,12 @@ export class DesktopSessionUnavailableError extends Error {
 export function createDesktopHttpSessionBroker({
   cloudOrigin,
   fetch = globalThis.fetch,
+  exchangeTimeoutMs = 30_000,
 }: {
   cloudOrigin: string
   fetch?: typeof globalThis.fetch
+  /** How long finishing a sign-in waits for Adea before it counts as unreachable. */
+  exchangeTimeoutMs?: number
 }): DesktopSessionBroker {
   const origin = assertCloudOrigin(cloudOrigin)
 
@@ -392,12 +395,24 @@ export function createDesktopHttpSessionBroker({
 
   return {
     async exchange(input) {
-      const response = await request('/api/auth/desktop/exchange', {
-        body: JSON.stringify(input),
-        headers: { 'content-type': 'application/json' },
-        method: 'POST',
-      })
-      return parseDesktopSession(await response.json())
+      const deadline = new AbortController()
+      const timer = setTimeout(() => deadline.abort(), exchangeTimeoutMs)
+      try {
+        const response = await request('/api/auth/desktop/exchange', {
+          body: JSON.stringify(input),
+          headers: { 'content-type': 'application/json' },
+          method: 'POST',
+          signal: deadline.signal,
+        })
+        return parseDesktopSession(await response.json())
+      } catch (error) {
+        // The same error as a server that cannot be reached at all.
+        if (deadline.signal.aborted)
+          throw new TypeError('Desktop session exchange timed out', { cause: error })
+        throw error
+      } finally {
+        clearTimeout(timer)
+      }
     },
     async logout(session) {
       await authenticatedRequest('/api/auth/desktop/logout', session)

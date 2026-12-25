@@ -73,6 +73,9 @@ export function SandboxSettings(props: {
             <For each={SANDBOX_HARNESSES}>
               {(harness) => (
                 <Switch
+                  // Its own id: the row lends one id to every control inside it, so each label would
+                  // name and toggle the first switch.
+                  inputId={`sandbox-agent-${harness.id}`}
                   checked={props.harnesses.includes(harness.id)}
                   onChange={(checked: boolean) => toggle(harness.id, checked)}
                   label={

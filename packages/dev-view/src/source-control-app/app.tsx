@@ -33,6 +33,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 import { Toaster, toast } from '@adea-ai/ui/components/ui/toast'
+import { createFocusKeeper, focusStart, focusWasDropped } from '../focus-return'
 import { subscribeShortcuts, toastRegionHotkey } from '../shortcuts'
 import { RefreshCw, Search } from '@lucide/solid'
 import {
@@ -51,6 +52,7 @@ import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
 
 import type { DevProjectNames, DevRuntimeService } from '../platform'
+import { createRuntimeAnswered, runtimeStoppedText } from '../runtime-answered'
 import { createScmClient, errorText } from './client'
 import type { AppActions } from './components/actions'
 import { LoadingRows, StateMessage } from './components/bits'
@@ -63,7 +65,7 @@ import {
 import { ProjectInbox, ShortcutInbox } from './components/inbox'
 import { PullRequestDetail } from './components/pr-detail'
 import { SourceControlSidebar } from './components/sidebar'
-import { prRef, relativeTime, shortSha } from './model/format'
+import { plural, prRef, relativeTime, shortSha } from './model/format'
 import { mergeMethodLabel, preferredMethod } from './model/merge-dock'
 import { createAppStorage, type KeyValueStorage } from './model/persistence'
 import { tildePath } from './model/local-clones'
@@ -166,6 +168,16 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
       )
       .slice(0, 8)
   })
+  let field: HTMLInputElement | undefined
+  let results: HTMLElement | undefined
+  /** Down goes from the field into the results; Down and Up move on them, and back to the field. */
+  const step = (by: 1 | -1) => {
+    const buttons = [...(results?.querySelectorAll('button') ?? [])]
+    const at = buttons.findIndex((button) => button === document.activeElement)
+    const next = at + by
+    if (next < 0) field?.focus()
+    else buttons[Math.min(next, buttons.length - 1)]?.focus()
+  }
   return (
     <Popover open={matches().length > 0} placement="bottom-start" gutter={4}>
       <PopoverAnchor>
@@ -178,9 +190,14 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
             placeholder="Search"
             aria-label={`Search ${props.state.terms().nouns} and branches`}
             aria-keyshortcuts={searchShortcutKeyshortcuts}
+            ref={(element) => (field = element)}
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' && matches().length > 0) {
+                event.preventDefault()
+                step(1)
+              }
               if (event.key === 'Escape') setQuery('')
               if (event.key === 'Enter' && matches()[0]) {
                 props.actions.openPullRequest(matches()[0]!.pr)
@@ -200,8 +217,33 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
           </InputGroupAddon>
         </InputGroup>
       </PopoverAnchor>
-      <PopoverContent hideArrow aria-label="Search results">
-        <div class="dev-scm-picker">
+      <p role="status" class="sr-only">
+        {matches().length === 0
+          ? query().trim().length < 2
+            ? ''
+            : 'No results'
+          : plural(matches().length, 'result')}
+      </p>
+      <PopoverContent
+        hideArrow
+        aria-label="Search results"
+        // The results open while a person types: the field keeps the keys.
+        onOpenAutoFocus={(event: Event) => event.preventDefault()}
+      >
+        <div
+          class="dev-scm-picker"
+          ref={(element) => (results = element)}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              step(event.key === 'ArrowDown' ? 1 : -1)
+            } else if (event.key === 'Escape') {
+              event.stopPropagation()
+              field?.focus()
+              setQuery('')
+            }
+          }}
+        >
           <For each={matches()}>
             {({ pr, project }) => (
               <Button
@@ -234,6 +276,15 @@ function TopBarControls(props: { state: SourceControlState; actions: AppActions 
       ? 'Not synced yet'
       : `Synced ${relativeTime(new Date(at).toISOString(), props.state.tick())}`
   }
+  // The button is gone while a sync runs; it takes its place back if nothing else has it.
+  let syncPressed = false
+  const syncReturned = (element: HTMLElement) => {
+    if (!syncPressed) return
+    syncPressed = false
+    queueMicrotask(() => {
+      if (focusWasDropped()) element.focus()
+    })
+  }
   return (
     <div class="dev-scm-topbar">
       {/* The search leads the group so it reads left of the sync status,
@@ -261,7 +312,11 @@ function TopBarControls(props: { state: SourceControlState; actions: AppActions 
           size="icon-sm"
           tooltip={`Sync ${contextTerms(props.state).nouns} now`}
           aria-label="Sync now"
-          onClick={() => void props.state.sync(true)}
+          ref={syncReturned}
+          onClick={() => {
+            syncPressed = true
+            void props.state.sync(true)
+          }}
         >
           <RefreshCw aria-hidden="true" />
         </ActionButton>
@@ -272,18 +327,26 @@ function TopBarControls(props: { state: SourceControlState; actions: AppActions 
 
 export function SourceControlApp(props: SourceControlAppProps): JSX.Element {
   const scope = () => props.runtime.preferenceScope?.()
+  const answered = createRuntimeAnswered(untrack(() => props.runtime))
   return (
     <Show
       when={props.runtime.state().status === 'ready' && scope()}
       fallback={
         <main class="dev-scm relative" aria-label="Source control">
           <Show
-            when={props.runtime.state().status === 'unavailable'}
+            when={answered() && props.runtime.state().status === 'unavailable'}
             fallback={<LoadingBar label="Connecting to the runtime" />}
           >
             <StateMessage
-              title="Source control needs ADEA Desktop"
-              description="Open ADEA Desktop to review pull and merge requests."
+              title={
+                runtimeStoppedText(props.runtime)
+                  ? 'Source control isn’t available'
+                  : 'Source control needs ADEA Desktop'
+              }
+              description={
+                runtimeStoppedText(props.runtime) ??
+                'Open ADEA Desktop to review pull and merge requests.'
+              }
             />
           </Show>
         </main>
@@ -411,6 +474,28 @@ function ConnectedApp(
       : { tone: 'success' as const, text: `${names(() => true)} connected` }
   }
   const route = () => state.route()
+  // Opening a pull request, going back and switching tabs from inside the page all remove the
+  // control that did it. Going back returns to the pull request's row; else the new view's title.
+  let mainColumn: HTMLElement | undefined
+  let leftPullRequest: string | undefined
+  const focusKeeper = createFocusKeeper(() => {
+    const row = leftPullRequest
+      ? mainColumn?.querySelector<HTMLElement>(
+          `[data-pr-id="${CSS.escape(leftPullRequest)}"] button`
+        )
+      : undefined
+    if (row) row.focus()
+    else focusStart(mainColumn?.querySelector<HTMLElement>('h1') ?? mainColumn)
+  })
+  createEffect(
+    () => state.route(),
+    (next, previous) => {
+      leftPullRequest =
+        next.view === 'inbox' && previous?.view === 'pr' ? previous.pullRequestId : undefined
+      focusKeeper.settle()
+    },
+    { defer: true }
+  )
   const selectedProject = () => {
     const current = state.selection()
     return current?.kind === 'project' ? state.projectFor(current.repoId) : undefined
@@ -551,7 +636,13 @@ function ConnectedApp(
           onConnect={() => setProvidersOpen(true)}
           {...(props.onOpenGitHosting ? { onGitHosting: props.onOpenGitHosting } : {})}
         />
-        <div class="dev-scm__main">
+        <div
+          class="dev-scm__main"
+          ref={(element) => {
+            mainColumn = element
+            focusKeeper.watch(element)
+          }}
+        >
           <Switch>
             <Match when={disconnected()}>
               {(account) => (

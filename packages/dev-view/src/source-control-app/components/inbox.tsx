@@ -120,7 +120,7 @@ function PullRequestRow(props: {
     }
   }
   return (
-    <div class="dev-scm-row" data-pr={props.pr.number}>
+    <div class="dev-scm-row" data-pr={props.pr.number} data-pr-id={props.pr.id}>
       <Dynamic
         component={stateMark().Icon}
         class={cn('size-5', stateMark().class)}

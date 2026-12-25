@@ -98,13 +98,14 @@ function InstalledActions(props: {
             type="button"
             variant="outline"
             size="sm"
-            disabled={view().signingIn !== undefined}
             aria-label={`Sign in to ${props.entry.displayName}`}
             onClick={() => void props.controller.signIn(props.entry.harnessId)}
           >
-            <Show when={view().signingIn === props.entry.harnessId} fallback="Sign in">
-              <Spinner size="inline" label={`Signing in to ${props.entry.displayName}`} />
+            {/* Still pressable while it waits: a closed browser page is opened again. */}
+            <Show when={view().signingIn === props.entry.harnessId}>
+              <Spinner size="inline" label={false} />
             </Show>
+            Sign in
           </Button>
         </Show>
       </Show>

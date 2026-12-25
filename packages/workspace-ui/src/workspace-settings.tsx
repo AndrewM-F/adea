@@ -699,7 +699,10 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
       </Show>
       <Show when={props.section === 'device-sync'}>
-        <DeviceSyncSettings service={props.services?.deviceSync} />
+        <DeviceSyncSettings
+          service={props.services?.deviceSync}
+          account={props.services?.account}
+        />
         <Loading fallback={<LoadingSkeleton label="Loading folder sync" count={2} />}>
           <FolderSyncPanel runtime={props.services?.devRuntime} />
         </Loading>
@@ -826,9 +829,11 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                 <PairedMachinesBody
                   accountInventory={
                     props.services?.app?.platform !== 'desktop' ||
-                    (props.accountAuthenticated && props.hosted !== false) ||
-                    !parts.clientOnly()
+                    (props.accountAuthenticated && props.hosted !== false)
                   }
+                  {...(props.accountAuthenticated || parts.clientOnly()
+                    ? {}
+                    : { signIn: { busy: props.busy, start: () => props.onSignIn() } })}
                   client={props.client}
                   services={props.services}
                   workspace={props.workspace}

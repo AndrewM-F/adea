@@ -9,6 +9,7 @@
  * command line or a raw Core call: every action is a typed dev.machine.*
  * operation the runtime authorizes.
  */
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { RESTART_DESKTOP_IN_FULL_MODE } from '@adea-ai/types/dev-runtime-errors'
 import type {
   AskpassPrompt,
@@ -204,7 +205,10 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
 
   const [tick, setTick] = createSignal(0)
   // Read by the double-submit guard right after an action in the same frame set it.
-  const [busy, setBusy] = createCurrentSignal(false)
+  const [busy, markBusy] = createCurrentSignal(false)
+  const setBusy = keepFocusWhile(markBusy, () =>
+    document.querySelector<HTMLElement>('[data-machines-add]')
+  )
   const [actionError, setActionError] = createSignal<string | undefined>()
   const [add, setAddStep] = createSignal<AddStep>(IDLE)
   /** The hosts Add all still has to add, one at a time, after the one in progress. */

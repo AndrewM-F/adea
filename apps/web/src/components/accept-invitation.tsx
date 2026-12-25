@@ -10,6 +10,8 @@ import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 
+import { createAnswerFocus } from '../lib/pending-focus'
+import { openNewLinks } from '../lib/open-new-link'
 import { describeInvitationContext, invitationRoleLabel } from '../lib/workspace-invitation-preview'
 
 type AcceptStatus =
@@ -18,6 +20,8 @@ type AcceptStatus =
   | 'accepting'
   | 'sign-in'
   | 'invalid'
+  /** Nothing to check: this tab never had the link, as when a verification email opens its own. */
+  | 'no-link'
   | 'unavailable'
   | 'joined'
 
@@ -60,6 +64,17 @@ export function AcceptInvitation() {
   const [status, setStatus] = createSignal<AcceptStatus>('loading')
   const [preview, setPreview] = createSignal<ApiWorkspaceInvitationPreviewResponse>()
 
+  const titleRef = createAnswerFocus(() =>
+    status() === 'loading' || status() === 'accepting' ? undefined : status()
+  )
+  /** Only the server's own refusal ends an invitation; a failure to reach it leaves the link good. */
+  function showFailure(error: unknown) {
+    if (!(error instanceof ApiClientError) || error.status >= 500) return setStatus('unavailable')
+    if (error.status === 401) return setStatus('sign-in')
+    writePending(null)
+    setStatus('invalid')
+  }
+
   async function loadPreview() {
     if (!token) return
     setStatus('loading')
@@ -67,11 +82,7 @@ export function AcceptInvitation() {
       setPreview(await client.previewWorkspaceInvitation(token))
       setStatus('ready')
     } catch (error) {
-      if (error instanceof ApiClientError && error.status === 401) setStatus('sign-in')
-      else if (error instanceof ApiClientError && error.status < 500) {
-        writePending(null)
-        setStatus('invalid')
-      } else setStatus('unavailable')
+      showFailure(error)
     }
   }
 
@@ -84,15 +95,11 @@ export function AcceptInvitation() {
       setStatus('joined')
       window.location.assign(`/?workspace=${encodeURIComponent(result.workspaceId)}`)
     } catch (error) {
-      if (error instanceof ApiClientError && error.status === 401) {
-        setStatus('sign-in')
-        return
-      }
-      writePending(null)
-      setStatus('invalid')
+      showFailure(error)
     }
   }
 
+  onSettled(openNewLinks)
   onSettled(() => {
     const fragment =
       (window as { __ADEA_INITIAL_HASH__?: string }).__ADEA_INITIAL_HASH__ ?? window.location.hash
@@ -102,7 +109,7 @@ export function AcceptInvitation() {
     window.history.replaceState(null, '', window.location.pathname)
     token = fromLink && TOKEN_PATTERN.test(fromLink) ? fromLink : readPending()
     if (!token || !TOKEN_PATTERN.test(token)) {
-      setStatus('invalid')
+      setStatus(fromLink ? 'invalid' : 'no-link')
       return
     }
     writePending(token)
@@ -111,17 +118,41 @@ export function AcceptInvitation() {
 
   return (
     <Switch>
-      <Match when={status() === 'invalid'}>
+      <Match when={status() === 'no-link'}>
         <p class="auth-eyebrow">ADEA workspace</p>
         <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
+          Open your invitation link again
+        </Heading>
+        <p class="auth-introduction">Use the link you were sent to join the workspace.</p>
+        <a href="/">Open ADEA</a>
+      </Match>
+      <Match when={status() === 'invalid'}>
+        <p class="auth-eyebrow">ADEA workspace</p>
+        <Heading
+          as="h1"
+          size="display"
+          data-auth-title
+          id="accept-invitation-title"
+          tabindex={-1}
+          ref={titleRef}
+        >
           This invitation can’t be used
         </Heading>
-        <p class="auth-introduction">It may be expired or used. Ask for a new link.</p>
+        <p class="auth-introduction">
+          It may be expired, used, or sent to another email. Ask for a new link.
+        </p>
         <TextLink href="/">Open ADEA</TextLink>
       </Match>
       <Match when={status() === 'unavailable'}>
         <p class="auth-eyebrow">ADEA workspace</p>
-        <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
+        <Heading
+          as="h1"
+          size="display"
+          data-auth-title
+          id="accept-invitation-title"
+          tabindex={-1}
+          ref={titleRef}
+        >
           This invitation could not be checked
         </Heading>
         <p class="auth-introduction">Couldn't reach the invitation. Try again.</p>
@@ -131,7 +162,14 @@ export function AcceptInvitation() {
       </Match>
       <Match when={status() === 'sign-in'}>
         <p class="auth-eyebrow">ADEA workspace</p>
-        <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
+        <Heading
+          as="h1"
+          size="display"
+          data-auth-title
+          id="accept-invitation-title"
+          tabindex={-1}
+          ref={titleRef}
+        >
           Sign in to join
         </Heading>
         <p class="auth-introduction" role="status">
@@ -143,7 +181,14 @@ export function AcceptInvitation() {
       </Match>
       <Match when={status() === 'joined'}>
         <p class="auth-eyebrow">ADEA workspace</p>
-        <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
+        <Heading
+          as="h1"
+          size="display"
+          data-auth-title
+          id="accept-invitation-title"
+          tabindex={-1}
+          ref={titleRef}
+        >
           {preview()?.alreadyMember ? 'Opening the workspace' : 'You’ve joined the workspace'}
         </Heading>
         <p class="auth-introduction" aria-live="polite">
@@ -156,7 +201,14 @@ export function AcceptInvitation() {
           when={preview()}
           fallback={
             <>
-              <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
+              <Heading
+                as="h1"
+                size="display"
+                data-auth-title
+                id="accept-invitation-title"
+                tabindex={-1}
+                ref={titleRef}
+              >
                 You’ve been invited to a workspace
               </Heading>
               <p class="auth-introduction">
@@ -167,7 +219,14 @@ export function AcceptInvitation() {
         >
           {(shown) => (
             <>
-              <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
+              <Heading
+                as="h1"
+                size="display"
+                data-auth-title
+                id="accept-invitation-title"
+                tabindex={-1}
+                ref={titleRef}
+              >
                 You’ve been invited to {shown().workspaceName}
               </Heading>
               <p class="auth-introduction" data-testid="invitation-context">

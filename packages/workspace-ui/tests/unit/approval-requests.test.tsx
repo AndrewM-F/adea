@@ -7,6 +7,7 @@ const { recordedToasts, recordedTitles, clearRecordedToasts } = await import('./
 const { toast } = await import('@adea-ai/ui/components/ui/toast')
 const { render } = await import('@solidjs/web')
 type JSX = import('@solidjs/web').JSX.Element
+type ApprovalRequest = import('../../src/approval-requests').ApprovalRequest
 const {
   ApprovalPending,
   ApprovalRequests,
@@ -99,6 +100,35 @@ test('each request names who asks, shows the code to compare, and decides once',
   button('Deny Pixel 9')!.click()
   await settle()
   expect(decided).toEqual(['approve:r2', 'deny:r1'])
+})
+
+test('the keyboard keeps its place while a decision is on its way and when its row goes', async () => {
+  const { createSignal } = await import('solid-js')
+  const [waiting, setWaiting] = createSignal<readonly ApprovalRequest[]>(requests)
+  const { promise, resolve: answered } = Promise.withResolvers<void>()
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <ApprovalRequests
+        requests={waiting()}
+        onApprove={() => promise}
+        onDeny={async () => undefined}
+      />
+    ),
+    root
+  )
+  const approve = button('Approve Pixel 9')!
+  approve.focus()
+  approve.click()
+  await settle()
+  // A disabled button would drop the focus it holds.
+  expect(approve.disabled).toBe(false)
+  expect(approve.getAttribute('aria-disabled')).toBe('true')
+  answered()
+  setWaiting(requests.slice(1))
+  await settle()
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Approve Dana')
 })
 
 test('a failed decision keeps the row and says so in a toast', async () => {

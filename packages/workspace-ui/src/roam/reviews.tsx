@@ -28,6 +28,7 @@ import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { ChevronDown, ChevronRight, Folder, RefreshCw } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { roamLeft } from './left'
 import { roamActionFailed, roamProblem } from './roam-problem'
 import { ReviewComposer, ReviewThreadCard } from './review-thread'
@@ -450,7 +451,7 @@ export function RoamReviews(props: {
   const refresh = () => setTurn(turn() + 1)
 
   return (
-    <section class="flex h-full min-h-0 flex-col" aria-label="Review">
+    <section ref={keepFocus} class="flex h-full min-h-0 flex-col" aria-label="Review">
       <Switch>
         <Match when={problem()}>
           {(found) => (

@@ -99,6 +99,16 @@ export function parseDesktopCallbackFragment(fragment: string) {
   }
 }
 
+/** Why Better Auth refused a verification link: it opens the link's own target with `?error=`. */
+const LINK_ERRORS = new Set(['TOKEN_EXPIRED', 'INVALID_TOKEN', 'USER_NOT_FOUND'])
+
+/** Removes a dead verification link's reason from the address it opened; true when it had one. */
+export function takeLinkError(opened: URL): boolean {
+  if (!LINK_ERRORS.has(opened.searchParams.get('error') ?? '')) return false
+  opened.searchParams.delete('error')
+  return true
+}
+
 export function createDesktopSignInUrl(authorizationUrl: URL) {
   const signInUrl = new URL('/auth/sign-in', authorizationUrl.origin)
   signInUrl.searchParams.set('returnTo', `${authorizationUrl.pathname}${authorizationUrl.search}`)
@@ -129,6 +139,8 @@ export function normalizeDesktopAuthorizationReturnTo(value: string | null | und
     }
     if (target.pathname.startsWith('/api/') && target.pathname !== DESKTOP_AUTHORIZATION_PATH)
       return null
+    // Dot segments can resolve to `//host`, which a browser opens as another site.
+    if (target.pathname.startsWith('//')) return null
     return `${target.pathname}${target.search}`
   } catch {
     return null

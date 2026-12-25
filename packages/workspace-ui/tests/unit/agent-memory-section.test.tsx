@@ -139,7 +139,9 @@ test('lists, saves and forgets an Agent’s facts, once per draft', async () => 
   expect(keys[0]).toBe(keys[1])
   expect(host.querySelector('textarea')).toBeNull()
 
-  const forget = [...host.querySelectorAll('button[aria-label="Forget"]')][0] as HTMLButtonElement
+  const forget = [...host.querySelectorAll('button[aria-label^="Forget: "]')].find((entry) =>
+    entry.getAttribute('aria-label')?.startsWith('Forget: The launch')
+  ) as HTMLButtonElement
   forget.click()
   await until(() => !host.textContent?.includes('The launch is on Friday'), 'forgotten fact')
   expect(entries.map((entry) => entry.text)).toEqual(['Prefers short answers'])
@@ -304,6 +306,9 @@ test('memory that could not be read offers another try', async () => {
   await until(() => host.textContent?.includes('Prefers short replies') ?? false, 'the fact')
 })
 
+const editFact = () =>
+  document.querySelector<HTMLButtonElement>('button[aria-label^="Edit: "]') ?? undefined
+
 test('an edit refused because the fact changed elsewhere can be saved on the next try', async () => {
   const state = { memory: [fact('Launch on Friday')], proposals: [] as ApiAgentMemoryEntry[] }
   const inner = service(state)
@@ -315,10 +320,10 @@ test('an edit refused because the fact changed elsewhere can be saved on the nex
       return inner.edit(agentId, entryId, text, revision)
     },
   })
-  await until(() => button('Edit') !== undefined, 'the fact')
+  await until(() => editFact() !== undefined, 'the fact')
   // Another window edits it.
   state.memory = [fact('Launch on Monday', 2)]
-  button('Edit')!.click()
+  editFact()!.click()
   const field = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Fact"]')
   await until(() => field() !== null, 'editor')
   type(field()!, 'Launch on Tuesday')

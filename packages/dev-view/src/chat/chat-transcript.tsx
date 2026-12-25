@@ -493,23 +493,58 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
     }
   )
 
-  // Two moments are worth speaking: a response starting and a response ending.
-  // Both come from the session lifecycle the host passed, never from prose.
+  // The request the turn waits on. Its card is drawn inside a message that is still `aria-busy`,
+  // so assistive technology would hold it back until the turn ends, which waits for the answer.
+  const waitingRequest = createMemo(
+    () => {
+      const request = projection()
+        .turns.at(-1)
+        ?.entries.findLast(
+          (entry): entry is Extract<typeof entry, { type: 'approval' | 'question' }> =>
+            (entry.type === 'approval' || entry.type === 'question') &&
+            entry.item.state === 'requested' &&
+            entry.outcome === undefined
+        )
+      if (!request) return undefined
+      const { label, kind, requestContext } = request.item
+      const asked = (label === kind ? requestContext : label)?.trim().slice(0, 200)
+      const lead = request.type === 'approval' ? 'Approval needed' : 'Waiting for your answer'
+      return {
+        id: request.id,
+        question: request.type === 'question',
+        words: asked ? `${lead}: ${asked}` : lead,
+      }
+    },
+    { equals: (previous, next) => previous?.id === next?.id }
+  )
+  // Three moments are worth speaking: a response starting, a response ending, and a request that
+  // stops it until the person answers. The first two come from the session lifecycle the host
+  // passed, never from prose.
+  let announcedRequest: string | undefined
   let wasRunning = untrack(() => props.running === true)
   const [announcement, setAnnouncement] = createSignal('')
   createEffect(
-    () => props.running === true,
-    (running) => {
-      if (running === wasRunning) return
-      wasRunning = running
-      setAnnouncement(running ? 'Assistant is responding' : 'Response finished')
-    },
-    { defer: true }
-  )
-  createEffect(
     () => props.resetKey,
     () => {
+      announcedRequest = undefined
       setAnnouncement('')
+    }
+  )
+  createEffect(
+    () => ({ running: props.running === true, request: waitingRequest() }),
+    ({ running, request }) => {
+      const moved = running !== wasRunning
+      const live = running || wasRunning
+      wasRunning = running
+      if (request?.id !== announcedRequest) {
+        // One left open by a run that has ended waits for nobody.
+        announcedRequest = live ? request?.id : undefined
+        if (request && live) return void setAnnouncement(request.words)
+        if (!moved) return void setAnnouncement('')
+      }
+      // A run can count as waiting, not working, while its question is open.
+      if (moved && (running || !request?.question))
+        setAnnouncement(running ? 'Assistant is responding' : 'Response finished')
     }
   )
 

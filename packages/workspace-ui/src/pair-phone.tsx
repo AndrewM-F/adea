@@ -82,8 +82,12 @@ function PairPhoneDialog(props: {
       setFailed(undefined)
       setShown({ code, qr: encode(link, { ecc: 'M', border: 4 }).data })
     } catch {
-      if (alive) setFailed('The pairing code could not be made. Try again.')
+      if (alive) setFailed('The pairing code could not be made.')
     }
+  }
+  const retry = () => {
+    setFailed(undefined)
+    void draw()
   }
   onSettled(() => {
     void draw()
@@ -101,12 +105,21 @@ function PairPhoneDialog(props: {
         <Show
           when={shown()}
           fallback={
-            <LoadingSkeleton
-              label="Making a pairing code"
-              shape="tiles"
-              count={1}
-              class="w-64 max-w-full grid-cols-1 sm:grid-cols-1"
-            />
+            <Show
+              when={failed()}
+              fallback={
+                <LoadingSkeleton
+                  label="Making a pairing code"
+                  shape="tiles"
+                  count={1}
+                  class="w-64 max-w-full grid-cols-1 sm:grid-cols-1"
+                />
+              }
+            >
+              <Button type="button" size="sm" variant="outline" onClick={retry}>
+                Try again
+              </Button>
+            </Show>
           }
         >
           {(current) => (

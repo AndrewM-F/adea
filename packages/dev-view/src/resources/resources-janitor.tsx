@@ -154,6 +154,7 @@ function SectionRows(props: {
   // Massive sections collapse to the first 8 rows, like the server lists.
   const preview = () =>
     listPreview(props.section.items, sectionExpanded(`janitor:${props.section.id}`))
+  const allSelected = () => props.section.items.every((item) => props.selected.has(item.id))
   return (
     <section class="dev-resources__group" aria-label={props.section.title}>
       <div class="dev-resources__group-header">
@@ -171,15 +172,14 @@ function SectionRows(props: {
             variant="ghost"
             size="sm"
             disabled={props.busy}
+            aria-label={`${allSelected() ? 'Clear' : 'Select all'}: ${props.section.title}`}
             onClick={() => {
               const ids = props.section.items.map((item) => item.id)
               if (ids.every((id) => props.selected.has(id))) props.onClear(ids)
               else props.onSelectAll(ids)
             }}
           >
-            {props.section.items.every((item) => props.selected.has(item.id))
-              ? 'Clear'
-              : 'Select all'}
+            {allSelected() ? 'Clear' : 'Select all'}
           </Button>
         </Show>
       </div>
@@ -231,27 +231,19 @@ function SectionRows(props: {
           )}
         </For>
       </ul>
-      <Show when={preview().hidden > 0}>
+      {/* One button for both, so it keeps the focus it was pressed with. */}
+      <Show when={preview().hidden > 0 || (preview().expanded && props.section.items.length > 8)}>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           onClick={() => {
-            toggleSection(`janitor:${props.section.id}`, true)
-            props.onExpand(props.section.items.map((item) => item.id))
+            const expand = preview().hidden > 0
+            toggleSection(`janitor:${props.section.id}`, expand)
+            if (expand) props.onExpand(props.section.items.map((item) => item.id))
           }}
         >
-          Show {preview().hidden} more
-        </Button>
-      </Show>
-      <Show when={preview().expanded && props.section.items.length > 8}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => toggleSection(`janitor:${props.section.id}`, false)}
-        >
-          Show less
+          {preview().hidden > 0 ? `Show ${preview().hidden} more` : 'Show less'}
         </Button>
       </Show>
     </section>
@@ -280,6 +272,7 @@ export function JanitorTab(props: {
   browse?: PathBrowse
 }) {
   const [typedFolder, setTypedFolder] = createSignal('')
+  let addFolderButton: HTMLButtonElement | undefined
   function addFolder(path: string): void {
     const next = janitorFolderDraft(props.searchFolders, path)
     if (next === undefined) return
@@ -531,7 +524,7 @@ export function JanitorTab(props: {
 
       <div class="dev-resources__adea-usage dev-resources__janitor-review">
         <Collapsible>
-          <CollapsibleTrigger aria-label="Review everything found">
+          <CollapsibleTrigger>
             <span class="dev-resources__adea-name">Review everything found</span>
             <span class="dev-resources__row-detail">
               {props.items.length} {props.items.length === 1 ? 'item' : 'items'}
@@ -624,11 +617,13 @@ export function JanitorTab(props: {
                             tooltip={`Stop searching ${folder}`}
                             aria-label={`Stop searching ${folder}`}
                             disabled={!props.canEditFolders || busy()}
-                            onClick={() =>
+                            onClick={() => {
+                              // The chip goes: the keys move on before they are left on nothing.
+                              addFolderButton?.focus()
                               props.onChangeFolders(
                                 props.searchFolders.filter((entry) => entry !== folder)
                               )
-                            }
+                            }}
                           >
                             <X aria-hidden="true" />
                           </ActionButton>
@@ -657,6 +652,7 @@ export function JanitorTab(props: {
                     />
                   </FormField>
                   <Button
+                    ref={(element: HTMLButtonElement) => (addFolderButton = element)}
                     type="button"
                     variant="outline"
                     size="sm"

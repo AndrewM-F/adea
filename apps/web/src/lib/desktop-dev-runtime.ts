@@ -436,10 +436,14 @@ export function createDesktopDevRuntimeService(
     { code: DevErrorCode; keyringProblem?: DevKeyringProblem } | undefined
   > => {
     try {
-      const status = await bridgeInvoke<{ status?: string; keyringProblem?: unknown }>(
-        'desktop_dev_runtime_status'
-      )
+      const status = await bridgeInvoke<{
+        status?: string
+        reason?: string
+        keyringProblem?: unknown
+      }>('desktop_dev_runtime_status')
       if (status?.status !== 'unavailable') return undefined
+      if (status.reason === 'corrupt_state' || status.reason === 'unsupported_version')
+        return { code: status.reason }
       const problem = status.keyringProblem
       return typeof problem === 'string' && KEYRING_PROBLEMS.has(problem)
         ? { code: 'auth_required', keyringProblem: problem as DevKeyringProblem }

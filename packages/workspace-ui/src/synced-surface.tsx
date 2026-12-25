@@ -45,6 +45,7 @@ import { type JSX } from '@solidjs/web'
 
 import { formatSyncBytes } from './device-sync-format'
 import { keyedRows } from './keyed-rows'
+import { settingsSectionHash } from './settings-section'
 import { SyncedUnavailableError } from './synced-bridge'
 import {
   SYNCED_TABS,
@@ -480,6 +481,10 @@ function isOnline(): boolean {
   return typeof navigator === 'undefined' || navigator.onLine !== false
 }
 
+function openSyncSettings(): void {
+  window.location.hash = settingsSectionHash('device-sync')
+}
+
 export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
   const [load, setLoad] = createSignal<Load>({ state: 'loading' })
   const [tab, setTab] = createSignal<SyncedKind>('files')
@@ -690,15 +695,17 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
           })()}
         >
           {(current) => (
-            // Sync is off or starting: nothing to list, so the section says why in place.
+            // Sync is off or starting: nothing to list, so the section says why in place. Off, only
+            // the Sync settings change that: reading again finds it off again.
             <EmptyState
               data-synced-unavailable=""
               title={syncedUnavailableCopy(current().reason).title}
               detail={syncedUnavailableCopy(current().reason).body}
               headingLevel={2}
               announceAs="status"
-              action={() => void refresh()}
-              actionLabel="Try again"
+              {...(current().reason === 'off'
+                ? { action: openSyncSettings, actionLabel: 'Open settings' }
+                : { action: () => void refresh(), actionLabel: 'Try again' })}
             />
           )}
         </Show>

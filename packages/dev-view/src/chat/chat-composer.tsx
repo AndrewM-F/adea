@@ -24,6 +24,7 @@ import type { ChatDraftValue } from './model'
 import type { ChatDraftIdentity as ScopedChatDraftIdentity } from './draft'
 import { chatComposerDisabledReason } from './composer-availability'
 import { listenInsertFiles, listenInsertText } from '../insert-text'
+import { createFocusKeeper } from '../focus-return'
 import { createCurrentSignal } from '../current-signal'
 import { ChatFollowUps, followUpsReady, type FollowUpsBinding } from './chat-follow-ups'
 import { ChatSteers, type SteerBinding } from './chat-steer'
@@ -646,6 +647,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     key: 'chat-composer-resolution',
   })
   createNoticeToast(sendStatus, { key: 'chat-composer-send' })
+  // Stop, Steer and Queue go when the work ends, and a removed file's button goes with it.
+  const place = createFocusKeeper(() => composerSection?.querySelector('textarea')?.focus())
+  createEffect(() => [props.busy, props.attachments?.view().items], place.settle)
   return (
     <ChatInput
       label="Chat composer"
@@ -657,6 +661,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       }}
       ref={(element) => {
         composerSection = element
+        place.watch(element)
         stopInsertText = listenInsertText(element, (text) => insertFromWorkspace(element, text))
         stopInsertFiles = listenInsertFiles(element, (files) => insertFiles(element, files))
       }}

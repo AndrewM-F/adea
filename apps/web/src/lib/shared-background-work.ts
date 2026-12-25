@@ -67,7 +67,12 @@ const both = (
 export function sharedBackgroundWork(
   service: AutomationsService,
   client: Pick<AgentHqApiClient, 'relayJson'> | undefined,
-  applied: Applied = storedApplied
+  applied: Applied = storedApplied,
+  /**
+   * Whether the open workspace is kept on this computer. No relay knows it, so its own hold is the
+   * only one: asking would leave queued tasks waiting for as long as Adea cannot be reached.
+   */
+  keptHere: () => boolean = () => false
 ): AutomationsService {
   const { background, setBackground } = service
   if (!client || !background || !setBackground) return service
@@ -108,6 +113,7 @@ export function sharedBackgroundWork(
   }
 
   const read = async (workspaceId: string, agent: Agent): Promise<BackgroundWorkHold> => {
+    if (keptHere()) return background(workspaceId, agent)
     const [asked, host] = await Promise.allSettled([
       readShared(workspaceId, agent),
       background(workspaceId, agent),
@@ -133,6 +139,7 @@ export function sharedBackgroundWork(
     ...service,
     background: read,
     setBackground: async (workspaceId, agent, state, expectedRevision) => {
+      if (keptHere()) return setBackground(workspaceId, agent, state, expectedRevision)
       try {
         await client.relayJson<unknown>(path(workspaceId), {
           method: 'PUT',

@@ -8,13 +8,29 @@ import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-co
 
 import { invoke, listen } from './desktop-bridge'
 
+/**
+ * A model call to this machine. The bridge passes only an error's message on, which is the
+ * machine's reason code for a refusal, so it goes back on `code`, where the readers of
+ * `ModelMetadataUnavailable` look.
+ */
+function callModels(method: string, args: readonly unknown[]): Promise<unknown> {
+  return invoke('local_agent_invoke', { area: 'models', method, args }).catch((error: unknown) => {
+    if (error instanceof Error && /^[A-Z][A-Z_]+$/.test(error.message))
+      Object.assign(error, { code: error.message })
+    throw error
+  })
+}
+
 /** The port to this machine's conversations. */
 export function createDesktopLocalAgentPort(): LocalAgentPort {
   return {
     request: (request) =>
       invoke('local_agent_request', { ...request }) as ReturnType<LocalAgentPort['request']>,
     content: (op, args) => invoke('local_agent_content', { op, args }),
-    call: (area, method, args) => invoke('local_agent_invoke', { area, method, args }),
+    call: (area, method, args) =>
+      area === 'models'
+        ? callModels(method, args)
+        : invoke('local_agent_invoke', { area, method, args }),
     onConversationChanged(listener) {
       let stopped = false
       let dispose: (() => void) | undefined
@@ -54,7 +70,7 @@ export function createDesktopThisMachineModels(): AgentHqModelConnectionsClient 
       get: (_target, method) =>
         // Never thenable, so awaiting the client itself does not call the bridge.
         typeof method === 'string' && method !== 'then'
-          ? (...args: unknown[]) => invoke('local_agent_invoke', { area: 'models', method, args })
+          ? (...args: unknown[]) => callModels(method, args)
           : undefined,
     }
   ) as AgentHqModelConnectionsClient

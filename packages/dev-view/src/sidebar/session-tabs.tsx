@@ -204,6 +204,36 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
       return () => cancelAnimationFrame(frame)
     }
   )
+  // Closing a session or deleting its worktree takes the control that had focus out of the page
+  // (the tab, its X, or the trash can that replaces the X), which left a keyboard at the top of the
+  // document. The compute reads where focus is before the strip redraws; if focus fell to the body
+  // it goes back to the same tab, else to the one that took its place, else to New session.
+  createEffect(
+    () => {
+      void props.tabs
+      const active = strip?.ownerDocument.activeElement
+      const wrap =
+        active && strip?.contains(active)
+          ? active.closest('[data-dev-session-tab-wrap]')
+          : undefined
+      const wraps = [...(strip?.querySelectorAll('[data-dev-session-tab-wrap]') ?? [])]
+      return { index: wrap ? wraps.indexOf(wrap) : -1, tab: wrap }
+    },
+    ({ index, tab }) => {
+      if (index < 0) return
+      requestAnimationFrame(() => {
+        const active = strip?.ownerDocument.activeElement
+        if (!strip?.isConnected || (active && active !== strip.ownerDocument.body)) return
+        const triggers = [...strip.querySelectorAll<HTMLElement>('[data-dev-session-tab]')]
+        const target =
+          triggers.find((trigger) => tab?.contains(trigger)) ??
+          triggers[Math.min(index, triggers.length - 1)] ??
+          strip.querySelector<HTMLElement>('[data-dev-session-tab-new]')
+        target?.focus()
+      })
+    },
+    { defer: true }
+  )
   return (
     <div
       class="dev-session-tabs"
@@ -211,6 +241,10 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
       ref={(element: HTMLDivElement) => (strip = element)}
     >
       <Tabs
+        // The arrow keys only move between tabs; Enter or Space opens one. Opening a tab is not free:
+        // it starts a session in a kept worktree and wakes a sleeping agent, so passing over it on
+        // the way to another tab must not do it.
+        activationMode="manual"
         value={placeholder() ? DEV_SESSION_PLACEHOLDER_TAB : activeId()}
         onChange={(value) => {
           if (value !== DEV_SESSION_PLACEHOLDER_TAB && value !== activeId()) pick(value)
@@ -330,6 +364,9 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                           <Show when={tab().closed}>
                             <span class="sr-only">Worktree kept</span>
                           </Show>
+                          <Show when={tab().status === 'running' && !tab().closed}>
+                            <span class="sr-only">Running</span>
+                          </Show>
                           <Show when={tab().status === 'needs_you' && !tab().closed}>
                             <span class="sr-only">
                               {tab().detail ? `Needs you: ${tab().detail}` : 'Needs you'}
@@ -414,7 +451,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                     </ContextMenu>
                     <Show when={tab().status === 'running' && !tab().closed}>
                       <span data-dev-session-tab-working="">
-                        <Spinner variant="dots" size="inline" label="Agent working" />
+                        <Spinner variant="dots" size="inline" label={false} />
                       </span>
                     </Show>
                     <Show

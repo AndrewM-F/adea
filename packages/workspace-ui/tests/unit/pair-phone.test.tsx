@@ -19,7 +19,7 @@ afterAll(async () => {
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === label)
 
-function show(code: string | null) {
+function show(code: string | null | (() => string | null)) {
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(
@@ -28,7 +28,9 @@ function show(code: string | null) {
         client={{} as never}
         workspaceId="11111111-2222-4333-8444-555555555555"
         origin="https://octy.example"
-        session={async () => ({ workspaceCode: async () => code })}
+        session={async () => ({
+          workspaceCode: async () => (typeof code === 'function' ? code() : code),
+        })}
       />
     ),
     root
@@ -51,4 +53,16 @@ test('a computer that does not trust the workspace yet shows no code', async () 
   await until(() => document.querySelector('[role="dialog"]') !== null, 'the dialog')
   await new Promise((done) => setTimeout(done, 20))
   expect(document.querySelector('[role="dialog"] img')).toBeNull()
+})
+
+test('a code that could not be made stops loading and can be asked for again', async () => {
+  let trusted = false
+  show(() => (trusted ? 'WXYZ-0123-4567-89AB' : null))
+  button('Pair…')!.click()
+  await until(() => button('Try again') !== undefined, 'the retry')
+  expect(document.querySelector('[aria-label="Making a pairing code"]')).toBeNull()
+  trusted = true
+  button('Try again')!.click()
+  await until(() => document.querySelector('[role="dialog"] img') !== null, 'the QR code')
+  expect(button('Try again')).toBeUndefined()
 })

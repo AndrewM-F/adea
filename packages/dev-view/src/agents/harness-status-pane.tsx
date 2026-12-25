@@ -250,7 +250,7 @@ export function HarnessStatusPane(props: {
                         variant="outline"
                         size="sm"
                         disabled={props.busy}
-                        aria-label={`Make ${row.name} the computer default harness`}
+                        aria-label={`Make computer default: ${row.name}`}
                         onClick={() => props.onMakeDeviceDefault?.(row)}
                       >
                         Make computer default
@@ -262,7 +262,7 @@ export function HarnessStatusPane(props: {
                         variant="ghost"
                         size="sm"
                         disabled={props.busy}
-                        aria-label={`Use ${row.name} for this workspace only`}
+                        aria-label={`Use for this workspace: ${row.name}`}
                         onClick={() => props.onUseInWorkspace?.(row)}
                       >
                         Use for this workspace
@@ -275,7 +275,7 @@ export function HarnessStatusPane(props: {
                         size="sm"
                         disabled={props.busy}
                         aria-pressed={row.nativeSettings ? 'true' : 'false'}
-                        aria-label={`Use my own Claude settings with ${row.name} in this workspace`}
+                        aria-label={`${row.nativeSettings ? 'Using my Claude settings' : 'Use my Claude settings'}: ${row.name}`}
                         title="Your Claude hooks, MCP servers and permission rules. Off by default."
                         onClick={() => props.onSetNativeSettings?.(row, !row.nativeSettings)}
                       >

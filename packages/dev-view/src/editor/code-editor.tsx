@@ -13,6 +13,7 @@ import {
   Show,
   createEffect,
   createSignal,
+  createUniqueId,
   flush,
   onCleanup,
   onSettled,
@@ -362,6 +363,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         onBlur: () => autosave.blurred(),
         restoreKey: documentKey,
         filename: props.relativePath,
+        label: props.relativePath,
+        describedBy: keysHintId,
       })
       setMirror(handle)
       if (sharedText !== undefined && sharedText !== parsed.text) setDirty(true)
@@ -579,6 +582,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       })
   }
 
+  const keysHintId = createUniqueId()
   let surfaceElement: HTMLDivElement | undefined
   createNoticeToast(() => (cas().conflict ? conflictBannerCopy() : undefined), {
     key: `editor-conflict-${props.relativePath}`,
@@ -701,6 +705,10 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
           text={previewSource()}
         />
       </Show>
+      {/* Tab indents, so the way out has to be said (CodeMirror's own Escape, then Tab). */}
+      <p id={keysHintId} class="sr-only">
+        Tab indents. Press Escape, then Tab, to leave the editor.
+      </p>
       <div
         class={cn('dev-editor__surface', {
           'dev-editor__surface--hidden': !mirror() || showingPreview(),

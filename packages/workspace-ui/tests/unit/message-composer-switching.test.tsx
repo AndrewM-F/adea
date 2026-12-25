@@ -98,10 +98,10 @@ test('a send still on its way does not block writing in the next conversation', 
   const view = mount()
   view.write('For A')
   await view.send()
-  expect(view.field().disabled).toBe(true)
+  expect(view.field().readOnly).toBe(true)
 
   view.show(view.b)
-  expect(view.field().disabled).toBe(false)
+  expect(view.field().readOnly).toBe(false)
   view.write('For B')
   await view.send()
   expect(view.sent.map(({ bodyText }) => bodyText)).toEqual(['For A', 'For B'])
@@ -110,10 +110,10 @@ test('a send still on its way does not block writing in the next conversation', 
   view.sent[1]!.settle()
   await promisesSettled()
   view.show(view.a)
-  expect(view.field().disabled).toBe(true)
+  expect(view.field().readOnly).toBe(true)
   view.sent[0]!.settle()
   await promisesSettled()
-  expect(view.field().disabled).toBe(false)
+  expect(view.field().readOnly).toBe(false)
   expect(view.drafts()[view.a]).toBe('')
 })
 
@@ -193,7 +193,7 @@ test('a retry after a lost answer keeps its key past a send elsewhere and a new 
 
 const agent = (name: string) => ({ id: name, name }) as AgentSummary
 const suggestions = () =>
-  [...document.querySelectorAll('[data-slot="composer-mentions"] button')].map((button) =>
+  [...document.querySelectorAll('[data-slot="composer-mentions"] [role="option"]')].map((button) =>
     button.textContent?.trim()
   )
 
@@ -202,7 +202,7 @@ test('a second mention on a line is offered, and picking one keeps the text befo
   view.write('Ask @Research Agent and @Op')
   expect(suggestions()).toEqual(['Ops'])
   view.write('Mail me@example.com the notes @Op')
-  document.querySelector<HTMLButtonElement>('[data-slot="composer-mentions"] button')!.click()
+  document.querySelector<HTMLElement>('[data-slot="composer-mentions"] [role="option"]')!.click()
   flush()
   expect(view.drafts()[view.a]).toBe('Mail me@example.com the notes @Ops ')
 })

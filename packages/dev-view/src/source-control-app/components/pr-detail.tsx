@@ -25,6 +25,7 @@ import { Match, Show, Switch, createEffect, createMemo, createSignal, untrack } 
 import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
+import { createFocusKeeper, focusStart } from '../../focus-return'
 import { errorText } from '../client'
 import { prRef, repoPathOf } from '../model/format'
 import { mergeDock, preferredMethod } from '../model/merge-dock'
@@ -179,6 +180,14 @@ export function PullRequestDetail(props: {
     }))
   }
 
+  // The merge dock's buttons turn off while one runs, and its outcome can remove them.
+  const focusKeeper = createFocusKeeper(() => focusStart(body()?.querySelector<HTMLElement>('h1')))
+  createEffect(
+    () => [busy(), pr()?.state, pr()?.draft, dock()?.merge.kind, dock()?.branch.canUpdate],
+    () => focusKeeper.settle(),
+    { defer: true }
+  )
+
   createEffect(
     () => props.pullRequestId,
     () => {
@@ -256,7 +265,13 @@ export function PullRequestDetail(props: {
       }
     >
       {(current) => (
-        <div class="dev-scm__body flex-1" ref={setBody}>
+        <div
+          class="dev-scm__body flex-1"
+          ref={(element) => {
+            setBody(element)
+            focusKeeper.watch(element)
+          }}
+        >
           <div class="dev-scm__main">
             <div class="dev-scm-header">
               {/* Every tab leads with the way back to the repository's list:

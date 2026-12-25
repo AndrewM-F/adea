@@ -2,7 +2,7 @@
 // The relay here is a fake that keeps what the real one keeps (claim hashes, sealed replies); the
 // provider is a fake Grok routine webhook.
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -1073,4 +1073,25 @@ describe('checking for replies in the background', () => {
     await Bun.sleep(5)
     expect(lines).toEqual(['external agent: checking failed: Error: keyring unavailable'])
   })
+})
+
+test('a damaged conversation store never stops the app from starting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'local-agent-external-'))
+  dirs.push(dir)
+  const storePath = join(dir, 'local-agent', 'conversations.sqlite')
+  mkdirSync(join(dir, 'local-agent'))
+  writeFileSync(storePath, 'not a database')
+  // The shell makes this while it starts; a throw here ended the process before its window loaded.
+  const local = createDeviceLocalAgent({
+    dataDir: dir,
+    credentialStore: createInMemoryVaultKeyStore(),
+    externalAgentSecrets: createMemoryKeychainPort(),
+    host: () => undefined,
+    externalAgentCloud: () => undefined,
+  })
+  stops.push(() => local.externalAgents?.stop())
+  await expect(
+    Promise.resolve().then(() => local.request({ method: 'GET', path: `${base}/agents` }))
+  ).rejects.toThrow()
+  expect(readFileSync(storePath, 'utf8')).toBe('not a database')
 })

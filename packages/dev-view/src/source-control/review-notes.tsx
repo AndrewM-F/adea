@@ -29,7 +29,24 @@ import {
   type ReviewTarget,
   type ReviewTargetResolution,
 } from './review-notes-model'
+import { focusOnMount } from '../focus-return'
 import type { AttributionFilter, LineAttribution } from './attribution-model'
+
+/** Where focus goes when a note and its buttons are removed: another note, else its surroundings. */
+function focusPastNote(from: HTMLElement, id: string): void {
+  const pane = from.closest<HTMLElement>('.dev-sc')
+  if (!pane) return
+  const cards = [...pane.querySelectorAll<HTMLElement>('[data-review-note]')]
+  const at = cards.findIndex((card) => card.contains(from))
+  // The same note can show in the tray and under its lines; both go.
+  const others = (card: HTMLElement) => card.dataset.reviewNote !== id
+  const next = cards.slice(at).find(others) ?? cards.slice(0, at).findLast(others)
+  const target = next
+    ? next.querySelector<HTMLElement>('[data-review-remove]')
+    : (pane.querySelector<HTMLElement>('.dev-sc__diff [data-review-add]') ??
+      pane.querySelector<HTMLElement>('.dev-sc__section-head button'))
+  target?.focus()
+}
 
 /** The note composer under the selected lines (or atop the diff for a file note). */
 export function ReviewNoteComposer(props: {
@@ -85,7 +102,7 @@ export function ReviewNoteComposer(props: {
       <Textarea
         rows={3}
         class="w-full"
-        autofocus
+        ref={focusOnMount}
         maxlength={REVIEW_NOTE_BODY_MAX}
         placeholder="What should the agent change?"
         aria-label={`Review note on ${target()}`}
@@ -139,7 +156,13 @@ export function ReviewNoteCard(props: {
     const body = text().trim()
     if (!body) return
     props.onEdit(body)
+    stopEditing()
+  }
+  let editButton: HTMLElement | undefined
+  /** Closes the field and goes back to the button that opened it. */
+  const stopEditing = () => {
     setEditing(false)
+    editButton?.focus()
   }
   return (
     <div
@@ -186,6 +209,7 @@ export function ReviewNoteCard(props: {
             size="icon-xs"
             aria-label={`Edit note on ${where()}`}
             tooltip="Edit note"
+            ref={(element: HTMLElement) => (editButton = element)}
             onClick={() => {
               setText(props.note.body)
               setEditing(true)
@@ -211,7 +235,11 @@ export function ReviewNoteCard(props: {
             size="icon-xs"
             aria-label={`Remove note on ${where()}`}
             tooltip="Remove note"
-            onClick={() => props.onRemove()}
+            data-review-remove=""
+            onClick={(event: MouseEvent & { currentTarget: HTMLElement }) => {
+              focusPastNote(event.currentTarget, props.note.id)
+              props.onRemove()
+            }}
           >
             <Trash2 aria-hidden="true" />
           </ActionButton>
@@ -221,7 +249,7 @@ export function ReviewNoteCard(props: {
         <Textarea
           rows={3}
           class="w-full"
-          autofocus
+          ref={focusOnMount}
           maxlength={REVIEW_NOTE_BODY_MAX}
           aria-label={`Edit note on ${where()}`}
           value={text()}
@@ -229,7 +257,7 @@ export function ReviewNoteCard(props: {
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.preventDefault()
-              setEditing(false)
+              stopEditing()
             } else if (matchShortcut(event, 'focus.submit')) {
               event.preventDefault()
               save()
@@ -237,7 +265,7 @@ export function ReviewNoteCard(props: {
           }}
         />
         <div class="dev-sc__review-actions">
-          <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>
+          <Button type="button" variant="ghost" size="sm" onClick={stopEditing}>
             Cancel
           </Button>
           <Button

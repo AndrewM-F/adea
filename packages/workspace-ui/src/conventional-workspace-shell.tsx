@@ -28,6 +28,7 @@ import {
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
+import { focusDropped } from './keep-focus'
 import { OpenArtifact } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
 import { channelReadsUnread } from './conversation-read-state'
@@ -409,7 +410,6 @@ export function ConventionalWorkspaceShell(props: {
   })
   const globalPanel = useWorkspaceState((state) => state.globalPanel)
   const mobileSidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
-  const selectedAgentId = useWorkspaceState((state) => state.selectedAgentId)
   const selectedTaskId = useWorkspaceState((state) => state.selectedTaskId)
   const threadRootMessageId = useWorkspaceState((state) => state.threadRootMessageId)
   // An accessor, not a conditional in the prop: a composer reads its draft from the send
@@ -745,6 +745,7 @@ export function ConventionalWorkspaceShell(props: {
       channelId: channel.id,
       requestedChoices: start.requestedChoices,
       submission: start.submission,
+      fromKeyboard: document.activeElement?.matches(':focus-visible') ?? false,
     }
     openings.start(opening)
     // A group's first message addresses its Agents from its own view, so a group still opens.
@@ -756,6 +757,20 @@ export function ConventionalWorkspaceShell(props: {
     // Not left, the page already shows; if it is kept behind Kanban, Kanban stays.
     if (left()) setSurface('conversation')
   }
+
+  // Opening another surface from inside the main pane (an Agent card's Open chat, a message's task)
+  // takes the pressed control away: the pane keeps the keyboard's place.
+  let mainPane: HTMLElement | undefined
+  createEffect(
+    () => {
+      void chatSurface()
+      // The page still shows the surface being left here.
+      return untrack(() => ({ held: mainPane?.contains(document.activeElement) === true }))
+    },
+    ({ held }) => {
+      if (held && focusDropped()) mainPane?.focus()
+    }
+  )
 
   createEffect(
     // Settings is the host's shared dialog; the shell owns only search. The host asks for it from
@@ -862,14 +877,6 @@ export function ConventionalWorkspaceShell(props: {
       window.removeEventListener('keydown', onEscape)
     }
   })
-
-  createEffect(
-    () => (active() ? (controller.activeWorkspace?.name ?? null) : undefined),
-    (name) => {
-      if (name === undefined) return
-      document.title = name === null ? 'ADEA' : `${name} | ADEA`
-    }
-  )
 
   // Deep links are read through the host's accessor when one is provided —
   // reactive to router search, so links apply on SPA navigation, not just at
@@ -1209,6 +1216,10 @@ export function ConventionalWorkspaceShell(props: {
                     <AgentRoster
                       {...(services()?.standingRules ? { rules: services()!.standingRules! } : {})}
                       agents={controller.agents}
+                      models={{
+                        client: controller.client,
+                        workspaceId: controller.workspaceId!,
+                      }}
                       loading={controller.agentsLoading}
                       busy={controller.createAgentBusy || controller.agentBusy}
                       onArchive={controller.agentActions.archive}
@@ -1307,11 +1318,16 @@ export function ConventionalWorkspaceShell(props: {
                       projects={controller.projects}
                       externalAgents={
                         controller.client.canLinkExternalAgents(controller.workspaceId!)
-                          ? externalAgentService(
-                              controller.client,
-                              controller.workspaceId!,
-                              () => void controller.refreshAgents()
-                            )
+                          ? {
+                              ...externalAgentService(
+                                controller.client,
+                                controller.workspaceId!,
+                                () => void controller.refreshAgents()
+                              ),
+                              ...(props.services?.account?.authenticated === false
+                                ? { signIn: props.services.account.onSignIn }
+                                : {}),
+                            }
                           : undefined
                       }
                       onExternalAgentsChanged={() => void controller.refreshAgents()}
@@ -1505,7 +1521,15 @@ export function ConventionalWorkspaceShell(props: {
       >
         <Show when={chatMounted()}>{sidebar()}</Show>
 
-        <section id="workspace-main" class="conventional-main" tabindex={-1}>
+        <section
+          ref={(element) => {
+            mainPane = element
+          }}
+          id="workspace-main"
+          class="conventional-main"
+          tabindex={-1}
+          aria-label={props.taskBoardOnly ? 'Kanban' : 'Agent view'}
+        >
           <Show
             // A Pi Roam conversation needs none of these reads, so it stays open, with what is typed.
             when={roamHost.opened() || (!failedWorkspaceRead() && !recoveringWorkspaceRead())}
@@ -1639,9 +1663,6 @@ export function ConventionalWorkspaceShell(props: {
         <div class="visually-hidden" aria-live="polite">
           {online() ? 'Workspace online' : 'Workspace offline. Drafts remain on this device.'}
         </div>
-        <Show when={selectedAgentId()}>
-          <span class="visually-hidden">Selected Agent {selectedAgentId()}</span>
-        </Show>
       </main>
     )
   }

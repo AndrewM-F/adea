@@ -18,6 +18,11 @@ function readStrict(path: string): unknown {
   return JSON.parse(serialized)
 }
 
+/** Keep a damaged file under another name, so one that can be read takes its place. */
+function setAside(path: string): void {
+  renameSync(path, `${path}.corrupt-${Date.now()}`)
+}
+
 /** Coordinate preference mutations across current shell processes sharing a local data directory. */
 export function createDesktopPreferencesStore(
   stateDir: string,
@@ -28,27 +33,36 @@ export function createDesktopPreferencesStore(
   const revisionPath = join(stateDir, 'preferences-revision.json')
   const lockPath = join(stateDir, 'preferences-coordination.sqlite')
 
-  function locked<T>(operation: () => T): T {
+  function begin(): Database {
     const db = new Database(lockPath, { create: true, strict: true })
     try {
       db.exec('PRAGMA busy_timeout=1000; BEGIN IMMEDIATE;')
+      return db
+    } catch (error) {
+      db.close()
+      throw error
+    }
+  }
+
+  function openLock(): Database {
+    try {
+      return begin()
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      if (code !== 'SQLITE_NOTADB' && code !== 'SQLITE_CORRUPT') throw error
+      // It holds only the mutex and a marker: a new one loses nothing.
+      setAside(lockPath)
+      return begin()
+    }
+  }
+
+  function locked<T>(operation: () => T): T {
+    const db = openLock()
+    try {
       try {
         db.exec('CREATE TABLE IF NOT EXISTS preferences_metadata (initialized INTEGER NOT NULL)')
         const initialized = db.query('SELECT initialized FROM preferences_metadata LIMIT 1').get()
-        try {
-          readFileSync(revisionPath)
-        } catch (error) {
-          if (
-            typeof error !== 'object' ||
-            error === null ||
-            !('code' in error) ||
-            error.code !== 'ENOENT'
-          )
-            throw error
-          if (initialized)
-            throw new Error('desktop_preferences_revision_state_missing', { cause: error })
-          replace(revisionPath, { revision: randomUUID(), versioned: false })
-        }
+        ensureRevision(Boolean(initialized))
         if (!initialized) db.exec('INSERT INTO preferences_metadata VALUES (1)')
         // Commit the initialization marker before any preference operation. If
         // the sidecar later disappears, initialization must not re-enable legacy writes.
@@ -69,6 +83,36 @@ export function createDesktopPreferencesStore(
     }
   }
 
+  /**
+   * A missing or damaged token file is made again: the new token refuses every one given out
+   * before. Once the versioned protocol may have begun, the new state keeps it, so losing the file
+   * never lets an older shell write again.
+   */
+  function ensureRevision(initialized: boolean): void {
+    let keepsProtocol = initialized
+    try {
+      readRevision()
+      return
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        setAside(revisionPath)
+        keepsProtocol = true
+      } else if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error
+    }
+    replace(revisionPath, { revision: randomUUID(), versioned: keepsProtocol })
+  }
+
+  /** The saved preferences. A damaged file is kept beside them, and the defaults apply. */
+  function readPreferences(): unknown {
+    try {
+      return readStrict(preferencesPath)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      setAside(preferencesPath)
+      return null
+    }
+  }
+
   function readRevision(): RevisionState {
     const serialized = readFileSync(revisionPath, 'utf8')
     const value: unknown = JSON.parse(serialized)
@@ -80,7 +124,7 @@ export function createDesktopPreferencesStore(
       !revisionPattern.test((value as RevisionState).revision) ||
       typeof (value as RevisionState).versioned !== 'boolean'
     )
-      throw new Error('desktop_preferences_revision_state_invalid')
+      throw new SyntaxError('desktop_preferences_revision_state_invalid')
     return value as RevisionState
   }
 
@@ -151,7 +195,7 @@ export function createDesktopPreferencesStore(
     snapshot() {
       return locked(() => {
         const state = versioned()
-        return { revision: state.revision, preferences: readStrict(preferencesPath) }
+        return { revision: state.revision, preferences: readPreferences() }
       })
     },
     compareSave(revision: unknown, preferences: unknown) {
@@ -169,7 +213,7 @@ export function createDesktopPreferencesStore(
     fence() {
       return locked(() => {
         const state = rotate(versioned())
-        return { revision: state.revision, preferences: readStrict(preferencesPath) }
+        return { revision: state.revision, preferences: readPreferences() }
       })
     },
     saveLegacy(preferences: unknown) {

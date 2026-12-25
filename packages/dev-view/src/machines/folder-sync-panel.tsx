@@ -3,6 +3,7 @@
 // Files (everything `.gitignore` allows). One row per pair: its folders, where it stands, its mode
 // (Off ends it) and Sync now. Folders here that another machine keeps in step are listed too,
 // with a switch that ends them here. Minimal text: a state word, never a count.
+import { focusWhenDrawn, keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -90,6 +91,7 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
 
   const act = async (key: string, run: () => Promise<unknown>) => {
     if (busy()) return
+    const restoreFocus = keepFocus(() => addButton)
     setBusy(key)
     setError(undefined)
     try {
@@ -99,9 +101,11 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
     } finally {
       if (!disposed) setBusy(undefined)
       await refresh()
+      restoreFocus()
     }
   }
 
+  let addButton: HTMLButtonElement | undefined
   const ours = () => (pairs() ?? []).filter((pair) => pair.role === 'this')
   const theirs = () => (pairs() ?? []).filter((pair) => pair.role === 'peer')
 
@@ -147,7 +151,7 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      aria-label="Sync now"
+                      aria-label={`Sync ${folderName(pair().path)} now`}
                       tooltip="Sync now"
                       disabled={busy() !== undefined}
                       onClick={() =>
@@ -201,7 +205,14 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
                 label="Sync a folder"
                 help="Keep a project folder in step with another machine you control."
               >
-                <Button type="button" variant="outline" size="sm" onClick={() => setAdding(true)}>
+                <Button
+                  ref={(element) => (addButton = element)}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label="Add a folder to sync"
+                  onClick={() => setAdding(true)}
+                >
                   <Plus aria-hidden="true" />
                   Add
                 </Button>
@@ -210,7 +221,10 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
           >
             <AddFolderPair
               client={props.client}
-              onCancel={() => setAdding(false)}
+              onCancel={() => {
+                setAdding(false)
+                focusWhenDrawn(() => addButton)
+              }}
               onAdd={(input) =>
                 act('add', async () => {
                   await props.client.add(input)
@@ -249,8 +263,12 @@ function AddFolderPair(props: {
   onCleanup(() => {
     disposed = true
   })
+  let row: HTMLElement | undefined
+  /** The button that opened the form is gone: its first control takes focus. */
+  const focusFirst = () => focusWhenDrawn(() => row?.querySelector<HTMLElement>('select, button'))
 
   onSettled(() => {
+    focusFirst()
     void props.client.projects().then(
       (items) => !disposed && (setProjects(items), setProjectId(items[0]?.id ?? '')),
       () => undefined
@@ -259,6 +277,7 @@ function AddFolderPair(props: {
       (items) => {
         if (disposed) return
         setMachines(items)
+        focusFirst()
         if (items[0]) chooseMachine(items[0].id)
       },
       () => !disposed && setMachines([])
@@ -283,7 +302,12 @@ function AddFolderPair(props: {
   const ready = () => !!projectId() && !!machineId() && !!remoteProjectId() && !props.busy
 
   return (
-    <SettingsRow label="Sync a folder" orientation="vertical" data-slot="folder-sync-add">
+    <SettingsRow
+      ref={(element) => (row = element)}
+      label="Sync a folder"
+      orientation="vertical"
+      data-slot="folder-sync-add"
+    >
       <Show
         when={machines() === undefined || machines()!.length > 0}
         fallback={

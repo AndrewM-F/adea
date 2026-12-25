@@ -537,6 +537,7 @@
 }
 
 .dev-terminal-chip {
+  position: relative;
   display: inline-flex;
   flex: none;
   box-sizing: border-box;
@@ -671,7 +672,6 @@
 
 .dev-terminal-command-ghost-suggestion {
   color: var(--muted-foreground);
-  opacity: 0.7;
 }
 
 .dev-terminal-command-input textarea {
@@ -679,7 +679,9 @@
   /* One line until the draft has more, like an agent CLI's input. */
   min-height: 0;
   padding: 0.5rem 0.75rem;
-  background: var(--surface-hover, transparent);
+  /* Not the hover surface: the themes hold muted text (the placeholder, a busy draft, the ghost) to
+     4.5:1 on this one only. */
+  background: var(--muted, transparent);
   font-family: var(--dev-terminal-font);
   font-size: var(--text-xs);
   line-height: 1.5;
@@ -723,7 +725,7 @@
   flex-direction: column;
 }
 
-.dev-terminal-completions [data-slot='button'] {
+.dev-terminal-completions [data-slot='listbox-item'] {
   flex: none;
   width: 100%;
   justify-content: space-between;

@@ -53,7 +53,11 @@ function downClient(keys: readonly Key[]) {
 }
 
 const disposers: (() => void)[] = []
-function mount(client: Client, besideRoam = false) {
+function mount(
+  client: Client,
+  besideRoam = false,
+  connections?: Parameters<typeof ProvidersPane>[0]['connections']
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div')
   document.body.append(host)
@@ -61,7 +65,12 @@ function mount(client: Client, besideRoam = false) {
     render(
       () => (
         <QueryClientProvider client={queryClient}>
-          <ProvidersPane client={client} workspaceId={WORKSPACE} besideRoam={besideRoam} />
+          <ProvidersPane
+            client={client}
+            workspaceId={WORKSPACE}
+            besideRoam={besideRoam}
+            {...(connections ? { connections } : {})}
+          />
         </QueryClientProvider>
       ),
       host
@@ -136,6 +145,42 @@ test('the provider picker has one arrow', async () => {
   buttonNamed('Add an API key')!.click()
   await until(() => Boolean(buttonNamed('Show providers')), 'the picker')
   expect(buttonNamed('Show providers')!.querySelectorAll('svg')).toHaveLength(1)
+})
+
+const harness = (harnessId: string, displayName: string) => ({
+  harnessId,
+  displayName,
+  auth: 'required',
+})
+const signIns = () =>
+  [...document.querySelectorAll<HTMLButtonElement>('[aria-label^="Sign in to "]')].filter(
+    (button) => button.closest('li')
+  )
+
+test('a sign-in abandoned in the browser can be started again, and only the last one counts', async () => {
+  const waiting: ((error: Error) => void)[] = []
+  const connections = {
+    load: async () => ({
+      connections: {
+        availableHarnesses: [harness('claude-code', 'Claude Code'), harness('codex', 'Codex')],
+      },
+    }),
+    signIn: () => new Promise((_resolve, reject) => waiting.push(reject)),
+  } as unknown as Parameters<typeof ProvidersPane>[0]['connections']
+  mount(downClient([]), false, connections)
+  await until(() => Boolean(buttonNamed('Add provider')), 'the Add provider button')
+  buttonNamed('Add provider')!.click()
+  await until(() => Boolean(buttonNamed('Sign in')), 'the dialog')
+  buttonNamed('Sign in')!.click()
+  await until(() => signIns().length === 2, 'both sign-ins')
+  signIns()[0]!.click()
+  await until(() => waiting.length === 1, 'the first sign-in')
+  signIns()[1]!.click()
+  await until(() => waiting.length === 2, 'the second sign-in')
+  waiting[0]!(new Error('another sign-in was started'))
+  await promisesSettled()
+  expect(recordedToasts).toEqual([])
+  expect(signIns()[1]!.querySelector('[data-slot="spinner"]')).not.toBeNull()
 })
 
 test('with the Pi host down, a failed setup says so, and Set up models survives a reload', async () => {

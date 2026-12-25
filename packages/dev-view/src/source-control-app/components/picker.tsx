@@ -118,8 +118,11 @@ export function Picker(props: {
                       size="sm"
                       class="w-full justify-start"
                       aria-pressed={selected() ? 'true' : 'false'}
-                      disabled={props.disabled}
-                      onClick={() => props.onToggle(option().value, !selected())}
+                      // Not `disabled`: while a choice is saved that would drop its focus.
+                      aria-disabled={props.disabled ? 'true' : undefined}
+                      onClick={() => {
+                        if (!props.disabled) props.onToggle(option().value, !selected())
+                      }}
                     >
                       <Show
                         when={selected()}

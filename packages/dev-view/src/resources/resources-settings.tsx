@@ -37,6 +37,7 @@ export function ResourceSettings(props: {
   const prefs = () => props.preferences
   createNoticeToast(() => props.error, { key: 'resource-settings' })
   const [newProtected, setNewProtected] = createSignal('')
+  let protectField: HTMLInputElement | undefined
   const update = (patch: Partial<ResourcePreferencesInput>) =>
     props.onChange({ ...prefs(), ...patch })
   const disabled = () => !props.editable
@@ -242,13 +243,15 @@ export function ResourceSettings(props: {
                   tooltip={`Stop protecting ${name}`}
                   aria-label={`Stop protecting ${name}`}
                   disabled={disabled()}
-                  onClick={() =>
+                  onClick={() => {
+                    // The chip goes: the keys move on before they are left on nothing.
+                    protectField?.focus()
                     update({
                       protectedExecutables: prefs().protectedExecutables.filter(
                         (entry) => entry !== name
                       ),
                     })
-                  }
+                  }}
                 >
                   <X aria-hidden="true" />
                 </ActionButton>
@@ -263,6 +266,7 @@ export function ResourceSettings(props: {
             controlId="dev-resources-protect"
           >
             <Input
+              ref={(element: HTMLInputElement) => (protectField = element)}
               id="dev-resources-protect"
               value={newProtected()}
               disabled={disabled()}

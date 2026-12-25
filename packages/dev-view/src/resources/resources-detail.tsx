@@ -187,6 +187,7 @@ export function ServerDetail(props: {
               : {})}
             now={props.now}
             label={`Memory history for ${row().title}`}
+            format={formatSize}
           />
         </div>
         <div class="dev-resources__tile">
@@ -197,6 +198,7 @@ export function ServerDetail(props: {
             tone="cpu"
             now={props.now}
             label={`CPU history for ${row().title}`}
+            format={formatPercent}
           />
         </div>
       </div>

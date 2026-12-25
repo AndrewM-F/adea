@@ -5,7 +5,7 @@ import { cn } from '@adea-ai/ui/lib/utils'
 import type { TaskSummary } from '@adea-ai/types'
 import { RefreshCw } from '@lucide/solid'
 import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import {
   createNoticeToast,
   dismissNotice,
@@ -27,6 +27,7 @@ import {
   leadChildSharedRead,
   readLeadChildren,
 } from './lead-child-reads'
+import { keepFocus } from './keep-focus'
 import { taskJobSignal, taskOverviewStatus } from './task-overview-model'
 import { TASK_STATUS_TEXT, TaskStatusRing } from './task-status-ring'
 import { useViewActive } from './view-active'
@@ -238,8 +239,17 @@ function LeadChildJobsBlock(props: {
   const pending = () => props.pending
   const refresh = () => props.onRefresh()
   const cancel = (delegationId: string, role: string) => props.onCancel(delegationId, role)
+  // Cancel job goes once it has been asked for.
+  let section!: HTMLElement
+  onSettled(() => keepFocus(section, () => section.querySelector('button')))
   return (
-    <section aria-label="Lead child jobs" class="flex flex-col gap-1">
+    <section
+      ref={(element) => {
+        section = element
+      }}
+      aria-label="Lead child jobs"
+      class="flex flex-col gap-1"
+    >
       <div class="flex min-h-7 items-center gap-2">
         <span class="text-xs font-medium text-muted-foreground">Child jobs</span>
         <ActionButton

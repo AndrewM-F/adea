@@ -157,11 +157,16 @@ export function globalWorkspaceRailSlots(props: {
     get rail() {
       return (
         <>
-          <div class="global-rail__destinations" data-slot="global-rail-destinations">
+          {/* The scroll region is a Tab stop of its own (the frame sets it), so the group and its
+            name sit on it: a stop without a role read out every row as one string. */}
+          <div
+            class="global-rail__destinations"
+            data-slot="global-rail-destinations"
+            role="group"
+            aria-label="Workspace views"
+          >
             <SideRailSection
               label="Workspace views"
-              role="group"
-              aria-label="Workspace views"
               data-reordering={draggingId() !== undefined ? 'true' : undefined}
             >
               <Show when={props.onOpenHome}>

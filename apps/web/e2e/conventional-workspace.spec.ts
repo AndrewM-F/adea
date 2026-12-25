@@ -1025,31 +1025,23 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   })
   await composer.fill('Ask @Research')
   const mentionMenu = page.getByRole('group', { name: 'Mention an Agent' })
-  const mentionOption = mentionMenu.getByRole('button', { name: 'Research Agent', exact: true })
-  const mentionButtonSemantics = await mentionOption.evaluate((element) => {
-    const button = element as HTMLButtonElement
-    return {
-      type: button.type,
-      formAssociated: Boolean(button.form),
-      insideComposerForm: button.closest('form[data-slot="composer-input-box"]') !== null,
-    }
-  })
-  expect(mentionButtonSemantics).toEqual({
-    type: 'button',
-    formAssociated: true,
-    insideComposerForm: true,
-  })
-  // A mention row carries the shared Button's primary text, so the menu owns
-  // the rung pairing: the row's own text at rest, and the accent rung with
-  // its contrast text on hover — never primary-foreground on transparent.
-  // A mention row is the shared ghost button: at rest it is transparent with
-  // the frame's foreground text, and hovering paints a real background — the
-  // accent-rung pairing was a legibility hack for primary Buttons and died
-  // with the local menu CSS.
+  const mentionOption = mentionMenu.getByRole('option', { name: 'Research Agent', exact: true })
+  // The field keeps focus and works the list with its arrows, naming the lit row.
+  await composer.press('ArrowDown')
+  await expect(composer).toHaveAttribute(
+    'aria-activedescendant',
+    (await mentionOption.getAttribute('id')) ?? 'missing'
+  )
+  await composer.press('Escape')
+  await expect(mentionMenu).toBeHidden()
+  await composer.fill('Ask')
+  await composer.fill('Ask @Research')
+  // A mention row is the shared menu row: at rest it is transparent with the
+  // frame's foreground text, and hovering paints a real background.
   const readMentionRowPaint = () =>
     page.evaluate(() => {
-      const row = document.querySelector<HTMLButtonElement>(
-        'form[data-slot="composer-input-box"] [data-slot="composer-menu"] button'
+      const row = document.querySelector<HTMLElement>(
+        'form[data-slot="composer-input-box"] [data-slot="composer-menu"] [role="option"]'
       )
       const frame = row?.closest('.conventional-workspace')
       if (!row || !frame) return null

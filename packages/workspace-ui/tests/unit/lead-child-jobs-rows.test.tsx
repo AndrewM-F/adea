@@ -36,18 +36,23 @@ const child = (role: string, state: string, stopRequested = false) => ({
 })
 
 let turns = 0
+let reads = 0
 function show(children: unknown[]) {
   const client = {
     cancelLeadTurnChild: async () => ({}),
-    getLeadTurnChildren: async () => ({
-      leadTurn: { state: 'running' },
-      childObservations: {
-        availability: 'available',
-        children,
-        totalChildren: children.length,
-        complete: true,
-      },
-    }),
+    getLeadTurnChildren: async () => {
+      reads += 1
+      return {
+        leadTurn: { state: 'running' },
+        childObservations: {
+          availability: 'available',
+          // New objects on every read, as over the wire.
+          children: structuredClone(children),
+          totalChildren: children.length,
+          complete: true,
+        },
+      }
+    },
   } as unknown as LeadChildJobsPort
   // A turn of its own per test: reads are shared per turn across the module.
   const intentId = `i-rows-${++turns}`

@@ -40,6 +40,7 @@ import {
 } from '@adea-ai/ui/components/ui/select'
 import { ArchiveRestore, GitBranch, Trash2 } from '@lucide/solid'
 import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { focusAfterChange } from './settings-focus'
 import { keyedRows } from './keyed-rows'
 
 /** What a pending Delete removes: one session, one project's sessions, or every listed one. */
@@ -65,6 +66,8 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 
 function IconAction(props: {
   label: string
+  /** The session it acts on: every row has the same two actions. */
+  session: string
   disabled?: boolean
   onClick: () => void
   icon: typeof Trash2
@@ -75,7 +78,7 @@ function IconAction(props: {
       variant="ghost"
       size="icon-sm"
       tooltip={props.label}
-      aria-label={props.label}
+      aria-label={`${props.label} ${props.session}`}
       disabled={props.disabled}
       onClick={() => props.onClick()}
     >
@@ -234,8 +237,29 @@ function ArchivedSessionsPanel(props: {
       }
       return next
     })
-  const drop = (ids: ReadonlySet<string>) =>
+  let panelSearch: HTMLInputElement | undefined
+  /** Takes the sessions off the list; focus that was on one of them moves to the next one left. */
+  const drop = (ids: ReadonlySet<string>) => {
+    const shown = untrack(visible)
+    const first = shown.findIndex((item) => ids.has(item.id))
+    const next =
+      shown.slice(Math.max(first, 0)).find((item) => !ids.has(item.id)) ??
+      shown.findLast((item) => !ids.has(item.id))
     setItems((current) => current.filter((item) => !ids.has(item.id)))
+    focusAfterChange(() => {
+      const active = document.activeElement
+      // Still on a control the person moved to meanwhile: leave it there.
+      if (active?.isConnected && active !== document.body && !active.matches('[role="dialog"]'))
+        return undefined
+      return (
+        (next &&
+          document.querySelector<HTMLElement>(
+            `[data-archived-session="${CSS.escape(next.id)}"] button:not(:disabled)`
+          )) ??
+        panelSearch
+      )
+    })
+  }
 
   const unarchive = async (item: ArchivedSessionSummary) => {
     markBusy([item.id], true)
@@ -332,6 +356,7 @@ function ArchivedSessionsPanel(props: {
       <SettingsSection title="Archived sessions" bodyLayout="content">
         <div class="flex flex-wrap items-center gap-2">
           <Input
+            ref={(element: HTMLInputElement) => (panelSearch = element)}
             type="search"
             class="min-w-40 flex-1"
             aria-label="Search archived sessions"
@@ -368,10 +393,10 @@ function ArchivedSessionsPanel(props: {
           </Button>
         </div>
         <Show when={status() === 'error'}>
-          <EmptyDescription>{loadError()}</EmptyDescription>
+          <EmptyDescription role="status">{loadError()}</EmptyDescription>
         </Show>
         <Show when={status() === 'ready' && groups().length === 0}>
-          <EmptyDescription>
+          <EmptyDescription role="status">
             {items().length === 0 ? 'No archived sessions.' : 'No matches.'}
           </EmptyDescription>
         </Show>
@@ -390,6 +415,7 @@ function ArchivedSessionsPanel(props: {
                   type="button"
                   variant="ghost"
                   size="sm"
+                  aria-label={`Delete all in ${row.item().name}`}
                   disabled={row.item().items.some((item) => busy().has(item.id))}
                   onClick={() => askDelete({ kind: 'project', group: row.item() })}
                 >
@@ -424,12 +450,14 @@ function ArchivedSessionsPanel(props: {
                     </span>
                     <IconAction
                       label="Unarchive"
+                      session={item.title}
                       icon={ArchiveRestore}
                       disabled={busy().has(item.id)}
                       onClick={() => void unarchive(item)}
                     />
                     <IconAction
                       label="Delete"
+                      session={item.title}
                       icon={Trash2}
                       disabled={busy().has(item.id)}
                       onClick={() => askDelete({ kind: 'session', item })}

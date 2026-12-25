@@ -22,7 +22,7 @@ import { harnessInstallable, type HarnessCatalogEntry } from '@adea-ai/types/har
 import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ChevronDown } from '@lucide/solid'
-import { For, Show } from 'solid-js'
+import { createEffect, For, Show } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 
@@ -69,10 +69,27 @@ function InstallAction(
     props.openLink
       ? props.openLink(props.entry.homepage)
       : window.open(props.entry.homepage, '_blank', 'noopener')
+  const installing = () => view()?.state === 'installing'
+  // The button gives way to "Installed" once done: a keyboard that waited on it goes there too.
+  let done: HTMLSpanElement | undefined
+  let waiting = false
+  createEffect(installed, (ready) => {
+    if (!ready || !waiting) return
+    waiting = false
+    done?.focus()
+  })
   return (
     <Show
       when={!installed()}
-      fallback={<span class="text-xs text-muted-foreground">Installed</span>}
+      fallback={
+        <span
+          ref={(element) => (done = element)}
+          tabindex={-1}
+          class="text-xs text-muted-foreground"
+        >
+          Installed
+        </span>
+      }
     >
       <Show
         when={installable()}
@@ -92,14 +109,19 @@ function InstallAction(
           type="button"
           variant={props.size === 'sm' ? 'default' : 'outline'}
           size={props.size}
-          disabled={view()?.state === 'installing'}
-          aria-label={`Install ${props.entry.displayName}`}
-          onClick={() => void props.controller.install(props.entry.id)}
+          // Not `disabled`: that drops the focus of the button just pressed.
+          aria-disabled={installing() ? 'true' : undefined}
+          aria-label={`${view()?.state === 'failed' ? 'Try again: install' : 'Install'} ${props.entry.displayName}`}
+          onFocus={() => (waiting = true)}
+          onBlur={(event: FocusEvent) => {
+            // Taken out of the page (it is installed) is not the person moving on.
+            if ((event.currentTarget as HTMLElement).isConnected) waiting = false
+          }}
+          onClick={() => {
+            if (!installing()) void props.controller.install(props.entry.id)
+          }}
         >
-          <Show
-            when={view()?.state === 'installing'}
-            fallback={view()?.state === 'failed' ? 'Try again' : 'Install'}
-          >
+          <Show when={installing()} fallback={view()?.state === 'failed' ? 'Try again' : 'Install'}>
             <Spinner size="inline" label={`Installing ${props.entry.displayName}`} />
           </Show>
         </Button>
@@ -109,16 +131,21 @@ function InstallAction(
 }
 
 export function HarnessInstallPicker(props: HarnessInstallPickerProps): JSX.Element {
-  const errors = () =>
-    [...preferredHarnesses(), ...moreHarnesses()].flatMap((entry) => {
-      const error = props.controller.view(entry.id)?.error
-      return error ? [error] : []
-    })
-  createNoticeToast(() => errors().join(' '), { key: 'harness-install-error' })
+  const progress = () =>
+    [...preferredHarnesses(), ...moreHarnesses()]
+      .flatMap((entry) => {
+        const state = props.controller.view(entry.id)?.state
+        if (state === 'installing') return [`Installing ${entry.displayName}`]
+        return state === 'ready' ? [`${entry.displayName} installed`] : []
+      })
+      .join('. ')
   return (
     // min-w-0: the dialog lays its body out on a grid, where a wide row would otherwise widen the
     // dialog itself and scroll it sideways.
     <div class="flex min-w-0 flex-col gap-4" data-harness-install-picker>
+      <span class="visually-hidden" role="status">
+        {progress()}
+      </span>
       <ul class="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Recommended harnesses">
         <For each={preferredHarnesses()}>
           {(entry) => (
@@ -186,6 +213,13 @@ export function HarnessInstallDialog(
       refreshing?: boolean
     }>
 ): JSX.Element {
+  // Here, not in the picker: an install started from a menu, or left running when the dialog
+  // closed, fails with the picker unmounted, and still has to say so.
+  // One toast per harness, so a second failure does not repeat the first one's.
+  for (const entry of [...preferredHarnesses(), ...moreHarnesses()])
+    createNoticeToast(() => props.controller.view(entry.id)?.error, {
+      key: `harness-install-error:${entry.id}`,
+    })
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent size="lg">

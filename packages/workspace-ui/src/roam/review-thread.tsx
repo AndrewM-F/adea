@@ -174,7 +174,7 @@ export function ReviewThreadCard(props: {
                   variant="ghost"
                   size="icon-xs"
                   tooltip="Edit comment"
-                  aria-label="Edit comment"
+                  aria-label={`Edit comment: ${comment().body.slice(0, 80)}`}
                   disabled={busy()}
                   onClick={() => {
                     edit.set(undefined)
@@ -192,7 +192,7 @@ export function ReviewThreadCard(props: {
                       ? 'Remove this thread and its replies'
                       : 'Remove comment'
                   }
-                  aria-label="Remove comment"
+                  aria-label={`Remove comment: ${comment().body.slice(0, 80)}`}
                   disabled={busy()}
                   onClick={() =>
                     void run('The comment was not removed', () =>

@@ -1,11 +1,21 @@
 import { appendArtifactPage, type ArtifactOlderPages } from '@adea-ai/data'
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
 import { AtSign, Check } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { workspaceStore } from '@adea-ai/state'
 import { shortcutText, subscribeShortcuts } from '@adea-ai/dev-view/shortcuts'
+import { focusDropped } from './keep-focus'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
 import {
   createVoiceConversation,
@@ -22,6 +32,7 @@ import {
 import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
 import { SourceDictationButton } from '@adea-ai/dev-view/dictation'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
+import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { artifactAttachment } from './artifact-attachment'
@@ -275,6 +286,52 @@ export function MessageComposer(props: {
     setMentionClosed(true)
   }
 
+  // The field keeps focus and hands the open list its keys. No row is lit until an arrow lights
+  // one, so Enter sends as ever for whoever typed the name out.
+  const mentionListId = `composer-mentions-${createUniqueId()}`
+  const mentionId = (index: number) => `${mentionListId}-${index}`
+  const [litMention, setLitMention] = createSignal<number>()
+  createEffect(
+    () =>
+      mentionSuggestions()
+        .map(({ id }) => id)
+        .join(),
+    () => {
+      setLitMention(undefined)
+    }
+  )
+  createEffect(
+    () => {
+      const lit = litMention()
+      return mentionSuggestions().length
+        ? { list: mentionListId, row: lit === undefined ? undefined : mentionId(lit) }
+        : undefined
+    },
+    (shown) => {
+      for (const [name, value] of [
+        ['aria-controls', shown?.list],
+        ['aria-activedescendant', shown?.row],
+      ] as const)
+        if (value) textarea?.setAttribute(name, value)
+        else textarea?.removeAttribute(name)
+    }
+  )
+  const onMentionKey = (event: KeyboardEvent): boolean => {
+    const agents = mentionSuggestions()
+    if (!agents.length || event.isComposing) return false
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false
+    const lit = litMention()
+    const caretAtEnd = textarea?.selectionStart === textarea?.value.length
+    if (event.key === 'Escape') setMentionClosed(true)
+    else if (event.key === 'ArrowDown' && caretAtEnd)
+      setLitMention(((lit ?? -1) + 1) % agents.length)
+    else if (event.key === 'ArrowUp' && caretAtEnd) setLitMention((lit || agents.length) - 1)
+    else if ((event.key === 'Enter' || event.key === 'Tab') && lit !== undefined && agents[lit])
+      insertMention(agents[lit])
+    else return false
+    return true
+  }
+
   /** By conversation: settles once the message being sent is answered; a spoken one waits for it. */
   const sendsInFlight = new Map<string, Promise<void>>()
 
@@ -364,6 +421,16 @@ export function MessageComposer(props: {
 
   const detach = (artifactId: string) =>
     changeAttachments(props.channelId, (ids) => ids.filter((id) => id !== artifactId))
+
+  const removeAttachment = (artifactId: string) => {
+    // The chip goes with the button that was pressed. A tap on a phone never raises its keyboard.
+    const fromKeyboard = document.activeElement?.matches(':focus-visible')
+    detach(artifactId)
+    if (fromKeyboard)
+      requestAnimationFrame(() => {
+        if (focusDropped()) textarea?.focus()
+      })
+  }
 
   const attach = (artifactId: string) => {
     if (attachmentIds().length >= MESSAGE_ARTIFACT_LIMIT) {
@@ -544,6 +611,16 @@ export function MessageComposer(props: {
     <ChatInput
       ref={(element) => {
         composerRegion = element
+        // Before the field sees it: an open mention list takes the arrows, Enter and Escape.
+        element.addEventListener(
+          'keydown',
+          (event) => {
+            if (event.target !== textarea || !onMentionKey(event)) return
+            event.preventDefault()
+            event.stopPropagation()
+          },
+          true
+        )
         element.addEventListener('keydown', closeMentions)
       }}
       label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}
@@ -566,9 +643,22 @@ export function MessageComposer(props: {
       placeholder={
         props.disabled ? 'Messaging is unavailable' : (props.placeholder ?? 'Type something...')
       }
-      disabled={props.disabled || sending()}
+      disabled={props.disabled}
+      // Not disabled: a disabled field drops the focus of the person who just pressed Enter.
+      readOnly={sending()}
       replyTo={props.replyTo}
-      status={dictationStatus}
+      status={
+        <>
+          {dictationStatus}
+          <Show when={mentionSuggestions().length}>
+            {(count) => (
+              <p class="visually-hidden">
+                {`${count()} ${count() === 1 ? 'Agent' : 'Agents'} to mention, use the arrow keys`}
+              </p>
+            )}
+          </Show>
+        </>
+      }
       attachments={
         attachmentIds().length ? (
           <AttachmentList aria-label="Selected attachments">
@@ -577,7 +667,7 @@ export function MessageComposer(props: {
                 <li class="min-w-0">
                   <Attachment
                     {...draftAttachment(artifactId)}
-                    onRemove={() => detach(artifactId)}
+                    onRemove={() => removeAttachment(artifactId)}
                   />
                 </li>
               )}
@@ -588,14 +678,34 @@ export function MessageComposer(props: {
       mentions={
         mentionSuggestions().length ? (
           <ComposerMenu label="Mention an Agent">
-            <For each={mentionSuggestions()}>
-              {(agent) => (
-                <ComposerMenuItem type="button" onClick={() => insertMention(agent)}>
-                  <AtSign aria-hidden="true" />
-                  <span class="truncate">{agent.name}</span>
-                </ComposerMenuItem>
-              )}
-            </For>
+            <Listbox
+              id={mentionListId}
+              aria-label="Mention an Agent"
+              virtualFocus
+              activation="manual"
+              value={null}
+              onValueChange={(id: string | null) => {
+                const agent = mentionSuggestions().find((entry) => entry.id === id)
+                if (agent) insertMention(agent)
+              }}
+            >
+              <For each={mentionSuggestions()}>
+                {(agent, index) => (
+                  <ListboxItem
+                    id={mentionId(index())}
+                    value={agent.id}
+                    index={index()}
+                    data-highlighted={litMention() === index() ? '' : undefined}
+                    // The field keeps focus and its caret.
+                    onPointerDown={(event: PointerEvent) => event.preventDefault()}
+                    onMouseMove={() => setLitMention(index())}
+                  >
+                    <AtSign aria-hidden="true" />
+                    <span class="truncate">{agent.name}</span>
+                  </ListboxItem>
+                )}
+              </For>
+            </Listbox>
           </ComposerMenu>
         ) : undefined
       }

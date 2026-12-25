@@ -554,6 +554,8 @@ export function PluginsDialog(props: {
   // Whether the CATALOG itself failed to load — the one case that replaces the
   // list. An install refusal keeps the list and reports separately.
   const [catalogFailed, setCatalogFailed] = createSignal(false)
+  /** Counts the person's Try again on a catalog that did not load; each one reads it again. */
+  const [catalogAttempt, setCatalogAttempt] = createSignal(0)
   const [installFailure, setInstallFailure] = createSignal<
     { pluginId: string; message: string } | undefined
   >()
@@ -640,7 +642,7 @@ export function PluginsDialog(props: {
         }
       : {
           title: 'Plugin catalog unavailable',
-          description: 'Close Plugins and open it again to retry.',
+          description: 'Check your connection.',
           role: 'alert' as const,
         }
   const emptyState = () =>
@@ -673,7 +675,12 @@ export function PluginsDialog(props: {
 
   let installRevision = 0
   createEffect(
-    () => ({ provider: props.provider, identity: cacheIdentity(), open: props.open }),
+    () => ({
+      provider: props.provider,
+      identity: cacheIdentity(),
+      open: props.open,
+      attempt: catalogAttempt(),
+    }),
     ({ provider, identity, open }) => {
       installRevision += 1
       setInstallFailure(undefined)
@@ -842,6 +849,11 @@ export function PluginsDialog(props: {
         loadingLabel="Loading plugins"
         status={catalogStatus()}
         catalogError={catalogError()}
+        catalogErrorAction={
+          <Button type="button" size="sm" onClick={() => setCatalogAttempt((n) => n + 1)}>
+            Try again
+          </Button>
+        }
         emptyState={emptyState()}
         groups={groups()}
         entries={entries()}

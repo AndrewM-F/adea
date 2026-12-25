@@ -310,6 +310,23 @@ describe('Import setup', () => {
   })
 })
 
+test('the new conversation form and the buttons it replaces hand the focus to each other', async () => {
+  const root = mount([base], harness().deps)
+  const start = await waitFor(() =>
+    root.querySelector<HTMLButtonElement>('[aria-label="New conversation with Octy"]')
+  )
+  start.focus()
+  start.click()
+  const topic = await waitFor(() =>
+    root.querySelector<HTMLInputElement>('[aria-label="Topic for Octy"]')
+  )
+  await waitFor(() => document.activeElement === topic)
+  button(root, 'Cancel')!.focus()
+  button(root, 'Cancel')!.click()
+  await waitFor(() => button(root, 'Open chat'))
+  expect(document.activeElement === button(root, 'Open chat')).toBe(true)
+})
+
 test('a refused setup says that hidden characters are one of the reasons', () => {
   expect(agentSetupIssueMessage([{ code: 'disallowed_content', path: 'agent.name' }])).toBe(
     'That setup holds a secret, a local path, code or hidden characters. Nothing was imported.'

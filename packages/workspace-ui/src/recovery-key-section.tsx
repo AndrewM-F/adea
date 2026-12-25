@@ -1,6 +1,8 @@
 // The recovery key in Settings › Machines (adea#322). On a machine that manages the owner's
 // devices: make one, or a new one in its place, and see its code once. On a machine waiting for
 // approval: type it to approve this machine when none of the approving machines is online.
+import { focusWithAttentionOnMount } from './focus-attention'
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -54,6 +56,14 @@ export function RecoveryKeySection(props: {
   onSettled(() => {
     void refresh()
   })
+  let section: HTMLElement | undefined
+  /** Each step replaces the last one's buttons; focus moves on to the first of the new ones. */
+  const focusStep = () =>
+    focusWhenDrawn(() =>
+      section?.querySelector<HTMLElement>(
+        '[data-slot="settings-section-body"] button:not(:disabled)'
+      )
+    )
   async function create() {
     if (working()) return
     setWorking(true)
@@ -70,11 +80,12 @@ export function RecoveryKeySection(props: {
       setNotice('That did not work. Try again.')
     } finally {
       setWorking(false)
+      focusStep()
     }
   }
   return (
     <Show when={status()?.canCreate || code()}>
-      <SettingsSection title="Recovery key" help={HELP}>
+      <SettingsSection ref={(element) => (section = element)} title="Recovery key" help={HELP}>
         <Show
           when={code()}
           fallback={
@@ -101,7 +112,10 @@ export function RecoveryKeySection(props: {
                       size="sm"
                       variant="outline"
                       disabled={working()}
-                      onClick={() => setConfirmingReplace(true)}
+                      onClick={() => {
+                        setConfirmingReplace(true)
+                        focusStep()
+                      }}
                     >
                       Replace
                     </Button>
@@ -112,7 +126,10 @@ export function RecoveryKeySection(props: {
                       size="sm"
                       variant="outline"
                       disabled={working()}
-                      onClick={() => setConfirmingReplace(false)}
+                      onClick={() => {
+                        setConfirmingReplace(false)
+                        focusStep()
+                      }}
                     >
                       Cancel
                     </Button>
@@ -151,7 +168,13 @@ export function RecoveryKeySection(props: {
                 >
                   {copied() ? 'Copied' : 'Copy'}
                 </Button>
-                <Button size="sm" onClick={() => setCode(null)}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setCode(null)
+                    focusStep()
+                  }}
+                >
                   Done
                 </Button>
               </div>
@@ -216,6 +239,9 @@ export function UseRecoveryKey(props: {
         }}
       >
         <Input
+          ref={(element) => {
+            if (opened()) focusWithAttentionOnMount(element)
+          }}
           aria-label="Recovery key"
           autocomplete="off"
           spellcheck={false}

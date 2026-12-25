@@ -2,7 +2,7 @@
 // design tools whose MCP servers every harness launch receives. One small JSON file under the data
 // dir, written durably; a missing or unreadable file reads as nothing saved, so a damaged file can
 // never hand a launch an MCP server nobody turned on.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
@@ -13,6 +13,7 @@ import {
   type DesignState,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { writeFileDurably } from '../../durable-file'
+import { readStateFile } from '../../state-file'
 
 export type DesignStore = Readonly<{
   state(): DesignState
@@ -32,7 +33,7 @@ export function createDesignStore(input: Readonly<{ path: string }>): DesignStor
     if (current) return current
     try {
       current = existsSync(input.path)
-        ? decodeDesignState(JSON.parse(readFileSync(input.path, 'utf8')), 'design')
+        ? decodeDesignState(readStateFile(input.path, undefined), 'design')
         : emptyDesignState
     } catch {
       current = emptyDesignState

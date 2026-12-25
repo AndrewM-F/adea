@@ -506,8 +506,9 @@
   background-color: var(--warning-subtle);
 }
 
-.dev-resources__server--muted {
-  opacity: 0.72;
+/* Quieter by colour, not opacity: a faded row took its detail text under 4.5:1. */
+.dev-resources__server--muted .dev-resources__row-title {
+  color: var(--muted-foreground);
 }
 
 .dev-resources__server-port {
