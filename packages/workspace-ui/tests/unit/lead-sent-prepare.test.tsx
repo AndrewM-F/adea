@@ -13,6 +13,10 @@ const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { ConversationSurface } = await import('../../src/conversation-surface')
+// A copy that hears this file's window go away: in one run of all files, the one the surface uses
+// hears an earlier file's window. Both keep what they know in this window's storage.
+const page = 'sent-prepare'
+await import(`../../src/composer-submission-identity?${page}`)
 
 let dispose: (() => void) | undefined
 afterEach(() => {

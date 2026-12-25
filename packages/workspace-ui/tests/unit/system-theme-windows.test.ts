@@ -5,8 +5,13 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register({ url: 'https://localhost/' })
 
 const { flush } = await import('solid-js')
-const { FOLLOW_SYSTEM_THEME_STORAGE_KEY, followSystemTheme, setFollowSystemTheme } =
-  await import('../../src/system-theme')
+// A copy of its own: in one run of all files, an earlier file's window is the one it would hear.
+const page = 'windows'
+const {
+  FOLLOW_SYSTEM_THEME_STORAGE_KEY,
+  followSystemTheme,
+  setFollowSystemTheme,
+}: typeof import('../../src/system-theme') = await import(`../../src/system-theme?${page}`)
 
 afterAll(async () => {
   localStorage.clear()

@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test'
 import {
   settingsSections,
   type SettingsSection,
-} from '../../../../../packages/workspace-ui/src/settings-section'
+} from '../../../../../packages/workspace-ui/src/settings-section-ids'
 
 /**
  * Sections whose tab hands over to the Appearance panel instead of showing a Settings tab panel.
