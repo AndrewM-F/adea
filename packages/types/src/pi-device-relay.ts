@@ -652,3 +652,49 @@ export function parsePiDeviceOctyHost(value: unknown): PiDeviceOctyHost | null {
     return null
   return { host: value.host, updatedAt: value.updatedAt }
 }
+
+/**
+ * Whether one agent's unattended work is on or paused for the whole workspace (adea#442). Each
+ * machine's agent host keeps its own hold; this is the one every machine follows, so a pause made
+ * on one computer also holds the queued tasks and schedules of the others. The relay keeps it per
+ * agent, and `revision` counts its changes: 0 means nobody has paused or resumed it yet.
+ */
+export type PiDeviceBackgroundHold = Readonly<{
+  state: 'running' | 'paused'
+  revision: number
+  /** When it last changed; null when never. */
+  changedAt: string | null
+}>
+
+const AGENT_REF = /^[A-Za-z0-9_-]{1,128}$/
+const isRevision = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+/** An agent as the background-work routes name it: its Adea id. */
+export function isBackgroundAgentRef(value: unknown): value is string {
+  return typeof value === 'string' && AGENT_REF.test(value)
+}
+
+/** One pause or resume, decided against the revision the person saw; null when malformed. */
+export function parsePiDeviceBackgroundChange(
+  value: unknown
+): Readonly<{ agentId: string; state: 'running' | 'paused'; expectedRevision: number }> | null {
+  if (!isRecord(value) || !exactKeys(value, ['agentId', 'state', 'expectedRevision'])) return null
+  const { agentId, state, expectedRevision } = value
+  if (!isBackgroundAgentRef(agentId) || !isRevision(expectedRevision)) return null
+  if (state !== 'running' && state !== 'paused') return null
+  return { agentId, state, expectedRevision }
+}
+
+/** Parses the relay's background-work answer, or returns null for anything outside the surface. */
+export function parsePiDeviceBackgroundHold(value: unknown): PiDeviceBackgroundHold | null {
+  if (!isRecord(value) || !exactKeys(value, ['state', 'revision', 'changedAt'])) return null
+  const { state, revision, changedAt } = value
+  if ((state !== 'running' && state !== 'paused') || !isRevision(revision)) return null
+  if (
+    changedAt !== null &&
+    (typeof changedAt !== 'string' || !Number.isFinite(Date.parse(changedAt)))
+  )
+    return null
+  return { state, revision, changedAt }
+}

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiClientError, MachineNotConnectedError } from '@adea-ai/api-client'
+import type { TaskRunNote } from '../../src/task-run-notes'
 import type { AgentSummary, TaskSummary } from '@adea-ai/types'
 import { createRoot, createSignal, flush } from 'solid-js'
 
@@ -801,6 +802,16 @@ const followUp = (id: string, dueAt: string, state: 'scheduled' | 'fired' = 'sch
   createdAt: '2026-11-25T00:00:00.000Z',
 })
 
+/** A lead's task in review whose check is due. */
+const dueRow = (id: string) =>
+  task({
+    id,
+    lifecycleState: 'in_review',
+    agentId: LEAD,
+    conversation: { channelId: `c-${id}` },
+    followUps: [followUp(`f-${id}`, '2026-11-26T08:00:00.000Z')],
+  })
+
 describe("a task's follow-ups", () => {
   const at = Date.parse('2026-11-26T09:00:00.000Z')
 
@@ -927,6 +938,118 @@ describe("a task's follow-ups", () => {
     await reviewed.promise
     expect(calls).toEqual(['message:c9:task-follow-up:f9', 'fire:f9@1', 'dispatch', 'review@2'])
     dispose()
+  })
+
+  test('a start that never answers holds no other task, and its cancelled run says it stopped', async () => {
+    const stored = new Map<string, string>()
+    const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => stored.set(key, value),
+      },
+    })
+    const [rows, setRows] = createSignal<readonly TaskSummary[]>([dueRow('hung'), dueRow('next')])
+    const save = (id: string, next: Partial<TaskSummary>) => {
+      const saved = { ...rows().find((entry) => entry.id === id)!, ...next }
+      setRows(rows().map((entry) => (entry.id === id ? saved : entry)))
+      flush()
+      return { task: saved }
+    }
+    const states = new Map<string, string>()
+    const reviewed = Promise.withResolvers<void>()
+    const stopped = Promise.withResolvers<void>()
+    const client = {
+      getTask: async (_w: string, id: string) => ({ task: rows().find((r) => r.id === id)! }),
+      createMessage: async (_w: string, channelId: string) => ({
+        message: { id: 'm' },
+        leadTurn: { intentId: channelId.slice(2) },
+      }),
+      getLeadTurnStatus: async (_w: string, intentId: string) => {
+        const state = states.get(intentId) ?? 'prepared'
+        return {
+          leadTurn: {
+            intentId,
+            state,
+            executionId: 'e',
+            attemptId: 'a',
+            selectionRef: 's',
+            selectionRevision: 1,
+            ...(state === 'prepared' ? {} : { dispatchId: `d-${intentId}` }),
+          },
+        }
+      },
+      getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+      setTaskFollowUp: async (_w: string, id: string) =>
+        save(id, {
+          lifecycleState: 'in_progress',
+          followUps: [{ ...followUp(`f-${id}`, '2026-11-26T08:00:00.000Z'), state: 'fired' }],
+        }),
+      dispatchLeadTurn: async (_w: string, intentId: string) => {
+        if (intentId === 'hung') return new Promise<never>(() => {})
+        states.set(intentId, 'completed')
+        return { leadTurn: { state: 'running', dispatchId: `d-${intentId}` } }
+      },
+      reviewTask: async (_w: string, id: string) => {
+        const saved = save(id, { lifecycleState: 'in_review' })
+        reviewed.resolve()
+        return saved
+      },
+    }
+    let clock = at
+    let notes: ReadonlyMap<string, TaskRunNote> = new Map()
+    const mount = () =>
+      createRoot((stop) => {
+        createTaskAgentRunner({
+          client: client as never,
+          confirmPayer: async () => true,
+          enabled: () => true,
+          workspaceId: () => 'w',
+          tasks: rows,
+          lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+          // The board reads again after every pass.
+          refresh: () => {},
+          onNotes: (next) => {
+            notes = next
+            if (next.get('hung')?.stopped) stopped.resolve()
+          },
+          sleep: async () => {},
+          turnCallMs: 5,
+          now: () => clock,
+        })
+        return stop
+      })
+    const look = async () => {
+      setRows([...rows()])
+      flush()
+      await Bun.sleep(1)
+    }
+    let dispose = mount()
+    flush()
+    try {
+      while (!notes.get('hung')?.text.startsWith('Octy couldn')) await Bun.sleep(1)
+      expect(rows()[0]!.lifecycleState).toBe('in_progress')
+      await look()
+      await reviewed.promise
+      // Its machine gave the turn up at its deadline: the next look says so.
+      states.set('hung', 'cancelled')
+      clock += 60_000
+      await Bun.sleep(1)
+      await look()
+      await stopped.promise
+      expect(notes.get('hung')?.text).toBe('Octy stopped. Open its conversation.')
+      dispose()
+      notes = new Map()
+      dispose = mount()
+      flush()
+      await Bun.sleep(1)
+      expect(notes.get('hung')).toMatchObject({ tone: 'blocked', stopped: true })
+    } finally {
+      dispose()
+      if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore)
+      else Reflect.deleteProperty(globalThis, 'localStorage')
+    }
   })
 
   test('a check another machine fired first is left to it', async () => {

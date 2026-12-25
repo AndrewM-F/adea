@@ -46,6 +46,7 @@ import { desktopServiceClisService } from '../lib/desktop-service-clis'
 import { createDesktopUsageLimitsService } from '../lib/desktop-usage-limits'
 import { desktopProviderProfilesService } from '../lib/desktop-provider-profiles'
 import { desktopAutomationsService } from '../lib/desktop-automations'
+import { sharedBackgroundWork } from '../lib/shared-background-work'
 import { desktopStandingRulesService } from '../lib/desktop-standing-rules'
 import { createDesktopWorkspaceConnectionsService } from '../lib/desktop-workspace-connections'
 import {
@@ -1245,7 +1246,8 @@ function DesktopWorkspace(props: {
     },
     usageLimits,
     providerProfiles: desktopProviderProfilesService,
-    automations: desktopAutomationsService,
+    // A pause of Octy's background work covers every computer of the workspace (adea#442).
+    automations: sharedBackgroundWork(desktopAutomationsService, props.client),
     standingRules: desktopStandingRulesService,
     capabilities: desktopCapabilityProvider,
     client: props.client,

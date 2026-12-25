@@ -823,6 +823,40 @@ test('the relay keeps one Octy host per workspace, and only a machine id, off or
   expect((await (await ask('GET')).json()).host).toBe('off')
 })
 
+test('background work is kept per agent, and a change against an older revision is refused', async () => {
+  const at = Date.parse('2026-12-25T00:20:42.000Z')
+  const hub = new PiDeviceRelayHub(
+    { ...state(), storage: memoryStorage(new Map()) },
+    1_000,
+    () => at
+  )
+  const ask = (method: string, search = '', body?: unknown) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid/background${search}`, {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+      () => {
+        throw new Error('no socket')
+      }
+    )
+  const read = async (agent: string) => (await ask('GET', `?agent=${agent}`)).json()
+  const put = (change: unknown) => ask('PUT', '', change)
+  const pause = { agentId: 'octy', state: 'paused', expectedRevision: 7 }
+  expect(await read('octy')).toEqual({ state: 'running', revision: 0, changedAt: null })
+  // The first change goes on from the revision of the person's own machine.
+  const paused = { state: 'paused', revision: 8, changedAt: '2026-12-25T00:20:42.000Z' }
+  expect(await (await put(pause)).json()).toEqual(paused)
+  expect((await put({ ...pause, state: 'running' })).status).toBe(409)
+  expect(await read('octy')).toEqual(paused)
+  expect(await read('scout')).toMatchObject({ state: 'running', revision: 0 })
+  const resumed = await put({ ...pause, state: 'running', expectedRevision: 8 })
+  expect(await resumed.json()).toMatchObject({ state: 'running', revision: 9 })
+  expect((await put({ ...pause, state: 'off' })).status).toBe(400)
+  expect((await ask('GET')).status).toBe(400)
+})
+
 test("the picker's three relay reads come back in one call, each as its own path answers it", async () => {
   const stored = new Map<string, unknown>()
   const at = Date.parse('2026-12-21T15:00:00.000Z')

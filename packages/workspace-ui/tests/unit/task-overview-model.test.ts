@@ -67,6 +67,26 @@ describe('task overview status', () => {
     )
     expect(firstLine('   ')).toBeUndefined()
   })
+
+  test('a task whose run ended without an answer needs the person, never reads Working', () => {
+    const text = 'Octy stopped. Open its conversation.'
+    const running = task({ id: 'a' })
+    expect(
+      taskOverviewItem(running, { note: { tone: 'blocked', text, stopped: true } })
+    ).toMatchObject({
+      status: 'needs_input',
+      update: 'The agent stopped. Open the task to decide what happens next.',
+    })
+    // A start that failed is tried again: still Working, with why.
+    expect(
+      taskOverviewItem(running, { note: { tone: 'blocked', text: 'Retrying.' } })
+    ).toMatchObject({ status: 'working', update: 'Retrying.' })
+    expect(
+      taskOverviewItem(task({ id: 'b', lifecycleState: 'in_review' }), {
+        note: { tone: 'blocked', text, stopped: true },
+      }).status
+    ).toBe('ready_for_review')
+  })
 })
 
 describe('task overview groups', () => {

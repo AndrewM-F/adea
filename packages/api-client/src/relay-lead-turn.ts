@@ -467,22 +467,32 @@ export function createRelayLeadTurn(options: {
       const { intent, admittedAt } = await relayIntent(intentId)
       onDevice(intent)
       const preparationRef = prepared.preparationRef
-      return recordProfileRefusal(intentId, 'dispatch', [
-        () =>
-          options.lead.funding({
-            executionId: prepared.executionId!,
-            attemptId: prepared.attemptId!,
-            selectionRef: prepared.selectionRef!,
-            selectionRevision: prepared.selectionRevision!,
-          }),
-        () =>
-          options.lead.dispatch(
-            intentId,
-            preparationRef,
-            admittedAt,
-            relayRequestedTarget(prepared.handoffTarget)
-          ),
-      ])
+      // Each machine call is bounded like the prepare's (adea#454): a funding read whose answer
+      // never came back left the start waiting with no limit, and the dispatch never went out.
+      // The dispatch carries its idempotency key, so a start tried again after its limit is the
+      // same command on the machine.
+      return within('RELAY_START_TIMEOUT', 2 * limit.machine + limit.adea, () =>
+        recordProfileRefusal(intentId, 'dispatch', [
+          () =>
+            within('RELAY_FUNDING_TIMEOUT', limit.machine, () =>
+              options.lead.funding({
+                executionId: prepared.executionId!,
+                attemptId: prepared.attemptId!,
+                selectionRef: prepared.selectionRef!,
+                selectionRevision: prepared.selectionRevision!,
+              })
+            ),
+          () =>
+            within('RELAY_DISPATCH_TIMEOUT', limit.machine, () =>
+              options.lead.dispatch(
+                intentId,
+                preparationRef,
+                admittedAt,
+                relayRequestedTarget(prepared.handoffTarget)
+              )
+            ),
+        ])
+      )
     },
 
     /** Reads the turn's state on the machine; a completed answer is relayed for publication. */

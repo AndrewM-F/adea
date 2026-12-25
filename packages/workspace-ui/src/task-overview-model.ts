@@ -237,7 +237,12 @@ export function taskOverviewItem(
     note?: TaskRunNote
   }> = {}
 ): TaskOverviewItem {
-  const turn = task.job ? taskJobSignal(task.job) : signals.turn
+  // A run that ended without an answer leaves its task In progress: it waits for the person, so it
+  // never reads Working (adea#438).
+  const stopped = task.lifecycleState === 'in_progress' && signals.note?.stopped
+  const turn = task.job
+    ? taskJobSignal(task.job)
+    : (signals.turn ?? (stopped ? 'stopped' : undefined))
   const next = nextTaskFollowUp(task)
   const base = taskOverviewStatus(task.lifecycleState, turn)
   // Finished for now with a check scheduled: the task waits on its follow-up, not on the person.
@@ -248,8 +253,12 @@ export function taskOverviewItem(
     // Queued: why it has not started, or that it is starting now.
     (task.lifecycleState === 'queued' ? signals.note?.text : undefined) ??
     signals.update ??
+    // In progress, but its start or its last read failed: why, and that it is tried again.
+    (status === 'working' && !task.job && signals.note?.tone === 'blocked'
+      ? signals.note.text
+      : undefined) ??
     (task.job ? taskJobUpdate(task.job) : undefined) ??
-    (status === 'needs_input' && signals.turn === 'stopped'
+    (status === 'needs_input' && !task.job && turn === 'stopped'
       ? 'The agent stopped. Open the task to decide what happens next.'
       : status === 'needs_input'
         ? 'Waiting on you'

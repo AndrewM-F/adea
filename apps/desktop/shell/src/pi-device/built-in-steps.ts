@@ -84,7 +84,7 @@ function checkIn(
       : {
           message: `“${name}” failed. Open it in Automations to see why.${more}`,
           suggestionTitle: `Fix “${name}”`,
-          suggestionWhy: 'Its last run failed.',
+          suggestionWhy: 'A recent run failed.',
           suggestionFirstStep: 'Read the failed run and find the cause.',
           suggestionSource: `automation-run:${runId}`,
         }
