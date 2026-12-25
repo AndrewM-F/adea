@@ -4,7 +4,11 @@ import {
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
 } from '@adea-ai/data/model-connections'
-import type { ApiModelChoice, ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
+import type {
+  ApiModelChoice,
+  ApiModelFundingSource,
+  ApiModelThinkingLevel,
+} from '@adea-ai/api-client/model-connections'
 import type { AgentSummary, ArtifactSummary, ProjectSummary } from '@adea-ai/types'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import {
@@ -80,6 +84,13 @@ export type NewConversationStart = Readonly<{
   groupAgentIds?: readonly string[]
   /** The active project the conversation starts in; absent starts it outside any project. */
   projectId?: string
+  /** The model the lead runs on, picked or by default; absent for another Agent or a group. */
+  leadModel?: Readonly<{
+    provider: string
+    providerModel: string
+    fundingSource: ApiModelFundingSource
+    thinkingLevel?: ApiModelThinkingLevel
+  }>
   requestedChoices: LeadRequestedChoices
   submission: ComposerSubmission
 }>
@@ -259,6 +270,17 @@ export function NewConversationSurface(props: {
       ...(fundingSource ? { payer: fundingSource } : {}),
     }
   }
+  const leadModel = (): NewConversationStart['leadModel'] => {
+    const model = isLead() ? effectiveModel() : undefined
+    if (!model) return undefined
+    const thinkingLevel = effort()
+    return {
+      provider: model.provider,
+      providerModel: model.choice.providerModel,
+      fundingSource: model.fundingSource,
+      ...(thinkingLevel ? { thinkingLevel } : {}),
+    }
+  }
   let textarea: HTMLTextAreaElement | undefined
   let left = false
   onCleanup(() => {
@@ -354,8 +376,10 @@ export function NewConversationSurface(props: {
             if (!chosen) return { clearDraft: false }
             const projectId = project()?.id
             const groupAgentIds = grouped() ? [chosen.id, ...also().map(({ id }) => id)] : undefined
+            const model = leadModel()
             await start({
               agentId: chosen.id,
+              ...(model ? { leadModel: model } : {}),
               ...(groupAgentIds ? { groupAgentIds } : {}),
               ...(projectId ? { projectId } : {}),
               requestedChoices: requestedChoices(),

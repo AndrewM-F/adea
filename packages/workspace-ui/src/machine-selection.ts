@@ -157,6 +157,15 @@ export function publishMachineSelection(workspaceId: string, selection: MachineS
   })
 }
 
+/** Whether the workspace's Octy runs on the computer this app is on. False in a browser. */
+export function octyRunsHere(workspaceId: string): boolean {
+  const deviceId = machineSelection(workspaceId)?.choice?.machine?.deviceId
+  return (
+    deviceId !== undefined &&
+    (deviceId === LOCAL_MACHINE_ID || deviceId === thisMachineDevice(workspaceId))
+  )
+}
+
 function sameMachine(
   a: RelayMachine | null | undefined,
   b: RelayMachine | null | undefined

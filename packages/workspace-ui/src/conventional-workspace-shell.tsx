@@ -36,7 +36,12 @@ import { createMachineConnection } from './machine-connection'
 import { settingsSectionHash } from './settings-section'
 import { highlightSetting } from './settings-highlight'
 import type { SettingsSearchEntry } from './settings-search'
-import { machineSelection, publishThisMachineDevice, syncedLibrary } from './machine-selection'
+import {
+  machineSelection,
+  octyRunsHere,
+  publishThisMachineDevice,
+  syncedLibrary,
+} from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { octyDefaultPayer } from './octy-payer'
 import { createTaskAgentRunner, type TaskPayerRequest } from './task-agent-runner'
@@ -68,9 +73,10 @@ import {
   newConversationTitle,
 } from './new-conversation-model'
 import type { RoamAgentOps } from './roam/areas'
+import type { RoamChatHost, RoamChatOps } from './roam/chat-host'
 import { createReplacedChats } from './roam/replaced-chats'
 import { RoamRouteProvider, type RoamRoute } from './roam/route'
-import { createRoamHost, type RoamOpened } from './roam/session-host'
+import { createRoamHost, openRoamSession, type RoamOpened } from './roam/session-host'
 import {
   createPendingOpenings,
   openingRetryDraft,
@@ -159,6 +165,17 @@ export type WorkspaceDeepLink = Readonly<{
 const READ_MARK_NOTICE = 'read-mark-failed'
 
 const setNewConversation = (open: boolean) => workspaceStore.getState().setNewConversationOpen(open)
+
+/** Only the text that was sent is cleared; anything typed since stays. */
+const clearStartedDraft = (created: boolean, start: NewConversationStart) => {
+  const store = workspaceStore.getState()
+  const nextDraft = newConversationDraftAfterStart(
+    created,
+    store.drafts[NEW_CONVERSATION_DRAFT] ?? '',
+    start.submission.bodyText
+  )
+  if (nextDraft !== undefined) store.setDraft(NEW_CONVERSATION_DRAFT, nextDraft)
+}
 
 export function ConventionalWorkspaceShell(props: {
   /** Router-backed deep link state. Reactive, so links apply on SPA navigation. */
@@ -703,6 +720,31 @@ export function ConventionalWorkspaceShell(props: {
       }
     return lastStart
   }
+  let chatHost: RoamChatHost | undefined
+  /** Whether the conversation started on Pi Roam, in the workspace of an account that has it on. Off,
+   * nothing of it is loaded or asked. This computer's own workspace has one rule for all its chats:
+   * replaced-chats.ts. */
+  const startOnRoam = async (start: NewConversationStart, left: () => boolean) => {
+    const { workspaceId } = controller
+    const roam = roamHost.roam()
+    if (!roam || !workspaceId || replaced.own()) return false
+    // Another paired machine may run Octy; its chats stay with it.
+    if (!octyRunsHere(workspaceId)) return false
+    const { createChatHost } = await import('./roam/chat-host')
+    chatHost ??= createChatHost()
+    const started = await chatHost.start(
+      workspaceId,
+      roam as unknown as RoamConnection<RoamChatOps>,
+      start
+    )
+    // The workspace changed meanwhile: nothing may start in the one now shown.
+    if (controller.workspaceId !== workspaceId) return true
+    if (!started) return false
+    clearStartedDraft(true, start)
+    // Who has gone elsewhere finds it in the list.
+    if (!left()) openRoamSession(workspaceId, started)
+    return true
+  }
   const startConversation = async (start: NewConversationStart, left: () => boolean) => {
     if (!start.groupAgentIds && replaced.startsWith(start.agentId)) {
       // Roam has models, folders and files of its own, so the person sends it there.
@@ -714,6 +756,7 @@ export function ConventionalWorkspaceShell(props: {
         })
       return
     }
+    if (await startOnRoam(start, left)) return
     const channel = start.groupAgentIds
       ? await controller.startGroup(start.groupAgentIds, {
           requestId: `group:${start.submission.idempotencyKey}`,
@@ -728,19 +771,14 @@ export function ConventionalWorkspaceShell(props: {
           () => !left()
         )
     // Nothing returned means the workspace changed while the topic was created: the draft now
-    // shown belongs to the new workspace, so it is left alone. Only the text that was sent is
-    // cleared; anything typed since stays.
-    const store = workspaceStore.getState()
-    const nextDraft = newConversationDraftAfterStart(
-      Boolean(channel),
-      store.drafts[NEW_CONVERSATION_DRAFT] ?? '',
-      start.submission.bodyText
-    )
-    if (nextDraft !== undefined) store.setDraft(NEW_CONVERSATION_DRAFT, nextDraft)
+    // shown belongs to the new workspace, so it is left alone.
+    clearStartedDraft(Boolean(channel), start)
     if (!channel) return
-    store.changeDraftAttachments(NEW_CONVERSATION_DRAFT, (ids) =>
-      ids.filter((id) => !start.submission.artifactIds.includes(id))
-    )
+    workspaceStore
+      .getState()
+      .changeDraftAttachments(NEW_CONVERSATION_DRAFT, (ids) =>
+        ids.filter((id) => !start.submission.artifactIds.includes(id))
+      )
     const opening = {
       channelId: channel.id,
       requestedChoices: start.requestedChoices,
