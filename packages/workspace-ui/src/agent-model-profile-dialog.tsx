@@ -5,7 +5,7 @@ import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { ApiAgentModelProfile, ApiAgentModelProfileInput } from '@adea-ai/api-client'
 import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
 import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
-import { modelDisplayName } from '@adea-ai/types/model-providers'
+import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -61,7 +61,7 @@ const SEPARATOR = '\u0000'
 const choiceOf = (model: SelectableModel): ModelChoice => ({
   value: `${model.choice.connectionRef}${SEPARATOR}${model.choice.providerModel}`,
   label: modelDisplayName(model.choice.providerModel),
-  detail: model.provider,
+  detail: providerName(model.provider),
   connectionRef: model.choice.connectionRef,
   providerModel: model.choice.providerModel,
   levels: model.thinkingLevels ?? [],

@@ -41,8 +41,8 @@ import { createClientRequestId } from './request-id'
 import { createVoiceModeFence } from './voice-mode-fence'
 import { createVoiceDictation } from './voice-dictation'
 import { useViewActive } from './view-active'
-import { attachmentsOf, changeAttachments, keptSubmissionKeys } from './composer-keep'
-import { createComposerSubmissionIdentity } from './composer-submission-identity'
+import { attachmentsOf, changeAttachments } from './composer-keep'
+import { submissionIdentity } from './composer-submission-identity'
 import { openMentionStart, parseAgentMentions } from './workspace-text-match'
 import { createNoticeToast, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 
@@ -64,15 +64,10 @@ const MESSAGE_ARTIFACT_LIMIT = 64
  */
 export type ComposerSubmissionOutcome = Readonly<{ clearDraft: boolean; sent?: boolean }>
 
-/**
- * Retry keys by conversation, kept with its draft, beyond any one composer: a composer goes away
- * with its thread, when another page opens or when the app closes, and sending the kept draft again
- * must still be the same message.
- */
-const submissionIdentity = createComposerSubmissionIdentity(
-  createClientRequestId,
-  keptSubmissionKeys
-)
+/** A message was not sent and the workspace it was written in is no longer open; its draft stays there. */
+export class WorkspaceSwitchedError extends Error {
+  readonly code = 'WORKSPACE_SWITCHED'
+}
 
 /**
  * Why a message was not sent, in plain words. A message needs this browser's connection to the
@@ -82,9 +77,41 @@ const submissionIdentity = createComposerSubmissionIdentity(
 export function composerFailureMessage(error: unknown): string {
   const { code, shown } = (error ?? {}) as { code?: unknown; shown?: unknown }
   if (typeof shown === 'string') return `Not sent. ${shown} Your draft is kept.`
+  if (code === 'WORKSPACE_SWITCHED')
+    return 'Not sent because you switched workspaces. Your draft is kept there.'
   return code === 'MACHINE_NOT_CONNECTED'
     ? 'Not sent. Connect one of your machines to send messages. Your draft is kept.'
-    : 'Not sent. Your draft is kept.'
+    : code === 'AGENT_GONE'
+      ? `Not sent. ${(error as AgentGoneError).message} is no longer available. Your draft is kept.`
+      : 'Not sent. Your draft is kept.'
+}
+
+/** A message was refused because its Agent, which the error names, was archived meanwhile. */
+export class AgentGoneError extends Error {
+  readonly code = 'AGENT_GONE'
+}
+
+/**
+ * The server refused a retry key because it already has that message: an earlier send arrived and
+ * its answer did not. Matched by text, as the server has no code of its own for it.
+ */
+export function messageAlreadyArrived(error: unknown): boolean {
+  const { message, status } = (error ?? {}) as { message?: unknown; status?: unknown }
+  return (
+    status === 409 &&
+    (message === 'Message idempotency conflict' || message === 'Lead turn model selection conflict')
+  )
+}
+
+/**
+ * A conversation's draft once the message `bodyText` was sent from it, or `undefined` when the draft
+ * is other text by now. A kept draft read late, or a waiting message taken back to edit, may have
+ * joined above the message while it was on its way: that stays.
+ */
+export function draftWithoutSent(draft: string, bodyText: string): string | undefined {
+  const text = draft.trim()
+  if (text === bodyText) return ''
+  return text.endsWith(`\n\n${bodyText}`) ? text.slice(0, -bodyText.length).trimEnd() : undefined
 }
 
 /**
@@ -401,7 +428,10 @@ export function MessageComposer(props: {
         // One attached while this message was on its way stays for the next.
         changeAttachments(channelId, (ids) => ids.filter((id) => !content.artifactIds.includes(id)))
         if (disposed || props.channelId !== channelId) props.onSentAway?.(channelId, bodyText)
-        else if (props.draft.trim() === bodyText) props.onDraftChange('')
+        else {
+          const rest = draftWithoutSent(props.draft, bodyText)
+          if (rest !== undefined) props.onDraftChange(rest)
+        }
       }
       return sent
     } catch (caught) {

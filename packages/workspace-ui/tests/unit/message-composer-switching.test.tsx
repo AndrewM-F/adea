@@ -150,6 +150,17 @@ test('a message sent after the person moved on is reported, and the same words a
   expect(view.sent[1]!.idempotencyKey).not.toBe(view.sent[0]!.idempotencyKey)
 })
 
+test('text put above a message on its way stays, and the message does not come back', async () => {
+  const view = mount()
+  view.write('New words')
+  await view.send()
+  // The web's kept draft was read only now, or a waiting message was taken back to edit.
+  view.write('Left last time\n\nNew words')
+  view.sent[0]!.settle()
+  await promisesSettled()
+  expect(view.drafts()[view.a]).toBe('Left last time')
+})
+
 test('a message sent after its composer is gone is reported too', async () => {
   const view = mount()
   view.write('Reply')

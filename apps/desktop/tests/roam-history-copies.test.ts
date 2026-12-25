@@ -246,8 +246,7 @@ describe('Pi Roam chats in the Home backup', () => {
     const { file } = await home(roam({ a: SAID }).access).run('export')
     const fresh = home()
     await fresh.run('restore', file)
-    const { lastReadSequence } = fresh.store.readState('a')
-    expect(fresh.store.unreadCount('a', lastReadSequence, 100)).toBe(0)
+    expect(fresh.store.channelReads('a').get('a')).toMatchObject({ unread: 0 })
   })
 
   test('a restore that stops halfway leaves an empty Home that takes the backup again', async () => {

@@ -1044,8 +1044,15 @@ export function createChatConversationModel(
         retryable: false,
         message: 'Paste block identity space is exhausted.',
       })
-    pasteBlockSequence += 1
-    return `paste-${pasteBlockSequence.toString(36)}`
+    // The count starts again after a restart and in every window, while a kept draft brings its own
+    // blocks. Two blocks with one id would both be sent as their labels, not as their text.
+    const taken = new Set(current.draftBlocks.map((block) => block.id))
+    let id: string
+    do {
+      pasteBlockSequence += 1
+      id = `paste-${pasteBlockSequence.toString(36)}`
+    } while (taken.has(id))
+    return id
   }
 
   const runState = async (runtimeSessionId: string): Promise<HarnessRunState | undefined> => {

@@ -48,6 +48,7 @@ import {
 import { leadTurnIntents } from '../schema/lead-turns'
 import { requireChannelAccess, requireVisibleTask } from './channels'
 import {
+  holdMessageAuthor,
   assertGroupAuthorizationBound,
   requireGroupAgentSender,
   requireGroupMutationStanding,
@@ -322,6 +323,9 @@ async function createMessageWithBodyPolicy(
 ) {
   if (input.groupAddressRequest && !fenced) throw new Error('Message body invalid')
   return database.transaction(async (transaction) => {
+    // A fenced caller took it before its channel lock.
+    if (!fenced && input.sender.kind === 'user')
+      await holdMessageAuthor(transaction, input.sender.userId)
     // The channel access check resolves the caller's workspace membership itself.
     const channel = await requireChannelAccess(
       transaction,

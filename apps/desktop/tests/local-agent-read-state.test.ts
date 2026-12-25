@@ -1,6 +1,7 @@
 // The local agent's read state and machine drivers, against the real SQLite store: what the Agent
 // view's unread badges count, what marking everything read writes, and that a model-connection
 // client follows the host session it was made for.
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 
 import { createLocalAgent } from '../shell/src/local-agent/service'
@@ -298,6 +299,69 @@ describe('the local read state', () => {
     } finally {
       parse.mockRestore()
     }
+  })
+})
+
+describe('a long list of conversations', () => {
+  /** How many statements `work` puts to the store. */
+  async function statements(work: () => Promise<unknown>): Promise<number> {
+    const query = spyOn(Database.prototype, 'query')
+    try {
+      await work()
+      return query.mock.calls.length
+    } finally {
+      query.mockRestore()
+    }
+  }
+  const listed = (count: number) => {
+    const store = seededStore()
+    for (let index = 0; index < count; index += 1) {
+      channel(store, `ch${index}`)
+      message(store, `ch${index}`, `a${index}`)
+    }
+    return { store, local: localAgent(store) }
+  }
+  const ask = async (
+    local: ReturnType<typeof localAgent>,
+    method: string,
+    path: string,
+    body?: unknown
+  ) => {
+    const answer = await local.request({
+      method,
+      path: `/v1/workspaces/${WORKSPACE}/${path}`,
+      body,
+    })
+    if (!answer.handled) throw new Error('unhandled')
+    return answer.body as { readState: Record<string, unknown>[]; partial?: true }
+  }
+
+  test('the badges and the live turns cost the same statements however many there are', async () => {
+    const few = listed(2).local
+    const many = listed(60).local
+    for (const path of ['read-state', 'lead-turns?state=active', 'lead-turns?state=awaiting_input'])
+      expect(await statements(() => ask(many, 'GET', path))).toBe(
+        await statements(() => ask(few, 'GET', path))
+      )
+  })
+
+  test('a mark is answered with its own conversation when asked, and with all for an older app', async () => {
+    const { local } = listed(3)
+    const read = { action: 'read' }
+    const narrow = await ask(local, 'POST', 'read-state/channels/ch1?answer=channel', read)
+    expect(narrow).toMatchObject({
+      partial: true,
+      readState: [{ channelId: 'ch1', lastReadSequence: 1, unread: false }],
+    })
+    expect(narrow.readState).toHaveLength(1)
+    const whole = await ask(local, 'POST', 'read-state/channels/ch2', read)
+    expect(whole.partial).toBeUndefined()
+    expect(whole.readState.map(({ channelId, unread }) => [channelId, unread])).toEqual([
+      ['ch0', true],
+      ['ch1', false],
+      ['ch2', false],
+    ])
+    expect(whole.readState[1]).toEqual(narrow.readState[0]!)
   })
 })
 

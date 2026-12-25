@@ -14,13 +14,15 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import type { RelaySigningKeyPair } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import { folderSyncPath } from '../../../packages/types/src/folder-sync'
 import { createMemorySyncIndex } from '../../../packages/api-client/src/device-sync-store'
 import { syncWorld } from '../../../packages/api-client/tests/unit/support/device-sync-server'
 import { createPiSyncEngine } from '../shell/src/pi-device/sync/engine'
+import { SYNC_FOLDER_MARK } from '../shell/src/pi-device/sync/folder'
 
 const directories: string[] = []
 afterEach(() => {
@@ -29,6 +31,17 @@ afterEach(() => {
 
 async function machines() {
   const w = await syncWorld()
+  const serve = w.server.fetch
+  let pending: { action: string; act: () => void } | undefined
+  w.server.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const answer = await serve(input, init)
+    if (pending && String(input).endsWith(`/${pending.action}`)) {
+      const { act } = pending
+      pending = undefined
+      act()
+    }
+    return answer
+  }) as typeof fetch
   const directory = mkdtempSync(join(tmpdir(), 'pi-sync-folder-'))
   directories.push(directory)
   const machine = (name: string, key: RelaySigningKeyPair) => {
@@ -51,10 +64,14 @@ async function machines() {
     }
     /** A run that quits after it prepared its folder and before its first round. */
     const runBriefly = async (folder: string) => void (await engineAt(folder).usage())
-    return { run, runBriefly }
+    return { engineAt, run, runBriefly }
   }
   const at = (path: string) => join(directory, path)
   return {
+    /** Runs `act` once, when the next `action` was served and before its answer is used. */
+    onceServed(action: string, act: () => void) {
+      pending = { action, act }
+    },
     here: machine('here', w.keys.laptop),
     there: machine('there', w.keys.primary),
     at,
@@ -66,7 +83,7 @@ async function machines() {
     files: (folder: string) =>
       Object.fromEntries(
         readdirSync(at(folder), { recursive: true, withFileTypes: true })
-          .filter((entry) => entry.isFile())
+          .filter((entry) => entry.isFile() && basename(entry.parentPath) !== SYNC_FOLDER_MARK)
           .map((entry) => join(entry.parentPath, entry.name))
           .toSorted()
           .map((path) => [path.slice(at(folder).length + 1), readFileSync(path, 'utf8')])
@@ -165,5 +182,134 @@ describe('a synced folder that changed between runs', () => {
     await m.here.run('here')()
     await m.syncThere()
     expect(m.files('there')).toEqual({ 'plans/next.md': 'next' })
+  })
+})
+
+// A mount point is an empty folder once its drive is gone: the real folder is moved out of the way,
+// as an unmount does, and back.
+describe('a synced folder whose drive is not connected', () => {
+  const missing = { status: 'failed', code: 'SYNC_FOLDER_MISSING' }
+  const pullOut = (m: { at(path: string): string }) => {
+    renameSync(m.at('here'), m.at('drive'))
+    mkdirSync(m.at('here'))
+  }
+  const plugIn = (m: { at(path: string): string }) => {
+    rmSync(m.at('here'), { recursive: true })
+    renameSync(m.at('drive'), m.at('here'))
+  }
+
+  test.each(['while the app runs', 'before the app starts'])(
+    'gone %s: sync pauses, deletes nothing, and goes on when it is back',
+    async (when) => {
+      const m = await synced()
+      let engine = m.here.engineAt('here')
+      expect(await engine.syncOnce()).toEqual({ status: 'synced' })
+      pullOut(m)
+      if (when === 'before the app starts') engine = m.here.engineAt('here')
+      expect(await engine.syncOnce()).toMatchObject(missing)
+      expect(engine.status().state).toBe('folder_missing')
+      expect(readdirSync(m.at('here'))).toEqual([])
+      // Edited elsewhere meanwhile, and here before the drive went.
+      m.write('there/notes.md', 'edited there')
+      m.write('drive/plans/next.md', 'edited here')
+      await m.syncThere()
+      expect(await engine.syncOnce()).toMatchObject(missing)
+
+      plugIn(m)
+      if (when === 'before the app starts') engine = m.here.engineAt('here')
+      expect(await engine.syncOnce()).toEqual({ status: 'synced' })
+      await m.syncThere()
+      const now = { 'notes.md': 'edited there', 'plans/next.md': 'edited here' }
+      expect(m.files('here')).toEqual(now)
+      expect(m.files('there')).toEqual(now)
+      expect(engine.status()).toMatchObject({ state: 'synced', conflicts: 0 })
+    }
+  )
+
+  test('the first start after an update marks no empty folder', async () => {
+    const m = await synced()
+    const { mark, ...older } = JSON.parse(readFileSync(m.at('here.json'), 'utf8'))
+    expect(mark).toEqual(expect.any(String))
+    writeFileSync(m.at('here.json'), `${JSON.stringify(older)}\n`)
+    rmSync(m.at(`here/${SYNC_FOLDER_MARK}`), { recursive: true })
+    pullOut(m)
+    expect(await m.here.engineAt('here').syncOnce()).toMatchObject(missing)
+    expect(readdirSync(m.at('here'))).toEqual([])
+    plugIn(m)
+    await m.here.run('here')()
+    expect(existsSync(m.at(`here/${SYNC_FOLDER_MARK}`))).toBe(true)
+    await m.syncThere()
+    expect(m.files('there')).toEqual(both)
+  })
+
+  test.each(['log', 'append'])('pulled out in the middle of a round, at its %s', async (action) => {
+    const m = await synced()
+    m.write('there/notes.md', 'edited there')
+    await m.syncThere()
+    m.write('here/new.md', 'new')
+    const engine = m.here.engineAt('here')
+    m.onceServed(action, () => pullOut(m))
+    expect(await engine.syncOnce()).toMatchObject(missing)
+    expect(await engine.syncOnce()).toMatchObject(missing)
+    await m.syncThere()
+    expect(m.files('there')).toMatchObject({ ...both, 'notes.md': 'edited there' })
+    expect(m.files('here')).toEqual({})
+    plugIn(m)
+    expect(await engine.syncOnce()).toEqual({ status: 'synced' })
+    await m.syncThere()
+    const all = { 'new.md': 'new', 'notes.md': 'edited there', 'plans/next.md': 'next' }
+    expect(m.files('here')).toEqual(all)
+    expect(m.files('there')).toEqual(all)
+  })
+
+  test('a folder that takes no mark still pauses when every file is gone', async () => {
+    const m = await synced()
+    const { mark: _, ...older } = JSON.parse(readFileSync(m.at('here.json'), 'utf8'))
+    writeFileSync(m.at('here.json'), `${JSON.stringify(older)}\n`)
+    rmSync(m.at(`here/${SYNC_FOLDER_MARK}`), { recursive: true })
+    // A file where the mark's directory goes: it cannot be made, as in a read-only folder.
+    writeFileSync(m.at(`here/${SYNC_FOLDER_MARK}`), '')
+    const engine = m.here.engineAt('here')
+    m.write('here/notes.md', 'edited')
+    expect(await engine.syncOnce()).toEqual({ status: 'synced' })
+    await m.syncThere()
+    expect(m.files('there')).toEqual({ ...both, 'notes.md': 'edited' })
+    pullOut(m)
+    expect(await engine.syncOnce()).toMatchObject(missing)
+    await m.syncThere()
+    expect(m.files('there')).toEqual({ ...both, 'notes.md': 'edited' })
+  })
+
+  test('a person who empties the folder deletes the files everywhere', async () => {
+    const m = await synced()
+    rmSync(m.at('here/notes.md'))
+    rmSync(m.at('here/plans'), { recursive: true })
+    await m.here.run('here')()
+    await m.syncThere()
+    expect(m.files('there')).toEqual({})
+  })
+
+  test('a mark removed by hand is made again, and is never synced', async () => {
+    const m = await synced()
+    rmSync(m.at(`here/${SYNC_FOLDER_MARK}`), { recursive: true })
+    await m.here.run('here')()
+    expect(existsSync(m.at(`here/${SYNC_FOLDER_MARK}`))).toBe(true)
+    rmSync(m.at('here/notes.md'))
+    await m.here.run('here')()
+    await m.syncThere()
+    expect(m.files('there')).toEqual({ 'plans/next.md': 'next' })
+    expect(folderSyncPath(`${SYNC_FOLDER_MARK}/.adea-sync-id`)).toBeUndefined()
+  })
+
+  test('the same folder chosen again while it is missing is filled from the log', async () => {
+    const m = await synced()
+    pullOut(m)
+    const engine = m.here.engineAt('here')
+    expect(await engine.syncOnce()).toMatchObject(missing)
+    engine.chooseAgain()
+    expect(await engine.syncOnce()).toEqual({ status: 'synced' })
+    await m.syncThere()
+    expect(m.files('here')).toEqual(both)
+    expect(m.files('there')).toEqual(both)
   })
 })

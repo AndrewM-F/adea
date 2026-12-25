@@ -46,8 +46,7 @@ import {
   ThreadPanel as SharedThreadPanel,
 } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { focusDropped } from './keep-focus'
-import { alreadyPosted } from './composer-submission-identity'
+import { focusDropped, keepFocusWithin } from './keep-focus'
 import { createClientRequestId, leadRequestedChoicesKey } from './request-id'
 import { agentMemoryService } from './agent-memory-service'
 import type { LeadRequestedChoices } from './lead-model-request'
@@ -60,7 +59,10 @@ import {
 } from './lead-conversation-model'
 import {
   composerFailureMessage,
+  draftWithoutSent,
+  messageAlreadyArrived,
   MessageComposer,
+  WorkspaceSwitchedError,
   type ComposerSubmission,
   type ComposerSubmissionOutcome,
 } from './message-composer'
@@ -78,7 +80,12 @@ import {
   withoutUnlisted,
   withTailPage,
 } from './transcript-history'
-import { createComposerSubmissionIdentity } from './composer-submission-identity'
+import {
+  createComposerSubmissionIdentity,
+  leadAttempts,
+  submissionIdentity,
+  unpreparedTurns,
+} from './composer-submission-identity'
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { createTranscriptWindow } from './transcript-window'
 import { shownInTranscript } from './octy-proactive-model'
@@ -251,12 +258,6 @@ const dayFormatter = deviceDateFormat('transcript-day', {
 /** How far this device's clock may run ahead of the server's when matching a message being sent. */
 const SEND_CLOCK_SKEW_MS = 60_000
 
-/**
- * Follow-ups a run took that are not posted yet, by the idempotency key a resend repeats. Outside
- * any one view, as the composer's keys are: the draft can be sent again after the page was left.
- */
-const steeredSends = new Set<string>()
-
 /** Messages a running turn may have taken, their answer lost: sent again, each asks that turn. */
 const unsureSteers = new Map<string, ApiLeadTurnStatus>()
 
@@ -269,13 +270,20 @@ const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
  */
 function clearSentDraft(draftKey: string, bodyText: string): void {
   const store = workspaceStore.getState()
-  if ((store.drafts[draftKey] ?? '').trim() === bodyText) store.setDraft(draftKey, '')
+  const rest = draftWithoutSent(store.drafts[draftKey] ?? '', bodyText)
+  if (rest !== undefined) store.setDraft(draftKey, rest)
 }
 
 export { LeadApprovalAuthorityProvider } from './lead-approval-authority'
 
+/** How long rows that are not news take to land, before new messages are announced again. */
+const TRANSCRIPT_QUIET_MS = 1_000
+
 /** One notice for the read marks a person asks for: a later failure replaces the one shown. */
 const READ_MARK_NOTICE = 'read-mark-failed'
+
+/** What stays picked for the next message: its models. Who pays is the setting's to say each time. */
+const picksOf = ({ payer: _payer, ...picks }: LeadRequestedChoices): LeadRequestedChoices => picks
 
 export function ConversationSurface(props: {
   agents: readonly AgentSummary[]
@@ -470,11 +478,23 @@ export function ConversationSurface(props: {
   // scroll-follow reset re-ran (forcing a layout and re-pinning a reader who had scrolled up) for
   // every refetched copy of the open channel, which is every message.
   const openChannelId = () => shownChannelId()!
+  /**
+   * The picks a message still in this conversation's draft was sent with, so sending it again after
+   * the view was left asks for the same model.
+   */
+  const unacknowledgedChoices = (): LeadRequestedChoices => {
+    const channelId = shownChannelId()
+    const attempt = leadAttempts.get(
+      (channelId && submissionIdentity.retained(channelId)) ||
+        (props.draft.trim() ? props.retainedSubmission?.idempotencyKey : undefined)
+    )
+    return attempt ? picksOf(JSON.parse(attempt.choices) as LeadRequestedChoices) : {}
+  }
   createEffect(
     () => [props.client, props.workspaceId, shownChannelId(), audienceEpoch()] as const,
     ([client]) => {
       adoptModelRequestClient(client)
-      setRequestedChoices({})
+      setRequestedChoices(untrack(unacknowledgedChoices))
       setGroupAddressWarning(false)
       modelRequests?.reset()
     }
@@ -534,6 +554,10 @@ export function ConversationSurface(props: {
   // Bumped whenever the shown history is replaced, so an older page in flight
   // for the previous history is dropped.
   let historyGeneration = 0
+  // Nothing goes on reading pages for a view that was left.
+  onCleanup(() => {
+    historyGeneration += 1
+  })
   // Messages sent from here that do not follow the newest loaded one: the history before them was
   // not read, or more arrived meanwhile. Each leaves once a page lists it.
   const unlisted = new Set<string>()
@@ -734,7 +758,7 @@ export function ConversationSurface(props: {
 
   // The page before the oldest loaded message. A page that lands after the
   // conversation or its audience changed belongs to history no longer shown.
-  const loadOlder = async () => {
+  const loadOlder = async (maxPages = SEARCH_HIT_PAGES) => {
     const before = olderBefore()
     const channelId = props.channel?.id
     const epoch = audienceEpoch()
@@ -743,24 +767,34 @@ export function ConversationSurface(props: {
     const current = () => generation === historyGeneration
     setLoadingOlder(true)
     try {
-      const page = await fetchMessagePage({
-        beforeSequence: before,
-        limit: TRANSCRIPT_PAGE_MESSAGES,
-      })
-      // A tail that restarted the window meanwhile moved the cursor on.
-      if (!current() || olderBefore() !== before || page.conversationAudienceEpoch !== epoch) return
-      const next = withOlderPage(
-        { messages: messages(), olderBefore: before },
-        {
-          messages: page.messages.filter((message) => message.channelId === channelId),
-          nextBeforeSequence: page.nextBeforeSequence,
-        }
-      )
-      setMessages(next.messages)
-      setOlderBefore(next.olderBefore)
-      // The window reads the list it pins against, so the page must be applied
-      // before it reveals: a reveal against the old list sees nothing hidden.
-      flush()
+      // A busy thread's replies can fill whole pages, and none of them is a row here: the read goes
+      // on to a page that has one, or the control would seem to do nothing.
+      let cursor: number | undefined = before
+      const rows = messagesWithDividers().length
+      for (let pages = 0; cursor !== undefined && pages < maxPages; pages += 1) {
+        const asked: number = cursor
+        const page = await fetchMessagePage({
+          beforeSequence: asked,
+          limit: TRANSCRIPT_PAGE_MESSAGES,
+        })
+        // A tail that restarted the window meanwhile moved the cursor on.
+        if (!current() || olderBefore() !== asked || page.conversationAudienceEpoch !== epoch)
+          return
+        const next = withOlderPage(
+          { messages: messages(), olderBefore: asked },
+          {
+            messages: page.messages.filter((message) => message.channelId === channelId),
+            nextBeforeSequence: page.nextBeforeSequence,
+          }
+        )
+        setMessages(next.messages)
+        setOlderBefore(next.olderBefore)
+        // The window reads the list it pins against, so the page must be applied
+        // before it reveals: a reveal against the old list sees nothing hidden.
+        flush()
+        if (messagesWithDividers().length > rows) break
+        cursor = next.olderBefore
+      }
       // The page lands above the window, unmounted; one chunk of it is shown.
       transcriptWindow.reveal()
     } catch {
@@ -824,7 +858,8 @@ export function ConversationSurface(props: {
         searchedPages.count < SEARCH_HIT_PAGES
       ) {
         searchedPages = { ...searchedPages, before: older, count: searchedPages.count + 1 }
-        untrack(() => void loadOlder())
+        // One page at a time: this effect counts them.
+        untrack(() => void loadOlder(1))
       }
       transcriptWindow.revealTo(target.id)
       requestAnimationFrame(() => {
@@ -845,6 +880,9 @@ export function ConversationSurface(props: {
   )
   const newestUserMessageId = createMemo(
     () => rootMessages().findLast(({ sender }) => sender.kind === 'user')?.id
+  )
+  const answeredMessageId = createMemo(
+    () => rootMessages().findLast(({ sender }) => sender.kind === 'agent')?.replyToMessageId
   )
   const latestRootSequence = createMemo(() =>
     rootMessages().reduce((latest, { sequence }) => Math.max(latest, sequence), 0)
@@ -1048,7 +1086,8 @@ export function ConversationSurface(props: {
   const voiceReply = createMemo(() =>
     voiceEligible() ? awaitAgentReplyIn(shownVoiceScope()) : undefined
   )
-  // What a send is keyed by: the group's recipients, or the lead's requested choices. An accessor
+  // What a send is keyed by: the group's recipients, or who pays for the lead. A model the composer
+  // picks by itself does not make it another message: the first try may have arrived. An accessor
   // rather than a conditional prop: the composer reads it while sending, outside any root.
   const submissionContext = () =>
     isActiveGroup()
@@ -1058,7 +1097,6 @@ export function ConversationSurface(props: {
         )
       : isWorkspaceLeadConversation(props.channel, directAgent())
         ? leadRequestedChoicesKey({
-            ...requestedChoices(),
             // As it is sent: a payer changed in Settings makes a retry another request.
             payer: requestedChoices().payer ?? octyDefaultPayer(props.workspaceId),
           })
@@ -1091,6 +1129,58 @@ export function ConversationSurface(props: {
   // composer. Changing the root identity still disposes the previous thread.
   // The Tasks sidebar's slot for the open thread, while this conversation is the one shown.
   const threadHost = () => (active() ? messageThreadHost() : undefined)
+  /** Focuses the message field, when what held the keyboard's focus is gone. */
+  const resumeInComposer = () => {
+    if (focusDropped()) document.getElementById(`composer-${openChannelId()}`)?.focus()
+  }
+  // A button of the turn's card goes once it is used: Start, an approval's choices, Submit answer.
+  createEffect(
+    () => [transcript(), shownChannelId()] as const,
+    ([element]) => element && keepFocusWithin(element, resumeInComposer)
+  )
+  // In a narrow window the thread covers the conversation, and with it the button that opened it: the
+  // focus goes on in the thread. Closed with the focus inside, the thread gives it back to that button.
+  createEffect(
+    () => props.threadRootMessageId,
+    (rootId) => {
+      if (!rootId) return
+      const channelId = shownChannelId()
+      requestAnimationFrame(() => {
+        const focused = document.activeElement
+        if (
+          focused &&
+          transcript()?.contains(focused) &&
+          getComputedStyle(focused).visibility === 'hidden'
+        )
+          document
+            .querySelector<HTMLElement>(
+              '[data-conventional-thread] button[aria-label="Close thread"]'
+            )
+            ?.focus()
+      })
+      // Followed as it moves: the thread's nodes can be gone by the time it is cleaned up.
+      let inside = false
+      const follow = ({ target }: FocusEvent) => {
+        inside = target instanceof Element && target.closest('[data-conventional-thread]') !== null
+      }
+      document.addEventListener('focusin', follow)
+      return () => {
+        document.removeEventListener('focusin', follow)
+        if (!inside) return
+        requestAnimationFrame(() => {
+          if (surfaceDisposed || !active() || props.threadRootMessageId || !focusDropped()) return
+          // Another conversation was opened: the keys that step through them stay with the page.
+          if (channelId !== shownChannelId()) return
+          transcript()
+            ?.querySelector<HTMLElement>(
+              `[data-message-id="${CSS.escape(rootId)}"] button[aria-label="Thread"]`
+            )
+            ?.focus()
+          resumeInComposer()
+        })
+      }
+    }
+  )
   // A builder, not one element: the column and the sidebar slot each draw their own copy, so
   // moving between them never has one place remove the other's nodes.
   const threadPanel = () => (
@@ -1177,11 +1267,15 @@ export function ConversationSurface(props: {
   const notSentToast = () => {
     const channelId = props.channel?.id
     const conversationName = directAgent()?.name ?? props.channel?.title
-    return (error?: unknown) =>
-      notifyError(composerFailureMessage(error), {
+    const home = workspaceStore.getState().selectedWorkspaceId
+    return (error?: unknown) => {
+      // Its draft stays in the workspace it was written in.
+      const switched = workspaceStore.getState().selectedWorkspaceId !== home
+      notifyError(composerFailureMessage(switched ? new WorkspaceSwitchedError() : error), {
         key: `composer-not-sent:${channelId}`,
         ...(conversationName ? { description: conversationName } : {}),
       })
+    }
   }
 
   /**
@@ -1209,6 +1303,11 @@ export function ConversationSurface(props: {
     const composed: LeadRequestedChoices = choicesCleared
       ? {}
       : (pickedChoices ?? requestedChoices())
+    if (useLead)
+      leadAttempts.set(submission.idempotencyKey, {
+        ...leadAttempts.get(submission.idempotencyKey),
+        choices: leadRequestedChoicesKey(composed),
+      })
     const groupAddressing = toGroup ? addressing() : undefined
     const addressedAgentIds = toGroup
       ? groupAddressedAgentIds(
@@ -1254,8 +1353,16 @@ export function ConversationSurface(props: {
       const unsure = unsureSteers.get(submission.idempotencyKey)
       const running = unsure ?? (useLead && !toGroup ? shownLeadTurn() : null)
       // A send the run took before its post failed stays taken once that run has ended.
-      let steered = steeredSends.has(submission.idempotencyKey)
-      if (!steered && running?.state === 'running' && running.dispatchId) {
+      const sentAs = leadAttempts.get(submission.idempotencyKey)?.as
+      let steered = sentAs === 'joined'
+      const sendingAs = (as: 'joined' | 'turn') =>
+        leadAttempts.set(submission.idempotencyKey, {
+          choices: leadRequestedChoicesKey(composed),
+          as,
+        })
+      // One posted as its own turn may have arrived, and the run may be that very turn: joining it
+      // would have the message answered twice.
+      if (sentAs !== 'turn' && !steered && running?.state === 'running' && running.dispatchId) {
         const module = await import('./lead-chat')
         try {
           steered = await module.steerLeadFollowUp(
@@ -1270,8 +1377,8 @@ export function ConversationSurface(props: {
           throw error
         }
         unsureSteers.delete(submission.idempotencyKey)
-        if (steered) steeredSends.add(submission.idempotencyKey)
-      } else if (!steered && running?.state === 'awaiting_input') {
+        if (steered) sendingAs('joined')
+      } else if (sentAs !== 'turn' && !steered && running?.state === 'awaiting_input') {
         // The run waits on an answer, so this message is that answer, posted like a follow-up.
         const module = await import('./lead-chat')
         steered = await module.answerLeadFollowUp(
@@ -1280,7 +1387,7 @@ export function ConversationSurface(props: {
           running,
           submission
         )
-        if (steered) steeredSends.add(submission.idempotencyKey)
+        if (steered) sendingAs('joined')
       }
       const newTurn = useLead && !steered
       // An Agent with a named model profile (#437) asks for its model unless one was picked here.
@@ -1324,6 +1431,7 @@ export function ConversationSurface(props: {
       const requestedPayer = newTurn && choices.payer ? { fundingSource: choices.payer } : undefined
       const groupPayer =
         groupAddressing && choices.payer ? { fundingSource: choices.payer } : undefined
+      if (newTurn) sendingAs('turn')
       const created = await postMessage({
         ...submission,
         ...(toGroup ? groupMessageFields(addressedAgentIds, groupPayer) : {}),
@@ -1331,7 +1439,7 @@ export function ConversationSurface(props: {
         ...(requestedModelSelections ? { requestedModelSelections } : {}),
         ...(requestedPayer ? { requestedPayer } : {}),
       })
-      steeredSends.delete(submission.idempotencyKey)
+      leadAttempts.settle(submission.idempotencyKey)
       // The message is posted whether or not this view is still current, so its recipients are
       // addressed either way. Each request is keyed on (message, Agent, revision), so a repeat is safe.
       const receipt = created.groupAddressRequest
@@ -1367,7 +1475,8 @@ export function ConversationSurface(props: {
       }
       if (!stillCurrent()) return sentAway()
       if (submittedAgent?.external) setExternalSent((count) => count + 1)
-      if (created.leadTurn)
+      if (created.leadTurn) {
+        unpreparedTurns.sent(created.leadTurn.intentId)
         setLeadReceipt({
           schemaVersion: 'adea-lead-turn/v1',
           intentId: created.leadTurn.intentId,
@@ -1376,6 +1485,7 @@ export function ConversationSurface(props: {
           availability: 'unavailable',
           reasonCode: 'ADMISSION_SERVICE_UNAVAILABLE',
         })
+      }
       // Merge the committed message immediately: the list invalidation that
       // follows refetches the page, but the transcript should not wait a round
       // trip (or drop the optimistic row first) to show what the server
@@ -1395,7 +1505,25 @@ export function ConversationSurface(props: {
       })
       return messageSubmissionOutcome(created, stillCurrent())
     } catch (error) {
-      if (alreadyPosted(error)) return { clearDraft: stillCurrent(), sent: true }
+      if (messageAlreadyArrived(error)) {
+        if (toGroup) return { clearDraft: stillCurrent(), sent: true }
+        leadAttempts.settle(submission.idempotencyKey)
+        // Its turn is prepared as a just-sent one is: the lost answer was what would have named it.
+        const turn = useLead
+          ? await submittedClient
+              .getChannelLeadTurn(submittedWorkspaceId, submittedChannelId!)
+              .then(({ leadTurn }) => leadTurn)
+              .catch(() => undefined)
+          : undefined
+        if (stillCurrent()) {
+          if (turn) setLeadReceipt(turn)
+          void messageQuery.refetch()
+        } else if (turn?.state === 'blocked' && maySend())
+          void submittedClient
+            .prepareLeadTurn(submittedWorkspaceId, turn.intentId)
+            .catch(() => undefined)
+        return { clearDraft: stillCurrent(), sent: true }
+      }
       // The composer says why while it still shows this conversation; elsewhere nothing would.
       if (
         !props.onSubmissionUnsent &&
@@ -1442,11 +1570,21 @@ export function ConversationSurface(props: {
         if (focusDropped()) document.getElementById(`composer-${initial.channelId}`)?.focus()
       })
     const picked = initial.requestedChoices ?? {}
-    setRequestedChoices(picked)
+    setRequestedChoices(picksOf(picked))
+    const toGroup = untrack(isActiveGroup)
     // The host restores the text into this conversation's own draft, even when another
     // conversation is shown by the time the send fails.
-    const keepDraft = (error?: unknown) =>
-      props.onInitialSubmissionFailed?.(initial.channelId, error)
+    const context = submissionContext()
+    const keepDraft = (error?: unknown) => {
+      const kept = props.onInitialSubmissionFailed?.(initial.channelId, error)
+      // The host forgets the message on a reload; its draft, sent again after one, is still it.
+      if (!kept && !toGroup)
+        submissionIdentity.retain(
+          { channelId: initial.channelId, ...initial.submission, submissionContext: context },
+          initial.submission.idempotencyKey
+        )
+      return kept
+    }
     void submit(initial.submission, picked).then(
       (outcome) => {
         if (outcome.clearDraft || outcome.sent) props.onSubmissionSettled?.(initial.channelId)
@@ -1509,6 +1647,29 @@ export function ConversationSurface(props: {
       previous.dayLabel === next.dayLabel &&
       sameShownMessage(previous.message, next.message)
   )
+  // A screen reader reads out what is added to the transcript. Only a new message is news: a
+  // conversation as it opens and older history land silently. Counts those landings.
+  let landings = 0
+  let landed: Readonly<{ channelId?: string; loading: boolean; first?: number }> | undefined
+  const landing = createMemo(() => {
+    const channelId = shownChannelId()
+    const loading = messageQuery.isPending || !pageBelongsToChannel()
+    const first = transcriptWindow.shown()[0]?.message.sequence
+    if (
+      !landed ||
+      landed.channelId !== channelId ||
+      landed.loading !== loading ||
+      (first !== undefined && landed.first !== undefined && first < landed.first)
+    )
+      landings += 1
+    landed = { channelId, loading, first }
+    return landings
+  })
+  const [heard, setHeard] = createSignal(0)
+  createEffect(landing, (count) => {
+    const timer = setTimeout(() => setHeard(count), TRANSCRIPT_QUIET_MS)
+    return () => clearTimeout(timer)
+  })
 
   return (
     <Show
@@ -1926,6 +2087,7 @@ export function ConversationSurface(props: {
               }
             }}
             role="log"
+            aria-live={heard() === landing() ? 'polite' : 'off'}
             aria-label={`${directAgent()?.name ?? channel().title} message history`}
             onScroll={(event) => {
               liveReadingPosition = {
@@ -2050,6 +2212,7 @@ export function ConversationSurface(props: {
                         receipt={leadReceipt()}
                         sent={leadReceipt() !== null}
                         newestUserMessageId={newestUserMessageId()}
+                        answeredMessageId={answeredMessageId()}
                         sentAt={(messageId) =>
                           messages().find(({ id }) => id === messageId)?.createdAt
                         }

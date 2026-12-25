@@ -367,6 +367,8 @@ export type AttachmentTray = Readonly<{
    * unconfirmed upload cannot be dismissed, because that would drop the key that finds the file.
    */
   remove(id: string): Promise<void>
+  /** Resolves once no file is on its way to the host any more, or this tray is retired. */
+  settled(): Promise<void>
   /** The host ids of the files that are stored and ready to go with the next message. */
   stored(): readonly string[]
   /**
@@ -435,9 +437,16 @@ export function createAttachmentTray(input: {
   let disposed = false
 
   const view = (): AttachmentTrayView => ({ items })
+  const waiters = new Set<() => void>()
+  const releaseWaiters = () => {
+    if (!disposed && items.some((item) => item.state === 'uploading')) return
+    for (const release of waiters) release()
+    waiters.clear()
+  }
   const publish = (next: TrayItem[]) => {
     items = next
     for (const listener of listeners) listener(view())
+    releaseWaiters()
   }
   const patch = (id: string, change: (item: TrayItem) => TrayItem | undefined) => {
     if (disposed || !items.some((item) => item.id === id)) return
@@ -617,6 +626,12 @@ export function createAttachmentTray(input: {
         }))
       }
     },
+    settled() {
+      return new Promise((resolve) => {
+        waiters.add(resolve)
+        releaseWaiters()
+      })
+    },
     stored() {
       return items.flatMap((item) =>
         item.state === 'stored' && item.attachmentId !== undefined ? [item.attachmentId] : []
@@ -651,6 +666,7 @@ export function createAttachmentTray(input: {
     dispose() {
       disposed = true
       listeners.clear()
+      releaseWaiters()
     },
   }
 }

@@ -31,7 +31,11 @@ import {
   type PiSyncClient,
 } from '../shell/src/pi-device/sync/engine'
 import { SYNC_TEMP_PREFIX } from '../shell/src/pi-device/sync/paths'
-import { createFolderWrites, scanFolder } from '../shell/src/pi-device/sync/folder'
+import {
+  SYNC_FOLDER_MARK,
+  createFolderWrites,
+  scanFolder,
+} from '../shell/src/pi-device/sync/folder'
 import { readPiSyncState } from '../shell/src/pi-device/sync/state'
 
 const directories: string[] = []
@@ -229,6 +233,7 @@ function temporaries(root: string): string[] {
   const found: string[] = []
   const walk = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name === SYNC_FOLDER_MARK) continue
       if (entry.isDirectory()) walk(join(directory, entry.name))
       else if (entry.name.startsWith(SYNC_TEMP_PREFIX)) found.push(join(directory, entry.name))
     }

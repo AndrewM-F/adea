@@ -31,6 +31,7 @@ import {
   messageSummary,
   requireVisibleTask,
 } from './conversations'
+import { holdMessageAuthor } from './conversations/shared'
 import { evaluateGroupGrantWindow } from './group-participation-policy'
 import { parseHandoffTarget, type HandoffTarget } from './lead-turn-handoff-target'
 import {
@@ -402,6 +403,7 @@ export async function createLeadTurn(
   } = input
   const clock = options.clock ?? liveLeadClock
   return database.transaction(async (tx) => {
+    await holdMessageAuthor(tx, principal.userId)
     const authority = await lockAuthority(tx, workspaceId, channelId, principal, true, clock)
     if (handoffTarget) {
       // The channel is locked by the authority above, so its kind cannot change under us.

@@ -42,6 +42,8 @@ const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
   'adea.task-run-messages.v1',
   'adea.task-runs.v1',
   'adea.terminal.commandHistory.v1',
+  'adea.unacknowledged-sends.v1',
+  'adea.unprepared-turns.v1',
   'adea:agent-avatars:v1',
   'adea:agent-tasks-expanded:v1',
   // Ownerless drafts quarantined by the v3 move; no account can read them back.

@@ -315,3 +315,54 @@ test('a link to a workspace the person cannot open says so and leaves the addres
   await expect(page).not.toHaveURL(/workspace=|channel=/)
   await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
 })
+
+test('a link to a conversation that is gone says so and lets the person change workspace', async ({
+  page,
+}) => {
+  await mockTwoWorkspaceBootstrap(page)
+  await openWorkspaceNavigation(page, `/?workspace=${homeWorkspace.id}&channel=gone`)
+  await expect(page.getByText('This conversation is no longer available').first()).toBeVisible()
+  await expect(page).not.toHaveURL(/channel=|workspace=/)
+  await switchWorkspaceTo(page, 'Work')
+  await expect(page).toHaveURL(/scene=work/)
+  await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
+})
+
+test('a link opens where it points when the app starts on Home', async ({ page }) => {
+  await mockTwoWorkspaceBootstrap(page)
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'adea:home-settings:v1',
+      JSON.stringify({ version: 1, openOnLaunch: true })
+    )
+  )
+  await page.route(targetList('channels'), (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: [
+        {
+          createdAt: timestamp,
+          id: homeChannelId,
+          isPrimaryProjectChannel: false,
+          kind: 'group',
+          lifecycleState: 'active',
+          participants: [],
+          sortOrder: 0,
+          title: 'Home channel',
+          updatedAt: timestamp,
+          version: 1,
+          visibility: 'workspace',
+          workspaceId: homeWorkspace.id,
+        },
+      ],
+    })
+  )
+  await openWorkspaceNavigation(page, `/?workspace=${homeWorkspace.id}&channel=${homeChannelId}`)
+  await expect(
+    page.locator('#workspace-main').getByRole('textbox', { name: 'Message' })
+  ).toBeVisible()
+  await expect(page).not.toHaveURL(/app=home/)
+  // Started with no link, it still opens on Home.
+  await page.goto('/')
+  await expect(page).toHaveURL(/app=home/)
+})

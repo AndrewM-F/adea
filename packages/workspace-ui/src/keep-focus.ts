@@ -46,3 +46,40 @@ export function keepFocus(
     root.removeEventListener('focusout', leave)
   }
 }
+
+/**
+ * Keeps the keyboard's place in `region`. A control disabled while it works gets the focus back once
+ * it can be used again; when it is removed (the request it answered is over), `next` says where the
+ * focus goes on. Unlike `keepFocus`, focus a pointer put there is left alone. Returns the stop.
+ */
+export function keepFocusWithin(region: HTMLElement, next: () => void): () => void {
+  let held: HTMLElement | undefined
+  const settle = () => {
+    if (!held || !focusDropped()) return
+    if (held.isConnected) {
+      if (!held.matches(':disabled')) held.focus({ preventScroll: true })
+      return
+    }
+    release()
+    next()
+  }
+  const changes = new MutationObserver(() => requestAnimationFrame(settle))
+  const release = () => {
+    held = undefined
+    changes.disconnect()
+  }
+  const follow = ({ target }: Event) => {
+    release()
+    if (!(target instanceof HTMLElement) || !region.contains(target)) return
+    if (!target.matches(':focus-visible')) return
+    held = target
+    changes.observe(region, { attributeFilter: ['disabled'], childList: true, subtree: true })
+  }
+  document.addEventListener('focusin', follow)
+  document.addEventListener('pointerdown', release)
+  return () => {
+    release()
+    document.removeEventListener('focusin', follow)
+    document.removeEventListener('pointerdown', release)
+  }
+}

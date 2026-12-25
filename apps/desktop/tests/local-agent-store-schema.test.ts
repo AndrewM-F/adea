@@ -102,7 +102,7 @@ describe('local agent store schema', () => {
     const path = storePath()
     openLocalAgentStore(path).close()
     const older = new Database(path)
-    older.exec('DROP INDEX lead_turns_open')
+    older.exec('DROP INDEX lead_turns_unfinished')
     for (const column of ['host', 'restored', 'prompt_sealed', 'delivery', 'agent_id'])
       older.exec(`ALTER TABLE lead_turns DROP COLUMN ${column}`)
     for (const column of ['status', 'revision', 'source_kind', 'source_channel_id', 'updated_at'])
@@ -187,8 +187,8 @@ describe('local agent store schema', () => {
     const older = new Database(path)
     older.exec('PRAGMA foreign_keys = OFF')
     // A store from before turns were restored or indexed this way, with turns in it.
-    older.exec('DROP INDEX IF EXISTS lead_turns_open')
-    older.exec('DROP INDEX IF EXISTS lead_turns_by_dispatch')
+    older.exec('DROP INDEX IF EXISTS lead_turns_unfinished')
+    older.exec('DROP INDEX IF EXISTS lead_turns_dispatched')
     older.exec('ALTER TABLE lead_turns DROP COLUMN restored')
     const insert = older.query(
       `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, admitted_at, created_seq)
@@ -239,12 +239,67 @@ describe('local agent store schema', () => {
         Database.prototype.query = query
       }
       expect(asked.map((sql) => plan(db, sql.replaceAll('?', "'c'")))).toEqual([
-        expect.stringContaining('USING INDEX lead_turns_open'),
-        expect.stringContaining('USING INDEX lead_turns_open'),
-        expect.stringContaining('USING INDEX lead_turns_by_dispatch'),
+        expect.stringContaining('USING INDEX lead_turns_unfinished'),
+        expect.stringContaining('USING INDEX lead_turns_unfinished'),
+        expect.stringContaining('USING INDEX lead_turns_dispatched'),
       ])
     } finally {
       db.close()
+      store.close()
+    }
+  })
+
+  test('a write waits for another process to finish its own', async () => {
+    const path = storePath()
+    const store = openLocalAgentStore(path)
+    const scope = { workspaceId: 'w', accountId: 'a', runtimeNodeId: 'n' } as never
+    const stamp = '2026-11-03T00:00:00.000Z'
+    const task = { id: 'task', workspaceId: 'w', version: 1, createdAt: stamp } as never
+    store.insertTask(task, null)
+    const channel = {
+      id: 'c',
+      kind: 'project',
+      title: 'Project',
+      agentId: null,
+      version: 1,
+      lifecycleState: 'active',
+      visibility: 'workspace',
+      sortOrder: 0,
+      createdAt: stamp,
+      updatedAt: stamp,
+      idempotencyKey: null,
+    } as const
+    // Another process, holding the write lock for a moment each time it is started.
+    const script = URL.createObjectURL(
+      new Blob([
+        `import { Database } from 'bun:sqlite'
+         const db = new Database(${JSON.stringify(path)})
+         db.exec('BEGIN IMMEDIATE')
+         postMessage('held')
+         Bun.sleepSync(150)
+         db.exec('COMMIT')
+         db.close()`,
+      ])
+    )
+    const held = () =>
+      new Promise<void>((resolve) => {
+        new Worker(script).addEventListener('message', () => resolve(), { once: true })
+      })
+    try {
+      await held()
+      expect(store.saveTask({ ...(task as object), version: 2 } as never, 1).version).toBe(2)
+      await held()
+      expect(store.insertProjectChannel(channel, { scope, projectId: 'p', primary: true }).id).toBe(
+        'c'
+      )
+      const seed = new Database(path)
+      seed.exec(`INSERT INTO external_agent_deliveries
+        (delivery_key, agent_id, connection_id, purpose, claim, state, created_at, updated_at)
+        VALUES ('d', 'a', 'x', 'message', 'claim', 'sent', '${stamp}', '${stamp}')`)
+      seed.close()
+      await held()
+      expect(store.completeExternalReply('d', 'r', false, stamp)?.state).toBe('answered')
+    } finally {
       store.close()
     }
   })
@@ -273,6 +328,38 @@ describe('local agent store schema', () => {
       expect(asked.map((sql) => plan(db, sql.replaceAll('?', "'c'")))).toEqual([
         expect.stringContaining('USING INDEX messages_by_reply'),
       ])
+    } finally {
+      db.close()
+      store.close()
+    }
+  })
+
+  test('what the Agent view asks again and again reads only unfinished turns', () => {
+    const path = storePath()
+    const store = openLocalAgentStore(path)
+    const db = new Database(path)
+    const asked: string[] = []
+    const query = Database.prototype.query
+    Database.prototype.query = function (this: Database, sql: string) {
+      asked.push(sql)
+      return query.call(this, sql)
+    } as typeof query
+    try {
+      store.liveTurnChannels()
+      store.runningLeadTurns()
+      store.waitingLeadTurns()
+      store.leadTurnUnderWay('node', '2026-01-01T00:00:00.000Z')
+    } finally {
+      Database.prototype.query = query
+    }
+    try {
+      const plans = asked.map((sql) => plan(db, sql.replaceAll('?', "'c'")))
+      expect(plans).toHaveLength(4)
+      for (const each of plans) expect(each).toContain('USING INDEX lead_turns_unfinished')
+      // The next turn's place in the order, asked at every message sent.
+      expect(plan(db, 'SELECT MAX(created_seq) AS s FROM lead_turns')).toContain(
+        'USING COVERING INDEX lead_turns_by_sequence'
+      )
     } finally {
       db.close()
       store.close()

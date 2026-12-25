@@ -1,10 +1,12 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import { createSignal } from 'solid-js'
+import { leadAttempts, submissionIdentity } from './composer-submission-identity'
 import { isWorkspaceLeadConversation } from './lead-conversation-model'
 import type { LeadRequestedChoices } from './lead-model-request'
 import type { ComposerSubmission } from './message-composer'
 import { octyDefaultPayer } from './octy-payer'
+import { leadRequestedChoicesKey } from './request-id'
 
 /** The first message of a conversation started from New conversation. */
 export type PendingOpening = Readonly<{
@@ -155,6 +157,21 @@ export async function sendOpeningAway(
     return
   }
   const composed = opening.requestedChoices ?? {}
+  // Its own view sends it again if this fails, and must ask for the same.
+  leadAttempts.set(submission.idempotencyKey, {
+    choices: leadRequestedChoicesKey(composed),
+    as: 'turn',
+  })
+  submissionIdentity.retain(
+    {
+      channelId: channel.id,
+      ...submission,
+      submissionContext: leadRequestedChoicesKey({
+        payer: composed.payer ?? octyDefaultPayer(workspaceId),
+      }),
+    },
+    submission.idempotencyKey
+  )
   const picked =
     agent?.modelProfileId && !composed.lead
       ? await (
@@ -176,6 +193,8 @@ export async function sendOpeningAway(
     ...(requestedModelSelections ? { requestedModelSelections } : {}),
     ...(payer ? { requestedPayer: { fundingSource: payer } } : {}),
   })
+  leadAttempts.settle(submission.idempotencyKey)
+  submissionIdentity.reset(channel.id, submission.idempotencyKey)
   if (created.leadTurn && current())
     void client.prepareLeadTurn(workspaceId, created.leadTurn.intentId).catch(() => undefined)
 }

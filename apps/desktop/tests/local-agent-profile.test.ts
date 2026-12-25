@@ -2,6 +2,7 @@
 // for it, model, effort, the machine it runs on), saved as revisions after a preview. The Pi host is
 // a fake session that records every intent it is handed; the skill inventory and the host's model
 // connections are fakes that keep what the real ones report.
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -388,6 +389,44 @@ describe("an agent's profile settings", () => {
     expect(noMachine.posted.body.code).toBe('agent_target_unavailable')
     const view = (await context.call('GET', `/agents/${agent.id}/profile`)).body
     expect(view.effective.runsOn).toMatchObject({ source: 'agent', state: 'unavailable' })
+  })
+
+  test('settings that are damaged run nothing on others, and can be saved again', async () => {
+    const state = world()
+    const context = open(state)
+    const agent = (await context.call('POST', '/agents', { name: 'Exact' })).body.agent
+    await save(context, agent.id, draftOf({ instructions: 'Only cite the handbook.' }))
+    const file = new Database(state.path)
+    file.exec('UPDATE agent_profiles SET body_sealed = substr(body_sealed, 1, 9)')
+    const damaged = file.query('SELECT body_sealed FROM agent_profiles').get()
+
+    const refused = await turn(context, agent.id, 'm-damaged')
+    expect(refused.posted).toMatchObject({
+      status: 409,
+      body: { code: 'agent_profile_unreadable' },
+    })
+    // Its settings open, and the ones the person saves are the ones it runs on.
+    const view = await context.call('GET', `/agents/${agent.id}/profile`)
+    expect(view).toMatchObject({ status: 200, body: { revision: 1 } })
+    await save(context, agent.id, draftOf({ instructions: 'Cite the handbook.' }))
+    expect((await turn(context, agent.id, 'm-saved')).posted.status).toBe(201)
+    expect((await deliver(context, 'm-saved')).instructions).toContain('Cite the handbook.')
+    expect(file.query('SELECT body_sealed FROM agent_profiles WHERE revision = 1').get()).toEqual(
+      damaged
+    )
+    file.close()
+  })
+
+  test('a message waiting on settings that were damaged since does not go without them', async () => {
+    const state = world()
+    const context = open(state)
+    const agent = (await context.call('POST', '/agents', { name: 'Exact' })).body.agent
+    await save(context, agent.id, draftOf({ instructions: 'Only cite the handbook.' }))
+    expect((await turn(context, agent.id, 'm-waiting')).posted.status).toBe(201)
+    const file = new Database(state.path)
+    file.exec('UPDATE agent_profiles SET body_sealed = substr(body_sealed, 1, 9)')
+    file.close()
+    expect((await deliver(context, 'm-waiting')).intent).toBeUndefined()
   })
 
   test('a setting only a newer version knows does not take the others with it', () => {

@@ -13,6 +13,13 @@ const SOURCES: ReadonlySet<string> = new Set(['byo_api', 'external_subscription'
 const [picked, setPicked] = createSignal<Readonly<Record<string, ApiModelFundingSource | null>>>({})
 onAccountStorageCleared(() => setPicked({}))
 
+// Changed in another window: what was picked here before it no longer counts.
+globalThis.window?.addEventListener?.('storage', ({ key }) => {
+  if (key === null) setPicked({})
+  else if (key.startsWith(STORAGE_PREFIX))
+    setPicked(({ [key.slice(STORAGE_PREFIX.length)]: _replaced, ...others }) => others)
+})
+
 function stored(workspaceId: string): ApiModelFundingSource | undefined {
   try {
     const value = globalThis.localStorage?.getItem(`${STORAGE_PREFIX}${workspaceId}`)

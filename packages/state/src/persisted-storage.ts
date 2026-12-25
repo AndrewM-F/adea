@@ -121,7 +121,8 @@ export type DevicePreference<T> = Readonly<{
 type State<T> = { value: T | undefined; listeners: Set<() => void>; following?: boolean }
 
 /**
- * One preference kept on this device in `localStorage`, read once and followed live.
+ * One preference kept on this device in `localStorage`, read once and followed live, also when it is
+ * changed in another window.
  *
  * A preference can reach the page from more than one bundle, so its state is one shared copy under
  * `shared`, a global symbol.

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import type { RelayDeviceAnswer } from '../../src/relay-device-fetch'
+import { RelayDeviceError, type RelayDeviceAnswer } from '../../src/relay-device-fetch'
 import {
   canonicalJson,
   createRelayLeadClient,
@@ -223,4 +223,44 @@ test('a machine that refuses an intent as gone reads as expired', async () => {
   expect(isRelayIntentExpired(refusal)).toBe(true)
   expect(isRelayIntentExpired(new RelayLeadError('RELAY_LEAD_REFUSED', 410))).toBe(true)
   expect(isRelayIntentExpired(new RelayLeadError('RELAY_DEVICE_OFFLINE', 409))).toBe(false)
+})
+
+test('a queued prepare stays queued when its handover cannot be read for a moment', async () => {
+  const kept = new Set([`lead-intent:${intentId}`, `lead-prepare:${intentId}`])
+  let relay: 'down' | 'waiting' | 'gone' = 'down'
+  const collect = async (tag: string) => {
+    if (!tag.startsWith('lead-intent') || relay === 'waiting') return null
+    if (relay === 'down') throw new RelayDeviceError('RELAY_UNAVAILABLE', 503)
+    kept.delete(tag)
+    throw new RelayDeviceError('RELAY_COMMAND_EXPIRED', 404)
+  }
+  const withdrawn: string[] = []
+  const lead = createRelayLeadClient({
+    call: machine().call,
+    workspaceId,
+    queued: {
+      resume: async (tag: string) =>
+        kept.has(tag)
+          ? {
+              commandId: tag,
+              expiresAt: '2027-01-15T08:05:00.000Z',
+              collect: () => collect(tag),
+              withdraw: async () => {
+                withdrawn.push(tag)
+                return kept.delete(tag)
+              },
+            }
+          : null,
+    } as never,
+  })
+  await expect(lead.collectPrepare(intentId)).rejects.toMatchObject({ code: 'RELAY_UNAVAILABLE' })
+  expect(withdrawn).toEqual([])
+  relay = 'waiting'
+  expect(await lead.collectPrepare(intentId)).toMatchObject({ state: 'queued' })
+  // One the relay no longer holds takes its prepare with it: that has nothing to run on.
+  relay = 'gone'
+  await expect(lead.collectPrepare(intentId)).rejects.toMatchObject({
+    code: 'RELAY_COMMAND_EXPIRED',
+  })
+  expect(withdrawn).toEqual([`lead-prepare:${intentId}`])
 })

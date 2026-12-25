@@ -474,7 +474,7 @@ export function MessageRow(props: {
   )
   const extras = () => (
     <>
-      <Show when={props.message.artifactIds.length}>
+      <Show when={!props.message.deleted && props.message.artifactIds.length}>
         <ArtifactAttachments artifacts={props.artifacts} artifactIds={props.message.artifactIds} />
       </Show>
       <Show when={props.task}>

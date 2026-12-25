@@ -15,6 +15,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { settledData, useWorkspaceMembersQuery } from '@adea-ai/data'
 import { createSignal, Show } from 'solid-js'
 
+import { payerName } from './lead-payer'
 import type { PrivateContentResolver } from './platform'
 import { TaskObjective } from './private-task-objective'
 import type { TaskPayerRequest } from './task-agent-runner'
@@ -130,7 +131,7 @@ export function TaskPayerDialog(props: {
             <div
               aria-label="Model and payer"
               class="flex min-w-0 items-center gap-2.5 rounded-md bg-foreground/4 px-3 py-2.5 text-sm"
-              title={`${providerName(request().funding.provider)} · payer ${request().funding.fundingOwner.displayName}`}
+              title={`${providerName(request().funding.provider)} · payer ${payerName(request().funding)}`}
             >
               <span
                 aria-hidden="true"
@@ -143,8 +144,7 @@ export function TaskPayerDialog(props: {
                   {modelDisplayName(request().funding.providerModel)}
                 </span>
                 <span class="truncate text-xs text-muted-foreground">
-                  {request().funding.fundingOwner.displayName} ·{' '}
-                  {AUTH_LABELS[request().funding.authKind]}
+                  {payerName(request().funding)} · {AUTH_LABELS[request().funding.authKind]}
                 </span>
               </span>
             </div>

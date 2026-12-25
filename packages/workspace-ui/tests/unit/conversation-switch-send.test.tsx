@@ -112,7 +112,7 @@ function mount(
   )
   const [thread, setThread] = createSignal<string | null>(null)
   const posts: Post[] = []
-  const answers: { ack: () => void; lose: () => void }[] = []
+  const answers: { ack: () => void; lose: () => void; conflict: () => void }[] = []
   const client = {
     listMessages: async (_workspaceId: string, channelId: string) => ({
       messages: [message(channelId, `m-${channelId}`, 'Earlier')],
@@ -125,6 +125,8 @@ function mount(
           ack: () =>
             resolve({ message: { ...message(channelId, id, body.bodyText), sequence: 2 } }),
           lose: () => reject(new Error('The connection closed')),
+          conflict: () =>
+            reject(Object.assign(new Error('Message idempotency conflict'), { status: 409 })),
         })
       })
     },
@@ -313,6 +315,9 @@ test('a follow-up the running turn took is posted to its own conversation after 
     channelId: 'c-lead',
     body: { bodyText: 'Use the blue palette' },
   })
+  // Answered, so the same words in a later test are a new message and not this one sent again.
+  host.answers[0]!.ack()
+  await settle()
 })
 
 test('a message acknowledged after its view closed leaves no draft to send again', async () => {
@@ -354,6 +359,22 @@ test('a reply acknowledged after its thread closed leaves no draft to send again
   host.answers[0]!.ack()
   await settle()
   expect(host.draftOf('thread:m-c-one')).toBe('')
+})
+
+test('a reply the server already has clears its draft instead of saying it was not sent', async () => {
+  const host = mount([channelOf('c-one')])
+  await until(() => document.querySelector('[data-message-id="m-c-one"]') !== null)
+  await host.openThread('m-c-one')
+  await host.type('thread:m-c-one', 'Agreed')
+  document
+    .querySelector('[data-conventional-thread] form')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => host.posts.length === 1)
+  // Sent again after a reload, it is sealed anew, which the server refuses under a key it has.
+  host.answers[0]!.conflict()
+  await settle()
+  expect(host.draftOf('thread:m-c-one')).toBe('')
+  expect(recordedToasts).toEqual([])
 })
 
 test('an opening message acknowledged after opening another conversation settles, never fails', async () => {
@@ -527,6 +548,45 @@ test('a send that fails after the view closed says so', async () => {
   expect(errors().map(({ description }) => description)).toEqual(['c-one'])
 })
 
+test('a send or reply that fails after its workspace was left does not claim a kept draft', async () => {
+  workspaceStore.getState().switchWorkspace(WORKSPACE)
+  await settle()
+  const cleared = {
+    tone: 'error',
+    title: 'Not sent because you switched workspaces. Your draft is kept there.',
+    description: 'c-one',
+  }
+  const leave = async () => {
+    workspaceStore.getState().switchWorkspace('w-other')
+    dispose!()
+    dispose = undefined
+    await settle()
+  }
+  const host = mount([channelOf('c-one')])
+  await until(() => Boolean(button('Attach an Artifact')))
+  await host.type('c-one', 'For the first')
+  enter()
+  await until(() => host.posts.length === 1)
+  await leave()
+  host.answers[0]!.lose()
+  await settle()
+  expect(errors()).toEqual([cleared])
+
+  clearRecordedToasts()
+  workspaceStore.getState().switchWorkspace(WORKSPACE)
+  await settle()
+  const second = mount([channelOf('c-one')])
+  await until(() => document.querySelector('[data-message-id="m-c-one"]') !== null)
+  await second.openThread('m-c-one')
+  await second.type('thread:m-c-one', 'Agreed')
+  reply()
+  await until(() => second.posts.length === 1)
+  await leave()
+  second.answers[0]!.lose()
+  await settle()
+  expect(errors()).toEqual([cleared])
+})
+
 test('a send that fails in the conversation still shown says so once', async () => {
   const host = mount([channelOf('c-one'), channelOf('c-two')])
   await until(() => Boolean(button('Attach an Artifact')))
@@ -593,4 +653,23 @@ test('a thread opened from the keyboard puts the keyboard in its reply box', asy
   opener()!.focus()
   await host.openThread('m-c-one')
   await until(() => document.activeElement?.id === 'composer-thread-m-c-one')
+})
+
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+test('a thread closed with the focus inside gives it back to the button that opens it', async () => {
+  const alpha = channelOf('c-thread')
+  const view = mount([alpha])
+  await until(() => button('Thread') !== undefined, 'the message')
+  await view.openThread(`m-${alpha.id}`)
+  button('Close thread')!.focus()
+  await view.openThread(null)
+  await frame()
+  expect(document.activeElement).toBe(button('Thread')!)
+
+  // Closed from elsewhere, it moves nothing.
+  await view.openThread(`m-${alpha.id}`)
+  document.querySelector('textarea')!.focus()
+  await view.openThread(null)
+  await frame()
+  expect(document.activeElement).toBe(document.querySelector('textarea'))
 })

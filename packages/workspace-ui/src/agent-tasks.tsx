@@ -804,7 +804,9 @@ export function AgentTasks(props: {
     return () => window.removeEventListener('online', reconnect)
   })
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+    // A message's thread open here covers the tasks: the workspace closes the thread.
+    if (event.target instanceof Node && messageThreadSlot()?.contains(event.target)) return
     // In the sidebar an open task covers the list and its search: it closes first.
     if (openId() && !fullSize()) {
       event.preventDefault()

@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { ChannelSummary } from '@adea-ai/types'
 
-GlobalRegistrator.register()
+GlobalRegistrator.register({ url: 'http://localhost/' })
 
 const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { delegateEvents, render } = await import('@solidjs/web')
@@ -14,7 +14,9 @@ const { AgentSidebar } = await import('../../src/agent-sidebar')
 const { until } = await import('./until')
 
 let dispose: (() => void) | undefined
+let host: import('../../src/agent-sidebar').WorkspaceNavHost = {}
 afterEach(() => {
+  host = {}
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
@@ -61,7 +63,7 @@ function renderSidebar(
       <AgentSidebar
         view="agent"
         activeWorkspace={undefined}
-        host={{} as never}
+        host={host}
         agents={[]}
         channelBusy={false}
         mobileOpen
@@ -291,7 +293,8 @@ test('Mark unread in a conversation menu marks that conversation unread', async 
   expect(markedUnread).toEqual(['c0'])
 })
 
-test('a copied conversation link names its workspace, so it opens from any other', async () => {
+/** Copies a conversation's link from its menu, and returns it. */
+const copyLink = async (): Promise<URL> => {
   const copied: string[] = []
   const native = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
   Object.defineProperty(navigator, 'clipboard', {
@@ -305,11 +308,32 @@ test('a copied conversation link names its workspace, so it opens from any other
     await settle()
     choose(menuItem('Copy link') as HTMLElement)
     await settle()
-    const query = new URL(copied[0]!).searchParams
-    expect([query.get('workspace'), query.get('channel')]).toEqual(['workspace-1', 'c1'])
+    return new URL(copied[0]!)
   } finally {
     if (native) Object.defineProperty(navigator, 'clipboard', native)
     else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+}
+
+test('a copied conversation link names its workspace, so it opens from any other', async () => {
+  const query = (await copyLink()).searchParams
+  expect([query.get('workspace'), query.get('channel')]).toEqual(['workspace-1', 'c1'])
+})
+
+test('a conversation link copied in the desktop app opens on the web', async () => {
+  host = { linkOrigin: () => 'https://app.example.com' }
+  const link = await copyLink()
+  expect(link.origin).toBe('https://app.example.com')
+  expect(link.searchParams.get('channel')).toBe('c1')
+})
+
+test('a conversation link copied in Virtual view or a pop-out window opens Agent view', async () => {
+  const before = window.location.href
+  window.history.replaceState(null, '', '/?view=virtual&scene=work&adeaWindow=w1&thread=t')
+  try {
+    expect((await copyLink()).search).toBe('?workspace=workspace-1&channel=c1&view=agent')
+  } finally {
+    window.history.replaceState(null, '', before)
   }
 })
 

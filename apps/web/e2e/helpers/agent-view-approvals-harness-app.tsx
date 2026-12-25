@@ -2,6 +2,7 @@ import './harness.css'
 import { AgentHqApiClient, type ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
+import { Toaster, toast } from '@adea-ai/ui/components/ui/toast'
 import { render } from '@solidjs/web'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { createSignal } from 'solid-js'
@@ -16,7 +17,7 @@ import type { TaskPayerRequest } from '../../../../packages/workspace-ui/src/tas
 
 // The Agent view conversation on scripted reads, sized by the page: `?approvals=N` waiting requests,
 // `?prepared` a turn waiting for its payer, `?payer` the payer dialog, `?menu`
-// only the Default payer setting. No runtime or provider claim.
+// only the Default payer setting, `?toast` the notice of a deleted conversation. No runtime or provider claim.
 const query = new URLSearchParams(location.search)
 const asked = Number(query.get('approvals') ?? 0)
 const W = 'w-approvals'
@@ -128,6 +129,7 @@ const events = Array.from({ length: asked }, (_, index) => ({
   },
 }))
 
+let refused = false
 const client = new AgentHqApiClient({
   baseUrl: '/api',
   fetchImpl: async () => Response.json({}, { status: 404 }),
@@ -174,6 +176,22 @@ Object.assign(client, {
   }),
   getWorkspaceModelDefaults: async () => ({ availability: 'unavailable' }),
   piHostSwitch: async () => ({ status: 'off', enabled: false }),
+  answerLeadApproval: async (_workspaceId: string, answer: { approvalId: string }) => {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    // `?refuse`: the machine is out of reach for the first decision.
+    if (query.has('refuse') && !refused) {
+      refused = true
+      throw new Error('RELAY_DEVICE_OFFLINE')
+    }
+    events.push({
+      ...events[0]!,
+      eventId: `event-${events.length}`,
+      sourceEventId: `${answer.approvalId}:resolved`,
+      kind: 'approval.resolved',
+      seq: String(events.length + 1),
+      payload: { requestId: answer.approvalId } as never,
+    })
+  },
   leadTurnEvents: () => ({
     events: async (after: number) => ({
       events: events.slice(after),
@@ -242,7 +260,12 @@ function PayerSetting() {
     </QueryClientProvider>
   )
 }
+function DeletedToast() {
+  toast.show({ title: `Octy · ${'Longname'.repeat(14)} deleted`, persistent: true })
+  return <Toaster position="bottom-right" />
+}
 render(
-  () => (query.has('menu') ? <PayerSetting /> : <Harness />),
+  () =>
+    query.has('menu') ? <PayerSetting /> : query.has('toast') ? <DeletedToast /> : <Harness />,
   document.querySelector('#harness-root')!
 )

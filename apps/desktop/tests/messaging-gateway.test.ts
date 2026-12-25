@@ -753,6 +753,52 @@ describe('one gateway, independent providers', () => {
     expect(connector.list('agent-octy')).toEqual([])
     connector.close()
   })
+
+  test('one damaged connection does not stop the others, and keeps its record', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'messaging-damaged-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const path = join(dir, 'agent.sqlite')
+    const store = openLocalAgentStore(path)
+    const channel = (agentId: string) => ({
+      id: `slack-${agentId}`,
+      provider: 'slack',
+      workspaceId: WORKSPACE,
+      agentId,
+      account: { id: `U-${agentId}`, name: 'octy' },
+      read: true,
+      post: true,
+      conversationId: 'D1',
+    })
+    const telegram = (agentId: string, botId: number) => ({
+      ...channel(agentId),
+      id: `telegram-${agentId}`,
+      provider: 'telegram',
+      botId,
+      username: 'octy_bot',
+      chatId: 7,
+    })
+    for (const [index, agentId] of ['octy', 'ada'].entries()) {
+      store.insertMessagingChannelBinding(channel(agentId) as never)
+      store.insertMessagingBinding(telegram(agentId, index + 1) as never)
+    }
+    const file = new Database(path)
+    cleanups.push(() => file.close())
+    for (const table of ['messaging_bindings', 'messaging_channel_bindings'])
+      file.exec(`UPDATE ${table} SET body = substr(body, 1, 12) WHERE agent_id = 'ada'`)
+    const connector = createMessagingConnector({
+      store,
+      workspaceId: () => WORKSPACE,
+      eligible: () => true,
+      run: async () => ({ state: 'policy_blocked' }),
+      secrets: { get: () => undefined, set: () => {}, delete: () => {} },
+    })
+    cleanups.push(() => connector.close())
+    connector.start()
+    expect(connector.list('octy').map(({ provider }) => provider)).toEqual(['telegram', 'slack'])
+    expect(connector.list('ada')).toEqual([])
+    expect(() => connector.revoke('ada', 'telegram-ada')).toThrow('binding_not_found')
+    expect(file.query('SELECT COUNT(*) AS n FROM messaging_bindings').get()).toEqual({ n: 2 })
+  })
 })
 
 describe('an agent with no model', () => {

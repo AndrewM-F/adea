@@ -261,6 +261,18 @@ export async function createGuestShare(
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`guest-shares:owner:${principal.userId}`}, 0))`
     )
+    // The same request sent again carries the same token: it is answered with the link it made.
+    const [made] = await tx
+      .select()
+      .from(conversationGuestShares)
+      .where(
+        and(
+          eq(conversationGuestShares.tokenDigest, input.tokenDigest),
+          eq(conversationGuestShares.ownerUserId, principal.userId),
+          eq(conversationGuestShares.channelId, input.channelId)
+        )
+      )
+    if (made) return shareRecord(made)
     const counts = await shareCounts(tx, { ...input, ownerUserId: principal.userId }, now)
     if (counts.channelLive >= GUEST_SHARES_PER_CHANNEL) throw new GuestShareLimitError('shares')
     if (counts.ownerLive >= GUEST_SHARES_LIVE_PER_OWNER)

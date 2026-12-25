@@ -538,6 +538,23 @@ const approve = () =>
     (button) => button.textContent?.trim() === 'Approve'
   )
 
+/** One turn per request: approval ids are only unique within their turn. */
+const requestsFor = (prompts: Iterable<string>) => ({
+  approvals: [...prompts].map((prompt) => ({
+    workspaceId: 'wsp_1',
+    workspaceName: 'Personal',
+    channelId: 'chn_1',
+    channelTitle: 'Release',
+    dispatchId: `dispatch_${prompt}`,
+    approvalId: 'ap1',
+    prompt,
+    effectDigest: `sha256:${prompt}`,
+  })),
+  workspaces: [
+    { workspaceId: 'wsp_1', workspaceName: 'Personal', isPersonal: true, access: 'connected' },
+  ],
+})
+
 test.each([['Approvals', () => <ApprovalsPage />]] as const)(
   'a decision under way on %s stays with its row when the list is read again',
   async (_name, page) => {
@@ -550,27 +567,7 @@ test.each([['Approvals', () => <ApprovalsPage />]] as const)(
       ...actual,
       loadRemoteApprovals: async () => {
         reads += 1
-        // Approval ids are only unique within their turn.
-        return {
-          approvals: [...waiting].map((prompt) => ({
-            workspaceId: 'wsp_1',
-            workspaceName: 'Personal',
-            channelId: 'chn_1',
-            channelTitle: 'Release',
-            dispatchId: `dispatch_${prompt}`,
-            approvalId: 'ap1',
-            prompt,
-            effectDigest: `sha256:${prompt}`,
-          })),
-          workspaces: [
-            {
-              workspaceId: 'wsp_1',
-              workspaceName: 'Personal',
-              isPersonal: true,
-              access: 'connected',
-            },
-          ],
-        }
+        return requestsFor(waiting)
       },
       decideRemoteApproval: ({ prompt }: { prompt: string }) => {
         decisions.push(prompt)
@@ -595,3 +592,36 @@ test.each([['Approvals', () => <ApprovalsPage />]] as const)(
     }
   }
 )
+
+test('a decided request takes no second decision while the list is read again', async () => {
+  const actual = { ...(await import('../src/lib/remote-approvals')) }
+  const again = Promise.withResolvers<void>()
+  let reads = 0
+  let decisions = 0
+  void mock.module('../src/lib/remote-approvals', () => ({
+    ...actual,
+    loadRemoteApprovals: async () => {
+      reads += 1
+      if (reads > 1) await again.promise
+      return requestsFor(['One'])
+    },
+    decideRemoteApproval: async () => {
+      decisions += 1
+    },
+  }))
+  try {
+    await open(() => <ApprovalsPage />)
+    await waitFor(() => approve().length === 1, 'the request was not listed')
+    approve()[0]!.click()
+    await waitFor(() => reads === 2, 'the list was not read again')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(approve()[0]!.disabled).toBe(true)
+    approve()[0]!.click()
+    expect(decisions).toBe(1)
+    // One the machine still waits on can be decided again.
+    again.resolve()
+    await waitFor(() => !approve()[0]!.disabled, 'the request stayed closed')
+  } finally {
+    void mock.module('../src/lib/remote-approvals', () => actual)
+  }
+})

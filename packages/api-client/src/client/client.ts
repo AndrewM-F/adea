@@ -329,8 +329,8 @@ export class AgentHqApiClient {
     string,
     Readonly<{ text: string; sealed: Promise<SealedSend> }>
   >()
-  /** The id of each project create that failed without a definite answer, by what it asked for. */
-  private readonly unansweredProjects = new Map<string, string>()
+  /** The id of each create that failed without a definite answer, by what it asked for. */
+  private readonly unansweredCreates = new Map<string, string>()
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '/api').replace(/\/+$/, '')
@@ -1413,26 +1413,19 @@ export class AgentHqApiClient {
   }
 
   /**
-   * Creates a project under the id given, or one chosen here. When no answer says what became of a
-   * create, the same one asked again uses the same id, so a project that was saved after all is
-   * returned and not made a second time.
+   * Runs a create under the id given, or one chosen here. When no answer says what became of it, the
+   * same one asked again uses the same id, so what was saved after all is returned and not made a
+   * second time.
    */
-  async createProject(
-    workspaceId: string,
-    input: ApiProjectCreateInput
-  ): Promise<ApiProjectResponse> {
-    const what = `${workspaceId} ${JSON.stringify(input)}`
-    const id = input.id ?? this.unansweredProjects.get(what) ?? crypto.randomUUID()
-    this.unansweredProjects.delete(what)
+  private async createOnce<T>(
+    what: string,
+    given: string | undefined,
+    run: (id: string) => Promise<T>
+  ): Promise<T> {
+    const id = given ?? this.unansweredCreates.get(what) ?? crypto.randomUUID()
+    this.unansweredCreates.delete(what)
     try {
-      return await this.request<ApiProjectResponse>(
-        `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`,
-        {
-          body: JSON.stringify({ ...input, id }),
-          headers: { 'Content-Type': 'application/json' },
-          method: 'POST',
-        }
-      )
+      return await run(id)
     } catch (error) {
       const refused =
         error instanceof ApiClientError &&
@@ -1440,9 +1433,23 @@ export class AgentHqApiClient {
         error.status < 500 &&
         error.status !== 408 &&
         error.status !== 429
-      if (!refused) this.unansweredProjects.set(what, id)
+      if (!refused) this.unansweredCreates.set(what, id)
       throw error
     }
+  }
+
+  async createProject(
+    workspaceId: string,
+    input: ApiProjectCreateInput
+  ): Promise<ApiProjectResponse> {
+    const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`
+    return this.createOnce(`${path} ${JSON.stringify(input)}`, input.id, (id) =>
+      this.request<ApiProjectResponse>(path, {
+        body: JSON.stringify({ ...input, id }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      })
+    )
   }
 
   async updateProject(
@@ -1528,14 +1535,14 @@ export class AgentHqApiClient {
     input: ApiAgentCreateInput,
     idempotencyKey?: string
   ): Promise<ApiAgentResponse> {
-    return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/agents`, {
-      body: JSON.stringify(input),
-      headers: {
-        'Content-Type': 'application/json',
-        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-      },
-      method: 'POST',
-    })
+    const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents`
+    return this.createOnce(`${path} ${JSON.stringify(input)}`, idempotencyKey, (key) =>
+      this.request<ApiAgentResponse>(path, {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+        method: 'POST',
+      })
+    )
   }
 
   /**
@@ -2177,13 +2184,21 @@ export class AgentHqApiClient {
     })
   }
 
+  /**
+   * This machine answers a mark with the marked conversation alone (`partial`) when asked to; an
+   * older host ignores it and answers with every conversation, as Adea does.
+   */
+  private markAnswer(workspaceId: string): string {
+    return this.localAgentPort(workspaceId) ? '?answer=channel' : ''
+  }
+
   async setChannelReadState(
     workspaceId: string,
     channelId: string,
     input: Readonly<{ action: 'read' | 'unread'; lastReadSequence?: number }>
   ): Promise<ApiReadStateResponse> {
     return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/read-state/channels/${encodeURIComponent(channelId)}`,
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/read-state/channels/${encodeURIComponent(channelId)}${this.markAnswer(workspaceId)}`,
       {
         body: JSON.stringify(input),
         headers: { 'Content-Type': 'application/json' },
@@ -2199,7 +2214,7 @@ export class AgentHqApiClient {
     input: Readonly<{ action: 'read' | 'unread'; lastReadSequence?: number }>
   ): Promise<ApiReadStateResponse> {
     return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/read-state/threads/${encodeURIComponent(threadRootMessageId)}`,
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/read-state/threads/${encodeURIComponent(threadRootMessageId)}${this.markAnswer(workspaceId)}`,
       {
         body: JSON.stringify({ ...input, channelId }),
         headers: { 'Content-Type': 'application/json' },

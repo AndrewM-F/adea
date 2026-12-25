@@ -61,7 +61,8 @@ async function openFrame(
       postMessage: (_: unknown, __: string, [port]: MessagePort[]) => booted.resolve(port!),
     },
   })
-  iframe.dispatchEvent(new Event('load'))
+  // The document's own load, once: a second one means the app left its view.
+  await new Promise((resolve) => iframe.addEventListener('load', resolve, { once: true }))
   const port = await booted.promise
   let answered = Promise.withResolvers<void>()
   port.addEventListener('message', (event: MessageEvent) => {

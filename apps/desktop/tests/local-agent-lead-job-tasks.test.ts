@@ -1,6 +1,10 @@
 // Every job the lead spins off is a Task on this machine's board too: recorded once on the
 // conversation that asked for it, moved as it runs, and left in place once the person finished it.
+import { Database } from 'bun:sqlite'
 import { afterEach, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   localTaskRequest,
@@ -171,4 +175,23 @@ test('a job titled as its role is written once, not on every read', () => {
   record(store, [job(1, 'running', 'Researcher job')])
   expect(record(store, [job(1, 'running', 'Researcher job')])).toBe(0)
   expect(byJob(store, 1)!.version).toBe(1)
+})
+
+test('a job whose task is damaged leaves the record as it is', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-damaged-job-'))
+  const store = openLocalAgentStore(join(dir, 'store.sqlite'))
+  const file = new Database(join(dir, 'store.sqlite'))
+  try {
+    record(store, [job(1, 'running', 'Compare PDF libraries')])
+    file.run('UPDATE tasks SET summary = substr(summary, 1, 200)')
+    const kept = file.query('SELECT summary FROM tasks').get()
+    // The job goes on; nobody asked for its task to be replaced by a placeholder.
+    expect(record(store, [job(1, 'completed', 'Compare PDF libraries'), job(2, 'running')])).toBe(1)
+    expect(file.query('SELECT summary FROM tasks ORDER BY rowid LIMIT 1').get()).toEqual(kept)
+  } finally {
+    file.close()
+    store.close()
+    stores.splice(0)
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -21,6 +21,7 @@ import { readsWorkspace, restoreWorkspace, retireWorkspace } from './retired-wor
 import { audienceEpochNow } from './audience-epoch'
 import { keptData } from './conversation-audience'
 import {
+  mergeMarkAnswer,
   registerReadStateReader,
   sharedReadState,
   type ReadStateResponse,
@@ -166,14 +167,17 @@ function currentConversationMutation(workspaceId: string, context?: Conversation
 
 /** The read marks one workspace is waiting on, and whether their answers can be taken as they are. */
 type ReadMarks = { started: number; applied: number; pending: number; overlapped: boolean }
-type ReadMarkContext = ConversationMutationContext & Readonly<{ order?: number }>
+type ReadMarkContext = ConversationMutationContext &
+  Readonly<{ order?: number; before?: ReadStateResponse }>
 const readMarks = new WeakMap<QueryClient, Map<string, ReadMarks>>()
 
 /**
  * How a read mark lands in the cached read state. Each answer is the whole workspace's read state,
  * so an answer that left the server before another mark, or a refresh that did, would make a
  * conversation already read unread again. An older mark's answer never replaces a newer one's, and
- * when marks or a refresh overlapped the read state is read once more after the last of them.
+ * when marks or a refresh overlapped the read state is read once more after the last of them. What
+ * the event stream brought while a mark was out stays (`mergeMarkAnswer`): the answer may be from
+ * before it, and would hide another conversation's new message.
  */
 function readMarkLifecycle(queryClient: QueryClient, workspaceId: string) {
   const queryKey = readStateQueryKeys.detail(workspaceId)
@@ -190,17 +194,32 @@ function readMarkLifecycle(queryClient: QueryClient, workspaceId: string) {
     onMutate: (): ReadMarkContext => {
       state.pending += 1
       if (state.pending > 1) state.overlapped = true
-      return { ...conversationMutationContext(workspaceId), order: (state.started += 1) }
+      return {
+        ...conversationMutationContext(workspaceId),
+        order: (state.started += 1),
+        before: queryClient.getQueryData<ReadStateResponse>(queryKey),
+      }
     },
-    onSuccess: (result: ReadStateResponse, _variables?: unknown, context?: ReadMarkContext) => {
+    onSuccess: (
+      result: ReadStateResponse,
+      marked?: Readonly<{ channelId: string }> | void,
+      context?: ReadMarkContext
+    ) => {
       if (!currentConversationMutation(workspaceId, context)) return
       if (queryClient.getQueryState(queryKey)?.fetchStatus === 'fetching') state.overlapped = true
       const order = context?.order ?? state.started
-      if (order >= state.applied) {
-        state.applied = order
-        queryClient.setQueryData<ReadStateResponse>(queryKey, (previous) =>
-          sharedReadState(previous, result)
-        )
+      // One conversation's own answer replaces no other mark's, whichever comes first.
+      if (order >= state.applied || result.partial) {
+        state.applied = Math.max(order, state.applied)
+        queryClient.setQueryData<ReadStateResponse>(queryKey, (previous) => {
+          // An answer with the marked conversation alone never stands for the whole read state.
+          if (result.partial && (!previous || !marked)) return previous
+          if (!previous || (previous === context?.before && !result.partial))
+            return sharedReadState(previous, result)
+          const { merged, outdated } = mergeMarkAnswer(previous, marked?.channelId, result)
+          if (outdated) state.overlapped = true
+          return sharedReadState(previous, merged)
+        })
       }
       // The account summary and inbox project this workspace's unread state.
       void invalidateAccountInbox(queryClient)

@@ -524,6 +524,18 @@ function readMigrationLedger(
   return { ...candidate, origin: candidate.origin ?? 'legacy' } as MigrationLedger
 }
 
+/** Whether the ledger's own bytes are damaged. One that can be read is never called damaged here. */
+function ledgerDamaged(file: string): boolean {
+  if (!existsSync(file)) return false
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    return value === null || typeof value !== 'object'
+  } catch (error) {
+    if (error instanceof SyntaxError) return true
+    throw error
+  }
+}
+
 function writeMigrationLedger(file: string, ledger: MigrationLedger): void {
   writeOwnerOnlyAtomic(file, `${JSON.stringify(ledger)}\n`)
 }
@@ -624,6 +636,14 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
           `${options.label} SQLite pragmas are not fail-closed`
         )
       const databaseId = ensureSqliteSchema(db, options as DurableSqliteOptions<unknown>)
+      // The ledger is a second note of what the database says about itself. When its bytes are
+      // damaged and the database holds this scope's own row, it is kept aside and written again.
+      // With no row it may be the only sign that records were lost, so that stays refused.
+      if (ledgerDamaged(ledgerFile)) {
+        const held = rows(db)
+        if (held.length === 1 && held[0]!.scopeKey === expectedScope.key)
+          renameSync(ledgerFile, `${ledgerFile}.corrupt-${Date.now()}`)
+      }
       if (!existsSync(ledgerFile)) {
         const migrationState = (
           db.query('SELECT migration_state FROM durable_store_metadata WHERE id = 1').get() as {

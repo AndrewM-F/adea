@@ -77,7 +77,7 @@ function mount(
     host.querySelector<HTMLElement>(
       `[aria-label="${label}"] input, input[aria-label="${label}"]`
     ) ?? host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
-  return { host, patches, saved: () => saved, switchFor }
+  return { host, patches, saved: () => saved, settings, switchFor }
 }
 
 describe('agent notifications', () => {

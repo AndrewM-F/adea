@@ -173,6 +173,7 @@ test('a first message whose page closed before it was sent goes out on the next 
       unsent = useUnsentMessages(
         conversation,
         () => opening === undefined,
+        () => true,
         () => opening
       )
       return stop

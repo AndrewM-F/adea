@@ -94,6 +94,39 @@ describe('message history rail', () => {
     }
   })
 
+  test('a line keeps the words as they were written, and an emoji at the cut stays whole', async () => {
+    const long = `${'a'.repeat(278)}😀 and more words after the cut`
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(
+      () => (
+        <ChatHistoryRail
+          items={() =>
+            ['Rename user_id in *.ts if #ids > 3, C# too', long].map((text, index) => ({
+              key: `${index}`,
+              kind: 'message' as const,
+              target: { attribute: 'data-anchor-id' as const, value: `${index}` },
+              text,
+            }))
+          }
+          scroller={() => undefined}
+        />
+      ),
+      host
+    )
+    try {
+      await settle()
+      const labels = [...host.querySelectorAll('button')].map((line) =>
+        line.getAttribute('aria-label')
+      )
+      expect(labels[0]).toBe('Jump to message 1 of 2: Rename user_id in *.ts if #ids > 3, C# too')
+      expect(labels[1]).toBe(`Jump to message 2 of 2: ${'a'.repeat(278)}…`)
+    } finally {
+      dispose()
+      host.remove()
+    }
+  })
+
   test('a conversation of one message draws no rail and keeps no gutter for it', async () => {
     const first = nativeClaudeTurnEvents.slice(0, 11)
     const view = draw(first)

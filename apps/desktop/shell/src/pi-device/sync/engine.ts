@@ -33,11 +33,14 @@ import {
 } from '@adea-ai/api-client/device-sync'
 import {
   createFolderWrites,
+  deviceOf,
   readAndHash,
+  readFolderMark,
   hashFile,
   removeStaleTemporaries,
   scanFolder,
   statFile,
+  writeFolderMark,
   type FlushedWrites,
   type FolderWrites,
   type LocalFile,
@@ -188,6 +191,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   let approval: PiSyncApproval | undefined
   // The step's folder writes not yet flushed; the state is never saved while it holds any.
   let batch: FolderWrites | undefined
+  // The person chose the folder again while it was missing: it is filled from the log.
+  let refill = false
 
   function prepare() {
     const stored = state ?? readPiSyncState(options.statePath)
@@ -195,6 +200,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       // Gone since the last run: saved before the folder is made again, so a run that stops in
       // between never leaves an empty folder that reads as every file deleted.
       if (Object.keys(stored.items).length > 0 && !existsSync(options.root)) {
+        // Its drive is not connected: nothing is made where it was, and nothing is read as deleted.
+        if (!onSameDrive(stored, options.root) && !refill) throw new Error('SYNC_FOLDER_MISSING')
         leaveFolder(stored)
         writePiSyncState(options.statePath, stored)
       }
@@ -212,6 +219,41 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     }
     client ??= options.client(state.hlc)
     return { root, state, client }
+  }
+
+  /**
+   * Refuses the round while the folder is not the one the state describes: without its mark, and
+   * with recorded files missing, it is the empty place of a drive that is not connected. All of its
+   * files deleted by the person leave the mark, so that stays a delete everywhere. A mark removed
+   * while the files are there is made again.
+   */
+  function checkFolder(current: PiSyncState, folder: string) {
+    if (!existsSync(folder)) throw new Error('SYNC_FOLDER_MISSING')
+    const found = readFolderMark(folder)
+    if (found !== undefined && found === current.mark) return
+    const paths = Object.values(current.items).flatMap((item) => (item.path ? [item.path] : []))
+    const isThere = (path: string) => statFile(folder, path) !== undefined
+    // Never marked (an older version, or a folder that takes no mark): some may well be deleted.
+    const known = current.mark === undefined ? paths.some(isThere) : paths.every(isThere)
+    if (paths.length > 0 && !known) {
+      if (!refill) throw new Error('SYNC_FOLDER_MISSING')
+      leaveFolder(current)
+      current.root = folder
+    }
+    const mark = found ?? writeFolderMark(folder)
+    if (mark === undefined) delete current.mark
+    else current.mark = mark
+  }
+
+  /**
+   * Stops a round whose folder went away since it began (a drive pulled out), before anything read
+   * from it is saved, sent or written there. The next round reads the state saved before that.
+   */
+  function stillThere(current: PiSyncState, folder: string) {
+    if (existsSync(folder) && readFolderMark(folder) === current.mark) return
+    state = undefined
+    tracked = undefined
+    throw new Error('SYNC_FOLDER_MISSING')
   }
 
   // Writes the state file off the main thread, newest text last.
@@ -299,7 +341,10 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     let flushed: FlushedWrites
     try {
       await stateSaved()
+      if (root) stillThere(current, root)
       flushed = await writes.flush()
+      // Gone while it was written: what the writes recorded is not in the folder.
+      if (root) stillThere(current, root)
     } catch (error) {
       abandon(writes)
       throw error
@@ -780,6 +825,10 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   ): Promise<boolean> {
     const temporaries: string[] = []
     const files = await scanFolder(folder, temporaries)
+    stillThere(current, folder)
+    // Without a mark an empty folder says nothing: its drive may be the one that is missing.
+    if (files.size === 0 && !current.mark && Object.values(current.items).some((item) => item.path))
+      throw new Error('SYNC_FOLDER_MISSING')
     // Left by a step that crashed before its flush; every step of this engine has flushed by now.
     await removeStaleTemporaries(temporaries)
     const handled = new Set<string>()
@@ -907,6 +956,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     await foldIn(current, folder, pulled.entries, sync)
     // The folded heads and the cursor are saved before any file is written: a file changed in
     // place by a step that never finished is then recognised as the version that landed.
+    stillThere(current, folder)
     current.cursor = pulled.cursor
     noteRemovals(current)
     // A turn first: a save after a large fold serializes every item it changed.
@@ -972,6 +1022,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       // A state dropped by a failed step is read again from disk, so the last save must be there.
       await stateSaved()
       const { root: folder, state: current, client: sync } = prepare()
+      checkFolder(current, folder)
+      refill = false
       // The pull goes first: it shows which content key versions exist, and with part of the log
       // unread this device's keys are behind, so its queue holds rather than send under them.
       if (await pullRound(current, folder, sync, true)) {
@@ -1061,6 +1113,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     else if (result.status === 'waiting_for_key') outcome = 'waiting_for_key'
     else if (result.status === 'waiting_for_approval') outcome = 'waiting_for_approval'
     else if (result.code === 'SYNC_OFFLINE') outcome = 'offline'
+    else if (result.code === 'SYNC_FOLDER_MISSING') outcome = 'folder_missing'
     else if (roundCodes.has('SYNC_QUOTA_EXCEEDED')) outcome = 'storage_full'
     else if (result.status === 'failed') outcome = 'failed'
     else {
@@ -1151,6 +1204,12 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           log('SYNC_RECONCILE_UNAVAILABLE')
         }
       }
+      void syncOnce()
+    },
+    /** Fills the folder again from the log if it is missing (PiDeviceSyncHandle.chooseAgain). */
+    chooseAgain() {
+      if (outcome !== 'folder_missing') return
+      refill = true
       void syncOnce()
     },
     stop() {
@@ -1245,6 +1304,12 @@ function noteRemovals(current: PiSyncState) {
     if (item.base || foldSyncItems(item.heads).get(item.itemId)?.current) delete item.removing
     else item.removing = true
   }
+}
+
+/** Whether `path`, or what is left of the way to it, is on the drive the items' files were on. */
+function onSameDrive(state: PiSyncState, path: string): boolean {
+  const placed = Object.values(state.items).find((item) => item.path && item.metadata)
+  return !placed || placed.metadata!.split(':')[0] === deviceOf(path)
 }
 
 /** The heads a local change replaces: what the file it was made on came from. */

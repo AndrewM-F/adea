@@ -362,6 +362,8 @@ export function createDesktopDevRuntimeService(
     retrySelection?: () => Promise<DevScopeSelection>
     /** Delays before each retry; the retries stop after the last. Tests shorten it. */
     retryDelaysMs?: readonly number[]
+    /** How often a shell that waits for room on a full disk is asked again. Tests shorten it. */
+    faultRetryMs?: number
     /** The cloud workspace this runtime serves. A shell scope for any other
      *  workspace (a stale selection, a paired binding elsewhere) keeps the
      *  service unavailable instead of showing another workspace's Dev data. */
@@ -420,6 +422,8 @@ export function createDesktopDevRuntimeService(
   // The shell could not compose its Dev Runtime host (a fixed, typed reason; no detail).
   let runtimeFault: DevErrorCode | undefined
   let keyringProblem: DevKeyringProblem | undefined
+  // The shell's disk was full: asking again lets it start its host once there is room.
+  let faultRetrying = false
   // This app's own scope and the machines it controls (adea#315): every other scope is refused.
   const router = createPeerRouter({
     execute,
@@ -447,7 +451,9 @@ export function createDesktopDevRuntimeService(
         status?: string
         reason?: string
         keyringProblem?: unknown
+        retrying?: unknown
       }>('desktop_dev_runtime_status')
+      faultRetrying = status?.status === 'unavailable' && status.retrying === true
       if (status?.status !== 'unavailable') return undefined
       if (status.reason === 'corrupt_state' || status.reason === 'unsupported_version')
         return { code: status.reason }
@@ -528,12 +534,25 @@ export function createDesktopDevRuntimeService(
       void next.then(() => {
         setSettled((tick) => tick + 1)
         scheduleRetry()
+        askAgain()
       })
     }, delay)
+  }
+  const askAgain = () => {
+    if (stopped || !shellScope || !faultRetrying) return
+    retryTimer = setTimeout(() => {
+      void readRuntimeFault().then((fault) => {
+        if (faultRetrying) return askAgain()
+        runtimeFault = fault?.code
+        keyringProblem = fault?.keyringProblem
+        setSettled((tick) => tick + 1)
+      })
+    }, options.faultRetryMs ?? 15_000)
   }
   void first.then(() => {
     setSettled((tick) => tick + 1)
     scheduleRetry()
+    askAgain()
   })
   if (getOwner())
     onCleanup(() => {

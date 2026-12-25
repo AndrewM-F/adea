@@ -12,6 +12,7 @@ import type {
   AgentSetupSource,
 } from '@adea-ai/types/agent-setup'
 import type { AgentSummary } from '@adea-ai/types'
+import type { ApiAgentProfileView } from '@adea-ai/api-client'
 
 import { OCTY_PROFILE_OPTION } from './agent-profile-options'
 
@@ -93,6 +94,8 @@ export function agentSetupWithheldMessage(withheld: readonly AgentSetupComponent
 
 /** What the service needs of the workspace; each is the existing client or host call. */
 export type AgentSetupDeps = Readonly<{
+  /** An agent's own model and effort. Its skills stay here: their ids mean nothing elsewhere. */
+  profile?: Readonly<{ read(agentId: string): Promise<Pick<ApiAgentProfileView, 'settings'>> }>
   /** This workspace's automations, where this machine's host serves them. */
   automations?: Readonly<{
     available(): Promise<boolean>
@@ -134,10 +137,19 @@ export function createAgentSetupService(deps: AgentSetupDeps): AgentSetupService
               .filter(exportableAutomation)
               .map((automation) => automation.spec)
           : undefined
+      const own =
+        agent.profileSettings && deps.profile
+          ? (await deps.profile.read(agent.id)).settings
+          : undefined
       return {
         name: agent.name,
         instructions: agent.roleSummary ?? null,
-        profile: { id: agent.profile.id, version: agent.profile.version },
+        profile: {
+          id: agent.profile.id,
+          version: agent.profile.version,
+          ...(own?.model ? { model: own.model.providerModel } : {}),
+          ...(own?.effort ? { effort: own.effort } : {}),
+        },
         ...(automations?.length ? { automations } : {}),
       }
     },

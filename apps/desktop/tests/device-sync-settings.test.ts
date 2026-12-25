@@ -199,6 +199,32 @@ describe('device sync settings in the shell', () => {
     }
   })
 
+  test('the folder it already syncs, chosen again, is filled again if it is missing', async () => {
+    let again = 0
+    const root = `${HOME_DIR}/Adea/Synced`
+    const h = harness({
+      pickFolder: async () => [root],
+      running: () => ({
+        root,
+        handle: {
+          stop: () => undefined,
+          status: () => ({ state: 'folder_missing', conflicts: 0 }),
+          chooseAgain: () => void (again += 1),
+        },
+      }),
+    })
+    try {
+      await h.invoke('device_sync_set_enabled', { enabled: true })
+      expect(await h.invoke('device_sync_choose_folder')).toMatchObject({
+        ok: true,
+        value: { state: 'folder_missing' },
+      })
+      expect(again).toBe(1)
+    } finally {
+      h.cleanup()
+    }
+  })
+
   test('a cancelled pick changes nothing', async () => {
     const h = harness({ pickFolder: async () => [] })
     try {

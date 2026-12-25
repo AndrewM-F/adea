@@ -74,3 +74,35 @@ for (const size of SIZES) {
     expect(await overrun(menu)).toBe(0)
   })
 }
+
+test('the keyboard keeps its place when a decision fails, and goes on once the card is gone', async ({
+  page,
+}) => {
+  await page.goto(`${url}?approvals=1&refuse`)
+  const allow = page.getByRole('log').getByRole('button', { name: /^Allow once/ })
+  await expect(allow).toBeEnabled()
+  await page.keyboard.press('Tab')
+  await allow.focus()
+  // Refused: the buttons were disabled while the decision was on its way.
+  await page.keyboard.press('Enter')
+  await expect(allow).toBeDisabled()
+  await expect(allow).toBeEnabled()
+  await expect(allow).toBeFocused()
+  // Taken: the card goes, and the conversation it was in is next.
+  await page.keyboard.press('Enter')
+  await expect(allow).toHaveCount(0)
+  await expect(page.getByRole('log')).toBeFocused()
+})
+
+test('a long conversation name without spaces stays inside its toast', async ({ page }) => {
+  await page.goto(`${url}?toast`)
+  const title = page.locator('[data-slot="toast-list"]').getByText(/^Octy · Longname/)
+  await expect(title).toBeVisible()
+  // The text itself: its box keeps the toast's width even when the letters run past it.
+  const past = await title.evaluate((node) => {
+    const text = document.createRange()
+    text.selectNodeContents(node)
+    return text.getBoundingClientRect().right - node.getBoundingClientRect().right
+  })
+  expect(Math.round(past)).toBeLessThanOrEqual(0)
+})

@@ -73,6 +73,7 @@ import { createRowActions, RowActionPlaceholder } from '@adea-ai/workspace-nav/r
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { keyedRows } from './keyed-rows'
 import { newConversationAgents } from './new-conversation-model'
+import { canonicalNotificationHref } from './notifications'
 import { staticIcon } from './static-icon'
 import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-tooltip'
 import { SidebarToggleButton } from './sidebar-toggle-button'
@@ -112,6 +113,11 @@ export type WorkspaceNavHost = Readonly<{
    * view swap never clears the crumbs the incoming view just published.
    */
   registerBreadcrumbs?: (crumbs: Accessor<readonly WorkspaceBreadcrumb[]>) => () => void
+  /**
+   * The web origin a copied conversation link opens on, where this window's own address opens
+   * nowhere else (the desktop app).
+   */
+  linkOrigin?: () => string
 }>
 
 /**
@@ -720,7 +726,8 @@ export const DELETE_UNDO_MS = 6_000
 
 /**
  * The row to keep keyboard focus on when the focused row leaves the list: the next one, else the
- * one before. Read before the row goes, since its node leaves with it.
+ * one before, and with none left the button that starts one. Read before the row goes, since its
+ * node leaves with it.
  */
 function neighbourOfFocusedRow(): HTMLElement | undefined {
   const row = document.activeElement?.closest('.conventional-conversation-row')
@@ -729,7 +736,11 @@ function neighbourOfFocusedRow(): HTMLElement | undefined {
   const rows = [...list.querySelectorAll('.conventional-conversation-row')]
   const at = rows.indexOf(row)
   const neighbour = rows[at + 1] ?? rows[at - 1]
-  return neighbour?.querySelector<HTMLElement>('[data-conventional-nav-item]') ?? undefined
+  return (
+    (neighbour
+      ? neighbour.querySelector<HTMLElement>('[data-conventional-nav-item]')
+      : list.querySelector<HTMLElement>('button[aria-label="New conversation"]')) ?? undefined
+  )
 }
 
 type PendingDelete = {
@@ -848,11 +859,8 @@ export function AgentSidebar(props: Props) {
   createNoticeToast(actionError, { key: 'agent-sidebar-action' })
   const renameChannel = (channel: ChannelSummary, title: string) => {
     setActionError(null)
-    return props.onRenameChannel(channel, title).catch((error: unknown) => {
-      // The dialog says so while it is open; once it is closed nothing would.
-      if (renaming() !== channel) setActionError('Conversation could not be renamed.')
-      throw error
-    })
+    // The dialog says when it fails, also once it is closed.
+    return props.onRenameChannel(channel, title)
   }
 
   // The row highlight follows the open conversation only: it drops on the
@@ -901,11 +909,14 @@ export function AgentSidebar(props: Props) {
   }
   const copyChannelLink = (channel: ChannelSummary) => {
     setActionError(null)
-    const url = new URL(window.location.href)
     // Whoever opens it may have another workspace open, where this conversation is not listed.
-    url.searchParams.set('workspace', channel.workspaceId)
-    url.searchParams.set('channel', channel.id)
-    url.searchParams.delete('roam')
+    const href = canonicalNotificationHref({
+      workspaceId: channel.workspaceId,
+      channelId: channel.id,
+    })
+    const url = new URL(href, props.host.linkOrigin?.() ?? window.location.origin)
+    // Only Agent view opens a linked conversation.
+    url.searchParams.set('view', 'agent')
     void navigator.clipboard
       .writeText(url.toString())
       .catch(() => setActionError('Conversation link could not be copied.'))

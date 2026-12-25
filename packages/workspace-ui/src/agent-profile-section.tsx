@@ -47,6 +47,8 @@ import {
 
 /** The longest set of instructions one Agent keeps, as the store bounds it. */
 export const AGENT_INSTRUCTIONS_MAX = 2_000
+/** The most skills one Agent has on, as the store bounds it. */
+const AGENT_SKILLS_MAX = 24
 /** How long the draft rests before it is previewed. */
 const PREVIEW_DELAY_MS = 300
 
@@ -216,6 +218,13 @@ export function AgentProfileSection(props: {
   const toggleSkill = (id: string, on: boolean) => {
     const current = draft()
     if (!current) return
+    if (on && !current.skillIds.includes(id) && current.skillIds.length >= AGENT_SKILLS_MAX) {
+      notifyError(`${props.agent.name} can have up to ${AGENT_SKILLS_MAX} skills on.`, {
+        key: 'agent-profile',
+        description: 'Turn one off first.',
+      })
+      return
+    }
     const skillIds = on
       ? [...current.skillIds.filter((entry) => entry !== id), id]
       : current.skillIds.filter((entry) => entry !== id)

@@ -3,7 +3,7 @@
 // a message that stays sealed here is counted, never guessed at.
 import { deviceDateFormat } from '@adea-ai/workspace-ui/device-date-format'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type { OpenedMessage } from '@adea-ai/types'
+import { octyProactiveKindOf, type OpenedMessage } from '@adea-ai/types'
 
 import { nativeShell } from './native/shell'
 
@@ -38,13 +38,17 @@ export async function readConversation(
 
 const when = deviceDateFormat('date-time', { dateStyle: 'medium', timeStyle: 'short' })
 
+/** A suggested task waits in the Tasks list: the conversation never shows it, and its text is data. */
+const suggestsTask = ({ sender }: OpenedMessage) =>
+  sender.kind === 'system' && octyProactiveKindOf(sender.systemId) === 'suggestion'
+
 /** The copy as Markdown, or undefined when this browser can read none of it. */
 export function conversationMarkdown(
   title: string,
   { messages, whole }: ConversationCopy,
   nameOf: (sender: OpenedMessage['sender']) => string
 ): string | undefined {
-  const kept = messages.filter((message) => !message.deleted)
+  const kept = messages.filter((message) => !message.deleted && !suggestsTask(message))
   const readable = kept.filter((message) => message.bodyText?.trim())
   if (!readable.length) return undefined
   const sealed = kept.filter((message) => message.bodySealed && message.bodyText === undefined)

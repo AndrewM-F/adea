@@ -12,7 +12,8 @@ export function defaultPiSyncRoot(home = homedir()): string {
 
 /**
  * Where a running engine stands: `starting` until its first round ends, `syncing` during a round,
- * then the last round's outcome. `storage_full` and `offline` are failures the person can act on.
+ * then the last round's outcome. `storage_full`, `folder_missing` (its drive is not connected, say)
+ * and `offline` are failures the person can act on.
  */
 export type PiSyncPhase =
   | 'starting'
@@ -21,6 +22,7 @@ export type PiSyncPhase =
   | 'waiting_for_key'
   | 'waiting_for_approval'
   | 'storage_full'
+  | 'folder_missing'
   | 'offline'
   | 'failed'
   | 'stopped'
@@ -54,6 +56,11 @@ export type PiDeviceSyncHandle = Readonly<{
   stop(): void
   /** Where the engine stands; `starting` until it exists. */
   status?(): PiSyncStatus
+  /**
+   * The person chose the folder it already syncs: while that is `folder_missing`, it is filled again
+   * from the log, as a newly chosen one is. Nothing is deleted on the other machines.
+   */
+  chooseAgain?(): void
   /** The workspace's encrypted storage and quota; undefined until the engine exists. */
   usage?(): Promise<PiSyncUsage | undefined>
   /** Runs a round now. */

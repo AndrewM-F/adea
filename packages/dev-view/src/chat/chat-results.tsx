@@ -20,6 +20,7 @@ import {
 } from '@adea-ai/ui/components/composites/test-results'
 import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
 
+import { createLineOpen } from './chat-calls'
 import { CHECKPOINT_RESTORE_CONSEQUENCE } from './model/checkpoint-restore'
 import type { ChatTurnResult } from './model/turns'
 import {
@@ -136,6 +137,7 @@ function TerminalResult(props: {
     if (t.status === 'cancelled') return { state: 'cancelled' }
     return t.exitCode === undefined ? undefined : { state: 'exited', code: t.exitCode }
   }
+  const line = createLineOpen(() => false)
   const output = () => terminalSgrText(props.terminal.text, props.terminal.spans)
   const meta = () =>
     [
@@ -152,6 +154,8 @@ function TerminalResult(props: {
       title={props.terminal.command ?? 'Terminal output'}
       status={status()}
       meta={meta()}
+      open={line.open()}
+      onOpenChange={line.set}
     >
       {() => (
         <>
@@ -261,6 +265,7 @@ function TestRunResult(props: {
   common: Record<string, string>
   open?: boolean
 }): JSX.Element {
+  const line = createLineOpen(() => props.open === true)
   // A failure no test names still has to be read.
   const unattached = () => {
     const named = new Set(props.run.tests.flatMap((test) => test.failureIds ?? []))
@@ -277,7 +282,8 @@ function TestRunResult(props: {
       title="Test run"
       status={runStatus(props.run.status, props.live)}
       meta={stoppedWord(props.run.status, props.live)}
-      defaultOpen={props.open === true}
+      open={line.open()}
+      onOpenChange={line.set}
     >
       {() => (
         <>
@@ -314,6 +320,7 @@ function FilesResult(props: {
   files: ChatFilesResult
   common: Record<string, string>
 }): JSX.Element {
+  const line = createLineOpen(() => false)
   const listed = () => props.files.files.length
   // A total, an addition count and a deletion count are the producer's claims: each is
   // drawn only if it was sent, and the length of the list is never presented as a total.
@@ -339,7 +346,13 @@ function FilesResult(props: {
   const unstated = () =>
     props.files.complete === undefined && props.files.summary?.files === undefined
   return (
-    <TraceLine {...props.common} title="Changed files" description={description()}>
+    <TraceLine
+      {...props.common}
+      title="Changed files"
+      description={description()}
+      open={line.open()}
+      onOpenChange={line.set}
+    >
       {() => (
         <>
           <FileTree
@@ -449,8 +462,11 @@ function TaskResult(props: {
   live: boolean
   common: Record<string, string>
 }): JSX.Element {
+  const line = createLineOpen(() => false)
   return (
     <TraceLine
+      open={line.open()}
+      onOpenChange={line.set}
       {...props.common}
       title={props.task.title}
       description={props.task.description}
@@ -536,17 +552,21 @@ export function ResultLine(props: {
         )}
       </Show>
       <Show when={as('failure')}>
-        {(failure) => (
-          <TraceLine
-            {...common()}
-            title={failure().name ?? 'Failure'}
-            description={failure().message.split('\n')[0]?.slice(0, 120)}
-            status="error"
-            defaultOpen={props.open === true}
-          >
-            {() => <FailureBlock failure={failure()} />}
-          </TraceLine>
-        )}
+        {(failure) => {
+          const line = createLineOpen(() => props.open === true)
+          return (
+            <TraceLine
+              {...common()}
+              title={failure().name ?? 'Failure'}
+              description={failure().message.split('\n')[0]?.slice(0, 120)}
+              status="error"
+              open={line.open()}
+              onOpenChange={line.set}
+            >
+              {() => <FailureBlock failure={failure()} />}
+            </TraceLine>
+          )
+        }}
       </Show>
       <Show when={as('files')}>{(files) => <FilesResult files={files()} common={common()} />}</Show>
       <Show when={as('plan')}>

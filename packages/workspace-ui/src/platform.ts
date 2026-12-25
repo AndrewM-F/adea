@@ -804,6 +804,7 @@ export type DeviceSyncState =
   | 'waiting_for_key'
   | 'waiting_for_approval'
   | 'storage_full'
+  | 'folder_missing'
   | 'offline'
   | 'failed'
 

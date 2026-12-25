@@ -400,11 +400,13 @@ export function WorkspaceSearchDialog(props: {
     return all
   })
 
-  // The server knows a conversation by its title alone, so one listed here keeps its own name.
+  // The server knows a conversation by its title alone, so one listed here keeps its own name. One
+  // that is not listed (just deleted) cannot be opened.
   const remoteResults = () =>
-    (settledData(remote)?.results ?? []).map((result) => {
-      const name = result.kind === 'channel' ? conversationNames().get(result.id) : undefined
-      return name === undefined ? result : { ...result, label: name }
+    (settledData(remote)?.results ?? []).flatMap((result) => {
+      if (result.kind !== 'channel') return [result]
+      const name = conversationNames().get(result.id)
+      return name === undefined ? [] : [{ ...result, label: name }]
     })
 
   /** Typing has not paused yet: messages and server matches are still those of the last search. */

@@ -180,6 +180,7 @@ describe('device sync settings', () => {
       '10 GB of 10 GB',
       'Storage full. Changes stay local until space frees up.',
     ],
+    ['folder_missing', {}, 'Paused', "The synced folder isn't there. Connect its drive"],
     ['offline', {}, 'Offline', "Offline. Changes sync when you're back."],
     ['unavailable', {}, 'Not running', 'Sign in to start syncing.'],
     ['failed', {}, 'Not synced', 'Sync hit a problem. It retries on its own.'],

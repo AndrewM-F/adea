@@ -40,6 +40,11 @@ export type AttachmentsBinding = Readonly<{
   retry(id: string): Promise<void>
   remove(id: string): Promise<void>
   dismissNotice(): void
+  /**
+   * Whether every file still being read or stored now ends up stored, once that is known;
+   * `undefined` when there is none to wait for.
+   */
+  arriving(): Promise<boolean> | undefined
   /** Host ids of the stored files the next message carries. */
   stored(): readonly string[]
   /** Drops files the host accepted with a message from the tray. */
@@ -55,6 +60,7 @@ export function createAttachmentsBinding(input: {
   const [view, setView] = createSignal<AttachmentTrayView>(tray.view())
   const [notice, setNotice] = createSignal<string | undefined>()
   const unsubscribe = tray.subscribe(setView)
+  const picking = new Set<Promise<string | undefined>>()
   onCleanup(() => {
     unsubscribe()
     release()
@@ -63,10 +69,25 @@ export function createAttachmentsBinding(input: {
     view,
     notice,
     async pick(files) {
-      const refusal = await stageSelection(tray, files)
+      const staging = stageSelection(tray, files)
+      picking.add(staging)
+      const refusal = await staging
+      picking.delete(staging)
       setNotice(refusal)
       if (refusal) notifyError(refusal, { key: 'chat-attach-refusal' })
       return refusal
+    },
+    arriving() {
+      const { items } = tray.view()
+      if (picking.size === 0 && !items.some(({ state }) => state === 'uploading')) return undefined
+      const earlier = new Set(items.flatMap(({ id, state }) => (state === 'uploading' ? [] : [id])))
+      return Promise.all(picking).then(async (refusals) => {
+        await tray.settled()
+        return (
+          refusals.every((refusal) => refusal === undefined) &&
+          tray.view().items.every(({ id, state }) => earlier.has(id) || state === 'stored')
+        )
+      })
     },
     retry: tray.retry,
     remove: tray.remove,

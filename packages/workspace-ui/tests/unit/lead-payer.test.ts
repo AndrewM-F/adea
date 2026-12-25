@@ -5,9 +5,16 @@ import type {
   ApiModelFundingSource,
 } from '@adea-ai/api-client/model-connections'
 
+import { modelChoices } from '../../src/agent-profile-model'
 import { providerModelNotice } from '../../src/lead-model-notices'
 import type { SelectableModel } from '../../src/lead-model-state'
-import { payerConflict, payerLabel, payerOptions } from '../../src/lead-payer'
+import {
+  accountLabel,
+  payerConflict,
+  payerLabel,
+  payerName,
+  payerOptions,
+} from '../../src/lead-payer'
 import { leadTurnPresentation } from '../../src/lead-turn-presentation'
 import { leadRequestedChoicesKey } from '../../src/request-id'
 
@@ -24,6 +31,8 @@ const model = (
   fundingSource,
 })
 
+const owner = (displayName: string) => ({ provider: 'openai', fundingOwner: { displayName } })
+
 describe('who pays', () => {
   test('offers each funding source the inventory lists with a ready model, in a fixed order', () => {
     const options = payerOptions([
@@ -39,6 +48,18 @@ describe('who pays', () => {
       detail: 'Anthropic · key-a, OpenAI · key-b',
     })
     expect(payerOptions([])).toEqual([])
+  })
+
+  test('a key saved on this machine is never shown by its internal reference', () => {
+    const saved = `openai-key:${'0f'.repeat(16)}`
+    expect(accountLabel({ accountRef: saved })).toBeUndefined()
+    expect(accountLabel({ accountRef: 'team@example.com' })).toBe('team@example.com')
+    expect(payerOptions([model('gpt', 'byo_api', saved, 'openai')])[0]!.detail).toBe('OpenAI')
+  })
+
+  test('the payer the machine names by a provider id reads by the provider’s name', () => {
+    expect(payerName(owner('Your openai API key'))).toBe('Your OpenAI API key')
+    expect(payerName(owner('Acme'))).toBe('Acme')
   })
 
   test('names the payer asked for, or none', () => {
@@ -170,4 +191,10 @@ describe('Agent models notices for providers not yet usable', () => {
       providerModelNotice({ keys: [key('anthropic')], connections: undefined, defaults: null })
     ).toBeUndefined()
   })
+})
+
+test('an Agent’s model choices name the provider, not its id', () => {
+  const models = [{ provider: 'openai', providerModel: 'gpt-5', connectionRef: 'c', ready: true }]
+  const choices = modelChoices({ models } as never, undefined as never)
+  expect(choices[1]!.detail).toBe('OpenAI')
 })

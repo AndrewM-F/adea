@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { MessageSummary } from '@adea-ai/types'
+import { encodeOctySuggestion, octyProactiveSenderId, type MessageSummary } from '@adea-ai/types'
 import { QueryClient } from '@tanstack/solid-query'
 
 import {
@@ -107,4 +107,37 @@ test('matches text however its accents are stored, and keeps the excerpt on the 
   expect(search(`${'İ'.repeat(80)} lumen${' z'.repeat(80)}`, 'lumen')).toBe(
     `…${'İ'.repeat(59)} lumen${' z'.repeat(50)}…`
   )
+})
+
+test('a message opened in one cached page is found though another still holds it sealed', () => {
+  const client = new QueryClient()
+  // Read before the machine's key arrived, and not read again since: nothing shows this page now.
+  client.setQueryData(
+    messageQueryKeys.page(workspaceId, 'channel-a', { beforeSequence: 9, limit: 100 }),
+    { messages: [message('m1', undefined, { bodySealed: {} as never })] }
+  )
+  client.setQueryData(
+    messageQueryKeys.page(workspaceId, 'channel-a', { beforeSequence: 12, limit: 100 }),
+    { messages: [message('m1', 'the lumen plan', { bodySealed: {} as never })] }
+  )
+  expect(
+    searchOpenedMessages(client, workspaceId, 'lumen').map((result) => result.message.id)
+  ).toEqual(['m1'])
+})
+
+test('a suggested task is not a message to find', () => {
+  const client = new QueryClient()
+  client.setQueryData(messageQueryKeys.list(workspaceId, 'channel-a'), {
+    messages: [
+      message('m1', encodeOctySuggestion({ title: 'Review the lumen plan', why: 'It waits.' }), {
+        sender: { kind: 'system', systemId: octyProactiveSenderId('suggestion') },
+      }),
+      message('m2', 'The lumen brief', {
+        sender: { kind: 'system', systemId: octyProactiveSenderId('brief') },
+      }),
+    ],
+  })
+  expect(
+    searchOpenedMessages(client, workspaceId, 'lumen').map((result) => result.message.id)
+  ).toEqual(['m2'])
 })

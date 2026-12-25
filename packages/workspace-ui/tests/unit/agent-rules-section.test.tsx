@@ -399,3 +399,43 @@ test('a rule removed elsewhere leaves the list and its editor', async () => {
   await until(() => button('Save rule') === undefined, 'the form closed')
   expect(button('Edit rule: Open draft merge requests in adea')).toBeUndefined()
 })
+
+test('what is typed while a rule is being saved is kept', async () => {
+  const { service, calls } = fakeService()
+  let answer!: () => void
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  mount({
+    ...service,
+    grant: async (owner, draft) => {
+      await held
+      return service.grant(owner, draft)
+    },
+  })
+  await until(() => button('Add rule')?.disabled === false, 'the rules')
+  button('Add rule')!.click()
+  await until(() => button('Save rule') !== undefined, 'the form')
+  for (const [label, value] of [
+    ['Tool', 'gitlab'],
+    ['Action', 'issue.create'],
+    ['Scope', 'project:adea'],
+    ['Describe it', 'Open issues'],
+  ] as const) {
+    typeInto(label, value)
+    await tick()
+  }
+  button('Save rule')!.click()
+  await until(() => button('Save rule')?.disabled === true, 'saving')
+  typeInto('Describe it', 'Open issues in adea')
+  answer()
+  await until(() => calls.some((call) => call.startsWith('grant:')), 'granted')
+  await until(() => button('Save rule')?.disabled !== true, 'saved')
+  // The rule exists now, so what was typed since changes it instead of adding a second one.
+  expect(document.body.querySelector('[aria-label="Edit rule"]')).not.toBeNull()
+  button('Save rule')!.click()
+  await until(() => button('Save rule') === undefined, 'saved again')
+  expect(calls.filter((call) => /^(grant|edit):/.test(call))).toEqual([
+    `grant:${who({ workspaceId: 'workspace-1', profileId: agent.profile.id })}:gitlab:issue.create:project:adea`,
+    `edit:${who({ workspaceId: 'workspace-1', profileId: agent.profile.id })}:rul_2:project:adea:1`,
+  ])
+  expect(document.body.textContent).toContain('Open issues in adea')
+})

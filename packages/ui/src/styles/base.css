@@ -346,10 +346,11 @@
   --sidebar-width: max(16rem, min(16rem * var(--font-ui-scale, 1), 22rem, 38vw));
 }
 
-/* A path, an address or a name without spaces breaks inside its settings row or dialog instead of
-   running out of it. */
+/* A path, an address or a name without spaces breaks inside its settings row, dialog or toast
+   instead of running out of it. */
 :is(
   [data-slot='settings-section'],
+  [data-slot='toast-list'],
   [data-slot='dialog-content'],
   [data-slot='alert-dialog-content']
 ) {

@@ -58,6 +58,8 @@ export type PiSyncState = {
   version: 1
   /** The real folder the items' files are in. Missing on older state, and once it was left. */
   root?: string
+  /** The id in the folder's own mark (folder.ts readFolderMark). Missing until one was written. */
+  mark?: string
   /** The highest log seq applied; a log head below it is a rollback. */
   cursor: number
   hlc?: SyncHlc
@@ -104,6 +106,7 @@ export function readPiSyncState(path: string): PiSyncState {
  */
 export function leaveFolder(state: PiSyncState): void {
   delete state.root
+  delete state.mark
   for (const item of Object.values(state.items)) {
     delete item.path
     delete item.sha256

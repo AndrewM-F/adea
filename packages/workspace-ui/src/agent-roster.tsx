@@ -484,6 +484,8 @@ function AgentRosterCard(props: {
           }
         >
           <form
+            // The button that opened it is gone: the topic is typed straight away.
+            ref={(form) => queueMicrotask(() => form.querySelector('input')?.focus())}
             class="flex min-w-0 flex-1 flex-col gap-2"
             onSubmit={async (event) => {
               event.preventDefault()
@@ -510,7 +512,6 @@ function AgentRosterCard(props: {
               name="topic"
               maxlength={120}
               required
-              autofocus
               aria-label={`Topic for ${agent().name}`}
               placeholder={`Topic for ${agent().name}`}
             />
@@ -530,9 +531,15 @@ function AgentRosterCard(props: {
                 type="button"
                 variant="ghost"
                 disabled={starting()}
-                onClick={() => {
+                onClick={(event) => {
+                  const card = event.currentTarget.closest('[data-agent-card]')
                   setNaming(false)
                   setStartError(null)
+                  queueMicrotask(() =>
+                    card
+                      ?.querySelector<HTMLElement>('button[aria-label^="New conversation with"]')
+                      ?.focus()
+                  )
                 }}
               >
                 Cancel
@@ -556,7 +563,14 @@ export function AgentRoster(props: Props) {
   const [importing, setImporting] = createSignal(false)
   const models = untrack(() => props.models)
   const modelSetup = models && useModelSetup(models.client, () => models.workspaceId)
-  const setup = createMemo(() => (props.setup ? createAgentSetupService(props.setup) : undefined))
+  const setup = createMemo(() =>
+    props.setup
+      ? createAgentSetupService({
+          ...props.setup,
+          ...(props.profile ? { profile: props.profile } : {}),
+        })
+      : undefined
+  )
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
   const [error, setError] = createSignal<string | null>(null)
@@ -768,12 +782,14 @@ export function AgentRoster(props: Props) {
               try {
                 await props.onUpdate(target, input, onSaved)
                 if (opening === customizeOpening) closeCustomize()
+                return true
               } catch (cause) {
                 if (opening === customizeOpening) setError(agentProfileActionNotice(cause))
                 else
                   notifyError(`${target.name} wasn’t saved. Open it and try again.`, {
                     key: 'agent-customize-error',
                   })
+                return false
               }
             }}
             onSave={props.onUpdate}
@@ -832,6 +848,12 @@ function filled(form: HTMLFormElement, name: 'name' | 'topic'): boolean {
   return false
 }
 
+/** Keeps the image picked in Customize, once the save it belongs to went through. */
+function keepImage(agentId: string, picked: string | null) {
+  if (picked !== null && !setAgentAvatar(agentId, picked))
+    notifyError('Couldn’t keep the image change on this device.', { key: 'agent-image-error' })
+}
+
 function AgentCustomizationForm(props: {
   agent: AgentSummary
   busy: boolean
@@ -840,11 +862,12 @@ function AgentCustomizationForm(props: {
   manage?: ModelProfileManager
   onArchive: (agent: AgentSummary) => Promise<void>
   onCancel: () => void
+  /** Answers whether it was saved. */
   onSubmit: (
     agent: AgentSummary,
     input: AgentCustomizationInput,
     onSaved: (agent: AgentSummary) => void
-  ) => Promise<void>
+  ) => Promise<boolean>
   /** Saves without closing, for a change that comes before another step. */
   onSave: Props['onUpdate']
   projects: readonly ProjectSummary[]
@@ -874,8 +897,10 @@ function AgentCustomizationForm(props: {
     enablingNow = true
     setEnabling(true)
     const agent = props.agent
+    const picked = image()
     try {
       const revision = (await props.onSave(saved, input, keepSaved)) ?? saved.revision
+      keepImage(agent.id, picked)
       saved = {
         ...saved,
         name: input.name.trim(),
@@ -896,7 +921,7 @@ function AgentCustomizationForm(props: {
     }
     try {
       await service.enable(saved)
-      notifySuccess(`${agent.name} is on`, { key: 'agent-setup-enable' })
+      notifySuccess(`${saved.name} is on`, { key: 'agent-setup-enable' })
       props.onEnabled?.(agent)
     } catch {
       notifyError('Couldn’t enable this agent. Try again.', {
@@ -954,9 +979,6 @@ function AgentCustomizationForm(props: {
     const keep =
       typeof chosen.modelProfileId === 'string' ||
       chosen.value === selectedAgentProfileOption(props.profiles, saved.profile).value
-    const picked = image()
-    if (picked !== null && !setAgentAvatar(props.agent.id, picked))
-      notifyError('Couldn’t keep the image change on this device.', { key: 'agent-image-error' })
     return {
       avatarRef: props.agent.avatarRef ?? null,
       characterRef: String(form.get('characterRef') ?? '').trim() || null,
@@ -980,7 +1002,12 @@ function AgentCustomizationForm(props: {
         onSubmit={(event) => {
           event.preventDefault()
           const input = submitted(event.currentTarget)
-          if (input) void props.onSubmit(saved, input, keepSaved)
+          if (!input) return
+          const agentId = props.agent.id
+          const picked = image()
+          void props.onSubmit(saved, input, keepSaved).then((done) => {
+            if (done) keepImage(agentId, picked)
+          })
         }}
       >
         <div class="flex flex-wrap items-center gap-3" data-slot="agent-image-setting">

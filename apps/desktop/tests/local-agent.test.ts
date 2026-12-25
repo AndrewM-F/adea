@@ -860,12 +860,17 @@ describe('the local agent routes', () => {
       )
     const first = await post({ fundingSource: 'byo_api' })
     expect(first.status).toBe(201)
+    // In Adea's words, by which the composer knows that the message did arrive.
+    const conflict = {
+      code: 'conversation_conflict',
+      message: 'Lead turn model selection conflict',
+    }
     const changed = await post({ fundingSource: 'hq_managed' })
     expect(changed.status).toBe(409)
-    expect(changed.body).toEqual({ code: 'conversation_conflict' })
+    expect(changed.body).toEqual(conflict)
     const omitted = await post()
     expect(omitted.status).toBe(409)
-    expect(omitted.body).toEqual({ code: 'conversation_conflict' })
+    expect(omitted.body).toEqual(conflict)
     // A malformed payer is refused before the retained receipt is consulted.
     const malformed = await post({ fundingSource: 'card' })
     expect(malformed.status).toBe(400)
@@ -936,6 +941,32 @@ describe('the local agent routes', () => {
     expect(second.body.message.id).toBe(first.body.message.id)
     const listed = await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)
     expect(listed.body.messages).toHaveLength(1)
+  })
+
+  test('a key used again for another text is a conflict, not the first message', async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const { channel } = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body
+    const post = async (messageId: string, text: string) =>
+      call(
+        local,
+        'POST',
+        `/channels/${channel.id}/messages`,
+        { messageId, bodySealed: await local.content.seal(messageId, 'body', text) },
+        { 'idempotency-key': 'same' }
+      )
+    expect((await post('one', 'first')).status).toBe(201)
+    // A reloaded window seals the same text again under a new id: still the same message.
+    expect(await post('two', 'first')).toMatchObject({
+      status: 200,
+      body: { message: { id: 'one' } },
+    })
+    expect(await post('three', 'second')).toMatchObject({
+      status: 409,
+      body: { code: 'conversation_conflict' },
+    })
   })
 
   test('a send that stops half way keeps neither the message nor its turn, and a retry sends both', async () => {
@@ -1499,6 +1530,41 @@ describe('turns on a directly paired machine', () => {
     const status = store.leadTurn('turn-1')!.status as any
     expect(status.reasonCode).not.toBe('PUBLICATION_WITHHELD')
     expect(status.publishedMessageId).toBe(kept[0].id)
+  })
+
+  test('an answer that could not be saved is read again, not withheld', async () => {
+    const dataDir = tempDir()
+    const local = agent(dataDir)
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const { channel } = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body
+    await call(local, 'POST', `/channels/${channel.id}/messages`, {
+      messageId: 'turn-1',
+      bodySealed: await local.content.seal('turn-1', 'prompt', 'go'),
+      leadTurn: true,
+    })
+    const sealed = await local.content.sealField('turn-1', 'answer', 'done')
+    const answers = [
+      answerOf('pi-durable.lead.status', 200, {
+        data: { status: { state: 'completed', result: { output: { sealed } } } },
+      }),
+    ]
+    const read = () => call(local, 'POST', '/lead-turns/turn-1/relay/status', { answers })
+    const file = new Database(localAgentStorePath(dataDir))
+    file.exec(
+      "CREATE TRIGGER full BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    )
+    await expect(read()).rejects.toThrow('disk full')
+    // The turn is not over for the app: whatever follows it reads it again.
+    expect((await call(local, 'GET', '/lead-turns/turn-1')).body.leadTurn.state).toBe('blocked')
+    file.exec('DROP TRIGGER full')
+    file.close()
+    const { leadTurn } = (await read()).body
+    expect(leadTurn).toMatchObject({ state: 'completed', availability: 'available' })
+    const listed = await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)
+    const kept = listed.body.messages.find(({ id }: any) => id === leadTurn.publishedMessageId)
+    expect(await local.content.open(kept.bodySealed)).toBe('done')
   })
 
   test('a chosen machine that is unavailable never runs anything on this machine', async () => {

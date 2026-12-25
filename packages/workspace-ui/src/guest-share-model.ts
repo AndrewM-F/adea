@@ -18,6 +18,8 @@ import {
 } from '@adea-ai/api-client/guest-shares'
 import type { AgentSummary, OpenedMessage } from '@adea-ai/types'
 
+import { createRetainedCommands } from './retained-command'
+
 type Relay = Pick<AgentHqApiClient, 'relayJson'>
 
 /** A message the owner can choose to show: only ones this window can read, with text. */
@@ -179,6 +181,20 @@ export class GuestShareRefused extends Error {
   }
 }
 
+type CreatedShare = Readonly<{ share: ApiGuestShare; token: string; linkOrigin?: unknown }>
+
+/**
+ * One request for a link: its key, the snapshot sealed under it and the request's own key. The same
+ * three go out again when the answer was lost, so the relay answers the link it made; `sent` says
+ * that they went out before.
+ */
+type ShareCommand = { key: string; requestKey: string; sealed?: string; sent?: true }
+const newShareCommand = (): ShareCommand => ({
+  key: newGuestShareSecret(),
+  requestKey: newGuestShareSecret(),
+})
+const retainedShare = createRetainedCommands(newShareCommand)
+
 /**
  * Seals the snapshot, creates the share and answers the link: shown once, never stored. A snapshot
  * that seals past the relay's bound is refused here, before anything is sent.
@@ -195,21 +211,34 @@ export async function createGuestShare(
     keys?: ReturnType<typeof guestShareKeys>
   }>
 ): Promise<Readonly<{ share: ApiGuestShare; link: string }>> {
-  const key = newGuestShareSecret()
-  const sealed = await sealGuestText(key, 'snapshot', JSON.stringify(input.snapshot))
-  if (sealed.length > GUEST_SNAPSHOT_MAX_SEALED) throw new GuestShareRefused('too_large')
-  let created: { share: ApiGuestShare; token: string; linkOrigin?: unknown }
+  const path = sharesPath(input.workspaceId, input.channelId)
+  const send = async (command: ShareCommand) => {
+    command.sealed ??= await sealGuestText(command.key, 'snapshot', JSON.stringify(input.snapshot))
+    if (command.sealed.length > GUEST_SNAPSHOT_MAX_SEALED) throw new GuestShareRefused('too_large')
+    command.sent = true
+    const created = await client.relayJson<CreatedShare>(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'idempotency-key': command.requestKey },
+      body: JSON.stringify({
+        sealed: command.sealed,
+        lifetime: input.lifetime,
+        allowFeedback: input.allowFeedback,
+      }),
+    })
+    return { created, key: command.key }
+  }
+  let made: Readonly<{ created: CreatedShare; key: string }>
   try {
-    created = await client.relayJson<{ share: ApiGuestShare; token: string; linkOrigin?: unknown }>(
-      sharesPath(input.workspaceId, input.channelId),
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          sealed,
-          lifetime: input.lifetime,
-          allowFeedback: input.allowFeedback,
-        }),
+    made = await retainedShare(
+      path,
+      [input.snapshot, input.lifetime, input.allowFeedback],
+      async (command) => {
+        const again = command.sent === true
+        const first = await send(command)
+        // The one made before was revoked or ran out since, so this asks for a new one.
+        return again && !isLiveGuestShare(first.created.share, Date.now())
+          ? send(newShareCommand())
+          : first
       }
     )
   } catch (error) {
@@ -226,6 +255,7 @@ export async function createGuestShare(
     }
     throw error
   }
+  const { created, key } = made
   const { share, token } = created
   ;(input.keys ?? guestShareKeys()).set(share.id, key, {
     channelId: input.channelId,

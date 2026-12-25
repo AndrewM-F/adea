@@ -384,6 +384,8 @@ export function recordLocalLeadJobTasks(
     const existing = store.taskByKey(scope.workspaceId, key)
     const stamp = scope.now()
     if (!existing) {
+      // Its record is damaged: the job goes on without its task, and what is left of it stays.
+      if (store.taskKeyTaken(scope.workspaceId, key)) continue
       const title = leadJobTitle(job)
       store.insertTask(
         {

@@ -267,15 +267,18 @@ export function queryKeysForEvent(
 }
 
 /**
- * Refreshes what an agent's new message changes in a conversation this machine keeps, which has no
- * event stream: the same reads a `message.created` event asks for, that conversation's unread
- * state alone among them.
+ * Refreshes what a new message changes in a conversation this machine keeps, which has no event
+ * stream: the same reads a `message.created` event asks for, that conversation's unread state alone
+ * among them, and the list when the conversation was begun in another window and is not in it.
  */
 export async function refreshLocalConversation(
   queryClient: QueryClient,
   workspaceId: string,
   channelId: string
 ): Promise<void> {
+  const listKey = channelQueryKeys.list(workspaceId)
+  const list = queryClient.getQueryData<readonly { id: string }[]>(listKey)
+  const begun = list && !list.some(({ id }) => id === channelId)
   const keys = queryKeysForEvent(
     workspaceId,
     'message.created',
@@ -284,6 +287,7 @@ export async function refreshLocalConversation(
     // Adea's account summary and inbox hold nothing of a conversation kept on this machine.
   ).filter(([root]) => root !== accountQueryKeys.summary[0])
   await Promise.all([
+    begun ? invalidateChanged(queryClient, { queryKey: listKey }) : undefined,
     ...keys.map((queryKey) => invalidateChanged(queryClient, { queryKey })),
     patchChangedReadState(queryClient, workspaceId, [channelId]).then((patched) =>
       patched

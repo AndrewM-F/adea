@@ -97,7 +97,10 @@ export function ArtifactDetail(props: {
             <FileText aria-hidden="true" class="size-8 text-primary" />
             <p>{props.artifact.mediaType}</p>
             <p>{artifactAttachment(props.artifact).statusLabel ?? 'Available'}</p>
-            <p>{props.artifact.sizeBytes.toLocaleString()} bytes</p>
+            <p>
+              {props.artifact.sizeBytes.toLocaleString()}{' '}
+              {props.artifact.sizeBytes === 1 ? 'byte' : 'bytes'}
+            </p>
             <Show when={props.artifact.taskId}>
               {(taskId) => (
                 <Button type="button" onClick={() => props.openTask(taskId())}>

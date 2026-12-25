@@ -57,6 +57,25 @@ describe('a store that cannot be opened', () => {
       expect(lines).toHaveLength(1)
     })
 
+  test('where a damaged one was kept is told once', () => {
+    const local = (path: string) =>
+      createDeviceLocalAgent({
+        dataDir: join(path, '..'),
+        storePath: path,
+        credentialStore: createInMemoryVaultKeyStore(),
+        host: () => undefined,
+      })
+    expect(local(storePath()).takeKeptStore()).toBeUndefined()
+    const path = storePath()
+    writeFileSync(path, 'not a database at all')
+
+    const damaged = local(path)
+    const kept = damaged.takeKeptStore()!
+    expect(readFileSync(kept, 'utf8')).toBe('not a database at all')
+    expect(damaged.takeKeptStore()).toBeUndefined()
+    expect(local(path).takeKeptStore()).toBeUndefined()
+  })
+
   test('one that is only locked or out of reach is not replaced', () => {
     const path = storePath()
     mkdirSync(path)

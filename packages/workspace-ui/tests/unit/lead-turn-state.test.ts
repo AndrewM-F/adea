@@ -87,6 +87,7 @@ function fixture(
     ['channel', 'Unsent independent draft'],
     ['other-topic', 'Other draft'],
   ])
+  const notices: string[] = []
   const overrides: Partial<LeadTurnPort> = {}
   const port: LeadTurnPort = {
     latest: async (...args) => {
@@ -126,7 +127,9 @@ function fixture(
     scope: () => scope,
     port,
     now: () => currentTime,
-    changed: () => {},
+    changed: ({ notice }) => {
+      if (notice) notices.push(notice)
+    },
     ...(deadlines ? { deadlines } : {}),
   })
   controller.reset(initial)
@@ -135,6 +138,7 @@ function fixture(
     overrides,
     calls,
     cursors,
+    notices,
     drafts,
     advanceTime: (time: number) => {
       currentTime = time
@@ -802,7 +806,7 @@ test('failed cancellation preserves observed runtime state and cannot claim comp
   }
   await h.controller.cancel()
   expect(h.controller.view.turn?.state).toBe('running')
-  expect(h.controller.view.notice).toContain('unavailable')
+  expect(h.controller.view.notice).toBe('Couldn’t stop this turn. Try again.')
   expect([...h.drafts]).toEqual([
     ['channel', 'Unsent independent draft'],
     ['other-topic', 'Other draft'],
@@ -942,13 +946,13 @@ test("a lead profile the machine can't run reads as that state on prepare and st
   expect(ready.calls).toEqual(['funding', 'start'])
   expect(ready.controller.view.notice).toBe(notice)
 
-  // Any other failure keeps the generic notice.
+  // Any other failure says the start failed: there is no draft to speak of.
   const other = fixture()
   other.overrides.start = async () => {
     throw new Error('RUNTIME_UNAVAILABLE')
   }
   await other.controller.start(funded())
-  expect(other.controller.view.notice).toBe('Status unavailable. Draft kept.')
+  expect(other.controller.view.notice).toBe('Couldn’t start this turn. Try again.')
 })
 
 test('a step from another machine reads as the machine-mismatch state, naming the bound machine', async () => {
@@ -1670,7 +1674,7 @@ test('a poll in flight does not wipe that a stop failed', async () => {
   await h.controller.cancel()
   poll.resolve({ leadTurn: running() })
   await refreshing
-  expect(h.controller.view.notice).toBe(LEAD_TURN_READ_FAILED_COPY)
+  expect(h.controller.view.notice).toBe('Couldn’t stop this turn. Try again.')
 })
 
 const unanswered = () => new Promise<never>(() => undefined)
@@ -1687,7 +1691,7 @@ test('a stop or start whose machine never answers lets go of the turn', async ()
     starting.overrides[step] = unanswered
     await starting.controller.start(funded())
     expect(starting.controller.view.busy).toBe(false)
-    expect(starting.controller.view.notice).toBe(LEAD_TURN_READ_FAILED_COPY)
+    expect(starting.controller.view.notice).toBe('Couldn’t start this turn. Try again.')
   }
 })
 
@@ -1704,8 +1708,51 @@ test('a start whose answer was lost reads whether the turn began', async () => {
   })
   await h.controller.start(funded())
   expect(h.controller.view.turn?.state).toBe('running')
-  expect(h.controller.view.notice).toBeNull()
+  // Nor did it say, before that read, that the turn did not start.
+  expect(h.notices).toEqual([])
   expect(h.controller.lastStart).toMatchObject({ step: 'start', code: 'RELAY_DISPATCH_TIMEOUT' })
+})
+
+test('a start whose answer was lost, and that cannot be read either, does not say it failed', async () => {
+  const h = fixture()
+  let offline = false
+  h.overrides.start = async () => {
+    offline = true
+    throw new TypeError('Failed to fetch')
+  }
+  h.overrides.status = async () => {
+    if (offline) throw new TypeError('Failed to fetch')
+    return { leadTurn: running() }
+  }
+  h.overrides.progress = async (_scope, _intentId, cursor) => ({
+    leadTurn: running(),
+    events: [],
+    nextSequence: cursor,
+  })
+  await h.controller.start(funded())
+  // It may be running: only its status is unknown, and it is read again (lead-turn-controls).
+  expect(h.notices).not.toContain('Couldn’t start this turn. Try again.')
+  expect(h.controller.view.notice).toBe(LEAD_TURN_READ_FAILED_COPY)
+  offline = false
+  await h.controller.refresh()
+  expect(h.controller.view.turn?.state).toBe('running')
+  expect(h.controller.view.notice).toBeNull()
+})
+
+test('a start that never reached the machine can be started again', async () => {
+  const h = fixture()
+  h.overrides.start = async () => {
+    throw new Error('Failed to fetch')
+  }
+  await h.controller.start(funded())
+  expect(h.controller.view.turn?.state).toBe('prepared')
+  expect(h.controller.view.notice).toBe('Couldn’t start this turn. Try again.')
+  // Start and its payer show only with the payer that was read.
+  expect(h.controller.view.funding?.state).toBe('ready')
+  h.overrides.start = async () => ({ leadTurn: running() })
+  await h.controller.start(funded())
+  expect(h.controller.view.turn?.state).toBe('running')
+  expect(h.controller.view.notice).toBeNull()
 })
 
 test('a queued turn keeps saying it is queued while it is re-read', async () => {
@@ -1781,6 +1828,34 @@ test('the polls of a running turn read its payer every 30 s, and every other rea
   await read(scope, binding, 'dsp_4')
   await read(scope, binding, 'dsp_4')
   expect(reads).toBe(9)
+})
+
+test('a stop that did not go through says so, not that a draft was kept', async () => {
+  const h = fixture(running())
+  h.overrides.cancel = async () => {
+    throw new TypeError('Failed to fetch')
+  }
+  await h.controller.cancel()
+  expect(h.controller.view.notice).toBe('Couldn’t stop this turn. Try again.')
+  // The next poll finds it still running: what was asked still did not happen.
+  h.overrides.status = async () => ({ leadTurn: running() })
+  h.overrides.progress = async (_scope, _intentId, cursor) => ({
+    leadTurn: running(),
+    events: [],
+    nextSequence: cursor,
+  })
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBe('Couldn’t stop this turn. Try again.')
+  // The stop had arrived after all.
+  const cancelling = { ...running(), state: 'cancelling' as const }
+  h.overrides.status = async () => ({ leadTurn: cancelling })
+  h.overrides.progress = async (_scope, _intentId, cursor) => ({
+    leadTurn: cancelling,
+    events: [],
+    nextSequence: cursor,
+  })
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBeNull()
 })
 
 test('a finished turn is re-read for a short while when its answer is not in the chat yet', () => {

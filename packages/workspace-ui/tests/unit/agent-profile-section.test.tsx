@@ -339,3 +339,47 @@ test('a skill that was uninstalled can still be turned off', async () => {
   // Still listed, so it can be put back before the save.
   expect(toggle()).not.toBeNull()
 })
+
+const last = () => document.querySelector<HTMLInputElement>('[aria-label="Skill 24 on for Ada"]')
+
+test('one skill too many is refused in words, and the rest can still be saved', async () => {
+  const skills = Array.from({ length: 25 }, (_, index) => ({
+    id: `s-${index}`,
+    name: `Skill ${index}`,
+    state: 'ready' as const,
+  }))
+  const start = viewAt(1, null)
+  const previews: ApiAgentProfileDraft[] = []
+  const inner = profileService()
+  mountSection({
+    ...inner,
+    read: async () => ({
+      ...start,
+      settings: {
+        ...start.settings,
+        skills: skills.slice(0, 24).map(({ id, name }) => ({ id, name, digest: 'd' })),
+      },
+      options: { ...start.options, skills },
+    }),
+    preview: async (agentId, draft) => {
+      previews.push(draft)
+      // What the host does with more than it keeps.
+      if (draft.skillIds.length > 24) throw new Error('invalid_request')
+      return inner.preview(agentId, draft)
+    },
+  })
+  await until(() => button('Manage') !== undefined, 'the skills')
+  button('Manage')!.click()
+  await until(() => last() !== null, 'the list')
+  last()!.click()
+  await until(() => recordedTitles().length > 0, 'the refusal')
+  expect(recordedTitles()).toEqual(['Ada can have up to 24 skills on.'])
+  expect(last()!.checked).toBe(false)
+  expect(previews).toEqual([])
+  // With one off there is room for it.
+  document.querySelector<HTMLInputElement>('[aria-label="Skill 0 on for Ada"]')!.click()
+  await until(() => last()?.checked === false, 'still off')
+  last()!.click()
+  await until(() => previews.at(-1)?.skillIds.includes('s-24') ?? false, 'previewed')
+  expect(previews.at(-1)!.skillIds).toHaveLength(24)
+})

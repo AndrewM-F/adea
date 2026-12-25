@@ -130,6 +130,7 @@ import {
   type DevRuntimeStatus,
   type LocalDataProblem,
 } from '../dev-runtime/channel/identity-commands'
+import { createFullDiskRetry } from '../dev-runtime/full-disk-retry'
 import {
   createChannelAuthority,
   INTERNAL_DISPATCH_MARKER,
@@ -987,6 +988,13 @@ if (bootCredentialStore.degraded) {
 let host: Partial<DevRuntimeHost> | undefined
 // Set when the host could not read its own stores; the window names it.
 let runtimeDataProblem: LocalDataProblem | undefined
+const fullDiskRetry = createFullDiskRetry({
+  directory: join(DATA_DIR, 'dev-runtime'),
+  compose: () => {
+    recomposeHost()
+    if (host) queueBootSteps()
+  },
+})
 let workspaceCleanup: WorkspaceCleanup | undefined
 let notificationPublisher: RunNotificationPublisher | undefined
 
@@ -1313,7 +1321,7 @@ const nativeActivity = createNativeActivityDestination({
 function signedInCloud() {
   const session = loadDesktopSession()
   if (!session) return undefined
-  return async (method: string, path: string, body?: unknown) => {
+  return async (method: string, path: string, body?: unknown, requestKey?: string) => {
     const response = await fetch(`${CLOUD_ORIGIN}${path}`, {
       method,
       headers: {
@@ -1323,6 +1331,7 @@ function signedInCloud() {
         'x-adea-client': 'desktop',
         'x-adea-desktop-session': session.sessionId,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(requestKey === undefined ? {} : { 'idempotency-key': requestKey }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
@@ -1860,6 +1869,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   },
   selfRelaySessions,
   piSpend: { alert: () => piDevice?.spendAlert() },
+  keptChats: () => localAgent?.takeKeptStore(),
   ...(agentOwner === 'roam' ? {} : { cortana: cortanaAddOn }),
   appPackages: agentOwner === 'roam' ? undefined : appPackages,
   updates,
@@ -1957,16 +1967,22 @@ const identityCommands = createIdentityCommandSurface({
   },
   // A host that could not compose says so with a fixed reason; the renderer shows a typed
   // unavailable state instead of a runtime that looks ready and refuses every command.
-  runtimeStatus: (): DevRuntimeStatus =>
-    agentOwner !== 'roam' && host
+  runtimeStatus: (): DevRuntimeStatus => {
+    fullDiskRetry.retry()
+    return agentOwner !== 'roam' && host
       ? { status: 'ready' }
       : runtimeDataProblem
-        ? { status: 'unavailable', reason: runtimeDataProblem }
+        ? {
+            status: 'unavailable',
+            reason: runtimeDataProblem,
+            ...(fullDiskRetry.waiting() ? { retrying: true } : {}),
+          }
         : {
             status: 'unavailable',
             reason: 'credential_store_unavailable',
             ...(bootCredentialStore.problem ? { keyringProblem: bootCredentialStore.problem } : {}),
-          },
+          }
+  },
 })
 async function invoke(
   cmd: string,
@@ -2350,6 +2366,7 @@ function composeHost(scope = identity.currentScope()): {
     // and the window says so. Any other composition failure is a real fault
     // and still fails loudly.
     runtimeDataProblem = localDataProblem(error)
+    fullDiskRetry.ended(error)
     if (runtimeDataProblem) {
       shellLog(
         `desktop shell: the Dev Runtime host is unavailable (${error instanceof Error ? error.message : runtimeDataProblem})`
@@ -2362,6 +2379,7 @@ function composeHost(scope = identity.currentScope()): {
     )
     return { host: undefined, notifications }
   }
+  fullDiskRetry.ended()
   composedHost = nextHost
   notifications.seed()
   return { host: nextHost, notifications }

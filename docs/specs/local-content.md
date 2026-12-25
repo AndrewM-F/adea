@@ -41,11 +41,13 @@ a cross-process lock or a crash-atomic storage transaction: each file write is
 atomic on its own (temporary file, fsync, then rename, or a hard link for a new
 sealed file), so a crash leaves the previous or the new `index.json` and
 ciphertext, never a truncated one, but a create, update or delete can still stop
-between its ciphertext and index writes. A delete removes the ciphertext first, so one that
-stopped can be repeated. Temporary files a killed save left are removed at a start once an
+between its ciphertext and index writes. A delete removes the ciphertext first; the next start
+drops the record of one that stopped there. Temporary files a killed save left are removed at a start once an
 hour old, and by a workspace data cleanup at once. A malformed `index.json` is logged by
 name and moved aside as `index.json.corrupt-<time>` instead of being silently
-treated as empty and then overwritten. An `index.json` that cannot be read refuses
+treated as empty and then overwritten. The records still whole in the kept copy are used
+again when their ciphertext is there. A sealed file does not name its workspace, so one
+whose record is lost stays on disk and is shown to no workspace. An `index.json` that cannot be read refuses
 every operation, so no write replaces the records it holds. Create refuses an existing
 content ID rather than replacing it; an existing orphaned ciphertext file also
 blocks creation. A create whose index write fails removes its own ciphertext, so
@@ -805,6 +807,23 @@ stays, and is sent beside the version that arrived. A change is sent as based on
 the version its file came from (`made` in the state file) while a newer version
 is known but not in the folder yet, for example after a failed download: the
 version nobody on this machine saw is then kept as a conflict, never replaced.
+
+The synced folder carries a mark: a random id in `.adea-sync-folder/.adea-sync-id`,
+kept in the state file too. No scan enters that directory, so it is never synced,
+listed or carried by a folder bundle. A folder without the mark and with recorded
+files missing is the empty place of a drive that is not connected, or a network
+drive that lists nothing: the round fails with `SYNC_FOLDER_MISSING`, the status is
+`folder_missing`, and nothing is written there, sent or read as deleted. The mark is
+checked when a round starts, after the pull, after the folder was listed, and before
+and after files are put in place, so a drive pulled out during a round stops it too;
+the next round goes on from the state saved before that. A folder that is not there
+at all pauses the same way when it was on another drive than what is left of its
+path; one the person deleted is filled again at the next start.
+A person who deletes every file leaves the mark, so that stays a delete everywhere.
+A mark removed while all the files are there is made again. Without a known mark (the
+first start after an update, or a folder that cannot be written to), sync pauses when
+every recorded file is gone, and no mark is written there. Choosing the same folder
+again in Settings while it is missing fills it from the log and deletes nothing.
 
 Resource limits are in `PI_RECONCILE_LIMITS`: one traversal at a time, one open
 directory handle with a 32-entry buffer, a yield every 128 entries, and a hard

@@ -113,10 +113,6 @@ async function mockWorkspace(page: Page) {
   await page.route(`${base}/channels/*/guest-shares`, (route) =>
     route.fulfill(json({ shares: [] }))
   )
-  // An older server, which has no batched read: the machine picker then asks the routes below.
-  await page.route(`${base}/relay/machines`, (route) =>
-    route.fulfill({ contentType: 'text/html', body: '' })
-  )
   // Its main machine is paired, so a browser it has not approved can ask it.
   await page.route(`${base}/runtime-nodes`, (route) =>
     route.fulfill(json({ nodes: [{ pairingState: 'paired' }] }))
@@ -842,6 +838,101 @@ test.describe('agents', () => {
     expect(JSON.stringify(sent)).not.toContain('backup run')
   })
 
+  for (const [cut, title] of [
+    [false, 'leaving while a new conversation is made stays where you went, and still sends'],
+    [true, 'a first message left behind is kept when the network goes before it is sent'],
+  ] as const)
+    test(title, async ({ page, consoleGuard }) => {
+      consoleGuard.expect({
+        why: 'the workspace mock aborts the event stream; the page reads conversations by request',
+        message: /^Failed to load resource/,
+      })
+      consoleGuard.expect({
+        why: 'the fixture machine is offline, so it answers no model command',
+        status: 409,
+        url: /\/runtime-nodes\/[^/]+\/relay$/,
+      })
+      await mockWorkspace(page)
+      const base = `**/api/v1/workspaces/${workspace.id}`
+      await page.route(`${base}/agents`, (route) =>
+        route.fulfill(json([agent('agent-scout', 'Scout')]))
+      )
+      await page.route(`${base}/runtime-nodes/*/relay`, (route) =>
+        route.fulfill({ ...json({ code: 'RELAY_DEVICE_OFFLINE', queued: false }), status: 409 })
+      )
+      const topic = {
+        ...channel('chn-new', 'Scout', 'direct_agent', timestamp),
+        agentId: 'agent-scout',
+      }
+      const answer = Promise.withResolvers<void>()
+      let made = 0
+      await page.route(channelList, async (route) => {
+        if (route.request().method() !== 'POST') return route.fulfill(json(made ? [topic] : []))
+        made += 1
+        await answer.promise
+        if (cut) online = false
+        return route.fulfill(json({ channel: topic, participants: [] }))
+      })
+      await page.route(`${base}/read-state/channels/chn-new`, (route) =>
+        route.fulfill(json({ readState: [] }))
+      )
+      let sent = 0
+      let online = true
+      await page.route(`${base}/channels/chn-new/messages**`, (route) => {
+        if (route.request().method() !== 'POST') return route.fulfill(json({ messages: [] }))
+        const incoming = route.request().postDataJSON()
+        sent += 1
+        return route.fulfill(
+          json({
+            message: {
+              id: incoming.messageId,
+              bodySealed: incoming.bodySealed,
+              workspaceId: workspace.id,
+              channelId: 'chn-new',
+              sender: { kind: 'user', userId },
+              createdAt: timestamp,
+              updatedAt: timestamp,
+              sequence: 1,
+              version: 1,
+              mentions: [],
+              artifactIds: [],
+              deleted: false,
+            },
+          })
+        )
+      })
+      let tried = 0
+      await page.route('**/api/**', (route) => {
+        const { method, url } = { method: route.request().method(), url: route.request().url() }
+        if (method === 'POST' && url.includes('/chn-new/messages')) tried += 1
+        return online ? route.fallback() : route.abort('internetdisconnected')
+      })
+      await approved(page)
+      await open(page, '/agents/new')
+      const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
+      await composer.fill('Look at the first backup run')
+      await composer.press('Enter')
+      await expect.poll(() => made).toBe(1)
+      await page.evaluate(() => window.remoteOpen!('/connections'))
+      const elsewhere = page.getByRole('heading', { name: 'Connections', level: 1 })
+      await expect(elsewhere).toBeVisible()
+      answer.resolve()
+      if (cut) {
+        // Octy is closed and opened again: the message waited here, not in the page.
+        await expect.poll(() => tried).toBe(1)
+        await expect(elsewhere).toBeVisible()
+        await page.waitForTimeout(500)
+        await expect(page.getByText('Not sent. Your draft is kept.')).toHaveCount(0)
+        online = true
+        await open(page, `/agents/${workspace.id}/chn-new`)
+        await expect(page.getByRole('heading', { name: 'Scout', level: 1 })).toBeVisible()
+        await expect.poll(() => sent, { timeout: 15_000 }).toBe(1)
+        return
+      }
+      await expect.poll(() => sent).toBe(1)
+      await expect(elsewhere).toBeVisible()
+    })
+
   for (const [cutAt, title] of [
     ['sending', 'a first message cut off by the network waits with the ones after it'],
     ['opening', 'a first message is kept when the network goes before its conversation opens'],
@@ -977,6 +1068,48 @@ test.describe('agents', () => {
     await composer.fill('Still here')
     await expect(composer).toHaveValue('Still here')
   })
+
+  for (const [kept, title] of [
+    [false, 'a conversation that could not load without a network opens once it is back'],
+    [true, 'a conversation made elsewhere is not called deleted while the network is gone'],
+  ] as const)
+    test(title, async ({ page, consoleGuard }) => {
+      consoleGuard.expect({
+        why: 'the network is cut, and the workspace mock aborts the event stream',
+        message: /^Failed to load resource/,
+      })
+      await mockWorkspace(page)
+      await approved(page)
+      const conversations = [channel('chn-launch', 'Launch plan', 'project', timestamp)]
+      await page.route(channelList, (route) => route.fulfill(json(conversations)))
+      let online = kept
+      await page.route('**/api/**', (route) =>
+        online ? route.fallback() : route.abort('internetdisconnected')
+      )
+      const listed: string[] = []
+      page.on('request', (request) => {
+        const url = new URL(request.url())
+        if (online && channelList(url)) listed.push(url.search)
+      })
+      const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
+      await open(page, `/agents/${workspace.id}/${kept ? 'chn-launch' : 'chn-new'}`)
+      if (kept) {
+        await expect(composer).toBeVisible()
+        online = false
+        await page.evaluate((id) => window.remoteOpen!(`/agents/${id}/chn-new`), workspace.id)
+      }
+      await expect(page.getByText("Can't load this conversation")).toBeVisible()
+      await expect(page.getByText('It may have been deleted.')).toHaveCount(0)
+
+      conversations.push(channel('chn-new', 'Brand new', 'project', timestamp))
+      listed.length = 0
+      online = true
+      await page.evaluate(() => window.dispatchEvent(new Event('online')))
+      await expect(page.getByRole('heading', { name: 'Brand new', level: 1 })).toBeVisible()
+      await expect(composer).toBeVisible()
+      // Coming back reads the conversation's list once, however many wait for it.
+      expect(listed.filter((search) => search.includes('limit'))).toHaveLength(1)
+    })
 
   test('a conversation is saved as a file and shared with a guest', async ({
     page,

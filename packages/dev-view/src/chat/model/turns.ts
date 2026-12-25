@@ -278,6 +278,8 @@ type ResultState = {
    * the whole command would drop admissible chunks of the other streams.
    */
   lastSequence: Map<string, bigint>
+  /** Streams whose newest chunk ended in CR: a LF opening the next one ends the same line. */
+  openReturns: Set<string>
   streams: Set<string>
   /** The newest event folded in; the parsed output is cached on it. */
   last: object
@@ -522,6 +524,7 @@ function foldChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnProjection
         result,
         raw: chunk.replace(/\r\n?/g, '\n').slice(0, TERMINAL_RAW_LIMIT),
         lastSequence: new Map(chunk === '' ? [] : [[stream, sequence]]),
+        openReturns: new Set(chunk.endsWith('\r') ? [stream] : []),
         streams: new Set(result.type === 'terminal' ? result.streams : []),
         last: item.event ?? item,
       }
@@ -543,8 +546,12 @@ function foldChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnProjection
       const last = known.lastSequence.get(stream)
       if (chunk !== '' && (last === undefined || sequence > last)) {
         known.lastSequence.set(stream, sequence)
+        const rest =
+          known.openReturns.has(stream) && chunk.startsWith('\n') ? chunk.slice(1) : chunk
+        if (chunk.endsWith('\r')) known.openReturns.add(stream)
+        else known.openReturns.delete(stream)
         if (known.raw.length < TERMINAL_RAW_LIMIT)
-          known.raw = (known.raw + chunk.replace(/\r\n?/g, '\n')).slice(0, TERMINAL_RAW_LIMIT)
+          known.raw = (known.raw + rest.replace(/\r\n?/g, '\n')).slice(0, TERMINAL_RAW_LIMIT)
       }
       for (const named of result.streams) known.streams.add(named)
       // The command's own state moves forward only and a finish is final.

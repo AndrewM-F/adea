@@ -8,7 +8,7 @@ import type {
   ApiAgentRunsOn,
 } from '@adea-ai/api-client'
 import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
-import { modelDisplayName } from '@adea-ai/types/model-providers'
+import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 
 export type AgentProfileChoice = Readonly<{ value: string; label: string; detail?: string }>
 
@@ -63,7 +63,7 @@ export function modelChoices(
       .map((model) => ({
         value: modelKey(model),
         label: modelDisplayName(model.providerModel),
-        detail: model.provider,
+        detail: providerName(model.provider),
       })),
   ]
   if (saved && !choices.some((choice) => choice.value === modelKey(saved)))

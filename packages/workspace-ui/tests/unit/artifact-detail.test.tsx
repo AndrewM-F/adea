@@ -123,3 +123,9 @@ test('the details say in words whether the Artifact can be used', () => {
   expect(detailLines({ availability: 'quarantined' })).toContain('Quarantined')
   expect(detailLines({ deletionState: 'deleted' })).toContain('Deleted')
 })
+
+test('the size reads right for a file of one byte', () => {
+  expect(detailLines({ sizeBytes: 1 })).toContain('1 byte')
+  expect(detailLines({ sizeBytes: 0 })).toContain('0 bytes')
+  expect(detailLines({ sizeBytes: 2048 })).toContain('2,048 bytes')
+})

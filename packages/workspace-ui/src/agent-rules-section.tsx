@@ -85,7 +85,7 @@ export function AgentRulesSection(props: {
     try {
       const changed = await change()
       const next = await props.service.list(owner()).catch(() => undefined)
-      if (!alive) return true
+      if (!alive) return changed
       const current = rules()
       if (next) show(next)
       else if (!current) setNotice(LOAD_FAILED)
@@ -95,13 +95,13 @@ export function AgentRulesSection(props: {
             ? current.map((rule) => (rule.ruleId === changed.ruleId ? changed : rule))
             : [...current, changed]
         )
-      return true
+      return changed
     } catch {
       // The rules may have changed elsewhere since they were read: the next try needs the revision
       // they are at now, or it is refused the same way.
       const before = untrack(editing)
       const next = await props.service.list(owner()).catch(() => undefined)
-      if (!alive) return false
+      if (!alive) return undefined
       if (next) show(next)
       const now = next?.find((rule) => rule.ruleId === before?.ruleId && !rule.revokedAt)
       if (now) setEditing((current) => current && { ...current, revision: now.revision })
@@ -114,7 +114,7 @@ export function AgentRulesSection(props: {
               ? 'This rule changed. Check the newer one, then save again.'
               : failed
       )
-      return false
+      return undefined
     } finally {
       if (alive) setBusy(false)
     }
@@ -164,7 +164,7 @@ export function AgentRulesSection(props: {
       setNotice(problem)
       return
     }
-    const done = await run(
+    const saved = await run(
       () =>
         current.ruleId && current.revision !== undefined
           ? props.service.edit(owner(), current.ruleId, {
@@ -175,7 +175,20 @@ export function AgentRulesSection(props: {
           : props.service.grant(owner(), draft),
       'The rule could not be saved. Try again.'
     )
-    if (done && alive) stopEditing(current.ruleId)
+    if (!saved || !alive) return
+    const now = editing()
+    if (!now || now.draft === current.draft) {
+      stopEditing(current.ruleId)
+      return
+    }
+    // What was typed since the save began is kept: it changes the rule just saved, or adds another
+    // one where it names another tool or action.
+    const same = now.draft.tool.trim() === draft.tool && now.draft.action.trim() === draft.action
+    setEditing(
+      same
+        ? { ruleId: saved.ruleId, revision: saved.revision, draft: now.draft }
+        : { draft: now.draft }
+    )
   }
   const field = (key: keyof OctyRuleDraft) => (event: { currentTarget: HTMLInputElement }) =>
     setEditing((current) =>

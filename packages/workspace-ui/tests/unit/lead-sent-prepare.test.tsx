@@ -5,6 +5,7 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentSummary, ChannelSummary, MessageSummary } from '@adea-ai/types'
+import { until } from './until'
 
 GlobalRegistrator.register()
 
@@ -108,14 +109,13 @@ function workspace() {
     getModelSelectionFunding: async () => ({ funding: { state: 'unavailable' } }),
     localAgentPort: () => undefined,
   }
-  return { client, prepares }
+  return { client, prepares, set: (turn: typeof latest) => (latest = turn) }
 }
 
 const refreshButton = () =>
   document.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')
 
-test('a sent turn whose first read failed is still prepared, once (adea#454)', async () => {
-  const host = workspace()
+function mount(host: ReturnType<typeof workspace>) {
   const [draft, setDraft] = createSignal('')
   dispose = render(
     () => (
@@ -145,6 +145,21 @@ test('a sent turn whose first read failed is still prepared, once (adea#454)', a
     ),
     document.body
   )
+  return setDraft
+}
+const allSettled = async () => {
+  await settle()
+  await wait(50)
+  await settle()
+}
+/** The page goes away; what this window kept stays for the next load. */
+const reload = () => window.dispatchEvent(new Event('pagehide'))
+const tryAgain = () =>
+  [...document.querySelectorAll('button')].find(({ textContent }) => textContent === 'Try again')
+
+test('a sent turn whose first read failed is still prepared, once (adea#454)', async () => {
+  const host = workspace()
+  const setDraft = mount(host)
   await settle()
   setDraft('Reply with exactly: ok 454')
   await settle()
@@ -170,4 +185,87 @@ test('a sent turn whose first read failed is still prepared, once (adea#454)', a
   refreshButton()!.click()
   await settle()
   expect(host.prepares).toEqual(['intent-m-2'])
+})
+
+test('a message the window closed on before its turn was prepared is prepared when reopened, once', async () => {
+  const host = workspace()
+  const { prepareLeadTurn } = host.client
+  // The window closes while the machine is asked.
+  let asked = 0
+  host.client.prepareLeadTurn = () => {
+    asked += 1
+    return new Promise<never>(noop)
+  }
+  const setDraft = mount(host)
+  await settle()
+  setDraft('Plan the launch')
+  await settle()
+  document
+    .querySelector('form')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await allSettled()
+  // Leaving the chat and coming back asks nothing twice: this window still waits for the answer.
+  dispose!()
+  mount(host)
+  await allSettled()
+  expect(asked).toBe(1)
+  dispose!()
+  reload()
+  // The machine leaves it unprepared: it is asked once, however often the chat is opened.
+  host.client.prepareLeadTurn = async (workspaceId, intentId) => {
+    const { leadTurn } = await prepareLeadTurn(workspaceId, intentId)
+    host.set({ ...leadTurn, state: 'blocked' })
+    return { leadTurn: { ...leadTurn, state: 'blocked' } }
+  }
+  for (let opened = 0; opened < 3; opened += 1) {
+    mount(host)
+    await until(() => host.prepares.length > 0, 'the turn to be prepared')
+    await allSettled()
+    expect(host.prepares).toEqual(['intent-m-2'])
+    dispose!()
+  }
+})
+
+test('a turn this window did not send is left to the person, who has a button for it', async () => {
+  const host = workspace()
+  mount(host)
+  await allSettled()
+  expect(host.prepares).toEqual([])
+  expect(document.body.textContent).toContain('Octy hasn’t prepared this turn yet.')
+  tryAgain()!.click()
+  await allSettled()
+  expect(host.prepares).toEqual(['intent-m-first'])
+  expect(tryAgain()).toBeUndefined()
+})
+
+test('a duplicate of the window that waits for its turn does not ask for it as well', async () => {
+  const host = workspace()
+  let asked = 0
+  host.client.prepareLeadTurn = () => {
+    asked += 1
+    return new Promise<never>(noop)
+  }
+  const setDraft = mount(host)
+  await settle()
+  setDraft('Plan the launch')
+  await settle()
+  document
+    .querySelector('form')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await allSettled()
+  expect(asked).toBe(1)
+  // The duplicate is another load of the page, with a copy of this window's storage.
+  const load = 'duplicate'
+  const { unpreparedTurns }: typeof import('../../src/composer-submission-identity') = await import(
+    `../../src/composer-submission-identity?${load}`
+  )
+  expect(unpreparedTurns.leftBehind('intent-m-2')).toBe(false)
+  // The window reloads, and asks again: a duplicate made while it waits leaves that to it too.
+  dispose!()
+  reload()
+  expect(unpreparedTurns.leftBehind('intent-m-2')).toBe(true)
+  mount(host)
+  await allSettled()
+  expect(asked).toBe(2)
+  expect(unpreparedTurns.leftBehind('intent-m-2')).toBe(false)
 })

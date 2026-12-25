@@ -13,7 +13,8 @@ const { AgentRoster } = await import('../../src/agent-roster')
 const { parseAgentSetup, exportAgentSetup, agentSetupComponents } =
   await import('@adea-ai/types/agent-setup')
 const { DEVICE_LEAD_PROFILE_PIN } = await import('@adea-ai/types')
-const { agentSetupIssueMessage, exportableAutomation } = await import('../../src/agent-setup-model')
+const { agentSetupIssueMessage, createAgentSetupService, exportableAutomation } =
+  await import('../../src/agent-setup-model')
 
 /** Waits for `find` to return something, and returns it. */
 async function waitFor<T>(find: () => T | null | undefined | false, withinMs = 2_000): Promise<T> {
@@ -323,8 +324,9 @@ test('the new conversation form and the buttons it replaces hand the focus to ea
   await waitFor(() => document.activeElement === topic)
   button(root, 'Cancel')!.focus()
   button(root, 'Cancel')!.click()
-  await waitFor(() => button(root, 'Open chat'))
-  expect(document.activeElement === button(root, 'Open chat')).toBe(true)
+  await waitFor(
+    () => document.activeElement?.getAttribute('aria-label') === 'New conversation with Octy'
+  )
 })
 
 test('a refused setup says that hidden characters are one of the reasons', () => {
@@ -356,6 +358,36 @@ describe('a draft agent', () => {
 })
 
 describe('Export setup', () => {
+  test('carries the model and effort chosen in the agent’s own profile', async () => {
+    const service = createAgentSetupService({
+      profile: {
+        read: async () => ({
+          settings: {
+            instructions: null,
+            skills: [{ id: 'global:review', name: 'Review', digest: 'd1' }],
+            model: { connectionRef: 'connection-1', providerModel: 'claude-opus' },
+            effort: 'high',
+            runsOn: { kind: 'this_machine' },
+          },
+        }),
+      },
+    })
+    const source = await service.source({ ...base, profileSettings: true })
+    const exported = exportAgentSetup(source, new Set(agentSetupComponents))
+    if (!exported.ok) throw new Error('export failed')
+    expect(exported.withheld).toEqual([])
+    expect(exported.bundle.profile).toEqual({
+      id: base.profile.id,
+      version: base.profile.version,
+      model: 'claude-opus',
+      effort: 'high',
+    })
+    // The connection, the machine and this machine's skill ids stay here.
+    expect(exported.text).not.toContain('global:review')
+    expect(exported.text).not.toContain('connection-1')
+    expect(exported.text).not.toContain('this_machine')
+  })
+
   test('writes only the picked, non-secret parts and never the automation’s grant', async () => {
     const setup = harness()
     const root = mount([base], setup.deps)

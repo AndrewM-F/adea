@@ -47,4 +47,33 @@ describe('read state and workspace search API client', () => {
     )
     expect(signals[4]).toBe(abort.signal)
   })
+
+  test('a mark asks only this machine for its own conversation alone', async () => {
+    const asked: string[] = []
+    const client = new AgentHqApiClient({
+      baseUrl: '/api',
+      fetchImpl: async (input) => {
+        asked.push(String(input))
+        return Response.json({ readState: [] })
+      },
+    })
+    client.useLocalAgent('local', {
+      request: async ({ path }) => {
+        asked.push(path)
+        return { handled: true, status: 200, body: { readState: [], partial: true } }
+      },
+      content: async () => undefined,
+      call: async () => undefined,
+    })
+    for (const workspace of ['local', 'hosted']) {
+      await client.setChannelReadState(workspace, 'c', { action: 'read' })
+      await client.setThreadReadState(workspace, 'c', 'm', { action: 'read' })
+    }
+    expect(asked).toEqual([
+      '/v1/workspaces/local/read-state/channels/c?answer=channel',
+      '/v1/workspaces/local/read-state/threads/m?answer=channel',
+      '/api/v1/workspaces/hosted/read-state/channels/c',
+      '/api/v1/workspaces/hosted/read-state/threads/m',
+    ])
+  })
 })

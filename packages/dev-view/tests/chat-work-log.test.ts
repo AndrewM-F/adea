@@ -98,6 +98,35 @@ describe('classifyToolCall', () => {
     ).toMatchObject({ kind: 'edit', change: { additions: 1, deletions: 1 } })
   })
 
+  test("an indented edit keeps its first line's indent, so only what changed counts", () => {
+    const change = classify('Edit', {
+      file_path: 'a.ts',
+      old_string: '    if (a) {\n      b()\n',
+      new_string: '    if (a) {\n      c()\n',
+    }).change
+    expect(change).toMatchObject({ additions: 1, deletions: 1 })
+    expect(change?.patch).toContain('\n     if (a) {\n')
+    expect(
+      classify('MultiEdit', {
+        file_path: 'a.ts',
+        edits: [{ old_string: '  a\n  b', new_string: '  a\n  c' }],
+      }).change
+    ).toMatchObject({ additions: 1, deletions: 1 })
+  })
+
+  test("an edit's replacement is read from oldText and newText too", () => {
+    const one = { oldText: 'one\ntwo', newText: 'one\n2' }
+    for (const input of [
+      { path: 'a.ts', ...one },
+      { path: 'a.ts', edits: [one] },
+    ]) {
+      const change = classify('edit', input).change
+      expect(change).toMatchObject({ action: 'edited', additions: 1, deletions: 1 })
+      expect(change?.patch).toContain('\n one\n')
+      expect(change?.patch).toContain('\n+2')
+    }
+  })
+
   test('a plan update counts its steps; a subagent names itself', () => {
     const plan = classify('TodoWrite', {
       todos: [
@@ -122,6 +151,13 @@ describe('classifyToolCall', () => {
     })
     expect(classify('Bash', '{\n  "command": "bun test",\n  "descr').command).toBe('bun test')
   })
+})
+
+const said = (command: string) => workTitle(classify('Bash', { command }), 'completed').text
+
+test('a tool may have any name, even one every object carries', () => {
+  for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty'])
+    expect(workTitle(classify(name, { a: 1 }), 'completed').text).toBe(`Used ${name}`)
 })
 
 describe('commandIntent', () => {
@@ -228,6 +264,24 @@ describe('summaryEntries', () => {
   })
 })
 
+describe('commandIntent', () => {
+  test("a search's pattern is not the value of the flag before it", () => {
+    expect(said('grep -n -A 5 foo src/a.ts')).toBe('Searched for `foo` in src/a.ts')
+    expect(said("rg -g '*.ts' foo src")).toBe('Searched for `foo` in src')
+    expect(said('rg --type ts foo')).toBe('Searched for `foo`')
+    expect(said('grep -rn -e foo src')).toBe('Searched for `foo` in src')
+    expect(said('rg --files src')).toBe('Listed src')
+    expect(said('grep -rnE foo src')).toBe('Searched for `foo` in src')
+  })
+
+  test('a find that deletes or runs a program is not a listing', () => {
+    expect(said('find . -name "*.log" -delete')).toBe('Ran `find . -name "*.log" -delete`')
+    expect(said('find tmp -exec rm {} +')).toBe('Ran `find tmp -exec rm {} +`')
+    expect(said('fd -e log -x rm')).toBe('Ran `fd -e log -x rm`')
+    expect(said('find . -name "*.log"')).toBe('Listed .')
+  })
+})
+
 describe('summarizeChanges', () => {
   test('one row per file with its line counts summed', () => {
     const summary = summarizeChanges([
@@ -241,6 +295,16 @@ describe('summarizeChanges', () => {
       ['b.ts', 2, 0],
     ])
     expect(summarizeChanges([done('Bash', { command: 'ls' })])).toBeUndefined()
+  })
+
+  test('a changed line that starts with -- or ++ counts', () => {
+    expect(patchStats('--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n--- old\n+++i\n same')).toEqual({
+      additions: 1,
+      deletions: 1,
+    })
+    expect(
+      patchStats('--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +0,0 @@\n--- gone')
+    ).toEqual({ additions: 1, deletions: 2 })
   })
 
   test('patch stats leave the headers out', () => {

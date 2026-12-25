@@ -36,6 +36,7 @@ function fixture() {
   let ready = true
   let invalid = false
   let refSuffix = ''
+  let leadHex = 'a'
   let revoked: object[] = []
   const client = {
     listModelConnections: async () => {
@@ -56,14 +57,18 @@ function fixture() {
           provider: 'test',
           authKind: 'api_key',
           fundingSource: 'byo_api',
-          selectionRef: `msel_${(input.role === 'lead' ? 'a' : 'b').repeat(32)}${refSuffix}`,
+          selectionRef: `msel_${(input.role === 'lead' ? leadHex : 'b').repeat(32)}${refSuffix}`,
           selectionRevision: invalid ? 0 : 1,
         },
       }
     },
   } as unknown as AgentHqModelConnectionsClient
   return {
+    client,
     resolver: createLeadModelRequestResolver(client),
+    setLead: (hex: string) => {
+      leadHex = hex
+    },
     choice,
     calls,
     setReady: (value: boolean) => {
@@ -100,6 +105,34 @@ test('resolves each explicit role independently and retries the same immutable r
   expect(f.calls).toHaveLength(3)
 })
 
+test('a message sent again after its view was left asks for the same refs', async () => {
+  const f = fixture()
+  const first = await f.resolver.resolve('workspace', 'kept-key', { lead: f.choice }, () => true)
+  // Every resolution names a new selection, as when the workspace default changed elsewhere.
+  f.setLead('c')
+  const reopened = createLeadModelRequestResolver(f.client)
+  expect(await reopened.resolve('workspace', 'kept-key', { lead: f.choice }, () => true)).toBe(
+    first
+  )
+  // The same view after another conversation was shown in it.
+  f.resolver.reset()
+  expect(await f.resolver.resolve('workspace', 'kept-key', { lead: f.choice }, () => true)).toBe(
+    first
+  )
+  // Another message, another request for the same key, or another workspace is resolved anew.
+  for (const [workspace, key, choices] of [
+    ['workspace', 'other-key', { lead: f.choice }],
+    ['workspace', 'kept-key', { lead: f.choice, payer: 'byo_api' }],
+    ['other-workspace', 'kept-key', { lead: f.choice }],
+  ] as const) {
+    const other = createLeadModelRequestResolver(f.client)
+    expect((await other.resolve(workspace, key, choices, () => true))?.lead).toEqual({
+      selectionRef: `msel_${'c'.repeat(32)}`,
+      selectionRevision: 1,
+    })
+  }
+})
+
 test('resolved references with trailing line terminators are refused and never retained', async () => {
   for (const role of ['lead', 'child'] as const)
     for (const suffix of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
@@ -123,12 +156,18 @@ test('changed same-key choices and revoked audience cannot reuse retained refs',
   const f = fixture()
   await f.resolver.resolve('workspace', 'stable-key', { lead: f.choice }, () => true)
   await expect(
-    f.resolver.resolve('workspace', 'stable-key', { child: f.choice }, () => true)
-  ).rejects.toThrow('retry changed')
-  await expect(
     f.resolver.resolve('workspace', 'stable-key', { lead: f.choice }, () => false)
   ).rejects.toThrow('scope changed')
   expect(f.calls).toHaveLength(2)
+  // Other choices are resolved anew, never answered with the refs of the first ones.
+  const changed = await f.resolver.resolve(
+    'workspace',
+    'stable-key',
+    { child: f.choice },
+    () => true
+  )
+  expect(Object.keys(changed!)).toEqual(['child'])
+  expect(f.calls).toHaveLength(4)
 })
 test('no explicit choice and no workspace default sends none; child-only never inherits lead', async () => {
   const f = fixture()

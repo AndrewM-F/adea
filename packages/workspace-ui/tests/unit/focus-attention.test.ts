@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import { focusWithAttentionOnMount } from '../../src/focus-attention'
+import { keepFocusWithin } from '../../src/keep-focus'
 
 GlobalRegistrator.register()
 
@@ -42,4 +43,35 @@ test('the field leaves focus with another field the person reached first', async
   await settle()
   expect(document.activeElement?.id).toBe('picker')
   expect(element('key').hasAttribute('data-focus-attention')).toBe(false)
+})
+
+// What a browser does with a control that cannot hold the focus; the test DOM keeps it.
+const drop = () => (document.activeElement as HTMLElement).blur()
+
+test('a control keeps the keyboard while it is disabled, and passes it on once it is gone', async () => {
+  const stop = keepFocusWithin(element('dialog'), () => element('key').focus())
+  const picked = document.createElement('button')
+  element('dialog').append(picked)
+  picked.focus()
+  drop()
+  picked.disabled = true
+  await settle()
+  expect(document.activeElement).toBe(document.body)
+  picked.disabled = false
+  await settle()
+  expect(document.activeElement).toBe(picked)
+
+  drop()
+  picked.remove()
+  await settle()
+  expect(document.activeElement?.id).toBe('key')
+
+  // Focus that moved elsewhere on its own is nobody's to take.
+  element('open').focus()
+  drop()
+  document.dispatchEvent(new Event('pointerdown'))
+  element('open').remove()
+  await settle()
+  expect(document.activeElement).toBe(document.body)
+  stop()
 })

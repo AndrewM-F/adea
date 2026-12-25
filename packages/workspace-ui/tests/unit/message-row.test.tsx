@@ -485,3 +485,24 @@ test('a brief shows its escaped characters as themselves, and none of them as a 
   dispose?.()
   document.body.innerHTML = ''
 })
+
+test('a deleted message keeps none of what it carried', () => {
+  const [deleted, setDeleted] = createSignal(false)
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <MessageRow
+        agents={agents}
+        artifacts={new Map([['artifact-1', artifact()]])}
+        message={message({ artifactIds: ['artifact-1'], deleted: deleted() })}
+      />
+    ),
+    root
+  )
+  expect(root.textContent).toContain('launch-brief.md')
+  setDeleted(true)
+  flush()
+  expect(root.textContent).toContain('Message deleted')
+  expect(root.textContent).not.toContain('launch-brief.md')
+})

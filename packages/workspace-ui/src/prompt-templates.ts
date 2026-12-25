@@ -85,7 +85,7 @@ function followOtherWindows(): void {
   if (typeof window === 'undefined' || state.following) return
   state.following = true
   window.addEventListener('storage', (event) => {
-    if (event.key !== PROMPT_TEMPLATES_STORAGE_KEY) return
+    if (event.key !== null && event.key !== PROMPT_TEMPLATES_STORAGE_KEY) return
     state.value = undefined
     state.unsaved = false
     for (const listener of state.listeners) listener()

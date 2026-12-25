@@ -627,6 +627,13 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       /^image\/(?:png|jpeg|webp)$/.test(file.type)
     )
     if (images.length === 0) return
+    // Cells, slides and text copied in Office also carry a picture of themselves: the text is meant.
+    // A picture copied from a page comes with no plain text, a picture file with its name only.
+    if (
+      event.clipboardData?.getData('text/plain').trim() &&
+      event.clipboardData.getData('text/html')
+    )
+      return
     event.preventDefault()
     void binding.pick(images.map((file, index) => pastedImage(file, index)))
   }

@@ -2836,12 +2836,16 @@ attaches while such a row exists. A row of another scope still refuses the whole
 store. The app
 still starts then, without a Dev Runtime host: `desktop_dev_runtime_status`
 answers `corrupt_state` or `unsupported_version`, every Dev Runtime command is refused, and
-chats, tasks and settings keep working. Each partition has
+chats, tasks and settings keep working. After a start on a full disk it also answers
+`retrying`: the window asks again every 15 seconds, and the shell starts the host itself once
+the disk takes a file again (three tries at most). Each partition has
 an owner-only sidecar ledger (`authority-v2-<sha256(scope)>.sqlite3.migration.json`)
 that records the database identity and survives SQLite loss: a first open
 creates a native-state ledger before accepting a save, and if the SQLite
 metadata survives alone a missing ledger is regenerated before records are
-returned. Deleting both files is a complete local state loss with no surviving
+returned. A ledger that is not JSON is kept aside as `.corrupt-<time>` and regenerated the
+same way, but only when the database holds the one row of its own scope; with no row, or
+for a readable ledger that names another database or scope, the store stays refused. Deleting both files is a complete local state loss with no surviving
 identity; external backup or recovery protection must cover that trust
 boundary.
 
@@ -4159,6 +4163,9 @@ host `restoreId`; only hashes of its idempotency key and body fingerprint are
 stored. Request, outcome, session-commit, and publication acknowledgements are
 new immutable records, never updates to prior audit entries. A session-commit acknowledgement binds the original
 confirmed outcome; a failed restore cannot carry one.
+A damaged journal (`corrupt_state`) refuses every restore. Without a restore adapter nothing was
+ever dispatched, so the Dev Runtime still starts and session input stays open; with one, an
+unfinished restore cannot be ruled out and the host stays closed.
 The journal keeps 1,000 attempts per scope. A new one then drops the oldest whose
 outcome is published and which is finished: refused before dispatch, or resolved
 with its session committed. Neither can take effect twice, because the first

@@ -134,6 +134,11 @@ function firstString(record: JsonRecord | undefined, keys: readonly string[]): s
   return undefined
 }
 
+/** The first of `keys` that holds text, exactly as written: an edit's indent is part of it. */
+function exactString(record: JsonRecord, keys: readonly string[]): string | undefined {
+  return keys.map((key) => record[key]).find((value) => typeof value === 'string')
+}
+
 /** A string, or the words of a string array joined (`["git", "status"]`). */
 function commandValue(value: unknown): string | undefined {
   const direct = trimmed(value)
@@ -353,6 +358,29 @@ type CommandIntent = Readonly<{
   target?: string
 }>
 
+/** Flags of `grep` and `rg` whose value is the next word, and those only `rg` has. */
+const SEARCH_VALUE_FLAG =
+  /^(?:-[A-Za-z]*[ABCm]|--(?:(?:after-|before-)?context|max-count|include|exclude|exclude-dir))$/u
+const RG_VALUE_FLAG = /^(?:-[A-Za-z]*[gtT]|--(?:i?glob|type|type-not|max-depth|sort))$/u
+const PATTERN_FLAG = /^(?:-[A-Za-z]*e|--regexp)$/u
+
+/** What a search command looks for, and the places it was given. */
+function searchWords(head: string, words: readonly string[]): string[] {
+  const patterns: string[] = []
+  const rest: string[] = []
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!
+    if (!word.startsWith('-')) rest.push(word)
+    else if (PATTERN_FLAG.test(word)) patterns.push(words[++index] ?? '')
+    else if (SEARCH_VALUE_FLAG.test(word) || (head === 'rg' && RG_VALUE_FLAG.test(word))) index += 1
+  }
+  return [...patterns.slice(0, 1), ...rest]
+}
+
+/** A `find` or `fd` that deletes what it finds, or runs a program on it, is not a listing. */
+const LIST_ACTION =
+  /^(?:-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls|x|X)|--exec(?:-batch)?)$/u
+
 /** Splits a command line into words, keeping quoted words whole. */
 function shellWords(segment: string): string[] {
   const words: string[] = []
@@ -378,7 +406,8 @@ export function commandIntent(command: string): CommandIntent | undefined {
     if (!head) return undefined
     if (head === 'cd') continue
     if (head === 'git' && words[1] === 'grep') head = 'git-grep'
-    const args = words.slice(head === 'git-grep' ? 2 : 1).filter((word) => !word.startsWith('-'))
+    const given = words.slice(head === 'git-grep' ? 2 : 1)
+    const args = given.filter((word) => !word.startsWith('-'))
     // A pager or counter reading the previous part's output adds nothing.
     if (index > 0 && READ_COMMANDS.has(head) && args.every((arg) => /^\d+$/u.test(arg))) continue
     if (head === 'sed' && words.includes('-n')) {
@@ -393,11 +422,17 @@ export function commandIntent(command: string): CommandIntent | undefined {
       continue
     }
     if (SEARCH_COMMANDS.has(head)) {
-      const [query, ...rest] = args
+      const [query, ...rest] = searchWords(head, given)
+      if (head === 'rg' && given.includes('--files')) {
+        found ??= { intent: 'list', paths: [], target: query }
+        continue
+      }
       found ??= { intent: 'search', paths: [], query, target: rest[0] }
       continue
     }
     if (LIST_COMMANDS.has(head)) {
+      if ((head === 'find' || head === 'fd') && given.some((word) => LIST_ACTION.test(word)))
+        return undefined
       found ??= { intent: 'list', paths: [], target: args[0] }
       continue
     }
@@ -492,11 +527,27 @@ function replacementPatch(path: string, pairs: readonly (readonly [string, strin
 /**
  * Lines a patch adds and removes, its metadata left out (bb `file-change-summary.ts`): a unified
  * diff's `---`/`+++` headers and Codex's `*** Begin Patch` envelope are not lines of the file.
+ * Inside a hunk, as long as its header says, they are: a removed `-- comment` reads `--- comment`.
  */
 export function patchStats(patch: string): Readonly<{ additions: number; deletions: number }> {
   let additions = 0
   let deletions = 0
+  let oldLeft = 0
+  let newLeft = 0
   for (const line of patch.split('\n')) {
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith('+')) additions += 1
+      else if (line.startsWith('-')) deletions += 1
+      if (!/^[+\\]/u.test(line)) oldLeft -= 1
+      if (!/^[-\\]/u.test(line)) newLeft -= 1
+      continue
+    }
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/u.exec(line)
+    if (hunk) {
+      oldLeft = Number(hunk[1] ?? 1)
+      newLeft = Number(hunk[2] ?? 1)
+      continue
+    }
     if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('***')) continue
     if (line.startsWith('+')) additions += 1
     else if (line.startsWith('-')) deletions += 1
@@ -521,14 +572,16 @@ function envelopeFiles(patch: string): {
   return { paths, action: action ?? 'edited' }
 }
 
+const OLD_TEXT_KEYS = ['old_string', 'oldString', 'old_str', 'old_text', 'oldText']
+const NEW_TEXT_KEYS = ['new_string', 'newString', 'new_str', 'new_text', 'newText']
+
 function editFacts(record: JsonRecord, token: string, paths: string[]) {
-  const named = EDIT_NAMES[token]
+  const named = Object.hasOwn(EDIT_NAMES, token) ? EDIT_NAMES[token] : undefined
   const path = paths[0] ?? 'file'
-  const oldText = firstString(record, ['old_string', 'oldString', 'old_str', 'old_text', 'oldText'])
-  const newText =
-    record['new_string'] ?? record['newString'] ?? record['new_str'] ?? record['new_text']
-  if (oldText !== undefined || typeof newText === 'string') {
-    const pairs: [string, string][] = [[oldText ?? '', typeof newText === 'string' ? newText : '']]
+  const oldText = exactString(record, OLD_TEXT_KEYS)
+  const newText = exactString(record, NEW_TEXT_KEYS)
+  if (oldText || newText !== undefined) {
+    const pairs: [string, string][] = [[oldText ?? '', newText ?? '']]
     const patch = replacementPatch(path, pairs)
     return { action: named ?? 'edited', ...patchStats(patch), patch }
   }
@@ -537,10 +590,7 @@ function editFacts(record: JsonRecord, token: string, paths: string[]) {
     const pairs = edits.flatMap((edit): [string, string][] => {
       const entry = asRecord(edit)
       if (!entry) return []
-      const before = firstString(entry, ['old_string', 'oldString', 'old_str', 'old_text']) ?? ''
-      const after =
-        entry['new_string'] ?? entry['newString'] ?? entry['new_str'] ?? entry['new_text']
-      return [[before, typeof after === 'string' ? after : '']]
+      return [[exactString(entry, OLD_TEXT_KEYS) ?? '', exactString(entry, NEW_TEXT_KEYS) ?? '']]
     })
     if (pairs.length > 0) {
       const patch = replacementPatch(path, pairs)
@@ -666,7 +716,7 @@ export function classifyToolCall(description: ToolCallDescription): ToolCallFact
   }
 
   const change =
-    EDIT_NAMES[token] !== undefined ||
+    Object.hasOwn(EDIT_NAMES, token) ||
     record['old_string'] !== undefined ||
     record['oldString'] !== undefined ||
     record['old_str'] !== undefined ||

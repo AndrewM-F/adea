@@ -8,7 +8,7 @@ import {
   useFetchMessagePage,
   useMessageListQuery,
 } from '@adea-ai/data'
-import { useWorkspaceState } from '@adea-ai/state'
+import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ThreadPanel as SharedThreadPanel } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -28,6 +28,8 @@ import {
 } from 'solid-js'
 
 import {
+  bodiesOpened,
+  isUnopened,
   sameShownMessage,
   SEARCH_HIT_PAGES,
   withOlderPage,
@@ -38,7 +40,9 @@ import { keepFocus } from './keep-focus'
 import { keyedRows } from './keyed-rows'
 import {
   composerFailureMessage,
+  messageAlreadyArrived,
   MessageComposer,
+  WorkspaceSwitchedError,
   type ComposerSubmission,
 } from './message-composer'
 import { MessageRow, scrollToSearchHit } from './message-row'
@@ -104,10 +108,13 @@ export function ThreadPanel(props: {
     },
     ({ epoch, page }) => {
       if (!page) return
+      const shown = untrack(loaded)
       setLoaded((current) => ({
         epoch,
         history: withTailPage(current.epoch === epoch ? current.history : NO_REPLIES, page),
       }))
+      if (shown.epoch === epoch && bodiesOpened(shown.history.messages, page.messages))
+        void openEarlier(epoch, page.messages[0]!.sequence)
       if (opened) return
       opened = true
       // A thread cut to its newest replies starts at the newest one, not at the cut.
@@ -128,6 +135,44 @@ export function ThreadPanel(props: {
       requestAnimationFrame(toNewest)
     }
   )
+  // The key that opens sealed replies can arrive after earlier pages were read. Only the newest page
+  // is read again then, so the earlier replies still sealed are read here, back from `before`.
+  const openEarlier = async (epoch: number, before: number): Promise<void> => {
+    const rootId = untrack(() => props.root.id)
+    try {
+      let sealed = untrack(loaded).history.messages.filter(
+        (message) => isUnopened(message) && message.sequence < before
+      )
+      while (sealed.length) {
+        const page = await fetchPage({
+          beforeSequence: sealed.at(-1)!.sequence + 1,
+          limit: THREAD_PAGE_REPLIES,
+          threadRootMessageId: rootId,
+        })
+        if (closed || page.conversationAudienceEpoch !== epoch) return
+        const bodies = new Map(
+          page.messages.filter((message) => !isUnopened(message)).map((entry) => [entry.id, entry])
+        )
+        setLoaded((current) =>
+          current.epoch === epoch
+            ? {
+                epoch,
+                history: {
+                  ...current.history,
+                  messages: current.history.messages.map(
+                    (message) => (isUnopened(message) && bodies.get(message.id)) || message
+                  ),
+                },
+              }
+            : current
+        )
+        const oldest = page.messages[0]?.sequence ?? 0
+        sealed = sealed.slice(0, -1).filter(({ sequence }) => sequence < oldest)
+      }
+    } catch {
+      // They keep saying they could not be opened; opening the thread again reads them.
+    }
+  }
   const loadEarlier = async () => {
     const before = history().olderBefore
     const epoch = audienceEpoch()
@@ -294,25 +339,49 @@ export function ThreadPanel(props: {
   onCleanup(() => {
     closed = true
   })
+  /**
+   * A sent reply lands below the replies on screen, and nothing else in the panel would show it.
+   * Rows get their real height as they are first drawn, so it takes a few frames to settle.
+   */
+  const bringIntoView = (id: string, frames = 6, placed = 0) => {
+    requestAnimationFrame(() => {
+      const row = panel()?.querySelector(`[data-message-id="${CSS.escape(id)}"]`)
+      const list = row?.closest('[aria-label="Thread replies"]')
+      // Above where it was put: the reader has started to scroll.
+      if (list && list.scrollTop < placed) return
+      row?.scrollIntoView({ block: 'nearest' })
+      if (frames > 1) bringIntoView(id, frames - 1, list?.scrollTop)
+    })
+  }
   const submit = async (submission: ComposerSubmission) => {
     const rootId = props.root.id
     const name = props.conversationName
+    const home = workspaceStore.getState().selectedWorkspaceId
     const created = await createMessage
       .mutateAsync({ ...submission, replyToMessageId: rootId, threadRootMessageId: rootId })
       .catch((error: unknown) => {
+        if (messageAlreadyArrived(error)) return undefined
         // The composer says why while the thread is open; once it is closed nothing would.
-        if (closed)
-          notifyError(composerFailureMessage(error), {
+        if (closed) {
+          // Switching workspace cleared every draft.
+          const switched = workspaceStore.getState().selectedWorkspaceId !== home
+          notifyError(composerFailureMessage(switched ? new WorkspaceSwitchedError() : error), {
             key: `composer-not-sent:thread-${rootId}`,
             ...(name ? { description: name } : {}),
           })
+        }
         throw error
       })
+    if (!created) {
+      if (!closed) void replies.refetch()
+      return
+    }
     // Merge the committed reply immediately: the invalidation refetch lands
     // later and dedupes it by id, but the reply should not wait a round trip.
     setCommittedReplies((current) =>
       current.some(({ id }) => id === created.message.id) ? current : [...current, created.message]
     )
+    bringIntoView(created.message.id)
   }
 
   // This machine keeps no mark for a thread (only the person replies in one there).

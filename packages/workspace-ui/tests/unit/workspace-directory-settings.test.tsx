@@ -137,7 +137,7 @@ test('a preference that could not be saved says so', async () => {
 test('a preference refused after Settings closed still says so', async () => {
   const refusal = Promise.withResolvers<never>()
   let saving = false
-  mount('privacy-data', {
+  mount('input-notifications', {
     settings: {
       load: async () => defaultWorkspacePreferences,
       save: () => {

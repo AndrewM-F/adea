@@ -205,6 +205,20 @@ export function createConversationCheckpointRuntime(input: {
     validateRecords: validateJournal,
   })
   const read = () => store.load().records
+  // Damage to this audit must not close the Dev view. With no restore adapter nothing was ever sent
+  // to a harness, so no session can have a restore under way and its input stays open. Restores
+  // still read the audit themselves and are refused. With an adapter, everything stays closed.
+  let damaged = false
+  const readForInput = (): ReadonlyArray<AuditRecord> => {
+    if (damaged) return []
+    try {
+      return read()
+    } catch (error) {
+      if (input.adapter || (error as { code?: unknown }).code !== 'corrupt_state') throw error
+      damaged = true
+      return []
+    }
+  }
   const append = (entry: AuditRecord) => {
     const entries = [...read(), entry]
     validateJournal(entries)
@@ -309,7 +323,7 @@ export function createConversationCheckpointRuntime(input: {
   // harness side effect, and publication markers avoid replaying evicted audit.
   // Interrupted requests remain pending until an observed receipt can be reconciled.
   // Each step below reads the whole journal again, so skip what it already marks as settled.
-  const journaled = read()
+  const journaled = readForInput()
   const marks = new Set(journaled.map((entry) => `${entry.request.restoreId}:${entry.phase}`))
   for (const entry of journaled.filter(
     ({ phase, request, outcome }) =>
@@ -376,7 +390,7 @@ export function createConversationCheckpointRuntime(input: {
     store.save(entries.filter((entry) => entry.request.restoreId !== oldest.request.restoreId))
   }
   function assertInputAvailable(runtimeSessionId: string): void {
-    const entries = read()
+    const entries = readForInput()
     const completed = completedRestoreIds(entries)
     if (
       entries.some(

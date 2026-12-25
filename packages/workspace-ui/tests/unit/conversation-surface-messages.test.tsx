@@ -95,6 +95,7 @@ function mount(
   // Every pick counts, as in the shell.
   const [target, setTarget] = createSignal<string | null>(null, { equals: false })
   const [thread, setThread] = createSignal<string | null>(null)
+  const [threadDraft, setThreadDraft] = createSignal('')
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   dispose = render(
     () => (
@@ -111,12 +112,12 @@ function mount(
           onMarkRead={options.onMarkRead ?? settled}
           onMarkThreadRead={options.onMarkThreadRead ?? settled}
           onMarkThreadUnread={options.onMarkThreadUnread ?? settled}
-          onThreadDraftChange={noop}
+          onThreadDraftChange={setThreadDraft}
           onThreadChange={setThread}
           privateContent={options.privateContent}
           searchTargetMessageId={target()}
           tasks={[]}
-          threadDraft=""
+          threadDraft={threadDraft()}
           threadRootMessageId={thread()}
           workspaceId={first.workspaceId}
         />
@@ -135,7 +136,12 @@ function mount(
   }
   const refetch = () =>
     queryClient.refetchQueries({ queryKey: ['workspaces', first.workspaceId] }).then(noop)
-  return { refetch, send, setOpen, setTarget, setThread, setViewer }
+  /** As the app reads again: only what is on screen. */
+  const refetchShown = () =>
+    queryClient
+      .refetchQueries({ queryKey: ['workspaces', first.workspaceId], type: 'active' })
+      .then(noop)
+  return { refetch, refetchShown, send, setOpen, setTarget, setThread, setThreadDraft, setViewer }
 }
 
 const transcript = () => document.querySelector<HTMLElement>('[data-conventional-transcript]')!
@@ -352,6 +358,72 @@ test('a conversation whose newest page is all thread replies does not read as em
   expect(transcript().textContent).not.toContain('What should we work on?')
 })
 
+test('loading earlier messages goes past pages that hold only thread replies', async () => {
+  const open = channel('c1', workspace())
+  const replies = range(open, 41, 460).map((entry) => ({ ...entry, threadRootMessageId: 'c1-m1' }))
+  let reads = 0
+  mount(
+    paged([...range(open, 1, 40), ...replies], () => {
+      reads += 1
+    }),
+    open
+  )
+  await until(() => buttonNamed('Load earlier messages') !== undefined, 'the control')
+  buttonNamed('Load earlier messages')!.click()
+  await until(() => rowIds().includes('c1-m40'), 'the newest message')
+  // It stops at the first page with a message to show.
+  expect(reads).toBe(4)
+})
+
+/** A conversation of one message whose thread has filled every page since. */
+const buried = (open: ChannelSummary, replies: number) => [
+  message(open, 1),
+  ...range(open, 2, replies + 1).map((entry) => ({ ...entry, threadRootMessageId: 'c1-m1' })),
+]
+
+test('leaving a conversation stops reading its earlier pages', async () => {
+  const open = channel('c1', workspace())
+  const source = paged(buried(open, 900))
+  const held = deferred<void>()
+  let reads = 0
+  mount(
+    {
+      listMessages: async (...input: Parameters<typeof source.listMessages>) => {
+        if (input[2].beforeSequence !== undefined) {
+          reads += 1
+          await held.promise
+        }
+        return source.listMessages(...input)
+      },
+    },
+    open
+  )
+  await until(() => buttonNamed('Load earlier messages') !== undefined, 'the control')
+  buttonNamed('Load earlier messages')!.click()
+  await until(() => reads === 1, 'the first page')
+  dispose!()
+  dispose = undefined
+  held.resolve()
+  await frames()
+  expect(reads).toBe(1)
+})
+
+test('looking for a hit that is gone reads a bounded number of pages of thread replies', async () => {
+  const open = channel('c1', workspace())
+  let reads = 0
+  const surface = mount(
+    paged(buried(open, 4_500), () => {
+      reads += 1
+    }),
+    open
+  )
+  await until(() => buttonNamed('Load earlier messages') !== undefined, 'the control')
+  surface.setTarget('gone')
+  await until(() => reads >= 20, 'the pages')
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  expect(reads).toBe(20)
+})
+
 test('a conversation holding only Octy’s suggested tasks reads like a new one', async () => {
   const open = channel('c1', workspace())
   const suggestion = message(open, 1, { sender: { kind: 'system', systemId: 'octy.suggestion' } })
@@ -515,6 +587,172 @@ test('a long thread opens at its newest replies and pages back to the first', as
   } finally {
     document.hasFocus = hasFocus
   }
+})
+
+const reply = (id: string) =>
+  threadReplies().querySelector(`[data-message-id="${id}"]`)!.textContent
+
+test('earlier replies read before the key arrived open once it does', async () => {
+  const open = channel('c1', workspace())
+  let keyed = false
+  const source = paged([...threadOf(open, 230), message(open, 300)])
+  const surface = mount(
+    {
+      listMessages: async (...input: Parameters<typeof source.listMessages>) => {
+        const page = await source.listMessages(...input)
+        return {
+          ...page,
+          messages: page.messages.map((entry) => ({
+            ...entry,
+            bodySealed: { messageId: entry.id } as never,
+            bodyText: keyed ? entry.bodyText : undefined,
+          })),
+        }
+      },
+    },
+    open
+  )
+  await until(() => rowIds().includes('c1-m300'), 'the transcript')
+  surface.setTarget('c1-m1')
+  await until(() => rowIds().includes('c1-m1'), 'the thread’s root')
+  surface.setThread('c1-m1')
+  await until(() => replyIds().length === 100, 'the newest replies')
+  buttonNamed('Load earlier replies')!.click()
+  await until(() => replyIds().length === 200, 'the earlier replies')
+  buttonNamed('Load earlier replies')!.click()
+  await until(() => replyIds().length === 230, 'the first replies')
+  expect(reply('c1-m2')).not.toContain('Message 2')
+  keyed = true
+  await surface.refetch()
+  await until(() => reply('c1-m231')!.includes('Message 231'), 'the newest text')
+  await until(() => reply('c1-m2')!.includes('Message 2'), 'the first reply’s text')
+  await until(
+    () => threadReplies().querySelector('[aria-label="Opening private content"]') === null,
+    'every other text'
+  )
+  expect(replyIds()).toHaveLength(230)
+})
+
+test('a reply sent in a thread is brought into view', async () => {
+  const open = channel('c1', workspace())
+  const stored = threadOf(open, 30)
+  const source = paged(stored)
+  const surface = mount(
+    {
+      ...source,
+      createMessage: async () => {
+        const created = { ...message(open, 99), threadRootMessageId: 'c1-m1' }
+        stored.push(created)
+        return { message: created }
+      },
+    },
+    open
+  )
+  await until(() => rowIds().includes('c1-m1'), 'the transcript')
+  surface.setThread('c1-m1')
+  await until(() => replyIds().length === 30, 'the replies')
+  const seen: (string | undefined)[] = []
+  const native = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    seen.push(this.dataset.messageId)
+  }
+  try {
+    surface.setThreadDraft('My answer')
+    await promisesSettled()
+    threadPanel()!
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await until(() => replyIds().includes('c1-m99'), 'the sent reply')
+    await frames()
+    expect([...new Set(seen)]).toEqual(['c1-m99'])
+  } finally {
+    HTMLElement.prototype.scrollIntoView = native
+  }
+})
+
+test('scrolling to a sent reply stops once the reader scrolls away', async () => {
+  const open = channel('c1', workspace())
+  const stored = threadOf(open, 30)
+  const surface = mount(
+    {
+      ...paged(stored),
+      createMessage: async () => {
+        const created = { ...message(open, 99), threadRootMessageId: 'c1-m1' }
+        stored.push(created)
+        return { message: created }
+      },
+    },
+    open
+  )
+  await until(() => rowIds().includes('c1-m1'), 'the transcript')
+  surface.setThread('c1-m1')
+  await until(() => replyIds().length === 30, 'the replies')
+  let scrolls = 0
+  const native = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = () => {
+    scrolls += 1
+    threadReplies().scrollTop = 500
+    // The reader goes back up before the next frame.
+    queueMicrotask(() => (threadReplies().scrollTop = 200))
+  }
+  try {
+    surface.setThreadDraft('My answer')
+    await promisesSettled()
+    threadPanel()!
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await until(() => scrolls > 0, 'the scroll to the sent reply')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(scrolls).toBe(1)
+    expect(threadReplies().scrollTop).toBe(200)
+  } finally {
+    HTMLElement.prototype.scrollIntoView = native
+  }
+})
+
+test('a closed thread stops reading its earlier replies again', async () => {
+  const open = channel('c1', workspace())
+  let keyed = false
+  let held: ReturnType<typeof deferred<void>> | undefined
+  let rereads = 0
+  const source = paged([...threadOf(open, 330), message(open, 400)])
+  const surface = mount(
+    {
+      listMessages: async (...input: Parameters<typeof source.listMessages>) => {
+        if (keyed && input[2].threadRootMessageId && input[2].beforeSequence !== undefined) {
+          rereads += 1
+          await held?.promise
+        }
+        const page = await source.listMessages(...input)
+        return {
+          ...page,
+          messages: page.messages.map((entry) => ({
+            ...entry,
+            bodySealed: { messageId: entry.id } as never,
+            bodyText: keyed ? entry.bodyText : undefined,
+          })),
+        }
+      },
+    },
+    open
+  )
+  await until(() => rowIds().includes('c1-m400'), 'the transcript')
+  surface.setTarget('c1-m1')
+  await until(() => rowIds().includes('c1-m1'), 'the thread’s root')
+  surface.setThread('c1-m1')
+  for (const count of [100, 200, 300]) {
+    await until(() => replyIds().length === count, `${count} replies`)
+    if (count < 300) buttonNamed('Load earlier replies')!.click()
+  }
+  held = deferred<void>()
+  keyed = true
+  await surface.refetchShown()
+  await until(() => rereads === 1, 'the first page read again')
+  surface.setThread(null)
+  await until(() => threadPanel() === null, 'the thread to close')
+  held.resolve()
+  await frames()
+  expect(rereads).toBe(1)
 })
 
 test('a thread keeps its replies when reading them again fails', async () => {
@@ -844,4 +1082,56 @@ test('a mark the person asked for says when it failed; an automatic one stays qu
     process.off('unhandledRejection', onUnhandled)
     document.hasFocus = hasFocus
   }
+})
+
+test('only new messages are announced: not a conversation as it opens, nor older history', async () => {
+  const workspaceId = workspace()
+  const one = channel('c-heard-one', workspaceId)
+  const two = channel('c-heard-two', workspaceId)
+  const stored = new Map([
+    [one.id, range(one, 1, 150)],
+    [two.id, range(two, 1, 3)],
+  ])
+  const view = mount(
+    {
+      listMessages: (from: string, channelId: string, options: never) =>
+        paged(stored.get(channelId)!).listMessages(from, channelId, options),
+    },
+    one
+  )
+  // What a screen reader reads out: the rows added while the log is live.
+  const heard: string[] = []
+  const listen = new MutationObserver((changes) => {
+    if (transcript()?.getAttribute('aria-live') === 'off') return
+    for (const { addedNodes } of changes)
+      for (const node of addedNodes)
+        if (node instanceof Element)
+          for (const row of [node, ...node.querySelectorAll('[data-message-id]')]) {
+            const id = row.getAttribute('data-message-id')
+            if (id) heard.push(id)
+          }
+  })
+  listen.observe(document.body, { childList: true, subtree: true })
+  const quietThenLive = async () => {
+    await promisesSettled()
+    await new Promise((resolve) => setTimeout(resolve, 1_100))
+    expect(transcript().getAttribute('aria-live')).toBe('polite')
+  }
+  await until(() => transcript() !== null && rows().length > 0, 'the first conversation')
+  await quietThenLive()
+  const before = rows().length
+  buttonNamed('Load earlier messages')!.click()
+  await until(() => rows().length > before, 'the earlier messages')
+  await quietThenLive()
+  view.setOpen(two)
+  await until(() => shown('Message 3') > 0 && rows().length === 3, 'the second conversation')
+  await quietThenLive()
+  expect(heard).toEqual([])
+
+  stored.get(two.id)!.push(...range(two, 4, 4))
+  await view.refetch()
+  await until(() => rows().length === 4, 'the new message')
+  await promisesSettled()
+  expect(heard).toEqual([rowIds()[3]!])
+  listen.disconnect()
 })

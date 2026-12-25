@@ -20,6 +20,7 @@ import {
   groupSharingGrants,
   messages,
   projects,
+  users,
   workspaceMemberships,
 } from '../schema'
 import { isWorkspaceMember } from '../workspace-membership'
@@ -55,6 +56,23 @@ export type PortableExportMessageProofPage = Readonly<{
   bodyWithheldRows: number
   messages: readonly MessageSummary[]
 }>
+
+/**
+ * Holds the person a message is written as until it is saved. A guest who signs in to an account
+ * hands over what they wrote, and that waits for this message or this message waits for it. Then
+ * the guest is gone: the write is told apart as one to ask for again, now as the account. Taken
+ * before the channel lock, as the sign-in locks the person before anything of theirs.
+ */
+export async function holdMessageAuthor(transaction: AgentHqTransaction, userId: string) {
+  const [author] = await transaction
+    .select({ disabledAt: users.disabledAt })
+    .from(users)
+    .where(eq(users.id, userId))
+    .for('share')
+  if (author?.disabledAt)
+    // The SQLSTATE PostgreSQL gives a write that lost to a concurrent one.
+    throw Object.assign(new Error('Message author signed in to an account'), { code: '40001' })
+}
 
 export async function requireMembership(
   database: Database,

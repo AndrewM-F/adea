@@ -329,6 +329,31 @@ test("an agent's message on this machine asks Adea for nothing", async () => {
   for (const stop of stops) stop()
 })
 
+test('a conversation begun in another window of this machine joins the list, which is read only then', async () => {
+  const { queryClient } = openConversationCache()
+  registerReadStateReader(queryClient, workspaceId, async () => ({ readState: [] }) as never)
+  const queryKey = channelQueryKeys.list(workspaceId)
+  queryClient.setQueryData(queryKey, [{ id: openChannel }])
+  let reads = 0
+  const stop = new QueryObserver(queryClient, {
+    queryFn: async () => {
+      reads += 1
+      return [{ id: openChannel }, { id: 'channel-begun' }]
+    },
+    queryKey,
+    staleTime: Infinity,
+  }).subscribe(() => undefined)
+  await refreshLocalConversation(queryClient, workspaceId, openChannel)
+  await settle()
+  expect(reads).toBe(0)
+  await refreshLocalConversation(queryClient, workspaceId, 'channel-begun')
+  await settle()
+  await refreshLocalConversation(queryClient, workspaceId, 'channel-begun')
+  await settle()
+  expect(reads).toBe(1)
+  stop()
+})
+
 test("a new message reads only its conversation's read state and merges it in", async () => {
   const cache = openConversationCache()
   const storage = memoryStorage()
