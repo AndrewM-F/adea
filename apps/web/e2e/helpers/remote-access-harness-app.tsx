@@ -69,6 +69,7 @@ declare global {
 const client = remoteClient()
 const realEvents = client.leadTurnEvents.bind(client)
 const realStatus = client.getLeadTurnStatus.bind(client)
+const realChildren = client.getLeadTurnChildren.bind(client)
 const realAnswer = client.answerLeadApproval.bind(client)
 client.leadTurnEvents = (workspaceId, turn) => {
   const machine = window.remoteMachine
@@ -89,6 +90,11 @@ client.getLeadTurnStatus = async (workspaceId, intentId) =>
         ReturnType<typeof realStatus>
       >)
     : realStatus(workspaceId, intentId)
+// They left no jobs running.
+client.getLeadTurnChildren = async (...asked) =>
+  window.remoteMachine
+    ? ({ children: [] } as unknown as Awaited<ReturnType<typeof realChildren>>)
+    : realChildren(...asked)
 client.answerLeadApproval = async (workspaceId, request) => {
   const machine = window.remoteMachine
   if (!machine) return realAnswer(workspaceId, request)
