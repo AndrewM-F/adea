@@ -1729,6 +1729,16 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         limit
       ).map(turnOf)
     },
+    /** The channel's newest turn of this machine; with `agentId`, that agent's. */
+    latestLeadTurn(channelId: string, agentId?: string): StoredLeadTurn | undefined {
+      const row = one(
+        `SELECT * FROM lead_turns WHERE channel_id = ? AND restored = 0
+           ${agentId === undefined ? '' : 'AND agent_id = ?'}
+           ORDER BY created_seq DESC LIMIT 1`,
+        ...(agentId === undefined ? [channelId] : [channelId, agentId])
+      )
+      return row ? turnOf(row) : undefined
+    },
     insertLeadTurn(turn: StoredLeadTurn): StoredLeadTurn {
       const next = (one('SELECT MAX(created_seq) AS s FROM lead_turns')?.s as number | null) ?? 0
       db.query(

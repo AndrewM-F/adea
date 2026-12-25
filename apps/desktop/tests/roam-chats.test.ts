@@ -204,3 +204,32 @@ test('a disk that takes no write does not keep the chats out of a copy', async (
   expect(await chats.history.chats(HOME)).toHaveLength(2)
   expect(codes).toEqual(['ROAM_CHATS_NOT_KEPT'])
 })
+
+test("the sessions behind ADEA's own conversations are listed only for its turns", async () => {
+  const { chats, state } = setup()
+  const name = `ADEA conversation conv_${'a'.repeat(64)}`
+  state.live.push(row('turns-1', name))
+  const read = (roam: RoamSession) =>
+    new Promise<string[]>((resolve) => {
+      roam.watch(
+        'sessions.list',
+        {},
+        {
+          event: (value) =>
+            resolve((value as { sessions: { id: string }[] }).sessions.map(({ id }) => id)),
+          end: () => resolve([]),
+        }
+      )
+    })
+  expect(await read(chats.session(HOME)!)).toEqual(['chat-1', 'chat-2'])
+  expect(await read(chats.turns(HOME)!)).toEqual(['chat-1', 'chat-2', 'turns-1'])
+})
+
+test('a message that names its chat by id has its memory too', async () => {
+  const { chats, seen } = setup()
+  chats
+    .turns(HOME)!
+    .watch('sessions.ask', { session: { id: 'chat-1' }, text: 'hi' }, { event() {}, end() {} })
+  while (!seen.includes('sessions.ask')) await Bun.sleep(1)
+  expect(seen).toEqual(['mcp.watch', 'mcp.add', 'sessions.ask'])
+})

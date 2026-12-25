@@ -25,6 +25,7 @@ import {
   type createBoundRoamPilotPort,
 } from './roam-pilot'
 import { createRoamRoutes } from './roam-routes'
+import { ROAM_TURN_HOST, type RoamTurns } from './roam-turns'
 import { SQLiteError } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 
@@ -225,6 +226,9 @@ export type LocalAgentOptions = Readonly<{
   roamPilot?: ReturnType<typeof createBoundRoamPilotPort>
   /** This machine's Roam. Left out, every Roam request is answered as off. */
   roam?: Pick<ReturnType<typeof createRoamRoutes>, 'handle'>
+  /** Runs new conversations' turns in this machine's Roam while `on`. A conversation keeps the
+   * engine it began on. Absent, every turn goes to the Pi host. */
+  roamTurns?: RoamTurns & Readonly<{ on: () => boolean }>
   authorizeMessaging?: (workspaceId: string) => boolean
   /**
    * The signed-in workspace this app is in, and its session: its chat connections belong to that
@@ -857,7 +861,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const host = direct === null ? options.host() : undefined
     if (direct === null && (!host || !host.ready()))
       throw new Refusal(503, 'local_agent_unavailable')
-    if (direct !== null && !options.direct) throw new Refusal(503, 'local_agent_unavailable')
+    if (direct !== null && !(direct === ROAM_TURN_HOST ? options.roamTurns : options.direct))
+      throw new Refusal(503, 'local_agent_unavailable')
     const key =
       direct !== null
         ? `direct\u0000${direct}`
@@ -871,15 +876,17 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const hostContent =
         host && ownHostContent(host.pairing.controlPlaneWorkspaceId, host.signedIn?.contentKeys)
       next =
-        direct !== null
-          ? options.direct!.open(direct)
-          : openLocalHostSession(host!, {
-              ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-              ...(options.now ? { now: options.now } : {}),
-              content: hostContent,
-            }).then((opened) =>
-              host!.signedIn && hostContent ? { ...opened, content: hostContent } : opened
-            )
+        direct === ROAM_TURN_HOST
+          ? Promise.resolve(roamHost())
+          : direct !== null
+            ? options.direct!.open(direct)
+            : openLocalHostSession(host!, {
+                ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+                ...(options.now ? { now: options.now } : {}),
+                content: hostContent,
+              }).then((opened) =>
+                host!.signedIn && hostContent ? { ...opened, content: hostContent } : opened
+              )
       sessions.set(key, next)
       const opening = next
       opening.catch(() => {
@@ -895,6 +902,35 @@ export function createLocalAgent(options: LocalAgentOptions) {
       console.error(`local agent: the host session did not open (${code})`)
       throw new Refusal(503, 'local_agent_unavailable')
     }
+  }
+
+  /** This machine's Roam in the place of a host, on this machine's own workspace and keys. */
+  const roamHost = () => {
+    const { pairing } = options.scope()
+    return options.roamTurns!.open({
+      workspaceId: pairing.controlPlaneWorkspaceId,
+      principalId: pairing.relay.principalId,
+      deviceId: pairing.relay.primaryDeviceId,
+      content: derivedHostContent(pairing.controlPlaneWorkspaceId),
+    })
+  }
+
+  /**
+   * The host a new turn is bound to. An agent's conversation stays on the engine it began on, which
+   * holds what was said. A turn that names a model or a payer names them as the Pi host knows them,
+   * so a conversation that starts with one starts there.
+   */
+  function turnHost(
+    choice: DirectChoice,
+    channelId: string,
+    requested: Readonly<Record<string, unknown>>,
+    agentId?: string
+  ): string | null {
+    if (choice.kind === 'direct') return choice.id
+    const earlier = store.latestLeadTurn(channelId, agentId)
+    if (earlier) return earlier.host === ROAM_TURN_HOST ? ROAM_TURN_HOST : null
+    const named = requested.requestedModelSelections || requested.requestedFundingSource
+    return options.roamTurns?.on() && !named ? ROAM_TURN_HOST : null
   }
 
   /** The host new work goes to, as the person chose it. */
@@ -3854,7 +3890,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         intentId: sent.id,
         channelId: channel.id,
         messageId: sent.id,
-        host: choice.kind === 'direct' ? choice.id : null,
+        host: turnHost(choice, channel.id, { ...admitted, ...input }),
         status,
         requested:
           isRecord(input.requestedModelSelections) ||
@@ -3953,7 +3989,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           channelId: channel.id,
           messageId: appended.id,
           agentId,
-          host: admission.choice.kind === 'direct' ? admission.choice.id : null,
+          host: turnHost(admission.choice, channel.id, admittedRequest, agentId),
           status: {
             schemaVersion: 'adea-lead-turn/v1',
             intentId,
@@ -4122,7 +4158,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   /** Whether the paired machine a turn went to was removed, or revoked this one: it is not read. */
   function ranOnGoneMachine(turn: StoredLeadTurn): boolean {
-    if (!turn.host || !options.direct?.machines) return false
+    if (!turn.host || turn.host === ROAM_TURN_HOST || !options.direct?.machines) return false
     try {
       return !pairedMachines().some(({ id, usable }) => id === turn.host && usable)
     } catch {

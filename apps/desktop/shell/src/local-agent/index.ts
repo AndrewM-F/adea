@@ -112,6 +112,8 @@ export function createDeviceLocalAgent(
     roamPilot?: LocalAgentOptions['roamPilot']
     /** This computer's Pi Roam, for the window's own chats. */
     roam?: LocalAgentOptions['roam']
+    /** Runs ADEA's own turns in this computer's Pi Roam while its setting is on. */
+    roamTurns?: LocalAgentOptions['roamTurns']
     authorizeMessaging?: (workspaceId: string) => boolean
     signedInMessaging?: LocalAgentOptions['signedInMessaging']
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
@@ -165,6 +167,7 @@ export function createDeviceLocalAgent(
     trustedTaskWorkspaceId: options.trustedTaskWorkspaceId,
     roamPilot: options.roamPilot,
     ...(options.roam ? { roam: options.roam } : {}),
+    ...(options.roamTurns ? { roamTurns: options.roamTurns } : {}),
     legacyArchive: options.legacyArchive,
     authorizeMessaging: options.authorizeMessaging,
     ...(options.signedInMessaging ? { signedInMessaging: options.signedInMessaging } : {}),

@@ -302,6 +302,7 @@ import {
   selectDesktopAgentOwner,
 } from '../pi-device/desktop-agent-owner'
 import { createRoamRoutes } from '../local-agent/roam-routes'
+import { createRoamTurns } from '../local-agent/roam-turns'
 import { placeRoamBridge, shippedRoamBridge } from '../pi-device/roam-bridge-file'
 import { createDesktopRoamHost } from '../pi-device/roam-desktop-host'
 import { openDesktopRoamReadPilot } from '../pi-device/roam-desktop-read-pilot'
@@ -1476,6 +1477,11 @@ function roamTurnedOn(): boolean {
   const saved = savedDesktopPreferences.load() as { roamRuntime?: unknown } | null
   return saved?.roamRuntime === true
 }
+/** New conversations with ADEA's agents run in Roam too. It needs Roam itself to be on. */
+function roamTurnsOn(): boolean {
+  const saved = savedDesktopPreferences.load() as { roamTurns?: unknown } | null
+  return saved?.roamTurns === true && roamTurnedOn()
+}
 /** Settings › Machines › Pi Roam: the workspace's own chats run in this computer's Roam. The Pi
  * host above goes on with what Roam does not do: automations, standing rules, phones, messaging. */
 function createDesktopRoamOwner() {
@@ -1575,6 +1581,15 @@ function createLegacyLocalAgent() {
             keys: machineProviderKeys,
           }),
           roamHistory: () => roamChats.history,
+          roamTurns: {
+            ...createRoamTurns({
+              dir: join(DATA_DIR, 'roam-turns'),
+              session: roamChats.turns,
+              current: () => identity.currentScope().workspaceId,
+              log: shellLog,
+            }),
+            on: roamTurnsOn,
+          },
         }
       : {}),
     machineKeys: machineProviderKeys,

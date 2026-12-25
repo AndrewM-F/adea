@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 
 import { writeFileDurably } from '../durable-file'
 import type { RoamSession } from '../local-agent/roam-routes'
+import { isRoamTurnSession } from '../local-agent/roam-turns'
 import { roamHistoryOf, type RoamChat, type RoamHistoryAccess } from './roam-history'
 import { attachRoamMemory, type RoamMemory } from './roam-memory'
 
@@ -28,10 +29,14 @@ const ATTACH_WAIT_MS = 10_000
 
 const record = (value: unknown): Row =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : {}
+/** The chats of a list. The sessions behind ADEA's own conversations are not among them: ADEA lists
+ * and backs up those conversations itself. */
 const rowsOf = (value: unknown): Row[] => {
   const { sessions } = record(value)
   return Array.isArray(sessions)
-    ? sessions.map(record).filter((row) => typeof row.id === 'string')
+    ? sessions
+        .map(record)
+        .filter((row) => typeof row.id === 'string' && !isRoamTurnSession(row.name))
     : []
 }
 const iso = (at: unknown, or: string) =>
@@ -39,7 +44,9 @@ const iso = (at: unknown, or: string) =>
 
 const startedChat = (op: string, input: unknown) => {
   const name = Object.hasOwn(STARTS, op) ? STARTS[op] : undefined
-  const chatId = name && record(input)[name]
+  const named = name && record(input)[name]
+  // `sessions.ask` names its chat as `{ id }`.
+  const chatId = record(named).id ?? named
   return typeof chatId === 'string' && chatId ? chatId : undefined
 }
 
@@ -170,6 +177,15 @@ export function createRoamChats(
 
   /** The workspace's Roam as every window, phone and command of this computer uses it. */
   function session(workspaceId: string): RoamSession | undefined {
+    return sessionFor(workspaceId, false)
+  }
+
+  /** The same with nothing hidden, for ADEA's own turns, which find their sessions in the list. */
+  function turns(workspaceId: string): RoamSession | undefined {
+    return sessionFor(workspaceId, true)
+  }
+
+  function sessionFor(workspaceId: string, whole: boolean): RoamSession | undefined {
     const roam = options.session(workspaceId)
     if (!roam) return undefined
     return {
@@ -211,7 +227,12 @@ export function createRoamChats(
         return roam.watch(op, input, {
           event(value) {
             quietly(() => learn(workspaceId, rowsOf(value), false))
-            handlers.event(value)
+            const { sessions } = record(value)
+            handlers.event(
+              whole || !Array.isArray(sessions)
+                ? value
+                : { ...record(value), sessions: rowsOf(value) }
+            )
           },
           end: handlers.end,
         })
@@ -225,5 +246,5 @@ export function createRoamChats(
     return workspaceId === undefined ? undefined : options.session(workspaceId)
   }, chats)
 
-  return { session, history }
+  return { session, turns, history }
 }
