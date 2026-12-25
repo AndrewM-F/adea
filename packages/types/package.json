@@ -16,6 +16,11 @@
       "development": "./src/pi-device-relay.ts",
       "import": "./dist/pi-device-relay.js"
     },
+    "./roam/*": {
+      "types": "./dist/roam/*.d.ts",
+      "development": "./src/roam/*.ts",
+      "import": "./dist/roam/*.js"
+    },
     "./runtime-node-retention-receipt": {
       "types": "./dist/runtime-node-retention-receipt.d.ts",
       "development": "./src/runtime-node-retention-receipt.ts",
