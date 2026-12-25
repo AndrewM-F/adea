@@ -1,9 +1,11 @@
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamInboxOps, RoamRequest } from '@adea-ai/types/roam/inbox'
+import type { RoamSessionOps, RoamSessionRow } from '@adea-ai/types/roam/sessions'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 
-import type { HomeApproval } from '../home-widget-kit'
+import type { HomeApproval, HomeRow } from '../home-widget-kit'
 import { requestSubject, requestTitle } from './request-model'
+import { followRoamOp } from './session-follow'
 
 /**
  * How many requests wait for this person, kept current across their devices. Undefined until
@@ -55,4 +57,20 @@ export const requestNeed = (request: RoamRequest): HomeApproval => ({
   detail: requestSubject(request),
   since: new Date(request.raisedAt).toISOString(),
   choices: [],
+})
+
+/** The sessions with a run in them, for Home. */
+export function createRoamRuns(roam: () => RoamConnection<RoamSessionOps> | undefined) {
+  const sessions = followRoamOp(createMemo(roam), 'sessions.list', () => ({}))
+  return () => (sessions.value()?.sessions ?? []).filter(({ busy }) => busy > 0)
+}
+
+/** A session as Home's Running now lists it. */
+export const sessionRun = ({ id, name }: RoamSessionRow): HomeRow => ({
+  id: `roam-session:${id}`,
+  title: name,
+  detail: 'Pi Roam',
+  status: 'Working',
+  tone: 'accent',
+  live: true,
 })

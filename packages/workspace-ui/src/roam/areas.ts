@@ -158,7 +158,12 @@ export const ROAM_COMPOSER_ITEMS: readonly RoamComposerItem[] = [
 
 /** What a section opened: the id is its own, `message` a place in it. */
 export type RoamListItem = Readonly<{ id: string; message?: string }>
-type InWorkspace = Readonly<{ client: AgentHqApiClient; workspaceId: string }>
+type InWorkspace = Readonly<{
+  client: AgentHqApiClient
+  workspaceId: string
+  /** Whether Agent view's own list has this conversation. */
+  listed?: (id: string) => boolean
+}>
 
 /** A list below the Roam sessions in the sidebar, and what shows in place of a session. */
 export type RoamListSection = Readonly<{

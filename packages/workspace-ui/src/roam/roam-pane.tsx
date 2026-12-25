@@ -14,9 +14,11 @@ export function RoamPane(props: {
   host: RoamHost
   client: AgentHqApiClient
   workspaceId: string
+  /** Leaves an item of a section. Left out, what was there before shows. */
+  onBack?: () => void
   sections?: readonly RoamListSection[]
 }) {
-  const { opened, open, roam, sessions } = untrack(() => props.host)
+  const { opened, open, roam, sessions, needsYou } = untrack(() => props.host)
   const session = createMemo(() => {
     const now = opened()
     return now?.kind === 'session' ? now : undefined
@@ -26,6 +28,10 @@ export function RoamPane(props: {
     if (now?.kind !== 'section') return undefined
     const section = (props.sections ?? ROAM_LIST_SECTIONS).find(({ id }) => id === now.section)
     return section && { section, item: now.item }
+  })
+  const start = createMemo(() => {
+    const now = opened()
+    return now?.kind === 'new' ? now : undefined
   })
   const row = () => sessions.value()?.sessions.find(({ id }) => id === session()?.session)
   // Memos: an effect that reads them runs again for an equal value too, and the views would start
@@ -56,6 +62,7 @@ export function RoamPane(props: {
         {(connection) => (
           <RoamNewSession
             roam={connection}
+            start={start()}
             onMade={(made) => open({ kind: 'session', session: made.session })}
           />
         )}
@@ -68,7 +75,7 @@ export function RoamPane(props: {
               client={props.client}
               workspaceId={props.workspaceId}
               item={shown().item}
-              onBack={() => open(undefined)}
+              onBack={() => (props.onBack ? props.onBack() : open(undefined))}
             />
           </Loading>
         )}
@@ -97,6 +104,7 @@ export function RoamPane(props: {
                   session={id()}
                   conversation={conversation()}
                   title={row()?.name ?? ''}
+                  needsYou={needsYou().has(id())}
                   entry={target().entry}
                   side={target().side}
                 />

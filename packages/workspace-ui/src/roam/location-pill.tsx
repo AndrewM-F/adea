@@ -168,13 +168,16 @@ export function RoamLocationPill(props: {
                 }}
               >
                 <FormField label="Folder" error={problem() ?? ''}>
-                  <PathPicker
-                    aria-label="Folder"
-                    placeholder="Type / or ~/ to look through the folders"
-                    value={folder()}
-                    onValueChange={setFolder}
-                    browse={browse()}
-                  />
+                  {/* The dialog cuts off what leaves it, so the list has its room inside. */}
+                  <div class="min-h-72">
+                    <PathPicker
+                      aria-label="Folder"
+                      placeholder="Type / or ~/ to look through the folders"
+                      value={folder()}
+                      onValueChange={setFolder}
+                      browse={browse()}
+                    />
+                  </div>
                 </FormField>
               </form>
               <DialogFooter>

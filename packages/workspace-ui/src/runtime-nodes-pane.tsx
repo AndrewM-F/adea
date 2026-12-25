@@ -703,10 +703,14 @@ function RuntimeNodesContent(props: {
         </div>
       </Show>
       <Show when={nodes.isError}>
-        <EmptyDescription role="status">{runtimeInventoryLoadNotice(nodes.error)}</EmptyDescription>
+        <EmptyDescription role="status" class="m-4">
+          {runtimeInventoryLoadNotice(nodes.error)}
+        </EmptyDescription>
       </Show>
       <Show when={!props.frame && inventory()?.nodes.length === 0}>
-        <EmptyDescription role="status">No machines yet.</EmptyDescription>
+        <EmptyDescription role="status" class="m-4">
+          No machines yet.
+        </EmptyDescription>
       </Show>
     </>
   )

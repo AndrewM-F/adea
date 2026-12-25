@@ -1,6 +1,7 @@
 // Where a search result opens. The palette opens over whichever view is on show (Dev, Home,
 // Usage), so picking a result switches to Agent view only for what lives there.
 import type { WorkspaceSearchResult } from '@adea-ai/types'
+import type { SessionCommandResult } from './roam/commands/session-commands'
 import type { RoamSearchResult } from './roam/search/roam-search'
 
 /**
@@ -9,7 +10,7 @@ import type { RoamSearchResult } from './roam/search/roam-search'
  * takes it (the shell decides that one after asking the host).
  */
 export function searchResultOpensAgentView(
-  result: Pick<WorkspaceSearchResult | RoamSearchResult, 'kind'>
+  result: Pick<WorkspaceSearchResult | RoamSearchResult | SessionCommandResult, 'kind'>
 ): boolean {
   return (
     result.kind === 'channel' ||
@@ -18,6 +19,7 @@ export function searchResultOpensAgentView(
     result.kind === 'artifact' ||
     result.kind === 'task' ||
     result.kind === 'roam-session' ||
-    result.kind === 'roam-message'
+    result.kind === 'roam-message' ||
+    result.kind === 'session-command'
   )
 }

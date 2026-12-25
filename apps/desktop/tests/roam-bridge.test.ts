@@ -26,6 +26,10 @@ lines.on('line', (text) => {
   if (op === 'echo') return send({ id, ok: input })
   if (op === 'refuse') return send({ id, error: { code: 'forbidden', message: 'text', reason: 'why' } })
   if (op === 'die') process.exit(1)
+  if (op === 'lose' || op === 'find') {
+    send({ id, ok: null })
+    return send({ connection: op === 'lose' ? 'reconnecting' : 'connected' })
+  }
   if (op === 'watch') { send({ id, event: process.pid }); send({ id, event: '\u00e9'.repeat(100000) }) }
 })
 `
@@ -46,6 +50,7 @@ function bridge(credential = 'credential', current = () => true) {
       }
     },
     onClosed: (code) => closed.push(code),
+    lostMs: 100,
   })
   return { session, closed, started: () => started }
 }
@@ -69,6 +74,23 @@ test('requests share one bridge, and one that ended is started again for the nex
   await session.close()
   expect(await session.call('echo', 3, never)).toEqual({ error: { code: 'unavailable' } })
   expect(started()).toBe(2)
+})
+
+test('a bridge that does not find its Roam again makes way for one with a new target', async () => {
+  const { session, started } = bridge()
+  await session.call('lose', {}, never)
+  await session.call('find', {}, never)
+  await Bun.sleep(200)
+  expect(await session.call('echo', 1, never)).toEqual({ ok: 1 })
+  expect(started()).toBe(1)
+  const ends: unknown[] = []
+  session.watch('watch', {}, { event: () => {}, end: (error) => ends.push(error) })
+  await session.call('lose', {}, never)
+  await until(() => ends.length === 1)
+  expect(ends).toEqual([{ code: 'unavailable' }])
+  expect(await session.call('echo', 2, never)).toEqual({ ok: 2 })
+  expect(started()).toBe(2)
+  await session.close()
 })
 
 test('an ended sign-in and an unknown protocol are not used', async () => {

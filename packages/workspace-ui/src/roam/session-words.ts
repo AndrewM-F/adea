@@ -3,6 +3,9 @@ import type { RoamSpend } from '@adea-ai/types/roam/spend'
 
 const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' })
 
+/** An agent waits for the person's answer: the word and the mark that Octy's turns use. */
+export const ROAM_NEEDS_YOU = { tone: 'warning', label: 'Needs you' } as const
+
 /** At the cap, where a provider or a model would be asked for. Roam then hides them. */
 export const SPEND_CAP = {
   reached: 'Spend cap reached',

@@ -10,6 +10,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { WorkspaceSearchDialog } = await import('../../src/workspace-utility-dialogs')
+const { offerSessionCommands } = await import('../../src/roam/commands/session-commands')
 const { fakeRoam } = await import('./roam-views-fake')
 const { until } = await import('./until')
 
@@ -120,4 +121,33 @@ test('a conversation’s own search does not ask Roam', async () => {
   await until(() => document.body.textContent!.includes('No message matches'), 'the empty result')
   await new Promise((resolve) => setTimeout(resolve, 250))
   expect(roam.calls).toEqual([])
+})
+
+test('finds a command of the open session, but not from a conversation’s own search', async () => {
+  const ran: string[] = []
+  const host = document.createElement('div')
+  const close = render(() => {
+    offerSessionCommands(
+      () => 'Falcon',
+      () => [{ id: 'view:files', label: 'Open files', run: () => ran.push('files') }]
+    )
+    return null
+  }, host)
+  try {
+    const selected = mount()
+    type('open fi')
+    await until(() => rows()[0] === 'Open files In Falcon', 'the command')
+    document.querySelector<HTMLElement>('[role="option"]')!.click()
+    expect(selected).toEqual([
+      expect.objectContaining({ kind: 'session-command', id: 'view:files' }),
+    ])
+    ;(selected[0] as { run: () => void }).run()
+    expect(ran).toEqual(['files'])
+    dispose?.()
+    mount(undefined, 'channel-1')
+    type('open fi')
+    await until(() => document.body.textContent!.includes('No message matches'), 'no command')
+  } finally {
+    close()
+  }
 })

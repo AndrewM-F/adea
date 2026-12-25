@@ -263,9 +263,12 @@ export function RoamComposer(props: {
   }
   const stop = async () => {
     if (!props.onStop || stopping()) return
+    // The button goes away with the run, and must not take the keyboard's place with it.
+    const byKeyboard = document.activeElement?.matches(':focus-visible') === true
     setStopping(true)
     try {
       await props.onStop()
+      if (byKeyboard && !disposed) field?.focus()
     } catch (error) {
       if (!disposed) setNotice(roamFailure(error, 'stop'))
     } finally {
@@ -386,8 +389,8 @@ export function RoamComposer(props: {
           <div
             class={
               props.working
-                ? 'hidden @[28rem]/composer:contents'
-                : 'hidden @[22rem]/composer:contents'
+                ? 'hidden @[36rem]/composer:contents'
+                : 'hidden @[22rem]/composer:contents @max-[32rem]/composer:[&_[data-usage-cost]]:hidden'
             }
           >
             <Show when={props.usage}>{(usage) => <ChatUsage usage={usage()} />}</Show>

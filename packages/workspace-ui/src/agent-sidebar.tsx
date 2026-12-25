@@ -774,6 +774,8 @@ type Props = Readonly<{
   onOpenSynced?: () => void
   /** Conversations of another kind, listed below the workspace's own. `close` shuts the sheet. */
   moreConversations?: (close: () => void) => JSX.Element
+  /** One of those is unread, so Mark all read has work. */
+  moreUnread?: boolean
   onRenameChannel: (channel: ChannelSummary, title: string) => Promise<void>
   onSelectChannel: (channelId: string) => void
   onToggleMobile: (open: boolean) => void
@@ -850,7 +852,7 @@ export function AgentSidebar(props: Props) {
   })
   onSettled(() => props.host.registerBreadcrumbs?.(breadcrumbs))
 
-  const hasUnread = () => readStateHasUnread(props.readState)
+  const hasUnread = () => readStateHasUnread(props.readState) || props.moreUnread === true
   const markChannelUnread = (channel: ChannelSummary) => {
     setActionError(null)
     void props

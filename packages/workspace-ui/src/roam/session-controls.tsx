@@ -31,6 +31,7 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Folder } from '@lucide/solid'
+import type { JSX } from '@solidjs/web'
 import { createEffect, createMemo, createSignal, Show, untrack, type Accessor } from 'solid-js'
 
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
@@ -93,6 +94,23 @@ export function readRoamChoices(
   return { models, machines, failed, reload: () => setRound((count) => count + 1) }
 }
 
+const FOLDS = {
+  '34rem':
+    'contents @max-[34rem]/composer:[&_[data-control-label]]:hidden @max-[34rem]/composer:[&_button>svg:last-child:not(:first-child)]:hidden',
+  '36rem':
+    'contents @max-[36rem]/composer:[&_[data-control-label]]:hidden @max-[36rem]/composer:[&_button>svg:last-child:not(:first-child)]:hidden',
+  '42rem':
+    'contents @max-[42rem]/composer:[&_[data-control-label]]:hidden @max-[42rem]/composer:[&_button>svg:last-child:not(:first-child)]:hidden',
+} as const
+
+/**
+ * A pill that is only its icon in a composer narrower than `below`, sooner than every pill is. Its
+ * tooltip says the rest. The model's name keeps the room.
+ */
+export function RoamFoldingPill(props: { below: keyof typeof FOLDS; children: JSX.Element }) {
+  return <div class={FOLDS[props.below]}>{props.children}</div>
+}
+
 const modelId = (choice: Readonly<{ provider: string; model: string }>) =>
   JSON.stringify([choice.provider, choice.model])
 
@@ -123,6 +141,8 @@ export function RoamModelControl(props: {
   choices: RoamChoices
   value: RoamModelChoice | null | undefined
   spend: RoamSpend | undefined
+  /** While the agent works its buttons take room, and the reasoning shows as its icon sooner. */
+  working?: boolean
   /** Absent: the choice is only shown. */
   onChange?: (choice: RoamModelChoice) => void
 }) {
@@ -203,18 +223,20 @@ export function RoamModelControl(props: {
       />
       <Show when={current()?.reasoning && props.value}>
         {(value) => (
-          <ComposerEffortPill
-            options={THINKING}
-            value={value().thinking}
-            onChange={
-              props.onChange
-                ? (level) => {
-                    const thinking = THINKING.find(({ id }) => id === level)?.id
-                    if (thinking) props.onChange?.({ ...value(), thinking })
-                  }
-                : undefined
-            }
-          />
+          <RoamFoldingPill below={props.working ? '36rem' : '34rem'}>
+            <ComposerEffortPill
+              options={THINKING}
+              value={value().thinking}
+              onChange={
+                props.onChange
+                  ? (level) => {
+                      const thinking = THINKING.find(({ id }) => id === level)?.id
+                      if (thinking) props.onChange?.({ ...value(), thinking })
+                    }
+                  : undefined
+              }
+            />
+          </RoamFoldingPill>
         )}
       </Show>
     </>
@@ -419,13 +441,16 @@ function RoamFolderDialog(props: {
             }}
           />
         </Show>
-        <PathPicker
-          aria-label="Folder"
-          placeholder="Type / or ~/ to look through the folders"
-          value={path()}
-          onValueChange={setPath}
-          browse={browse()}
-        />
+        {/* The dialog cuts off what leaves it, so the list of folders has its room inside. */}
+        <div class="min-h-72">
+          <PathPicker
+            aria-label="Folder"
+            placeholder="Type / or ~/ to look through the folders"
+            value={path()}
+            onValueChange={setPath}
+            browse={browse()}
+          />
+        </div>
         <div class="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => props.onClose()}>
             Cancel

@@ -8,11 +8,12 @@ import type { RoamSpend } from '@adea-ai/types/roam/spend'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { createSignal, flush } = await import('solid-js')
+const { createSignal, flush, Show } = await import('solid-js')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 const { EMPTY_DRAFT, messageParts, returnedDraft, RoamComposer } =
   await import('../../src/roam/conversation-composer')
 const { RoamSessionComposer } = await import('../../src/roam/session-composer')
+const { sessionCommands } = await import('../../src/roam/commands/session-commands')
 const { RoamNewSession } = await import('../../src/roam/new-session')
 const { browseRoamFolders, firstModel } = await import('../../src/roam/session-controls')
 const { roamFailure, spendBlocked, spendWords } = await import('../../src/roam/session-words')
@@ -235,6 +236,65 @@ describe('sending', () => {
   })
 })
 
+test('a quoted reply goes into the draft once, after what is there', async () => {
+  const { roam } = fakeRoam<RoamAgentOps>({})
+  const [quote, setQuote] = createSignal<{ text: string }>()
+  const root = show(() => (
+    <RoamSessionComposer
+      roam={roam}
+      target={{ session: 'quoting', conversation: '1' }}
+      state={live()}
+      agent={undefined}
+      self="me"
+      quote={quote()}
+    />
+  ))
+  type(root, 'About this:')
+  await settle()
+  setQuote({ text: 'one\n\ntwo\n' })
+  await until(() => field(root).value === 'About this:\n\n> one\n>\n> two\n\n')
+  expect(document.activeElement).toBe(field(root))
+  type(root, 'mine')
+  await settle()
+  expect(field(root).value).toBe('mine')
+})
+
+test('the search offers what the person may do in the open session, and nothing of a closed one', async () => {
+  const { roam, made, live: open } = fakeRoam<RoamAgentOps>({ 'conversation.stop': () => ({}) })
+  const [working, setWorking] = createSignal(true)
+  const [shown, setShown] = createSignal(true)
+  show(() => (
+    <Show when={shown()}>
+      <RoamSessionComposer
+        roam={roam}
+        target={{ session: 'offers', conversation: '1' }}
+        state={{ ...live(), live: { ...live().live, working: working() } }}
+        agent={undefined}
+        self="me"
+        title="Falcon"
+      />
+    </Show>
+  ))
+  const offered = () => sessionCommands('w').map(({ label, secondary }) => `${label} ${secondary}`)
+  await until(() => open('commands.scope').length === 1)
+  const scope = (may: string[]) =>
+    open('commands.scope')[0]!.handlers.onEvent({ may, working: true })
+  scope(['read'])
+  await settle()
+  expect(offered()).toEqual([])
+  scope(['read', 'stop'])
+  await until(() => offered().length === 1)
+  expect(offered()).toEqual(['Stop the agent In Falcon'])
+  sessionCommands('w')[0]!.run()
+  await until(() => made.some(({ op }) => op === 'conversation.stop'))
+  setWorking(false)
+  await until(() => offered().length === 0)
+  setWorking(true)
+  await until(() => offered().length === 1)
+  setShown(false)
+  await until(() => offered().length === 0)
+})
+
 test('sending and stopping follow the person’s role in the session, as it is now', async () => {
   const { roam, made, live } = fakeRoam<RoamAgentOps>({ 'conversation.stop': () => ({}) })
   const root = show(() => (
@@ -266,8 +326,15 @@ test('sending and stopping follow the person’s role in the session, as it is n
   scope(['read', 'send', 'stop'])
   await until(() => button(root, 'Stop') !== undefined)
   expect(root.innerHTML).not.toContain('Your role in this session')
-  button(root, 'Stop')!.click()
+  const stop = button(root, 'Stop')!
+  stop.focus()
+  const matches = stop.matches.bind(stop)
+  // This page has no keyboard to tell apart from a pointer.
+  stop.matches = (selector: string) => selector === ':focus-visible' || matches(selector)
+  stop.click()
   await until(() => made.some(({ op }) => op === 'conversation.stop'))
+  // The button goes away with the run, so the keyboard goes back to the message.
+  await until(() => document.activeElement === field(root))
 })
 
 test('what a stop took out of the queue comes back in the order it was written', async () => {
@@ -507,6 +574,24 @@ describe('a new session', () => {
     await until(() => view.opened.length === 1)
     view.leave()
     expect(field(view.enter()).value).toBe('')
+  })
+
+  test('text it is opened with comes after what was typed, once', async () => {
+    const view = start()
+    await settle()
+    type(view.root, 'half a thought')
+    const [from, setFrom] = createSignal<{ text?: string }>({})
+    view.leave()
+    const enter = () =>
+      show(() => <RoamNewSession roam={view.roam} start={from()} onMade={() => {}} />)
+    const root = enter()
+    setFrom({ text: 'and a prompt' })
+    await settle()
+    expect(field(root).value).toBe('half a thought\n\nand a prompt')
+    view.leave()
+    const again = enter()
+    await settle()
+    expect(field(again).value).toBe('half a thought\n\nand a prompt')
   })
 
   test('at the spend cap it says so instead of asking for a model, and reads them again after', async () => {

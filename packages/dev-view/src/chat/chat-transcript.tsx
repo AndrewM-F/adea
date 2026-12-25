@@ -10,7 +10,7 @@ import {
   type OutputDetail,
 } from './chat-preferences'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { GitFork } from '@lucide/solid'
+import { GitFork, Quote } from '@lucide/solid'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
@@ -164,6 +164,8 @@ export type ChatTranscriptProps = Readonly<{
    * Absent, turns offer no fork.
    */
   onForkFromTurn?: (turnId: string) => void
+  /** Takes a finished reply, or the part of it that is selected, into the next message. */
+  onQuote?: (text: string) => void
   /** There are earlier turns the host can load; absent or false draws no control. */
   hasOlder?: boolean
   loadingOlder?: boolean
@@ -800,6 +802,18 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
               <MessageFooter>
                 <MessageActions>
                   <MessageCopyAction text={text()} />
+                  <Show when={props.chat.onQuote}>
+                    {(quote) => (
+                      <MessageAction
+                        label="Quote"
+                        onClick={(event: MouseEvent) =>
+                          quote()(selectedIn(event.currentTarget as Element) ?? text())
+                        }
+                      >
+                        <Quote />
+                      </MessageAction>
+                    )}
+                  </Show>
                   {readAloud?.(text)}
                   <Show when={props.chat.onForkFromTurn ? props.turn().user?.id : undefined}>
                     {(turnId) => (
@@ -820,6 +834,16 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
       </Show>
     </>
   )
+}
+
+/** What is selected inside the message that `element` belongs to. */
+function selectedIn(element: Element): string | undefined {
+  const message = element.closest('[data-slot="message"]')
+  const selection = window.getSelection()
+  if (!message || !selection || selection.isCollapsed) return undefined
+  if (!message.contains(selection.anchorNode) || !message.contains(selection.focusNode))
+    return undefined
+  return selection.toString().trim() || undefined
 }
 
 type FoldNode = Extract<WorkNode, { type: 'fold' }>

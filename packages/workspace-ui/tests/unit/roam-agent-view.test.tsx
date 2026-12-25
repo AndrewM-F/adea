@@ -5,6 +5,7 @@ import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
 import { Files } from '@lucide/solid'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Input } from '@adea-ai/ui/components/ui/input'
 
 import type { RoamListSection } from '../../src/roam/areas'
 import type { RoamHost, RoamOpened } from '../../src/roam/session-host'
@@ -43,6 +44,8 @@ const part = (id: string, title: string, fills?: boolean) =>
     ...(fills ? { fills } : {}),
     component: () => <p>{`Shown ${id}`}</p>,
   })
+const escape = (at: Element) =>
+  at.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
 const button = (root: HTMLElement, name: string) =>
   [...root.querySelectorAll('button')].find(
     (each) => (each.getAttribute('aria-label') ?? each.textContent?.trim()) === name
@@ -139,6 +142,31 @@ describe('the Roam session view', () => {
     expect(root.textContent).toContain('Hello agent')
   })
 
+  test('focus goes into a view that is opened, and Escape takes it back to the message', async () => {
+    const { roam } = open()
+    const view = roamSideView<RoamAgentOps>({
+      id: 'files',
+      title: 'Files',
+      icon: Files,
+      component: () => <Input aria-label="Find" />,
+    })
+    const root = show(() => (
+      <RoamAgentView roam={roam} session="s1" conversation="1" title="T" sideViews={[view]} />
+    ))
+    await until(() => root.querySelector('[data-roam-composer] textarea') !== null)
+    const panel = () => root.querySelector<HTMLElement>('[data-roam-side-view]')
+    button(root, 'Files')!.click()
+    await until(() => panel()?.contains(document.activeElement) === true)
+    await until(() => panel()!.querySelector('input') !== null)
+    // A field in the view keeps its Escape.
+    escape(panel()!.querySelector('input')!)
+    await settle()
+    expect(panel()).not.toBeNull()
+    escape(panel()!)
+    await until(() => panel() === null)
+    expect(document.activeElement?.closest('[data-roam-composer]')).not.toBeNull()
+  })
+
   test('a link opens its view, and one that fills can take the conversation’s place', async () => {
     const { roam } = open()
     const [side, setSide] = createSignal<string | undefined>('views')
@@ -218,6 +246,7 @@ describe('the Roam session view', () => {
       roamStatus({ ...state, live: { ...idle, working: true, retry: { at: 1, error: 'x' } } }).label
     ).toBe('Trying again')
     expect(roamStatus({ ...state, status: 'waiting' }).label).toBe('Reconnecting')
+    expect(roamStatus({ ...state, status: 'waiting' }, true).label).toBe('Reconnecting')
     expect(roamStatus({ ...state, live: { ...idle, failure: { reason: 'no_model' } } }).label).toBe(
       'Stopped by an error'
     )
@@ -231,11 +260,17 @@ describe('the Roam session view', () => {
 
 const flat = (): Followed => ({ value: () => undefined, ended: () => undefined, retry: () => {} })
 type Followed = RoamHost['sessions']
-const hostOf = (sessions: RoamSessionRow[], first?: RoamOpened, roam = open().roam) => {
+const hostOf = (
+  sessions: RoamSessionRow[],
+  first?: RoamOpened,
+  roam = open().roam,
+  needsYou: readonly string[] = []
+) => {
   const [opened, setOpened] = createSignal<RoamOpened | undefined>(first)
   const host: RoamHost = {
     roam: () => roam,
     sessions: { ...flat(), value: () => ({ sessions }) },
+    needsYou: () => new Set(needsYou),
     opened,
     open: (next) => void setOpened(next),
   }
@@ -319,6 +354,28 @@ test('the sidebar lists the sessions by activity, then the sections, and opens o
   await until(() => button(root, 'page c1 m1 w1') === undefined)
 })
 
+test('a session whose agent waits for the person says so in its row and its header', async () => {
+  const sessions = [session('Asks', 5, { status: 'working' }), session('Other', 1)]
+  const host = hostOf(sessions, { kind: 'session', session: 'Asks' }, undefined, ['Asks'])
+  const root = show(() => (
+    <>
+      <RoamSessionList
+        host={host}
+        client={servedClient(false).client}
+        workspaceId="w1"
+        onOpen={host.open}
+      />
+      <RoamPane host={host} client={{} as never} workspaceId="w1" />
+    </>
+  ))
+  const rows = [...root.querySelectorAll<HTMLElement>('[data-conventional-nav-item]')]
+  expect(rows.map((row) => row.textContent)).toEqual(['AsksNeeds you', 'Other'])
+  const status = () => root.querySelector('[data-roam-session] [role="status"]')?.textContent
+  await until(() => status() === 'Needs you')
+  host.open({ kind: 'session', session: 'Other' })
+  await until(() => status() === 'Ready')
+})
+
 test('a session that is not in the workspace is not opened', async () => {
   const { roam, watches } = open()
   const host = hostOf([session('Here', 1)], { kind: 'session', session: 'gone' }, roam)
@@ -365,11 +422,11 @@ test('Roam is used only while the workspace has one, and a session stays in its 
 
 test('the session list is not read again when only the other services changed', async () => {
   const { roam } = fakeRoam<RoamAgentOps>({})
-  let opened = 0
+  const opened: string[] = []
   const counted = {
     ...roam,
     watch: ((...input: Parameters<typeof roam.watch>) => {
-      opened += 1
+      opened.push(input[0])
       return roam.watch(...input)
     }) as typeof roam.watch,
   }
@@ -379,10 +436,10 @@ test('the session list is not read again when only the other services changed', 
     return end
   })
   flush()
-  expect(opened).toBe(1)
+  expect(opened.toSorted()).toEqual(['inbox.watch', 'sessions.list'])
   setServices({ roam: counted })
   flush()
-  expect(opened).toBe(1)
+  expect(opened.toSorted()).toEqual(['inbox.watch', 'sessions.list'])
   dispose()
 })
 

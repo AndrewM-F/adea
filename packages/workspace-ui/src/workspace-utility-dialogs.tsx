@@ -25,6 +25,7 @@ import {
   MessageSquare,
   MessagesSquare,
   Settings,
+  SquareChevronRight,
 } from '@lucide/solid'
 import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
@@ -45,6 +46,7 @@ import {
   type SettingsSearchEntry,
 } from './settings-search'
 import type { PrivateContentResolver } from './platform'
+import { sessionCommands, type SessionCommandResult } from './roam/commands/session-commands'
 import { createRoamSearch, type RoamSearchResult } from './roam/search/roam-search'
 import {
   Command,
@@ -55,7 +57,7 @@ import {
   CommandStatus,
 } from '@adea-ai/ui/components/ui/command'
 
-type SearchResult = WorkspaceSearchResult | RoamSearchResult
+type SearchResult = WorkspaceSearchResult | RoamSearchResult | SessionCommandResult
 
 // Drawn once per kind and copied into each result row (see static-icon).
 const resultIcons = {
@@ -67,6 +69,7 @@ const resultIcons = {
   project: staticIcon(DoorOpen),
   'roam-message': staticIcon(MessageSquare),
   'roam-session': staticIcon(MessagesSquare),
+  'session-command': staticIcon(SquareChevronRight),
   settings: staticIcon(Settings),
   task: staticIcon(ListTodo),
 } satisfies Record<SearchResult['kind'], () => JSX.Element>
@@ -389,6 +392,9 @@ export function WorkspaceSearchDialog(props: {
             (result) =>
               (result.kind === 'action' || result.kind === 'settings') && match(matchText(result))
           )
+    const commandMatches = props.scopeChannelId
+      ? []
+      : matchQuickResults(sessionCommands(props.workspaceId), live)
     // Settings the query names, each opening its section and flashing its row.
     const settingMatches: readonly SearchResult[] = props.scopeChannelId
       ? []
@@ -409,6 +415,7 @@ export function WorkspaceSearchDialog(props: {
         : matchQuickResults(quickResults().slice(0, -2), live, destinationLimitWithMessages)
       return mergeSearchResults(
         paletteMatches,
+        commandMatches,
         destinations,
         settingMatches,
         opened,
@@ -418,7 +425,11 @@ export function WorkspaceSearchDialog(props: {
       )
     }
     if (props.scopeChannelId) return []
-    return matchQuickResults(quickResults(), live)
+    const quick = matchQuickResults(quickResults(), live)
+    // Before anything is typed the destinations come first.
+    return live
+      ? mergeSearchResults(commandMatches, quick)
+      : mergeSearchResults(quick, commandMatches)
   })
   // Result sets churn per keystroke; keying rows keeps DOM (and selection
   // scroll position) stable for results that survive the merge.

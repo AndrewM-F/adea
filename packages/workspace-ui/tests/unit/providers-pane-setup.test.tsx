@@ -128,6 +128,16 @@ test('the Add provider rows stay inside the dialog: one column, text truncates, 
   ])
 })
 
+test('the provider picker has one arrow', async () => {
+  mount(downClient([]))
+  await until(() => Boolean(buttonNamed('Add provider')), 'the Add provider button')
+  buttonNamed('Add provider')!.click()
+  await until(() => Boolean(buttonNamed('Add an API key')), 'the dialog')
+  buttonNamed('Add an API key')!.click()
+  await until(() => Boolean(buttonNamed('Show providers')), 'the picker')
+  expect(buttonNamed('Show providers')!.querySelectorAll('svg')).toHaveLength(1)
+})
+
 test('with the Pi host down, a failed setup says so, and Set up models survives a reload', async () => {
   // The key's setup failed earlier (the app was reloaded since); the model list cannot be read.
   markProviderSetupPending(WORKSPACE, KEY.credentialId, true)
