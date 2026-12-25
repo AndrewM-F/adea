@@ -7,6 +7,7 @@
  * without a live generation offers no cancel control.
  */
 import type { DevError, HarnessRun } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import '@adea-ai/app-ui/dev-view.css'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import './resources-pane.css'
@@ -20,7 +21,6 @@ import {
   devUtilityContextKey,
   hasDevUtilitySession,
   isDevUtilityContextChanged,
-  sameDevUtilityScope,
   type DevUtilityContextReader,
 } from '../utility-context'
 import { commandError, executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
@@ -59,7 +59,7 @@ export function ActivityPane(props: ActivityPaneProps) {
       items: (page?.items ?? []).filter(
         (run) =>
           run.runtimeSessionId === fence.context.runtimeSessionId &&
-          sameDevUtilityScope(run.scope, fence.context.scope)
+          sameScope(run.scope, fence.context.scope)
       ),
     }
   })
@@ -125,8 +125,7 @@ export function ActivityPane(props: ActivityPaneProps) {
     return activityRows(
       (runs()?.contextKey === contextKey() ? runs()?.items : undefined)?.filter(
         (run) =>
-          run.runtimeSessionId === current.runtimeSessionId &&
-          sameDevUtilityScope(run.scope, current.scope)
+          run.runtimeSessionId === current.runtimeSessionId && sameScope(run.scope, current.scope)
       ) ?? [],
       Date.now()
     )

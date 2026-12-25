@@ -70,16 +70,6 @@ export function hasDevUtilitySession(context: DevUtilityContext): boolean {
   )
 }
 
-export function sameDevUtilityScope(left: Scope | undefined, right: Scope | undefined): boolean {
-  return Boolean(
-    left &&
-    right &&
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
-
 export function devUtilityContextKey(context: DevUtilityContext): string {
   return identityKey(context)
 }

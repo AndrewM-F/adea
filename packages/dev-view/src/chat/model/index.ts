@@ -7,6 +7,7 @@ import type {
   RuntimeSession,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import {
   decodeRuntimeInteractionPayload,
   HARNESS_APPROVAL_ANSWER_COMMAND,
@@ -75,14 +76,6 @@ const lifecycleByEvent: Readonly<Record<string, ChatConversationStatus>> = {
 
 /** Matches the host's durable session-create result replay window. */
 export const CHAT_CREATE_REPLAY_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000
-
-function scopeMatches(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
 
 // Parsed once per event: every projection compares each retained event a few
 // times, and parsing the decimal string was most of a draft keystroke's cost.
@@ -204,12 +197,12 @@ export function projectChatConversations(
 ): ChatConversationProjection {
   const projectsById = new Map(
     input.projects
-      .filter((project) => scopeMatches(project.scope, input.scope))
+      .filter((project) => sameScope(project.scope, input.scope))
       .map((project) => [project.id, project])
   )
   const conversations: ChatConversation[] = []
   for (const session of input.sessions) {
-    if (!scopeMatches(session.scope, input.scope)) continue
+    if (!sameScope(session.scope, input.scope)) continue
     const project = projectsById.get(session.projectId)
     if (!project) continue
     const events = [...(input.events?.get(session.id) ?? [])]
@@ -260,7 +253,7 @@ export function projectChatConversations(
     else conversationIdsByProject.set(conversation.projectId, [conversation.runtimeSessionId])
   }
   const projects = input.projects
-    .filter((project) => scopeMatches(project.scope, input.scope))
+    .filter((project) => sameScope(project.scope, input.scope))
     .map<ChatProjectProjection>((project) => ({
       id: project.id,
       name: devProjectDisplayName(project.id, input.projectNames),
@@ -439,7 +432,7 @@ export function createChatConversationModel(
     session: RuntimeSession,
     newEvents: readonly RuntimeEvent[] = []
   ): ChatConversation => {
-    if (!scopeMatches(session.scope, scope))
+    if (!sameScope(session.scope, scope))
       throw new ChatRuntimeError({
         code: 'identity_mismatch',
         retryable: false,

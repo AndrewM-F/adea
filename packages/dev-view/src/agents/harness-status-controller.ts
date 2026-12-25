@@ -12,6 +12,7 @@ import type {
   HarnessRun,
   RuntimeConnectionInventorySnapshot,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { createMemo, createSignal, onCleanup } from 'solid-js'
 
 import { createCurrentSignal } from '../current-signal'
@@ -20,7 +21,6 @@ import {
   devUtilityContextKey,
   hasDevUtilitySession,
   isDevUtilityContextChanged,
-  sameDevUtilityScope,
   type DevUtilityContextReader,
 } from '../utility-context'
 import { createShownResource, sameKey } from '../shown-resource'
@@ -142,7 +142,7 @@ export function createHarnessStatusController(
             items: (page?.items ?? []).filter(
               (run) =>
                 run.runtimeSessionId === fence.context.runtimeSessionId &&
-                sameDevUtilityScope(run.scope, fence.context.scope)
+                sameScope(run.scope, fence.context.scope)
             ),
           }
         },
@@ -168,7 +168,7 @@ export function createHarnessStatusController(
           return {
             items: (page?.items ?? []).filter(
               (preference) =>
-                sameDevUtilityScope(preference.scope, fence.context.scope) &&
+                sameScope(preference.scope, fence.context.scope) &&
                 (preference.projectId === undefined ||
                   preference.projectId === fence.context.projectId)
             ),
@@ -197,9 +197,7 @@ export function createHarnessStatusController(
           )
           return {
             snapshot:
-              snapshot && sameDevUtilityScope(snapshot.scope, fence.context.scope)
-                ? snapshot
-                : undefined,
+              snapshot && sameScope(snapshot.scope, fence.context.scope) ? snapshot : undefined,
           }
         },
         { snapshot: undefined }
@@ -231,7 +229,7 @@ export function createHarnessStatusController(
     preferences()?.contextKey === contextKey()
       ? (preferences()?.items ?? []).filter(
           (preference) =>
-            sameDevUtilityScope(preference.scope, context().scope) &&
+            sameScope(preference.scope, context().scope) &&
             (preference.projectId === undefined || preference.projectId === context().projectId)
         )
       : []
@@ -370,7 +368,7 @@ export function createHarnessStatusController(
         ? (runs()?.items ?? []).filter(
             (run) =>
               run.runtimeSessionId === context().runtimeSessionId &&
-              sameDevUtilityScope(run.scope, context().scope)
+              sameScope(run.scope, context().scope)
           )
         : [],
     preferences: currentPreferences,

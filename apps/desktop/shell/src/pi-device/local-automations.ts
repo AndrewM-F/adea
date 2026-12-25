@@ -19,29 +19,16 @@
 // so the window cannot name them.
 import { createHash, randomBytes } from 'node:crypto'
 
-import { PI_DEVICE_PRINCIPAL_ID, piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
-import {
-  CONTROL_PLANE_AUDIENCE,
-  CREDENTIAL_LIFETIME_MS,
-  HOST_TIMEOUT_MS,
-  MAX_BODY_BYTES,
-  PI_DEVICE_LOCAL_KEY_ID,
-  isRecord,
-  opaqueId,
-  type PiDeviceLocalHost,
-} from './local-credentials'
+import { createLocalControlPlaneClient, type ControlPlaneRoute } from './local-control-plane-client'
+import { isRecord, type PiDeviceLocalHost } from './local-credentials'
 
-const CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 const AUTOMATION_ID = /^uwf_[0-9A-HJKMNP-TV-Z]{26}$/
 const RUN_ID = /^uwr_[0-9A-HJKMNP-TV-Z]{26}$/
 const CURSOR = /^cur_[A-Za-z0-9_-]{4,508}$/
-const DIAGNOSTIC = /^[A-Z][A-Z0-9_]{0,63}$/
 const STEP_ID = /^[a-z][a-z0-9-]{0,63}$/
 /** Where a webhook sender posts on this computer's agent host (Control Plane route). */
 const WEBHOOK_DELIVERY_PATH = '/v1/user-workflows/webhooks/deliver'
 const WEBHOOK_SIGNATURE_HEADER = 'x-user-workflow-signature'
-/** A capability probe is repeated after this long when the host said no, as it may be updated. */
-const PROBE_RETRY_MS = 5 * 60_000
 
 /** A refusal the window may show: a diagnostic code (the host's own, or this shell's). */
 export class AutomationRefusal extends Error {
@@ -119,14 +106,7 @@ export type AutomationWorkerControl = Readonly<{
   checkouts(workspaceId: string): Promise<Record<string, unknown>>
 }>
 
-type Route = Readonly<{
-  path: string
-  operation: string
-  scope: string
-  kind: 'read' | 'command'
-  /** The operation's parameters or payload from the window's input, or undefined when refused. */
-  shape: (input: Record<string, unknown>) => Record<string, unknown> | undefined
-}>
+type Route = ControlPlaneRoute
 
 const runOnly = (input: Record<string, unknown>) =>
   typeof input.runId === 'string' && RUN_ID.test(input.runId) ? { runId: input.runId } : undefined
@@ -375,18 +355,6 @@ function webhookEndpoint(host: PiDeviceLocalHost) {
   }
 }
 
-/** Canonical JSON as the Control Plane hashes a payload: keys in code-point order. */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
-  const object = value as Record<string, unknown>
-  return `{${Object.keys(object)
-    .toSorted()
-    .filter((key) => object[key] !== undefined)
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
-    .join(',')}}`
-}
-
 export function createAutomationsHost(options: {
   host: () => PiDeviceLocalHost | undefined
   /** This machine's step worker, once it exists; absent, its operations are refused. */
@@ -397,97 +365,12 @@ export function createAutomationsHost(options: {
   webhookSecret?: () => string
 }): AutomationsHost & AutomationStepLane {
   const newSecret = options.webhookSecret ?? (() => randomBytes(32).toString('base64url'))
-  const doFetch = options.fetchImpl ?? fetch
-  const now = () => options.now?.() ?? Date.now()
-  // Per running host: whether it serves the capability, and when that was last asked.
-  const probes = new WeakMap<PiDeviceLocalHost, { available: boolean; at: number }>()
-
-  const envelope = (host: PiDeviceLocalHost, route: Route, fields: Record<string, unknown>) => {
-    const at = now()
-    const common = {
-      caller: { servicePrincipalId: PI_DEVICE_PRINCIPAL_ID },
-      contractVersion: CONTRACT_VERSION,
-      correlation: { traceId: opaqueId('trc', at) },
-      operation: route.operation,
-      requestId: opaqueId('req', at),
-      workspaceId: host.pairing.controlPlaneWorkspaceId,
-    }
-    if (route.kind === 'read')
-      return { ...common, parameters: fields, requestedAt: new Date(at).toISOString() }
-    return {
-      ...common,
-      commandId: opaqueId('cmd', at),
-      // One attempt is one command: a person's retry is a new click, so a new key.
-      idempotencyKey: `adea-user-workflow:${opaqueId('k', at)}`,
-      issuedAt: new Date(at).toISOString(),
-      payload: fields,
-      payloadHash: createHash('sha256').update(canonicalJson(fields)).digest('hex'),
-    }
-  }
-
-  /** The host's answer: `data` on success; a refusal names only its diagnostic code. */
-  const post = async (
-    host: PiDeviceLocalHost,
-    route: Route,
-    fields: Record<string, unknown>
-  ): Promise<Readonly<{ status: number; data?: unknown; code?: string }>> => {
-    const body = envelope(host, route, fields)
-    const text = JSON.stringify(body)
-    if (text.length > MAX_BODY_BYTES) throw new AutomationRefusal('request_too_large')
-    const { token } = signPiDeviceAssertion({
-      audience: CONTROL_PLANE_AUDIENCE,
-      keyId: PI_DEVICE_LOCAL_KEY_ID,
-      issuer: piHostAssertionIssuer(host.pairing),
-      controlPlaneWorkspaceId: host.pairing.controlPlaneWorkspaceId,
-      signingKey: host.identity.localServiceKey,
-      scopes: [route.scope],
-      now: now(),
-      lifetimeMs: CREDENTIAL_LIFETIME_MS,
-    })
-    let response: Response
-    try {
-      response = await doFetch(new URL(route.path, host.hostOrigin), {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${token}`,
-          'content-type': 'application/json',
-          'x-correlation-id': body.correlation.traceId,
-        },
-        body: text,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
-      })
-    } catch {
-      host.recheck()
-      throw new AutomationRefusal('pi_device_unavailable')
-    }
-    if (response.status >= 500) host.recheck()
-    const answer: unknown = await response.json().catch(() => null)
-    if (!isRecord(answer) || answer.requestId !== body.requestId) return { status: response.status }
-    if (response.ok) return { status: response.status, data: answer.data }
-    const code = isRecord(answer.error) ? answer.error.code : undefined
-    return typeof code === 'string' && DIAGNOSTIC.test(code)
-      ? { status: response.status, code }
-      : { status: response.status }
-  }
-
-  const runningHost = (workspaceId: string) => {
-    const running = options.host()
-    if (!running || running.workspaceId !== workspaceId || !running.ready())
-      throw new AutomationRefusal('pi_device_unavailable')
-    return running
-  }
-
-  const available = async (host: PiDeviceLocalHost): Promise<boolean> => {
-    const known = probes.get(host)
-    if (known && (known.available || now() - known.at < PROBE_RETRY_MS)) return known.available
-    const answer = await post(host, ROUTES.list!, { limit: 1 })
-    // A list never answers 404 on a host that has the routes, so a 404 is a host without them;
-    // anything else is a host that has them, even when it refused this one read.
-    const served = answer.status !== 404
-    if (answer.status < 500) probes.set(host, { available: served, at: now() })
-    return served && answer.status < 500
-  }
+  const { available, post, runningHost } = createLocalControlPlaneClient({
+    ...options,
+    idempotencyPrefix: 'adea-user-workflow',
+    probe: { route: ROUTES.list!, fields: { limit: 1 } },
+    refusal: (code) => new AutomationRefusal(code),
+  })
 
   const send = async (host: PiDeviceLocalHost, route: Route, fields: Record<string, unknown>) => {
     if (!(await available(host))) throw new AutomationRefusal('automations_unsupported')

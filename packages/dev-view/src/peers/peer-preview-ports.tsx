@@ -1,5 +1,6 @@
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { PortRecord, Scope } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import {
   devOperationMetadataFor_dev_peer_previewClose,
   devOperationMetadataFor_dev_peer_previewOpen,
@@ -78,9 +79,7 @@ export function PeerPreviewPorts(props: { runtime: DevRuntimeService; session: P
         items.filter(
           (item) =>
             item.runtimeSessionId === sessionId &&
-            item.scope.accountId === scope.accountId &&
-            item.scope.workspaceId === scope.workspaceId &&
-            item.scope.runtimeNodeId === scope.runtimeNodeId &&
+            sameScope(item.scope, scope) &&
             item.owner === 'adea' &&
             item.state === 'observed'
         )

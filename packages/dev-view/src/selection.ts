@@ -1,4 +1,5 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 
 /**
  * Pure selection resolution for the Dev shell. The UI never trusts a stored or
@@ -196,14 +197,6 @@ function firstLiveSession(
   revoked: readonly string[] = []
 ): { id: string; archived: boolean } | undefined {
   return project.sessions.find((session) => !session.archived && !revoked.includes(session.id))
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 function isStale(input: DevSelectionInput): boolean {

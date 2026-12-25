@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js'
 import type { RuntimeSessionWork, Scope } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import {
   devOperationMetadataFor_dev_session_get,
   devOperationMetadataFor_dev_worktree_list,
@@ -45,15 +46,6 @@ const [revision, setRevision] = createSignal(0)
 
 /** Bumps whenever Settings restores or deletes an archived session. */
 export const archivedSessionsRevision = revision
-
-function sameScope(a: Scope | undefined, b: Scope): boolean {
-  return (
-    a !== undefined &&
-    a.accountId === b.accountId &&
-    a.workspaceId === b.workspaceId &&
-    a.runtimeNodeId === b.runtimeNodeId
-  )
-}
 
 // The archive operations load on first use: the Dev view entry imports this module for its
 // revision signal, and the operations stay out of its chunk (adea#364).

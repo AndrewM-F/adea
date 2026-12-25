@@ -15,6 +15,7 @@ import type {
   RuntimeSession,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import '@adea-ai/app-ui/dev-view.css'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
@@ -48,7 +49,6 @@ import {
   createDevUtilityFenceSource,
   hasDevUtilitySession,
   isDevUtilityContextChanged,
-  sameDevUtilityScope,
   type DevUtilityContext,
   type DevUtilityContextReader,
   type DevUtilityFence,
@@ -126,7 +126,7 @@ async function readCapabilities(
     'dev.harness.inventory',
     {}
   ).catch(() => undefined)
-  return inventory && sameDevUtilityScope(inventory.scope, fence.context.scope)
+  return inventory && sameScope(inventory.scope, fence.context.scope)
     ? new Map(inventory.items.map((item) => [item.id, item.capabilities] as const))
     : undefined
 }
@@ -197,7 +197,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
         }>(fence, command, { ...base, ...(cursor ? { cursor } : {}) })
         return {
           ...page,
-          items: page.items.filter((item) => sameDevUtilityScope(item.scope, workspace)),
+          items: page.items.filter((item) => sameScope(item.scope, workspace)),
         }
       }
     try {
@@ -410,8 +410,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
           if (closed) return
           session = record
           runs = page.items.filter(
-            (run) =>
-              run.runtimeSessionId === runtimeSessionId && sameDevUtilityScope(run.scope, scope)
+            (run) => run.runtimeSessionId === runtimeSessionId && sameScope(run.scope, scope)
           )
           // A terminal-only session publishes no structured feed; saying so is
           // truer than an empty list that looks like "nothing was ever asked".

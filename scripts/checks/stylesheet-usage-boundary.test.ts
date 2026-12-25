@@ -17,6 +17,7 @@ function filesUnder(directory: string, extension: RegExp): string[] {
 
 const sourceRoots = [
   'apps/web/src',
+  'packages/app-sdk/src',
   'packages/dev-view/src',
   'packages/ui/src/components',
   'packages/workspace-nav/src',
@@ -27,14 +28,10 @@ const source = sourceRoots
   .map((file) => readFileSync(file, 'utf8'))
   .join('\n')
 
-// Template-constructed class prefixes, e.g. `conventional-message--${kind}`.
-// Any defined selector sharing the prefix counts as used.
-const dynamicPrefixes = [...source.matchAll(/([a-z][a-z0-9_-]*--?)\$\{/g)].map(
-  ([, prefix]) => prefix
-)
-
 const projectPrefixes = [
+  'auth-',
   'conventional-',
+  'desktop-',
   'dev-',
   'global-',
   'plugin-',
@@ -44,17 +41,20 @@ const projectPrefixes = [
   'visually-hidden',
 ]
 
+// Template-constructed class prefixes, e.g. `conventional-message--${kind}`.
+// Any defined selector sharing the prefix counts as used. A bare project prefix
+// (`workspace-${id}` builds an id, not a class) would keep every class alive.
+const dynamicPrefixes = [...source.matchAll(/([a-z][a-z0-9_-]*--?)\$\{/g)]
+  .map(([, prefix]) => prefix)
+  .filter((prefix) => !projectPrefixes.includes(prefix))
+
 // Every project stylesheet root. Each is scanned recursively for `.css` files.
 const stylesheetRoots = ['apps/web/src', 'packages/dev-view/src', 'packages/ui/src/styles']
 
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
 // A class name counts as referenced only as a whole token, so
 // `dev-browser-mini` is not kept alive by `dev-browser-mini__viewport`.
-function referencesClass(text: string, name: string): boolean {
-  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
-  return new RegExp(`(^|[^a-z0-9_-])${escapeRegExp(name)}($|[^a-z0-9_-])`).test(text)
-}
+const classTokens = (text: string) => new Set(text.match(/[a-z0-9_-]+/g))
+const referencedClasses = classTokens(source)
 
 describe('stylesheet usage boundary', () => {
   test('scans every project stylesheet root', () => {
@@ -68,10 +68,10 @@ describe('stylesheet usage boundary', () => {
   })
 
   test('matches class names on token boundaries', () => {
-    expect(referencesClass('class="dev-browser-mini__viewport"', 'dev-browser-mini')).toBe(false)
-    expect(referencesClass("cn('workspace-scene-tabs')", 'workspace-scene-tab')).toBe(false)
-    expect(referencesClass('class="a dev-browser-mini b"', 'dev-browser-mini')).toBe(true)
-    expect(referencesClass("'workspace-scene-caption'", 'workspace-scene-caption')).toBe(true)
+    expect(classTokens('class="dev-browser-mini__viewport"').has('dev-browser-mini')).toBe(false)
+    expect(classTokens("cn('workspace-scene-tabs')").has('workspace-scene-tab')).toBe(false)
+    expect(classTokens('class="a dev-browser-mini b"').has('dev-browser-mini')).toBe(true)
+    expect(classTokens("'workspace-scene-caption'").has('workspace-scene-caption')).toBe(true)
   })
 
   test('every project class defined in the stylesheets is referenced', () => {
@@ -87,7 +87,7 @@ describe('stylesheet usage boundary', () => {
           .filter((name) => projectPrefixes.some((prefix) => name.startsWith(prefix)))
       )
       for (const name of defined) {
-        if (referencesClass(source, name)) continue
+        if (referencedClasses.has(name)) continue
         if (dynamicPrefixes.some((prefix) => name.startsWith(prefix))) continue
         dead.push(`${name} (${sheet.slice(root.length + 1)})`)
       }

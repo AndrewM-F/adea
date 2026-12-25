@@ -8,9 +8,9 @@ import {
   type DevOperation,
   type DevStreamFrame,
   type DevStreamGrant,
-  type Scope,
   type TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { buildDevCommand } from '../browser/command'
 import type { DevRuntimeService, DevStreamTransport, DevStreamTransportSocket } from '../platform'
 import type {
@@ -178,14 +178,6 @@ function fail(code: DevErrorCode, message = safeMessage(code), retryable = false
 function immutableTerminal(value: unknown): TerminalRecord {
   const terminal = decodeTerminalRecord(value)
   return Object.freeze({ ...terminal, scope: Object.freeze({ ...terminal.scope }) })
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }
 
 function sameTerminalIdentity(left: TerminalRecord, right: TerminalRecord): boolean {

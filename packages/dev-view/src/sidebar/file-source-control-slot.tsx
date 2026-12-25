@@ -4,6 +4,7 @@
  * within their bundle budget (adea#389).
  */
 import type { DevUtilityPane, DevUtilityPreference, Scope } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import type { SessionTool } from '@adea-ai/types/session-execution-routing'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -168,13 +169,7 @@ export function FileSourceControlSlot(props: {
   const guestWaiting = createMemo(() => props.guestPending === true)
   const location = createMemo(() => props.location)
   const paneScope = createMemo(() => props.scope, {
-    equals: (previous, next) =>
-      previous === next ||
-      (previous !== undefined &&
-        next !== undefined &&
-        previous.accountId === next.accountId &&
-        previous.workspaceId === next.workspaceId &&
-        previous.runtimeNodeId === next.runtimeNodeId),
+    equals: (previous, next) => previous === next || sameScope(previous, next),
   })
   const isFileSourceControlSlot = () =>
     props.panes.some((item) => item.pane === 'files') &&

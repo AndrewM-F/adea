@@ -28,6 +28,7 @@ import type {
   PeerMachine,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { devOperationDecoders } from '@adea-ai/types/dev-runtime'
 import { decodeDevStreamRelayBase64 } from '@adea-ai/types/dev-runtime-video'
 import type { AccountPeerLink } from '@adea-ai/workspace-ui/account-peer-link'
@@ -65,14 +66,6 @@ const isAccountPeer = (machineId: unknown): machineId is string =>
   typeof machineId === 'string' && machineId.startsWith(ACCOUNT_PEER_PREFIX)
 
 type AccountSeen = { at: number; grant: PeerMachine['grant']; hello?: PeerHello }
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
 
 function refusal(command: DevCommand, error: DevError): DevReply {
   return {

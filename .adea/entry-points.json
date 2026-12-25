@@ -213,6 +213,7 @@
         "./harness-catalog": "client",
         "./model-providers": "client",
         "./dev-runtime": "client",
+        "./dev-runtime-scope": "client",
         "./dev-runtime-session-id": "client",
         "./machine-harness": "client",
         "./machine-host": "client",

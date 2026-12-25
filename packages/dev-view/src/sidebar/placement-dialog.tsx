@@ -1,5 +1,6 @@
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { DevReply, Scope, Worktree } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import {
   devOperationMetadataFor_dev_peer_placementPlan,
   devOperationMetadataFor_dev_peer_placementStart,
@@ -65,12 +66,7 @@ export function PeerPlacementDialog(
     })
     if (!opened.ok) props.fail(`The session started on ${props.titleOf(owner)}. ${opened.message}`)
     await props.refresh().catch(() => undefined)
-    const current = props.currentScope()
-    if (
-      current?.accountId === props.scope.accountId &&
-      current.workspaceId === props.scope.workspaceId &&
-      current.runtimeNodeId === props.scope.runtimeNodeId
-    )
+    if (sameScope(props.currentScope(), props.scope))
       props.select(placed.machineId, placed.sessionId)
   }
 

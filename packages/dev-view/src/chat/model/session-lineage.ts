@@ -7,6 +7,7 @@
 // and a comparison reopens after a restart. Only ids, labels and counts are kept, never prompt or
 // transcript text. Entries are scoped to one account, workspace and machine, and bounded.
 import type { Scope } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 
 const STORAGE_KEY = 'adea.dev.sessionLineage.v1'
 export const LINEAGE_ENTRY_LIMIT = 200
@@ -89,11 +90,6 @@ type LineageDocument = Readonly<{
 export type LineageStorage = Pick<Storage, 'getItem' | 'setItem'>
 
 const empty = (): LineageDocument => ({ version: 1, transitions: [], comparisons: [] })
-
-const sameScope = (left: Scope, right: Scope) =>
-  left.accountId === right.accountId &&
-  left.workspaceId === right.workspaceId &&
-  left.runtimeNodeId === right.runtimeNodeId
 
 function memoryStorage(): LineageStorage {
   const values = new Map<string, string>()

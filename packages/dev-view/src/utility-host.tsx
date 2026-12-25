@@ -1,4 +1,5 @@
 import type { CapabilitySnapshot, DevCapability, DevUtilityPane } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import '@adea-ai/app-ui/dev-view.css'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -14,11 +15,7 @@ import { Maximize2, Minimize2, RotateCcw, X } from '@lucide/solid'
 import { For, Show, Loading, createEffect, createMemo, lazy, onCleanup } from 'solid-js'
 
 import { createShownResource } from './shown-resource'
-import {
-  createDevUtilityFenceSource,
-  isDevUtilityContextChanged,
-  sameDevUtilityScope,
-} from './utility-context'
+import { createDevUtilityFenceSource, isDevUtilityContextChanged } from './utility-context'
 import type { DevUtilityContextReader } from './utility-context'
 import { hasDevUtilitySession } from './utility-context'
 import type { CanonicalRuntimeBinding } from './utility-context'
@@ -96,8 +93,7 @@ export function SharedDevUtilityHost(props: {
       if (!key || !fence || scopeKey(fence.context) !== key) return { key: key ?? '' }
       try {
         const snapshot = await fence.context.runtime.capabilitySnapshot(fence.context.scope!)
-        if (!fence.isCurrent() || !sameDevUtilityScope(snapshot.scope, fence.context.scope))
-          return { key }
+        if (!fence.isCurrent() || !sameScope(snapshot.scope, fence.context.scope)) return { key }
         return { key, snapshot }
       } catch (error) {
         if (isDevUtilityContextChanged(error)) return { key }

@@ -7,6 +7,7 @@ import type {
   Scope,
   TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { decodeTerminalListReply } from '@adea-ai/types/dev-runtime-terminal'
 import { devOperationMetadataFor_dev_terminal_list } from '@adea-ai/types/dev-runtime-operation-metadata'
 import { buildDevCommandFromMetadata } from '../browser/command-core'
@@ -29,11 +30,6 @@ const unavailable = (reason: DevErrorCode): SelectedTerminalResult => ({
   status: 'unavailable',
   reason,
 })
-const sameScope = (left: Scope, right: Scope) =>
-  left.accountId === right.accountId &&
-  left.workspaceId === right.workspaceId &&
-  left.runtimeNodeId === right.runtimeNodeId
-
 /** Resolve an explicit primary or split-leaf terminal within the selected session.
  * Scan the complete bounded listing to reject ambiguous identities. Selection
  * changes retire the caller's AbortSignal; pending replies cannot revive it.

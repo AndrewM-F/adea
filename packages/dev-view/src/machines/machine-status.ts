@@ -10,6 +10,7 @@
  * machine list alone keeps it current while a surface shows a machine.
  */
 import type { Scope } from '@adea-ai/types/dev-runtime'
+import { scopeKey } from '@adea-ai/types/dev-runtime-scope'
 import { createSignal } from 'solid-js'
 
 import { createPoll } from '../polling'
@@ -51,10 +52,6 @@ export type MachineStatus = Readonly<{
   /** One machine's state, as a refusal or a stream told it (for example, an offline refusal). */
   observeOne(name: string, connection: MachineConnection, startedAt: number): void
 }>
-
-function scopeKey(scope: Scope): string {
-  return `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}`
-}
 
 export function createMachineStatus(): MachineStatus {
   const [version, setVersion] = createSignal(0)

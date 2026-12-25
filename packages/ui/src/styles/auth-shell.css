@@ -83,14 +83,6 @@
   min-height: 2.75rem;
 }
 
-.auth-note {
-  max-width: 56ch;
-  margin: 1.25rem 0 0;
-  color: var(--auth-muted-strong);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-
 @media (max-width: 30rem) {
   .auth-shell {
     padding: 0;
@@ -101,10 +93,4 @@
     border: 0;
     border-radius: 0;
   }
-}
-
-/* The offline notice is the first row of the desktop window; macOS draws the traffic lights over
-   its left edge, so it starts clear of them. */
-.desktop-offline-notice--mac [data-desktop-offline-notice] {
-  padding-inline-start: 5.5rem;
 }

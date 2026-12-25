@@ -153,7 +153,6 @@
   background: transparent;
 }
 
-.workspace-tasks__jobs,
 .workspace-subtask {
   display: flex;
   flex-direction: column;
@@ -442,26 +441,6 @@
 }
 /* Shared controls own typography, focus, disabled states, and icon sizes.
    Host selectors below express product layout rather than frame-wide resets. */
-/* The workspace frame's bypass mechanism (apps/web workspace-navigation): the
-   first tabbable element on every view, so the repeated top bar, global rail,
-   and contextual sidebar are all skippable with one Enter (WCAG 2.4.1). The
-   per-view skip links this replaces sat behind ~21 repeated controls. */
-.workspace-skip-link {
-  position: fixed;
-  z-index: 100;
-  top: 0.5rem;
-  left: 0.5rem;
-  padding: 0.75rem 1rem;
-  transform: translateY(-160%);
-  border-radius: var(--radius-sm);
-  /* The link renders at the frame level, above the conventional-workspace
-     scope, so it reads the published semantic tokens directly. */
-  background: var(--card);
-  color: var(--foreground);
-}
-.workspace-skip-link:focus {
-  transform: none;
-}
 [data-conventional-sidebar] {
   --sidebar-width: var(--conventional-sidebar-width, 15.1875rem);
   position: relative;
@@ -977,12 +956,6 @@
   font-size: var(--text-sm);
 }
 
-/* The workspace settings dialog leads its title with the workspace's own mark
-   where the app Settings dialog shows the Adea logo. */
-.workspace-details-dialog__mark {
-  display: flex;
-  flex: 0 0 auto;
-}
 .conventional-artifact-detail {
   display: grid;
   /* The single implicit column track is content-sized, which shrink-wrapped
@@ -1279,10 +1252,6 @@
  * Each crumb clips its own label, the leaf giving way last, while the marks
  * and separators keep their size.
  */
-.workspace-topbar__crumb-mark {
-  display: inline-flex;
-  flex-shrink: 0;
-}
 .workspace-topbar__crumb-label {
   display: block;
   min-width: 0;
@@ -1621,19 +1590,6 @@
 .workspace-identity-mark {
   display: inline-flex;
   flex-shrink: 0;
-}
-
-.workspace-identity-settings__mark {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.75rem;
-}
-
-.workspace-identity-settings__mark-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
 }
 
 /* The rail's account button draws the profile photo as a circle inset from the

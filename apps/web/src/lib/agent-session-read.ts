@@ -1,6 +1,7 @@
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { RuntimeEvent, Scope } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { isPiRuntimeSessionId } from '@adea-ai/types/dev-runtime-session-id'
 
 /** A session Octy's durable agent runs on this machine: it belongs to the workspace, not a project. */
@@ -22,11 +23,6 @@ export type AgentSessionRead = Readonly<{
 
 /** The most a read keeps; the newest events win. */
 const HISTORY_LIMIT = 500
-
-const sameScope = (left: Scope, right: Scope) =>
-  left.accountId === right.accountId &&
-  left.workspaceId === right.workspaceId &&
-  left.runtimeNodeId === right.runtimeNodeId
 
 /**
  * Asks the machine for one session by id. `dev.session.list` filtered to the id is the read that
