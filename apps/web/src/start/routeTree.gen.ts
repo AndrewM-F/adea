@@ -35,6 +35,7 @@ import { Route as RemoteMachinesPairRouteImport } from './routes/_remote/machine
 import { Route as RemoteSettingsIndexRouteImport } from './routes/_remote/settings/index'
 import { Route as RemoteSettingsAccessibilityRouteImport } from './routes/_remote/settings/accessibility'
 import { Route as RemoteSettingsAppearanceRouteImport } from './routes/_remote/settings/appearance'
+import { Route as RemoteSettingsDataRouteImport } from './routes/_remote/settings/data'
 import { Route as RemoteSettingsDiagnosticsRouteImport } from './routes/_remote/settings/diagnostics'
 import { Route as RemoteSettingsNotificationsRouteImport } from './routes/_remote/settings/notifications'
 import { Route as RemoteSettingsSecurityRouteImport } from './routes/_remote/settings/security'
@@ -331,6 +332,11 @@ const RemoteSettingsAppearanceRoute =
     path: '/settings/appearance',
     getParentRoute: () => RemoteRoute,
   } as any)
+const RemoteSettingsDataRoute = RemoteSettingsDataRouteImport.update({
+  id: '/settings/data',
+  path: '/settings/data',
+  getParentRoute: () => RemoteRoute,
+} as any)
 const RemoteSettingsDiagnosticsRoute =
   RemoteSettingsDiagnosticsRouteImport.update({
     id: '/settings/diagnostics',
@@ -1316,6 +1322,7 @@ export interface FileRoutesByFullPath {
   '/machines/pair': typeof RemoteMachinesPairRoute
   '/settings/accessibility': typeof RemoteSettingsAccessibilityRoute
   '/settings/appearance': typeof RemoteSettingsAppearanceRoute
+  '/settings/data': typeof RemoteSettingsDataRoute
   '/settings/diagnostics': typeof RemoteSettingsDiagnosticsRoute
   '/settings/notifications': typeof RemoteSettingsNotificationsRoute
   '/settings/security': typeof RemoteSettingsSecurityRoute
@@ -1504,6 +1511,7 @@ export interface FileRoutesByTo {
   '/machines/pair': typeof RemoteMachinesPairRoute
   '/settings/accessibility': typeof RemoteSettingsAccessibilityRoute
   '/settings/appearance': typeof RemoteSettingsAppearanceRoute
+  '/settings/data': typeof RemoteSettingsDataRoute
   '/settings/diagnostics': typeof RemoteSettingsDiagnosticsRoute
   '/settings/notifications': typeof RemoteSettingsNotificationsRoute
   '/settings/security': typeof RemoteSettingsSecurityRoute
@@ -1695,6 +1703,7 @@ export interface FileRoutesById {
   '/_remote/machines/pair': typeof RemoteMachinesPairRoute
   '/_remote/settings/accessibility': typeof RemoteSettingsAccessibilityRoute
   '/_remote/settings/appearance': typeof RemoteSettingsAppearanceRoute
+  '/_remote/settings/data': typeof RemoteSettingsDataRoute
   '/_remote/settings/diagnostics': typeof RemoteSettingsDiagnosticsRoute
   '/_remote/settings/notifications': typeof RemoteSettingsNotificationsRoute
   '/_remote/settings/security': typeof RemoteSettingsSecurityRoute
@@ -1886,6 +1895,7 @@ export interface FileRouteTypes {
     | '/machines/pair'
     | '/settings/accessibility'
     | '/settings/appearance'
+    | '/settings/data'
     | '/settings/diagnostics'
     | '/settings/notifications'
     | '/settings/security'
@@ -2074,6 +2084,7 @@ export interface FileRouteTypes {
     | '/machines/pair'
     | '/settings/accessibility'
     | '/settings/appearance'
+    | '/settings/data'
     | '/settings/diagnostics'
     | '/settings/notifications'
     | '/settings/security'
@@ -2264,6 +2275,7 @@ export interface FileRouteTypes {
     | '/_remote/machines/pair'
     | '/_remote/settings/accessibility'
     | '/_remote/settings/appearance'
+    | '/_remote/settings/data'
     | '/_remote/settings/diagnostics'
     | '/_remote/settings/notifications'
     | '/_remote/settings/security'
@@ -2702,6 +2714,13 @@ declare module '@tanstack/solid-router' {
       path: '/settings/appearance'
       fullPath: '/settings/appearance'
       preLoaderRoute: typeof RemoteSettingsAppearanceRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/settings/data': {
+      id: '/_remote/settings/data'
+      path: '/settings/data'
+      fullPath: '/settings/data'
+      preLoaderRoute: typeof RemoteSettingsDataRouteImport
       parentRoute: typeof RemoteRoute
     }
     '/_remote/settings/diagnostics': {
@@ -3868,6 +3887,7 @@ interface RemoteRouteChildren {
   RemoteMachinesPairRoute: typeof RemoteMachinesPairRoute
   RemoteSettingsAccessibilityRoute: typeof RemoteSettingsAccessibilityRoute
   RemoteSettingsAppearanceRoute: typeof RemoteSettingsAppearanceRoute
+  RemoteSettingsDataRoute: typeof RemoteSettingsDataRoute
   RemoteSettingsDiagnosticsRoute: typeof RemoteSettingsDiagnosticsRoute
   RemoteSettingsNotificationsRoute: typeof RemoteSettingsNotificationsRoute
   RemoteSettingsSecurityRoute: typeof RemoteSettingsSecurityRoute
@@ -3896,6 +3916,7 @@ const RemoteRouteChildren: RemoteRouteChildren = {
   RemoteMachinesPairRoute: RemoteMachinesPairRoute,
   RemoteSettingsAccessibilityRoute: RemoteSettingsAccessibilityRoute,
   RemoteSettingsAppearanceRoute: RemoteSettingsAppearanceRoute,
+  RemoteSettingsDataRoute: RemoteSettingsDataRoute,
   RemoteSettingsDiagnosticsRoute: RemoteSettingsDiagnosticsRoute,
   RemoteSettingsNotificationsRoute: RemoteSettingsNotificationsRoute,
   RemoteSettingsSecurityRoute: RemoteSettingsSecurityRoute,

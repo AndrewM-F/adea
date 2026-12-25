@@ -42,6 +42,21 @@ describe('the store', () => {
     expect(await store.queue(message('a', 1))).toBe(false)
   })
 
+  test('says how much is kept, and deleting it leaves drafts and unsent messages', async () => {
+    const { store } = setup()
+    expect(await store.answersSize()).toBe(0)
+    await store.confirm('person-a')
+    await store.saveAnswer(channels, '["kept"]')
+    await store.saveDraft('ws-1/ch-1', 'half a thought')
+    await store.queue(message('b', 2))
+    expect(await store.answersSize()).toBe('["kept"]'.length)
+    await store.dropAnswers(() => true)
+    expect(await store.answersSize()).toBe(0)
+    expect(await store.readAnswer(channels)).toBeUndefined()
+    expect(await store.readDraft('ws-1/ch-1')).toBe('half a thought')
+    expect(await store.unsent()).toHaveLength(1)
+  })
+
   test('opens again after a reload without the server, for the same account', async () => {
     const { clock, open, store } = setup()
     await store.confirm('person-a')

@@ -286,6 +286,13 @@ export function createOfflineStore(
         await put(ANSWERS_LIMIT).catch(() => put(total / 2))
       }),
 
+    /** How much is kept, in characters; nothing while the store is closed. */
+    answersSize: (): Promise<number> =>
+      inTurn(async () => {
+        if (!(await opened())) return 0
+        return Object.values(await answers()).reduce((sum, { size }) => sum + size, 0)
+      }),
+
     /** Forgets answers the server took back, such as a deleted conversation's. */
     dropAnswers: (match: (path: string) => boolean): Promise<void> =>
       inTurn(() => dropAnswers(match)),

@@ -3,6 +3,7 @@ import { createSignal, Show } from 'solid-js'
 import {
   Accessibility,
   Bell,
+  Database,
   Mic,
   MonitorSmartphone,
   Palette,
@@ -105,6 +106,11 @@ export function SettingsPage() {
             to="/settings/accessibility"
             icon={<Accessibility aria-hidden="true" />}
             title="Accessibility"
+          />
+          <LinkRow
+            to="/settings/data"
+            icon={<Database aria-hidden="true" />}
+            title="Data and storage"
           />
           <LinkRow
             to="/settings/diagnostics"

@@ -24,6 +24,7 @@ import { MachinePage } from '../../src/components/remote/machines/machine-page'
 import { NewSessionPage } from '../../src/components/remote/machines/new-session-page'
 import { PairPage } from '../../src/components/remote/machines/pair-page'
 import { AccessibilityPage } from '../../src/components/remote/settings/accessibility-page'
+import { DataPage } from '../../src/components/remote/settings/data-page'
 import { DiagnosticsPage } from '../../src/components/remote/settings/diagnostics-page'
 import { NotificationsPage } from '../../src/components/remote/settings/notifications-page'
 import { SecurityPage } from '../../src/components/remote/settings/security-page'
@@ -219,6 +220,7 @@ const routeTree = root.addChildren([
     path: '/settings/voice',
     component: VoiceSettingsPage,
   }),
+  createRoute({ getParentRoute: () => root, path: '/settings/data', component: DataPage }),
   createRoute({ getParentRoute: () => root, path: '/settings/security', component: SecurityPage }),
   createRoute({
     getParentRoute: () => root,

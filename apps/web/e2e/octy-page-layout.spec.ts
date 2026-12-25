@@ -63,6 +63,7 @@ const PAGES = [
   { path: '/settings/voice', title: 'Voice' },
   { path: '/settings/accessibility', title: 'Accessibility' },
   { path: '/settings/security', title: 'Security and privacy' },
+  { path: '/settings/data', title: 'Data and storage' },
   { path: '/settings/diagnostics', title: 'Devices and diagnostics' },
   { path: '/settings/team', title: 'People and agents' },
 ]
@@ -257,4 +258,16 @@ test.describe('Octy pages on a phone with double-size text', () => {
         .evaluate((heading) => heading.getBoundingClientRect().width)
       expect(width).toBeGreaterThan(120)
     })
+})
+
+test('the choice to use less data stays on this device', async ({ page, consoleGuard }) => {
+  consoleGuard.expect(ABORTED_EVENTS)
+  await mockWorkspace(page)
+  await open(page, '/settings/data', 'Data and storage')
+  const less = page.getByRole('switch', { name: 'Use less data' })
+  await expect(less).not.toBeChecked()
+  await less.press('Space')
+  await expect(less).toBeChecked()
+  await open(page, '/settings/data', 'Data and storage')
+  await expect(less).toBeChecked()
 })
