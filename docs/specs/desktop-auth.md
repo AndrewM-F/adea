@@ -15,7 +15,7 @@ sign-in handoff below.
 
 > **Implementation note (2026-09-13):** the desktop shell is Electrobun (Bun;
 > the system webview on macOS, CEF on Windows and Linux); see [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/).
-> Rust module paths below refer to the previous shell. The shell implements the
+> The shell implements the
 > auth command family in `apps/desktop/shell/src/commands.ts`
 > (`desktop_auth_start` opens the URL in the system browser;
 > `desktop_auth_take_callback` is a single read-and-clear). The single web UI
@@ -262,7 +262,8 @@ relay is not started and the status is `relay_primary_changed`. On macOS the pin
 The Linux and Windows keyring store only holds the slots it opens at boot (the vault key and the
 device seed), and a workspace is only known once the machine pairs, so there the pin is a file under
 `<dataDir>/components/pi-relay/`, one per workspace, sealed with AES-256-GCM under a key derived
-from the device seed in the keyring (`deriveRelayPinKey`). The seal binds each file to its slot: a
+from the device seed in the keyring (`deriveRelayPinKey`). Secrets an owner gives installed apps are
+also named later, but stay in the OS store: `bun/named-secrets.ts` reads and writes each by name. The seal binds each file to its slot: a
 file edited, copied from another workspace or sealed on another machine does not open. A pin the
 store cannot read is `relay_pin_unreadable` and one it does not keep is `relay_pin_not_saved`;
 neither is reported as a changed key, and neither pins whatever Adea presents. Both leave the
@@ -270,8 +271,8 @@ device-local host running and retry the hosted pairing on the same schedule as a
 
 The Agent view's conversations follow it too. With no signed-in session the renderer registers
 this machine as the workspace's conversation server (`client.useLocalAgent`, fed by the
-`local_agent_request`, `local_agent_content`, `local_agent_invoke` and `local_agent_state`
-commands): channels, messages and read state live in a sealed SQLite store under
+`local_agent_request`, `local_agent_content` and `local_agent_invoke` commands): channels,
+messages and read state live in a sealed SQLite store under
 `<dataDir>/local-agent/` (`local-agent/store.ts`), every body is sealed under a key derived from
 the device seed and never stored as plaintext, and a Direct Octy turn runs on the device's own Pi
 host. The shell signs those commands with the device key it already holds and posts them to the
@@ -389,14 +390,14 @@ credential headers untouched and states the loopback origin the cloud's desktop
 lane already trusts, so the webview stays on one origin and the cloud keeps a
 single trusted desktop origin.
 
-`validate_authorization_url` accepts a URL only when the scheme, host, and port
-equal the cloud origin's, the path is exactly `/api/auth/desktop/authorize`,
-there are no credentials and no fragment, and the query carries exactly seven
-parameters: `client=desktop`, `code_challenge_method=S256`,
-`redirect_uri=adea://auth/callback`, `response_type=code`, and bounded
-`code_challenge`, `nonce`, and `state`. Any of `access_token`, `id_token`,
-`refresh_token`, `session_token`, or `token` is rejected outright. A URL that
-carries a credential never reaches the browser.
+`isAuthorizationUrlOn` (`apps/desktop/shell/src/commands.ts`) lets
+`desktop_auth_start` open a URL only when its origin is the cloud origin, the path
+is exactly `/api/auth/desktop/authorize`, and it has no user info and no fragment.
+It does not read the query. The cloud route does
+(`parseDesktopAuthorizationRequest` in `packages/auth/src/desktop-http-server.ts`):
+it accepts exactly seven parameters, each once: `client=desktop`,
+`code_challenge_method=S256`, a `redirect_uri` that is one of the desktop callback
+targets, `response_type=code`, and bounded `code_challenge`, `nonce`, and `state`.
 
 JSON API requests reject upstream HTML/XHTML responses, including a
 Cloudflare Access login redirect, as a stable 502 diagnostic instead of passing
@@ -413,7 +414,7 @@ diagnostic does not bypass or change the edge access policy.
 
 ## The callback
 
-The target shell contract registers the `adea://` scheme and accepts a callback only when its
+The shell registers the `adea://` scheme and accepts a callback only when its
 `scheme://host/path` is exactly `adea://auth/callback`, with no credentials and
 no fragment, carrying exactly `code`, `nonce`, and `state` for success, or
 `error=early_access`, `nonce`, and `state` for denial. Both forms must match an
@@ -422,11 +423,10 @@ creates or removes a session, and cannot contain a code or other parameters.
 The browser and native shell changes must ship together for denial recovery;
 older shells safely reject the new denial form. Legacy unbound error fragments
 show the browser notice without opening a native callback. A valid callback is
-queued **once** (`DesktopAuthState::take`) and the main window is revealed and
-focused, so a callback that arrives while the app is running surfaces the window
-waiting for it. Callbacks arrive from the deep link channel
-(`auth::start_deep_link_channel`, part of the boot steps) and from the
-single-instance handoff in `main.rs`.
+queued **once**, and the main window is brought to the front. On macOS callbacks
+arrive through Electrobun's `open-url` event. On Linux and Windows they arrive
+through the shell's instance socket or pipe, or as a launch argument when the app
+was not running (below).
 
 > **Electrobun shell (2026-10-19):** `apps/desktop/shell/src/auth-callback.ts`
 > enforces this contract — exactly `adea://auth/callback`, no credentials, no
@@ -620,8 +620,7 @@ the bridge under its channel secret inside its closure), and `frame`/`close`
 are refused unless they present the exact channel identity the stream was
 attached under. `desktop_auth_start` additionally refuses
 to open any URL that is not a credential-free authorize URL on the canonical
-cloud origin. The client still owns the full `validate_authorization_url`
-check. The registered command set and the commands the client actually
+cloud origin. The registered command set and the commands the client actually
 invokes must match exactly: `scripts/checks/desktop-ipc-boundary.test.ts` fails the
 build otherwise, and `apps/desktop/tests/shell-commands.test.ts` exercises
 the family round-trips over the guarded path, with the channel boundary
@@ -735,7 +734,7 @@ be removed before sending.
   `ADEA_PI_HOST_BUNDLE` set; skipped without it): the production Agent view host at 1280x720 on the
   machine's own local agent and a real Pi host, with no account. It adds a provider key, registers
   it and picks the models in Settings, starts a conversation and reads the lead's answer, answers
-  a question the lead asks from Threads, and searches by name and by message text. Each control it
+  a question the lead asks from Tasks, and searches by name and by message text. Each control it
   uses must be on screen and not covered. Only the model provider is scripted
   (`apps/desktop/tests/support/fake-model-provider.ts`).
 - `packages/api-client/tests/unit/local-agent.test.ts` and

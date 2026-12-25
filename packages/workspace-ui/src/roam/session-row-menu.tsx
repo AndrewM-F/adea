@@ -20,7 +20,7 @@ import { createEffect, createSignal, For, lazy, Loading, onCleanup, Show } from 
 
 import type { RoamAgentOps } from './areas'
 import type { RoamPeopleConnection } from './people-model'
-import { roamFailure } from './session-words'
+import { roamFailure, roamReadFailure } from './session-words'
 
 const RenameConversationDialog = lazy(() =>
   import('../create-workspace-dialogs').then((module) => ({
@@ -186,7 +186,7 @@ export function RoamArchivedDialog(props: { roam: Roam; onClose: () => void }) {
           if (current) setRows(sessions.toSorted((a, b) => b.archivedAt - a.archivedAt))
         },
         (error: unknown) => {
-          if (current) setFailure(roamFailure(error, 'read the archived conversations'))
+          if (current) setFailure(roamReadFailure(error, 'read the archived conversations'))
         }
       )
       return () => {

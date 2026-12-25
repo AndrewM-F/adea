@@ -18,6 +18,9 @@ import {
 
 type RailDropPosition = 'after' | 'before'
 
+/** What a search finds the Cortana add-on by. */
+const CORTANA_ADD_ON = 'Cortana add-on'
+
 // The add-on card and its registry stay off the App Library route's static graph: they load
 // when the Add-ons section renders, and the route budget measures only static imports.
 const AppPackagesSection = lazy(() =>
@@ -200,6 +203,7 @@ export type AppLibraryPageProps = {
   /** Desktop-only: apps from the owner's app sources, installed on demand. */
   appPackages?: AppPackagesLibraryService
   onAppInstalled?(id: string): void
+  onAppUpdated?(id: string): void
   onAppUninstalled?(id: string): void
 }
 
@@ -252,6 +256,16 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
     orderedWorkspaceApps(props.preferences).filter(
       (app) => (!enabledOnly() || enabledIds().has(app.id)) && matches(app)
     )
+  /** Whether the search finds something below the grid: an app to install, or the add-on. */
+  const foundBelow = () =>
+    !enabledOnly() &&
+    ((props.cortanaAddOn !== undefined && matchesText(CORTANA_ADD_ON)) ||
+      (packages()?.apps ?? []).some(
+        (app) =>
+          app.source !== 'adea' &&
+          !(app.installed && findWorkspaceApp(app.id)) &&
+          matchesText(`${app.name} ${app.publisher} ${app.description}`)
+      ))
   const move = (id: WorkspaceAppId, direction: 'left' | 'right', control: HTMLButtonElement) => {
     const restoreFocus = document.activeElement === control
     const apps = tiles()
@@ -348,7 +362,7 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
       </header>
       <div class="workspace-app-library__body">
         <Show
-          when={tiles().length > 0}
+          when={tiles().length > 0 || foundBelow()}
           fallback={
             <p class="workspace-app-library__empty" role="status">
               No apps match these filters.
@@ -397,12 +411,13 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
                 onState={setPackages}
                 controls={setPackageControls}
                 onInstalled={(id) => props.onAppInstalled?.(id)}
+                onUpdated={(id) => props.onAppUpdated?.(id)}
                 onUninstalled={(id) => props.onAppUninstalled?.(id)}
               />
             </Loading>
           )}
         </Show>
-        <Show when={!enabledOnly() && matchesText('Cortana add-on') && props.cortanaAddOn}>
+        <Show when={!enabledOnly() && matchesText(CORTANA_ADD_ON) && props.cortanaAddOn}>
           {(service) => (
             <section
               class="flex flex-col gap-3 pt-8"

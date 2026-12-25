@@ -44,7 +44,7 @@ import { RoamTranscript } from './conversation-transcript'
 import { RoamAgentsMenu } from './session-agents'
 import { RoamSessionComposer, type RoamSessionComposerProps } from './session-composer'
 import { followRoamOp } from './session-follow'
-import { ROAM_NEEDS_YOU, roamFailure } from './session-words'
+import { ROAM_NEEDS_YOU, roamFailure, roamReadFailure } from './session-words'
 import { type RoamAgentOps, ROAM_SIDE_VIEWS, type RoamSideView } from './areas'
 import { RoamSessionRequests } from './session-requests'
 
@@ -455,7 +455,7 @@ export function RoamAgentView(props: {
         fallback={
           <ChatEmpty
             title="This conversation did not open"
-            description={roamFailure(state().error, 'open this conversation')}
+            description={roamReadFailure(state().error, 'open this conversation')}
             suggestions={
               <Button type="button" variant="outline" size="sm" onClick={() => store?.reopen()}>
                 Try again

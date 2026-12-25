@@ -225,18 +225,22 @@ const PERMISSION_COPY: Readonly<Record<string, string>> = {
   notifications: 'Show notifications',
   'clipboard-write': 'Copy to the clipboard',
   'clipboard-read': 'Read the clipboard',
-  unsandboxed: 'Run its background process without the sandbox, with your access',
+  unsandboxed: 'Run its background process outside the sandbox',
 }
 
-/** `config:<name>`: the tool whose settings folder the app's background process may read. */
+/**
+ * `config:<name>`: what the grant opens to the app's background process, as the shell applies it
+ * (`SIDECAR_CONFIG_GRANTS`): some tools' folders it may also write, and `ssh-config` is the host
+ * list only, never a key.
+ */
 const CONFIG_COPY: Readonly<Record<string, string>> = {
-  aws: 'AWS',
-  azure: 'Azure',
-  kube: 'Kubernetes',
-  docker: 'Docker',
-  android: 'Android',
-  gh: 'GitHub CLI',
-  'ssh-config': 'SSH host',
+  aws: 'Use and change your AWS settings and sign-in',
+  azure: 'Use and change your Azure settings and sign-in',
+  kube: 'Use and change your Kubernetes settings and sign-in',
+  docker: 'Use your Docker settings and sign-in',
+  android: 'Use and change your Android settings and sign-in',
+  gh: 'Use your GitHub CLI settings and sign-in',
+  'ssh-config': 'Read your list of SSH hosts, not your keys',
 }
 
 /** `socket:<name>`: the local service the app's background process may talk to. */
@@ -245,12 +249,42 @@ const SOCKET_COPY: Readonly<Record<string, string>> = {
   tailscale: 'Tailscale',
 }
 
-/**
- * How downloaded apps run: in a sandbox that holds them to the permissions they were given,
- * unless the owner gives one Full access.
- */
+/** How downloaded apps run, for the heading over many of them; each dialog says it for its app. */
 export const APP_PACKAGE_SANDBOX_COPY =
-  'Each one runs in a sandbox and can only do what you allow when you install it.'
+  'Each one runs in a sandbox, unless its install dialog says otherwise.'
+
+/** Grants the Windows sandbox account can't serve yet: such a background process runs without it. */
+const WINDOWS_UNSANDBOXED = /^(?:project-files$|network:direct$|config:|socket:)/
+
+/**
+ * How one app runs with these permissions, in the install, update and access dialogs. The views of
+ * a downloaded app are always sandboxed; its background process is not with `unsandboxed`, and on
+ * Windows not until the sandbox is set up. Undefined where there is nothing to say: Adea's own
+ * apps, and an older shell that doesn't report how the app runs.
+ */
+export function appPackageSandboxCopy(
+  app: Pick<AppPackage, 'runtime' | 'verified'>,
+  permissions: readonly AppPackagePermission[],
+  windowsSandbox?: AppPackagesState['windowsSandbox']
+): string | undefined {
+  if (app.runtime === 'page')
+    return app.verified
+      ? undefined
+      : "It runs inside ADEA with your access, not in a sandbox. Its permissions don't limit it."
+  if (app.runtime !== 'frame') return undefined
+  const outside = 'it can read and change your files, run commands and use the network.'
+  if (
+    permissions.includes('unsandboxed') ||
+    (windowsSandbox === 'ready' &&
+      permissions.some((permission) => WINDOWS_UNSANDBOXED.test(permission)))
+  )
+    return `Its views run in a sandbox, but its background process doesn't: ${outside}`
+  if (windowsSandbox === 'needs-setup')
+    return `Its views run in a sandbox. Until you set up the Windows sandbox, a background process runs outside it: ${outside}`
+  if (windowsSandbox === 'unavailable')
+    return `Its views run in a sandbox. A background process runs outside it on this computer: ${outside}`
+  return "It runs in a sandbox. It can only do what you allow, and read files that aren't keys or sign-ins."
+}
 
 /** What Full access means: the app runs like ADEA's own, with everything the owner can reach. */
 export const APP_PACKAGE_FULL_ACCESS_COPY =
@@ -284,7 +318,7 @@ export function appPackageNewPermissions(
 
 /** Plain copy for one permission. */
 export function appPermissionCopy(permission: AppPackagePermission): string {
-  if (permission === 'network:*') return 'Connect to any site, and to services on this computer'
+  if (permission === 'network:*') return 'Connect to any site, your local network and this computer'
   if (permission === 'network:direct')
     return 'Connect directly to any address, including this network and cloud metadata'
   if (permission.startsWith('network:')) return `Connect to ${permission.slice('network:'.length)}`
@@ -292,7 +326,7 @@ export function appPermissionCopy(permission: AppPackagePermission): string {
     return `Connect to port ${permission.slice('loopback:'.length)} on this computer`
   if (permission.startsWith('config:')) {
     const name = permission.slice('config:'.length)
-    return `Use your ${CONFIG_COPY[name] ?? name} settings and sign-in`
+    return CONFIG_COPY[name] ?? `Use your ${name} settings and sign-in`
   }
   if (permission.startsWith('socket:')) {
     const name = permission.slice('socket:'.length)
@@ -327,6 +361,8 @@ export function appPackageFailureCopy(code: string): string {
       return 'Use an https link to a catalog (.json) or an app package (.tar.gz).'
     case 'folder_invalid':
       return "That folder isn't an ADEA app. It needs an adea-app.json."
+    case 'chooser_missing':
+      return 'No file chooser found. Install zenity to choose a folder.'
     case 'staged_expired':
       return 'This took too long. Add the app again.'
     case 'not_installed':
@@ -341,6 +377,8 @@ export function appPackageFailureCopy(code: string): string {
       return "The app source couldn't be reached. Try again."
     case 'forbidden':
       return 'The app source refused the request. Check its token.'
+    case 'catalog_unreadable':
+      return "That link isn't an ADEA app catalog. Nothing was added."
     case 'catalog_invalid':
     case 'wrong_source':
     case 'untrusted_key':
@@ -359,6 +397,8 @@ export function appPackageFailureCopy(code: string): string {
       return "This isn't a valid ADEA app package. Nothing was installed."
     case 'too_large':
       return 'This app is larger than ADEA allows. Nothing was installed.'
+    case 'disk_full':
+      return 'Your disk is full. Free some space and try again.'
     case 'blocked_by_policy':
       return "Your organization doesn't allow this app."
     case 'export_not_own':
@@ -369,6 +409,18 @@ export function appPackageFailureCopy(code: string): string {
       return 'ADEA was started in safe mode. Restart it normally to turn safe mode off.'
     default:
       return "That didn't work. Nothing changed. Try again."
+  }
+}
+
+/** Why an app's secret (an API key) couldn't be saved or read, for the toast that says so. */
+export function appSecretFailureCopy(code: string): string {
+  switch (code) {
+    case 'secret_store_unavailable':
+      return "This computer's password store didn't answer. Unlock it and try again."
+    case 'secret_value_too_large':
+      return 'That value is too long.'
+    default:
+      return code
   }
 }
 

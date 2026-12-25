@@ -19,7 +19,20 @@ import type {
 import type { AppSettingField } from '@adea-ai/app-sdk/settings'
 import type { AppDefinition } from '@adea-ai/app-sdk/define'
 import type { AppDescriptor } from '@adea-ai/app-sdk/frame-protocol'
-import { invoke, listen, pickDesktopFolder } from './desktop-bridge'
+import { invoke, listen } from './desktop-bridge'
+
+/**
+ * The desktop's own folder picker: the picked folder, or undefined when none was. Unlike
+ * `pickDesktopFolder`, a Linux desktop with no file chooser is a refusal, since there is no typed
+ * path to fall back to here and the button would do nothing.
+ */
+async function pickFolder(): Promise<string | undefined> {
+  const result = await invoke<{ paths?: readonly string[]; chooserMissing?: boolean } | null>(
+    'desktop_folder_pick'
+  )
+  if (result?.chooserMissing === true) throw new Error('chooser_missing')
+  return result?.paths?.[0] || undefined
+}
 
 const loaded = new Map<string, LoadableAppPackage>()
 const unloading = new Map<string, Promise<void>>()
@@ -221,15 +234,23 @@ async function projectFor(
 const APP_KEY = 'app:'
 const SETTINGS_KEY = 'adea:settings'
 
+/** Apps show what a refused save says, so it says it in words, not the shell's code. */
+async function saidInWords(change: Promise<unknown>): Promise<void> {
+  try {
+    await change
+  } catch (error) {
+    const { appSecretFailureCopy } = await import('@adea-ai/workspace-ui/app-packages')
+    const code = error instanceof Error ? error.message : String(error)
+    throw new Error(appSecretFailureCopy(code), { cause: error })
+  }
+}
+
 function secretsFor(id: string): AppPackageSecrets {
   return Object.freeze({
     keys: () => invoke<readonly string[]>('app_packages_secret_keys', { id }),
-    set: async (key: string, value: string) => {
-      await invoke('app_packages_secret_set', { id, key, value })
-    },
-    delete: async (key: string) => {
-      await invoke('app_packages_secret_delete', { id, key })
-    },
+    set: (key: string, value: string) =>
+      saidInWords(invoke('app_packages_secret_set', { id, key, value })),
+    delete: (key: string) => saidInWords(invoke('app_packages_secret_delete', { id, key })),
   })
 }
 
@@ -266,12 +287,12 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
     addLink: (url: string) => invoke<AppPackageLinkResult>('app_packages_add_link', { url }),
     // The desktop's own folder picker; the shell reads the folder, the window only names it.
     async stageFolder() {
-      const path = await pickDesktopFolder()
+      const path = await pickFolder()
       if (!path) return undefined
       return invoke<AppPackagePreview>('app_packages_stage_folder', { path })
     },
     async exportApp(id: string) {
-      const folder = await pickDesktopFolder()
+      const folder = await pickFolder()
       if (!folder) return undefined
       return invoke<AppPackageExport>('app_packages_export', { id, folder })
     },

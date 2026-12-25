@@ -28,9 +28,11 @@
 // background work. Turning an app off (`setEnabled`) stops it and keeps it from being offered.
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmod, readdir, rm } from 'node:fs/promises'
 import { extname, isAbsolute, join, sep } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
+import { isRecord } from '../is-record'
 import { isolatedBunArgs } from '../isolated-bun'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
 import type { VaultKeyStore } from '../dev-runtime/vault'
@@ -49,6 +51,7 @@ import { appRuntime, FRAME_DOCUMENT, frameResponse, type AppRuntime } from './fr
 import {
   createAppInstaller,
   InstallError,
+  isDiskFull,
   type InstalledApp,
   type StagedPackage,
 } from './installer'
@@ -71,6 +74,7 @@ import {
 import { resolveSandboxTools, resolveSrtWin } from './sandbox-tools'
 import {
   createSidecarSandbox,
+  sidecarCacheDir,
   SidecarSandboxSkipped,
   sidecarRunsUnsandboxed,
   type SidecarSandbox,
@@ -86,7 +90,11 @@ import {
   sourceFromCatalogLink,
   type AppSource,
 } from './sources'
-import { THIRD_PARTY_SOURCE_ID, thirdPartyReleaseRepository } from './third-party-origin'
+import {
+  linkRepository,
+  THIRD_PARTY_SOURCE_ID,
+  thirdPartyReleaseRepository,
+} from './third-party-origin'
 import {
   appPolicyPath,
   createAppTrustStore,
@@ -208,8 +216,11 @@ export type SidecarState =
   | Readonly<{ status: 'failed'; message: string }>
   | Readonly<{ status: 'unavailable' }>
 
-/** `stop` asks the sidecar to end (its stdin closes), then terminates it if it hasn't. */
-type SidecarProcess = Readonly<{ stop(): void; exited: Promise<unknown> }>
+/**
+ * `stop` asks the sidecar to end (its stdin closes), then terminates and at last kills it if it
+ * hasn't. `stop(true)` terminates it at once, for a shell that can't wait.
+ */
+type SidecarProcess = Readonly<{ stop(now?: boolean): void; exited: Promise<unknown> }>
 
 /** A stdio MCP server, as harness launches take it (dev-runtime/harness/mcp-servers.ts). */
 export type AppMcpServer = Readonly<{
@@ -252,7 +263,31 @@ const SIDECAR_ENV_KEEP = [
   'no_proxy',
   'NODE_EXTRA_CA_CERTS',
   'SSL_CERT_FILE',
+  // Where the person's shell and its history are.
+  'SHELL',
+  'ZDOTDIR',
+  'HISTFILE',
 ]
+
+/**
+ * More names a sidecar keeps for a tool it was granted: where the person keeps that tool's settings
+ * and which profile or service they picked. Never a name that holds a secret.
+ */
+const GRANT_ENV_KEEP: Readonly<Record<string, readonly string[]>> = {
+  'config:aws': [
+    'AWS_PROFILE',
+    'AWS_REGION',
+    'AWS_DEFAULT_REGION',
+    'AWS_CONFIG_FILE',
+    'AWS_SHARED_CREDENTIALS_FILE',
+  ],
+  'config:azure': ['AZURE_CONFIG_DIR'],
+  'config:kube': ['KUBECONFIG'],
+  'config:docker': ['DOCKER_CONFIG', 'DOCKER_CONTEXT'],
+  'config:android': ['ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_USER_HOME'],
+  'config:gh': ['GH_CONFIG_DIR', 'GH_HOST'],
+  'socket:docker': ['DOCKER_HOST', 'DOCKER_CONTEXT'],
+}
 
 const SIDECAR_READY_MS = 20_000
 const SIDECAR_READY_BYTES = 64 * 1024
@@ -269,6 +304,8 @@ const SECRET_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
 const SECRET_MAX_BYTES = 16 * 1024
 /** Apps the owner turned off: their sidecars are not started for agents. */
 const APPS_OFF_FILE = 'apps-off.json'
+/** Personal app folders whose app the owner uninstalled, with the fingerprint each had then. */
+const PERSONAL_REMOVED_FILE = 'personal-removed.json'
 /** Present while safe mode is on (the App Library's switch); survives restarts until turned off. */
 const SAFE_MODE_FILE = 'safe-mode'
 /**
@@ -286,6 +323,10 @@ function appSecretEnvName(key: string): string {
 }
 /** How long a sidecar has to exit after its stdin closes before it is terminated. */
 const SIDECAR_STOP_GRACE_MS = 3_000
+/** How long a terminated sidecar has to go before it is killed (it may ignore the signal). */
+const SIDECAR_KILL_GRACE_MS = 2_000
+/** How long an install or uninstall waits for them: both graces, and a moment to be killed. */
+const SIDECAR_END_WAIT_MS = 6_000
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -319,6 +360,18 @@ function cwdWithin(cwd: string, root: string): boolean {
   return cwd === root || cwd.startsWith(`${root}${sep}`)
 }
 
+/** Deletes a folder, its read-only parts too (Go keeps its module cache read-only). */
+async function removeFolder(dir: string): Promise<void> {
+  try {
+    await rm(dir, { recursive: true, force: true })
+  } catch {
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true })
+    for (const entry of entries)
+      if (entry.isDirectory()) await chmod(join(entry.parentPath, entry.name), 0o700)
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 function notFound(): Response {
   return new Response(null, { status: 404 })
 }
@@ -326,6 +379,7 @@ function notFound(): Response {
 /** Install refusals reach the window as their bare code. */
 function refusal(error: unknown): never {
   if (error instanceof InstallError) throw new Error(error.code)
+  if (isDiskFull(error)) throw new Error('disk_full')
   throw error
 }
 
@@ -339,9 +393,29 @@ function readOffList(path: string): string[] {
   }
 }
 
-function sidecarEnv(base: Readonly<Record<string, string | undefined>>): Record<string, string> {
+/** The uninstalled personal app folders (`PERSONAL_REMOVED_FILE`). */
+function readRemovedFolders(path: string): Map<string, string> {
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown
+    if (isRecord(raw))
+      return new Map(
+        Object.entries(raw).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string'
+        )
+      )
+  } catch {
+    // None yet, or unreadable: every folder installs.
+  }
+  return new Map()
+}
+
+function sidecarEnv(
+  base: Readonly<Record<string, string | undefined>>,
+  grants: readonly AppPermissionGrant[]
+): Record<string, string> {
   const env: Record<string, string> = {}
-  for (const name of SIDECAR_ENV_KEEP) {
+  const granted = grants.flatMap((grant) => GRANT_ENV_KEEP[grant] ?? [])
+  for (const name of [...SIDECAR_ENV_KEEP, ...granted]) {
     const value = base[name]
     if (value !== undefined) env[name] = value
   }
@@ -366,17 +440,26 @@ function bunSpawn(
   })
   let exited = false
   void child.exited.then(() => (exited = true))
-  const stop = () => {
+  const terminate = () => {
+    if (!exited) child.kill()
+  }
+  const after = (ms: number, run: () => void) => {
+    const timer = setTimeout(run, ms)
+    void child.exited.then(() => clearTimeout(timer))
+    timer.unref?.()
+  }
+  const stop = (now = false) => {
     if (exited) return
+    if (now) return terminate()
     try {
       void child.stdin.end()
     } catch {
       // Already closed.
     }
-    const timer = setTimeout(() => {
-      if (!exited) child.kill()
-    }, SIDECAR_STOP_GRACE_MS)
-    timer.unref?.()
+    after(SIDECAR_STOP_GRACE_MS, terminate)
+    after(SIDECAR_STOP_GRACE_MS + SIDECAR_KILL_GRACE_MS, () => {
+      if (!exited) child.kill('SIGKILL')
+    })
   }
   const { promise: firstLine, resolve: answer } = Promise.withResolvers<string | null>()
   void (async () => {
@@ -531,6 +614,9 @@ export function createAppPackagesHost(
   const personalRoot = options.personalRoot ?? null
   /** Each personal app folder's fingerprint when it was last installed (or found broken). */
   const personalSeen = new Map<string, string>()
+  const personalRemovedFile = join(options.root, PERSONAL_REMOVED_FILE)
+  /** Folders whose app the owner uninstalled: they install again once their files change. */
+  const personalRemoved = readRemovedFolders(personalRemovedFile)
   const catalogs = new Map<string, Readonly<{ catalog: CatalogBody; verified: boolean }>>()
   const refreshing = new Map<string, Promise<void>>()
   const knownRevocations = new Map<string, readonly CatalogRevocation[]>()
@@ -546,6 +632,8 @@ export function createAppPackagesHost(
       app: string
       project?: string
       root?: string
+      /** `secretChanges` when it started. */
+      secrets: number
       state: SidecarState
       process?: SidecarProcess
       ready: Promise<SidecarState>
@@ -553,6 +641,15 @@ export function createAppPackagesHost(
       awaitsSandbox?: true
     }
   >()
+
+  /** How often each app's secrets changed: a sidecar started before the last change is replaced. */
+  const secretChanges = new Map<string, number>()
+  const secretsChanged = (id: string) =>
+    void secretChanges.set(id, (secretChanges.get(id) ?? 0) + 1)
+  /** Every sidecar process that hasn't exited, those asked to stop included. */
+  const processes = new Set<SidecarProcess>()
+  /** Each app's sidecar processes that were asked to stop and haven't ended yet. */
+  const ending = new Map<string, Set<Promise<unknown>>>()
 
   /** Adea and Community require a key before their catalogs can be read. */
   function sourceStatus(source: AppSource): AppSourceStatus {
@@ -612,7 +709,9 @@ export function createAppPackagesHost(
     if (!requestIsCurrent() || current === undefined || sourceConfig(current) !== config) return
     const checkpoint = installer.catalogCheckpoint(source.id)
     const verified = verifyCatalog(raw, {
-      source: source.id,
+      // An added source without keys has an id made here from its link, which its author can't know;
+      // the name an unsigned catalog gives itself proves nothing.
+      ...(source.kind === 'private' && source.keys.length === 0 ? {} : { source: source.id }),
       keys: source.keys,
       now: options.now?.(),
       lastSequence: checkpoint.sequence,
@@ -644,6 +743,16 @@ export function createAppPackagesHost(
     return pending
   }
 
+  /**
+   * A read the owner is waiting for. It may have joined the check made before apps load, which gives
+   * up after a few seconds; a source too slow for that gets its full time.
+   */
+  async function readForOwner(source: AppSource): Promise<void> {
+    const joined = refreshing.has(source.id)
+    await refreshSource(source)
+    if (joined && statuses.get(source.id) === 'unreachable') await refreshSource(source)
+  }
+
   function applyRevocations(): void {
     for (const app of installer.list()) {
       const adea = adeaRevocation(app.id, app.version)
@@ -655,6 +764,7 @@ export function createAppPackagesHost(
         revoke: true,
         revocation: { reason: revocation.reason, ...(adea ? { removedByAdea: true } : {}) },
       })
+      trust.setFullAccess(app.id, false)
     }
   }
 
@@ -759,13 +869,7 @@ export function createAppPackagesHost(
    */
   function keepFullAccess(id: string, source: string, origin: string | undefined): void {
     const previous = installer.get(id)
-    const repository = thirdPartyReleaseRepository(origin)
-    if (
-      previous?.source !== source ||
-      !repository ||
-      thirdPartyReleaseRepository(previous.origin) !== repository
-    )
-      trust.setFullAccess(id, false)
+    if (!previous || !sameRepository(previous, source, origin)) trust.setFullAccess(id, false)
   }
 
   /** In safe mode only Adea's own apps load, run or serve agents. */
@@ -805,12 +909,22 @@ export function createAppPackagesHost(
    */
   function syncPersonalApps(): string[] {
     if (personalRoot === null) return []
-    const changed: string[] = []
+    const changed = new Set<string>()
     const folders = personalAppFolders(personalRoot)
+    const present = new Set(folders)
+    for (const dir of personalSeen.keys()) if (!present.has(dir)) personalSeen.delete(dir)
+    for (const app of installer.list()) {
+      if (!personal(app) || present.has(app.origin!)) continue
+      removePersonal(app.id)
+      changed.add(app.id)
+      // Another folder may hold the same app: the one it was moved to, or a copy.
+      personalSeen.clear()
+    }
     for (const dir of folders) {
       const fingerprint = folderFingerprint(dir)
       if (personalSeen.get(dir) === fingerprint) continue
       personalSeen.set(dir, fingerprint)
+      if (personalRemoved.get(dir) === fingerprint) continue
       let staged: StagedPackage
       try {
         staged = installer.stageFolder(dir)
@@ -842,17 +956,20 @@ export function createAppPackagesHost(
         continue
       }
       if (!mine) setEnabled(manifest.id, true)
-      changed.push(manifest.id)
+      changed.add(manifest.id)
+      // The folder holds one app: a new id in its manifest replaces the old one.
+      for (const app of installer.list()) {
+        if (!personal(app) || app.origin !== dir || app.id === manifest.id) continue
+        removePersonal(app.id)
+        changed.add(app.id)
+      }
     }
-    const present = new Set(folders)
-    for (const dir of personalSeen.keys()) if (!present.has(dir)) personalSeen.delete(dir)
-    for (const app of installer.list()) {
-      if (!personal(app) || present.has(app.origin!)) continue
-      stopSidecars(app.id)
-      installer.uninstall(app.id, { keepData: true })
-      changed.push(app.id)
-    }
-    return changed
+    return [...changed]
+  }
+
+  function removePersonal(id: string): void {
+    stopSidecars(id)
+    installer.uninstall(id, { keepData: true })
   }
 
   /**
@@ -909,7 +1026,7 @@ export function createAppPackagesHost(
 
   /** Reads every source's catalog. Called when the App Library opens and by actions. */
   async function refresh(): Promise<AppLibraryState> {
-    await Promise.all(sources.list().map((source) => refreshSource(source)))
+    await Promise.all(sources.list().map(readForOwner))
     return state()
   }
 
@@ -1012,7 +1129,7 @@ export function createAppPackagesHost(
   ): Promise<{ source: AppSource; catalog: CatalogBody }> {
     const source = sources.get(sourceId)
     if (!source) throw new Error('source_not_found')
-    if (!currentCatalog(source.id)) await refreshSource(source)
+    if (!currentCatalog(source.id)) await readForOwner(source)
     const catalog = currentCatalog(source.id)
     if (!catalog)
       throw new Error(catalogs.has(source.id) ? 'expired' : `source_${sourceStatus(source)}`)
@@ -1067,9 +1184,11 @@ export function createAppPackagesHost(
         auth: sources.auth(source),
         grants,
         onProgress: (bytes, total) => progress.set(id, { bytes, total }),
-        beforeCommit: () => {
+        beforeCommit: async () => {
           checkCurrent()
-          if (previous) stopSidecars(id)
+          if (!previous) return
+          await endSidecars(id)
+          checkCurrent()
         },
       })
     } finally {
@@ -1128,11 +1247,29 @@ export function createAppPackagesHost(
     return state()
   }
 
+  /**
+   * Removes an app's data and its sidecar's downloads once its stopped sidecars are gone: one may
+   * still save as it stops. An app installed again meanwhile keeps its folders.
+   */
+  async function removeData(id: string, stopped: readonly SidecarProcess[]): Promise<void> {
+    await Promise.allSettled(stopped.map((process) => process.exited))
+    if (!isAppId(id) || installer.get(id)) return
+    for (const dir of [installer.dataDir(id), sidecarCacheDir(options.root, id)])
+      await removeFolder(dir).catch(() => undefined)
+  }
+
   function uninstall(id: string, keepData: boolean): AppLibraryState {
-    stopSidecars(id)
+    const app = installer.get(id)
+    const stopped = stopSidecars(id)
     // Secrets live outside the data folder; "delete data" takes them too. Read before the folder goes.
     const secretKeys = keepData || !installer.get(id) ? [] : secretNames(id)
     installer.uninstall(id, { keepData })
+    if (app?.origin && personal(app)) {
+      // The folder is the owner's and stays, so it must not install by itself at the next start.
+      for (const dir of personalRemoved.keys()) if (!existsSync(dir)) personalRemoved.delete(dir)
+      personalRemoved.set(app.origin, folderFingerprint(app.origin))
+      writeFileDurably(personalRemovedFile, JSON.stringify(Object.fromEntries(personalRemoved)))
+    }
     trust.setFullAccess(id, false)
     if (!keepData) {
       for (const key of secretKeys) {
@@ -1143,6 +1280,7 @@ export function createAppPackagesHost(
         }
       }
       setEnabled(id, true)
+      void removeData(id, stopped)
     }
     return state()
   }
@@ -1200,7 +1338,10 @@ export function createAppPackagesHost(
           unpackedBytes: staged.unpackedBytes,
         },
         ...(mine ? installedState(mine) : {}),
-        runtime: appRuntime(source),
+        runtime:
+          mine && sameRepository(mine, source, staged.origin)
+            ? runtimeOf(mine)
+            : appRuntime(source),
         publisherTrusted: publisherTrusted(source, manifest.publisher, staged.origin),
         updateAvailable: false,
       },
@@ -1234,8 +1375,8 @@ export function createAppPackagesHost(
   }
 
   /**
-   * A link the owner pasted. A `.json` link is a catalog: it is added as an unsigned source and
-   * read. Anything else is one package archive (.tar.gz with `adea-app.json` inside): it is
+   * A link the owner pasted. A `.json` link is a catalog: it is read and, when that works, stays as
+   * an unsigned source. Anything else is one package archive (.tar.gz with `adea-app.json` inside): it is
    * downloaded, checked and staged for consent.
    */
   async function addLink(link: string): Promise<AppLinkResult> {
@@ -1250,12 +1391,15 @@ export function createAppPackagesHost(
       const source = sourceFromCatalogLink(url.toString())
       if (!source) throw new Error('link_invalid')
       if (policy.sources && !policy.sources.has(source.id)) throw new Error('blocked_by_policy')
-      const existing = sources.get(source.id)
+      const existing = sources.list().find((item) => item.catalogUrl === source.catalogUrl)
       if (!existing) sources.add(source, null)
-      refreshing.delete(source.id)
-      catalogs.delete(source.id)
-      statuses.delete(source.id)
-      await refreshSource(existing ?? source)
+      await readForOwner(existing ?? source)
+      const status = sourceStatus(existing ?? source)
+      if (status !== 'ready') {
+        // A link that gave no catalog isn't kept: the App Library has no other way to drop it.
+        if (!existing) removeSource(source.id)
+        throw new Error(status === 'invalid' ? 'catalog_unreadable' : status)
+      }
       return { kind: 'source', state: state() }
     }
     await readAdeaRevocations()
@@ -1289,15 +1433,16 @@ export function createAppPackagesHost(
     const source = staged.from === 'folder' ? LOCAL_SOURCE_ID : LINK_SOURCE_ID
     const { publisher } = staged.manifest
     const origin = staged.origin
-    stopSidecars(staged.manifest.id)
-    keepFullAccess(staged.manifest.id, source, origin)
+    const { id } = staged.manifest
+    await endSidecars(id)
+    keepFullAccess(id, source, origin)
     try {
       installer.commitStaged(token, { source, grants })
     } catch (error) {
       refusal(error)
     }
     recordTrust(source, publisher, origin)
-    setEnabled(staged.manifest.id, true)
+    setEnabled(id, true)
     return state()
   }
 
@@ -1459,8 +1604,9 @@ export function createAppPackagesHost(
     )
       return notFound()
     if (frame) {
-      // Each file the frame loads is still checked as it is served.
-      if (!origin || runtimeOf(app) !== 'frame') return notFound()
+      // Each file the frame loads is still checked as it is served. An app just given Full access
+      // keeps its frames until the window next loads apps, so it still gets the document.
+      if (!origin || appRuntime(app.source) !== 'frame') return notFound()
       return frameResponse({
         origin,
         base: `${APP_ROUTE_PREFIX}${id}/${version}/`,
@@ -1528,6 +1674,7 @@ export function createAppPackagesHost(
       } catch {
         throw new Error('secret_store_unavailable')
       }
+      secretsChanged(id)
       if (!names.includes(key)) storage.set(id, SECRET_INDEX_KEY, [...names, key])
     },
     delete(id: string, key: unknown): void {
@@ -1539,6 +1686,7 @@ export function createAppPackagesHost(
       } catch {
         throw new Error('secret_store_unavailable')
       }
+      secretsChanged(id)
       const names = secretNames(id)
       if (names.includes(key))
         storage.set(
@@ -1613,7 +1761,10 @@ export function createAppPackagesHost(
     return sidecars.get(sidecarKey(id, project))?.state ?? { status: 'unavailable' }
   }
 
-  /** Starts (or returns) the app's sidecar; resolves once it reported ready, failed or timed out. */
+  /**
+   * Starts (or returns) the app's sidecar; resolves once it reported ready, failed or timed out.
+   * One that started before the app's secrets last changed is replaced: only a start reads them.
+   */
   async function startSidecar(id: string, project?: string): Promise<SidecarState> {
     const installed = installer.get(id)
     if (installed?.manifest.sidecar && !off.has(id)) await readLoadRevocations([installed])
@@ -1633,7 +1784,10 @@ export function createAppPackagesHost(
       return { status: 'failed', message: 'sidecar_command_invalid' }
     const key = sidecarKey(id, project)
     const existing = sidecars.get(key)
-    if (existing && existing.state.status !== 'failed') return existing.ready
+    if (existing && existing.state.status !== 'failed') {
+      if (existing.secrets === (secretChanges.get(id) ?? 0)) return existing.ready
+      stopSidecar(id, project)
+    }
     if (!installer.verify(id).ok) return { status: 'failed', message: 'files_changed' }
     let root: string | undefined
     if (sidecar.scope === 'project') {
@@ -1652,7 +1806,7 @@ export function createAppPackagesHost(
     ]
     const dataDir = installer.dataDir(app.id)
     const env = withTelemetryOptOut({
-      ...sidecarEnv(options.env ?? process.env),
+      ...sidecarEnv(options.env ?? process.env, app.grants),
       ...secretEnv(app.id),
       ADEA_APP_ID: app.id,
       ADEA_APP_DATA_DIR: dataDir,
@@ -1665,6 +1819,7 @@ export function createAppPackagesHost(
       app: string
       project?: string
       root?: string
+      secrets: number
       state: SidecarState
       process?: SidecarProcess
       ready: Promise<SidecarState>
@@ -1674,6 +1829,7 @@ export function createAppPackagesHost(
       app: app.id,
       ...(project ? { project } : {}),
       ...(root ? { root } : {}),
+      secrets: secretChanges.get(id) ?? 0,
       state: { status: 'starting' },
       ready: Promise.resolve({ status: 'starting' }),
     }
@@ -1698,6 +1854,9 @@ export function createAppPackagesHost(
             packageDir: dir,
             dataDir,
             ...(root ? { projectRoot: root } : {}),
+            onServiceStarted: () => {
+              if (sidecars.get(key) === record) void restartSidecar(id, project)
+            },
           })
         } catch (error) {
           // Windows, not set up or a grant the sandbox account can't serve yet: as before.
@@ -1723,7 +1882,9 @@ export function createAppPackagesHost(
         return record.state
       }
       record.process = started.process
+      processes.add(started.process)
       void started.process.exited.then(() => {
+        processes.delete(started.process)
         launch.release?.()
         if (sidecars.get(key) !== record) return
         record.state = { status: 'failed', message: 'exited' }
@@ -1761,10 +1922,7 @@ export function createAppPackagesHost(
     const key = sidecarKey(id, project)
     const record = sidecars.get(key)
     sidecars.delete(key)
-    if (record) {
-      record.state = { status: 'unavailable' }
-      record.process?.stop()
-    }
+    if (record) end(record)
   }
 
   /** Stops the app's sidecar and starts a fresh one, which reads current settings and secrets. */
@@ -1799,19 +1957,27 @@ export function createAppPackagesHost(
   }
 
   function runningMcpServers(cwd: string | undefined): readonly AppMcpServer[] {
-    const servers: AppMcpServer[] = []
+    const servers = new Map<string, Readonly<{ server: AppMcpServer; depth: number }>>()
     for (const record of sidecars.values()) {
       if (record.state.status !== 'running') continue
       if (record.root !== undefined) {
         if (!cwd || !cwdWithin(cwd, record.root)) continue
       }
+      // One server per app: in a project inside another project, the inner one's. Two with the same
+      // name break the harness's config.
+      const depth = record.root?.length ?? 0
+      if ((servers.get(record.app)?.depth ?? -1) >= depth) continue
       if (off.has(record.app)) continue
       const app = installer.get(record.app)
       if (!app?.grants.includes('mcp-server') || suppressed(app)) continue
       const stdio = stdioServer(record.state.info, options.execPath ?? process.execPath)
-      if (stdio) servers.push({ name: record.app.replaceAll('.', '-'), ...stdio })
+      if (stdio)
+        servers.set(record.app, {
+          server: { name: record.app.replaceAll('.', '-'), ...stdio },
+          depth,
+        })
     }
-    return servers
+    return Array.from(servers.values(), ({ server }) => server)
   }
 
   /**
@@ -1828,13 +1994,50 @@ export function createAppPackagesHost(
     return state()
   }
 
-  function stopSidecars(id?: string): void {
+  /** Stops an app's sidecars, or every one; returns those still on their way out. */
+  function stopSidecars(id?: string): readonly SidecarProcess[] {
+    const stopped: SidecarProcess[] = []
     for (const [key, record] of sidecars) {
       if (id !== undefined && !key.startsWith(`${id}\u0000`)) continue
       sidecars.delete(key)
-      record.state = { status: 'unavailable' }
-      record.process?.stop()
+      if (record.process) stopped.push(record.process)
+      end(record)
     }
+    return stopped
+  }
+
+  function end(record: { app: string; state: SidecarState; process?: SidecarProcess }): void {
+    record.state = { status: 'unavailable' }
+    if (!record.process) return
+    const { app, process } = record
+    const waiting = ending.get(app) ?? new Set()
+    ending.set(app, waiting)
+    const exited = process.exited
+      .catch(() => undefined)
+      .then(() => {
+        waiting.delete(exited)
+        if (waiting.size === 0) ending.delete(app)
+      })
+    waiting.add(exited)
+    process.stop()
+  }
+
+  /**
+   * Stops the app's sidecars and waits for them to end, so none writes its data after it was
+   * deleted, or holds the folder an install is about to replace (Windows refuses that).
+   */
+  async function endSidecars(id: string): Promise<void> {
+    stopSidecars(id)
+    const waiting = ending.get(id)
+    if (!waiting) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      Promise.allSettled(waiting),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SIDECAR_END_WAIT_MS)
+      }),
+    ])
+    clearTimeout(timer)
   }
 
   return Object.freeze({
@@ -1869,23 +2072,40 @@ export function createAppPackagesHost(
     stopSidecar,
     startMcpSidecars,
     mcpServers,
-    /** Stops every sidecar; the shell's quit path calls this. */
-    terminateOnExit: () => {
+    endSidecars,
+    /**
+     * Stops every sidecar and resolves once each has exited; the shell's quit path waits for it
+     * (and bounds the wait). With `now`, for a shell already exiting, they are terminated at once.
+     */
+    async terminateOnExit(now = false): Promise<void> {
       stopSidecars()
-      void sandbox?.close()
+      if (now) for (const process of processes) process.stop(true)
+      await Promise.allSettled(Array.from(processes, (process) => process.exited))
+      await sandbox?.close()
     },
   })
 }
 
 /** The key the owner trusts an app's publisher under (`trust.ts`). */
 function trustKey(source: string, publisher: string, origin: string | undefined): string {
-  const repository =
-    source === THIRD_PARTY_SOURCE_ID && origin ? thirdPartyReleaseRepository(origin) : undefined
+  let repository: string | undefined
+  if (origin && source === THIRD_PARTY_SOURCE_ID) repository = thirdPartyReleaseRepository(origin)
+  if (origin && source === LINK_SOURCE_ID) repository = linkRepository(origin)
   return publisherKey({
     source,
     publisher,
     ...(repository ? { repository } : origin && source === LINK_SOURCE_ID ? { origin } : {}),
   })
+}
+
+/** Whether a package is another release from the repository the installed app of its id came from. */
+function sameRepository(mine: InstalledApp, source: string, origin: string | undefined): boolean {
+  const repository = thirdPartyReleaseRepository(origin)
+  return (
+    mine.source === source &&
+    repository !== undefined &&
+    thirdPartyReleaseRepository(mine.origin) === repository
+  )
 }
 
 function grantsFrom(value: unknown): AppPermissionGrant[] {
@@ -1937,9 +2157,11 @@ export function appPackagesCommands(
         return refusal(error)
       }
     },
-    app_packages_uninstall: (args) => {
+    app_packages_uninstall: async (args) => {
+      const id = stringArg(args, 'id')
+      await host.endSidecars(id)
       try {
-        return host.uninstall(stringArg(args, 'id'), args?.keepData !== false)
+        return host.uninstall(id, args?.keepData !== false)
       } catch (error) {
         return refusal(error)
       }

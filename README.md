@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://adea.dev/download/"><strong>Download for macOS</strong></a> ·
+  <a href="https://adea.dev/download/"><strong>Download for macOS and Linux</strong></a> ·
   <a href="https://adea.dev/docs/">Docs</a> ·
   <a href="https://adea.dev">Website</a> ·
   <a href="https://gitlab.com/adea-ai/ade/adea/-/work_items">Issues</a>
@@ -21,6 +21,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache%202.0-7c3aed" alt="License: Apache 2.0" />
   <img src="https://img.shields.io/badge/macOS-Apple%20silicon-7c3aed" alt="Platform: macOS on Apple silicon" />
+  <img src="https://img.shields.io/badge/Linux-x64-7c3aed" alt="Platform: Linux on x64" />
   <img src="https://img.shields.io/badge/account-not%20required-7c3aed" alt="No account required" />
 </p>
 
@@ -33,11 +34,12 @@
 - **Your agents, your subscriptions.** Adea launches the agents you already use and signs in with
   your own accounts. Nothing is resold.
 - **All of them at once.** Claude Code, Codex, Antigravity, Pi, OpenCode, Gemini CLI and more
-  run side by side in one window, each in its own worktree.
+  run side by side in one window, each in its own worktree when you want one.
 - **A lead agent that stays on the job.** Octy remembers each workspace, splits big tasks, hands
-  them to the right agent and keeps going when you close the app.
-- **Local first.** No account needed. Prompts, code and transcripts stay on your machine, and
-  provider keys stay in your keychain.
+  them to the right agent and keeps answering while they run.
+- **Local first.** No account needed. Prompts, code and transcripts stay on your machine unless a
+  feature you turn on sends them to the provider or machine you chose. Provider keys are never sent
+  to Adea.
 - **Open source.** Apache 2.0. Read it, fork it, ship your own build.
 
 ## Features
@@ -164,20 +166,23 @@ window opacity and editable shortcuts.
 
 ## Install
 
-[Download Adea Desktop](https://adea.dev/download/) for macOS on Apple silicon. Windows and Linux builds
-are on the way.
+Adea is in early alpha: expect rough edges.
 
-Or install from a terminal:
+[Download Adea Desktop](https://adea.dev/download/) for macOS on Apple silicon (`.dmg`) or Linux on x64
+(`.deb` or AppImage). The download page lists what each Linux build needs. There is no Windows or Intel
+Mac download yet.
+
+Or install from a terminal. No Stable or Daily release is out yet, so name the current preview:
 
 ```sh
-curl -fsSL https://adea.dev/install.sh | sh
+curl -fsSL https://adea.dev/install.sh | ADEA_VERSION=v0.144.1 sh
 ```
 
 To run Adea on a server or another machine without a desktop, install Adea Server, the `adea`
 command, instead:
 
 ```sh
-curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=server sh
+curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=server ADEA_VERSION=v0.144.1 sh
 ```
 
 Then install at least one agent (Claude Code, Codex, Antigravity, Pi or OpenCode) and open a
@@ -190,19 +195,22 @@ Adea finds these agents on your machine and launches them for you:
 Claude Code · Codex · Antigravity · Pi · OpenCode · Cursor · Gemini CLI · Copilot CLI · Qwen Code ·
 Kiro · Goose · Kilo · Auggie · Devin · Hermes
 
-Any other agent that speaks the Agent Client Protocol (ACP) connects too, and any CLI runs in a
-plain terminal pane.
+Antigravity support is not in the v0.144.1 preview; it comes with the next release. Any other
+command-line agent runs in a plain terminal pane.
 
 ## Build from source
 
-You need [Bun](https://bun.sh) and [mise](https://mise.jdx.dev).
+You need [mise](https://mise.jdx.dev), which installs the pinned [Bun](https://bun.sh) and Node.
 
 ```sh
 git clone https://gitlab.com/adea-ai/ade/adea.git
 cd adea
-bun install
-portless   # serves the app at https://adea.localhost
+mise trust && mise install
+mise exec -- bun install
+mise exec -- bun run dev
 ```
+
+With Portless installed, `portless` serves the app at `https://adea.localhost` instead.
 
 [AGENTS.md](AGENTS.md) has the full command list and code map.
 

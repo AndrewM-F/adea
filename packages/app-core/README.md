@@ -25,5 +25,7 @@ scene-entity graph and never owns product state:
 - `diffSceneGraph` and `createSceneEntityRegistry` turn successive graphs into
   create, update, replace and remove calls on a renderer-supplied binding, and
   dispose everything on a workspace switch or `clear`.
+- `layout.ts` places each entity on the workspace map as a pure function of the graph and
+  the conversation order, and `profile.ts` records where a frame's time goes.
 
 There is no Three.js code here; rendering binds to the registry.

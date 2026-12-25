@@ -8,6 +8,7 @@ import {
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
@@ -42,6 +43,7 @@ import {
   APP_PACKAGE_SANDBOX_COPY,
   appPackageBadge,
   appPackageNewPermissions,
+  appPackageSandboxCopy,
   appPackageFailureCopy,
   appPackageShareable,
   appPermissionCopy,
@@ -64,30 +66,17 @@ const SOURCE_COPY: Readonly<Record<string, string>> = {
 /** While an install or update runs, the download progress is read this often. */
 const PROGRESS_POLL_MS = 400
 
+/** The busy id while a Full access switch is applied. */
+const FULL_ACCESS = 'full-access'
+
 const failureCode = (error: unknown) => (error instanceof Error ? error.message : '')
 
+/**
+ * Every field counts, since the dialogs a tile opens are about its row's app: one left out would
+ * show what was true before (a publisher trusted since, a permission granted).
+ */
 function sameAppPackage(left: AppPackage, right: AppPackage): boolean {
-  return (
-    left.id === right.id &&
-    left.source === right.source &&
-    left.name === right.name &&
-    left.publisher === right.publisher &&
-    left.description === right.description &&
-    left.kind === right.kind &&
-    left.verified === right.verified &&
-    left.origin === right.origin &&
-    left.icon === right.icon &&
-    left.iconKind === right.iconKind &&
-    left.updateAvailable === right.updateAvailable &&
-    left.available?.version === right.available?.version &&
-    left.available?.bytes === right.available?.bytes &&
-    left.available?.unpackedBytes === right.available?.unpackedBytes &&
-    left.installed?.version === right.installed?.version &&
-    left.progress?.bytes === right.progress?.bytes &&
-    left.progress?.total === right.progress?.total &&
-    left.permissions.length === right.permissions.length &&
-    left.permissions.every((permission, index) => permission === right.permissions[index])
-  )
+  return JSON.stringify(left) === JSON.stringify(right)
 }
 
 function AppPackageTile(props: {
@@ -433,12 +422,16 @@ export function AppPackagesSection(props: {
   onState?(state: AppPackagesState): void
   /** Hands the grid the actions for installed apps' tiles. */
   controls?(controls: AppPackagesControls): void
-  /** An app was installed or updated and is loaded in this window. */
+  /** An app was installed, so it is turned on (off for now in safe mode). */
   onInstalled?(id: string): void
+  /** An app was updated and is loaded in this window; it stays on or off as it was. */
+  onUpdated?(id: string): void
   onUninstalled?(id: string): void
 }) {
   const [state, setState] = createSignal<AppPackagesState>()
   const [unreadable, setUnreadable] = createSignal(false)
+  /** The sources' catalogs are being read, so what they offer isn't known yet. */
+  const [reading, setReading] = createSignal(true)
   const [busy, setBusy] = createSignal<string>()
   const [consent, setConsent] = createSignal<Consent>()
   const [linkOpen, setLinkOpen] = createSignal(false)
@@ -451,7 +444,11 @@ export function AppPackagesSection(props: {
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
   const unavailableSources = () =>
-    (state()?.sources ?? []).filter((source) => source.id !== 'adea' && source.status !== 'ready')
+    reading()
+      ? []
+      : (state()?.sources ?? []).filter(
+          (source) => source.id !== 'adea' && source.status !== 'ready'
+        )
   createNoticeToast(() => unreadable() && "Couldn't read your app sources.", {
     key: 'app-packages-unreadable',
   })
@@ -466,7 +463,7 @@ export function AppPackagesSection(props: {
       .map((entry) =>
         entry.removedByAdea
           ? `ADEA removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
-          : `${entry.id} was removed by its publisher: ${entry.reason}. Its data was kept.`
+          : `${entry.id} was removed by its publisher: ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
       )
       .join(' ')
   )
@@ -497,10 +494,21 @@ export function AppPackagesSection(props: {
   })
 
   onSettled(() => {
-    void props.service.refresh().then(
-      (next) => setState(next),
-      () => setUnreadable(true)
+    // What the desktop already knows comes first: installed apps keep their actions (and Install
+    // from link and safe mode theirs) while a slow or dead network holds the catalogs up.
+    void props.service.state().then(
+      (next) => {
+        if (reading()) setState(next)
+      },
+      () => undefined
     )
+    void props.service
+      .refresh()
+      .then(
+        (next) => setState(next),
+        () => setUnreadable(true)
+      )
+      .finally(() => setReading(false))
     props.controls?.({
       uninstall: (id) => {
         const app = findApp(id)
@@ -575,9 +583,9 @@ export function AppPackagesSection(props: {
     }
   }
 
-  const loadInto = async (id: string) => {
+  const loadUpdate = async (id: string) => {
     const loaded = await props.service.load()
-    if (loaded.includes(id)) props.onInstalled?.(id)
+    if (loaded.includes(id)) props.onUpdated?.(id)
   }
   const install = (target: Consent) =>
     run(
@@ -590,8 +598,13 @@ export function AppPackagesSection(props: {
           : props.service.installStaged(token, app.permissions)
       },
       async () => {
-        await loadInto(target.app.id)
-        setNotice(`${target.app.name} was installed.`)
+        const { id, name, kind } = target.app
+        const loaded = await props.service.load()
+        props.onInstalled?.(id)
+        if (safeModeOn()) setNotice(`${name} was installed. It stays off while safe mode is on.`)
+        else if (kind === 'module' && !loaded.includes(id))
+          setFailure(`${name} was installed, but it couldn't start.`)
+        else setNotice(`${name} was installed.`)
       }
     )
   const cancelConsent = () => {
@@ -639,7 +652,7 @@ export function AppPackagesSection(props: {
         return grants ? props.service.update(app.id, grants) : props.service.update(app.id)
       },
       async () => {
-        await loadInto(app.id)
+        await loadUpdate(app.id)
         setNotice(`${app.name} was updated. Restart ADEA to use the new version.`)
       }
     )
@@ -674,7 +687,7 @@ export function AppPackagesSection(props: {
       for (const app of autoApps) {
         try {
           setState(await props.service.update(app.id))
-          await loadInto(app.id)
+          await loadUpdate(app.id)
           updatedCount += 1
         } catch {
           failedNames.push(app.name)
@@ -702,9 +715,12 @@ export function AppPackagesSection(props: {
     const id = accessId()
     return id === undefined ? undefined : findApp(id)
   }
+  /** How the app runs with these permissions, for its dialogs. */
+  const sandboxCopy = (app: AppPackage, permissions: readonly string[]) =>
+    appPackageSandboxCopy(app, permissions, state()?.windowsSandbox)
   const setFullAccess = (app: AppPackage, on: boolean) =>
     run(
-      app.id,
+      FULL_ACCESS,
       () => props.service.setFullAccess!(app.id, on),
       async () => {
         setNotice(
@@ -757,7 +773,11 @@ export function AppPackagesSection(props: {
     (kind === 'added'
       ? added().length > 0
       : state()?.sources.some((source) => source.kind === kind && source.status === 'ready') ||
-        (kind === 'third-party' && apps().some((app) => appSourceKind(app) === kind)))
+        // An installed app that isn't in the grid must stay removable while its source is down.
+        apps().some(
+          (app) =>
+            (kind === 'third-party' || app.installed !== undefined) && appSourceKind(app) === kind
+        ))
   /**
    * Install from link rides the Community heading (where outside apps are found), else the first
    * section's, and stands alone when no section shows.
@@ -864,17 +884,23 @@ export function AppPackagesSection(props: {
     <div class="flex flex-col gap-8" data-app-packages="">
       <Show
         when={
-          (listed() && state() && apps().length === 0 && query()) ||
+          (listed() && !reading() && state() && apps().length === 0 && query()) ||
           (listed() && state() && !linkHost())
         }
       >
         <div class="flex min-w-0 flex-col gap-1 wrap-anywhere" data-app-packages-messages="">
-          <Show when={listed() && state() && apps().length === 0 && query()}>
+          <Show when={listed() && !reading() && state() && apps().length === 0 && query()}>
             <Text variant="caption">No apps to install match this search.</Text>
           </Show>
           <Show when={listed() && state() && !linkHost()}>
             <div class="flex">{linkButton()}</div>
           </Show>
+        </div>
+      </Show>
+
+      <Show when={listed() && reading() && !sectionShown('community')}>
+        <div class="flex justify-center py-4" data-app-packages-reading="">
+          <Spinner aria-label="Reading app sources" />
         </div>
       </Show>
 
@@ -980,10 +1006,12 @@ export function AppPackagesSection(props: {
                 </div>
               </Show>
               <Switch>
-                <Match when={app.runtime === 'frame'}>
-                  <Text variant="caption" data-sandboxed="">
-                    It runs in a sandbox and can only do what's listed here.
-                  </Text>
+                <Match when={sandboxCopy(app, app.permissions)}>
+                  {(copy) => (
+                    <Text variant="caption" data-sandboxed="">
+                      {copy()}
+                    </Text>
+                  )}
                 </Match>
                 <Match when={app.runtime === undefined && !app.verified}>
                   <div class="flex flex-col gap-1" data-unverified-warning="">
@@ -1001,7 +1029,9 @@ export function AppPackagesSection(props: {
                 fallback={<Text variant="caption">It asks for no permissions.</Text>}
               >
                 <div class="flex flex-col gap-1">
-                  <Text variant="caption">It will be able to:</Text>
+                  <Text variant="caption">
+                    {app.runtime === 'page' ? 'It asks to:' : 'It will be able to:'}
+                  </Text>
                   <ul class="list-disc ps-5" aria-label={`${app.name} permissions`}>
                     <For each={app.permissions}>
                       {(permission) => (
@@ -1049,6 +1079,18 @@ export function AppPackagesSection(props: {
           >
             <div class="flex min-w-0 flex-col gap-3 wrap-anywhere" data-step="update-permissions">
               <AppPackageSummary app={app} version={app.available?.version} />
+              <Show
+                when={sandboxCopy(app, [
+                  ...(app.installed?.grants ?? []),
+                  ...appPackageNewPermissions(app),
+                ])}
+              >
+                {(copy) => (
+                  <Text variant="caption" data-sandboxed="">
+                    {copy()}
+                  </Text>
+                )}
+              </Show>
               <div class="flex flex-col gap-1">
                 <Text variant="caption">The new version also asks to:</Text>
                 <ul class="list-disc ps-5" aria-label={`${app.name} new permissions`}>
@@ -1069,25 +1111,34 @@ export function AppPackagesSection(props: {
         )}
       </Show>
 
-      <Show when={accessApp()} keyed>
+      {/* Not keyed: a new state (every poll, the switch itself) updates the open dialog in place. */}
+      <Show when={accessApp()}>
         {(app) => (
           <ModalDialog
             open
             onClose={() => setAccessId(undefined)}
-            title={`Access for ${app.name}`}
+            title={`Access for ${app().name}`}
             size="fit"
             class="max-w-lg"
           >
             <div class="flex min-w-0 flex-col gap-3 wrap-anywhere" data-step="access">
-              <AppPackageSummary app={app} version={app.installed?.version} />
+              <AppPackageSummary app={app()} version={app().installed?.version} />
+              {/* With Full access on, the switch below says how it runs. */}
+              <Show when={!app().fullAccess && sandboxCopy(app(), app().installed?.grants ?? [])}>
+                {(copy) => (
+                  <Text variant="caption" data-sandboxed="">
+                    {copy()}
+                  </Text>
+                )}
+              </Show>
               <Show
-                when={(app.installed?.grants.length ?? 0) > 0}
+                when={(app().installed?.grants.length ?? 0) > 0}
                 fallback={<Text variant="caption">It has no permissions.</Text>}
               >
                 <div class="flex flex-col gap-1">
                   <Text variant="caption">It can:</Text>
-                  <ul class="list-disc ps-5" aria-label={`${app.name} granted permissions`}>
-                    <For each={app.installed?.grants ?? []}>
+                  <ul class="list-disc ps-5" aria-label={`${app().name} granted permissions`}>
+                    <For each={app().installed?.grants ?? []}>
                       {(permission) => (
                         <li>
                           <Text variant="caption">{appPermissionCopy(permission)}</Text>
@@ -1107,13 +1158,14 @@ export function AppPackagesSection(props: {
                   </Text>
                 </div>
                 <Toggle
-                  checked={app.fullAccess === true}
+                  checked={app().fullAccess === true}
+                  // Left enabled while it switches: a disabled control drops the keyboard focus.
                   disabled={
-                    busy() !== undefined ||
-                    (state()?.policy?.fullAccess === false && !app.fullAccess)
+                    (busy() !== undefined && busy() !== FULL_ACCESS) ||
+                    (state()?.policy?.fullAccess === false && !app().fullAccess)
                   }
-                  onChange={(checked: boolean) => void setFullAccess(app, checked)}
-                  aria-label={`Full access for ${app.name}`}
+                  onChange={(checked: boolean) => void setFullAccess(app(), checked)}
+                  aria-label={`Full access for ${app().name}`}
                   children={false}
                 />
               </div>
@@ -1184,7 +1236,8 @@ export function AppPackagesSection(props: {
             spellcheck={false}
             placeholder="https://"
             value={link()}
-            disabled={busy() !== undefined}
+            // Read-only, not disabled, while it is read: a refused link keeps the focus to be fixed.
+            readonly={busy() !== undefined}
             onInput={(event) => setLink(event.currentTarget.value)}
           />
           <Button type="submit" size="sm" disabled={busy() !== undefined || !link().trim()}>

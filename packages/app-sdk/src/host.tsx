@@ -103,6 +103,10 @@ export type AppHost = Readonly<{
   openSettings(section?: string): void
   /** Takes this app out of the rail (it stays in the App Library) and opens the Library. */
   turnOff(): void
+  /**
+   * Shows a toast. An installed app may while its own view is on screen; at any other time it
+   * needs `notifications`, and without it the notice is dropped.
+   */
   notify(notice: AppNotice): void
   /** Where the app may portal toolbar controls into the shell's top bar. */
   toolbarMount: Accessor<HTMLElement | undefined>
@@ -312,13 +316,14 @@ export function createAppHost(
 ): AppHost {
   let stored: AppSettingValues = {}
   const granted = input.granted ?? (() => true)
+  const active = input.active ?? (() => true)
   const sidecar = input.sidecar ?? (() => () => ({ status: 'unavailable' as const }))
   return Object.freeze({
     app: input.app,
     granted,
     services: input.services ?? {},
     project: () => (granted('project-files') ? input.project?.() : undefined),
-    active: input.active ?? (() => true),
+    active,
     mode: input.mode ?? (() => undefined),
     openExternal: input.openExternal,
     openApp: input.openApp ?? (() => {}),
@@ -326,7 +331,9 @@ export function createAppHost(
     openSettings: input.openSettings ?? (() => {}),
     turnOff: input.turnOff ?? (() => {}),
     notify: (notice: AppNotice) => {
-      if (granted('notifications')) input.notify?.(notice)
+      // What an app says of its own view while it is on screen ("Copied", "Couldn't save") is
+      // part of the view; a notice from anywhere else needs the permission.
+      if (active() || granted('notifications')) input.notify?.(notice)
     },
     toolbarMount: input.toolbarMount ?? (() => undefined),
     settings: input.settings ?? (() => stored),

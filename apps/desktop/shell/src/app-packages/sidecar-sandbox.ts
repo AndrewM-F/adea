@@ -33,6 +33,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
@@ -108,7 +109,10 @@ export const SIDECAR_SOCKET_GRANTS: Readonly<Record<string, readonly string[]>> 
   docker: [
     '/var/run/docker.sock',
     '/run/docker.sock',
+    // Docker without root, one per user.
+    '$XDG_RUNTIME_DIR/docker.sock',
     '~/.docker/run/docker.sock',
+    '~/.docker/desktop/docker.sock',
     '~/.colima/default/docker.sock',
     '~/.orbstack/run/docker.sock',
   ],
@@ -134,6 +138,13 @@ const CACHE_ENV: Readonly<Record<string, string>> = {
   XDG_CACHE_HOME: 'xdg',
 }
 
+const SANDBOX_DIR = '.sandbox'
+
+/** Where a sandboxed sidecar keeps the packages its toolchains download (`CACHE_ENV`). */
+export function sidecarCacheDir(appsRoot: string, appId: string): string {
+  return join(appsRoot, SANDBOX_DIR, 'cache', appId)
+}
+
 type SidecarSandboxPlatform = 'darwin' | 'linux' | 'win32'
 
 /** @public The test-suite sandbox tests import this. */
@@ -150,6 +161,8 @@ export type SidecarPolicyInput = Readonly<{
   /** Files Adea hands every sandboxed sidecar to read (the preload). */
   readFiles: readonly string[]
   projectRoot?: string
+  /** The sidecar's environment: where this user's sockets are (XDG_RUNTIME_DIR, DOCKER_HOST). */
+  sidecarEnv?: Readonly<Record<string, string>>
 }>
 
 /** @public The test-suite sandbox tests import this. */
@@ -169,6 +182,48 @@ function underHome(home: string, path: string): string {
   return path.startsWith('/') ? path : join(home, path)
 }
 
+/**
+ * The folders the `config:` grants let the sidecar write, made ready: the sandbox opens only a
+ * folder that is there when the sidecar starts (a tool never used before has none yet), and not
+ * what a link leads to (a settings folder kept with someone's dotfiles). Returns the linked ones'
+ * real folders.
+ */
+function prepareConfigFolders(home: string, grants: readonly AppPermissionGrant[]): string[] {
+  return grants.flatMap((grant) => {
+    const config = grant.startsWith('config:')
+      ? SIDECAR_CONFIG_GRANTS[grant.slice('config:'.length)]
+      : undefined
+    if (!config?.write) return []
+    return config.paths.flatMap((name) => {
+      const path = underHome(home, name)
+      try {
+        mkdirSync(path, { recursive: true, mode: 0o700 })
+        const real = realpathSync(path)
+        return real === path ? [] : [real]
+      } catch {
+        // A dangling link or a read-only home: the sidecar starts without the folder.
+        return []
+      }
+    })
+  })
+}
+
+/** The sockets one `socket:<name>` grant opens, for this user. */
+function grantedSockets(
+  name: string,
+  home: string,
+  env: Readonly<Record<string, string>>
+): string[] {
+  const paths = (SIDECAR_SOCKET_GRANTS[name] ?? []).flatMap((path) => {
+    if (!path.startsWith('$XDG_RUNTIME_DIR/')) return [underHome(home, path)]
+    const runtime = env.XDG_RUNTIME_DIR
+    return runtime?.startsWith('/') ? [join(runtime, basename(path))] : []
+  })
+  // The one the owner pointed Docker's own tools at.
+  const chosen = name === 'docker' ? env.DOCKER_HOST : undefined
+  return chosen?.startsWith('unix:///') ? [...paths, chosen.slice('unix://'.length)] : paths
+}
+
 /** An app that runs its sidecar without the OS sandbox: only with the `unsandboxed` grant. */
 export function sidecarRunsUnsandboxed(grants: readonly AppPermissionGrant[]): boolean {
   return grants.includes('unsandboxed')
@@ -186,9 +241,7 @@ export function sidecarPolicy(input: SidecarPolicyInput): SidecarPolicy {
   const opened = new Set(configs.flatMap((config) => config?.paths ?? []))
   const sockets = grants.flatMap((grant) =>
     grant.startsWith('socket:')
-      ? (SIDECAR_SOCKET_GRANTS[grant.slice('socket:'.length)] ?? []).map((path) =>
-          underHome(home, path)
-        )
+      ? grantedSockets(grant.slice('socket:'.length), home, input.sidecarEnv ?? {})
       : []
   )
   const allowedDomains = grants.flatMap((grant) => {
@@ -257,6 +310,9 @@ export function shellQuote(word: string): string {
  * `ADEA_SIDECAR_SOCKET` and reports `ADEA_SIDECAR_PORT`, the port Adea bridges to that socket.
  * Both stay in the environment: the sidecar's own children (an MCP server it runs) reach its API
  * through the socket, since the port is Adea's, outside the sandbox.
+ *
+ * Its WebSockets go through the sandbox's proxy, as fetch and node:http do: Bun's take a proxy only
+ * when given one, and there is no other way out (but with `network:direct`, which has no proxy).
  */
 const SIDECAR_PRELOAD = `// Written by Adea: see apps/desktop/shell/src/app-packages/sidecar-sandbox.ts.
 const socket = process.env.ADEA_SIDECAR_SOCKET
@@ -280,6 +336,18 @@ if (socket && Number.isInteger(port) && port > 0) {
         return typeof value === 'function' ? value.bind(target) : value
       },
     })
+  }
+}
+const grants = (process.env.ADEA_APP_GRANTS ?? '').split(',')
+if (!grants.includes('network:direct')) {
+  const Direct = globalThis.WebSocket
+  globalThis.WebSocket = class WebSocket extends Direct {
+    constructor(url, options) {
+      const given = typeof options === 'string' || Array.isArray(options) ? { protocols: options } : options
+      const { HTTP_PROXY, HTTPS_PROXY } = process.env
+      const proxy = /^(wss|https):/i.test(String(url)) ? HTTPS_PROXY : HTTP_PROXY
+      super(url, proxy ? { proxy, ...given } : given)
+    }
   }
 }
 `
@@ -380,8 +448,6 @@ export function confineReadyInfo(
 /** A loopback TCP port whose connections Adea passes to a unix socket, both ways. */
 type SocketBridge = Readonly<{ port: number; stop(): void }>
 
-type BridgeSide = { upstream?: import('bun').Socket<undefined>; queued: Uint8Array[] }
-
 /**
  * The path to connect to for the socket a sidecar listens on at `path`, or a throw when that isn't
  * a socket of its own. The sidecar can change its run folder and Adea connects from outside the
@@ -399,7 +465,10 @@ function ownSocket(path: string, held: string, linked: boolean): string {
   throw new Error('not a socket')
 }
 
-/** @public The test-suite sandbox tests import this. */
+/**
+ * node:net's pipes hold back a side that writes faster than the other reads, so nothing is lost.
+ * @public The test-suite sandbox tests import this.
+ */
 export function startSocketBridge(
   socketPath: string,
   platform: NodeJS.Platform = process.platform
@@ -407,62 +476,80 @@ export function startSocketBridge(
   const linked = platform === 'linux'
   // Beside the run folder: a hard link needs the same filesystem, and a socket path is short.
   const held = linked ? mkdtempSync(join(dirname(dirname(socketPath)), 'adea-')) : ''
-  const listener = Bun.listen<BridgeSide>({
-    hostname: '127.0.0.1',
-    port: 0,
-    socket: {
-      open(client) {
-        client.data = { queued: [] }
-        let unix: string
-        try {
-          unix = platform === 'win32' ? socketPath : ownSocket(socketPath, held, linked)
-        } catch {
-          client.end()
-          return
-        }
-        Bun.connect({
-          unix,
-          socket: {
-            open(upstream) {
-              client.data.upstream = upstream
-              for (const chunk of client.data.queued) upstream.write(chunk)
-              client.data.queued = []
-            },
-            data(_upstream, chunk) {
-              client.write(chunk)
-            },
-            close() {
-              client.end()
-            },
-            error() {
-              client.end()
-            },
-          },
-        })
-          .catch(() => client.end())
-          .finally(() => {
-            if (linked) rmSync(unix, { force: true })
-          })
-      },
-      data(client, chunk) {
-        if (client.data.upstream) client.data.upstream.write(chunk)
-        else client.data.queued.push(new Uint8Array(chunk))
-      },
-      close(client) {
-        client.data.upstream?.end()
-      },
-      error(client) {
-        client.data.upstream?.end()
-      },
-    },
+  const open = new Set<Socket>()
+  const listener = createServer({ allowHalfOpen: true }, (client) => {
+    let path: string
+    try {
+      path = platform === 'win32' ? socketPath : ownSocket(socketPath, held, linked)
+    } catch {
+      client.destroy()
+      return
+    }
+    const upstream = connect({ path, allowHalfOpen: true })
+    if (linked) {
+      const unlink = () => rmSync(path, { force: true })
+      upstream.once('connect', unlink)
+      upstream.once('close', unlink)
+    }
+    for (const [side, other] of [
+      [client, upstream],
+      [upstream, client],
+    ] as const) {
+      open.add(side)
+      side.pipe(other)
+      side.on('error', () => other.destroy())
+      side.on('close', () => {
+        open.delete(side)
+        // An ended side closes once the other's last bytes are out; a dropped one takes both.
+        if (!side.readableEnded) other.destroy()
+      })
+    }
   })
+  listener.on('error', () => undefined)
+  // Bun binds the port in this call; a refused one has no address and fails the start.
+  listener.listen(0, '127.0.0.1')
+  const address = listener.address() as AddressInfo | null
+  if (!address) throw new Error('no loopback port')
   return {
-    port: listener.port,
-    stop: () => {
-      listener.stop(true)
+    port: address.port,
+    stop() {
+      listener.close()
+      for (const socket of open) socket.destroy()
       if (linked) rmSync(held, { recursive: true, force: true })
     },
   }
+}
+
+const SOCKET_WATCH_MS = 2_000
+
+/** Which socket is at `path`: a service that starts again makes a new one. */
+function socketIdentity(path: string): string | undefined {
+  try {
+    const stat = statSync(path)
+    return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Linux: a sidecar sees a granted socket as it was when it started. This tells, once, when the
+ * service behind one of `paths` started since (Docker opened after the app, or restarted).
+ */
+function watchSockets(paths: readonly string[], started: () => void): () => void {
+  const seen = new Map(paths.map((path) => [path, socketIdentity(path)]))
+  const timer = setInterval(() => {
+    for (const [path, before] of seen) {
+      const now = socketIdentity(path)
+      seen.set(path, now)
+      if (!now || now === before) continue
+      clearInterval(timer)
+      started()
+      return
+    }
+  }, SOCKET_WATCH_MS)
+  timer.unref()
+  return () => clearInterval(timer)
 }
 
 /** A sidecar ready to spawn inside the sandbox; `release` runs once it has exited. */
@@ -499,6 +586,8 @@ export type SidecarSandbox = Readonly<{
       packageDir: string
       dataDir: string
       projectRoot?: string
+      /** Linux: a granted service started since; only a fresh sidecar can reach it. */
+      onServiceStarted?: () => void
     }>
   ): Promise<SandboxedSidecar>
   /** Stops the proxy and its bridges; a later `wrap` starts them again. */
@@ -628,7 +717,7 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
   const platform: SidecarSandboxPlatform | null =
     os === 'darwin' || os === 'linux' || os === 'win32' ? os : null
   const home = options.home ?? homedir()
-  const sandboxDir = join(options.appsRoot, '.sandbox')
+  const sandboxDir = join(options.appsRoot, SANDBOX_DIR)
   // The preload sits in a folder of its own that every sidecar may read: Bun reads the folder a
   // preload is in, and the rest of `.sandbox` holds other apps' caches.
   const runtimeDir = join(sandboxDir, 'runtime')
@@ -829,7 +918,7 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
     if (platform === 'win32') return wrapWindows(runtime, input)
     // The real path: macOS matches sandbox rules on it, and its temporary folder is a symlink.
     const runDir = realpathSync(mkdtempSync(join(options.tmp ?? tmpdir(), 'adea-')))
-    const cacheDir = join(sandboxDir, 'cache', input.appId)
+    const cacheDir = sidecarCacheDir(options.appsRoot, input.appId)
     mkdirSync(cacheDir, { recursive: true })
     const policy = sidecarPolicy({
       platform,
@@ -848,8 +937,10 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
         ),
       ],
       ...(input.projectRoot ? { projectRoot: input.projectRoot } : {}),
+      sidecarEnv: input.env,
     })
     mkdirSync(input.dataDir, { recursive: true })
+    const linkedConfigs = prepareConfigFolders(home, input.grants)
     const socket = join(runDir, 'api.sock')
     const bridge = startSocketBridge(socket)
     const commandId = randomBytes(16).toString('base64url')
@@ -861,9 +952,15 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
       allowedDomains: open ? [] : [...policy.allowedDomains],
     })
     let released = false
+    const [, ...sockets] = policy.unixSockets
+    const stopWatching =
+      platform === 'linux' && input.onServiceStarted
+        ? watchSockets(sockets, input.onServiceStarted)
+        : undefined
     const release = () => {
       if (released) return
       released = true
+      stopWatching?.()
       bridge.stop()
       runtime.unregisterCommandNetworkLists(commandId)
       rmSync(runDir, { recursive: true, force: true })
@@ -896,7 +993,7 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
               filesystem: {
                 denyRead: [...policy.denyRead],
                 allowRead: [...policy.allowRead],
-                allowWrite: [...policy.allowWrite],
+                allowWrite: [...policy.allowWrite, ...linkedConfigs],
                 denyWrite: [],
               },
             } as Parameters<SandboxRuntime['wrapWithSandboxArgv']>[2],
@@ -905,12 +1002,13 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
             { commandId }
           )
       )
-      const env: Record<string, string> = { ...input.env }
-      for (const [name, value] of Object.entries(wrapped.env)) {
-        if (typeof value === 'string') env[name] = value
+      // The wrapped command sets the sandbox's own variables itself. The environment the runtime
+      // answers with is all of Adea's, tokens included, so it stays out.
+      const env: Record<string, string> = {
+        ...input.env,
+        ADEA_SIDECAR_SOCKET: socket,
+        ADEA_SIDECAR_PORT: String(bridge.port),
       }
-      env.ADEA_SIDECAR_SOCKET = socket
-      env.ADEA_SIDECAR_PORT = String(bridge.port)
       const confine = (info: Readonly<Record<string, unknown>>) =>
         confineReadyInfo(info, {
           runDir,

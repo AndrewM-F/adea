@@ -247,8 +247,8 @@ match the registered kind. Missing/foreign node references, changed location,
 duplicate connection identities and managed-cloud entries fail closed.
 
 Every read reclassifies stale, expired or future inventory observations using the
-five-minute admission window. The pinned `@adea-ai/sdk@1.18.0` discovery contract
-(which depends on `@adea-ai/runtime-sdk@1.15.1`) does not report host reachability,
+five-minute admission window. The discovery contract of the pinned `@adea-ai/sdk`
+(`apps/web/package.json`) does not report host reachability,
 Control Plane readiness, RuntimeTransport or session operations. Those fields
 remain typed `unknown` with the specific
 `control_plane.runtime_connection_discovery.*` dependency that must publish each
@@ -276,16 +276,16 @@ conversation history remains available. Local-only body content keeps its own
 unavailable state; neither content state is derived from the execution-host
 observation.
 
-Settings › Connections › Execution hosts exposes this read model as a
-read-only inspector. Hosts are listed through the existing authorized identity
-route; the typed client keeps only display, version, registration and proof
+In Settings › Machines › Your machines, the Runtimes button on a paired machine
+opens this read model as a read-only inspector. Hosts are listed through the
+existing authorized identity route; the typed client keeps only display, version, registration and proof
 fields in its inventory projection, excluding keys and arbitrary trust metadata.
 Viewing a host is inspection, not execution selection. Its connection pages keep
 node health, connection health, compatibility, grants, entitlement, capabilities,
 limitations and reported eligibility distinct. Discovery never supplies an
 inferred transport or changes conversation/history availability.
 
-The lazy pane queries only while Connections is open. Query identities bind
+The lazy pane queries only while it is open. Query identities bind
 client, workspace, node and cursor; scope changes reset the inspector and abort
 unused reads. Pages are not retained after their last observer leaves. Pending
 refreshes and failed reads hide previous inventory, and successful empty results
@@ -296,10 +296,9 @@ can downgrade revoked/stale/unknown registration; discovery is never admission.
 
 ### Local native-session diagnostic
 
-In the desktop app, `Settings → Connections → Native session inventory`
-is an explicit,
+In the desktop app, Native session inventory in Settings › Machines › Your machines is an explicit,
 on-demand diagnostic for this desktop. It is available independently of cloud
-registration and the Execution hosts list, including when no host is registered
+registration and the paired machine list, including when no host is registered
 or cloud discovery is unavailable. A cloud registration ID is not a local node
 identity mapping and is never supplied to this action. The UI names only its
 displayed workspace; the desktop service selects its own signed local node.

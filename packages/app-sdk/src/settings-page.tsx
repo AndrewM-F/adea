@@ -15,6 +15,7 @@ import { toast } from '@adea-ai/ui/components/ui/toast'
 import { createSignal, For, Show, type Accessor } from 'solid-js'
 
 import { useAppHost, type AppSecrets } from './host'
+import { numberInRange, TEXT_SETTING_MAX_LENGTH } from './setting-input'
 import type {
   AppSecretSettingField,
   AppSettingField,
@@ -56,8 +57,16 @@ export function AppSettingsSection(props: AppSettingsSectionProps) {
   )
 }
 
+/** Why the desktop shell refused a secret, for a person; it answers in codes. */
+const SECRET_REFUSALS: Readonly<Record<string, string>> = {
+  secret_store_unavailable: "this computer's password store isn't available",
+  secret_value_too_large: 'it is too long',
+  secret_value_invalid: "it has a character that can't be saved",
+}
+
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  const message = error instanceof Error ? error.message : String(error)
+  return SECRET_REFUSALS[message] ?? message
 }
 
 function SecretControl(
@@ -158,14 +167,30 @@ function SettingControl(
         options={field.options.map((option) => ({ value: option.value, label: option.label }))}
       />
     )
+  if (field.type === 'text')
+    return (
+      <Input
+        aria-label={field.label}
+        type="text"
+        placeholder={field.placeholder}
+        maxlength={field.maxLength ?? TEXT_SETTING_MAX_LENGTH}
+        value={String(value() ?? '')}
+        onChange={(event) => props.onChange(field.key, event.currentTarget.value)}
+      />
+    )
   return (
     <Input
       aria-label={field.label}
-      type={field.type === 'number' ? 'number' : 'text'}
+      type="number"
+      min={field.min}
+      max={field.max}
+      step={field.step ?? 'any'}
       value={String(value() ?? '')}
       onChange={(event) => {
-        const raw = event.currentTarget.value
-        props.onChange(field.key, field.type === 'number' ? Number(raw) : raw)
+        const next = numberInRange(field, event.currentTarget.value)
+        if (next !== undefined) props.onChange(field.key, next)
+        // What was typed may not be what is kept (empty, or past the range): show what is.
+        event.currentTarget.value = String(next ?? value() ?? '')
       }}
     />
   )

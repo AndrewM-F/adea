@@ -83,7 +83,7 @@ describe('acceptance-only worker entry', () => {
 
   test('refuses source drift and does not alter the ordinary worker or release configuration', () => {
     expect(() => acceptanceEntryFrom(source + '\n')).toThrow('source digest mismatch')
-    expect(source).toContain('await resolveBootCredentialStore({ runtimeVersion: Bun.version })')
+    expect(source).toContain('await resolveBootCredentialStore({')
     expect(source).not.toContain('acceptancePorts.authKeychain')
     expect(source).not.toContain('createAcceptanceInvoke')
     expect(source).not.toContain('acceptanceDevCommandAllowed')

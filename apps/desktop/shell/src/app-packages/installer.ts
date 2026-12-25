@@ -40,6 +40,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { Readable } from 'node:stream'
 
 import { writeFileDurably } from '../durable-file'
+import { isRecord } from '../is-record'
 import { archiveUrl, downloadableUrl, type CatalogEntry, type CatalogRevocation } from './catalog'
 import { downloadToFile, type SourceAuth, type SourceFetchOptions } from './fetch'
 import {
@@ -124,6 +125,7 @@ export type InstallRefusal =
   | 'link_invalid'
   | 'folder_invalid'
   | 'staged_expired'
+  | 'disk_full'
 
 export class InstallError extends Error {
   constructor(
@@ -132,6 +134,17 @@ export class InstallError extends Error {
   ) {
     super(detail ? `${code}: ${detail}` : code)
   }
+}
+
+/** Whether a write failed because the disk (or the user's share of it) is full. */
+export function isDiskFull(error: unknown): boolean {
+  const code = isRecord(error) ? error.code : undefined
+  return code === 'ENOSPC' || code === 'EDQUOT'
+}
+
+/** `code`, unless the step failed for lack of disk space, which says nothing about the package. */
+function refusalFor(code: InstallRefusal, error: unknown): InstallError {
+  return new InstallError(isDiskFull(error) ? 'disk_full' : code, (error as Error).message)
 }
 
 function sha256(data: Uint8Array): string {
@@ -320,10 +333,29 @@ export function createAppInstaller(
   function readState(): StateFile {
     if (!existsSync(stateFile))
       return { schemaVersion: 1, apps: {}, sequences: {}, removedDefaults: [] }
-    const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as StateFile
-    if (raw.schemaVersion !== 1) throw new Error('installed.json: unknown schema')
-    raw.removedDefaults ??= []
-    return raw
+    const text = readFileSync(stateFile, 'utf8')
+    let raw: unknown
+    try {
+      raw = JSON.parse(text)
+    } catch {
+      raw = undefined
+    }
+    if (isRecord(raw) && raw.schemaVersion === 1) {
+      const state = raw as StateFile
+      const apps = isRecord(raw.apps) ? raw.apps : {}
+      state.apps = Object.fromEntries(
+        Object.entries(apps).filter((entry): entry is [string, InstalledApp] =>
+          isInstalledRecord(entry[0], entry[1])
+        )
+      )
+      if (!isRecord(raw.sequences)) state.sequences = {}
+      if (!Array.isArray(raw.removedDefaults)) state.removedDefaults = []
+      return state
+    }
+    // Damaged, or written by a newer Adea: set aside rather than keep Adea from starting. The apps
+    // install again and find their data.
+    renameSync(stateFile, `${stateFile}.damaged`)
+    return { schemaVersion: 1, apps: {}, sequences: {}, removedDefaults: [] }
   }
 
   function writeState(state: StateFile): void {
@@ -337,7 +369,7 @@ export function createAppInstaller(
 
   /** Clears unfinished work a crash left behind. Call once at start. */
   function recover(): void {
-    rmSync(tmpRoot, { recursive: true, force: true })
+    removeLeftover(tmpRoot)
     makeDirectory(tmpRoot, 0o700)
     // Package folders no record points at are leftovers of an interrupted update.
     const state = readState()
@@ -360,9 +392,8 @@ export function createAppInstaller(
         }
       }
       for (const version of versions)
-        if (version !== app?.version)
-          rmSync(join(parent, version), { recursive: true, force: true })
-      if (!app) rmSync(parent, { recursive: true, force: true })
+        if (version !== app?.version) removeLeftover(join(parent, version))
+      if (!app) removeLeftover(parent)
     }
   }
 
@@ -377,7 +408,10 @@ export function createAppInstaller(
     const previous = state.apps[record.id]
     const backup = join(packagesRoot, record.id, `.${record.version}.previous`)
     const replacing = existsSync(target)
-    if (replacing) renameSync(target, backup)
+    if (replacing) {
+      rmSync(backup, { recursive: true, force: true })
+      renameSync(target, backup)
+    }
     try {
       renameSync(unpacked, target)
       state.apps[record.id] = record
@@ -390,11 +424,12 @@ export function createAppInstaller(
       if (replacing) renameSync(backup, target)
       throw error
     }
-    if (replacing) rmSync(backup, { recursive: true, force: true })
+    // The new version is installed: an old folder that can't go yet doesn't undo that.
+    if (replacing) removeLeftover(backup)
     for (const key of verifiedStamp.keys())
       if (key.startsWith(`${record.id}/`)) verifiedStamp.delete(key)
     if (previous && previous.version !== record.version)
-      rmSync(packageDir(record.id, previous.version), { recursive: true, force: true })
+      removeLeftover(packageDir(record.id, previous.version))
   }
 
   const staged = new Map<
@@ -471,7 +506,7 @@ export function createAppInstaller(
           onProgress: input.onProgress,
         })
       } catch (error) {
-        throw new InstallError('download_failed', (error as Error).message)
+        throw refusalFor('download_failed', error)
       }
       const unpacked = join(work, 'package')
       try {
@@ -480,7 +515,7 @@ export function createAppInstaller(
           maxFiles: Math.min(options.maxFiles ?? MAX_LOOSE_FILES, MAX_LOOSE_FILES),
         })
       } catch (error) {
-        throw new InstallError('archive_invalid', (error as Error).message)
+        throw refusalFor('archive_invalid', error)
       }
       rmSync(archive, { force: true })
       return keepStaged(work, unpacked, { from: 'link', at: url }, downloaded)
@@ -521,7 +556,7 @@ export function createAppInstaller(
     } catch (error) {
       rmSync(work, { recursive: true, force: true })
       if (error instanceof InstallError) throw error
-      throw new InstallError('folder_invalid', (error as Error).message)
+      throw refusalFor('folder_invalid', error)
     }
   }
 
@@ -575,7 +610,7 @@ export function createAppInstaller(
       auth: SourceAuth | null
       grants: readonly AppPermissionGrant[]
       onProgress?: (bytes: number, total: number) => void
-      beforeCommit?: () => void
+      beforeCommit?: () => void | Promise<void>
     }>
   ): Promise<InstalledApp> {
     const { entry } = input
@@ -613,7 +648,7 @@ export function createAppInstaller(
           onProgress: (bytes) => input.onProgress?.(bytes, entry.bytes),
         })
       } catch (error) {
-        throw new InstallError('download_failed', (error as Error).message)
+        throw refusalFor('download_failed', error)
       }
       if (downloaded.bytes !== entry.bytes || downloaded.sha256 !== entry.sha256)
         throw new InstallError('archive_mismatch')
@@ -626,7 +661,7 @@ export function createAppInstaller(
           maxFiles: options.maxFiles ?? 50_000,
         })
       } catch (error) {
-        throw new InstallError('archive_invalid', (error as Error).message)
+        throw refusalFor('archive_invalid', error)
       }
       rmSync(archive, { force: true })
 
@@ -657,7 +692,7 @@ export function createAppInstaller(
         files: hashTree(unpacked, paths),
       })
 
-      input.beforeCommit?.()
+      await input.beforeCommit?.()
       commit(unpacked, record)
       return record
     } finally {
@@ -829,6 +864,19 @@ export function createAppInstaller(
       if (!options_.revoke && busy.has(id)) throw new InstallError('busy')
       const state = readState()
       if (!state.apps[id]) return
+      // The data moves aside before the record goes, so data that can't be deleted now leaves the
+      // app installed instead of an uninstall that kept what the owner wanted gone.
+      const data = join(dataRoot, id)
+      const discarded = join(tmpRoot, `removed-${randomBytes(6).toString('hex')}`)
+      const discarding =
+        !options_.keepData &&
+        existsSync(dataRoot) &&
+        lstatSync(dataRoot).isDirectory() &&
+        existsSync(data)
+      if (discarding) {
+        makeDirectory(tmpRoot, 0o700)
+        renameSync(data, discarded)
+      }
       delete state.apps[id]
       if (options_.revocation !== undefined) {
         state.revokedRemovals = [
@@ -837,15 +885,50 @@ export function createAppInstaller(
         ]
       }
       if (options_.wasDefault && !state.removedDefaults.includes(id)) state.removedDefaults.push(id)
-      writeState(state)
+      try {
+        writeState(state)
+      } catch (error) {
+        if (discarding) renameSync(discarded, data)
+        throw error
+      }
+      if (discarding) removeLeftover(discarded)
       if (existsSync(packagesRoot) && lstatSync(packagesRoot).isDirectory())
-        rmSync(join(packagesRoot, id), { recursive: true, force: true })
-      if (!options_.keepData && existsSync(dataRoot) && lstatSync(dataRoot).isDirectory())
-        rmSync(join(dataRoot, id), { recursive: true, force: true })
+        removeLeftover(join(packagesRoot, id))
       for (const key of verifiedStamp.keys())
         if (key.startsWith(`${id}/`)) verifiedStamp.delete(key)
     },
   })
+}
+
+/** A record this module wrote; a hand-edited or damaged one is not an installed app. */
+function isInstalledRecord(id: string, value: unknown): value is InstalledApp {
+  if (!isAppId(id) || !isRecord(value) || !isRecord(value.manifest)) return false
+  const { manifest } = value
+  return (
+    value.id === id &&
+    isSemver(value.version) &&
+    typeof value.source === 'string' &&
+    Array.isArray(value.grants) &&
+    isRecord(value.files) &&
+    Object.values(value.files).every(isRecord) &&
+    ['name', 'publisher', 'description', 'kind'].every(
+      (key) => typeof manifest[key] === 'string'
+    ) &&
+    Array.isArray(manifest.permissions) &&
+    (manifest.sidecar === undefined || isRecord(manifest.sidecar))
+  )
+}
+
+/**
+ * Deletes a folder nothing points at anymore. One that can't go now (Windows keeps a folder a
+ * process still uses) stays until `recover` tries again at the next start.
+ */
+function removeLeftover(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true })
+  } catch {
+    // Still in use.
+  }
 }
 
 /** Every regular file under `dir`, as package paths. */

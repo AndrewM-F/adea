@@ -15,7 +15,7 @@ claiming, authorization, security, callbacks, observability, and provider-migrat
 - `createBetterAuthServer()` (`/auth/server`) builds the Better Auth instance: email/password,
   optional Google OAuth, secure HTTP-only `SameSite=Lax` cookies, session expiry/update age, and
   Better Auth's own CSRF/origin checks. Configuration comes from `readBetterAuthConfig()`:
-  `AUTH_BASE_URL` (the public app origin that serves `/api/auth/*`), `AUTH_SECRET` (≥32 chars),
+  `AUTH_BASE_URL` (the public app origin that serves `/api/auth/*`), `AUTH_SECRET` (at least 32 characters),
   `AUTH_DATABASE_URL`, `AUTH_TRUSTED_ORIGINS`, plus optional session, verification, secure-cookie,
   and Google overrides. `AUTH_DATABASE_URL` must require TLS outside loopback; `AUTH_SECURE_COOKIES`
   may only be disabled for a loopback HTTP base URL; email verification is required by default and
@@ -25,7 +25,8 @@ claiming, authorization, security, callbacks, observability, and provider-migrat
   inside the driver, and refresh bypasses the signed session-data cookie cache.
 - Verification and password-reset messages go through the injected, provider-neutral `AuthDelivery`.
   `createUnconfiguredDelivery()` fails closed; `createRecordingAuthDelivery()` is the synthetic
-  test transport. The auth service never sends email itself.
+  test transport. `createServerAuthDelivery()` checks each message's callback URL against the app
+  origin and hands it to an injected transport. The auth service never sends email itself.
 - The service and its database connection are request-owned. `createBetterAuthService()` caches
   nothing at module scope and returns a `close()`; request-scoped callers pass
   `{ registerCleanup }` (the app's `registerRequestCleanup`) so the connection dies with the

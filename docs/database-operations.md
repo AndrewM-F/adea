@@ -33,7 +33,7 @@ Production migrations do not use a public database route. Operator connections (
 4. Initialize Better Auth through its separate operator command: plan first, then `bun run --cwd packages/auth schema-init -- --apply` with a migration URL whose single-schema search path is `auth`.
 5. Verify runtime capabilities and schema readiness before application traffic uses new objects.
 
-The production GitHub workflow reads only `adea-ai/adea` → `DATABASE_MIGRATION_URL`. Credentials must not enter repository files, command arguments, logs, receipts, or chat. The public CA certificate contains no private key or credential.
+Production migrations run from the `web-db adea` step of the Local Release. No CI workflow in this repository reads the production `DATABASE_MIGRATION_URL`. Credentials must not enter repository files, command arguments, logs, receipts, or chat. The public CA certificate contains no private key or credential.
 
 ## Out-of-band index builds
 
@@ -77,4 +77,4 @@ Use Railway-supported backup/restore or a reviewed forward migration. Preserve e
 
 [Fresh PostgreSQL acceptance](./guides/fresh-postgres-acceptance.md) covers synthetic account lifecycle and test cleanup. Production acceptance separately verifies effective bindings, strict TLS, least privilege, private runtime connectivity, schema readiness, verification/reset delivery, web/desktop PKCE, origin and CSRF refusal, refresh, logout, and revocation.
 
-The cutover checklist records deployment ordering. A liveness response does not prove database readiness or login acceptance. Start cost observation only after the verified cutover.
+A liveness response does not prove database readiness or login acceptance. Start cost observation only after the verified cutover.

@@ -120,7 +120,7 @@ export function RoamRequestCard(props: RoamRequestCardProps) {
           details={suggested()}
           approveLabel={detail('question') ? 'Send answer' : detail('access') ? 'Allow' : 'Approve'}
           denyLabel="Decline"
-          onApprove={answer}
+          onApprove={answerable(props.request) ? answer : undefined}
           onDeny={decline}
         >
           <Switch>

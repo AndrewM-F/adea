@@ -31,8 +31,9 @@ own: callers pass `MessageEvent`-shaped values in and post through `postToFrame`
 `postToHost`.
 
 - **Messages** (`messages.ts`): a closed, versioned set. Frame to host: `frame.ready`,
-  `frame.state`, `frame.close`, `frame.error`. Host to frame: `host.launch`,
-  `host.dispose`, and `host.theme` (`light` or `dark`, sent once the frame is ready and again
+  `frame.state`, `frame.close`, `frame.error`, `frame.navigate` (open the room or character
+  designer) and `frame.character.save`. Host to frame: `host.launch`, `host.dispose`,
+  `host.character.save.result`, and `host.theme` (`light` or `dark`, sent once the frame is ready and again
   on every change, because the cross-origin frame cannot read the host's theme). There is no
   generic call, eval, filesystem, native-RPC or credential message, and the strict payload
   shapes reject any extra key (a `token` field included).
@@ -75,6 +76,10 @@ own: callers pass `MessageEvent`-shaped values in and post through `postToFrame`
   frame says so, and
   `describeSimAvailability` gives truthful copy that states Chat and Dev are not affected.
 
+- **Character** (`character.ts`, also the subpath `@adea-ai/spatial/sim-bridge/character`):
+  parses the character value that `host.launch` and `frame.character.save` carry.
+- **Save client** (`save-client.ts`): the frame side of a character save. `save` resolves
+  `true` only when the host answers that request with `saved: true`.
 - **Scene channel** (`scene.ts`): feeds the running engine the workspace scene Virtual view draws,
   as a full snapshot and then diffs against the last revision the engine acknowledged, one revision in
   flight, with `frame.scene.ack` / `nack` / `perf` back. `createSimSceneFeed` is the host side and

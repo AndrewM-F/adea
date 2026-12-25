@@ -33,7 +33,7 @@ source-level or build-artifact-level proof exists and passes.
 | ID  | Claim                                                                                                      | Lane / command (working directory)                                                                        | Status            |
 | --- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------- |
 | A1  | A freshly built macOS bundle registers the `adea` callback scheme and carries a build target               | `bun test tests/packaged-scheme-target.test.ts` (apps/desktop) — inherited from #1486                     | `INHERITED`       |
-| A2  | A release-mode build records the release target, and the release gate accepts only that                    | release-mode client build + `verify-release-target.mjs` (repository root) — inherited from #1486          | `INHERITED`       |
+| A2  | A release-mode build records the release target, and the release gate accepts only that                    | release-mode client build + `verify-release-target.ts` (repository root) — inherited from #1486           | `INHERITED`       |
 | A3  | The release lane's own gate refuses a non-release build                                                    | `bun test scripts/release/release-target-verifier.test.ts` (repository root)                              | `SOURCE-VERIFIED` |
 | A4  | The installer retires only its own payload tar, and never an unsafe path                                   | `bun test tests/native/installer-archive.test.ts` (app-framework)                                         | `SOURCE-VERIFIED` |
 | A5  | The packaged containment lane never reaches the OS credential store                                        | `bun test tests/packaged-worktree-credential-isolation.test.ts` (apps/desktop)                            | `SOURCE-VERIFIED` |
@@ -55,8 +55,8 @@ a `scripts/…` path means the former.
 **Inherited, not re-run on this head.** The evidence was produced on the merged
 PR #1486, head `3eaf0e45838e2b2ac805680702c0fb63b878a4af`, merged as
 `4505c88473e1d29b4df67497c6561974d05378df`; that PR's lane file is
-`apps/desktop/tests/packaged-scheme-target.test.ts`. This branch does not
-contain that file, does not modify it, and did not re-run the build it needs.
+`apps/desktop/tests/packaged-scheme-target.test.ts`. The build it needs was not
+re-run on this head.
 
 Working directory: **repository root**.
 
@@ -100,7 +100,7 @@ node apps/desktop/scripts/verify-release-target.ts < \
   apps/web/dist-desktop/client/adea-desktop-target.json
 ```
 
-The gate is [`verify-release-target.mjs`](../../apps/desktop/scripts/verify-release-target.ts);
+The gate is [`verify-release-target.ts`](../../apps/desktop/scripts/verify-release-target.ts);
 it accepts only `{"mode":"release","cloudOrigin":"https://octy.ink"}` and
 refuses a local or hosted-development record. A local build must be refused —
 that refusal is the proof that a locally built bundle can never pass the
@@ -354,7 +354,7 @@ removed afterwards with Keychain Access (`com.adea.desktop*.<profile>`).
 Some rows need an older build first (Q02, "existing profile": the last Daily makes a profile,
 then the build under test opens it). Every release of `Adea.app` has the bundle id
 `dev.adea.desktop`, so a second copy can't get its own bundle id: re-signing it to change one
-would break the notarized signature. Install it into its own folder and run it on a profile
+breaks the app (see [the updater spec](../specs/updater.md#install-the-bundle-as-shipped)). Install it into its own folder and run it on a profile
 instead (adea#345).
 
 Working directory: **any**.
@@ -472,7 +472,6 @@ bun test tests/worktree-service.test.ts                          # containment s
 bun test tests/worktree-include-copy.test.ts
 bun test tests/worktree-merge.test.ts
 bun test tests/worktree-bootstrap-leases-templates.test.ts
-bun test tests/update-manager.test.ts
 ```
 
 **Not executed on this head** (inherited or pending): A1 and A2 are inherited

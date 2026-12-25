@@ -8,6 +8,7 @@ import {
 } from '../app-packages/host'
 import { allowOpaqueFrame, isFramedPageRequest } from '../app-packages/frame'
 import { defaultPersonalAppsRoot } from '../app-packages/personal-apps'
+import { APP_SOURCE_TOKEN_SERVICE } from '../app-packages/sources'
 import {
   BOOT_LAUNCH_PATH,
   createBootClient,
@@ -297,7 +298,10 @@ import {
 } from '../dev-runtime/harness/claude-stream-driver'
 import { createPiHostSwitch, piHostSwitchPath } from '../pi-device/host-switch'
 import { createPiHostSpendCaps, piHostSpendCapPath } from '../pi-device/spend-cap'
-import type { OctySpendCapUsd } from '../../../../../packages/types/src/octy-spend-cap'
+import {
+  spendCapAmount,
+  type OctySpendCapUsd,
+} from '../../../../../packages/types/src/octy-spend-cap'
 import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
@@ -891,6 +895,10 @@ coreHost?.onState((state) => {
 // refuse to build when the verifier is missing (fail-open remediation).
 const approvalVerifier = createOwnerApprovalVerifier({ dataDir: DATA_DIR })
 
+const APP_SECRETS_SERVICE = isolatedCredentialServiceName(
+  APP_SECRET_SERVICE,
+  ACTIVE_DESKTOP_PROFILE
+)
 // Resolve the vault key once at application startup. The async Bun.secrets
 // probe returns the existing synchronous key-store contract to the composition
 // graph; unsupported packaged Bun versions retain the legacy `security` path.
@@ -910,7 +918,10 @@ const bootCredentialStore =
         reason: UNAVAILABLE_CREDENTIAL_STORE_REASON,
         problem: null,
       }
-    : await resolveBootCredentialStore({ runtimeVersion: Bun.version })
+    : await resolveBootCredentialStore({
+        runtimeVersion: Bun.version,
+        namedSecretServices: [APP_SECRETS_SERVICE, APP_SOURCE_TOKEN_SERVICE],
+      })
 startupMark('credential-store')
 const credentialStore = bootCredentialStore.store
 if (bootCredentialStore.degraded) {
@@ -1304,7 +1315,7 @@ const appPackages = createAppPackagesHost({
   root: join(DATA_DIR, 'apps'),
   releaseBase: releaseConfig.releaseFeed.base,
   vault: credentialStore,
-  secretService: isolatedCredentialServiceName(APP_SECRET_SERVICE, ACTIVE_DESKTOP_PROFILE),
+  secretService: APP_SECRETS_SERVICE,
   adeaVersion: APP_VERSION,
   resolveProjectRoot: (projectId) => {
     try {
@@ -1371,7 +1382,7 @@ function createDesktopRoamOwner() {
       placeRoamBridge({ source: shippedRoamBridge(import.meta.dir), dataDir, release }),
     host: (release) => createDesktopRoamHost({ release, identity, clientOnly: false }),
     ...roamRight(identity, roamTurnedOn),
-    capUsd: (workspaceId) => Number(piHostSpendCaps.capUsd(workspaceId)),
+    capUsd: (workspaceId) => spendCapAmount(piHostSpendCaps.capUsd(workspaceId)),
     log: shellLog,
   })
 }
@@ -2668,15 +2679,10 @@ const exitShell = installShellExit({
       // A closed window or another owned helper cannot abandon the agent drain.
       shellLog('desktop shell: UI cleanup unavailable during owned process drain')
     }
+    // App sidecars are asked to stop, and ended if they don't; the quit waits for them.
+    const sidecarsStopped = appPackages.terminateOnExit().catch(() => undefined)
     return stopDesktopOwnedProcesses(
-      () => {
-        // App sidecars go with the add-on: both are synchronous kills of processes this shell owns.
-        try {
-          appPackages.terminateOnExit()
-        } finally {
-          cortanaAddOn.terminateOnExit()
-        }
-      },
+      () => cortanaAddOn.terminateOnExit(),
       async () => {
         if (roamLifecycle) {
           // Opening may have the selected owner in its exclusive refresh slot.
@@ -2691,6 +2697,7 @@ const exitShell = installShellExit({
           const confirmed = await roamLifecycle.drain()
           shellLog(`desktop shell: Roam owned drain ${confirmed ? 'confirmed' : 'unconfirmed'}`)
         } else await Promise.all([piDevice?.stop(), roamOwner?.close(), roamMemory.stop()])
+        await sidecarsStopped
       },
       async () => shellVoice.dispose()
     )
@@ -2698,6 +2705,8 @@ const exitShell = installShellExit({
   execPath: process.execPath,
   parentPid: () => process.ppid,
 })
+// A way out that can't wait ends the app sidecars that haven't stopped yet.
+process.on('exit', () => void appPackages.terminateOnExit(true).catch(() => undefined))
 if (agentOwner === 'roam') {
   // Defer the canonical signal exit path until after the window callback returns.
   // This does not claim cancellation of every native menu quit path.

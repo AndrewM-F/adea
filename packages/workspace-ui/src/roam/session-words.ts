@@ -1,3 +1,4 @@
+import { hasSpendCap } from '@adea-ai/types/octy-spend-cap'
 import { RoamError } from '@adea-ai/types/roam/core'
 import type { RoamSpend } from '@adea-ai/types/roam/spend'
 
@@ -28,11 +29,15 @@ export function spendBlocked(spend: RoamSpend | undefined): string | undefined {
   return `Pi Roam spent ${dollars.format(spend.spentUsd)} of the ${dollars.format(spend.capUsd)} spend cap. Raise it in Settings, Octy, to send again.`
 }
 
-/** What was spent, in the composer's menu. The cap is soft, so this never promises an end. */
+/** What was spent, in the composer's menu. A cap is soft, so this never promises an end. */
 export function spendWords(spend: RoamSpend): string {
-  return `${dollars.format(spend.spentUsd)} of ${dollars.format(spend.capUsd)} spent. Chats on your own key stop near this limit. They can go slightly over.${
-    spend.unpricedTokens > 0 ? ' Some models have no known price and are not counted.' : ''
-  }`
+  const spent = dollars.format(spend.spentUsd)
+  const words = hasSpendCap(spend.capUsd)
+    ? `${spent} of ${dollars.format(spend.capUsd)} spent. Chats on your own key stop near this limit. They can go slightly over.`
+    : `${spent} spent on your own key.`
+  return spend.unpricedTokens > 0
+    ? `${words} Some models have no known price and are not counted.`
+    : words
 }
 
 /** Words for a refusal. `doing` completes “Couldn’t …”. */
@@ -51,6 +56,13 @@ export function roamFailure(error: unknown, doing: string): string {
   if (error.code === 'unavailable')
     return `Pi Roam did not answer, so it may or may not have worked. Look before you try again.`
   return `Couldn’t ${doing}. Try again.`
+}
+
+/** The same for a read, which changes nothing: with no answer it simply failed. */
+export function roamReadFailure(error: unknown, doing: string): string {
+  if (error instanceof RoamError && error.code === 'unavailable' && error.reason === undefined)
+    return `Couldn’t ${doing}. Pi Roam did not answer. Try again.`
+  return roamFailure(error, doing)
 }
 
 /** Whether the provider turned the key or sign-in down, by the start of what it answered. */

@@ -11,7 +11,7 @@
  * its grants), and web links and `window.open` go to the system browser.
  */
 import { render } from '@solidjs/web'
-import { createSignal, type Accessor, type Component } from 'solid-js'
+import { createSignal, Errored, type Accessor, type Component } from 'solid-js'
 
 import { defineApp, type AppDefinition, type AppViewLoader } from './define'
 import {
@@ -26,6 +26,7 @@ import {
   type FrameRegion,
   type FrameResponse,
   type FrameState,
+  type FrameStorageChanges,
   type FrameTheme,
   type FrameToWindow,
   type WindowToFrame,
@@ -84,25 +85,42 @@ export function applyFrameTheme(doc: Document, theme: FrameTheme): void {
     )
       root.removeAttribute(name)
   for (const [name, value] of Object.entries(theme.attributes)) root.setAttribute(name, value)
-  for (const element of doc.head.querySelectorAll('[data-adea-theme]')) element.remove()
-  for (const sheet of theme.stylesheets) {
+  // Sheets that stay are kept as they are: an unchanged one is never fetched and applied again.
+  const previous = new Set(doc.head.querySelectorAll('[data-adea-theme]'))
+  const sheets = theme.stylesheets.map((sheet) => {
+    for (const element of previous) {
+      if (
+        'href' in sheet
+          ? element.getAttribute('href') === sheet.href
+          : element.localName === 'style' && element.textContent === sheet.text
+      ) {
+        previous.delete(element)
+        return element
+      }
+    }
     const element =
       'href' in sheet
         ? Object.assign(doc.createElement('link'), { rel: 'stylesheet', href: sheet.href })
         : Object.assign(doc.createElement('style'), { textContent: sheet.text })
     element.setAttribute('data-adea-theme', '')
-    // Adea's sheets go first, so the app's own stylesheet (added last) wins its ties.
-    doc.head.prepend(element)
+    return element
+  })
+  for (const element of previous) element.remove()
+  // The window's order decides its ties and its cascade layers. The whole group goes first, so the
+  // app's own stylesheet (added last) wins over it.
+  let next: ChildNode | null = doc.head.firstChild
+  for (const element of sheets) {
+    if (element === next) next = element.nextSibling
+    else doc.head.insertBefore(element, next)
   }
 }
 
 /** A Storage kept in memory, for the frame's `localStorage` and `sessionStorage`. */
 export function memoryStorage(
   initial: Readonly<Record<string, string>> = {},
-  changed: (values: Readonly<Record<string, string>>) => void = () => {}
+  changed: (changes: FrameStorageChanges) => void = () => {}
 ): Storage {
   const values = new Map(Object.entries(initial))
-  const save = () => changed(Object.fromEntries(values))
   const storage = {
     get length() {
       return values.size
@@ -110,16 +128,18 @@ export function memoryStorage(
     key: (index: number) => [...values.keys()][index] ?? null,
     getItem: (key: string) => values.get(String(key)) ?? null,
     setItem(key: string, value: string) {
+      if (values.get(String(key)) === String(value)) return
       values.set(String(key), String(value))
-      save()
+      changed({ [String(key)]: String(value) })
     },
     removeItem(key: string) {
-      if (values.delete(String(key))) save()
+      if (values.delete(String(key))) changed({ [String(key)]: null })
     },
     clear() {
       if (values.size === 0) return
+      const cleared = Object.fromEntries([...values.keys()].map((key) => [key, null]))
       values.clear()
-      save()
+      changed(cleared)
     },
   }
   return storage as Storage
@@ -127,14 +147,6 @@ export function memoryStorage(
 
 /** A web link the system browser may open (the shell checks it again). */
 const isWebLink = (href: string) => /^https?:\/\//i.test(href)
-
-function debounce<Args extends unknown[]>(run: (...args: Args) => void, ms: number) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  return (...args: Args) => {
-    clearTimeout(timer)
-    timer = setTimeout(() => run(...args), ms)
-  }
-}
 
 const define = (target: object, key: string, value: unknown) =>
   Object.defineProperty(target, key, { value, configurable: true, enumerable: true })
@@ -145,9 +157,9 @@ export function installFrameShims(
   init: FrameInit,
   call: Call
 ): void {
-  const saveLocal = debounce((values: Readonly<Record<string, string>>) => {
-    void call('localStorageSave', values).catch(() => undefined)
-  }, 250)
+  // Sent at once: the frame goes away as soon as its view does, and only the window can wait.
+  const saveLocal = (changes: FrameStorageChanges) =>
+    void call('localStorageSave', changes).catch(() => undefined)
   define(win, 'localStorage', memoryStorage(init.localStorage, saveLocal))
   define(win, 'sessionStorage', memoryStorage())
   define(win.navigator, 'clipboard', {
@@ -172,29 +184,47 @@ export function installFrameShims(
   // the document, so the link's own click hands the file over.
   const click = win.HTMLAnchorElement.prototype.click
   define(win.HTMLAnchorElement.prototype, 'click', function (this: HTMLAnchorElement) {
-    if (this.hasAttribute('download') && !this.isConnected) return saveFile(this)
+    if (this.hasAttribute('download') && !this.isConnected) return saveFile(this)()
     return click.call(this)
   })
   // A sandboxed frame opens no new windows: a web link the app draws goes to the system browser,
-  // and a download (`<a download>`) goes to the window, which saves it.
+  // and a download (`<a download>`) goes to the window, which saves it. The frame must not follow
+  // the link itself, whatever the app's handlers do with the click, so the click is stopped here
+  // first; one the app prevented is the app's own and goes nowhere.
   win.document.addEventListener(
     'click',
     (event) => {
       if (event.defaultPrevented || event.button !== 0) return
       const anchor = (event.target as Element | null)?.closest?.('a[href]')
       if (!(anchor instanceof win.HTMLAnchorElement)) return
-      if (anchor.hasAttribute('download')) {
-        event.preventDefault()
-        saveFile(anchor)
-        return
-      }
       const href = anchor.href
-      if (!isWebLink(href)) return
+      const download = anchor.hasAttribute('download')
+      if (!download && (!isWebLink(href) || isSameDocument(href, win.location.href))) return
       event.preventDefault()
-      openWeb(href)
+      let handled = false
+      Object.defineProperties(event, {
+        preventDefault: {
+          value: () => {
+            handled = true
+          },
+        },
+        defaultPrevented: { get: () => handled },
+      })
+      // The link as it was clicked: a handler may take it away before the click is over.
+      const save = download ? saveFile(anchor) : undefined
+      setTimeout(() => {
+        if (handled) return
+        if (save) save()
+        else openWeb(href)
+      })
     },
     true
   )
+}
+
+/** A link to a place in the page it is on (`#section`), which the frame follows itself. */
+function isSameDocument(href: string, page: string): boolean {
+  return href.includes('#') && href.split('#')[0] === page.split('#')[0]
 }
 
 /** The Blob a `data:` URL holds (the frame's policy does not let it fetch one). */
@@ -232,12 +262,14 @@ function trackDownloads(win: Window & typeof globalThis, call: Call) {
     blobs.get(href) ?? dataUrlBlob(href)
   return (anchor: HTMLAnchorElement) => {
     const name = anchor.getAttribute('download') || anchor.pathname.split('/').pop() || 'download'
-    void read(anchor.href)
-      .then(async (blob) => {
-        if (!blob || blob.size > FRAME_SAVE_FILE_LIMIT) return
-        await call('saveFile', name, await blob.arrayBuffer(), blob.type)
-      })
-      .catch(() => undefined)
+    const href = anchor.href
+    return () =>
+      void read(href)
+        .then(async (blob) => {
+          if (!blob || blob.size > FRAME_SAVE_FILE_LIMIT) return
+          await call('saveFile', name, await blob.arrayBuffer(), blob.type)
+        })
+        .catch(() => undefined)
   }
 }
 
@@ -251,6 +283,7 @@ export function describeApp(definition: AppDefinition): AppDescriptor {
     layout: definition.layout,
     surface: definition.surface,
     main: Boolean(definition.main),
+    ...(definition.keepMounted ? { keepMounted: true } : {}),
     ...(definition.sidebar ? { sidebar: true } : {}),
     utilities: Boolean(definition.utilities),
     ...(definition.settings ? { settings: definition.settings } : {}),
@@ -297,6 +330,26 @@ export function regionLoader(
   }
 }
 
+/** `work`, or the signal's reason as soon as it aborts; `abandoned` then tells the other side. */
+async function untilAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+  abandoned: () => Promise<unknown>
+): Promise<T> {
+  const aborted = Promise.withResolvers<never>()
+  const abort = () => {
+    void abandoned().catch(() => undefined)
+    aborted.reject(signal.reason)
+  }
+  if (signal.aborted) abort()
+  else signal.addEventListener('abort', abort, { once: true })
+  try {
+    return await Promise.race([work, aborted.promise])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 /** An `AppHost` whose operations are calls to the window and whose state the window pushes. */
 export function createFrameHost(init: FrameInit, call: Call, state: Accessor<FrameState>): AppHost {
   const sidecars = new Map<string, Accessor<AppSidecarState>>()
@@ -311,6 +364,7 @@ export function createFrameHost(init: FrameInit, call: Call, state: Accessor<Fra
     return accessor
   }
   const grants = new Set(init.grants)
+  let nextCancel = 1
   return createAppHost({
     app: init.app,
     granted: (permission) => grants.has(permission),
@@ -342,25 +396,33 @@ export function createFrameHost(init: FrameInit, call: Call, state: Accessor<Fra
     // The window fetches from the sidecar (the frame's policy reaches no loopback port).
     sidecarFetch: async (path, requestInit = {}, scope) => {
       if (!path.startsWith('/')) throw new AppHostError('sidecarFetch: path must start with /')
-      const body = requestInit.body
-      const serialized =
-        body === undefined || body === null
-          ? undefined
-          : typeof body === 'string'
-            ? body
-            : body instanceof ArrayBuffer
-              ? body
-              : await new Response(body as BodyInit).arrayBuffer()
-      const reply: FrameResponse = await call(
+      const { body, signal } = requestInit
+      signal?.throwIfAborted()
+      const headers = new Headers(requestInit.headers)
+      let serialized: string | ArrayBuffer | undefined
+      if (typeof body === 'string' || body instanceof ArrayBuffer) serialized = body
+      else if (body !== undefined && body !== null) {
+        // A form, search parameters or a Blob name their own type, as they do in `fetch`.
+        const packed = new Response(body)
+        const type = packed.headers.get('content-type')
+        if (type && !headers.has('content-type')) headers.set('content-type', type)
+        serialized = await packed.arrayBuffer()
+      }
+      const cancel = signal ? nextCancel++ : undefined
+      const asked = call(
         'sidecarFetch',
         path,
         {
           ...(requestInit.method ? { method: requestInit.method } : {}),
-          headers: [...new Headers(requestInit.headers).entries()],
+          headers: [...headers.entries()],
           ...(serialized !== undefined ? { body: serialized } : {}),
+          ...(cancel !== undefined ? { cancel } : {}),
         },
         scope
       )
+      const reply: FrameResponse = await (signal && cancel !== undefined
+        ? untilAborted(asked, signal, () => call('sidecarCancel', cancel))
+        : asked)
       return new Response(reply.status === 204 || reply.status === 304 ? null : reply.body, {
         status: reply.status,
         statusText: reply.statusText,
@@ -385,6 +447,14 @@ const FRAME_WIDGET_ROWS = 8
 function frameWidget(): AppWidgetFrame {
   const [rows] = createSignal(FRAME_WIDGET_ROWS)
   return { rows, header: () => {} }
+}
+
+/** Whether a key pressed in `target` edits text there. */
+function isEditable(target: EventTarget | undefined): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target instanceof HTMLInputElement)
+    return !/^(?:button|checkbox|color|file|image|radio|range|reset|submit)$/.test(target.type)
+  return target instanceof HTMLTextAreaElement || target.isContentEditable
 }
 
 /** Imports the app's module through a module script, as the window does for in-page apps. */
@@ -423,9 +493,13 @@ export async function startAppFrame(
           ctrlKey: event.ctrlKey,
           metaKey: event.metaKey,
           shiftKey: event.shiftKey,
+          repeat: event.repeat,
         },
+        editable: isEditable(event.composedPath()[0]),
       })
     })
+    // A press here closes the menu ADEA has open, as a press anywhere else in the window does.
+    win.addEventListener('pointerdown', () => send({ type: 'press' }), { capture: true })
     const [{ exposeHostModules }, { loadAppModule }] = await Promise.all([
       import('./host-modules'),
       import('./shared-modules'),
@@ -458,8 +532,17 @@ export async function startAppFrame(
     const root = win.document.getElementById('app') ?? win.document.body
     const view =
       region.kind === 'main' ? 'main' : `${region.kind}:${'id' in region ? region.id : ''}`
-    const View: Component = () => <AppView app={definition} host={host} view={view} load={loader} />
-    render(
+    // An error while drawing stops the whole view, so the window says so and offers a new one.
+    const stopped = (error: unknown) => {
+      send({ type: 'failed', message: error instanceof Error ? error.message : String(error) })
+      return null
+    }
+    const View: Component = () => (
+      <Errored fallback={(error) => stopped(error())}>
+        <AppView app={definition} host={host} view={view} load={loader} />
+      </Errored>
+    )
+    const dispose = render(
       () =>
         region.kind === 'widget' ? (
           <AppWidgetFrameProvider frame={frameWidget()}>
@@ -470,6 +553,11 @@ export async function startAppFrame(
         ),
       root
     )
+    // The frame goes with its view, so this is the app's last word: what its views do on cleanup
+    // (save a draft) runs here, as it does for an app in the window.
+    win.addEventListener('pagehide', (event) => {
+      if (!event.persisted) dispose()
+    })
     send({ type: 'ready' })
   } catch (error) {
     send({ type: 'failed', message: error instanceof Error ? error.message : String(error) })

@@ -29,6 +29,7 @@ import {
   PI_DEVICE_SEED_SERVICE,
 } from '../pi-device/identity'
 import { relayPinsOutsideKeyring } from '../pi-device/relay-pin'
+import { withNamedSecrets } from './named-secrets'
 import {
   createBunSecretsVaultKeyStore,
   KeyringUnavailableError,
@@ -140,6 +141,11 @@ export async function resolveBootCredentialStore(
     runtimeVersion?: string
     /** Where the relay pins live on Linux and Windows; the desktop's data directory by default. */
     dataDir?: string
+    /**
+     * Services whose secrets the owner sets while ADEA runs (installed apps' tokens). On Linux and
+     * Windows they are kept in the OS store by name (named-secrets.ts); macOS keeps any name.
+     */
+    namedSecretServices?: readonly string[]
   } = {}
 ): Promise<BootCredentialStore> {
   try {
@@ -169,7 +175,7 @@ export async function resolveBootCredentialStore(
       secrets: nativeSecrets,
       // Linux keeps the device seed in the same keyring as the vault key.
       extraSlots: [{ service: PI_DEVICE_SEED_SERVICE, account: PI_DEVICE_SEED_ACCOUNT }],
-      outside: relayPins,
+      outside: withNamedSecrets(relayPins, dependencies.namedSecretServices ?? []),
       runtimeVersion: dependencies.runtimeVersion,
     })
     resolved = store

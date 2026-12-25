@@ -130,9 +130,10 @@ so it is used once, reads the return link from stdin, and completes as above. Th
 five-minute expiry; a `--finish` with no attempt, or after it expired, fails and changes nothing.
 
 The resulting desktop session is stored in the CLI's secret store (service `com.adea.cli`, account
-`desktop-user-session`) through the shared codecs. `adea serve` refreshes it every 12 hours; an
-offline or refused refresh keeps the current session until it expires, after which the machine
-reads as signed out and stops serving.
+`desktop-user-session`) through the shared codecs. `adea serve` checks it at start and every hour,
+and refreshes it once it is 12 hours old. An offline or refused refresh keeps the current session
+until it expires. The machine then reads as signed out: its Pi host keeps running for this machine
+only, and nothing reaches it through the relay until `adea login`.
 
 ## Provider keys
 
@@ -200,7 +201,7 @@ unit uses the same store.
   so no loopback-only trust can reach a non-loopback origin.
 - Browsers and phones reach the machine only through the relay. Pairing is the existing
   `local_device` runtime node registration (`pi-device/pairing.ts`); it is visible in Settings ›
-  Connections and revocable there. A revoked node stays revoked. Adea refuses commands to it at
+  Machines and revocable there. A revoked node stays revoked. Adea refuses commands to it at
   once and closes its relay socket with code 4403. A refused or revoke-closed socket makes the
   machine ask about its pairing right away (at most once a minute), not at the hourly check, and
   `adea serve` and `adea status` then say it was revoked. Its Pi agent keeps running for this
@@ -625,14 +626,13 @@ adea-<version>-<macos|linux|windows>-<arch>/
   lib/bunfig.toml                empty: the launcher names it, so Bun reads no other config
   lib/adea.js                    the CLI, bundled for Bun
   lib/chunks/adea.*.js           its per-command modules, loaded when a command runs
-  lib/pi-host/pi-host.js         the digest-pinned pi-host bundle (stage-shell.mjs)
+  lib/pi-host/pi-host.js         the digest-pinned pi-host bundle (stage-shell.ts)
   lib/adea-desktop-target.json   the build target record
   manifest.json                  sha256 and size of every file
 ```
 
 `ADEA_APP_RELEASE_VERSION` (set by the release workflow) is the version the artifact is named for
-and the bundle reports from `adea --version`, so a dev release reports its `-dev.N` suffix; without
-it the desktop package version is used.
+and the bundle reports from `adea --version`; without it the desktop package version is used.
 
 It has the packaged desktop's runtime layout without CEF. The Pi host runs on `process.execPath`,
 which is the bundled Bun, as it does in the desktop app. The target record uses the desktop's
@@ -694,8 +694,9 @@ removed at the start of the next one. An update needs free space for twice the a
 downloads. A channel whose pointer the feed does not have (404) is reported as having no release
 yet, with exit code 1 like every other failure.
 
-A dev build follows `dev` and any other build follows `stable`. `--channel stable|daily|dev` picks
-another channel, and the choice is remembered. `--check` only reports whether a newer release
+Without a choice, a build follows `stable`, except that an old `-dev.N` build follows `daily`.
+`--channel stable|daily` picks another channel, and the choice is remembered. There is no dev channel:
+a stored `dev` choice reads as `daily`. `--check` only reports whether a newer release
 exists. A checkout run can check but cannot replace itself.
 
 ## Pinned by

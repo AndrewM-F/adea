@@ -54,7 +54,7 @@ module-spec router and shared UI guidance below when changing those subsystems.
 | Durable data and migrations     | `packages/db/src/schema/index.ts`, `packages/db/drizzle`, `packages/db/drizzle.config.ts`             |
 | Shared UI and app composition   | `packages/ui`, [shared UI design reference](https://adea.dev/docs/reference/adea/)                    |
 | Desktop shell                   | `apps/desktop`, [desktop README](apps/desktop/README.md)                                              |
-| CI and validation               | `.gitlab-ci.yml` (merge request gates), `.gitlab/desktop-release.yml`, `.gitlab/desktop-qualify.yml`  |
+| CI and validation               | `.gitlab-ci.yml` (merge request gates and the desktop release and qualification jobs)                 |
 | Production web and database     | [Cloudflare deploy guide](apps/web/CLOUDFLARE.md), [database operations](docs/database-operations.md) |
 
 ## Adea commands
@@ -171,7 +171,7 @@ when checking visual continuity. It applies to every agent and documents how
 the authenticated design artifact relates to the current published components
 and product requirements. The artifact does not replace the rules below.
 
-The root oxlint config loads `@adea-ai/ui/lint`, the published design system's
+The root `bunfig.toml` `[lint]` table loads `@adea-ai/ui/lint`, the published design system's
 plugin, and keeps these selected consumer rules enabled as errors:
 
 - `adea/no-raw-interactive-elements`: `button`, `input`, `textarea`, `select`,
@@ -199,7 +199,7 @@ plugin, and keeps these selected consumer rules enabled as errors:
   A passing lint result does not waive either requirement.
 
 The consumer rules apply to every source file; no path-based exceptions remain
-in `.oxlintrc.json`. Do not add path overrides, inline suppressions, or broader
+in `bunfig.toml`. Do not add path overrides, inline suppressions, or broader
 rule allow-lists to bypass shared UI composition. Fix the consumer with a
 published primitive or improve the shared library when its contract is missing.
 The configuration regression tests exercise the actual published plugin through
@@ -222,8 +222,8 @@ Oxlint and prevent these six rules from being disabled or exempted.
 
 ## Design-system styling (enforced by `@shadcn/lint`)
 
-`@shadcn/lint` runs inside oxlint via `jsPlugins` in the root `.oxlintrc.json`;
-`bun run lint` (per-package `oxlint` through `vp run`) enforces it. Fix every
+`@shadcn/lint` runs in `bun lint` as a plugin of the root `bunfig.toml` `[lint]` table;
+`bun run lint` (per-package `bun lint` through `vp run`) enforces it. Fix every
 shadcn finding the same way you fix a type error.
 
 Consumer source must not suppress restyling, raw-color, arbitrary-value,
@@ -259,7 +259,7 @@ source comments so an inline disable cannot silently bypass these checks.
   theme-invariant on purpose, not free-form.
 - Overlays stack on the named scale `--z-drawer`/`--z-dialog`/`--z-menu`/
   `--z-tooltip` (theme.css); use `z-(--z-*)`, never a one-off `z-[N]`.
-- This is a Solid codebase: primitives are `@kobalte/core` (+ `@corvu/drawer`).
+- This is a Solid codebase: primitives come from `@adea-ai/ui`, which builds on `@ui-sdk/core`.
   `no-restricted-imports` blocks `react`, `@radix-ui/*`, Base UI, Ark, Zag,
   react-aria, and friends. They will not run here.
 - No arbitrary values (`p-[13px]`), no inline `style` props or `<style>`
@@ -280,7 +280,7 @@ source comments so an inline disable cannot silently bypass these checks.
   `@adea-ai/ui`; do not exempt app adapters as design-system source.
 - Lint is zero-warning: the `suspicious` category and every shadcn rule are
   errors. Newly injected `__DOUBLE_UNDERSCORE__` globals must be added to the
-  `no-underscore-dangle` allow list in `.oxlintrc.json`. They are external
+  `no-underscore-dangle` allow list in `bunfig.toml`. They are external
   contracts (vite defines, shell bridge), so name them deliberately.
 
 ## Design canvas sync
@@ -298,7 +298,7 @@ user-visible change" box instead.
 ## Tests
 
 Adea's tests live in [adea-ai/misc/test-suite](https://gitlab.com/adea-ai/misc/test-suite), and this
-repository's CI runs no tests: the nightly test-suite run does.
+repository's merge request pipelines run no test suites: the nightly test-suite run does.
 
 - Before writing, moving or fixing a test, read test-suite's `AGENTS.md` and its `adea-testing`
   skill (`.agents/skills/adea-testing/SKILL.md`). It decides where a test goes and how to write it.
@@ -306,8 +306,8 @@ repository's CI runs no tests: the nightly test-suite run does.
   `projects/adea/`, at the path they would have here.
 - Only a hermetic unit test of one module (no database, server, subprocess, temp tree, browser or
   other repository) may be added here, and only when it helps local development.
-- Architecture boundary checks (`scripts/*boundary*.test.ts`) stay here and run before every push;
-  they are lint, not behaviour tests.
+- Architecture boundary checks (`scripts/checks/*boundary*.test.ts`) stay here; they are lint, not
+  behaviour tests.
 - Run moved tests from test-suite with this checkout beside it: `bun run t adea <suite>`
   (`bun run t list` shows the suites).
 - A change here that breaks a test in test-suite ships with a test-suite MR in the same push.

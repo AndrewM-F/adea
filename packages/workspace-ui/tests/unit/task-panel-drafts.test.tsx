@@ -137,7 +137,7 @@ test('a save that fails brings the panel back with what was typed', async () => 
   type(description(), 'A long description')
   await press('Save')
   await closed()
-  expect(lastToast()).toBe('Adea is unreachable. Try again shortly.')
+  expect(lastToast()).toBe('ADEA is unreachable. Try again shortly.')
   expect(description().value).toBe('A long description')
   online = true
   await press('Save')
@@ -162,7 +162,7 @@ test('a failed save waits for its task when another panel is open by then', asyn
   refuse!()
   await settle()
   expect(lastToast()).toBe(
-    'Adea is unreachable. Try again shortly. Reopen “Draft the launch note” to get your edits back.'
+    'ADEA is unreachable. Try again shortly. Reopen “Draft the launch note” to get your edits back.'
   )
   expect(titleField().value).toBe('')
   await press('Cancel')

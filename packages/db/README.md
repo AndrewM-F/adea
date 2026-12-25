@@ -1,8 +1,9 @@
 # Database package
 
-`/db` is Adea's server-only PostgreSQL boundary. Its public entry point imports
-`server-only`, and no database subpaths are exported. Browser, mobile, and desktop code must use
-API contracts from `/api-client` and cache/query behavior from `/data`.
+`@adea-ai/db` is Adea's server-only PostgreSQL boundary. Its public entry point imports
+`server-only`. The one subpath, `@adea-ai/db/config`, parses and checks connection URLs. Browser,
+mobile, and desktop code must use API contracts from `@adea-ai/api-client` and cache/query behavior
+from `@adea-ai/data`.
 
 ## Schema conventions
 
@@ -16,8 +17,9 @@ API contracts from `/api-client` and cache/query behavior from `/data`.
 
 ## Connections and transactions
 
-Create one connection per server process with `createDatabase()`, reuse it, and close it during
-graceful shutdown. Runtime code uses `DATABASE_URL`; migration commands require the unpooled
+`createDatabase()` opens a client and returns its `close()`. The web server opens one per request,
+reuses it inside that request and closes it with the request scope; a script opens one and closes it
+before it exits. Runtime code uses `DATABASE_URL`; migration commands require the unpooled
 `DATABASE_MIGRATION_URL`.
 
 Use `inTransaction()` for a domain mutation that must atomically append a `WorkspaceEvent` or an
@@ -38,7 +40,9 @@ user IDs or workspace foreign keys.
 ## Retention gate
 
 `src/retention-policy.ts` holds the per-category retention rules and the pure deletion gate
-(M18.02, #1221). Periods are unset until approved, so every deletion is refused by default.
+(M18.02, #1221). `APPROVED_RETENTION_PERIODS` keeps messages and contexts 30 days, receipts and logs 90 and backups 35;
+native transcripts, artifacts and memory stay unset. Cleanup uses `UNSET_RETENTION_PERIODS` unless the
+caller passes periods, so every deletion is refused by default.
 Verified completion needs trusted delete and read-check receipts for every required coverage kind.
 Durable holds, deletion authority, and cleanup receipts live in `retention_*` tables
 (migration 0053). `src/retention-cleanup.ts` composes the gate over them. Both are described
@@ -57,7 +61,8 @@ in the [retention policy guide](https://adea.dev/docs/reference/adea/retention/)
 Drizzle, it compares the existing migration ledger with the journal's SQL
 hashes and timestamps. It refuses ambiguous or moved applied migrations,
 non-increasing journal timestamps, and pending entries at or below the ledger's
-applied timestamp high-water mark. The `db:migrate` package command is a
+applied timestamp high-water mark. Set `DATABASE_MIGRATION_TARGET` to a journal
+tag to stop after that migration. The `db:migrate` package command is a
 compatibility alias for the same guarded runner. Direct calls to Drizzle's
 migrator bypass the preflight and should remain limited to disposable test
 fixtures.
@@ -74,30 +79,24 @@ The root and package integration runners build the `types` and `auth` packages
 before running the database tests, so a fresh checkout needs no previous
 workspace build.
 
-Migration 0039 is the relay retention expansion phase.
-It adds a nullable purge marker, partial expiry index and expiry constraint before
-the matching application declaration/operator deploys. During this short staged
-rollout the generated snapshot is ahead of the runtime declaration: integrate
-the application phase before generating further migrations from that declaration.
-Verify the approved target's schema readiness before publishing code that reads
-the column; parallel main-push migration and Worker jobs do not establish order.
+Migrations are expand-first: apply one, and verify the target's schema readiness, before publishing
+code that reads what it adds. Parallel main-push migration and Worker jobs do not establish order.
 
 Production rollback is forward-only: deploy an application rollback while the expanded schema is
 compatible, then add a reviewed corrective migration. Point-in-time restore is for data-loss
 recovery, not routine schema rollback.
 
-Workspace migrations 0040/0041 are the workspace schema expansion phase. They precede application use of personal identity/deletion metadata. Their snapshots preserve retention0039's expansion; runtime declarations remain staged ahead of activation. Do not generate migrations from an older declaration that would remove these columns or constraints. Verify production migration history/catalog before landing the matching application.
+Migration 0039 adds the task-submission purge marker (`ciphertext_purged_at`), its partial expiry
+index and its expiry constraint. Migrations 0040 and 0041 add workspace deletion metadata and personal
+workspace identity.
 
 Migration 0042 adds the workspace lead and direct-topic foundations.
-It preserves the staged 0041 schema and all legacy identities, history and audiences.
+It preserves all legacy identities, history and audiences.
 Apply it before the new lead/topic API callers; a designation or canonical message
 is not model readiness or execution acceptance.
 
 Migration 0045 adds the Agent `revision` that presentation and placement edits check before
-writing; see the lead identity evidence.
-It is additive with a default of zero. Apply it before callers that send `expectedRevision`:
-until every writer checks the revision, a pre-0045 writer can edit without advancing it, so
-complete the rollout before relying on conflicts.
+writing. It is additive with a default of zero.
 
 Migration 0046 adds #1207's artifact-reference grant table after 0045. Migration 0047 adds only
 the nullable requested lead/child selection column on the immutable lead intent and its strict
@@ -110,8 +109,6 @@ The requested references reach CP only through the authenticated lead-product ev
 (`requestedModelSelections`); the public prepare request stays `{ intentId }`. CP resolves and pins
 the selection from that canonical evidence. A prepared model that differs from the requested lead
 reference is refused (`REQUESTED_MODEL_MISMATCH`) and never falls back to the workspace default.
-The older runtime workspace declaration must never generate a destructive rollback or renumber
-an applied migration.
 
 ## Permanent workspace deletion
 
@@ -161,8 +158,7 @@ is the personal identity rather than list position; reads preserve saved positio
 
 The production API regression uses the `react-server` condition to exercise its
 `server-only` database entry; both supported integration runners build that entry
-before executing the tests. Workspace migrations 0040/0041 preserve the 0039
-retention expansion in their snapshots without activating its runtime declaration.
+before executing the tests.
 
 Migration 0041 recognizes only stable `default-home`/`default` creation metadata;
 it preserves customizations and content and restores a proven archived root.
@@ -184,7 +180,7 @@ changes another user's membership order.
 
 ## Project-state promotion and channel provenance
 
-`promoteProjectState()` is the one explicit archived → active transition. It
+`promoteProjectState()` is the one explicit archived-to-active transition. It
 requires the caller's confirmation and the exact observed `version`, holds
 the project row lock, wakes only the channels the project-archive cascade
 slept, and appends `project.restored` / `channel.restored`. The pure
@@ -211,7 +207,7 @@ which lock the project row first and the project's channels in id order, then
 compare-and-swap each channel `version`, so a concurrent write rolls the whole
 transaction back instead of losing an update.
 
-Migration `0048_graceful_prima` follows `0047_requested_role_model_selections` in the current `main` journal. It is expand-only and adds the `channel_archive_source` enum, `channels.archive_source`, positive `projects.version`, and `management_authority_consumptions` with its checks, workspace foreign key and index. The group-participation migrations follow it at 0049 and 0050. `db:verify` validates the journal and SQL against an isolated target; local verification does not establish production migration history or live Control Plane qualification. See [Management operations](https://adea.dev/docs/reference/adea/management-operations/).
+Migration `0048_graceful_prima` is expand-only and adds the `channel_archive_source` enum, `channels.archive_source`, positive `projects.version`, and `management_authority_consumptions` with its checks, workspace foreign key and index. `db:verify` validates the journal and SQL against an isolated target; local verification does not establish production migration history or live Control Plane qualification. See [Management operations](https://adea.dev/docs/reference/adea/management-operations/).
 
 Migration `0052_lead_handoff_target` is additive and nullable only. It adds the exact direct session a lead turn coordinates (`lead_turn_intents.handoff_target_session_id`, `handoff_target_generation`, `handoff_target_task_id` and the `handoff_target_attempt` ordinal), a check that the four are all set or all null, and a partial unique index so one workspace channel holds at most one intent per target session, generation and attempt. A fresh request for a context whose newest runtime completed or failed admits a successor with the next attempt and leaves the predecessor untouched; any other runtime state recovers the retained request. A target is retained only for requests carried by the authenticated desktop-host channel.
 
@@ -291,7 +287,7 @@ above keeps its separate event-sequence ordering.
 `workspace_deletion_cleanup_required` before removing memberships or cascading
 to Agents, so there is no active physical-delete path in this lock protocol. If
 server-verified deletion is enabled later, its workspace and membership cascade
-must be reviewed against enlistment's source-membership → workspace → Agent lock
+must be reviewed against enlistment's source-membership, workspace, Agent lock
 order; taking those rows in the inverse order could deadlock with an enlistment.
 
 ## Legacy group-audience quarantine (migration 0058)
@@ -310,9 +306,8 @@ The migration takes `SHARE ROW EXCLUSIVE` locks on channels, legacy
 participants, workspace memberships, Agents and the three derived-authority
 tables before classification. It holds them until the migration transaction
 commits, preventing an old-runtime roster or authority write from racing the
-withdrawal and trigger installation. The reproducible synthetic qualification
-and measured lock observations are in
-`docs/evidence/m18-1222-legacy-audience-quarantine-qualification.md`.
+withdrawal and trigger installation. The synthetic qualification is
+`packages/db/tests/integration/migration-canonical-legacy-quarantine-qualification.test.ts`.
 
 The migration's table-lock order can deadlock with an older writer that holds a
 membership write lock and later requests a channel write lock. The scratch
@@ -321,8 +316,7 @@ transaction without partially applying 0058; if it aborts the migration,
 operators must let the writer finish and retry. Production rollout must
 reconcile the exact ledger and candidate rows, arrange write quiescence or a
 reviewed retry window, and measure the lock duration against a representative
-data volume. The synthetic timings are not a production lock estimate. No
-production migration or rollback was run. After commit, recovery is forward-only:
+data volume. After commit, recovery is forward-only:
 do not drop quarantine records or recreate withdrawn grants from retained
 participant rows alone.
 
@@ -332,10 +326,10 @@ places them under the existing `authority_grants` exclusion; exports do not
 reveal quarantined identities, source digests or the presence of ambiguous
 legacy audiences. This export boundary is separate from migration snapshots.
 
-Migration-snapshot format v3 registers `legacyAudienceQuarantine` separately
+The migration snapshot (format v4) registers `legacyAudienceQuarantine` separately
 from portable export. It records the quarantine identity, source participant
 identity and digest, classification reason/profile/timestamps, withdrawn
-counts, and withdrawal digest. Format-v2 snapshots are rejected as incompatible
+counts, and withdrawal digest. Older formats are rejected as incompatible
 and cannot compare as equivalent; a capture from a schema before 0058 marks the
 family `unknown` with `schema_absent`. Product admission and history readers
 exclude quarantined identities even if stale derived rows are restored. Runtime

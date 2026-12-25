@@ -2,7 +2,8 @@
 //
 // Publishers: the first install from a publisher a downloaded app names asks the owner to trust
 // it; later installs from that publisher don't ask again. A link's publisher is the site it came
-// from and a third-party app's is its repository, since anyone can type a name into a manifest.
+// from (on GitHub and GitLab.com, the project) and a third-party app's is its repository, since
+// anyone can type a name into a manifest.
 //
 // Full access: a downloaded app the owner switches to Full access loads in Adea's window and its
 // background process runs without the sandbox, like Adea's own apps. Uninstalling forgets it.

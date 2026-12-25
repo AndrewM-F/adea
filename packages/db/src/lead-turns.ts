@@ -1791,6 +1791,7 @@ export async function recentDirectLeadTurnsAtOnce(
     }
   >()
   const left = new Set<string>()
+  const unproven = new Set<string>()
   for (const { agent, channelId, intent, projectId, sequence, ...row } of rows) {
     if (left.has(channelId)) continue
     const audience = row.participants.toSorted()
@@ -1832,7 +1833,10 @@ export async function recentDirectLeadTurnsAtOnce(
     }
     if (!readable()) {
       // Told apart from the turn it waits behind, which is proven on its own.
-      if (withDispatched && intent && !wasDispatched(runtime)) continue
+      if (withDispatched && intent && !wasDispatched(runtime)) {
+        unproven.add(channelId)
+        continue
+      }
       // One refused turn refuses its conversation's list, as the full proof does.
       left.add(channelId)
       proven.delete(channelId)
@@ -1844,11 +1848,17 @@ export async function recentDirectLeadTurnsAtOnce(
     if (intent && agent.isWorkspaceLead)
       entry.turns.push({ intent, refused, runtime, sequence: sequence! })
   }
+  // It waits behind nothing: an ended turn is not where its conversation is.
+  for (const channelId of unproven)
+    if (!proven.get(channelId)?.turns.some(({ runtime }) => isUnderWay(runtime)))
+      proven.delete(channelId)
   for (const { turns } of proven.values()) turns.sort((one, two) => two.sequence - one.sequence)
   return proven
 }
 
 const UNDER_WAY = ['dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling']
+const isUnderWay = (runtime?: { dispatchId: string | null; state: string } | null) =>
+  Boolean(runtime?.dispatchId && UNDER_WAY.includes(runtime.state))
 
 /**
  * The turn a conversation is at, of its turns newest first: the newest, unless that is a message
@@ -1859,9 +1869,7 @@ function followedTurn<T extends { runtime?: { dispatchId: string | null; state: 
 ): T | undefined {
   const [newest] = turns
   if (!newest || newest.runtime?.dispatchId) return newest
-  return (
-    turns.find(({ runtime }) => runtime?.dispatchId && UNDER_WAY.includes(runtime.state)) ?? newest
-  )
+  return turns.find(({ runtime }) => isUnderWay(runtime)) ?? newest
 }
 
 /**

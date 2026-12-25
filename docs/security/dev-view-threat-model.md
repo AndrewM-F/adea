@@ -1,10 +1,12 @@
 # Dev View threat model
 
-- Status: M12 design threat model; controls marked **required** are not existing
-  implementation until their tests land.
+- Status: M12 design threat model. The code it plans for is on main. The threat
+  table's Existing controls and Gap columns (TM-001 to TM-014) record the state
+  before that code landed, so check a gap against the
+  [Dev Runtime spec](../specs/dev-runtime.md) and the code before you act on it.
 - Scope: [ADR 0009](https://adea.dev/docs/decisions/adea/adr-041-dev-view/),
-  [Dev Runtime spec](../specs/dev-runtime.md), and the planned paths routed to
-  that spec in `AGENTS.md`.
+  [Dev Runtime spec](../specs/dev-runtime.md), and the paths routed to that spec in
+  `AGENTS.md`.
 - Assumption validation: the owner requires a packaged macOS app plus authorized
   remote runtime nodes, multi-workspace isolation, private source/prompts/files,
   local credentials/cookies, and no implementation follow-up decisions. Risk is
@@ -19,7 +21,8 @@ arbitrary access or deletion, and weak process/browser-profile ownership leaking
 credentials or killing unrelated work. The architecture can contain these only
 if M10 remains the sole authorization boundary and every side effect binds
 scope, canonical identity, generation, and a fresh proof. The current generic
-loopback invoke/event bridge is explicitly not sufficient.
+loopback invoke/event bridge is explicitly not sufficient; the signed channel in
+[desktop authentication](../specs/desktop-auth.md#ipc-contract) replaced it.
 
 ## Scope and assumptions
 
@@ -63,14 +66,14 @@ contract is absent.
 ### Primary components
 
 - **Solid client:** Dev/Chat projection and untrusted-content rendering
-  (`apps/web`, planned `packages/dev-view`).
+  (`apps/web`, `packages/dev-view`).
 - **Platform provider:** capability seam and desktop/remote adapter
-  (`packages/workspace-ui/src/platform.ts`, planned
+  (`packages/workspace-ui/src/platform.ts`,
   `apps/web/src/lib/desktop-dev-runtime.ts`).
 - **M10 gate:** authenticated command/channel, capability, credential, and
   runtime-node admission (`docs/specs/runtime-nodes.md`,
   `docs/specs/local-content.md`).
-- **Execution host:** planned worktree/files/git/process/browser/device adapters
+- **Execution host:** worktree/files/git/process/browser/device adapters
   under `apps/desktop/shell/src/dev-runtime/**`.
 - **Terminal sidecar:** detached PTY, bytes, checkpoints, input authority.
 - **Control Plane/M11:** durable task/session/approval/event read models.
@@ -244,23 +247,23 @@ browsed-page loopback access is not removed before privileged M12 commands.
 
 ## Focus paths for security review
 
-| Path                                                                                    | Why                                                              | Threats                |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------- |
-| `apps/web/src/lib/desktop-bridge.ts`                                                    | current host transport must not become implicit authority        | TM-001, TM-006         |
-| `apps/web/src/lib/desktop-dev-runtime.ts`                                               | planned renderer-to-gate serialization and redaction choke point | TM-001, TM-011         |
-| `apps/desktop/shell/src/bun/index.ts`                                                   | current desktop listener/route boundary                          | TM-001                 |
-| `apps/desktop/shell/src/dev-runtime/**`                                                 | planned privileged filesystem/process/browser execution          | TM-001–TM-014, TM-018  |
-| `apps/desktop/shell/src/dev-runtime/computeruse/**`                                     | consented desktop capture/input authority gate, consent records  | TM-006, TM-015–TM-017  |
-| `packages/types/src/dev-runtime.ts`                                                     | decoder, scope, identity, generation, error contract             | TM-001, TM-006, TM-013 |
-| `packages/data/src/dev-runtime.ts`                                                      | private server-state cache and cross-node invalidation           | TM-011, TM-013         |
-| `packages/dev-view/src/**`                                                              | untrusted rendering, input ownership, App Library                | TM-005, TM-009, TM-011 |
-| `packages/workspace-ui/src/platform.ts`                                                 | capability seam and unavailable behavior                         | TM-001                 |
-| `packages/workspace-ui/src/plugins.ts`                                                  | verified catalog/install boundary                                | TM-009                 |
-| `packages/auth/src/desktop.ts`                                                          | desktop identity/credential bridge                               | TM-001                 |
-| `packages/db/src/runtime-nodes.ts`                                                      | node identity, revocation, routing persistence                   | TM-013                 |
-| `packages/db/src/{event-contract,event-log,transactions}.ts`                            | canonical event integrity and redaction                          | TM-005, TM-006, TM-011 |
-| `docs/specs/{desktop-auth,local-content,runtime-nodes,workspace-events,dev-runtime}.md` | cross-spec authority consistency                                 | all                    |
-| desktop packaging/updater paths                                                         | signed sidecar and migration/rollback                            | TM-010                 |
+| Path                                                                                    | Why                                                             | Threats                |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------- |
+| `apps/web/src/lib/desktop-bridge.ts`                                                    | current host transport must not become implicit authority       | TM-001, TM-006         |
+| `apps/web/src/lib/desktop-dev-runtime.ts`                                               | renderer-to-gate serialization and redaction choke point        | TM-001, TM-011         |
+| `apps/desktop/shell/src/bun/index.ts`                                                   | current desktop listener/route boundary                         | TM-001                 |
+| `apps/desktop/shell/src/dev-runtime/**`                                                 | privileged filesystem/process/browser execution                 | TM-001–TM-014, TM-018  |
+| `apps/desktop/shell/src/dev-runtime/computeruse/**`                                     | consented desktop capture/input authority gate, consent records | TM-006, TM-015–TM-017  |
+| `packages/types/src/dev-runtime.ts`                                                     | decoder, scope, identity, generation, error contract            | TM-001, TM-006, TM-013 |
+| `packages/data/src/dev-runtime.ts`                                                      | private server-state cache and cross-node invalidation          | TM-011, TM-013         |
+| `packages/dev-view/src/**`                                                              | untrusted rendering, input ownership, App Library               | TM-005, TM-009, TM-011 |
+| `packages/workspace-ui/src/platform.ts`                                                 | capability seam and unavailable behavior                        | TM-001                 |
+| `packages/workspace-ui/src/plugins.ts`                                                  | verified catalog/install boundary                               | TM-009                 |
+| `packages/auth/src/desktop.ts`                                                          | desktop identity/credential bridge                              | TM-001                 |
+| `packages/db/src/runtime-nodes.ts`                                                      | node identity, revocation, routing persistence                  | TM-013                 |
+| `packages/db/src/{event-contract,event-log,transactions}.ts`                            | canonical event integrity and redaction                         | TM-005, TM-006, TM-011 |
+| `docs/specs/{desktop-auth,local-content,runtime-nodes,workspace-events,dev-runtime}.md` | cross-spec authority consistency                                | all                    |
+| desktop packaging/updater paths                                                         | signed sidecar and migration/rollback                           | TM-010                 |
 
 ## Required verification and monitoring
 

@@ -135,3 +135,43 @@ test('a re-read of the group’s turns keeps the controls the person is using', 
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(controls()).toBe(shown)
 })
+
+test('a poll of the group’s turns reads a message’s request only until all its agents are admitted', async () => {
+  const [polls, setPolls] = createSignal(0)
+  let status = 'pending'
+  let reads = 0
+  const addressing = {
+    askedHere: () => false,
+    audienceEpoch: () => 1,
+    cancelStates: () => ({}),
+    currentUserId: () => 'me',
+    intents: () => [],
+    qualify: () => ({ label: 'Octy' }),
+    readAddressRequest: async () => {
+      reads += 1
+      return { outcomes: [{ agentId: 'octy', status, turnId: 'turn-1' }] }
+    },
+    refresh: () => undefined,
+    requestRevision: () => 0,
+    turns: () => [],
+    // Every poll hands over a new page, which this reads.
+    unavailable: () => polls() < 0,
+  } as unknown as GroupAddressing
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => <MessageTurns addressing={addressing} hasRequest messageId="message-1" />,
+    root
+  )
+  const poll = async () => {
+    setPolls((count) => count + 1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  await until(() => reads === 1, 'the first read of the request')
+  status = 'admitted'
+  await poll()
+  expect(reads).toBe(2)
+  await poll()
+  await poll()
+  expect(reads).toBe(2)
+})

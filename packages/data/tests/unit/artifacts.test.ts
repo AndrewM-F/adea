@@ -1,10 +1,18 @@
 import { describe, expect, test } from 'bun:test'
 import type { ArtifactSummary } from '@adea-ai/types'
-import { QueryClient } from '@tanstack/solid-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
+import { createEffect, createRoot, createSignal, flush } from 'solid-js'
 
-import { artifactQueryKeys, artifactQueryOptions } from '../../src'
+import { artifactQueryKeys, artifactQueryOptions, useArtifactBackfill } from '../../src'
 
 const row = (id: string, filename = id) => ({ id, filename }) as ArtifactSummary
+
+const settle = async () => {
+  for (let turn = 0; turn < 5; turn += 1) {
+    flush()
+    await new Promise<void>((done) => setTimeout(done, 2))
+  }
+}
 
 describe('Artifact query contracts', () => {
   test('keeps metadata caches workspace scoped', () => {
@@ -51,4 +59,53 @@ describe('Artifact query contracts', () => {
     )
     expect((await queryClient.fetchQuery({ ...denied, staleTime: 0 })).named).toBeUndefined()
   })
+})
+
+test('a refresh reads again only the older attachments a transcript still shows', async () => {
+  const reads: (readonly string[])[] = []
+  const client = {
+    listArtifactsPage: async () => ({ artifacts: [row('new')], next: 'cursor' }),
+    listArtifactsByIds: async (_workspaceId: string, ids: readonly string[]) => {
+      reads.push(ids)
+      return ids.map((id) => row(id))
+    },
+  } as never
+  const queries = new QueryClient()
+  const [shown, setShown] = createSignal<readonly string[]>(['old'])
+  const dispose = createRoot((stop) => {
+    const provided = QueryClientProvider({
+      client: queries,
+      get children() {
+        useArtifactBackfill(client, () => 'w', shown)
+        return undefined
+      },
+    } as never)
+    // Something has to watch the provider's children, as a renderer does.
+    createEffect(
+      () => (typeof provided === 'function' ? (provided as () => unknown)() : provided),
+      () => undefined
+    )
+    return stop
+  })
+  const refresh = async () => {
+    reads.length = 0
+    await queries.invalidateQueries({ queryKey: artifactQueryKeys.all('w') })
+    await settle()
+    return reads
+  }
+  try {
+    await settle()
+    expect(reads).toEqual([['old']])
+    expect(await refresh()).toEqual([['old']])
+    // The person moved to a conversation whose attachments are all on the page.
+    setShown(['new'])
+    await settle()
+    expect(await refresh()).toEqual([])
+    setShown(['old'])
+    await settle()
+    expect(reads).toEqual([['old']])
+  } finally {
+    dispose()
+    flush()
+  }
 })

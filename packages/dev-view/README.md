@@ -16,13 +16,10 @@ listing its checkout and worktrees (`dev.worktree.list`) with observed harness
 status and batched diff counts. The pure projection is `sidebar/dev-nav-model.ts`;
 runtime reads live in `sidebar/dev-nav-runtime.ts`, and mutations and dialogs
 load on first use (`sidebar/dev-nav-actions.ts`, `sidebar/dev-nav-dialogs.tsx`).
-"New project" and "Add repository…" open the add surface, which loads its form
-on first open and binds the cloud project id being added; the repository
-registry sits behind Project settings. The archive shelf is the sidebar footer.
-Archived-session deletion uses the shared confirmation dialog, preserving
-trigger focus after either choice. Restoring a focused archive row returns focus
-to the shelf toggle; failed reads retain their previous rows and show the error.
-Missing archive timestamps are labeled unavailable. A provider without an authenticated runtime scope shows
+"Add project" opens the add surface, which loads its form on first open; the
+repository registry sits behind Project settings. Archived sessions are listed in
+Settings › Archived sessions, which reads them through the `./archived-sessions`
+entry; a missing archive timestamp reads "Archive time unavailable". A provider without an authenticated runtime scope shows
 an unavailable or empty projection instead of invented projects or sessions.
 
 Normative design and implementation constraints are in:

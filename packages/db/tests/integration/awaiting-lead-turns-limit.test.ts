@@ -14,10 +14,15 @@ import {
   observeLeadTurnRuntime,
   prepareLeadTurnRuntime,
 } from '../../src/lead-turn-runtime'
-import { createLeadTurn, listAwaitingLeadTurnsForUser } from '../../src/lead-turns'
-import { workspaces } from '../../src/schema'
+import {
+  createLeadTurn,
+  listAwaitingLeadTurnsForUser,
+  readFollowedLeadTurns,
+} from '../../src/lead-turns'
+import { agents, workspaces } from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedBody } from '../fixtures/sealed-body'
+import { leadTurnRuntimePin } from './lead-turn-runtime-pin'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -87,5 +92,50 @@ describe.skipIf(!connectionUrl)('turns waiting on a person in a busy workspace',
       )
     expect(await listed(reader)).toEqual([mine])
     expect(await listed(colleague)).toEqual([theirs])
+  })
+  test('a finished turn does not answer for a later message the reader is refused', async () => {
+    const db = connection.db
+    const reader = await createUserWithAuthIdentity(db, {
+      identity: { provider: 'better-auth', subject: `alt-${crypto.randomUUID()}` },
+      profile: { displayName: 'Person' },
+    })
+    const { workspace } = await createWorkspaceWithOwner(db, {
+      idempotencyKey: crypto.randomUUID(),
+      name: 'Changed',
+      owner: reader,
+    })
+    const lead = await ensureWorkspaceLead(db, workspace.id, reader)
+    const chat = await createDirectAgentTopic(db, workspace.id, lead.id, reader, {
+      idempotencyKey: crypto.randomUUID(),
+      title: 'Chat',
+    })
+    const send = async () =>
+      (
+        await createLeadTurn(db, workspace.id, chat.id, reader, {
+          ...sealedBody('Coordinate this.', 'prompt'),
+          idempotencyKey: crypto.randomUUID(),
+        })
+      ).leadTurn.intentId
+    const { binding, pin } = await leadTurnRuntimePin(db, workspace.id, await send())
+    await prepareLeadTurnRuntime(db, workspace.id, pin.intentId, reader, pin)
+    await markLeadTurnDispatchPending(db, workspace.id, pin.intentId, reader, pin)
+    const observe = (state: 'running' | 'completed') =>
+      observeLeadTurnRuntime(db, workspace.id, pin.intentId, reader, {
+        ...binding,
+        schemaVersion: 'pi-lead-dispatch/v1',
+        state,
+        observedAt: new Date().toISOString(),
+      })
+    await observe('running')
+    // A second message waits, and the agent is changed before it starts: it can no longer be read.
+    await send()
+    await db.update(agents).set({ profileRevision: 99 }).where(eq(agents.id, lead.id))
+    const latest = async () =>
+      (await readFollowedLeadTurns(db, workspace.id, reader, [chat.id])).latest
+    expect(await latest()).toEqual([
+      { channelId: chat.id, turn: { intentId: pin.intentId, state: 'running' } },
+    ])
+    await observe('completed')
+    expect(await latest()).toEqual([])
   })
 })

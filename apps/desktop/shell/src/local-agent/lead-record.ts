@@ -304,6 +304,8 @@ export function recordLeadStep(
       const state = STATES.has(observed.state as string)
         ? (observed.state as ApiLeadTurnStatus['state'])
         : 'unknown'
+      // An answer from before the turn ended, landing after the one that ended it.
+      if (SETTLED.has(current.state) && !SETTLED.has(state)) return current
       let next: ApiLeadTurnStatus = available({ ...current, state, observedAt: effects.now() })
       const output =
         isRecord(observed.result) && isRecord(observed.result.output)

@@ -2,7 +2,7 @@
 // id, the turn's agent and a link to its conversation, and nothing from the conversation itself.
 // The same state read again (a reconnect, a poll) is not a change. The Pi host is a fake session on
 // a paired machine, as in local-agent-unservable-turn.test.ts.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -55,6 +55,9 @@ function setup() {
     events: async (_request: unknown): Promise<unknown> => {
       throw new Error('not set')
     },
+    lookup: async (_intentId: string): Promise<unknown> => {
+      throw new Error('not set')
+    },
     answerQuestion: async (_request: unknown): Promise<never> => {
       throw new Error('not set')
     },
@@ -71,6 +74,7 @@ function setup() {
       throw Object.assign(new Error('not in this test'), { code: 'RELAY_UNAVAILABLE' })
     },
     status: (dispatchId: string) => host.status(dispatchId),
+    lookup: (intentId: string) => host.lookup(intentId),
     answerQuestion: (request: unknown) => host.answerQuestion(request),
     leadTurnEvents: (request: unknown) => host.events(request),
   }
@@ -250,5 +254,94 @@ describe('Octy turn updates', () => {
     await Bun.sleep(30)
     expect(reads).toBe(0)
     expect(context.events).toEqual([])
+  })
+
+  test("a group agent's turn is followed under the id its prompt has on the host", async () => {
+    const context = setup()
+    const { channel, turn } = await runningTurn(context)
+    // As a group message admits one turn for each agent it addresses: the first one is over.
+    context.store.saveLeadTurnStatus(turn.intentId, { ...turn.status, state: 'completed' })
+    context.store.insertLeadTurn({
+      ...turn,
+      intentId: 'group-2',
+      agentId: (await context.call('GET', '/agents/lead')).body.lead.id,
+      status: {
+        ...turn.status,
+        intentId: 'group-2',
+        messageId: 'group-2',
+        state: 'running',
+        dispatchId: 'dsp-2',
+      },
+    })
+    const sealed = await context.local.content.sealField('group-2', 'answer', 'Done too.')
+    const asked: unknown[] = []
+    context.host.events = async (request) => {
+      asked.push(request)
+      if ((request as { messageId: string }).messageId !== 'group-2')
+        throw refusal('pi-durable.lead.events', 'PI_EVENTS_NOT_FOUND', 404)
+      return { events: [], nextSeq: 0, complete: true }
+    }
+    context.host.status = async () => {
+      const status = { state: 'completed', result: { output: { sealed } } }
+      return { data: status, answer: answerOf('pi-durable.lead.status', 200, { data: { status } }) }
+    }
+    await context.call('GET', '/channels')
+    const deadline = Date.now() + 1_000
+    while (!context.changed.length && Date.now() < deadline) await Bun.sleep(5)
+    expect(asked).toMatchObject([{ dispatchId: 'dsp-2', messageId: 'group-2' }])
+    expect(context.changed).toEqual([channel.id])
+  })
+
+  test('a start its host never received is not asked about for ever', async () => {
+    const context = setup()
+    const { turn } = await runningTurn(context)
+    context.store.saveLeadTurnStatus(turn.intentId, { ...turn.status, state: 'dispatch_pending' })
+    let lookups = 0
+    context.host.lookup = async () => {
+      lookups += 1
+      const body = { receipt: null }
+      return { data: body, answer: answerOf('pi-durable.lead.lookup', 200, { data: body }) }
+    }
+    const wait = globalThis.setTimeout
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) =>
+      wait(run, 0)) as never)
+    try {
+      await context.call('GET', '/channels')
+      await new Promise((resolve) => wait(resolve, 300))
+    } finally {
+      timers.mockRestore()
+    }
+    expect(lookups).toBeGreaterThan(1)
+    expect(lookups).toBeLessThan(10)
+  })
+
+  test('a slow read from before the turn finished does not set it running again', async () => {
+    const context = setup()
+    const { channel, turn } = await runningTurn(context)
+    context.host.events = async () => ({ events: [], nextSeq: 0, complete: false })
+    const reply = (status: object) => ({
+      data: status,
+      answer: answerOf('pi-durable.lead.status', 200, { data: { status } }),
+    })
+    let land = () => {}
+    const slow = new Promise<void>((resolve) => (land = resolve))
+    const read = () =>
+      context.local.invoke('turns', 'status', [
+        turn.intentId,
+        context.store.leadTurn(turn.intentId)!.status,
+      ])
+    context.host.status = async () => {
+      await slow
+      return reply({ state: 'running' })
+    }
+    const before = read()
+    await Bun.sleep(5)
+    const sealed = await context.local.content.sealField('msg-1', 'answer', 'All done.')
+    context.host.status = async () => reply({ state: 'completed', result: { output: { sealed } } })
+    await read()
+    land()
+    await before
+    expect(context.changed).toEqual([channel.id])
+    expect(context.store.leadTurn(turn.intentId)!.status.state).toBe('completed')
   })
 })

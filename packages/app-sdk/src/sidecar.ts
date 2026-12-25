@@ -161,6 +161,9 @@ export type StdioServerEntry = Readonly<{
 
 export const LAUNCH_SOCKET_ENV = 'ADEA_APP_LAUNCH_SOCKET'
 
+/** How long a command has to answer what it was sent and exit once its client closed stdin. */
+const SESSION_END_GRACE_MS = 5_000
+
 /** Opt-outs the sidecar got from Adea, kept for the programs it starts. */
 const TELEMETRY_OPT_OUTS = [
   'DO_NOT_TRACK',
@@ -194,10 +197,13 @@ export async function serveStdioLaunches(
       ? `\\\\.\\pipe\\${dir.split(/[\\/]/).pop()}-launch`
       : join(dir, 'launch.sock')
   const sessions = new Set<() => void>()
-  const server = createServer((socket: Socket) => {
+  // Half open: a client may close its stdin right after sending, and still reads the answers.
+  const server = createServer({ allowHalfOpen: true }, (socket: Socket) => {
     void Promise.resolve()
       .then(launch)
       .then((command) => {
+        // The session ended, with nothing sent, while its command was being prepared.
+        if (socket.destroyed || socket.readableEnded) return void socket.destroy()
         const telemetry = Object.fromEntries(
           TELEMETRY_OPT_OUTS.flatMap((name) =>
             process.env[name] === undefined ? [] : [[name, process.env[name]!]]
@@ -217,7 +223,13 @@ export async function serveStdioLaunches(
         child.stdout.pipe(socket)
         child.stdin.on('error', () => socket.destroy())
         socket.on('error', () => child.kill())
+        // The client closed its side: the command ends on its own, or is ended.
+        let ending: ReturnType<typeof setTimeout> | undefined
+        socket.on('end', () => {
+          ending = setTimeout(end, SESSION_END_GRACE_MS)
+        })
         socket.on('close', () => {
+          clearTimeout(ending)
           sessions.delete(end)
           child.kill()
         })

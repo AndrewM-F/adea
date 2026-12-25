@@ -73,6 +73,11 @@ export type ApiAddressedTurnCancelResponse = Readonly<{
 
 /** Turns in committed order; pass `nextAfter` as `after` to continue after a reconnect. */
 export type ApiAddressedTurnPage = Readonly<{
+  /**
+   * The answer comes from a store that never withdraws, reorders or reopens a turn (a conversation on
+   * this machine), so a reader may keep its settled turns and read only the ones after them.
+   */
+  appendOnly?: true
   nextAfter: string | null
   turns: readonly ApiAddressedTurn[]
 }>

@@ -7,7 +7,15 @@
 // SDK in brief, the slots an app can fill and the manifest fields. Adea rewrites it when its own
 // copy changes and leaves an AGENTS.md it didn't write alone.
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, watch } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  watch,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -79,6 +87,15 @@ export function folderFingerprint(dir: string): string {
   return hash.digest('hex')
 }
 
+function folderIdentity(path: string): string | undefined {
+  try {
+    const { dev, ino, birthtimeMs } = statSync(path)
+    return `${dev}:${ino}:${birthtimeMs}`
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Calls `onChange` (debounced) when anything under `root` changes. Uses the platform's recursive
  * watch where it has one and checks every few seconds otherwise; a root that doesn't exist yet is
@@ -93,6 +110,8 @@ export function watchPersonalApps(
   const pollMs = options.pollMs ?? 2_000
   let timer: ReturnType<typeof setTimeout> | undefined
   let watcher: ReturnType<typeof watch> | undefined
+  /** Which folder the watcher is on: one deleted and made again is another folder. */
+  let watched: string | undefined
   let stopped = false
   const changed = () => {
     if (stopped) return
@@ -103,6 +122,7 @@ export function watchPersonalApps(
   const attach = () => {
     if (watcher || stopped || !existsSync(root)) return
     try {
+      watched = folderIdentity(root)
       watcher = watch(root, { recursive: true }, changed)
       watcher.on('error', () => {
         watcher?.close()
@@ -118,6 +138,12 @@ export function watchPersonalApps(
   // available or a watcher died, is how changes are seen.
   let last = ''
   const poll = setInterval(() => {
+    if (watcher && folderIdentity(root) !== watched) {
+      watcher.close()
+      watcher = undefined
+      // The old watcher may end without a word about the folder it lost.
+      changed()
+    }
     attach()
     if (watcher) return
     const now = personalAppFolders(root)
@@ -211,8 +237,9 @@ ADEA's own copies, so the app stays small.
   list. Storage, settings and secrets need no permission.
 - \`settings\` (optional): fields ADEA draws on the app's Settings page (\`switch\`, \`choice\`,
   \`text\`, \`number\`, \`secret\`).
-- \`sidecar\` (optional): \`{ "command": ["dist/sidecar.js"], "runtime": "bun", "scope": "app" }\`
-  (or \`"project"\`), a Bun process started on first use. Its first stdout line is JSON (\`{"port": 1234}\` or
+- \`sidecar\` (optional): \`{ "command": ["sidecar.js"], "runtime": "bun", "scope": "app" }\`
+  (or \`"project"\`), a Bun process started on first use. Like \`module.entry\`, its path is
+  the one inside \`dist/\`. Its first stdout line is JSON (\`{"port": 1234}\` or
   \`{"stdio": {...}}\` for an MCP server).
 
 ## The module

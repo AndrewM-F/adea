@@ -9,7 +9,9 @@ import {
 } from '../../src/rail-preferences'
 import {
   allWorkspaceApps,
+  appsTurnedOffByReset,
   enabledWorkspaceApps,
+  enableInstalledApp,
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
   reorderWorkspaceAppsRelativeTo,
@@ -96,4 +98,20 @@ test('blocked browser storage access retains core-only defaults and does not bre
   const enabled = setWorkspaceAppEnabled(readRailPreferences(blockedStorage), 'virtual', true)
   expect(ids(enabled)).toContain('virtual')
   expect(() => writeRailPreferences(blockedStorage, enabled)).not.toThrow()
+})
+
+test('an app installed while it cannot load (safe mode) is in the rail once it does', () => {
+  const id = 'dev.example.notes'
+  const enabled = enableInstalledApp(defaultRailPreferences, id)
+  expect(enabled.order).toEqual(['agent', 'dev', id])
+  // Installed again after it was turned off: on, in the place it had.
+  const again = enableInstalledApp({ version: 1, order: ['agent', id, 'dev'], hidden: [id] }, id)
+  expect(again).toEqual({ version: 1, order: ['agent', id, 'dev'], hidden: [] })
+})
+
+test('Reset Navigation names every app it turns off, and only those', () => {
+  let preferences = setWorkspaceAppEnabled(defaultRailPreferences, 'kanban', true)
+  preferences = setWorkspaceAppEnabled(preferences, 'agent', false)
+  expect(appsTurnedOffByReset(preferences)).toEqual(['kanban'])
+  expect(appsTurnedOffByReset(defaultRailPreferences)).toEqual([])
 })

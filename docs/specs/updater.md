@@ -15,11 +15,15 @@ tree, and how manager states reach the version dialog.
 
 > **Implementation note:** the desktop shell is Electrobun (Bun; the
 > system webview on macOS, CEF on Windows and Linux); see
-> [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/). Apple code
-> signing and notarization are still pending, and the bundle is published and
-> installed **unsigned** (ad-hoc) — see
-> [Install the bundle as shipped](#install-the-bundle-as-shipped) for why it
-> must not be re-signed.
+> [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/). Published
+> macOS builds are ad-hoc signed only: they have no Developer ID signature and are
+> not notarized. A release tag runs only the hosted GitHub route
+> (`.gitlab-ci.yml`), whose build refuses to start with a macOS signing
+> certificate (`scripts/release/build-hosted-desktop.sh`). The Developer ID and
+> notarization steps in `scripts/release/desktop-release.sh` belong to the older
+> tag jobs, which that route switches off. See
+> [Install the bundle as shipped](#install-the-bundle-as-shipped) for why the
+> bundle must not be re-signed.
 
 The shell runs on stock Electrobun 2.0.5. Electrobun's `BrowserWindow` does
 not forward a `partition` to its view, so installed-app acceptance constructs
@@ -63,11 +67,13 @@ normally from there. There is no bridge in the updater.
 
 ## Trust chain
 
-- Every channel descriptor is signed with Ed25519 by the release workflow, using
-  the private key in the `DESKTOP_UPDATE_SIGNING_KEY` repository secret, passed
-  to the framework workflow as `ADEA_RELEASE_SIGNING_KEY` and never to any other
-  job. The trust root is `releaseSigningKeys` in `apps/desktop/release-config.json`
-  (key id `adea-desktop-2026b`); the shell trusts no other key.
+- Every channel descriptor is signed with Ed25519 by the release jobs, using the
+  private key in the `DESKTOP_UPDATE_SIGNING_KEY_B64` CI variable (base64 PEM).
+  The GitHub publisher (`scripts/release/github-unsigned-preview-publish.ts`)
+  signs with it directly. The stable promotion job and
+  `scripts/release/desktop-release.sh` decode it into `ADEA_RELEASE_SIGNING_KEY`.
+  The hosted build job refuses to run with it. The trust root is
+  `releaseSigningKeys` in `apps/desktop/release-config.json` (key id `adea-desktop-2026b`); the shell trusts no other key.
 - A descriptor must name this app (`dev.adea.desktop`), this repository, the
   host's platform and architecture and the channel being followed, and may only
   point at that platform's configured app archive. The archive must match the

@@ -1,8 +1,8 @@
 // The workspace spend cap the Pi host enforces on this machine (Settings › Octy › Who pays). The
-// person picks one of a few presets per workspace; the host refuses a lead whose ceiling would take
-// the workspace past it (`PI_LEAD_SPEND_CAP_REACHED`). The choice is one small file in the data
-// directory, read on every reconcile, so a change restarts the host with the new cap. A file that
-// cannot be read counts as the default.
+// person may pick one of a few presets per workspace; the host refuses a turn that would take the
+// workspace past it (`PI_LEAD_SPEND_CAP_REACHED`). Until then there is no cap. The choice is one
+// small file in the data directory, read on every reconcile, so a change restarts the host with the
+// new cap. A file that cannot be read counts as the default.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -26,7 +26,7 @@ export function piHostSpendCapPath(dataDir: string): string {
 }
 
 export type PiHostSpendCaps = Readonly<{
-  /** The workspace's cap: its pick, or the default. */
+  /** The workspace's pick, or no cap. */
   capUsd: (workspaceId: string) => OctySpendCapUsd
   setCapUsd: (workspaceId: string, capUsd: OctySpendCapUsd) => void
 }>

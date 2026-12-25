@@ -112,14 +112,14 @@ test('a picked model stays picked, and is sent, when the models cannot be read a
   }, document.body)
   await until(() => model() !== null && !model()!.disabled, 'the model pill')
   press(model()!)
-  await until(() => row('model-picked') !== undefined, 'the models')
-  press(row('model-picked')!)
-  await until(() => model()!.textContent!.includes('model-picked'), 'the pick')
+  await until(() => row('Model Picked') !== undefined, 'the models')
+  press(row('Model Picked')!)
+  await until(() => model()!.textContent!.includes('Model Picked'), 'the pick')
 
   fail = true
   await queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all('w') })
   await promisesSettled()
-  expect(model()!.textContent).toContain('model-picked')
+  expect(model()!.textContent).toContain('Model Picked')
   document
     .querySelector('form')!
     .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))

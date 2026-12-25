@@ -491,7 +491,7 @@ const REFUSAL_TEXT: Record<ExternalAgentReplyRefusal, string> = {
   claim_expired: 'That message is too old to answer; the person can send it again.',
   delivery_cancelled: 'The person withdrew that message.',
   reply_id_conflict: 'That reply id already belongs to a different message.',
-  reply_limit: 'That message already has as many replies as Adea takes for one.',
+  reply_limit: 'That message already has as many replies as ADEA takes for one.',
 }
 
 /** Where an MCP client finds how to sign in to this endpoint (RFC 9728). */

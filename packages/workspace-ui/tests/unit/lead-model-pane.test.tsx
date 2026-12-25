@@ -203,7 +203,7 @@ test('Retry works after another window saved the models first', async () => {
     lead: pick('deepseek-v4.1-flash'),
     direct: pick('mimo-v2.6-flash'),
   })
-  await choose('Lead', 'mimo-v2.6-flash')
+  await choose('Lead', 'Mimo V2.6 Flash')
   await settle()
   expect(document.body.textContent).toContain('Couldn’t save. Try again.')
   ;[...document.querySelectorAll('button')]

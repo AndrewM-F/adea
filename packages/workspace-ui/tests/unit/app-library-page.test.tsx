@@ -140,3 +140,64 @@ test('an installed community app carries a Community badge and uninstalls from i
   expect(calls).toEqual([['uninstall', 'community.base64', true]])
   unregisterApp('community.base64')
 })
+
+test('a search that finds only apps to install does not also say that nothing matches', async () => {
+  const state = {
+    sources: [
+      {
+        id: 'community',
+        name: 'Community',
+        kind: 'community',
+        status: 'ready' as const,
+        needsToken: false,
+      },
+    ],
+    apps: [
+      {
+        id: 'community.jwt',
+        name: 'JWT Decoder',
+        publisher: 'Example',
+        description: 'Reads tokens',
+        kind: 'module' as const,
+        source: 'community',
+        verified: false,
+        permissions: [],
+        available: { version: '0.1.0', bytes: 1, unpackedBytes: 1 },
+        updateAvailable: false,
+      },
+    ],
+    revoked: [],
+  }
+  const service = {
+    state: async () => state,
+    refresh: async () => state,
+  } as unknown as import('../../src/app-packages').AppPackagesLibraryService
+  const mount = async (search: string) => {
+    dispose?.()
+    document.body.innerHTML = ''
+    dispose = render(
+      () => (
+        <AppLibraryPage
+          focusSearchRequest={0}
+          focusSearchRequestHandled={0}
+          onFocusSearchRequestHandled={() => {}}
+          preferences={defaultRailPreferences}
+          onReorder={() => ''}
+          onSetEnabled={() => {}}
+          onOpen={() => {}}
+          onReset={() => {}}
+          search={search}
+          appPackages={service}
+        />
+      ),
+      document.body
+    )
+    for (let index = 0; index < 20; index += 1)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  await mount('jwt')
+  expect(document.querySelector('[data-app-package="community.jwt"]')).not.toBeNull()
+  expect(document.querySelector('.workspace-app-library__empty')).toBeNull()
+  await mount('nothing at all')
+  expect(document.querySelector('.workspace-app-library__empty')).not.toBeNull()
+})

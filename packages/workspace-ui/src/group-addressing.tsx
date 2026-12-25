@@ -919,20 +919,23 @@ export function MessageTurns(props: {
   const [request, setRequest] = createSignal<AddressRequestRead>({ loading: true })
   const [reads, setReads] = createSignal(0)
   const refetch = () => setReads((count) => count + 1)
+  // The read that found every agent admitted. Nothing changes after that, so the turns being read
+  // again every few seconds does not ask again for each message shown.
+  let admitted: string | undefined
   createEffect(
     () => {
-      void reads()
+      const read = reads()
       return props.hasRequest && !props.addressing.unavailable()
         ? {
             messageId: props.messageId,
             epoch: props.addressing.audienceEpoch(),
-            revision: props.addressing.requestRevision(),
+            key: `${props.messageId}:${props.addressing.audienceEpoch()}:${props.addressing.requestRevision()}:${read}`,
           }
         : undefined
     },
     (source) => {
       // Without a source the last read stays, as it did when the request stopped being read.
-      if (!source) return
+      if (!source || source.key === admitted) return
       let current = true
       // The group's turns are re-read every few seconds: what is known stays shown meanwhile.
       setRequest((previous) => ({
@@ -941,7 +944,9 @@ export function MessageTurns(props: {
       }))
       props.addressing.readAddressRequest(source.messageId).then(
         (value) => {
-          if (current) setRequest({ loading: false, value: { epoch: source.epoch, value } })
+          if (!current) return
+          if (value?.outcomes.every(({ status }) => status === 'admitted')) admitted = source.key
+          setRequest({ loading: false, value: { epoch: source.epoch, value } })
         },
         (error: unknown) => {
           if (current) setRequest((previous) => ({ loading: false, error, value: previous.value }))

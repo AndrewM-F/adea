@@ -28,10 +28,8 @@ and `cf-wrangler build --mode preview`.
 
 **Keep `cf` and `wrangler` in step.** `cf-wrangler` ships inside `wrangler`,
 and `cf deploy --prebuilt` reads only the Build Output version its own release
-understands. `cf` 1.0.0-rc.x reads only `v1`; `wrangler` up to 4.162.0 writes
-`v0`, which `cf` rc.x refuses with "This Build Output uses the older v0
-format". Both are pinned exactly in `package.json` (`cf` 1.0.0-rc.2, `wrangler`
-4.164.0, which share miniflare 5.20261117.0-beta). Bump them together, and
+understands. Both are pinned exactly in `apps/web/package.json` (`cf` 1.1.0,
+`wrangler` 4.174.0), with `miniflare` 5.20261210.0. Bump them together, and
 check the pair with `cf-wrangler build && cf deploy --prebuilt --dry-run`,
 which runs the checks without uploading.
 
@@ -66,8 +64,7 @@ proves that state with `scripts/desktop/preview-availability.ts`, which applies 
 same rules as `previewEnv`:
 
 - **Unavailable, no isolated resources** (none of the seven `ADEA_PREVIEW_*`
-  variables is set). The job builds the Worker, runs the config and
-  availability tests, and asserts that the preview build is refused with the
+  variables is set). The job builds the Worker and asserts that the preview build is refused with the
   guard message. No Cloudflare credential is present in the job.
 - **Configured or invalid** (any `ADEA_PREVIEW_*` value is set). The job fails:
   a partial, production-valued or non-preview selection fails
@@ -78,7 +75,8 @@ same rules as `previewEnv`:
 
 The job runs only in merge requests that change the Cloudflare configuration,
 the guard's scripts, `package.json` or `bun.lock` (its `rules: changes` list).
-The Worker build and the two test files also run in `build` and `unit`.
+The Worker build also runs in `build`. The config and availability tests run in
+`cloudflare-preview-tests`, outside merge request pipelines.
 
 The production `wrangler.jsonc` keeps `main` pointed at the source entry
 (`src/start/worker.ts`) because the Cloudflare Vite plugin requires that file
@@ -160,9 +158,9 @@ send through another provider.
 
 ## Request handling and caching
 
-- **Root document** (`/`) is rendered per request behind the entry policy in
-  `src/start/worker.ts`. Unsigned visitors on an allowlisted deployment get a
-  307 to `/auth/sign-in`; denied accounts render the early-access notice.
+- **Pages** pass the entry policy in `src/start/worker.ts` on every request.
+  Signed-out visitors get a 307 to `/auth/sign-in`; accounts an allowlist denies
+  get the early-access notice. See [Octy at octy.ink](#octy-at-octyink).
 - **API routes** under `/api/*` always execute the Worker
   (`assets.run_worker_first`), so authorization runs on every call.
 - **Static assets** (`/start-assets/*`, `/assets/*`, `/icon.svg`, `/favicon.ico`,
@@ -210,7 +208,7 @@ plain checkouts build and test with zero setup.
 ## Release attribution (telemetry)
 
 `scripts/build/build-cloudflare.ts` stamps `DEPLOY_GIT_COMMIT_SHA` (plus the
-`NEXT_PUBLIC_` twin the client bundle reads) from `git rev-parse HEAD`, so scene
+`ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA` twin the client bundle reads) from `git rev-parse HEAD`, so scene
 telemetry keeps release labels without a hosting provider. An explicit
 `DEPLOY_GIT_COMMIT_SHA` in the build environment always wins; Workers Builds
 previews therefore report their own commit automatically. Navigation telemetry
@@ -237,14 +235,11 @@ The owner-approved browser trust list remains
 `AUTH_TRUSTED_ORIGINS=https://octy.ink,https://adea.dev`; this cutover does not
 change that trust surface. Desktop auth uses its separate loopback-origin policy.
 
-Both deploy configurations keep the live `octy.ink` custom domain,
-`workers_dev: false` / `workersDev: false`, and preview URLs enabled behind
-account Access. The account has both an all-preview application and an
-`octy-web - Cloudflare Workers` Access application targeting the product Worker.
-Anonymous product requests can therefore redirect to Access before reaching app
-auth. Preserve that gate during deployment; an anonymous redirect is not proof of
-a broken credential or a successful app login.
-No new hostname, route, Access policy or desktop permission is introduced.
+Both deploy configurations declare the `octy.ink` and `guest.octy.ink` custom
+domains, `workers_dev: false` / `workersDev: false`, and preview URLs enabled
+behind account Access. `guest.octy.ink` is the cookieless origin for guest
+conversation links. Access does not cover the product domains: an anonymous
+request to `octy.ink` reaches the Worker, which redirects it to `/auth/sign-in`.
 The pinned cf CLI normalizes live domain/send-email metadata for strict deploy
 comparison. Strict comparison remains enabled; inspect and authorize actual
 configuration changes rather than suppressing its warnings.
@@ -256,19 +251,17 @@ required inventory, tests and credential retirement evidence.
 
 ## Deliberate gaps / follow-ups
 
-- Cloudflare Access does not gate this Worker (see "Exposure and access
-  controls" above). `AUTH_TRUSTED_ORIGINS` lists the browser-auth origins the
+- `AUTH_TRUSTED_ORIGINS` lists the browser-auth origins the
   product accepts: `octy.ink`, plus `adea.dev` (retained by the owner).
-- The desktop workspace boundary trusts exactly `http://127.0.0.1:4789` (the
-  Electrobun shell's page origin) plus the fixed development origin
+- The desktop workspace boundary trusts `http://127.0.0.1:4789` (the
+  Electrobun shell's page origin) plus the fixed development origins
+  `http://127.0.0.1:1420` and `http://127.0.0.1:4799`
   (`src/server/desktop-workspace.ts`). If the Worker environment defines
   `DESKTOP_AUTH_TRUSTED_ORIGINS`, it must include
   `http://127.0.0.1:4789`; validation rejects non-HTTP origins.
-- No `next/image` usage existed; the workspace uses plain `<img>` elements, so
-  no Cloudflare Images loader configuration is needed.
-- Pull-request CI no longer creates a preview external provider branch. The Database Proof
-  jobs in `.gitlab-ci.yml` (`db-proof-*`) prove a disposable PostgreSQL
-  service with TLS on the loopback interface in every ready merge request.
+- The Database Proof jobs in `.gitlab-ci.yml` (`db-proof-*`) prove a disposable PostgreSQL
+  service with TLS on the loopback interface. They run in qualification,
+  scheduled and manual pipelines, not in merge request pipelines.
 
 ## Request work and local efficiency qualification
 
@@ -335,9 +328,8 @@ deploy. The Worker then serves every request itself.
 
 `octy.ink` serves Octy only. Every page needs a signed-in account (and the
 allowlist, when one is configured): a signed-out visitor to any path that is
-not open is sent to `/auth/sign-in`, never to a 404. The root opens `/today`.
-Open paths are `/auth/*`, `/invite`, `/api/*` (each route answers for itself),
-framework `/_*` endpoints and files. The browser workspace document is gone
-from the deployed site; only local development keeps it at `/`, for the
-browser tests. The policy lives in `src/start/http-policy.ts`
+not open is sent to `/auth/sign-in`, never to a 404. The root opens `/home`.
+Open paths are `/auth/*`, `/invite`, `/guest`, `/api/*` (each route answers for
+itself), framework `/_*` endpoints, `/.*` paths and files. Only local development
+renders the browser workspace at `/`, for the browser tests. The policy lives in `src/start/http-policy.ts`
 (`documentGate`).

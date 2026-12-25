@@ -148,6 +148,8 @@ export function applyAddressedTurnReplay(
 }
 
 export type AddressedTurnReplay = Readonly<{
+  /** Every page said its turns are only ever added to, so the next read may start behind settled ones. */
+  appendOnly?: boolean
   /** Always the audience epoch the read ran under, so a read from a replaced audience is discarded. */
   conversationAudienceEpoch: number
   /** False when the read was capped or the order of mid-read arrivals needs a fresh replay. */
@@ -185,25 +187,47 @@ export function isAddressedTurnAccessLost(error: unknown): boolean {
   return status === 401 || status === 403 || status === 404
 }
 
-/** Reads every page of the channel's turns in committed order, from the start. */
+/**
+ * The held turns the next read need not ask for again: those before the first one that can still
+ * change (it is live, or its answer has not been named yet), in a list that is only ever added to.
+ * With nothing live the whole list is read, as after an event.
+ */
+export function settledTurnsBefore(
+  held: AddressedTurnReplay | undefined
+): readonly ApiAddressedTurn[] {
+  if (!held?.appendOnly || !held.complete || !held.turns.some(isLiveAddressedTurn)) return []
+  const open = held.turns.findIndex(
+    (turn) =>
+      isLiveAddressedTurn(turn) || (turn.state === 'responded' && turn.responseMessageId === null)
+  )
+  return held.turns.slice(0, open)
+}
+
+/** Reads the channel's turns in committed order: every page from the start, or behind `settled`. */
 export async function replayAddressedTurns(
   client: Pick<AgentHqApiClient, 'listAddressedTurns'>,
   workspaceId: string,
   channelId: string,
-  options: Readonly<{ heldAtStart?: readonly string[]; pageCap?: number; pageSize?: number }> = {}
-): Promise<Pick<AddressedTurnReplay, 'complete' | 'heldAtStart' | 'turns'>> {
+  options: Readonly<{
+    heldAtStart?: readonly string[]
+    pageCap?: number
+    pageSize?: number
+    settled?: readonly ApiAddressedTurn[]
+  }> = {}
+): Promise<Pick<AddressedTurnReplay, 'appendOnly' | 'complete' | 'heldAtStart' | 'turns'>> {
   const heldAtStart = options.heldAtStart ?? []
   const pageCap = options.pageCap ?? ADDRESSED_TURN_REPLAY_PAGE_CAP
   const limit = options.pageSize ?? ADDRESSED_TURN_PAGE_SIZE
-  const turns: ApiAddressedTurn[] = []
-  let after: string | undefined
+  const turns: ApiAddressedTurn[] = [...(options.settled ?? [])]
+  let after = turns.at(-1)?.id
   for (let page = 0; page < pageCap; page += 1) {
     const result = await client.listAddressedTurns(workspaceId, channelId, {
       ...(after ? { after } : {}),
       limit,
     })
     turns.push(...result.turns)
-    if (result.nextAfter === null) return { complete: true, heldAtStart, turns }
+    if (result.nextAfter === null)
+      return { appendOnly: result.appendOnly, complete: true, heldAtStart, turns }
     // A cursor that does not advance would loop forever; treat it as an unfinished read.
     if (result.nextAfter === after) return { complete: false, heldAtStart, turns }
     after = result.nextAfter
@@ -250,6 +274,7 @@ export function foldAddressedTurnCache(
     times.add(arrival.createdAt)
   }
   return {
+    appendOnly: incoming.appendOnly,
     complete: incoming.complete && !ambiguousOrder,
     conversationAudienceEpoch: incoming.conversationAudienceEpoch,
     heldAtStart: incoming.heldAtStart,
@@ -274,13 +299,13 @@ export const addressedTurnQueryOptions = {
       const held = queryClient.getQueryData<AddressedTurnCache>(
         addressedTurnQueryKeys.list(workspaceId!, channelId!)
       )
-      const heldAtStart =
-        held?.conversationAudienceEpoch === conversationAudienceEpoch
-          ? held.turns.map(({ causalId }) => causalId)
-          : []
+      const current =
+        held?.conversationAudienceEpoch === conversationAudienceEpoch ? held : undefined
+      const heldAtStart = current?.turns.map(({ causalId }) => causalId) ?? []
       try {
         const replay = await replayAddressedTurns(client, workspaceId!, channelId!, {
           heldAtStart,
+          settled: settledTurnsBefore(current),
         })
         return { ...replay, conversationAudienceEpoch, readSeq }
       } catch (error) {
@@ -329,6 +354,7 @@ export function foldTurnIntoReplay(
   const ambiguousOrder =
     !alreadyListed && current?.turns.some((entry) => entry.createdAt === turn.createdAt)
   return {
+    appendOnly: current?.appendOnly,
     complete: (current?.complete ?? false) && !ambiguousOrder,
     conversationAudienceEpoch: audienceEpoch,
     heldAtStart: current?.heldAtStart ?? [],

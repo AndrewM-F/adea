@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '8e2a5a65a460cef9db9828c12894f94ed0aba6b11535fd74cc424cc0be6b3e96'
+export const SOURCE_SHA256 = 'c0c01ae720aa4700bef1517730ba613199e258533d045ae119ca579d5c763fe2'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -41,7 +41,10 @@ export function acceptanceEntryFrom(source: string): string {
         reason: UNAVAILABLE_CREDENTIAL_STORE_REASON,
         problem: null,
       }
-    : await resolveBootCredentialStore({ runtimeVersion: Bun.version })`,
+    : await resolveBootCredentialStore({
+        runtimeVersion: Bun.version,
+        namedSecretServices: [APP_SECRETS_SERVICE, APP_SOURCE_TOKEN_SERVICE],
+      })`,
     "const bootCredentialStore = { store: acceptancePorts.vault, degraded: true, reason: 'the OS credential store is unavailable', problem: null }"
   )
   // Sign-in and pasted usage keys stay in memory: acceptance never reads or writes the OS keyring.

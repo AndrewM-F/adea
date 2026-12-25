@@ -214,6 +214,7 @@ describe('host calls', () => {
     const host = createAppHost({
       app: { id: 'example.notes', name: 'Notes' },
       granted: (permission) => grants.has(permission),
+      active: () => false,
       project: () => project,
       notify: (notice) => {
         calls.push(notice.title)
@@ -240,6 +241,21 @@ describe('host calls', () => {
     expect(await host.clipboard.readText()).toBe('clipboard contents')
     await host.clipboard.writeText('Copied')
     expect(calls).toEqual(['Visible', 'Copied'])
+  })
+
+  test("an app's toasts show while its view is on screen, without the notifications grant", () => {
+    let active = true
+    const shown: string[] = []
+    const host = createAppHost({
+      app: { id: 'example.notes', name: 'Notes' },
+      granted: () => false,
+      active: () => active,
+      notify: (notice) => void shown.push(notice.title),
+    })
+    host.notify({ title: "Couldn't save", tone: 'error' })
+    active = false
+    host.notify({ title: 'From the background' })
+    expect(shown).toEqual(["Couldn't save"])
   })
 
   test('sidecarFetch waits for the sidecar, then calls its port with its token', async () => {

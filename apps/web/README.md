@@ -40,5 +40,5 @@ usable on a fresh profile and after saving notification or dictation preferences
 - [TanStack Start host](start/README.md): the Worker entry, routes and build.
 - [Validation](start/VALIDATION.md): the checks to run before a change.
 - [Cloudflare deploy guide](CLOUDFLARE.md)
-- [Hosted Agent Sim](../../docs/guides/hosted-agent-sim.md): the optional Sim surface. Its
-  production launch stays closed until an entitlement authority is approved.
+- [Hosted Agent Sim](../../docs/guides/hosted-agent-sim.md): the optional Sim surface. In
+  production it launches only for workspaces on the Sim allowlist.

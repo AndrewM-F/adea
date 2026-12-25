@@ -1,17 +1,11 @@
 # Fresh-account acceptance harness
 
 This opt-in harness covers fresh-account web and desktop authentication without
-importing legacy identities, passwords or sessions. It adds no default-suite,
-deployment or workflow changes.
-
-This branch integrates current `origin/main` (`52071913442a47810dd1092c6cc65dde3669b6b9`),
-which contains the merged direct/pooled PostgreSQL qualification #1465 (reviewed PR head
-`417f01d0058a4eae7799459cd7ef6b23c2ea60aa`, squash commit
-`52071913442a47810dd1092c6cc65dde3669b6b9`) and the merged self-hosted Better Auth boundary
-#1466 (`c32221e4a6eced7e7dbd9e9e58b380ca3396d7a5`). Its `packages/auth/src` is byte-identical
-to the previously reviewed #1466 head `04ed9e20f2cca9bcdb3fe62361e5ca2168ebee6b`, so both
-memory journeys and the PostgreSQL fixture use the integrated in-repository baseline with no
-source override. The disposable PostgreSQL lane is now unblocked; its result is recorded below.
+importing legacy identities, passwords or sessions. In GitLab CI the
+`db-proof-fresh-account` job runs its PostgreSQL lane against the job's own
+PostgreSQL service and gates the receipt with `scripts/ci/ci-fresh-account-acceptance.ts`.
+The built Worker is qualified separately by `db-proof-built-worker`, which runs
+`scripts/checks/auth/built-worker-desktop-auth-cli.ts`.
 
 | Boundary                                                                                                            | Executable evidence                                                                                | Result                                          |
 | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -28,19 +22,19 @@ source override. The disposable PostgreSQL lane is now unblocked; its result is 
 | Saved desktop credential fails refresh/revoke after logout                                                          | desktop-origin-revocation.test.ts                                                                  | Passed                                          |
 | Desktop response no-store, no hostile CORS reflection, no credential URLs                                           | desktop-origin-revocation.test.ts                                                                  | Passed                                          |
 | PKCE callback state/nonce binding, attempt and server-code expiry, replay and credential-carrying callbacks refused | desktop-origin-revocation.test.ts, shared desktop.ts callback boundary and broker code TTL         | Passed                                          |
-| Provider/app schema creation, replay, runtime DML and DDL denial                                                    | fixture.ts and auth-lifecycle.ts; disposable loopback PostgreSQL 18                                | Passed; 59 migrations, verification required    |
+| Provider/app schema creation, replay, runtime DML and DDL denial                                                    | fixture.ts and auth-lifecycle.ts; disposable loopback PostgreSQL 18                                | Passed; every journal migration applied         |
 | A fresh provider identity maps to exactly one application user, and a second identity stays separate                | desktop-principal-lifecycle.ts; the production principal resolution over the production database   | Passed; better-auth subject to one app user     |
 | Repeated and concurrent provisioning of one identity is idempotent, and leaves one mapping                          | desktop-principal-lifecycle.ts; the production identity functions and the production join          | Passed; concurrent inserts converge on one user |
 | The three fresh identities are distinct, and the measured account and user deltas leave no orphan user              | desktop-principal-lifecycle.ts; the measured provider accounts, application users and orphan users | Passed; 3 accounts, 3 users, 0 orphans          |
 | The desktop PKCE exchange persists the mapped identity, and refuses a hostile origin, a wrong verifier and a replay | desktop-principal-lifecycle.ts; the production brokers, stores and the exchange request parser     | Passed; one session, three refusals             |
 | A refresh invalidates the predecessor credential and a logout revokes the persisted credential                      | desktop-principal-lifecycle.ts; the production desktop session service over the production store   | Passed                                          |
-| Actual web route registration of the desktop authorize and exchange paths in the built Worker                       | Not exercised here; the routes bind the framework request scope and the hosted provider adapter    | Pending a later dependency                      |
+| Actual web route registration of the desktop authorize and exchange paths in the built Worker                       | built-worker-desktop-auth.ts over the built Worker                                                 | Not this lane; the db-proof-built-worker job    |
 | Native vault and OS callback storage                                                                                | Not exercised by these compositions                                                                | Pending owner qualification                     |
 | Hosted strict TLS, Hyperdrive/cache behavior, production delivery                                                   | Not exercised by plaintext-free memory tests                                                       | Pending owner qualification                     |
 
 ## Memory qualification and ordinary discovery
 
-Dedicated command against the integrated baseline (no source override):
+Dedicated command:
 
 ```sh
 node scripts/database/fresh-postgres-acceptance/run.ts --memory
@@ -50,20 +44,20 @@ The memory runner checks source prerequisites before executing tests, provides a
 clean child environment, enables the explicit acceptance flag, and requires both
 journeys to execute. Missing prerequisites, failures or skipped journeys fail the
 explicit command; they never produce a pass receipt. It never imports provisioning.
-`--memory --preflight` passes source prerequisites on the integrated branch and
+`--memory --preflight` checks source prerequisites and
 starts no tests or database.
 
 Ordinary test discovery without `FRESH_AUTH_ACCEPTANCE=1` records these two journeys
 as named **dedicated opt-in skips**; they are not acceptance evidence. A focused
-ordinary-discovery check produced 0 passed, 2 skipped, 0 failed. The configured root
-coverage lane selects `scripts/*.test.ts`, so these nested acceptance files do not
-enter that lane. No CI/workflow applicability is changed. The always-runnable policy
+ordinary-discovery check of the two files reports them as skipped, not passed. The root
+`test:coverage` lane names only the three `fresh-postgres-acceptance-*.test.ts` files
+from this folder, so the memory journeys do not enter it. The policy
 tests cover the fail-closed entry and environment gates, including a synthetic gate
 that refuses a pass receipt for an incomplete or skipped memory run.
 
 These are synthetic journeys, not end-to-end browser/native/deployment or
 PostgreSQL receipts. Run them on the candidate toolchain and record fresh results.
-Verification replay is deliberately not asserted single-use: Better Auth 1.6.23
+Verification replay is deliberately not asserted single-use: Better Auth
 accepts already-verified mailbox replay. Desktop grant lifetime is separate from
 browser provider-session lifetime.
 
@@ -76,22 +70,17 @@ node --test scripts/database/fresh-postgres-acceptance/policy.test.ts
 node scripts/database/fresh-postgres-acceptance/run.ts --preflight
 ```
 
-The eleven policy tests run without dependencies or a database. Preflight checks source
-and manifest prerequisites and exits before importing the provisioner. On the integrated
-baseline the fresh-schema preflight passes its source/manifest prerequisites and stops
-before Docker/provisioning. The source override is for memory tests only and is never used to
-construct an unreviewed app/auth integration baseline; the memory lane no longer needs it.
+The policy tests need a frozen install but no database. Preflight checks source
+and manifest prerequisites and exits before Docker or the provisioner. The source
+override (`FRESH_AUTH_SOURCE_ROOT`) is for memory tests only.
 
-The reviewed combined baseline includes #1465's squash commit
-`52071913442a47810dd1092c6cc65dde3669b6b9`. After a frozen install, the isolated PostgreSQL
-lane ran through the Fleet heavy wrapper and emitted this receipt:
+After a frozen install and the two package builds below, run the isolated PostgreSQL lane:
 
 ```sh
-python3 "$FLEET_HEAVY" -- node scripts/database/fresh-postgres-acceptance/run.ts
+node scripts/database/fresh-postgres-acceptance/run.ts
 ```
 
-`FLEET_HEAVY` names the existing Fleet heavy-job scheduler. The runner accepts no
-external database target. Before importing the provisioner, it reads Docker context
+The runner accepts no external database target. Outside CI, before importing the provisioner, it reads Docker context
 metadata, rejects configured remote endpoints/TLS overrides, and pins its process to
 a validated local unix/npipe socket through cleanup and exit handlers. It never
 changes the caller environment or persistent Docker context. These guards are
@@ -103,8 +92,11 @@ the journal, checks empty product identity/workspace tables, initializes the sep
 `packages/auth/src/schema-init.ts` (apply, then a no-op replay), then exercises provider DML through
 the runtime role. It checks runtime schema DDL denial and the full auth lifecycle.
 
-The completed local receipt was
-`{"status":"passed","migrations":59,"verificationRequired":true,"desktopPrincipal":{"accounts":3,"exchanges":1,"mappedUsers":3,"orphanUsers":0,"provider":"better-auth","refused":{"origin":1,"pkce":1,"replay":1}}}`.
+The receipt is one JSON line with `status`, `migrations`, `verificationRequired`, `evidence`,
+`proofKind` (`fresh-schema-acceptance`), `postgres` (`disposable-instance`), the `checkout` and
+`module` provenance, and the measured `desktopPrincipal` counts. `migrations` must equal the
+number of entries in the migration journal.
+
 The child receives only PATH/TMPDIR/LANG and fixture-owned database variables; Bun
 automatic environment-file loading is disabled. No inherited auth/database/mail/PG
 routing settings enter the child. Cleanup closes handles and drops the exact scratch
@@ -141,10 +133,6 @@ The lane runs the phase twice, in two scratch databases: once through the
 fixture, whose receipt carries the measured counts, and once through the focused
 journey.
 
-```sh
-python3 "$FLEET_HEAVY" -- node scripts/database/fresh-postgres-acceptance/run.ts
-```
-
 The counts in the receipt are measured, never assumed. The phase measures the
 provider accounts, the application users and the application users that carry no
 provider identity before and after it runs, and it requires one account and one
@@ -178,18 +166,8 @@ bun run --cwd packages/types build && bun run --cwd packages/auth build
 
 ## What this phase does not prove
 
-- **The built Worker route registration.** The desktop authorize and exchange
-  routes bind the framework request scope and, for the authorize route, the
-  hosted provider adapter. This phase exercises the request path the exchange
-  route composes, not a Worker that registers it. That is a later dependency.
-- **The joined delivery qualification.** It stays blocked until the active
-  server-only delivery work merges. The pending head at the time of writing is
-  `4cc6195b2443affe47bcf56032928006fe24fe22` (PR #1478, `claude/auth-delivery-r2`,
-  open, draft, auto-merge off). The joined qualification must record the exact
-  joined head it ran against; the head above is the dependency, not a joined
-  result.
+- **The built Worker route registration.** This phase exercises the request path
+  the exchange route composes, not a Worker that registers it. The
+  `db-proof-built-worker` job covers that.
 - **Native vault and OS callback storage, hosted strict TLS, Hyperdrive and
   production delivery.** These stay with their own owners.
-
-The only new files are in `scripts/database/fresh-postgres-acceptance/`. Existing auth, DB,
-web and desktop implementations, fixtures, manifests, locks and workflows are unchanged.

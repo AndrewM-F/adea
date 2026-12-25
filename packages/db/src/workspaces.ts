@@ -610,8 +610,8 @@ export async function listWorkspacesForUser(
   principal: UserPrincipalRef
 ): Promise<WorkspaceSummary[]> {
   const rows = await workspacesForUser(database, principal)
-  return rows.map(({ sortOrder, workspace }) =>
-    workspaceSummary(workspace, sortOrder, principal.userId)
+  return rows.map(({ role, sortOrder, workspace }) =>
+    workspaceSummary(workspace, sortOrder, principal.userId, role)
   )
 }
 

@@ -10,7 +10,12 @@ import {
   memoryStorage,
   regionLoader,
 } from '../../src/frame-client'
-import { answerFrameCall, frameAppDefinition, frameCallHandlers } from '../../src/frame-host'
+import {
+  FRAME_LOCAL_STORAGE_KEY,
+  answerFrameCall,
+  frameAppDefinition,
+  frameCallHandlers,
+} from '../../src/frame-host'
 import {
   FRAME_BOOT_MESSAGE,
   FRAME_PROTOCOL,
@@ -18,6 +23,7 @@ import {
   checkDescriptor,
   type FrameInit,
   type FrameState,
+  type FrameStorageChanges,
   type FrameToWindow,
 } from '../../src/frame-protocol'
 import { createAppHost, type AppHost } from '../../src/host'
@@ -272,18 +278,126 @@ describe('frame descriptors', () => {
   })
 })
 
+/** A window host whose storage takes a turn to answer, as the desktop's does. */
+function storing(stored: Map<string, unknown>, broken = false) {
+  return createAppHost({
+    app: { id: 'dev.example.notes', name: 'Notes' },
+    storage: {
+      get: async (key) => {
+        await Promise.resolve()
+        if (broken) throw new Error('storage is not answering')
+        return stored.get(key)
+      },
+      set: async (key, value) => {
+        await Promise.resolve()
+        stored.set(key, value)
+      },
+      delete: async (key) => void stored.delete(key),
+    },
+  })
+}
+
+test('an app that asks to stay open while hidden does so in its frame too', () => {
+  const kept = checkDescriptor(
+    structuredClone(describeApp(app({ keepMounted: true }))),
+    'dev.example.notes'
+  )
+  const source = {
+    id: 'dev.example.notes',
+    name: 'Notes',
+    frameUrl: '/__apps/dev.example.notes/1.0.0/__frame',
+    moduleUrl: '/__apps/dev.example.notes/1.0.0/app/main.js',
+    base: '/__apps/dev.example.notes/1.0.0/',
+    sdk: 1,
+    grants: [],
+    runtime: '/assets/frame-client.js',
+  }
+  expect(frameAppDefinition(kept, source).keepMounted).toBe(true)
+  const plain = checkDescriptor(structuredClone(describeApp(app())), 'dev.example.notes')
+  expect(frameAppDefinition(plain, source).keepMounted).toBeUndefined()
+})
+
+describe("an app's localStorage", () => {
+  test("one frame's change keeps what the app's other frames wrote", async () => {
+    const stored = new Map<string, unknown>([[FRAME_LOCAL_STORAGE_KEY, { kept: 'k', gone: 'g' }]])
+    const host = storing(stored)
+    const main = frameCallHandlers(host, () => {})
+    const sidebar = frameCallHandlers(host, () => {})
+    await Promise.all([
+      main.localStorageSave({ range: 'week' }),
+      sidebar.localStorageSave({ folder: 'inbox' }),
+      main.localStorageSave({ gone: null }),
+      sidebar.localStorageSave({ folder: 'sent' }),
+    ])
+    expect(stored.get(FRAME_LOCAL_STORAGE_KEY)).toEqual({
+      kept: 'k',
+      range: 'week',
+      folder: 'sent',
+    })
+  })
+
+  test('a store that cannot be read is not written over', async () => {
+    const stored = new Map<string, unknown>([[FRAME_LOCAL_STORAGE_KEY, { kept: 'k' }]])
+    const { localStorageSave } = frameCallHandlers(storing(stored, true), () => {})
+    await expect(localStorageSave({ range: 'week' }) as Promise<void>).rejects.toThrow()
+    expect(stored.get(FRAME_LOCAL_STORAGE_KEY)).toEqual({ kept: 'k' })
+  })
+})
+
+describe('requests to the sidecar from a frame', () => {
+  test('a request the app gives up ends in the frame and in the window', async () => {
+    const asked = Promise.withResolvers<AbortSignal>()
+    const windowHost = createAppHost({
+      app: { id: 'dev.example.notes', name: 'Notes' },
+      sidecarFetch: (_path, request) => {
+        asked.resolve(request!.signal!)
+        return new Promise<Response>(() => {})
+      },
+    })
+    const { frame, close } = bridged(windowHost, [])
+    const controller = new AbortController()
+    const answer = frame.sidecarFetch('/slow', { signal: controller.signal })
+    const signal = await asked.promise
+    const ended = new Promise((resolve) => signal.addEventListener('abort', resolve))
+    controller.abort(new Error('timed out'))
+    await expect(answer).rejects.toThrow('timed out')
+    await ended
+    close()
+  })
+
+  test('a form keeps its content type, or the sidecar cannot read it', async () => {
+    let name: unknown
+    const windowHost = createAppHost({
+      app: { id: 'dev.example.notes', name: 'Notes' },
+      sidecarFetch: async (_path, request) => {
+        name = (await new Response(request!.body, { headers: request!.headers }).formData()).get(
+          'name'
+        )
+        return new Response('ok')
+      },
+    })
+    const { frame, close } = bridged(windowHost, [])
+    const body = new FormData()
+    body.set('name', 'Ada')
+    expect((await frame.sidecarFetch('/form', { method: 'POST', body })).status).toBe(200)
+    expect(name).toBe('Ada')
+    close()
+  })
+})
+
 describe('frame shims', () => {
   test('memory storage behaves like Storage and reports changes', () => {
-    const saved: Record<string, string>[] = []
-    const storage = memoryStorage({ a: '1' }, (values) => void saved.push({ ...values }))
+    const saved: FrameStorageChanges[] = []
+    const storage = memoryStorage({ a: '1' }, (changes) => void saved.push(changes))
     expect(storage.getItem('a')).toBe('1')
+    storage.setItem('b', '2')
     storage.setItem('b', '2')
     expect(storage.length).toBe(2)
     storage.removeItem('a')
     expect(storage.key(0)).toBe('b')
     storage.clear()
     expect(storage.length).toBe(0)
-    expect(saved).toEqual([{ a: '1', b: '2' }, { b: '2' }, {}])
+    expect(saved).toEqual([{ b: '2' }, { a: null }, { b: null }])
   })
 
   test('a data: URL download is read without fetching it', async () => {
