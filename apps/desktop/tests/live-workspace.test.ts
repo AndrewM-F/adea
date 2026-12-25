@@ -1,5 +1,15 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  createSourceChanges,
+  endProcessTrees,
+  type WindowsProcess,
+  windowsProcesses,
+} from '../scripts/live-workspace.ts'
+import { isDurableHerdrProcess } from '../scripts/live-preflight.ts'
 const { createLiveWorkspaceLifecycle: create } = await import('../scripts/live-workspace.ts')
 function fixture(overrides = {}) {
   const events = []
@@ -264,4 +274,95 @@ test('retired child from a captured snapshot never signals a reused group id', a
   assert.equal(drain(retired), first)
   await first
   assert.equal(calls, 0)
+})
+test('a file that was only read is no edit (adea#521)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'adea-live-source-'))
+  try {
+    mkdirSync(join(root, 'sub'))
+    const file = join('sub', 'a.ts')
+    writeFileSync(join(root, file), 'one')
+    const written = new Date(1_790_000_000_000)
+    utimesSync(join(root, file), written, written)
+    const isEdit = createSourceChanges(root)
+    // Windows reports a new access time as a change, of the file and of its folder.
+    utimesSync(join(root, file), new Date(), written)
+    assert.equal(isEdit(file), false)
+    assert.equal(isEdit('sub'), false)
+    writeFileSync(join(root, file), 'other')
+    assert.equal(isEdit(file), true)
+    assert.equal(isEdit(file), false)
+    writeFileSync(join(root, 'new.ts'), '')
+    assert.equal(isEdit('new.ts'), true)
+    rmSync(join(root, file))
+    assert.equal(isEdit(file), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+const row = (pid: number, ppid: number, startedAt: number, command = 'x'): WindowsProcess => ({
+  pid,
+  ppid,
+  startedAt,
+  command,
+})
+/** Ends `roots` among `rows`; ending one ends no other, as on Windows. */
+function ended(rows: WindowsProcess[], roots: { pid: number; startedAt: number }[]) {
+  const alive = new Map(rows.map((entry) => [entry.pid, entry]))
+  endProcessTrees(roots, {
+    processes: () => [...alive.values()],
+    keep: isDurableHerdrProcess,
+    kill: (pid) => alive.delete(pid),
+  })
+  return [...alive.keys()]
+}
+test('Windows: ends a whole tree, not the Herdr Core with the terminals (adea#521)', () => {
+  const rows = [
+    row(10, 1, 1_005, 'bun run desktop:live'),
+    row(12, 11, 1_020, 'node vite.js'),
+    row(11, 10, 1_010, 'vite.exe'),
+    row(20, 1, 1_005, 'bunx electrobun dev'),
+    row(21, 20, 1_010, 'herdr-core.exe connect'),
+    row(22, 21, 1_011, '"C:\\my data\\herdr-core.exe" serve'),
+    row(23, 22, 1_012, 'herdr-core.exe hold a'),
+    row(24, 23, 1_013, 'cmd.exe'),
+    row(30, 1, 900),
+  ]
+  const roots = [
+    { pid: 10, startedAt: 1_000 },
+    { pid: 20, startedAt: 1_000 },
+  ]
+  assert.deepEqual(ended(rows, roots), [22, 23, 24, 30])
+})
+test('Windows: finds what an ended child left, and leaves programs that reuse an id', () => {
+  const rows = [
+    // Started by an earlier program that had the child's id.
+    row(12, 10, 500),
+    row(11, 10, 1_010),
+    // Has the id of the child, which ended long ago.
+    row(10, 1, 90_000),
+    row(14, 10, 90_010),
+    row(13, 12, 1_020),
+  ]
+  assert.deepEqual(ended(rows, [{ pid: 10, startedAt: 1_000 }]), [12, 10, 14, 13])
+})
+test('Windows: a tree that does not end is an error', () => {
+  assert.throws(
+    () =>
+      endProcessTrees([{ pid: 10, startedAt: 1_000 }], {
+        processes: () => [row(10, 1, 1_001)],
+        keep: isDurableHerdrProcess,
+        kill: () => {
+          throw Object.assign(new Error('denied'), { code: 'EPERM' })
+        },
+      }),
+    /did not end/
+  )
+})
+test('Windows: reads the processes, one a line, also without a command line', () => {
+  const output = '4 0 1000 \r\n10 4 1005 "C:\\a b\\bun.exe" run  x\r\n\r\n'
+  assert.deepEqual(
+    windowsProcesses(() => ({ status: 0, output }), '/'),
+    [row(4, 0, 1_000, ''), row(10, 4, 1_005, '"C:\\a b\\bun.exe" run  x')]
+  )
+  assert.throws(() => windowsProcesses(() => ({ status: null, output: '' }), '/'), /could not/)
 })

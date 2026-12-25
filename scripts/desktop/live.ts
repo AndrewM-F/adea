@@ -51,9 +51,18 @@ import {
   type LiveRunResult,
   createLiveWorkspaceLifecycle,
   createGroupDrainer,
+  createSourceChanges,
+  endProcessTrees,
   restartLiveShell,
+  type StartedProcess,
+  windowsProcesses,
 } from './live-workspace.ts'
-import { bundlePids, changedFileProblems, runPreflightEffect } from './live-preflight.ts'
+import {
+  bundlePids,
+  changedFileProblems,
+  isDurableHerdrProcess,
+  runPreflightEffect,
+} from './live-preflight.ts'
 import {
   createPiHostRestart,
   isPinnedPiHostOverride,
@@ -346,8 +355,26 @@ function startSupervisor({
   shellPort,
   dropPiHostOverride,
 }: SupervisorOptions) {
+  const windows = process.platform === 'win32'
   const groups = new Set<ChildProcess>()
-  const drainGroup = createGroupDrainer(groups)
+  const startTimes = new WeakMap<ChildProcess, number>()
+  /** Windows: ends these children and what they started, but no Herdr Core that holds terminals. */
+  const endTrees = (children: readonly ChildProcess[]) => {
+    const roots = children.flatMap((child): StartedProcess[] =>
+      child.pid ? [{ pid: child.pid, startedAt: startTimes.get(child) ?? 0 }] : []
+    )
+    endProcessTrees(roots, {
+      processes: () => windowsProcesses(runSync, repositoryRoot),
+      keep: isDurableHerdrProcess,
+    })
+  }
+  const drainPosixGroup = createGroupDrainer(groups)
+  const drainGroup = async (child: ChildProcess): Promise<void> => {
+    if (!windows) return drainPosixGroup(child)
+    if (!groups.has(child)) return
+    endTrees([child])
+    groups.delete(child)
+  }
   // Each child leads its own process group, so stopping it also stops what it
   // started (Electrobun's launcher and the app it runs).
   function start(
@@ -355,11 +382,14 @@ function startSupervisor({
     args: readonly string[],
     options: { cwd?: string; env?: Readonly<Record<string, string | undefined>> }
   ): ChildProcess {
+    const startedAt = Date.now()
     const child = spawn(command, args, { stdio: 'inherit', detached: true, ...options })
+    startTimes.set(child, startedAt)
     if (child.pid) groups.add(child)
     child.on('error', () => shutdown(1))
     child.on('exit', () => {
-      if (!child.pid) return
+      // On Windows every group reads as gone; the drain looks for what the child left.
+      if (!child.pid || windows) return
       try {
         process.kill(-child.pid, 0)
       } catch (error) {
@@ -378,6 +408,12 @@ function startSupervisor({
     run: runSync,
     stopChildren: async () => {
       shellWatcher?.close()
+      if (windows) {
+        // One look at the running processes serves all children; what fails here is tried on exit.
+        endTrees([...groups])
+        groups.clear()
+        return
+      }
       // A group that will not drain is not an error on its own: the exit reap takes whatever is
       // left, so the log does not cry "shutdown failed" for a shutdown that cleaned up after itself.
       await Promise.all(
@@ -546,7 +582,10 @@ function startSupervisor({
   // Shell (main process) edits cannot hot-reload; restart the shell on change unless `dev.pull`
   // is actively fast-forwarding and installing dependencies (in which case `dev.pull` triggers
   // the exact restart once install + dep build finish).
-  shellWatcher = watch(join(shellRoot, 'src'), { recursive: true }, (_event, filename) => {
+  const shellSource = join(shellRoot, 'src')
+  const isEdit = createSourceChanges(shellSource)
+  shellWatcher = watch(shellSource, { recursive: true }, (_event, filename) => {
+    if (filename !== null && !isEdit(filename)) return
     if (isPullLockActive(pullLockPath)) return
     onShellSourceChange(filename)
   })
@@ -579,6 +618,14 @@ function startSupervisor({
 
   /** Whatever ends the launcher, no child group or developer-app helper outlives it. */
   function reapOnExit(): void {
+    if (windows) {
+      try {
+        endTrees([...groups])
+      } catch (error) {
+        console.error(`desktop live: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return
+    }
     for (const child of groups) {
       if (!child.pid) continue
       try {
