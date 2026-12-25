@@ -507,6 +507,8 @@ export function createPiDeviceManager(
    * otherwise, or while no relay runs.
    */
   approvedOwnSession(sessionFingerprint: string): Promise<string | null>
+  /** The running host's process, for a quit that has to end one that does not stop. */
+  hostPid(): number | undefined
   /** The person came back to the app window: a manager device looks for waiting sessions now. */
   wakeRelayApprovals(): void
   stop(): Promise<boolean>
@@ -1479,6 +1481,7 @@ export function createPiDeviceManager(
       return running?.keyringInput && running.state !== 'store_held' ? 'paired' : 'local'
     },
     localHost: () => running?.local,
+    hostPid: () => running?.host.pid?.(),
     signingPublicKey() {
       try {
         return derivePiDeviceIdentity(loadPiDeviceSeed(options.credentialStore)).signingPublicKey

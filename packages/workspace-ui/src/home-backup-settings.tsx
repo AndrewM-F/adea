@@ -8,7 +8,7 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { HomeBackupHistory, WorkspaceHomeBackupService } from './platform'
 import { savePortableFile } from './workspace-portable-model'
 
-const MAX_FILE_BYTES = 6 * 1024 * 1024
+const MAX_FILE_BYTES = 32 * 1024 * 1024
 
 const failures: Readonly<Record<string, string>> = {
   invalid: 'The passphrase is incorrect or this file is damaged.',

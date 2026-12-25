@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { createRoot, createSignal, flush } from 'solid-js'
-import { exclusiveSideSheet } from '../src/lib/side-sheet'
+import { closeSideSheet, exclusiveSideSheet } from '../src/lib/side-sheet'
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -43,6 +43,22 @@ test('opening one side sheet closes the one that was open', async () => {
   expect(appearance.open()).toBe(false)
   expect(home.open()).toBe(true)
   expect(resources.closes()).toBe(1)
+  dispose()
+})
+
+test('the open sheet closes for something else, and can open again', async () => {
+  const { dispose, list } = sheets(2)
+  const [resources, appearance] = list as [Sheet, Sheet]
+  flush()
+  resources.setOpen(true)
+  await tick()
+  closeSideSheet()
+  await tick()
+  expect(resources.open()).toBe(false)
+  expect([resources.closes(), appearance.closes()]).toEqual([1, 0])
+  resources.setOpen(true)
+  await tick()
+  expect(resources.open()).toBe(true)
   dispose()
 })
 

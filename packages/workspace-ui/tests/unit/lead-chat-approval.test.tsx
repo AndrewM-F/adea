@@ -178,8 +178,10 @@ for (const mode of ['signed-in', 'local'] as const) {
     `${mode}: the chat asks before Octy types, and only a press decides: %s`,
     async (label) => {
       const granted: unknown[] = []
+      const answered: string[] = []
       const { decided } = await chat(mode, {
         canDecide: true,
+        onAnswered: (approvalId) => void answered.push(approvalId),
         alwaysAllow: async (...args) => void granted.push(args),
       })
       await until(() => card()?.textContent?.includes(PROMPT) === true, 'the approval card')
@@ -196,6 +198,7 @@ for (const mode of ['signed-in', 'local'] as const) {
       )
       // Taken: a turn read before the machine reports it offers no second answer.
       await until(() => card() === null, 'the card to go')
+      expect(answered).toEqual([hostApproval.requestId])
     }
   )
 

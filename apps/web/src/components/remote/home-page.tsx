@@ -58,7 +58,8 @@ export function HomePage() {
   /** How current the page is, and what is missing from it. */
   const freshness = () => {
     const at = home.readAt()
-    if (at === undefined) return home.stale() ? 'Can’t reach ADEA' : 'Reading your workspaces'
+    if (at === undefined)
+      return home.stale() && !home.waiting() ? 'Can’t reach ADEA' : 'Reading your workspaces'
     const missing = home.tasks.value()?.failed.map(({ name }) => name) ?? []
     return [
       `Updated ${seenAgo(new Date(at).toISOString(), Math.max(at, home.now()))}`,

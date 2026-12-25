@@ -1366,19 +1366,21 @@ export function createCortanaAddOnHost(
     stop: () => serializeLifecycle(stopProcess),
     /**
      * The shell is exiting and cannot wait for the engine's observed stop: signal the process this
-     * shell launched, once, so it never outlives the app.
+     * shell launched, once, so it never outlives the app. Answers its pid, for a caller that ends
+     * one that ignores the signal.
      */
-    terminateOnExit() {
-      if (terminated) return
+    terminateOnExit(): number | undefined {
+      if (terminated) return undefined
       terminated = true
       stopWatch()
       const launch = supervisor
         ?.snapshot()
         .components.find((component) => component.id === CORTANA_COMPONENT_ID)?.launch
-      if (!launch) return
+      if (!launch) return undefined
       try {
         process.kill(launch.identity.pid, 'SIGTERM')
       } catch {}
+      return launch.identity.pid
     },
   }
 }

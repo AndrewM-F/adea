@@ -798,6 +798,8 @@ export type PiHostHandle = Readonly<{
   notReadyReason?(): string | undefined
   /** Numeric result of the most recent observed child exit, without process output. */
   lastExitCode?(): number | undefined
+  /** The process running now, if one is. */
+  pid?(): number | undefined
 }>
 
 export function startPiHost(
@@ -1391,6 +1393,7 @@ export function startPiHost(
     ready: () => ready && !stopped,
     notReadyReason: () => (stopped ? undefined : notReadyReason),
     lastExitCode: () => lastExitCode,
+    pid: () => child?.pid,
     recheck() {
       if (stopped || !child) return
       ready = false

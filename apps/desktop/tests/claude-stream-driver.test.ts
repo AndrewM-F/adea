@@ -502,12 +502,11 @@ describe('Claude tool approvals (adea#402)', () => {
     }
   })
 
-  test('Claude is told to ask, unless permission prompts are off', () => {
-    const asks = claudeStreamArgv('claude', {})
-    expect(asks[asks.indexOf('--permission-prompt-tool') + 1]).toBe('stdio')
-    expect(claudeStreamArgv('claude', { skipPermissions: true })).not.toContain(
-      '--permission-prompt-tool'
-    )
+  test('Claude can ask, also with permission prompts off: without the flag it has no questions', () => {
+    for (const launch of [{}, { skipPermissions: true }]) {
+      const argv = claudeStreamArgv('claude', launch)
+      expect(argv[argv.indexOf('--permission-prompt-tool') + 1]).toBe('stdio')
+    }
   })
 })
 

@@ -266,6 +266,7 @@ import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
 import {
   installShellExit,
+  killAfterQuit,
   type QuitEvents,
   stopAppLauncher,
   stopDesktopOwnedProcesses,
@@ -2823,6 +2824,7 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
     { log: shellLog }
   )
 }
+let cortanaPid: number | undefined
 const exitShell = installShellExit({
   stopOwned: () => {
     roamStopping = true
@@ -2856,7 +2858,9 @@ const exitShell = installShellExit({
     // App sidecars are asked to stop, and ended if they don't; the quit waits for them.
     const sidecarsStopped = appPackages.terminateOnExit().catch(() => undefined)
     return stopDesktopOwnedProcesses(
-      () => cortanaAddOn.terminateOnExit(),
+      () => {
+        cortanaPid = cortanaAddOn.terminateOnExit()
+      },
       async () => {
         if (roamLifecycle) {
           // Opening may have the selected owner in its exclusive refresh slot.
@@ -2878,8 +2882,11 @@ const exitShell = installShellExit({
   },
   execPath: process.execPath,
   parentPid: () => process.ppid,
-  // The app sidecars that haven't stopped yet.
-  stopNow: () => void appPackages.terminateOnExit(true).catch(() => undefined),
+  // The app sidecars that haven't stopped yet, and later what ignores the signal it was sent.
+  stopNow: () => {
+    void appPackages.terminateOnExit(true).catch(() => undefined)
+    killAfterQuit([cortanaPid, piDevice?.hostPid()])
+  },
   // The framework's types leave Electrobun's own emitter out.
   app: (electrobunBun as unknown as { default: { events: QuitEvents } }).default.events,
 })

@@ -10,6 +10,7 @@ GlobalRegistrator.register()
 
 const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
+const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 const { createSignal, flush } = await import('solid-js')
 const { AgentHqQueryProvider } = await import('@adea-ai/data/provider')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
@@ -156,15 +157,24 @@ test('a preference refused after Settings closed still says so', async () => {
   expect(recordedTitles()).toEqual(['Couldn’t save settings. Try again.'])
 })
 
-test('preferences that could not be read say so', async () => {
+test('preferences that could not be read say so, and are read again when asked', async () => {
+  let reads = 0
   mount('input-notifications', {
     settings: {
       load: async () => {
-        throw new Error('unreadable')
+        reads += 1
+        if (reads === 1) throw new Error('unreadable')
+        return { ...defaultWorkspacePreferences, completionSound: false }
       },
       save: async (next) => next,
     },
   })
   await until(() => recordedTitles().length > 0, 'the toast')
-  expect(recordedTitles()).toEqual(['Couldn’t load settings. Try again.'])
+  expect(recordedTitles()).toEqual(['Couldn’t load settings'])
+  const hideToasts = render(() => <Toaster />, document.body)
+  await until(() => button('Try again') !== undefined, 'Try again')
+  button('Try again').click()
+  await until(() => reads === 2 && button('Try again') === undefined, 'the second read')
+  hideToasts()
+  expect(recordedTitles()).toEqual(['Couldn’t load settings'])
 })

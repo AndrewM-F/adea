@@ -821,6 +821,7 @@ export function LeadTurnControls(props: {
         effectDigest: approval.effectDigest,
         decision,
       })
+      authority()?.onAnswered?.(approval.approvalId)
       void controller.refresh()
     }
   })
@@ -1042,6 +1043,7 @@ export function LeadTurnControls(props: {
             undecided={below()?.state === 'unknown'}
             canDecide={authority()?.canDecide === true}
             onAlwaysAllow={alwaysAllow()}
+            onAnswered={(approvalId) => authority()?.onAnswered?.(approvalId)}
             onFollow={(followed) => {
               readBelow = followed
               if (!followed) setBelow(null)
@@ -1116,6 +1118,7 @@ function EarlierTurnRequests(props: {
   undecided: boolean
   canDecide: boolean
   onAlwaysAllow?: (approval: PendingLeadApproval, proposal: OctyRuleProposal) => Promise<unknown>
+  onAnswered?: (approvalId: string) => void
   /** Names the turn read here from now on, or nothing once none is. */
   onFollow: (intentId: string | undefined) => void
   onRead: (turn: ApiLeadTurnStatus) => void
@@ -1224,6 +1227,7 @@ function EarlierTurnRequests(props: {
         effectDigest: approval.effectDigest,
         decision,
       })
+      props.onAnswered?.(approval.approvalId)
       void refresh()
     }
   })

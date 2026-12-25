@@ -92,7 +92,9 @@ function home(access?: RoamHistoryAccess) {
     backup({ operation, workspaceId: WORKSPACE, passphrase: PASSPHRASE, file }) as Promise<
       Record<string, never>
     >
-  return { store, run }
+  const send = (part: number, content: string) =>
+    backup({ operation: 'send', workspaceId: WORKSPACE, part, content })
+  return { store, run, send }
 }
 
 const SAID: RoamExcerpt[] = [
@@ -171,14 +173,51 @@ describe('Pi Roam chats in the Home backup', () => {
     expect(unsealed(kept!.bodySealed)).toBe(long.replaceAll('/a', '[private path]'))
   })
 
+  const longChats = (count: number, said = 'hi'): RoamHistoryAccess => ({
+    ...roam({ a: [], b: [] }).access,
+    transcript: async () => ({
+      excerpts: Array.from({ length: count }, (_, at) => ({
+        entry: at + 1,
+        role: 'user' as const,
+        text: said,
+      })),
+      next: count,
+      more: false,
+    }),
+  })
+
+  test('a file that older apps can read stays one, and a larger Home still comes back whole', async () => {
+    const version = (file: unknown) => (JSON.parse(file as string) as { version: number }).version
+    expect(version((await home(longChats(5_000)).run('export')).file)).toBe(1)
+    const { file } = await home(longChats(6_000)).run('export')
+    expect(version(file)).toBe(2)
+    const fresh = home()
+    await fresh.run('restore', file)
+    expect(fresh.store.homeBackupRows(WORKSPACE, 20_000).messages).toHaveLength(12_000)
+    // More text than the first version holds, in few messages.
+    const wide = await home(longChats(40, 'word '.repeat(13_000))).run('export')
+    expect(version(wide.file)).toBe(2)
+    await home().run('restore', wide.file)
+  })
+
+  test('a file sent in parts restores once, and a missing part is a damaged file', async () => {
+    const { file } = await home(roam({ a: SAID }).access).run('export')
+    const whole = file as string
+    const parts = [whole.slice(0, 200), whole.slice(200, 201), whole.slice(201)]
+    const fresh = home()
+    await fresh.send(0, 'left from an earlier try')
+    for (const [part, content] of parts.entries()) await fresh.send(part, content)
+    expect(await fresh.run('restore')).toEqual({ conversations: 1, sessions: 0 } as never)
+    const other = home()
+    await other.send(0, parts[0]!)
+    await expect(other.send(2, parts[2]!)).rejects.toMatchObject({ code: 'invalid' })
+    await expect(other.run('restore')).rejects.toMatchObject({ code: 'invalid' })
+    await expect(other.run('restore')).rejects.toMatchObject({ code: 'invalid' })
+    await expect(other.send(0, 'x'.repeat(33 * 1024 * 1024))).rejects.toThrow()
+  })
+
   test('more messages than a copy holds says so, not that a passphrase is wrong', async () => {
-    const many = (count: number): RoamExcerpt[] =>
-      Array.from({ length: count }, (_, at) => ({ entry: at + 1, role: 'user', text: 'hi' }))
-    const access: RoamHistoryAccess = {
-      ...roam({ a: [], b: [] }).access,
-      transcript: async () => ({ excerpts: many(6_000), next: 6_000, more: false }),
-    }
-    await expect(home(access).run('export')).rejects.toMatchObject({ code: 'too_large' })
+    await expect(home(longChats(60_000)).run('export')).rejects.toMatchObject({ code: 'too_large' })
   })
 
   test('how a helper of the lead ended comes back in words', async () => {

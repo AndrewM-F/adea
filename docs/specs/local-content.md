@@ -748,6 +748,12 @@ the destination profile and commits the Home records in one transaction. Project
 channel bindings are reminted for the destination scope. Repository authority
 requires a new local grant. Restored lead turns are read-only.
 
+A Home of at most 10,000 rows per list and 4 MiB of text is written as format
+version 1. A larger one, up to 100,000 rows and 64 MiB of text, is compressed
+and written as version 2, which older apps refuse as too new. A backup file
+holds at most 32 MiB. The app sends it to the shell in parts, because one
+control request holds 256 KiB.
+
 ## Encrypted synced-folder change detection
 
 The coordinating manager device (the first manager the keyring lists) may

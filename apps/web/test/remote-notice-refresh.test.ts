@@ -5,7 +5,7 @@ GlobalRegistrator.register({ url: 'http://localhost/home' })
 
 // Home's other reads have no server here.
 const request = spyOn(globalThis, 'fetch').mockImplementation(
-  (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch
+  (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch
 )
 const loadRemoteApprovals = mock(async () => ({ approvals: [], workspaces: [] }))
 const actual = await import('../src/lib/remote-approvals')
@@ -57,4 +57,39 @@ test('a notice that arrives while Octy is on screen shows there at once', async 
   // The worker shows no banner then: the page has to.
   expect(await readsForNotice(useRemoteApprovals)).toBe(1)
   expect(await readsForNotice(createHomeReadings)).toBe(1)
+})
+
+test('Home says it is current only once every list came in', async () => {
+  let arrive!: () => void
+  loadRemoteApprovals.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        arrive = () => resolve({ approvals: [], workspaces: [] })
+      })
+  )
+  let home!: ReturnType<typeof createHomeReadings>
+  const conversations = Object.assign(() => [], { latest: [], loading: false, error: undefined })
+  const dispose = render(
+    () =>
+      createComponent(RemoteShellContext, {
+        value: { conversations, refetchConversations: () => undefined } as never,
+        get children() {
+          return createComponent(() => {
+            home = createHomeReadings()
+            return null
+          }, {})
+        },
+      }),
+    document.createElement('div')
+  )
+  flush()
+  await settle()
+  // The conversations are here, the approvals are not.
+  expect(home.recent.readAt()).toBeNumber()
+  expect([home.waiting(), home.readAt()]).toEqual([true, undefined])
+  arrive()
+  await settle()
+  expect(home.waiting()).toBe(false)
+  expect(home.readAt()).toBeNumber()
+  dispose()
 })

@@ -25,6 +25,7 @@ import type {
 import { notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import { devPullStatus } from '../lib/dev-pull'
+import { createHomeBackupService } from '../lib/home-backup'
 import { showChatConversation } from '../lib/dev-chat-open'
 import type { StartSurfaceSettingsProps } from '@adea-ai/workspace-ui/start-surface-settings'
 import type { WorkspaceSummary } from '@adea-ai/types'
@@ -1394,13 +1395,7 @@ function DesktopWorkspace(props: {
     defaultEditor: desktopDefaultEditorService,
     defaultTerminal: desktopDefaultTerminalService,
     serviceClis: desktopServiceClisService,
-    homeBackup: {
-      export: (workspaceId, passphrase) =>
-        invoke('local_home_backup', { operation: 'export', workspaceId, passphrase }),
-      restore: (workspaceId, passphrase, file) =>
-        invoke('local_home_backup', { operation: 'restore', workspaceId, passphrase, file }),
-      history: (workspaceId) => invoke('local_home_backup', { operation: 'history', workspaceId }),
-    },
+    homeBackup: createHomeBackupService(invoke),
     usageLimits,
     providerProfiles: desktopProviderProfilesService,
     // A pause of Octy's background work covers every computer of the workspace (adea#442).
