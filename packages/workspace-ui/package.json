@@ -5,6 +5,34 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./roam/attachment-row": {
+      "types": "./dist/roam/attachment-row.d.ts",
+      "solid": "./src/roam/attachment-row.tsx",
+      "development": "./src/roam/attachment-row.tsx",
+      "import": "./dist/roam/attachment-row.js",
+      "default": "./dist/roam/attachment-row.js"
+    },
+    "./roam/attachments": {
+      "types": "./dist/roam/attachments.d.ts",
+      "solid": "./src/roam/attachments.ts",
+      "development": "./src/roam/attachments.ts",
+      "import": "./dist/roam/attachments.js",
+      "default": "./dist/roam/attachments.js"
+    },
+    "./roam/files-pane": {
+      "types": "./dist/roam/files-pane.d.ts",
+      "solid": "./src/roam/files-pane.tsx",
+      "development": "./src/roam/files-pane.tsx",
+      "import": "./dist/roam/files-pane.js",
+      "default": "./dist/roam/files-pane.js"
+    },
+    "./roam/mention-picker": {
+      "types": "./dist/roam/mention-picker.d.ts",
+      "solid": "./src/roam/mention-picker.tsx",
+      "development": "./src/roam/mention-picker.tsx",
+      "import": "./dist/roam/mention-picker.js",
+      "default": "./dist/roam/mention-picker.js"
+    },
     "./platform": {
       "types": "./dist/platform.d.ts",
       "solid": "./src/platform.ts",
@@ -17,6 +45,27 @@
       "development": "./src/hosted-agent-sim.tsx",
       "import": "./dist/hosted-agent-sim.js",
       "default": "./dist/hosted-agent-sim.js"
+    },
+    "./roam/views/roam-pane-grid": {
+      "types": "./dist/roam/views/roam-pane-grid.d.ts",
+      "solid": "./src/roam/views/roam-pane-grid.tsx",
+      "development": "./src/roam/views/roam-pane-grid.tsx",
+      "import": "./dist/roam/views/roam-pane-grid.js",
+      "default": "./dist/roam/views/roam-pane-grid.js"
+    },
+    "./roam/views/address": {
+      "types": "./dist/roam/views/address.d.ts",
+      "solid": "./src/roam/views/address.ts",
+      "development": "./src/roam/views/address.ts",
+      "import": "./dist/roam/views/address.js",
+      "default": "./dist/roam/views/address.js"
+    },
+    "./roam/commands/command-scope": {
+      "types": "./dist/roam/commands/command-scope.d.ts",
+      "solid": "./src/roam/commands/command-scope.ts",
+      "development": "./src/roam/commands/command-scope.ts",
+      "import": "./dist/roam/commands/command-scope.js",
+      "default": "./dist/roam/commands/command-scope.js"
     },
     "./plugins-dialog": {
       "types": "./dist/plugins-dialog.d.ts",
@@ -32,6 +81,13 @@
       "import": "./dist/plugins.js",
       "default": "./dist/plugins.js"
     },
+    "./roam/documents": {
+      "types": "./dist/roam/documents.d.ts",
+      "solid": "./src/roam/documents.tsx",
+      "development": "./src/roam/documents.tsx",
+      "import": "./dist/roam/documents.js",
+      "default": "./dist/roam/documents.js"
+    },
     "./preferences": {
       "types": "./dist/preferences.d.ts",
       "solid": "./src/preferences.ts",
@@ -39,12 +95,61 @@
       "import": "./dist/preferences.js",
       "default": "./dist/preferences.js"
     },
+    "./roam/agent-view": {
+      "types": "./dist/roam/agent-view.d.ts",
+      "solid": "./src/roam/agent-view.tsx",
+      "development": "./src/roam/agent-view.tsx",
+      "import": "./dist/roam/agent-view.js",
+      "default": "./dist/roam/agent-view.js"
+    },
+    "./roam/session-follow": {
+      "types": "./dist/roam/session-follow.d.ts",
+      "solid": "./src/roam/session-follow.ts",
+      "development": "./src/roam/session-follow.ts",
+      "import": "./dist/roam/session-follow.js",
+      "default": "./dist/roam/session-follow.js"
+    },
     "./global-workspace-rail": {
       "types": "./dist/global-workspace-rail.d.ts",
       "solid": "./src/global-workspace-rail.tsx",
       "development": "./src/global-workspace-rail.tsx",
       "import": "./dist/global-workspace-rail.js",
       "default": "./dist/global-workspace-rail.js"
+    },
+    "./roam/request-card": {
+      "types": "./dist/roam/request-card.d.ts",
+      "solid": "./src/roam/request-card.tsx",
+      "development": "./src/roam/request-card.tsx",
+      "import": "./dist/roam/request-card.js",
+      "default": "./dist/roam/request-card.js"
+    },
+    "./roam/waiting": {
+      "types": "./dist/roam/waiting.d.ts",
+      "solid": "./src/roam/waiting.ts",
+      "development": "./src/roam/waiting.ts",
+      "import": "./dist/roam/waiting.js",
+      "default": "./dist/roam/waiting.js"
+    },
+    "./roam/request-inbox": {
+      "types": "./dist/roam/request-inbox.d.ts",
+      "solid": "./src/roam/request-inbox.tsx",
+      "development": "./src/roam/request-inbox.tsx",
+      "import": "./dist/roam/request-inbox.js",
+      "default": "./dist/roam/request-inbox.js"
+    },
+    "./roam/agent-messages-setting": {
+      "types": "./dist/roam/agent-messages-setting.d.ts",
+      "solid": "./src/roam/agent-messages-setting.tsx",
+      "development": "./src/roam/agent-messages-setting.tsx",
+      "import": "./dist/roam/agent-messages-setting.js",
+      "default": "./dist/roam/agent-messages-setting.js"
+    },
+    "./roam/session-agent-messages": {
+      "types": "./dist/roam/session-agent-messages.d.ts",
+      "solid": "./src/roam/session-agent-messages.tsx",
+      "development": "./src/roam/session-agent-messages.tsx",
+      "import": "./dist/roam/session-agent-messages.js",
+      "default": "./dist/roam/session-agent-messages.js"
     },
     "./relay-approvals": {
       "types": "./dist/relay-approvals.d.ts",
@@ -60,6 +165,27 @@
       "import": "./dist/relay-access.js",
       "default": "./dist/relay-access.js"
     },
+    "./roam/diagnostics-panel": {
+      "types": "./dist/roam/diagnostics-panel.d.ts",
+      "solid": "./src/roam/diagnostics-panel.tsx",
+      "development": "./src/roam/diagnostics-panel.tsx",
+      "import": "./dist/roam/diagnostics-panel.js",
+      "default": "./dist/roam/diagnostics-panel.js"
+    },
+    "./roam/location-pill": {
+      "types": "./dist/roam/location-pill.d.ts",
+      "solid": "./src/roam/location-pill.tsx",
+      "development": "./src/roam/location-pill.tsx",
+      "import": "./dist/roam/location-pill.js",
+      "default": "./dist/roam/location-pill.js"
+    },
+    "./roam/machines-settings": {
+      "types": "./dist/roam/machines-settings.d.ts",
+      "solid": "./src/roam/machines-settings.tsx",
+      "development": "./src/roam/machines-settings.tsx",
+      "import": "./dist/roam/machines-settings.js",
+      "default": "./dist/roam/machines-settings.js"
+    },
     "./machine-selection": {
       "types": "./dist/machine-selection.d.ts",
       "solid": "./src/machine-selection.ts",
@@ -73,6 +199,13 @@
       "development": "./src/account-peer-link.ts",
       "import": "./dist/account-peer-link.js",
       "default": "./dist/account-peer-link.js"
+    },
+    "./roam-preference-sync": {
+      "types": "./dist/roam/preference-sync.d.ts",
+      "solid": "./src/roam/preference-sync.ts",
+      "development": "./src/roam/preference-sync.ts",
+      "import": "./dist/roam/preference-sync.js",
+      "default": "./dist/roam/preference-sync.js"
     },
     "./machine-usage": {
       "types": "./dist/machine-usage.d.ts",
@@ -88,6 +221,13 @@
       "import": "./dist/prompt-link-review.js",
       "default": "./dist/prompt-link-review.js"
     },
+    "./roam/shared-content": {
+      "types": "./dist/roam/shared-content.d.ts",
+      "solid": "./src/roam/shared-content.tsx",
+      "development": "./src/roam/shared-content.tsx",
+      "import": "./dist/roam/shared-content.js",
+      "default": "./dist/roam/shared-content.js"
+    },
     "./machine-relay": {
       "types": "./dist/machine-relay.d.ts",
       "solid": "./src/machine-relay.ts",
@@ -101,6 +241,18 @@
       "development": "./src/relay-session-panel.tsx",
       "import": "./dist/relay-session-panel.js",
       "default": "./dist/relay-session-panel.js"
+    },
+    "./roam/reviews": {
+      "types": "./dist/roam/reviews.d.ts",
+      "solid": "./src/roam/reviews.tsx",
+      "development": "./src/roam/reviews.tsx",
+      "import": "./dist/roam/reviews.js"
+    },
+    "./roam/terminals": {
+      "types": "./dist/roam/terminals.d.ts",
+      "solid": "./src/roam/terminals.tsx",
+      "development": "./src/roam/terminals.tsx",
+      "import": "./dist/roam/terminals.js"
     },
     "./conversation-surface": {
       "types": "./dist/conversation-surface.d.ts",
