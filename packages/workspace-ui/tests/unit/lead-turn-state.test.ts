@@ -415,6 +415,18 @@ test('cancel keeps the acknowledged cancelling state until observed termination'
   expect(h.controller.canCancel()).toBe(false)
 })
 
+test('a turn left undecided can be stopped, so the chat goes on', async () => {
+  // Its agent host died mid-run: the messages after it wait until it ends.
+  const h = fixture({ ...running(), state: 'unknown' })
+  expect(h.controller.canCancel()).toBe(true)
+  await h.controller.cancel()
+  expect(h.calls).toEqual(['cancel'])
+  expect(h.controller.view.turn?.state).toBe('cancelling')
+  // One that was never dispatched has no run to stop.
+  const { dispatchId: _none, ...undispatched } = running()
+  expect(fixture({ ...undispatched, state: 'unknown' }).controller.canCancel()).toBe(false)
+})
+
 test('an ended turn reads no payer, so its machine refusing one never reads as unavailable', async () => {
   // The 2026-11-27 Mac cert (#4, row 1a): after a stop the ledger was clean, yet the turn read
   // "Cancelled · Status unavailable. Draft kept." A refused payer read failed the whole refresh.
@@ -590,6 +602,13 @@ test('an ended turn shows no payer, while a turn waiting on its payer still says
   const unread = leadTurnFunding({ ...base, turn: admitted(), funding: null })
   expect(unread).toMatchObject({ state: 'blocked', reasonCode: 'READINESS_UNAVAILABLE' })
   expect(blockedFundingMessage(unread)).toBe('Payer authorization unavailable')
+  // A payer still being read is not one that is unavailable, and a named reason stays through it.
+  for (const reading of [{ loading: true }, { busy: true }]) {
+    expect(leadTurnFunding({ ...base, ...reading, turn: admitted(), funding: null })).toBeNull()
+    expect(leadTurnFunding({ ...base, ...reading, turn: admitted(), funding: blocked })).toBe(
+      blocked
+    )
+  }
   // A turn that is waiting on its payer keeps the bounded reason and its remedy.
   const waiting = leadTurnFunding({ ...base, turn: admitted(), funding: blocked })
   expect(waiting).toBe(blocked)
@@ -694,7 +713,7 @@ test('late progress, start and cancel acknowledgements cannot repopulate a reset
   const pendingStart = deferred<{ leadTurn: ApiLeadTurnStatus }>()
   starter.overrides.start = () => pendingStart.promise
   const starting = starter.controller.start(funded())
-  await Promise.resolve()
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve()
   expect(starter.calls).toEqual(['funding', 'start'])
   starter.changeScope({ audienceEpoch: 1 })
   pendingStart.resolve({ leadTurn: running() })
@@ -1498,6 +1517,161 @@ test('explicit start records the step that ended it and a bounded code (adea#454
     code: 'RUNTIME_RESPONSE_INVALID',
   })
   expect(startThrew.controller.view.turn?.dispatchId).toBeUndefined()
+})
+
+test('a refusal that crossed the desktop bridge, where its code is the message, still says why', async () => {
+  const unprepared = { ...unpreparedAdmission() }
+  const refused = fixture(unprepared)
+  refused.overrides.prepare = async () => {
+    throw new Error('lead_profile_not_on_device')
+  }
+  await refused.controller.prepare()
+  expect(refused.calls).toEqual(['prepare'])
+  expect(refused.controller.view.notice).toStartWith("This machine can't run this agent's profile.")
+
+  const conflicted = fixture(unprepared)
+  conflicted.overrides.prepare = async () => {
+    throw new Error('lead_turn_message_conflict')
+  }
+  await conflicted.controller.prepare()
+  expect(conflicted.controller.view.notice).not.toBe(LEAD_TURN_READ_FAILED_COPY)
+
+  // A bounded code is kept; anything else in a message is not.
+  expect(leadTurnSetupFailure(new Error('PI_LEAD_UNAVAILABLE'))).toBe('PI_LEAD_UNAVAILABLE')
+  expect(leadTurnSetupFailure(new Error('Provider said no'))).toBe('PREPARE_FAILED')
+})
+
+test('an ended turn keeps what its status says, whatever its progress read answers', async () => {
+  const withheld: ApiLeadTurnStatus = {
+    ...running(),
+    state: 'completed',
+    availability: 'unavailable',
+    reasonCode: 'PUBLICATION_WITHHELD',
+  }
+  const h = fixture(running())
+  h.overrides.status = async () => ({ leadTurn: withheld })
+  // Adea's progress answer carries the turn without the reason its answer is missing.
+  h.overrides.progress = async (_scope, _intentId, cursor) => ({
+    leadTurn: { ...running(), state: 'completed' },
+    events: [],
+    nextSequence: cursor,
+  })
+  await h.controller.refresh()
+  expect(h.controller.view.turn).toMatchObject({
+    state: 'completed',
+    reasonCode: 'PUBLICATION_WITHHELD',
+  })
+
+  // A machine that no longer answers for a finished turn does not make it unreadable.
+  const done: ApiLeadTurnStatus = { ...running(), state: 'completed', publishedMessageId: 'm-9' }
+  const old = fixture(done)
+  old.overrides.progress = async () => {
+    throw new Error('retired')
+  }
+  await old.controller.refresh()
+  await old.controller.refresh()
+  expect(old.controller.view.notice).toBeNull()
+  expect(old.controller.view.turn).toEqual(done)
+})
+
+test('a stop outruns the poll in flight: its older answer never puts the turn back', async () => {
+  const h = fixture(running())
+  const poll = deferred<{ leadTurn: ApiLeadTurnStatus }>()
+  h.overrides.status = () => poll.promise
+  const refreshing = h.controller.refresh()
+  await h.controller.cancel()
+  expect(h.controller.view.turn?.state).toBe('cancelling')
+  poll.resolve({ leadTurn: running() })
+  await refreshing
+  expect(h.controller.view.turn?.state).toBe('cancelling')
+  expect(h.controller.view).toMatchObject({ loading: false, busy: false })
+  // The next poll reads the turn as before.
+  h.overrides.status = async () => ({ leadTurn: { ...running(), state: 'cancelled' } })
+  await h.controller.refresh()
+  expect(h.controller.view.turn?.state).toBe('cancelled')
+})
+
+test('a poll in flight does not wipe that a stop failed', async () => {
+  const h = fixture(running())
+  const poll = deferred<{ leadTurn: ApiLeadTurnStatus }>()
+  h.overrides.status = () => poll.promise
+  h.overrides.cancel = async () => {
+    throw new Error('Transport unavailable')
+  }
+  const refreshing = h.controller.refresh()
+  await h.controller.cancel()
+  poll.resolve({ leadTurn: running() })
+  await refreshing
+  expect(h.controller.view.notice).toBe(LEAD_TURN_READ_FAILED_COPY)
+})
+
+const unanswered = () => new Promise<never>(() => undefined)
+
+test('a stop or start whose machine never answers lets go of the turn', async () => {
+  const stopping = fixture(running(), { readMs: 5, prepareMs: 5 })
+  stopping.overrides.cancel = unanswered
+  await stopping.controller.cancel()
+  expect(stopping.controller.view.busy).toBe(false)
+  expect(stopping.controller.canCancel()).toBe(true)
+
+  for (const step of ['funding', 'start'] as const) {
+    const starting = fixture(admitted(), { readMs: 5, prepareMs: 5 })
+    starting.overrides[step] = unanswered
+    await starting.controller.start(funded())
+    expect(starting.controller.view.busy).toBe(false)
+    expect(starting.controller.view.notice).toBe(LEAD_TURN_READ_FAILED_COPY)
+  }
+})
+
+test('a start whose answer was lost reads whether the turn began', async () => {
+  const h = fixture()
+  h.overrides.start = async () => {
+    throw Object.assign(new Error('RELAY_DISPATCH_TIMEOUT'), { code: 'RELAY_DISPATCH_TIMEOUT' })
+  }
+  h.overrides.status = async () => ({ leadTurn: running() })
+  h.overrides.progress = async (_scope, _intentId, cursor) => ({
+    leadTurn: running(),
+    events: [],
+    nextSequence: cursor,
+  })
+  await h.controller.start(funded())
+  expect(h.controller.view.turn?.state).toBe('running')
+  expect(h.controller.view.notice).toBeNull()
+  expect(h.controller.lastStart).toMatchObject({ step: 'start', code: 'RELAY_DISPATCH_TIMEOUT' })
+})
+
+test('a queued turn keeps saying it is queued while it is re-read', async () => {
+  const blocked = unpreparedAdmission()
+  const waiting = { state: 'queued' as const, expiresAt: '2026-10-08T10:15:00.000Z' }
+  const h = fixture(blocked)
+  h.overrides.prepare = async () => ({ leadTurn: blocked, machineQueue: waiting })
+  h.overrides.status = async () => ({ leadTurn: blocked, machineQueue: waiting })
+  await h.controller.prepare()
+  const notice = h.controller.view.notice
+  expect(notice).toContain('queued')
+  const poll = deferred<void>()
+  h.overrides.status = async () => {
+    await poll.promise
+    return { leadTurn: blocked, machineQueue: waiting }
+  }
+  const refreshing = h.controller.refresh()
+  expect(h.controller.view.loading).toBe(true)
+  expect(h.controller.view.notice).toBe(notice)
+  poll.resolve()
+  await refreshing
+  expect(h.controller.view.notice).toBe(notice)
+})
+
+test('one failed read of the next conversation is as quiet as the first’s was', async () => {
+  const h = fixture(running())
+  h.overrides.status = async () => {
+    throw new Error('offline')
+  }
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBeNull()
+  h.controller.reset(running())
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBeNull()
 })
 
 test('the polls of a running turn read its payer every 30 s, and every other read goes through', async () => {

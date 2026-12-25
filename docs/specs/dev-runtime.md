@@ -452,7 +452,8 @@ Remote is a location, not a mode. The shared contract is
   worktree folder through the cleanup plan with `workSaved` (dirty and
   push-state blockers waived only because the work was saved and the branch,
   with its commits, stays; never with `delete_branch`). A part that cannot be
-  saved refuses the delete. `RuntimeSession.work` names the `environment` and
+  saved refuses the delete, and so does a submodule with changes: a diff names
+  its commit, not its work. `RuntimeSession.work` names the `environment` and
   the `savedTo` folder, which the confirmation and the outcome show. Closing a
   worktree's row or tab in the Dev view (Archive, Close, ×, Alt+Shift+W)
   closes its sessions; a row with no session archives the worktree itself.
@@ -3980,12 +3981,16 @@ The durable journal uses the existing scoped, owner-only, WAL/full-sync SQLite
 host-store boundary under `dev-runtime/harness/checkpoint-restores/`. Its
 scope-derived file identity prevents workspace crossover. Each request gets a
 host `restoreId`; only hashes of its idempotency key and body fingerprint are
-stored. The logical journal is append-only: request, outcome, session-commit,
-and publication acknowledgements are new immutable records, never updates to
-prior audit entries. A session-commit acknowledgement binds the original
+stored. Request, outcome, session-commit, and publication acknowledgements are
+new immutable records, never updates to prior audit entries. A session-commit acknowledgement binds the original
 confirmed outcome; a failed restore cannot carry one.
-At 1,000 attempts per scope it refuses `limit_exceeded`; it does not prune audit
-history to admit another mutation. Existing conversation events remain intact.
+The journal keeps 1,000 attempts per scope. A new one then drops the oldest whose
+outcome is published and which is finished: refused before dispatch, or resolved
+with its session committed. Neither can take effect twice, because the first
+never reached the harness and the second moved its session's generation. An
+attempt without a known outcome is never dropped, and `limit_exceeded` is
+returned when only such attempts are left. The session store keeps the newest
+1,000 commit witnesses. Existing conversation events remain intact.
 
 The host durably records the request before dispatch and publishes
 `checkpoint.restore_requested` with `schemaVersion: 1`, `restoreId`,
@@ -6145,7 +6150,8 @@ inside the PTY toward the host, which no program the shell runs can read. The
 renderer treats 6974 as the authenticated channel because nothing else can reach
 it. Kinds: `S` (shell and prompt mode), `A` (prompt), `C` (command line), `D`
 (exit code), `P` (cwd), `G` (git branch), `N` (the Node.js version on PATH,
-sent only when PATH changes).
+sent only when PATH changes). A bare repository reports its branch name only:
+the status, diff and pull request lookups never run with its settings.
 
 Core repaints only the screen when a viewer attaches, so the host keeps each
 terminal's last `S`, `P`, `G`, `N` (and prompt context) and sends them first on
@@ -6154,6 +6160,18 @@ before any viewer has attached, so `dev.terminal.create` seeds them: `S` from th
 shell kind and prompt mode it launched, `P` from the worktree root, and `G` from
 the branch the root's `HEAD` names (read from the file; no git process runs). The
 shell's own reports replace the seed.
+
+In a Jujutsu repository the prompt runs `jj` for the bookmark and change id only
+where the repository stores no settings of its own: jj loads
+`.jj/repo/config.toml` and `.jj/workspace-config.toml` (or moves them into the
+person's settings) and has no option to ignore them. A second workspace's
+`.jj/repo` file is followed to the repository it names. One `config.toml` does
+not count: the one jj before 0.38 writes itself, holding exactly its optional
+`#:schema` line, `[revset-aliases]` and `"trunk()" = "<branch>@<remote>"` (both
+names of letters, digits and `._/-`). A link there counts as that file only when
+it names `jj/repos/<id>/config.toml` in the person's settings folder, where jj
+0.38 and later moves it, and the content is the same. With any other settings
+file, or a layout that is not recognised, the chip says `jj`.
 
 #### Adea and Shell (PS1)
 
@@ -6898,7 +6916,8 @@ the owner-only `dev-runtime/connections/audit-<sha256(scope)>.jsonl` (or the
 host-composed authority audit): action, host or family, `connection`
 (`workspace` | `device_default`), the resolved reference or profile id, and
 the operation. Identical resolutions coalesce inside 60 seconds so read-model
-polling cannot grow the trail without bound; failures always record.
+polling cannot grow the trail without bound; failures always record. Past
+8 MiB a trail drops its oldest entries and keeps the newest 4 MiB.
 
 **Client.** Workspace settings › Connections (`packages/workspace-ui`,
 lazy-loaded like the permissions pane) renders one git hosting row per host
@@ -7128,7 +7147,9 @@ record, so `dev.worktree.list` never returns them; they stay locked, so git
 never prunes them; they are removed when the repository's project is unbound
 or its registry record is removed. A locked `.adea-prepared` registration
 whose folder is gone (a prepare that failed or was aborted) is removed before
-every refill and, for every registered repository, when the host starts. The operation requires
+every refill and, for every registered repository, when the host starts. A
+`.adea-prepared` that is not a real folder (a link in a checkout) is never
+filled, read or cleared. The operation requires
 `dev.worktree.manage`, takes no envelope resource, and refuses an unknown
 repository with `not_found`.
 
@@ -7261,7 +7282,10 @@ configuration; there is no second configuration owner. Version 1:
   repository's own `.adea/` files stay visible to git; the status watcher asks
   git about `.adea/worktrees` rather than the whole `.adea` folder. Where an
   older `/.adea/` line is present, a new `.adea/actions.json` is added with
-  `git add -f`.
+  `git add -f`. When `.adea` or `.adea/worktrees` is not a real folder (a link
+  in a checkout), nothing is made through it: the worktree goes to ADEA's own
+  folder, `dev.worktree.create` answers `projectFolderLinked` (a toast in the
+  sidebar), and a sandbox that needs a host worktree fails with the reason.
 - UI: the sidebar's worktree and project menus and the `dev.project-actions`
   shortcut (⌘⇧J, Alt+Shift+O) open the Project actions palette: actions grouped
   by kind with their status, the exact command, folder and environment names,
@@ -7413,7 +7437,11 @@ integration policy.
 unpushed, ahead/behind ambiguity, conflicts, active/suspect leases, unknown or
 external active processes/ports, nested worktrees, dangerous/root/home/repo
 paths, symlink/non-directory trash root, unproven gitdir/provenance, protected
-or default branch, external ownership, or changed plan facts. A plan may list
+or default branch, commits a detached HEAD holds and no branch, remote or tag
+does (saving the worktree's files first never waives these), external ownership,
+or changed plan facts. Untracked files and
+submodule changes count whatever the git settings hide from `git status`, and a
+status git cannot read blocks as uncommitted work does. A plan may list
 Adea-owned resources for explicit stop before deletion. Each selected resource
 must pass launch/start/generation proof, stop, and post-exit reconciliation;
 cleanup remains blocked if any selected resource cannot be proven stopped.
@@ -7552,9 +7580,15 @@ checks its sealed state and byte length against the SQLite row; it also
 reconciles attachment identities with the authenticated durable outbox. Edited
 row metadata, a missing row with retained outbox evidence, or mismatched counts
 refuse with `corrupt_state` instead of reducing the quota count. Removal frees live-byte budget, seals a metadata-only tombstone,
-and removes byte access; it does not free the record/idempotency slot. Reusing a
-removed upload key never resurrects content. These are bounded local storage
-limits; there is no automatic retention/GC promise. The existing owner-proven
+and removes byte access. A tombstone keeps its record/idempotency slot, and
+reusing its upload key never resurrects content, for at least ten minutes. An
+upload that would pass a quota first drops, in its own transaction, the
+tombstones older than that whose transcript facts are delivered, and every
+record of a conversation that was deleted; a file of a conversation that still
+exists is never dropped to make room. After that a repeated removal is
+`not_found`, and a repeated upload key is a new upload. When the rest still fills
+the scope the upload is `limit_exceeded`, and the canvas says to delete old
+sessions that have files. Nothing is dropped while there is room. The existing owner-proven
 workspace cleanup path validates the attachment store before any purge, then
 removes its records/outbox with that workspace's other native data. It preserves
 sibling scopes and reusable device credentials; additional account/node scopes
@@ -7969,7 +8003,9 @@ scope/generation/lifecycle also reconciles the watcher map: the first ready
 sighting constructs and starts the watcher (recursive `fs.watch` through the
 production handle factory and the `setTimeout` coalesce scheduler), a moved
 generation `refence`s the watcher, and a disappeared or non-ready record
-stops the watcher and discards it — a watcher's lifetime is exactly the
+stops the watcher and discards it. No git command names a removed worktree again,
+so removing a project, and starting any new watcher, also stops the watchers
+whose record is gone or no longer ready — a watcher's lifetime is the
 worktree's live/generation state, with no polling and no second lifecycle
 authority. Tree-moving
 mutations (stage, unstage, commit, discard, restore, hunk staging)
@@ -8054,7 +8090,9 @@ credential, token, and event query value; the authority MUST reject a missing,
 expired, replayed, or differently named event before opening the stream and
 MUST consume the token before subscribing. After validation, the gateway passes
 that validated event value directly to the subscriber. A token minted for one
-event therefore cannot be substituted into another event stream.
+event therefore cannot be substituted into another event stream. Every delivery
+re-checks that the subscriber's channel still stands: once it is revoked or
+expired the stream closes instead of carrying the event.
 
 A page holds ONE event stream. A browser allows about six connections to the
 shell's origin and each stream holds one for as long as it is open, so a stream
@@ -8613,8 +8651,9 @@ the host's `launch_argv` record is the same message.
 bounded `initialPrompt` (1–64 KiB) delivered as launch step 7. The transport
 split is explicit and scoped to the harness kind:
 
-- **PTY-backed launches** deliver through the terminal runtime's guarded input
-  authority. The host acquires the session's live terminal as the
+- **PTY-backed launches** into the session's existing terminal deliver through
+  the terminal runtime's guarded input authority, and only while a program runs
+  in front of that terminal's shell (`invalid_state` otherwise). The host acquires the session's live terminal as the
   `prompt_delivery` input source at the terminal's current generation — the
   TerminalInputAuthority single-writer contract: an equal-generation takeover
   atomically displaces the current writer (a user's write stream's chunks are
@@ -8633,13 +8672,22 @@ split is explicit and scoped to the harness kind:
 - **Terminal launches whose CLI takes a first prompt** (Claude Code, Codex
   and Pi positionally, Gemini CLI `--prompt-interactive=`, OpenCode
   `--prompt=`) get the prompt as the last argument of the harness's own
-  command line instead, outside a Sandbox session: typed, the prompt reached
-  the login shell the harness is typed into before the harness had started
-  (adea#399). A line with a line break, or over 768 bytes, is sourced from a
-  self-removing owner-only script rather than typed. A positional prompt that
-  starts with `-` is typed as above. The host records ONE `turn.user_input`
-  provenance event with transport `launch_argv`, the terminal id and
+  command line instead: typed, the prompt reached the login shell the harness
+  is typed into before the harness had started (adea#399). A line with a line
+  break, or over 768 bytes, is sourced from a self-removing owner-only script
+  rather than typed; in a Sandbox session that script is written in the guest
+  over stdin, checked for its length, and a guest that does not take it refuses
+  the launch. A space leads a positional prompt a CLI could read as a flag, a
+  file or a command of its own, and a NUL is left out. The host records ONE
+  `turn.user_input` provenance event with transport `launch_argv`, the terminal id and
   generation and the byte count, deduped on `host:prompt:<runId>`.
+- **Terminal launches whose CLI takes none** hold the prompt until the harness
+  first reports that it waits (OSC 7501 `idle` or `done`, from the run's own
+  terminal and generation, while a command runs in that terminal's shell), then
+  type it once through the same input authority (`pty_input`). When the
+  terminal ends first, no report comes within two minutes, or the write is
+  refused, one `capability.degraded` event says the message was not sent and
+  carries its filtered text. A held prompt does not outlive the app.
 - **ACP-launched harnesses** never use this path: while a live ACP lane is
   bound to the session, the host hands the prompt to the lane adapter through
   the typed handoff (`lane.deliverPrompt` — run id, session id, connection id
@@ -8932,10 +8980,15 @@ the general client command contract.
 Bounds are 16 pending/claimed items, 16,384 UTF-8 bytes per nonempty text, and
 65,536 UTF-8 bytes across the queue. NUL and other C0 controls except tab/CR/LF
 are refused. IDs are nonblank strings of at most 128 characters. Request, snapshot, and queue-event identifiers must also contain well-formed Unicode: reject lone high/low surrogates before durable mutation, while preserving valid astral code points without normalization or replacement. Within one
-generation, retain at most 256 used message IDs and 1,024 mutation receipts;
-do not evict delivery tombstones to accept more work. At those limits return
-`limit_exceeded`; an explicitly authorized new generation resets them. Storage
+generation, retain the newest 256 used message IDs and 1,024 mutation receipts,
+and always the ID of an item still in the queue; a long session never runs out
+of either. A request whose receipt was dropped still cannot run or deliver
+twice: it names the queue version it was made for, which only rises, so its
+replay is refused with `stale_version`. A new generation resets both. Storage
 retains at most 128 session queues per account/workspace/runtime-node scope.
+Past that, a new queue takes the place of the least recently changed one that
+holds no item and no unpublished event; when every queue holds one, return
+`limit_exceeded`.
 An initial read records a sealed generation fence (version 0); an older host
 instance cannot replace a newer retained generation with its stale projection.
 
@@ -9287,7 +9340,10 @@ never trusted: the provider verifies it against its own admitted-hop ledger
 and reports the last admitted URL; an engine that lands elsewhere or bypasses
 the gate fails closed (lane crashed, typed `ssrf_blocked`).
 Downloads/uploads, clipboard, camera, microphone, geolocation, notifications,
-popups, and certificate exceptions are lane-specific and default denied.
+popups, and certificate exceptions are lane-specific and default denied. A
+lane's Chrome refuses every download, and a toast says so when the lane's page
+started it. A window a page opens is never shown, so a sign-in in one works only
+if it finishes without the person's input.
 
 The browser pane sends URL entry, port-preview selection, and reload through
 `dev.browser.navigate`, binding the request to the selected lane and its current
@@ -9464,9 +9520,9 @@ pane: the page agent's pointer cursor and page background, a popup to draw,
 copied text, the main frame's new address (`location`, sent on
 `Page.frameNavigated` and `Page.navigatedWithinDocument`, so a link, a form,
 `history.pushState` or an anchor moves the pane's URL field; Chrome's error
-page is not an address), and a first-use browser download's progress
-(`install`, with `phase` and `percent`, or `phase: 'failed'` before the stream
-closes).
+page is not an address), a download the lane refused (`download`), and a
+first-use browser download's progress (`install`, with `phase` and `percent`,
+or `phase: 'failed'` before the stream closes).
 
 Human input reaches the lane through `dev.browser.input`, which returns a
 `DevStreamGrant` for a write-direction `browser-frames-v1` stream bound to the
@@ -13397,7 +13453,7 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   had changes when the turn started commits only the turn's own hunks (its text at turn start against
   its text at turn end, replayed on `HEAD`; `gitbutler/agent-hunks.ts`): the file is written that way
   for the commit and put back, so the person's lines stay uncommitted. A hunk over lines the person
-  also changed, or a file `HEAD` lacks, leaves the file uncommitted. Files a turn changed
+  also changed, a file `HEAD` lacks, or a link leaves the file uncommitted. Files a turn changed
   without a tool location are assigned only when no other session in that checkout was mid-turn
   and no other session claimed them. `but` mutations are serialized per checkout. In this mode
   `dev.git.commit`, `dev.worktree.create` and `dev.worktree.mergeCommit` refuse `invalid_state`:

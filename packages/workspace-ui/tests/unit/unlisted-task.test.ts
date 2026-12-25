@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { nextUnlistedTask } from '../../src/unlisted-task'
+import { nextUnlistedTask, unlistedTaskFailure } from '../../src/unlisted-task'
 
 const list = [{ id: 'listed' }]
 
@@ -20,4 +20,16 @@ test('the answer holds while the same task is open', () => {
     read: true,
   })
   expect(nextUnlistedTask(older, 'listed', list)).toEqual({ id: 'listed', read: false })
+})
+
+test('a missing or archived task is gone; a failed read says to try again', () => {
+  const gone = 'This task is no longer available'
+  expect(unlistedTaskFailure({ isError: false })).toBeUndefined()
+  expect(unlistedTaskFailure({ isError: false, lifecycleState: 'completed' })).toBeUndefined()
+  expect(unlistedTaskFailure({ isError: false, lifecycleState: 'archived' })).toBe(gone)
+  expect(unlistedTaskFailure({ isError: true, error: { status: 404 } })).toBe(gone)
+  for (const error of [{ status: 503 }, new TypeError('Failed to fetch'), null])
+    expect(unlistedTaskFailure({ isError: true, error })).toBe(
+      'This task could not be opened. Try again.'
+    )
 })

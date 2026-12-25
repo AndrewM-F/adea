@@ -5,6 +5,7 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { ShieldCheck } from '@lucide/solid'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 
+import { keyedRows } from './keyed-rows'
 import {
   recommendationOf,
   ruleButtonWords,
@@ -134,7 +135,7 @@ const errorCode = (error: unknown): string | undefined => {
   return error instanceof Error && /^[A-Z][A-Z_]+$/.test(error.message) ? error.message : undefined
 }
 
-/** What a refused decision means to the owner. Every refusal leaves the effect unapproved. */
+/** What a failed decision means to the owner. Every refusal leaves the effect unapproved. */
 export function leadApprovalErrorMessage(error: unknown): string {
   switch (errorCode(error)) {
     case 'MACHINE_NOT_CONNECTED':
@@ -154,6 +155,8 @@ export function leadApprovalErrorMessage(error: unknown): string {
       return 'This turn ran out of time, so nothing was approved.'
     case 'PI_LEAD_NOT_CONFIGURED':
       return "This machine can't take decisions from here."
+    case 'RELAY_DEVICE_OFFLINE':
+      return 'The machine is offline. Nothing was approved. Try again once it is back.'
     default:
       // Not a refusal: the answer was lost on the way (a dropped relay, say), so the machine may
       // have taken the decision. Trying again repeats the very same one.
@@ -192,22 +195,38 @@ const offersAlwaysAllow = (approval: PendingLeadApproval): OctyRuleProposal | un
  * the request is already decided or out of time takes the card away.
  */
 export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
-  const [busy, setBusy] = createSignal<string>()
+  // The requests whose decision is on its way. Only one of those shown holds the buttons: one still
+  // going to another conversation's machine is not this conversation's wait.
+  const [deciding, setDeciding] = createSignal<ReadonlySet<string>>(new Set())
   const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set())
   const open = createMemo(() =>
     props.approvals.filter((approval) => !closed().has(approval.approvalId))
   )
+  // Every read of the turn brings the same requests as new objects: keyed, their cards (and focus
+  // in them) stay put.
+  const rows = keyedRows(
+    open,
+    (approval) => approval.approvalId,
+    (previous, next) => JSON.stringify(previous) === JSON.stringify(next)
+  )
+  const busy = () => open().some((approval) => deciding().has(approval.approvalId))
   const [failure, setFailure] = createSignal<Readonly<{ approvalId: string; message: string }>>()
   createNoticeToast(() => failure()?.message, { key: 'lead-approval-decision-failed' })
+  // The requests whose rule is already saved: approving again after a failure saves no second one.
+  const ruled = new Set<string>()
   const decide = async (approval: PendingLeadApproval, decision: 'approve' | 'deny' | 'always') => {
-    if (busy() || !props.onDecide) return
-    setBusy(approval.approvalId)
+    // Taken at the press: saving a rule takes a while, and the person may be in another
+    // conversation, whose turn `props` then answer for, before it is done.
+    const { onDecide, onAlwaysAllow } = props
+    if (busy() || !onDecide) return
+    setDeciding((current) => new Set([...current, approval.approvalId]))
     setFailure(undefined)
     try {
       const proposal = decision === 'always' ? offersAlwaysAllow(approval) : undefined
-      if (proposal && props.onAlwaysAllow) {
+      if (proposal && onAlwaysAllow && !ruled.has(approval.approvalId)) {
         try {
-          await props.onAlwaysAllow(approval, proposal)
+          await onAlwaysAllow(approval, proposal)
+          ruled.add(approval.approvalId)
         } catch {
           setFailure({
             approvalId: approval.approvalId,
@@ -216,23 +235,30 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
           return
         }
       }
-      await props.onDecide(approval, decision === 'deny' ? 'deny' : 'approve')
+      await onDecide(approval, decision === 'deny' ? 'deny' : 'approve')
     } catch (error) {
-      setFailure({ approvalId: approval.approvalId, message: leadApprovalErrorMessage(error) })
+      const message = leadApprovalErrorMessage(error)
+      setFailure({
+        approvalId: approval.approvalId,
+        message: ruled.has(approval.approvalId) ? `${message} The rule was saved.` : message,
+      })
       if (CLOSED_CODES.has(errorCode(error) ?? '')) {
         setClosed((current) => new Set([...current, approval.approvalId]))
         props.onClosed?.()
       }
     } finally {
-      setBusy(undefined)
+      setDeciding(
+        (current) =>
+          new Set([...current].filter((approvalId) => approvalId !== approval.approvalId))
+      )
     }
   }
   return (
     <Show when={open().length > 0}>
       <section aria-label="Waiting for approval" class="flex min-w-0 flex-col gap-2 pb-3">
         <ul class="flex flex-col gap-2">
-          <For each={open()}>
-            {(approval) => (
+          <For each={rows()}>
+            {(row) => (
               <li class="min-w-0">
                 <Item
                   variant="outline"
@@ -243,8 +269,8 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                 >
                   <div class="flex min-w-0 flex-col gap-1.5">
                     <ItemTitle>Approval needed</ItemTitle>
-                    <p class="text-sm wrap-anywhere whitespace-pre-wrap">{approval.prompt}</p>
-                    <Show when={approval.recommendation}>
+                    <p class="text-sm wrap-anywhere whitespace-pre-wrap">{row.item().prompt}</p>
+                    <Show when={row.item().recommendation}>
                       {(recommendation) => (
                         <p class="text-muted-foreground text-sm wrap-anywhere">
                           {recommendation()}
@@ -263,23 +289,23 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                       <div class="flex flex-wrap gap-2 @max-3xs/item:-ms-11">
                         <Button
                           size="sm"
-                          disabled={busy() !== undefined}
-                          aria-label={`Allow once: ${approval.prompt}`}
-                          onClick={() => void decide(approval, 'approve')}
+                          disabled={busy()}
+                          aria-label={`Allow once: ${row.item().prompt}`}
+                          onClick={() => void decide(row.item(), 'approve')}
                         >
                           Allow once
                         </Button>
-                        <Show when={props.onAlwaysAllow && offersAlwaysAllow(approval)}>
+                        <Show when={props.onAlwaysAllow && offersAlwaysAllow(row.item())}>
                           {(proposal) => (
                             <Button
                               size="sm"
                               variant="outline"
-                              class="max-w-full min-w-0"
-                              disabled={busy() !== undefined}
-                              aria-label={`Always allow ${ruleButtonWords(proposal())}: ${approval.prompt}`}
-                              onClick={() => void decide(approval, 'always')}
+                              class="h-auto max-w-full min-w-0 whitespace-normal"
+                              disabled={busy()}
+                              aria-label={`Always allow ${ruleButtonWords(proposal())}: ${row.item().prompt}`}
+                              onClick={() => void decide(row.item(), 'always')}
                             >
-                              <span class="truncate">
+                              <span class="wrap-anywhere">
                                 Always allow {ruleButtonWords(proposal())}
                               </span>
                             </Button>
@@ -288,9 +314,9 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={busy() !== undefined}
-                          aria-label={`Deny: ${approval.prompt}`}
-                          onClick={() => void decide(approval, 'deny')}
+                          disabled={busy()}
+                          aria-label={`Deny: ${row.item().prompt}`}
+                          onClick={() => void decide(row.item(), 'deny')}
                         >
                           Deny
                         </Button>

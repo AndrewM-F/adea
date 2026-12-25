@@ -15,6 +15,8 @@ import { WorktreeError } from './errors'
 const LEASE_SUSPECT_AFTER_MS = 45_000
 const LEASE_MIN_TTL_S = 15
 const LEASE_MAX_TTL_S = 86_400
+/** An ended lease (released, or past its expiry) holds nothing; it is kept this long to be read. */
+const LEASE_ENDED_RETENTION_MS = 7 * 24 * 60 * 60_000
 
 export type LeaseOwnerKind = 'terminal' | 'harness' | 'browser' | 'device' | 'server' | 'editor'
 
@@ -132,8 +134,13 @@ export function createLeaseStore(options: {
           `lease ttl must be an integer ${LEASE_MIN_TTL_S}..${LEASE_MAX_TTL_S} seconds`
         )
       }
-      const records = loadAll()
       const at = clock()
+      // Every new worktree gets a lease, so ended ones make way here. A heartbeat never moves an
+      // expiry, so what is dropped could not have come back to hold its worktree.
+      const records = loadAll().filter((entry) => {
+        const ended = Date.parse(entry.releasedAt ?? entry.expiresAt ?? '')
+        return !(at.getTime() - ended > LEASE_ENDED_RETENTION_MS)
+      })
       const record: LeaseRecord = {
         id: newRecordId(),
         scope: { ...input.scope },

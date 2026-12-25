@@ -23,11 +23,12 @@ const HARNESS_WRAPPED_READY_TIMEOUT_MS = 60_000
 
 /**
  * One word quoted for the shell's command line. Plain words stay as they are; anything else is
- * single-quoted, with `'\''` for a quote inside, which zsh, bash and fish all read the same way.
+ * single-quoted, each quote and backslash in it escaped between two quoted parts: fish, unlike zsh
+ * and bash, reads a backslash inside single quotes as an escape.
  */
 export function shellWord(word: string): string {
   if (word !== '' && /^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word
-  return `'${word.replaceAll("'", `'\\''`)}'`
+  return `'${word.replace(/[\\']/g, (char) => `'\\${char}'`)}'`
 }
 
 /**
@@ -60,16 +61,39 @@ export const HARNESS_TYPED_LINE_MAX_BYTES = 768
  * holding it. The script removes itself first and is sourced, so the harness still runs in the
  * prompt's shell and the wrapper's events report its start and exit as they would for the typed
  * line. A line break inside a quoted argument (a harness's first prompt) would be typed as Enter,
- * so such a line always goes through the script.
+ * and the shell's line editor acts on any other control character whatever the quotes say, so a
+ * line holding one always goes through the script.
  */
 export function typedHarnessLine(
   line: string,
   script: Readonly<{ path: string; write: (content: string) => void }>
 ): string {
-  if (new TextEncoder().encode(line).length <= HARNESS_TYPED_LINE_MAX_BYTES && !/[\r\n]/.test(line))
-    return line
+  if (harnessLineFits(line)) return line
   script.write(`rm -f -- ${shellWord(script.path)}\n${line}\n`)
   return `. ${shellWord(script.path)}`
+}
+
+/** Whether `line` can be typed as it is: short enough, and no control character in it. */
+function harnessLineFits(line: string): boolean {
+  return (
+    new TextEncoder().encode(line).length <= HARNESS_TYPED_LINE_MAX_BYTES && !/\p{Cc}/u.test(line)
+  )
+}
+
+/**
+ * `typedHarnessLine` for a sandbox's shell: the script is written in the guest by `write`, which
+ * answers its path there and makes it remove itself first.
+ */
+export async function typedGuestHarnessLine(
+  line: string,
+  write: (line: string) => Promise<string>
+): Promise<string> {
+  return harnessLineFits(line) ? line : `. ${shellWord(await write(line))}`
+}
+
+/** `text` as input to type: its line breaks as `\n`, its tabs, and no other control character. */
+export function typedText(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]/gu, '')
 }
 
 /**
@@ -77,12 +101,12 @@ export function typedHarnessLine(
  * TUI reads raw input, not a shell line, so the line limit above does not apply and no script is
  * sourced: a message of more than one line goes in as one bracketed paste (Pi, Claude Code, Codex
  * and OpenCode all read one), so its newlines are not read as Enter; one line is typed as it is.
+ * Other control characters are keys to a TUI (interrupt, end of input), so they are left out.
  * The Enter is written apart from the body, after the TUI has taken it.
  */
 export function agentMessageInput(message: string): Readonly<{ body: string; submit: string }> {
-  // A carriage return inside the body would submit early, and an escape could leave the paste.
-  const text = message.replace(/\r\n?/g, '\n').replaceAll('\x1b', '')
-  return { body: text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text, submit: '\r' }
+  const text = typedText(message)
+  return { body: /[\n\t]/.test(text) ? `\x1b[200~${text}\x1b[201~` : text, submit: '\r' }
 }
 
 /**
@@ -171,6 +195,8 @@ export function sandboxHarnessLine(input: {
 export type HarnessShellWatcher = Readonly<{
   /** Raw output of the terminal, as a viewer receives it. */
   onData(bytes: Uint8Array): void
+  /** Whether the command was typed and has not been seen to finish. */
+  typed(): boolean
   /** Stops watching: the terminal ended or its harness was settled another way. */
   dispose(): void
 }>
@@ -250,6 +276,7 @@ export function createHarnessShellWatcher(input: {
     onData(bytes) {
       if (stage !== 'done') filter.filter(bytes)
     },
+    typed: () => stage === 'typed' || stage === 'running',
     dispose() {
       stage = 'done'
       cancelReady()

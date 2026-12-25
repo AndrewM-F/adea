@@ -1,5 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import {
+  channelQueryKeys,
+  messageQueryKeys,
   settledData,
   useCancelTaskMutation,
   useCompleteTaskMutation,
@@ -11,6 +13,7 @@ import {
   useTaskListQuery,
 } from '@adea-ai/data'
 import type { TaskSummary } from '@adea-ai/types'
+import { useQueryClient } from '@tanstack/solid-query'
 import { createMemo } from 'solid-js'
 
 import type { AgentTasksSource } from './agent-tasks'
@@ -38,11 +41,13 @@ function command(prefix: string, expectedVersion?: number) {
 export function useAgentTasksSource(
   client: AgentHqApiClient,
   workspaceId: () => string | undefined,
-  open: () => boolean = () => true
+  open: () => boolean = () => true,
+  tasksReadOnly: () => boolean | undefined = () => undefined
 ): AgentTasksSource {
   const readWorkspace = () => (open() ? workspaceId() : undefined)
   const tasks = useTaskListQuery(client, readWorkspace)
   const projects = useProjectListQuery(client, readWorkspace)
+  const queryClient = useQueryClient()
   const writeWorkspace = () => workspaceId() ?? ''
   const createTask = useCreateTaskMutation(client, writeWorkspace)
   const queueTask = useQueueTaskMutation(client, writeWorkspace)
@@ -54,7 +59,12 @@ export function useAgentTasksSource(
   const replies = createComposerSubmissionIdentity(() => `tasks:reply:${createClientRequestId()}`)
   const list = createMemo(() => settledData(tasks))
   const projectRows = createMemo(
-    () => settledData(projects)?.map(({ id, name }) => ({ id, name })) ?? []
+    () =>
+      settledData(projects)?.map(({ id, name, tasksReadOnly: readOnly }) => ({
+        id,
+        name,
+        ...(readOnly ? { tasksReadOnly: readOnly } : {}),
+      })) ?? []
   )
   // The Add that has not finished: a retry of the same one repeats its commands, so a task that
   // was created but not queued (or whose answer was lost) is not created again.
@@ -75,6 +85,7 @@ export function useAgentTasksSource(
     note: taskRunNote,
     refresh: () => void tasks.refetch(),
     projects: projectRows,
+    tasksReadOnly,
     create: async ({ title, projectId }) => {
       const key = JSON.stringify([workspaceId(), title, projectId])
       const attempt =
@@ -125,6 +136,9 @@ export function useAgentTasksSource(
         mentions: [],
       })
       replies.reset(channelId)
+      // The conversation may be open beside the panel; signed out, no event tells it.
+      void queryClient.invalidateQueries({ queryKey: messageQueryKeys.all(ws, channelId) })
+      void queryClient.invalidateQueries({ queryKey: channelQueryKeys.activity(ws) })
     },
   }
 }

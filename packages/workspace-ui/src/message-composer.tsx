@@ -4,6 +4,7 @@ import { AtSign, Check } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { workspaceStore } from '@adea-ai/state'
 import { shortcutText, subscribeShortcuts } from '@adea-ai/dev-view/shortcuts'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
 import {
@@ -29,9 +30,10 @@ import { mergeTranscription } from './transcription'
 import { createClientRequestId } from './request-id'
 import { createVoiceModeFence } from './voice-mode-fence'
 import { createVoiceDictation } from './voice-dictation'
+import { useViewActive } from './view-active'
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
-import { parseAgentMentions } from './workspace-text-match'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { openMentionStart, parseAgentMentions } from './workspace-text-match'
+import { createNoticeToast, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 
 export type ComposerSubmission = Readonly<{
   artifactIds: readonly string[]
@@ -40,8 +42,20 @@ export type ComposerSubmission = Readonly<{
   mentions: readonly ConversationParticipantRef[]
 }>
 
-/** `sent` says the message was taken although its conversation is no longer the one shown. */
+/** The most artifacts one message may name; the server refuses more. */
+const MESSAGE_ARTIFACT_LIMIT = 64
+
+/**
+ * `sent` marks a message the server has although `clearDraft` is false: its conversation is no longer
+ * the one shown, so only the draft it was written in is cleared.
+ */
 export type ComposerSubmissionOutcome = Readonly<{ clearDraft: boolean; sent?: boolean }>
+
+/**
+ * Retry keys by conversation, beyond any one composer: a composer goes away with its thread, or when
+ * another page opens, and sending the kept draft again must still be the same message.
+ */
+const submissionIdentity = createComposerSubmissionIdentity(createClientRequestId)
 
 /**
  * Why a message was not sent, in plain words. A message needs this browser's connection to the
@@ -53,6 +67,12 @@ export function composerFailureMessage(error: unknown): string {
     ? 'Not sent. Connect one of your machines to send messages. Your draft is kept.'
     : 'Not sent. Your draft is kept.'
 }
+
+/**
+ * The retained submission whose attachments each conversation's draft was last given. Outside the
+ * composer, like the draft: the submission can be acknowledged while no composer is mounted.
+ */
+const restoredAttachments = new Map<string, ComposerSubmission>()
 
 export function MessageComposer(props: {
   agents: readonly AgentSummary[]
@@ -67,8 +87,6 @@ export function MessageComposer(props: {
   placeholder?: string
   submissionContext?: string
   onDraftChange: (value: string) => void
-  /** Called when a message was taken after this composer moved to another conversation or closed. */
-  onSentElsewhere?: (channelId: string, bodyText: string) => void
   onSubmit: (submission: ComposerSubmission) => Promise<void | ComposerSubmissionOutcome>
   /** Called when an Agent is picked from the @ list, after its name is put in the draft. */
   onMention?: (agent: AgentSummary) => void
@@ -82,8 +100,14 @@ export function MessageComposer(props: {
    * idempotency key, so a retry after a lost response cannot duplicate the message.
    */
   retained?: ComposerSubmission
-  /** Called once a retained submission has been sent again and acknowledged. */
+  /** Called with its conversation once a retained submission has been sent again and acknowledged. */
   onRetainedSettled?: (channelId: string) => void
+  /**
+   * Called when a message is confirmed sent after the person left the conversation it was written in
+   * (this composer shows another one, or is gone). The host clears that conversation's draft if it
+   * still holds the text; otherwise the sent message waits there to be sent twice.
+   */
+  onSentAway?: (channelId: string, bodyText: string) => void
   /**
    * Why the retained submission failed where it was sent, shown like a failure of this composer's
    * own send until the person sends again.
@@ -105,20 +129,43 @@ export function MessageComposer(props: {
    */
   desktopVoiceMode?: boolean
 }) {
-  // Seeded from a retained submission present at mount; one that arrives later is taken below.
-  // Kept per conversation, as the drafts are: one composer serves every conversation it is moved to.
-  const [attachmentsOf, setAttachmentsOf] = createSignal<
-    Readonly<Record<string, readonly string[]>>
-  >(untrack(() => (props.retained ? { [props.channelId]: props.retained.artifactIds } : {})))
-  const attachmentIds = createMemo(() => attachmentsOf()[props.channelId] ?? [])
-  const setAttachmentIds = (
-    change: (ids: readonly string[]) => readonly string[],
-    channelId = untrack(() => props.channelId)
-  ) =>
-    setAttachmentsOf((current) => ({ ...current, [channelId]: change(current[channelId] ?? []) }))
+  // What is attached in each conversation: one composer follows the open conversation, so what was
+  // picked for one is never shown, or sent, in another. Kept beside the draft text, so leaving the
+  // page and coming back finds both.
+  const attachmentIds = createMemo((): readonly string[] => [
+    ...(workspaceStore.getState().draftAttachments[props.channelId] ?? []),
+  ])
+  const changeAttachments = workspaceStore.getState().changeDraftAttachments
   const [attachmentsOpen, setAttachmentsOpen] = createSignal(false)
-  const [sending, setSending] = createSignal(false)
-  const [submissionError, setSubmissionError] = createSignal<string>()
+  // One composer stays while the person moves between conversations, so a send in flight and a
+  // failed one belong to the conversation they started in, not to the one shown.
+  const [sendingIn, setSendingIn] = createSignal<ReadonlySet<string>>(new Set())
+  const sending = () => sendingIn().has(props.channelId)
+  const setSending = (channelId: string, value: boolean) =>
+    setSendingIn((current) => {
+      const next = new Set(current)
+      if (value) next.add(channelId)
+      else next.delete(channelId)
+      return next
+    })
+  const [submissionErrors, setSubmissionErrors] = createSignal<ReadonlyMap<string, string>>(
+    new Map()
+  )
+  const submissionError = () => submissionErrors().get(props.channelId)
+  const setSubmissionError = (channelId: string, message: string | undefined) =>
+    setSubmissionErrors((current) => {
+      const next = new Map(current)
+      if (message) next.set(channelId, message)
+      else next.delete(channelId)
+      return next
+    })
+  // Read once its conversation has been shown with it: coming back does not say it again.
+  createEffect(
+    () => props.channelId,
+    (_shown, left) => {
+      if (left !== undefined) setSubmissionError(left, undefined)
+    }
+  )
   // Why the last send failed, as a toast keyed to this conversation: a row above the field would
   // push the composer up. It shows until the person sends again.
   createNoticeToast(() => (sending() ? undefined : (submissionError() ?? props.retainedFailure)), {
@@ -127,14 +174,21 @@ export function MessageComposer(props: {
   let textarea: HTMLTextAreaElement | undefined
   let composerRegion: HTMLElement | undefined
   let disposed = false
-  const submissionIdentity = createComposerSubmissionIdentity(createClientRequestId)
-  // A retained submission that arrives after mount restores its attachments too.
+  // A retained submission restores its attachments, once. When it is acknowledged, here or while its
+  // conversation is not shown, they were sent and leave with it.
   createEffect(
-    () => props.retained,
-    (retained) => {
-      if (retained) setAttachmentIds(() => retained.artifactIds)
-    },
-    { defer: true }
+    () => [props.channelId, props.retained] as const,
+    ([channelId, retained]) => {
+      const last = restoredAttachments.get(channelId)
+      if (retained) {
+        if (retained === last && workspaceStore.snapshot().draftAttachments[channelId]) return
+        restoredAttachments.set(channelId, retained)
+        changeAttachments(channelId, () => retained.artifactIds)
+      } else if (last) {
+        restoredAttachments.delete(channelId)
+        changeAttachments(channelId, (ids) => ids.filter((id) => !last.artifactIds.includes(id)))
+      }
+    }
   )
   const artifacts = createMemo(() =>
     appendArtifactPage(props.artifacts, props.artifactPager?.older ?? [])
@@ -167,6 +221,16 @@ export function MessageComposer(props: {
       if (caret === 'end') textarea.setSelectionRange(textarea.value.length, textarea.value.length)
     })
 
+  // Gives the focus back after a send took it, so the next message can be typed straight away. A
+  // person who has since moved to another control or conversation keeps their place.
+  const resumeTyping = (channelId: string) =>
+    requestAnimationFrame(() => {
+      const focused = document.activeElement
+      if (disposed || props.channelId !== channelId || (focused && focused !== document.body))
+        return
+      textarea?.focus()
+    })
+
   // The shared field spreads its props onto the textarea, so a new `value` on
   // every keystroke re-applies all of its attributes. Typing already put the
   // text in the field: the field's value prop changes only when the draft turns
@@ -190,12 +254,29 @@ export function MessageComposer(props: {
     }
   )
 
+  const openMention = createMemo(() => openMentionStart(props.draft))
+  // Escape closed the menu for the mention being typed; the next one opens it again.
+  const [mentionClosed, setMentionClosed] = createSignal(false)
+  const mentionKey = createMemo(() => `${props.channelId}:${openMention()}`)
+  createEffect(mentionKey, () => {
+    setMentionClosed(false)
+  })
   const mentionSuggestions = createMemo(() => {
-    const match = props.draft.match(/(?:^|\s)@([^\n]*)$/)
-    if (!match) return []
-    const query = match[1]?.toLocaleLowerCase() ?? ''
+    if (openMention() === undefined || mentionClosed()) return []
+    const query = props.draft.slice(openMention()! + 1).toLocaleLowerCase()
     return props.agents.filter(({ name }) => name.toLocaleLowerCase().includes(query)).slice(0, 5)
   })
+
+  // Marked as handled, so the thread behind the composer stays open.
+  const closeMentions = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+    if (!mentionSuggestions().length) return
+    event.preventDefault()
+    setMentionClosed(true)
+  }
+
+  /** By conversation: settles once the message being sent is answered; a spoken one waits for it. */
+  const sendsInFlight = new Map<string, Promise<void>>()
 
   const submit = async () => {
     await send()
@@ -204,7 +285,8 @@ export function MessageComposer(props: {
   /**
    * Sends the draft, or `spoken` (a voice mode transcript) on its own: a spoken message takes no
    * attachments, leaves the draft as it is and gets a fresh idempotency key, so saying the same
-   * words twice sends two messages. Resolves whether the message was sent.
+   * words twice sends two messages. One that fails goes to the draft, so the words are not lost.
+   * Resolves whether the message was sent.
    */
   const send = async (spoken?: string, spokenIn?: string): Promise<boolean> => {
     const bodyText = (spoken ?? props.draft).trim()
@@ -212,71 +294,91 @@ export function MessageComposer(props: {
     // A spoken message goes only to the conversation it was spoken in.
     if (spoken !== undefined && (disposed || spokenIn !== channelId)) return false
     if (!bodyText || props.disabled || sending()) return false
-    const onSentElsewhere = props.onSentElsewhere
-    setSending(true)
-    setSubmissionError(undefined)
-    // What the field shows is what goes: a dictation still listening ends here, its words kept.
-    if (spoken === undefined && dictation().state() !== 'idle') {
-      dictationFinished = true
-      void dictation().cancel()
+    // The field is disabled while a message is on its way, and a disabled field loses the focus.
+    const typing = textarea !== undefined && document.activeElement === textarea
+    setSending(channelId, true)
+    setSubmissionError(channelId, undefined)
+    const answered = Promise.withResolvers<void>()
+    sendsInFlight.set(channelId, answered.promise)
+    const content = {
+      artifactIds: spoken === undefined ? attachmentIds() : [],
+      bodyText,
+      mentions: parseAgentMentions(bodyText, props.agents),
     }
+    const identity = () => ({
+      channelId,
+      ...content,
+      submissionContext: props.submissionContext,
+    })
+    const spokenKey = spoken === undefined ? undefined : createClientRequestId()
     try {
-      const content = {
-        artifactIds: spoken === undefined ? attachmentIds() : [],
-        bodyText,
-        mentions: parseAgentMentions(bodyText, props.agents),
-      }
-      if (spoken !== undefined) {
-        const outcome = await props.onSubmit({
-          ...content,
-          idempotencyKey: createClientRequestId(),
-        })
+      if (spokenKey !== undefined) {
+        const outcome = await props.onSubmit({ ...content, idempotencyKey: spokenKey })
         return outcome?.clearDraft !== false
       }
+      // What is said after this belongs to no draft, so the microphone does not stay open for it.
+      if (!dictationFinished) endDictation()
       const retained = props.retained
       const retry =
         retained !== undefined &&
         retained.bodyText === bodyText &&
         retained.artifactIds.length === content.artifactIds.length &&
         retained.artifactIds.every((id, index) => content.artifactIds[index] === id)
-      const outcome = await props.onSubmit(
-        retry
-          ? retained
-          : {
-              ...content,
-              idempotencyKey: submissionIdentity.key({
-                channelId,
-                ...content,
-                submissionContext: props.submissionContext,
-              }),
-            }
-      )
+      const submission = retry
+        ? retained
+        : { ...content, idempotencyKey: submissionIdentity.key(identity()) }
+      const outcome = await props.onSubmit(submission)
       const sent = outcome?.clearDraft !== false || outcome.sent === true
-      if (retry && sent) props.onRetainedSettled?.(channelId)
-      if (sent && (disposed || props.channelId !== channelId)) {
-        onSentElsewhere?.(channelId, bodyText)
-        if (!disposed) setAttachmentIds(() => [], channelId)
-        submissionIdentity.reset(channelId)
-      } else if (props.draft.trim() === bodyText && outcome?.clearDraft !== false) {
-        props.onDraftChange('')
-        setAttachmentIds(() => [])
-        submissionIdentity.reset(channelId)
+      if (sent) {
+        if (retry) {
+          restoredAttachments.delete(channelId)
+          props.onRetainedSettled?.(channelId)
+        }
+        // Whatever is shown now, the same words sent again are a new message.
+        submissionIdentity.reset(channelId, submission.idempotencyKey)
+        // One attached while this message was on its way stays for the next.
+        changeAttachments(channelId, (ids) => ids.filter((id) => !content.artifactIds.includes(id)))
+        if (disposed || props.channelId !== channelId) props.onSentAway?.(channelId, bodyText)
+        else if (props.draft.trim() === bodyText) props.onDraftChange('')
       }
-      return outcome?.clearDraft !== false
+      return sent
     } catch (caught) {
-      if (!disposed && props.channelId === channelId)
-        setSubmissionError(composerFailureMessage(caught))
+      if (disposed) return false
+      if (spokenKey !== undefined) {
+        // The words go to the draft of the conversation they were said in, or nowhere.
+        if (props.channelId !== channelId) return false
+        submissionIdentity.retain(identity(), spokenKey)
+        props.onDraftChange(mergeTranscription(props.draft, bodyText))
+      }
+      setSubmissionError(channelId, composerFailureMessage(caught))
       return false
     } finally {
-      if (!disposed) setSending(false)
+      if (!disposed) {
+        setSending(channelId, false)
+        if (typing) resumeTyping(channelId)
+      }
+      sendsInFlight.delete(channelId)
+      answered.resolve()
     }
   }
 
   const detach = (artifactId: string) =>
-    setAttachmentIds((ids) => ids.filter((id) => id !== artifactId))
+    changeAttachments(props.channelId, (ids) => ids.filter((id) => id !== artifactId))
+
+  const attach = (artifactId: string) => {
+    if (attachmentIds().length >= MESSAGE_ARTIFACT_LIMIT) {
+      notifyWarning(
+        `A message can carry up to ${MESSAGE_ARTIFACT_LIMIT} Artifacts. Remove one first.`,
+        { key: 'composer-attachment-limit' }
+      )
+      return
+    }
+    changeAttachments(props.channelId, (ids) => [...ids, artifactId])
+  }
 
   const insertMention = (agent: AgentSummary) => {
-    props.onDraftChange(props.draft.replace(/@[^\n]*$/, `@${agent.name} `))
+    const start = openMentionStart(props.draft) ?? props.draft.length
+    props.onDraftChange(`${props.draft.slice(0, start)}@${agent.name} `)
     props.onMention?.(agent)
     focusDraft('end')
   }
@@ -284,31 +386,35 @@ export function MessageComposer(props: {
   // Dictation writes into the draft as it hears: each partial replaces the previous one after the
   // draft as it stood when dictation started, and the final text settles it there, editable. A
   // dictation that ends without text (cancelled, nothing heard) puts the draft back.
-  const dictation = createMemo(() => createVoiceDictation(props.voice))
   let dictationBase = ''
   let dictationShown: string | undefined
   let dictationFinished = false
-  // The conversation being dictated in: what it hears never lands in another one's draft.
-  let dictationChannel: string | undefined
+  // One dictation belongs to one conversation: opening another cancels it, and what it heard so far
+  // stays in the draft it was spoken into.
+  const dictation = createMemo(() => {
+    void props.channelId
+    onCleanup(() => {
+      dictationShown = undefined
+      dictationFinished = false
+    })
+    return createVoiceDictation(props.voice)
+  })
+  /** Lets go of the microphone and keeps what was heard in the draft. */
+  const endDictation = () => {
+    if (dictation().state() === 'idle') return
+    dictationShown = undefined
+    void dictation().cancel()
+  }
   const showDictation = (text: string) => {
     dictationShown = mergeTranscription(dictationBase, text)
     props.onDraftChange(dictationShown)
   }
-  const untouched = () =>
-    props.channelId === dictationChannel && props.draft === (dictationShown ?? dictationBase)
-  createEffect(
-    () => props.channelId,
-    () => {
-      void untrack(dictation).cancel()
-    },
-    { defer: true }
-  )
+  const untouched = () => props.draft === (dictationShown ?? dictationBase)
   createEffect(
     () => dictation().state(),
     (state, previous) => {
       if (state !== 'idle' && (previous === undefined || previous === 'idle')) {
         dictationBase = props.draft
-        dictationChannel = props.channelId
         dictationShown = undefined
         dictationFinished = false
       } else if (state === 'idle' && previous !== undefined && previous !== 'idle') {
@@ -334,8 +440,9 @@ export function MessageComposer(props: {
   const onDictationFinal = (text: string) => {
     const merged = mergeTranscription(dictationBase, text)
     if (merged === dictationBase) return
+    const channelId = props.channelId
     void Promise.resolve().then(() => {
-      if (!disposed && props.channelId === dictationChannel && props.draft === merged) void submit()
+      if (!disposed && props.channelId === channelId && props.draft === merged) void submit()
     })
   }
 
@@ -368,6 +475,8 @@ export function MessageComposer(props: {
           const watch = new AbortController()
           const stopWatching = () => watch.abort()
           signal.addEventListener('abort', stopWatching, { once: true })
+          await sendsInFlight.get(channelId)
+          if (ended || signal.aborted) return undefined
           // Watch before sending, so a fast reply is not missed.
           const replied = reply(watch.signal)
           try {
@@ -383,6 +492,16 @@ export function MessageComposer(props: {
     )
   })
   const conversing = () => (conversation()?.state() ?? 'off') !== 'off'
+  // A kept view stays mounted while another is on screen. Nothing there shows that the microphone is
+  // open, and what is said there is not meant for this conversation.
+  const viewActive = useViewActive()
+  createEffect(viewActive, (shown) => {
+    if (shown) return
+    untrack(() => {
+      endDictation()
+      if (conversing()) void conversation()?.stop()
+    })
+  })
 
   // A dictation failure is a toast; the composer's status line keeps only "Listening…".
   createNoticeToast(() => dictation().error(), {
@@ -425,6 +544,7 @@ export function MessageComposer(props: {
     <ChatInput
       ref={(element) => {
         composerRegion = element
+        element.addEventListener('keydown', closeMentions)
       }}
       label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}
       inputRef={(element) => {
@@ -437,7 +557,11 @@ export function MessageComposer(props: {
       ].join(' · ')}
       resetKey={props.channelId}
       value={fieldValue()}
-      onValueChange={props.onDraftChange}
+      onValueChange={(value) => {
+        // Emptied by hand: what is written next is a new message, not a retry of the last one.
+        if (!value.trim()) submissionIdentity.reset(props.channelId)
+        props.onDraftChange(value)
+      }}
       onSubmit={submit}
       placeholder={
         props.disabled ? 'Messaging is unavailable' : (props.placeholder ?? 'Type something...')
@@ -519,9 +643,7 @@ export function MessageComposer(props: {
                           aria-pressed={attached() ? 'true' : 'false'}
                           disabled={attachment().status !== 'ready'}
                           onClick={() =>
-                            attached()
-                              ? detach(entry.item().id)
-                              : setAttachmentIds((ids) => [...ids, entry.item().id])
+                            attached() ? detach(entry.item().id) : attach(entry.item().id)
                           }
                         >
                           <span class="min-w-0 flex-1 truncate">{attachment().name}</span>
@@ -572,8 +694,12 @@ export function MessageComposer(props: {
               <SourceDictationButton
                 source={current}
                 disabled={props.disabled || sending() || conversing()}
-                onText={onDictationText}
-                onFinal={onDictationFinal}
+                onText={(text, final) => {
+                  if (current === dictation()) onDictationText(text, final)
+                }}
+                onFinal={(text) => {
+                  if (current === dictation()) onDictationFinal(text)
+                }}
               />
             )}
           </Show>

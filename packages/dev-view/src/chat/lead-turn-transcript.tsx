@@ -34,6 +34,8 @@ export type LeadTurnEventTranscriptProps = Readonly<{
    * are drawn.
    */
   inline?: boolean
+  /** Inline, draw the answer too: the turn ended without posting it, so no message shows it. */
+  showAnswer?: boolean
   /** Hold long replies behind "Show more" (see `ChatTranscriptProps.clampProse`). */
   clampProse?: boolean
 }>
@@ -68,7 +70,7 @@ export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JS
               onAnswerQuestion={props.onAnswerQuestion}
               detail={detail()}
               inline
-              hideAnswer
+              hideAnswer={props.showAnswer !== true}
               hideUser
             />
           </div>

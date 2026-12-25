@@ -21,6 +21,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@adea-ai/ui/components/ui/sheet'
+import { cn } from '@adea-ai/ui/lib/utils'
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamInboxOps, RoamRequestSource } from '@adea-ai/types/roam/inbox'
@@ -161,8 +162,17 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
                     data-notification={item.id}
                     media={<NotificationAvatar item={item} />}
                   >
-                    <div class="flex min-w-0 items-center gap-2">
-                      <ItemTitle class="min-w-0 flex-1">{item.title}</ItemTitle>
+                    <div class="flex min-w-0 items-start gap-2">
+                      {/* The whole request is readable where it can be answered. */}
+                      <ItemTitle
+                        class={cn('min-w-0 flex-1', {
+                          'max-h-48 overflow-y-auto whitespace-normal wrap-anywhere':
+                            item.choices.length > 0,
+                        })}
+                        tabindex={item.choices.length > 0 ? 0 : undefined}
+                      >
+                        {item.title}
+                      </ItemTitle>
                       <Show when={notificationAge(item.since, props.now ?? Date.now())}>
                         {(age) => (
                           <span class="shrink-0 text-xs text-muted-foreground tabular-nums">

@@ -899,6 +899,8 @@ async function finishInputs(
   }
   for (const row of partial.taskRows) {
     userIds.add(row.creatorUserId)
+    for (const { scheduledByUserId } of row.followUps)
+      if (scheduledByUserId) userIds.add(scheduledByUserId)
     if (row.agentId) agentIds.add(row.agentId)
   }
   // An artifact's agent is loaded only when another included record already names it: an

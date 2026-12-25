@@ -257,14 +257,19 @@ export function createComputerUseLaneRegistry(options: ComputerUseRegistryOption
       return { items, nextCursor }
     },
 
-    closeForSession(runtimeSessionId: string): void {
+    /** Closes the session's open lanes and returns their ids. */
+    closeForSession(runtimeSessionId: string): string[] {
+      const closed: string[] = []
       for (const record of lanes.values())
         if (
           record.runtimeSessionId === runtimeSessionId &&
           record.state !== 'closed' &&
           record.state !== 'crashed'
-        )
+        ) {
           save({ ...record, state: 'closed', automationOwner: 'none', consent: undefined })
+          closed.push(record.id)
+        }
+      return closed
     },
   }
 }

@@ -178,7 +178,7 @@ type Live = {
   /** Uncommitted paths present when the turn started; undefined when they could not be read. */
   before: Set<string> | undefined
   /** Their text when the turn started (undefined: not read), so only the turn's hunks commit. */
-  beforeText: Map<string, string | undefined>
+  beforeText: Map<string, string | null | undefined>
   /** When the current turn started (ms). */
   startedAt: number
   /** Closed: kept only so its branch name stays reserved and a resumed session reuses it. */
@@ -348,7 +348,7 @@ export function createSessionBranchCoordinator(
       const repo = entry.record.repoRoot
       try {
         const before = await serial(repo, () => uncommitted(repo))
-        const texts = new Map<string, string | undefined>()
+        const texts = new Map<string, string | null | undefined>()
         for (const path of [...before].slice(0, SNAPSHOT_MAX_FILES))
           texts.set(path, await files.read(repo, path))
         entry.before = before

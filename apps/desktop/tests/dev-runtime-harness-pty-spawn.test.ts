@@ -19,7 +19,16 @@
 // subscription and the clock. No real vendor harness is ever spawned.
 import { describe, expect, test } from 'bun:test'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -823,6 +832,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
       )
       expect(shell.coreTerminals()).toHaveLength(2)
       for (const terminal of shell.coreTerminals()) expect(terminal.argv).not.toContain('--help me')
+      expect(shell.coreTerminals().map((terminal) => terminal.argv.at(-1))).toContain(' --help me')
     } finally {
       await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
@@ -960,6 +970,15 @@ function registerRig(
     terminalCensus?: () => Promise<readonly { terminalId: string; generation: number }[]>
     /** An earlier rig's data, as a restarted app finds it. */
     dataDir?: string
+    /** The session's harness runs in a sandbox. */
+    sandbox?: boolean
+    /** The harness's family; Pi, whose CLI takes a first prompt, unless given. */
+    family?: string
+    /** Whether the harness has its terminal, as the terminal runtime answers it. */
+    inFront?: () => boolean
+    /** Whether the terminal takes a typed message. */
+    typedOk?: boolean
+    firstPromptWaitMs?: number
   } = {}
 ) {
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'adea-ptyspawn-rig-'))
@@ -979,7 +998,16 @@ function registerRig(
     version: 1,
   }
   sessions.set(session.id, session)
-  const spawnSeamInputs: Array<{ runtimeSessionId: string; worktreeId: string; shell: string }> = []
+  const spawnSeamInputs: Array<{
+    runtimeSessionId: string
+    worktreeId: string
+    shell: string
+    args?: readonly string[]
+  }> = []
+  /** Every prompt handed to the terminal's input. */
+  const typedPrompts: string[] = []
+  /** Every message typed into a harness that runs. */
+  const messages: { terminalId: string; terminalGeneration: number; text: string }[] = []
   const exitObservers = new Set<(notice: ExitNotice) => void>()
   const statusObservers = new Set<(notice: StatusNotice) => void>()
   const piInstallationId = '00000000-0000-4000-8000-0000000000e1'
@@ -988,6 +1016,7 @@ function registerRig(
     scope: SCOPE_A,
     installationId: piInstallationId,
     executable: '/opt/adea/pi',
+    ...(options.family ? { family: options.family } : {}),
   })
   const providers: Partial<Record<DevOperation, (command: DevCommand) => unknown>> = {}
   const authority = {
@@ -1025,6 +1054,21 @@ function registerRig(
       }
     },
     readTerminalStatus: () => options.alreadyReported,
+    harnessInFront: options.inFront ?? (() => true),
+    deliverTyped: async ({ terminalId, terminalGeneration, text }) => {
+      messages.push({ terminalId, terminalGeneration, text })
+      return options.typedOk === false
+        ? { ok: false, code: 'invalid_state', message: 'refused' }
+        : { ok: true, bytes: text.length }
+    },
+    ...(options.firstPromptWaitMs !== undefined
+      ? { firstPromptWaitMs: options.firstPromptWaitMs }
+      : {}),
+    ...(options.sandbox ? { sandboxHarnessView: () => null } : {}),
+    deliverPrompt: async (request) => {
+      typedPrompts.push(request.prompt)
+      return { ok: true, terminalId: 'term-rig-1', terminalGeneration: 1, chunks: 1, bytes: 1 }
+    },
     ...(options.terminalAlive ? { terminalAlive: options.terminalAlive } : {}),
     ...(options.stopTerminal ? { stopHarnessTerminal: options.stopTerminal } : {}),
     ...(options.terminalCensus ? { terminalCensus: options.terminalCensus } : {}),
@@ -1035,7 +1079,10 @@ function registerRig(
       }
     },
   })
-  async function launch(attachTerminal: boolean): Promise<Record<string, unknown>> {
+  async function launch(
+    attachTerminal: boolean,
+    initialPrompt?: string
+  ): Promise<Record<string, unknown>> {
     return providers['dev.session.launchHarness']!(
       commandFor(
         'dev.session.launchHarness',
@@ -1047,6 +1094,7 @@ function registerRig(
           agentProfileId: 'profile-1',
           agentProfileVersion: 1,
           ...(attachTerminal ? { attachTerminal: true } : {}),
+          ...(initialPrompt !== undefined ? { initialPrompt } : {}),
         },
         { resource: sessionResource(session) }
       )
@@ -1081,6 +1129,8 @@ function registerRig(
       return found
     },
     spawnSeamInputs,
+    typedPrompts,
+    messages,
     emitExit: (notice: ExitNotice) => {
       for (const observer of exitObservers) observer(notice)
     },
@@ -1108,6 +1158,186 @@ function registerRig(
     cleanup,
   }
 }
+
+describe('a first prompt is never typed into a terminal the launch just made', () => {
+  const promptFact = (rig: ReturnType<typeof registerRig>, runId: string) =>
+    rig.registration.events
+      .read(rig.session.id)
+      .filter((event) => event.sourceEventId === `host:prompt:${runId}`)
+
+  test.each([
+    ['starting with a dash', '- first item\n- second item', ' - first item\n- second item'],
+    ['holding a NUL', 'first\0 line\nsecond line', 'first line\nsecond line'],
+  ])('a prompt %s goes on the command line', async (_name, prompt, argument) => {
+    const rig = registerRig()
+    try {
+      const run = (await rig.launch(true, prompt)) as { id: string }
+      expect(rig.typedPrompts).toEqual([])
+      expect(rig.spawnSeamInputs[0]!.args?.at(-1)).toBe(argument)
+      const facts = promptFact(rig, run.id)
+      expect(facts).toHaveLength(1)
+      expect(facts[0]).toMatchObject({
+        kind: 'turn.user_input',
+        payload: { transport: 'launch_argv' },
+      })
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('a Sandbox session gets it on the command line too', async () => {
+    const rig = registerRig({ sandbox: true })
+    try {
+      const run = (await rig.launch(true, 'first line\nsecond line')) as { id: string }
+      expect(rig.typedPrompts).toEqual([])
+      expect(rig.spawnSeamInputs[0]!.args?.at(-1)).toBe('first line\nsecond line')
+      expect(promptFact(rig, run.id)).toMatchObject([
+        { kind: 'turn.user_input', payload: { transport: 'launch_argv' } },
+      ])
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  describe('a harness whose CLI takes none', () => {
+    const terminal = { terminalId: 'term-rig-1', generation: 1 }
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+    test('gets it once, when it first reports that it waits', async () => {
+      let inFront = false
+      const rig = registerRig({ family: 'kiro', inFront: () => inFront })
+      try {
+        const run = (await rig.launch(true, 'first message')) as { id: string }
+        // The shell's own report, another terminal's, an older generation's, and a busy harness.
+        rig.emitStatus({ ...terminal, status: { state: 'idle' } })
+        inFront = true
+        rig.emitStatus({ ...terminal, terminalId: 'other', status: { state: 'idle' } })
+        rig.emitStatus({ ...terminal, generation: 0, status: { state: 'idle' } })
+        rig.emitStatus({ ...terminal, status: { state: 'working' } })
+        await settled()
+        expect(rig.messages).toEqual([])
+        expect(promptFact(rig, run.id)).toEqual([])
+
+        rig.emitStatus({ ...terminal, status: { state: 'idle' } })
+        rig.emitStatus({ ...terminal, status: { state: 'done' } })
+        await settled()
+        expect(rig.messages).toEqual([
+          { terminalId: 'term-rig-1', terminalGeneration: 1, text: 'first message' },
+        ])
+        expect(rig.typedPrompts).toEqual([])
+        rig.emitExit({ ...terminal, exitCode: 0 })
+        expect(promptFact(rig, run.id)).toMatchObject([
+          { kind: 'turn.user_input', payload: { transport: 'pty_input', text: 'first message' } },
+        ])
+      } finally {
+        rig.cleanup()
+      }
+    })
+
+    test.each([
+      ['its terminal ends first', {}, true],
+      ['it never says it waits', { firstPromptWaitMs: 1 }, false],
+      ['the terminal refuses it', { typedOk: false }, false],
+    ])('is told it was not sent, with its text, when %s', async (_name, options, exits) => {
+      const rig = registerRig({ family: 'kiro', ...options })
+      try {
+        const run = (await rig.launch(true, 'first message')) as { id: string }
+        if (exits) rig.emitExit({ ...terminal, exitCode: 0 })
+        if ('typedOk' in options) rig.emitStatus({ ...terminal, status: { state: 'idle' } })
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        const attempts = rig.messages.length
+        rig.emitStatus({ ...terminal, status: { state: 'idle' } })
+        await settled()
+        expect(rig.messages).toHaveLength(attempts)
+        const facts = promptFact(rig, run.id)
+        expect(facts).toHaveLength(1)
+        expect(facts[0]!.kind).toBe('capability.degraded')
+        const { reason, text } = facts[0]!.payload as { reason: string; text: string }
+        expect(reason).toContain('was not sent')
+        expect(text).toContain('first message')
+      } finally {
+        rig.cleanup()
+      }
+    })
+
+    test('in a real terminal, it reaches the harness and never the shell', async () => {
+      const shell = await boot({ harnessInShell: true })
+      try {
+        const channel = await shell.openChannel()
+        const session = await sessionReady(shell, channel)
+        const got = join(shell.dataDir, 'got')
+        const executable = join(shell.dataDir, 'waits-first')
+        writeFileSync(
+          executable,
+          `#!/bin/sh\nsleep 0.3\nprintf '\\033]7501;state=idle\\007'\nread -r line\nprintf '%s' "$line" > '${got}'\nsleep 30\n`,
+          { mode: 0o755 }
+        )
+        const installationId = '00000000-0000-4000-8000-0000000000f2'
+        seedPiInventory({
+          dataDir: shell.dataDir,
+          scope: SCOPE_A,
+          installationId,
+          executable,
+          family: 'kiro',
+        })
+        const run = okValue(
+          await channel.execute(
+            launchCommand(session, installationId, {
+              attachTerminal: true,
+              initialPrompt: 'first message',
+            })
+          )
+        ) as unknown as { id: string }
+        const facts = () =>
+          shell
+            .host()
+            .harness!.events.read(session.id)
+            .filter((event) => event.sourceEventId === `host:prompt:${run.id}`)
+        await waitFor(() => existsSync(got) && facts().length > 0, 15_000)
+        expect(readFileSync(got, 'utf8')).toBe('first message')
+        expect(facts()).toMatchObject([
+          { kind: 'turn.user_input', payload: { transport: 'pty_input' } },
+        ])
+      } finally {
+        await shell.stop()
+        rmSync(shell.dataDir, { recursive: true, force: true })
+      }
+    }, 60_000)
+  })
+
+  test("a session terminal at its shell's prompt refuses the message", async () => {
+    const shell = await boot({ harnessInShell: true })
+    try {
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      const installationId = await installPi(channel, shell)
+      okValue(
+        await channel.execute(
+          commandFor('dev.terminal.create', SCOPE_A, {
+            runtimeSessionId: session.id,
+            worktreeId: WORKTREE_ID,
+            cols: 80,
+            rows: 24,
+          })
+        )
+      )
+      const run = okValue(
+        await channel.execute(
+          launchCommand(session, installationId, { initialPrompt: 'first line' })
+        )
+      ) as unknown as { id: string }
+      const facts = shell
+        .host()
+        .harness!.events.read(session.id)
+        .filter((event) => event.sourceEventId === `host:prompt:${run.id}`)
+      expect(facts.map((event) => event.kind)).toEqual(['capability.degraded'])
+      expect((facts[0]!.payload as { reason: string }).reason).toContain('no agent is running')
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+})
 
 describe('observed-exit mapping discipline (#400 residue)', () => {
   test('a signalled process maps to disconnected and never to an exit status', async () => {

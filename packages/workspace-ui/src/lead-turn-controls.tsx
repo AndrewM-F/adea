@@ -7,8 +7,17 @@ import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
+import { useChannelActivityQuery } from '@adea-ai/data'
 import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
-import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+} from 'solid-js'
 import { useMachineNamedEvents } from './approval-machine-name'
 import { useLeadApprovalAuthority } from './lead-approval-authority'
 import {
@@ -23,8 +32,10 @@ import {
   leadChildAllowanceChip,
   leadPreparationCurrent,
   leadTurnCanCancel,
+  leadTurnCanStop,
   leadTurnEnded,
   leadTurnFollowed,
+  readLeadTurnStatus,
   leadTurnFunding,
   fundingRefreshAt,
   payerWindowEnd,
@@ -36,14 +47,20 @@ import { blockedFundingMessage } from './lead-model-state'
 import {
   LEAD_TURN_NEW_ADMISSION_COPY,
   LEAD_TURN_SETTLE_MS,
+  LEAD_TURN_HELD_REASON,
   leadTurnPresentation,
   type LeadTurnTone,
 } from './lead-turn-presentation'
 import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
 import { refreshLocalMachine } from './machine-connection'
+import { machineSelection } from './machine-selection'
 import { LeadTurnSpendCapToast } from './lead-turn-spend-toast'
 import { leadTurnRoute, publishLeadTurnDiagnostics, sentPrepareSkip } from './lead-turn-diagnostics'
-import { eventsBesideApprovals, useLeadTurnEvents } from './lead-turn-events'
+import {
+  eventsBesideApprovals,
+  eventsWithoutOpenQuestions,
+  useLeadTurnEvents,
+} from './lead-turn-events'
 import { LEAD_TURN_UNREADABLE_COPY, LEAD_TURN_UNREADABLE_KEY } from './lead-turn-unreadable'
 import {
   answerLeadTurnQuestion,
@@ -52,6 +69,7 @@ import {
 } from './lead-turn-transcript'
 import type { OctyRuleProposal } from './octy-rules-model'
 import { useViewActive } from './view-active'
+import { visibleInterval } from './visible-interval'
 
 const toneDot: Readonly<Record<LeadTurnTone, string>> = {
   neutral: 'bg-muted-foreground',
@@ -81,6 +99,12 @@ const LIVE_STATES = new Set([
   'cancelling',
 ])
 
+/** Ended without an answer: only a completed turn posts one as a message. */
+const UNPOSTED_STATES = new Set(['failed', 'cancelled', 'timed_out'])
+
+/** How long a finished turn is still read for an answer that is not posted yet. */
+const ANSWER_WAIT_MS = 5 * 60_000
+
 /** "42m left" until the earliest of the given deadlines, or nothing once they have passed. */
 function timeLeft(now: number, ...deadlines: (string | undefined)[]): string | undefined {
   const ends = deadlines.map((value) => Date.parse(value ?? '')).filter(Number.isFinite)
@@ -107,6 +131,11 @@ export function LeadTurnControls(props: {
    * so the model and payer are there to review as the composer promised; it never starts the turn.
    */
   sent?: boolean
+  /**
+   * The newest message a person sent in the conversation. One that is not the shown turn's may have
+   * started a turn on another device: the conversation's latest turn is then read, once, and shown.
+   */
+  newestUserMessageId?: string
   /** When a message was sent, so a turn opened long after it does not read as just sent. */
   sentAt?: (messageId: string) => string | undefined
   onTimelineChange: () => void
@@ -159,14 +188,89 @@ export function LeadTurnControls(props: {
     },
     describe: () => leadTurnRoute(props.client, props.workspaceId),
   })
+  /** The newest message already looked up, or there when the turn on show was read. */
+  let looked: string | undefined
+  // Turns still running when a newer message's turn took their place here, by their workspace. They
+  // are read until they end: only a read posts a turn's answer and only this view re-reads the
+  // conversation for it, so an answer to the message before the last stayed unseen until the
+  // conversation was reopened.
+  const replacedTurns = new Map<string, string>()
+  const settleReplaced = (turn: ApiLeadTurnStatus) => {
+    // Another read of it, or a change of conversation, may have settled it meanwhile.
+    if (!leadTurnFollowed(turn.state) && replacedTurns.delete(turn.intentId))
+      props.onTimelineChange()
+  }
+  /** The turn the shown one waits behind, while `EarlierTurnRequests` reads it: once is enough. */
+  let readBelow: string | undefined
+  let readingReplaced = false
+  const followReplaced = async () => {
+    // A machine can take longer to answer than the poll waits: reads never stack up on it.
+    if (readingReplaced) return
+    readingReplaced = true
+    try {
+      for (const [intentId, workspaceId] of replacedTurns) {
+        if (intentId === readBelow) continue
+        const read = await readLeadTurnStatus(props.client, workspaceId, intentId).catch(
+          () => undefined
+        )
+        if (read) settleReplaced(read.leadTurn)
+      }
+    } finally {
+      readingReplaced = false
+    }
+  }
   createEffect(
     () => [props.workspaceId, props.channelId, props.audienceEpoch, props.receipt ?? null] as const,
     ([, , , receipt]) => {
+      const replaced = controller.view.turn
+      // Without a receipt the view is starting over, for another conversation perhaps.
+      if (!receipt) replacedTurns.clear()
+      else if (
+        replaced &&
+        replaced.intentId !== receipt.intentId &&
+        leadTurnFollowed(replaced.state)
+      )
+        replacedTurns.set(replaced.intentId, props.workspaceId)
+      looked = untrack(() => props.newestUserMessageId)
       controller.reset(receipt)
       setConfirmed(false)
       void controller.refresh().then(() => {
         if (props.sent && receipt) void reviewSent(receipt.intentId)
       })
+    }
+  )
+  // Not while the shown turn is read or acted on: that answer would land on the turn it left.
+  createEffect(
+    () => {
+      const newest = props.newestUserMessageId
+      return newest && newest !== currentTurn()?.messageId && !view().loading && !view().busy
+        ? newest
+        : undefined
+    },
+    (newest) => {
+      if (!newest || newest === looked) return
+      const before = looked
+      looked = newest
+      const { client, workspaceId, channelId } = props
+      const shown = currentTurn()?.intentId
+      void client.getChannelLeadTurn(workspaceId, channelId).then(
+        ({ leadTurn }) => {
+          if (channelId !== props.channelId || currentTurn()?.intentId !== shown) return
+          if (!leadTurn || leadTurn.intentId === shown) return
+          if (view().busy) {
+            // Looked up again once that action settles.
+            looked = before
+            return
+          }
+          controller.reset(leadTurn)
+          setConfirmed(false)
+          void controller.refresh()
+        },
+        () => {
+          // Asked again after the shown turn's next read.
+          if (looked === newest) looked = before
+        }
+      )
     }
   )
   createEffect(
@@ -289,6 +393,21 @@ export function LeadTurnControls(props: {
     !view().hostUnreachable &&
     !view().setupFailure &&
     !(view().notice && !view().machineQueuedUntil)
+  // A finished turn whose answer is not posted yet, and not refused for good, is still followed for
+  // a while: the read that posts it is what brings the answer into the chat.
+  const answerPending = createMemo(() => {
+    const turn = currentTurn()
+    return turn?.state === 'completed' &&
+      turn.dispatchId &&
+      !turn.publishedMessageId &&
+      !turn.publicationRefusal
+      ? turn.intentId
+      : undefined
+  })
+  let answerWaitUntil = 0
+  createEffect(answerPending, (pending) => {
+    answerWaitUntil = pending ? Date.now() + ANSWER_WAIT_MS : 0
+  })
   const presentation = createMemo(() =>
     leadTurnPresentation(
       currentTurn(),
@@ -396,9 +515,12 @@ export function LeadTurnControls(props: {
       messageId: turn.messageId,
     })
   }
-  const turnEventsDispatch = createMemo(() =>
-    turnEventsSource() ? (currentTurn()?.dispatchId ?? undefined) : undefined
-  )
+  const turnEventsDispatch = createMemo(() => {
+    // The client holds no source until the machine connects, and says so to no one; the published
+    // machine does. A finished turn is not re-read, so without this its work never loaded.
+    void machineSelection(props.workspaceId)
+    return turnEventsSource() ? (currentTurn()?.dispatchId ?? undefined) : undefined
+  })
   const turnEvents = useLeadTurnEvents({
     dispatchId: turnEventsDispatch,
     source: turnEventsSource,
@@ -417,11 +539,22 @@ export function LeadTurnControls(props: {
     if (
       leadTurnFollowed(currentTurn()?.state) ||
       settling() ||
+      Date.now() < answerWaitUntil ||
       // A prepare queued for an offline machine is collected as soon as the machine answers.
       view().machineQueuedUntil
     )
       void controller.refresh()
+    void followReplaced()
   }
+  // A newer turn is only prepared once the one before it has ended, so its answer is there to read.
+  createEffect(
+    () => currentTurn()?.state === 'prepared',
+    (prepared) => {
+      if (!prepared) return
+      readBelow = undefined
+      void followReplaced()
+    }
+  )
   onSettled(() => {
     const timer = setInterval(slowerWhenIdle(tick), 5_000)
     document.addEventListener('visibilitychange', tick)
@@ -430,6 +563,38 @@ export function LeadTurnControls(props: {
       document.removeEventListener('visibilitychange', tick)
     }
   })
+  // A message sent from somewhere else (a task's reply, another window) starts a newer turn than
+  // the ended one shown. A receipt without `sent` pins its own turn, as in a group.
+  const activity = useChannelActivityQuery(() => props.workspaceId)
+  const endedTurn = createMemo(() =>
+    leadTurnEnded(currentTurn()) ? currentTurn()?.intentId : undefined
+  )
+  createEffect(
+    () =>
+      active() && endedTurn() && !(props.receipt && !props.sent)
+        ? {
+            at: activity.dataUpdatedAt,
+            ended: endedTurn(),
+            workspaceId: props.workspaceId,
+            channelId: props.channelId,
+          }
+        : undefined,
+    (input) => {
+      if (!input) return
+      let superseded = false
+      props.client
+        .getChannelLeadTurn(input.workspaceId, input.channelId)
+        .then(({ leadTurn }) => {
+          if (superseded || !leadTurn || leadTurn.intentId === input.ended) return
+          controller.reset(leadTurn)
+          void controller.refresh()
+        })
+        .catch(() => undefined)
+      return () => {
+        superseded = true
+      }
+    }
+  )
   createEffect(
     active,
     () => {
@@ -437,7 +602,10 @@ export function LeadTurnControls(props: {
     },
     { defer: true }
   )
-  onCleanup(controller.dispose)
+  onCleanup(() => {
+    replacedTurns.clear()
+    controller.dispose()
+  })
   const canStart = () =>
     currentTurn()?.state === 'prepared' &&
     currentTurn()?.availability === 'available' &&
@@ -528,35 +696,64 @@ export function LeadTurnControls(props: {
   ) => answerLeadTurnQuestion(props.client, props.workspaceId, localQuestionTurn(), ...input)
   const shown = () => Boolean(currentTurn() || view().notice || view().requiresNewAdmission)
   const live = () => LIVE_STATES.has(currentTurn()?.state ?? '')
+  /**
+   * The shown turn, while it is not on a machine: it may be a follow-up behind the chat's earlier
+   * turn. This computer holds such a follow-up and says so; another machine refuses it, and Adea's
+   * record then says only that it was not prepared.
+   */
+  const heldIntent = createMemo(() => {
+    const turn = currentTurn()
+    return turn?.state === 'blocked' && !turn.dispatchId ? turn.intentId : undefined
+  })
   // The governed effects the turn waits on (#448), asked here where the person is talking to Octy.
   const authority = useLeadApprovalAuthority()
   const approvals = createMemo(() => openLeadApprovals(currentTurn()?.state, namedTurnEvents()))
-  // The events arrive ahead of the turn's own state: a new request reads the state at once.
+  // The events arrive ahead of the turn's own state: a new request (an approval, or a question,
+  // which takes an answer only while the turn waits) reads the state at once.
   createEffect(
-    () => pendingLeadApprovals(turnEvents.events()).at(-1)?.approvalId,
+    () => {
+      const events = turnEvents.events()
+      const last = events.findLast((event) => event.kind.startsWith('question.'))
+      const question = last?.kind === 'question.requested' ? last.eventId : ''
+      const approval = pendingLeadApprovals(events).at(-1)?.approvalId ?? ''
+      return question || approval ? `${question} ${approval}` : undefined
+    },
     (asked) => {
       if (asked && live() && currentTurn()?.state !== 'awaiting_input') void controller.refresh()
     }
   )
-  const transcriptEvents = createMemo(() =>
-    eventsBesideApprovals(
+  // So does the end of a turn: its events are over before the next poll reads that it finished.
+  createEffect(
+    () => turnEvents.state() === 'complete',
+    (complete) => {
+      if (complete && live()) void controller.refresh()
+    }
+  )
+  const transcriptEvents = createMemo(() => {
+    const events = eventsBesideApprovals(
       namedTurnEvents(),
       approvals(),
       currentTurn()?.state === 'awaiting_input',
       leadTurnEnded(currentTurn())
     )
-  )
-  const decideApproval = async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
+    return leadTurnEnded(currentTurn()) ? eventsWithoutOpenQuestions(events) : events
+  })
+  // Bound to the turn on show, so a decision goes to the turn it was made in even when the person
+  // has moved to another conversation before it is sent.
+  const decideApproval = createMemo(() => {
     const dispatchId = currentTurn()?.dispatchId
-    if (!dispatchId) throw new Error('The lead turn is not dispatched.')
-    await props.client.answerLeadApproval(props.workspaceId, {
-      dispatchId,
-      approvalId: approval.approvalId,
-      effectDigest: approval.effectDigest,
-      decision,
-    })
-    void controller.refresh()
-  }
+    const { client, workspaceId } = props
+    return async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
+      if (!dispatchId) throw new Error('The lead turn is not dispatched.')
+      await client.answerLeadApproval(workspaceId, {
+        dispatchId,
+        approvalId: approval.approvalId,
+        effectDigest: approval.effectDigest,
+        decision,
+      })
+      void controller.refresh()
+    }
+  })
   const alwaysAllow = createMemo(() => {
     const allow = authority()?.alwaysAllow
     return allow
@@ -654,7 +851,7 @@ export function LeadTurnControls(props: {
               <SlidersHorizontal aria-hidden="true" />
             </ActionButton>
           </Show>
-          <Show when={leadTurnCanCancel(view())}>
+          <Show when={leadTurnCanStop(view())}>
             <ActionButton
               variant="outline"
               size="icon-sm"
@@ -743,11 +940,32 @@ export function LeadTurnControls(props: {
         )}
       </Show>
       {/* The turn's work under its message, at the Agent view's output detail. The answer it
-          posts is the conversation's next message, so the transcript leaves it out. */}
+          posts is the conversation's next message, so the transcript leaves it out. Only a
+          completed turn posts one: what another had written is read here. */}
+      <Show when={heldIntent()}>
+        {(intentId) => (
+          <EarlierTurnRequests
+            client={props.client}
+            workspaceId={props.workspaceId}
+            channelId={props.channelId}
+            heldIntentId={intentId()}
+            held={currentTurn()?.reasonCode === LEAD_TURN_HELD_REASON}
+            canDecide={authority()?.canDecide === true}
+            onAlwaysAllow={alwaysAllow()}
+            onFollow={(followed) => (readBelow = followed)}
+            onRead={(earlier) => {
+              // Also one this view never showed: its answer is missing here all the same.
+              if (leadTurnFollowed(earlier.state))
+                replacedTurns.set(earlier.intentId, props.workspaceId)
+              else settleReplaced(earlier)
+            }}
+          />
+        )}
+      </Show>
       <LeadApprovalDecision
         approvals={approvals()}
         canDecide={authority()?.canDecide === true}
-        onDecide={decideApproval}
+        onDecide={decideApproval()}
         onClosed={() => void controller.refresh()}
         onAlwaysAllow={alwaysAllow()}
       />
@@ -758,6 +976,7 @@ export function LeadTurnControls(props: {
             state={turnEvents.state()}
             onAnswerQuestion={localQuestionTurn() ? answerLocalQuestion : undefined}
             inline
+            showAnswer={UNPOSTED_STATES.has(currentTurn()?.state ?? '')}
           />
         </div>
       </Show>
@@ -778,6 +997,160 @@ export function LeadTurnControls(props: {
         )}
       </Show>
     </section>
+  )
+}
+
+/** How many of the conversation's newest turns to look at for the one a follow-up waits behind. */
+const EARLIER_TURNS = 5
+
+/**
+ * What the turn a follow-up waits behind asks the person: its approvals and its questions. The
+ * follow-up is the turn on show, and it starts only once that one ends, so without these a message
+ * sent while Octy waited left the chat with nothing to answer and both turns stuck.
+ */
+function EarlierTurnRequests(props: {
+  client: AgentHqApiClient
+  workspaceId: string
+  channelId: string
+  heldIntentId: string
+  /** Its machine says it waits behind another turn. */
+  held: boolean
+  canDecide: boolean
+  onAlwaysAllow?: (approval: PendingLeadApproval, proposal: OctyRuleProposal) => Promise<unknown>
+  /** Names the turn read here from now on, or nothing once none is. */
+  onFollow: (intentId: string | undefined) => void
+  onRead: (turn: ApiLeadTurnStatus) => void
+}) {
+  const [turn, setTurn] = createSignal<ApiLeadTurnStatus | null>(null)
+  const active = useViewActive()
+  /** Whether an earlier turn is still under way; until a read says, it may be. */
+  const [behind, setBehind] = createSignal(true)
+  let reads = 0
+  // The turn waited behind, while it goes on: the conversation's turns are listed only to find it.
+  let followed: string | undefined
+  let reading = false
+  const refresh = async () => {
+    const read = ++reads
+    reading = true
+    const { client, workspaceId, channelId, heldIntentId } = props
+    try {
+      let intentId = followed
+      if (!intentId) {
+        const { leadTurns } = await client.getChannelLeadTurns(workspaceId, channelId, {
+          limit: EARLIER_TURNS,
+        })
+        intentId = leadTurns.find(
+          (entry) =>
+            entry.intentId !== heldIntentId && entry.dispatchId && LIVE_STATES.has(entry.state)
+        )?.intentId
+        if (read !== reads) return
+        props.onFollow(intentId)
+      }
+      // Adea's record can be old; whether the turn waits is its machine's to say.
+      const observed = intentId
+        ? (await readLeadTurnStatus(client, workspaceId, intentId)).leadTurn
+        : null
+      if (read !== reads) return
+      if (observed) props.onRead(observed)
+      followed = observed && LIVE_STATES.has(observed.state) ? intentId : undefined
+      setTurn(observed)
+      setBehind(Boolean(intentId))
+    } catch {
+      // The last answer stays until the next read, which looks for the turn again.
+      if (read === reads) followed = undefined
+    } finally {
+      if (read === reads) reading = false
+    }
+  }
+  /** The poll waits for the read under way: a newer read would drop its answer. */
+  const poll = () => {
+    if (!reading) void refresh()
+  }
+  createEffect(
+    () => [props.workspaceId, props.channelId, props.heldIntentId] as const,
+    () => {
+      followed = undefined
+      setTurn(null)
+      setBehind(true)
+      void refresh()
+      return () => {
+        reads += 1
+        props.onFollow(undefined)
+      }
+    }
+  )
+  // A turn that waits behind nothing was not prepared for another reason: it is not read again.
+  const follows = createMemo(() => active() && (props.held || behind()))
+  createEffect(follows, (follow) => {
+    if (follow) return visibleInterval(poll, 5_000)
+  })
+  createEffect(
+    active,
+    (shown) => {
+      if (shown && untrack(() => props.held || behind())) poll()
+    },
+    { defer: true }
+  )
+  const source = () => {
+    const current = turn()
+    return current?.dispatchId && current.messageId
+      ? props.client.leadTurnEvents(props.workspaceId, {
+          dispatchId: current.dispatchId,
+          messageId: current.messageId,
+        })
+      : undefined
+  }
+  const turnEvents = useLeadTurnEvents({
+    dispatchId: createMemo(() => (source() ? (turn()?.dispatchId ?? undefined) : undefined)),
+    source,
+  })
+  const events = useMachineNamedEvents({
+    client: () => props.client,
+    workspaceId: () => props.workspaceId,
+    events: turnEvents.events,
+  })
+  const approvals = createMemo(() => openLeadApprovals(turn()?.state, events()))
+  const decide = createMemo(() => {
+    const dispatchId = turn()?.dispatchId
+    const { client, workspaceId } = props
+    return async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
+      if (!dispatchId) throw new Error('The lead turn is not dispatched.')
+      await client.answerLeadApproval(workspaceId, {
+        dispatchId,
+        approvalId: approval.approvalId,
+        effectDigest: approval.effectDigest,
+        decision,
+      })
+      void refresh()
+    }
+  })
+  const questions = createMemo(() =>
+    turn()?.state === 'awaiting_input'
+      ? events().filter((event) => event.kind.startsWith('question.'))
+      : []
+  )
+  const answerQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (...input) =>
+    answerLeadTurnQuestion(props.client, props.workspaceId, turn(), ...input)
+  return (
+    <>
+      <LeadApprovalDecision
+        approvals={approvals()}
+        canDecide={props.canDecide}
+        onDecide={decide()}
+        onClosed={() => void refresh()}
+        onAlwaysAllow={props.onAlwaysAllow}
+      />
+      <Show when={questions().length > 0}>
+        <LeadTurnTranscript
+          events={questions()}
+          state={turnEvents.state()}
+          onAnswerQuestion={
+            props.client.hasLocalAgent(props.workspaceId) ? answerQuestion : undefined
+          }
+          inline
+        />
+      </Show>
+    </>
   )
 }
 

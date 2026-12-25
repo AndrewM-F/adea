@@ -99,7 +99,10 @@ async function defaultRunGit(args: readonly string[], cwd: string): Promise<GitF
 }
 
 async function cleanFact(run: GitFactRunner, cwd: string): Promise<string | undefined> {
-  const status = await run(['status', '--porcelain'], cwd)
+  const status = await run(
+    ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'],
+    cwd
+  )
   if (!status || status.exitCode !== 0) return undefined
   return status.stdout.trim().length === 0 ? 'true' : 'false'
 }
@@ -121,7 +124,11 @@ async function pushedFact(
     const ahead = count.stdout.trim().split('\t')[0] ?? ''
     return /^\d+$/.test(ahead) ? (ahead === '0' ? 'true' : 'false') : undefined
   }
-  const unpushed = await run(['rev-list', '--count', branch, '--not', '--remotes'], cwd)
+  // The full ref: a short branch name may read as an option.
+  const unpushed = await run(
+    ['rev-list', '--count', `refs/heads/${branch}`, '--not', '--remotes'],
+    cwd
+  )
   if (!unpushed || unpushed.exitCode !== 0) return undefined
   const count = unpushed.stdout.trim()
   return /^\d+$/.test(count) ? (count === '0' ? 'true' : 'false') : undefined

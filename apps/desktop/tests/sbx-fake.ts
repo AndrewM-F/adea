@@ -68,7 +68,7 @@ export type FakeOptions = {
   /** Whether installing ADEA's shell wrapper in the guest works. */
   wrapperInstall?: 'ok' | 'fails'
   /** Answers a guest `sh -c` script the fake does not script itself (the guest bridge's reads). */
-  guest?: (script: string, args: readonly string[]) => SbxResult | undefined
+  guest?: (script: string, args: readonly string[], stdin?: string) => SbxResult | undefined
   /** The `mounts` `sbx ls --json` lists for every sandbox; `null` leaves the field out. */
   mounts?: unknown
   /** The hosts Docker's own policy allows every sandbox; `null` makes the policy unreadable. */
@@ -111,7 +111,7 @@ export function fakeSbx(options: FakeOptions = {}) {
   const guestScripts: { script: string; args: string[] }[] = []
   /** Interactive `sbx exec -it` runs: a pane's shell, with the environment it was given. */
   const panes: { name: string; env: string[]; command: string[] }[] = []
-  const run: SbxRun = async (args) => {
+  const run: SbxRun = async (args, runOptions) => {
     calls.push([...args])
     const ok = (stdout = '') => ({ exitCode: 0, stdout, stderr: '' })
     const fail = (stderr: string, exitCode = 1) => ({ exitCode, stdout: '', stderr })
@@ -277,7 +277,7 @@ export function fakeSbx(options: FakeOptions = {}) {
         const commits = box.commits ?? (box.dirty ? 1 : 0)
         return ok(`${lines.map((line) => `${line}\n`).join('')}@@\n${commits}\n`)
       }
-      const scripted = options.guest?.(script, scriptArgs)
+      const scripted = options.guest?.(script, scriptArgs, runOptions?.stdin)
       if (scripted) return scripted
       if (script.includes('ss -ltnH'))
         return ok('LISTEN 0 511 0.0.0.0:3000 0.0.0.0:*\nLISTEN 0 5 127.0.0.1:3001 0.0.0.0:*\n')

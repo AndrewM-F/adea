@@ -4,7 +4,7 @@ import type {
   ApiModelChoice,
   ApiModelFundingSource,
 } from '@adea-ai/api-client/model-connections'
-import { leadDefaultChoice, leadEffortLevel, projectSelectableModels } from './lead-model-state'
+import { leadDefaultChoice, leadEffortLevel, pickedModel } from './lead-model-state'
 import { leadRequestedChoicesKey } from './request-id'
 
 /**
@@ -75,25 +75,21 @@ export function createLeadModelRequestResolver(client: AgentHqModelConnectionsCl
     if (!current()) throw new Error('Lead model scope changed')
     const roles = (['lead', 'child'] as const).filter((role) => asked[role])
     if (!roles.length) return undefined
-    const eligible = projectSelectableModels(inventory)
     const refs: {
       lead?: { selectionRef: string; selectionRevision: number }
       child?: { selectionRef: string; selectionRevision: number }
     } = {}
     for (const role of roles) {
       const wanted = asked[role]!
-      const model = eligible.find(
-        ({ choice: candidate }) =>
-          candidate.connectionRef === wanted.connectionRef &&
-          candidate.providerModel === wanted.providerModel
-      )
+      // A pick made before its provider's key was replaced runs on the connection that replaced it.
+      const model = pickedModel(inventory, wanted)
       if (!model) throw new Error('Requested model unavailable')
       // The turn runs at a level its model offers: the one picked when the model runs at it,
       // else the level the Reasoning pill shows for it. A level the model lacks is never sent.
       const level = leadEffortLevel(model.thinkingLevels, wanted.thinkingLevel, undefined)
       const choice: ApiModelChoice = {
-        connectionRef: wanted.connectionRef,
-        providerModel: wanted.providerModel,
+        connectionRef: model.choice.connectionRef,
+        providerModel: model.choice.providerModel,
         ...(level ? { thinkingLevel: level } : {}),
       }
       const { selection } = await client.resolveWorkspaceModelSelection(workspaceId, {

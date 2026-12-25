@@ -23,6 +23,7 @@ import {
   type DevReply,
 } from '../../../packages/types/src/dev-runtime'
 
+import { PROVIDER_CACHE_MAX } from '../shell/src/dev-runtime/bounded-map'
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 import {
   displayTitle,
@@ -1171,6 +1172,28 @@ describe('rate-limit resilience, caching and pacing', () => {
     clock += 31_000
     valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
     expect(calls.length).toBeGreaterThan(afterCreateCount + 1)
+  })
+
+  test('a long session of searches does not keep every reply', async () => {
+    const { run, calls } = harness(
+      (_args, call) =>
+        queryOf(call).includes('projectMembers')
+          ? json({ data: { project: { projectMembers: { nodes: [] } } } })
+          : undefined,
+      { cacheTtlMs: 30_000 }
+    )
+    const search = async (query: string) =>
+      valueOf(await run('dev.gitlab.assignableUsers', { repoId: REPO_ID, query }))
+    await search('first')
+    await search('first')
+    expect(calls.length).toBe(1)
+    for (let index = 0; index < PROVIDER_CACHE_MAX; index += 1) await search(`person ${index}`)
+    const before = calls.length
+    // The newest replies are still served from memory; the oldest was dropped, not kept for good.
+    await search(`person ${PROVIDER_CACHE_MAX - 1}`)
+    expect(calls.length).toBe(before)
+    await search('first')
+    expect(calls.length).toBe(before + 1)
   })
 
   test('deduplicates concurrent in-flight reads for the same cache key', async () => {

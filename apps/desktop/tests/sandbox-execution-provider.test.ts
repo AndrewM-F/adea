@@ -5,7 +5,19 @@
 // ports, mountless mode, and the environment every `sbx` child gets. Docker never runs here;
 // real-device runs belong to #336.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { SessionExecutionContext } from '../../../packages/types/src/execution-mode'
@@ -31,6 +43,7 @@ import {
   resetTerminalAppearance,
   setTerminalAppearance,
 } from '../shell/src/dev-runtime/terminal/terminal-appearance'
+import { harnessCommandLine, shellWord } from '../shell/src/dev-runtime/terminal/harness-in-shell'
 import { createSbxRunner, sbxChildEnv } from '../shell/src/dev-runtime/execution/sandbox/sbx'
 import {
   fileSandboxStore,
@@ -590,6 +603,27 @@ describe('every way the code gets in', () => {
       `/work/adea-worktrees/base/${name}`,
     ])
     expect(gitHost.calls).toContainEqual([base, 'branch', '-D', `adea/${name}`])
+  })
+
+  test('a host worktree with no folder to go in says why the sandbox did not start', async () => {
+    const { base } = repo()
+    const made = createSandboxExecutionProvider({
+      warm: false,
+      scope,
+      worktrees: worktrees(base),
+      sbx: fakeSbx({ guestTop: base }).run,
+      docker: async () => ready,
+      store: memorySandboxStore(),
+      handoffDir: join(base, '..', 'handoff'),
+      git: hostGit().run,
+      worktreeBaseDir: () => {
+        throw { code: 'unauthorized_root', message: "This project's .adea folder is a link." }
+      },
+    })
+    await expect(made.prepare(request(base, { source: 'worktree' }))).rejects.toMatchObject({
+      providerCode: 'sbx_failed',
+      message: expect.stringContaining("This project's .adea folder is a link."),
+    })
   })
 })
 
@@ -1203,6 +1237,41 @@ describe('device answers (sbx 0.55.0) and the Dev view seams', () => {
     expect(store.get('session-1')?.panes).toEqual([third.pane])
   })
 
+  test('a launch line is written whole in the guest, runs once and removes itself', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adea-guest-launch-'))
+    try {
+      const env = { HOME: home, PATH: process.env.PATH! }
+      let cut = false
+      const { made, base } = provider({
+        guest: (script, args, stdin = '') => {
+          const ran = spawnSync('sh', ['-c', script, 'sh', ...args], {
+            env,
+            input: cut ? stdin.slice(0, -5) : stdin,
+            encoding: 'utf8',
+          })
+          return { exitCode: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
+        },
+      })
+      const context = await made.prepare(request(base))
+      const prompt = `- one\n- "two" $HOME 'three' \\'\n${'long '.repeat(9_000)}`
+      const line = harnessCommandLine({ executable: 'printf', args: ['%s.', prompt] })
+      const path = await made.writeLaunchScript(context, 'terminal-1', line)
+      expect(path).toStartWith(join(home, '.adea', 'shell', 'launch'))
+      expect(statSync(path).mode & 0o777).toBe(0o600)
+      const ran = spawnSync('bash', ['-c', `. ${shellWord(path)}`], { env, encoding: 'utf8' })
+      expect(ran.stdout).toBe(`${prompt}.`)
+      expect(existsSync(path)).toBe(false)
+      // A line that did not arrive whole is refused, and nothing is left to run.
+      cut = true
+      await expect(made.writeLaunchScript(context, 'terminal-2', line)).rejects.toMatchObject({
+        code: 'context_unavailable',
+      })
+      expect(readdirSync(join(home, '.adea', 'shell', 'launch'))).toEqual([])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test('a guest that refuses the wrapper still gets a pane, running its shell plain', async () => {
     const { made, base } = provider({ wrapperInstall: 'fails' })
     const context = await made.prepare(request(base))
@@ -1288,8 +1357,7 @@ test('the guest trusts its working folder for Claude Code and Codex, keeping oth
   expect(
     sbx.guestScripts.find((entry) => entry.script.includes('git fetch -q "$3"'))!.script
   ).toContain(GUEST_TRUST_LINES)
-  const { mkdirSync, mkdtempSync, realpathSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
+  const { mkdirSync, realpathSync } = await import('node:fs')
   for (const interpreter of ['node', 'python3']) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'adea-guest-trust-')))
     const home = join(root, 'home')

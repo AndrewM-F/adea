@@ -507,6 +507,8 @@ export function createAutomationStepWorker(options: {
   host: () => PiDeviceLocalHost | undefined
   /** Whether a run's last turn was stopped before it finished, as its harness says (adea#499). */
   turnStopped?: (harnessRunId: string) => boolean
+  /** Whether a run's first message, the step's prompt, never reached its agent. */
+  promptUnsent?: (harnessRunId: string) => boolean
   /** Where the chosen checkout per workspace is kept (`automationStepWorkerFile`). */
   settings: Readonly<{ load(): unknown; save(value: unknown): void }>
   /** The shell log: one line per failed attempt, with the reason. */
@@ -870,6 +872,22 @@ export function createAutomationStepWorker(options: {
         state = items.find((item) => item.id === harnessRunId)?.state
       } catch {
         state = undefined
+      }
+      if (options.promptUnsent?.(harnessRunId)) {
+        // The agent waits for work it was never given: stopped, so a retry works alone.
+        if (!(await stopAgentOf(scope, claim, agent, 'the step may not have reached its agent')))
+          return {
+            outcome: 'failed',
+            failureCode: 'STEP_AGENT_DISCONNECTED',
+            summary: 'The step may not have reached its agent, which could not be stopped.',
+            outputReference,
+          }
+        return {
+          outcome: 'failed',
+          failureCode: 'STEP_PROMPT_NOT_SENT',
+          summary: 'The agent started, but the step could not be confirmed as sent to it.',
+          outputReference,
+        }
       }
       if (state === 'working' || state === 'awaiting_approval') seenWorking = true
       if (

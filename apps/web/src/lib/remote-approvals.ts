@@ -122,10 +122,11 @@ async function readTurnEvents(
   return events
 }
 
-async function workspaceTurns(
-  workspace: Readonly<{ id: string; name: string }>
+/** A workspace's live turns with their events, read from its machine. */
+export async function workspaceTurns(
+  workspace: Readonly<{ id: string; name: string }>,
+  client = remoteClient()
 ): Promise<TurnEvents[]> {
-  const client = remoteClient()
   const channels = (await client.listChannels(workspace.id)).filter(
     (channel) => channel.lifecycleState === 'active'
   )
@@ -140,6 +141,16 @@ async function workspaceTurns(
       )
       return Promise.all(
         live.map(async (turn) => {
+          const read = { workspace, channel: { id: channel.id, title: channel.title } }
+          // Only the machine knows that a request ran out: it moves the turn on without an event,
+          // and Adea's record of the turn follows once someone reads it there. A status that can't
+          // be read hides nothing; the machine checks every decision again.
+          const observed = await client.getLeadTurnStatus(workspace.id, turn.intentId).then(
+            ({ leadTurn }) => leadTurn?.state ?? turn.state,
+            () => 'awaiting_input' as const
+          )
+          if (observed !== 'awaiting_input')
+            return { ...read, dispatchId: turn.dispatchId, events: [] }
           const source = client.leadTurnEvents(workspace.id, {
             dispatchId: turn.dispatchId,
             messageId: turn.messageId,
@@ -152,12 +163,7 @@ async function workspaceTurns(
                 return []
               })
             : []
-          return {
-            workspace,
-            channel: { id: channel.id, title: channel.title },
-            dispatchId: turn.dispatchId,
-            events,
-          }
+          return { ...read, dispatchId: turn.dispatchId, events }
         })
       )
     })

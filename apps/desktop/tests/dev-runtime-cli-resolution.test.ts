@@ -56,6 +56,21 @@ describe('resolveCliExecutable', () => {
     expect(resolveCliExecutable('definitely-not-installed-cli')).toBeNull()
   })
 
+  test('a relative PATH entry is skipped on every platform', () => {
+    const seen: string[] = []
+    const record = (path: string) => {
+      seen.push(path)
+      return false
+    }
+    resolveCliExecutable('git', { PATH: '.:tools:/opt/tools' }, 'linux', record)
+    expect(seen.every((path) => path.startsWith('/'))).toBe(true)
+    expect(seen).toContain('/opt/tools/git')
+    seen.length = 0
+    const env = { Path: '.;tools;C:\\tools', PATHEXT: '.EXE' }
+    resolveCliExecutable('git', env, 'win32', record)
+    expect(seen).toEqual(['C:\\tools\\git.exe'])
+  })
+
   test('a copy without its execute bit is skipped, as a shell skips it', () => {
     // A Homebrew keg whose git lost its execute bit: the shell runs the next git on PATH, and so
     // must ADEA, or every git child fails with EACCES ("Git is installed but did not answer").

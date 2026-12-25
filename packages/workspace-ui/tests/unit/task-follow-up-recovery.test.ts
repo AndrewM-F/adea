@@ -11,7 +11,11 @@ import { createRoot, createSignal, flush } from 'solid-js'
 
 import type { BackgroundWorkHold } from '../../src/platform'
 import type { TaskRunNote } from '../../src/task-run-notes'
-import { createTaskAgentRunner, unfinishedFollowUp } from '../../src/task-agent-runner'
+import {
+  createTaskAgentRunner,
+  unfinishedFollowUp,
+  type TaskPayerRequest,
+} from '../../src/task-agent-runner'
 
 // One-off follow-ups on a task (adea#438) across machines and restarts, and under paused background
 // work (adea#442). One Adea keeps the task, its messages and its turns, as the hosted service does:
@@ -58,6 +62,7 @@ function adea(followUps: readonly TaskFollowUp[], overrides: Partial<TaskSummary
     ...overrides,
   }
   const messages = new Map<string, string>()
+  const bodies = new Map<string, string>()
   const turns = new Map<string, { state: string; dispatchId?: string }>()
   const starts: string[] = []
   const write = (expected: number, next: Partial<TaskSummary>) => {
@@ -75,6 +80,7 @@ function adea(followUps: readonly TaskFollowUp[], overrides: Partial<TaskSummary
       attemptId: 'a',
       executionId: 'e',
       intentId,
+      messageId: intentId,
       selectionRef: 's',
       selectionRevision: 1,
       ...turns.get(intentId)!,
@@ -82,15 +88,23 @@ function adea(followUps: readonly TaskFollowUp[], overrides: Partial<TaskSummary
   })
   const client = {
     getTask: async () => ({ task }),
-    createMessage: async (_w: string, _c: string, input: { idempotencyKey: string }) => {
+    createMessage: async (
+      _w: string,
+      _c: string,
+      input: { bodyText: string; idempotencyKey: string }
+    ) => {
       const kept = messages.get(input.idempotencyKey)
       if (kept) return { message: { id: kept }, leadTurn: { intentId: kept } }
       const intentId = `intent-${messages.size + 1}`
       messages.set(input.idempotencyKey, intentId)
+      bodies.set(intentId, input.bodyText)
       turns.set(intentId, { state: 'prepared' })
       return { message: { id: intentId }, leadTurn: { intentId } }
     },
     getChannelLeadTurns: async () => ({ leadTurns: [] }),
+    listMessages: async () => ({
+      messages: [...bodies].map(([id, bodyText]) => ({ id, bodyText, createdAt: '' })),
+    }),
     getLeadTurnStatus: async (_w: string, intentId: string) => status(intentId),
     getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
     setTaskFollowUp: async (
@@ -160,8 +174,9 @@ function host(
     client?: Partial<Record<keyof Adea['client'], (...args: never[]) => Promise<unknown>>>
     hold?: () => BackgroundWorkHold
     now?: () => number
+    userId?: string
     onNotes?: (notes: ReadonlyMap<string, TaskRunNote>) => void
-    confirmPayer?: () => Promise<boolean>
+    confirmPayer?: (request: TaskPayerRequest) => Promise<boolean>
   } = {}
 ) {
   Object.defineProperty(globalThis, 'localStorage', {
@@ -186,6 +201,7 @@ function host(
       tasks,
       lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
       refresh: () => queueMicrotask(read),
+      userId: () => options.userId,
       sleep: async () => {},
       now: options.now ?? service.now,
       ...(options.onNotes ? { onNotes: options.onNotes } : {}),
@@ -449,6 +465,17 @@ describe('follow-ups while background work is paused (adea#442)', () => {
     expect(service.starts).toEqual(['intent-1'])
   })
 
+  test.each([
+    ['another member set waits', 'editor', []],
+    ['this person set still fires', 'owner', ['intent-1']],
+  ] as const)('one %s', async (_label, scheduledByUserId, starts) => {
+    const service = adea([check('f1', { scheduledByUserId })])
+    const only = host(service, browser(), { hold: () => paused, userId: 'owner' })
+    await only.settle()
+    expect(service.starts).toEqual([...starts])
+    expect(service.messages.size).toBe(starts.length)
+  })
+
   test('one the agent proposed waits before any write, and starts after the resume', async () => {
     const service = adea([check('f1', { author: 'agent' })])
     let hold = paused
@@ -490,6 +517,20 @@ describe('follow-ups while background work is paused (adea#442)', () => {
 })
 
 describe('when a due check starts', () => {
+  test('a task renamed while the payer dialog was open is asked about again', async () => {
+    const service = adea([check('f1')])
+    const shown: string[] = []
+    const only = host(service, browser(), {
+      confirmPayer: async ({ task }) => {
+        if (shown.push(task.title) === 1) service.edit({ title: 'Renamed' })
+        return true
+      },
+    })
+    await only.settle()
+    expect(shown).toEqual(['Back up the bot', 'Renamed'])
+    expect(service.starts).toEqual(['intent-2'])
+  })
+
   test('at its time, not at the runner’s next look at the board', async () => {
     // On a fake clock that moves a millisecond at a time, so how late a check starts is exact.
     jest.useFakeTimers()

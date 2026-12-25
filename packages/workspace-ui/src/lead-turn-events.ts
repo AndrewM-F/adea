@@ -51,6 +51,22 @@ export function eventsBesideApprovals(
   )
 }
 
+/**
+ * An ended turn's events without the questions it left open: a stop ends the turn with its question
+ * neither answered nor closed, and it would only read as a form nobody can fill in.
+ */
+export function eventsWithoutOpenQuestions(
+  events: readonly RuntimeEvent[]
+): readonly RuntimeEvent[] {
+  const closed = new Set<unknown>()
+  for (const event of events)
+    if (event.kind === 'question.resolved' || event.kind === 'question.expired')
+      closed.add(requestId(event))
+  const open = (event: RuntimeEvent) =>
+    event.kind === 'question.requested' && !closed.has(requestId(event))
+  return events.some(open) ? events.filter((event) => !open(event)) : events
+}
+
 export type LeadTurnEventsState = 'loading' | 'live' | 'complete' | 'unavailable'
 
 /** How long the machine may hold one read; under the contract's 8 s bound. */

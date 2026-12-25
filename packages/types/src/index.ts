@@ -256,6 +256,11 @@ export type WorkspaceSummary = {
   scene: WorkspaceSceneId
   /** The caller's own order for their workspaces; lower sorts first. */
   sortOrder: number
+  /**
+   * This caller changes tasks only in the projects they edit, not across the workspace.
+   * Presentation only: the server checks every write.
+   */
+  tasksReadOnly?: true
   updatedAt: string
   version: number
 }
@@ -298,6 +303,8 @@ export type ProjectSummary = Readonly<{
   name: string
   sortOrder: number
   sourceKind: ProjectSourceKind
+  /** In the project list: this reader may not add or change its tasks. Presentation only. */
+  tasksReadOnly?: true
   updatedAt: string
   /**
    * Monotonic optimistic revision; every write to the project row increments
@@ -454,6 +461,8 @@ export type TaskSummary = Readonly<{
   objectiveContentRefId?: string
   priority: TaskPriority
   projectId?: string
+  /** This reader may not change the task. Presentation only: the server checks every write. */
+  readOnly?: true
   title: string
   updatedAt: string
   version: number

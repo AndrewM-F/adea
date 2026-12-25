@@ -615,6 +615,43 @@ describe('real Herdr Core', () => {
     host.close()
   })
 
+  test('the mirror keeps hearing about terminals after more than one window of events', async () => {
+    let connection: CoreConnection | undefined
+    const host = createCoreHost({
+      open: async () => (connection = await openSession(scratch)),
+    })
+    hosts.push(host)
+    await host.ready
+    const first = connection
+    let bytes = 0
+    host.onEvent((event) => (bytes += JSON.stringify(event).length))
+    // Agents whose title changes all day long. Core sends one window of events (256 KiB) and holds
+    // the rest back until that window is paid for.
+    const spinners = await Promise.all(
+      Array.from({ length: 4 }, (_, index) =>
+        host.connection().request<CoreTerminal>('terminal.run', {
+          argv: [
+            'sh',
+            '-c',
+            `pad=$(printf '%0200d' 0); i=0; while :; do i=$((i+1)); printf '\\033]0;%s %s\\007' "$i" "$pad"; sleep 0.02; done`,
+          ],
+          name: `titles-all-day-${index}`,
+        })
+      )
+    )
+    await until(() => (bytes > 600_000 ? true : undefined), 'two windows of events', 30_000)
+    for (const spinner of spinners)
+      await host.connection().request('terminal.kill', { terminal: spinner.address })
+    const created = await host.connection().request<CoreTerminal>('terminal.run', {
+      argv: ['sleep', '30'],
+      name: 'after-the-titles',
+    })
+    await until(() => host.terminals().get(created.address), 'created event')
+    expect(connection).toBe(first)
+    await host.connection().request('terminal.kill', { terminal: created.address })
+    host.close()
+  }, 60_000)
+
   test('terminals outlive the connection and the host reconnects with a fresh mirror', async () => {
     const host = createCoreHost({ open: () => openSession(scratch), backoffMs: () => 50 })
     hosts.push(host)

@@ -1,6 +1,7 @@
 import type {
   ApiModelAuthKind,
   ApiModelChoice,
+  ApiModelConnectionsResponse,
   ApiModelCostLatency,
   ApiModelFundingBinding,
   ApiModelFundingSource,
@@ -284,6 +285,46 @@ export function projectRoleModel(
         model.choice.connectionRef === choice.connectionRef &&
         model.choice.providerModel === choice.providerModel
     ) ?? null
+  )
+}
+
+/**
+ * The ready model a picked choice runs on now: the choice itself, or, when its connection was
+ * replaced (a new key for the provider registers a new connection and revokes the old one), the
+ * same model on the provider's one connection that is paid the same way. Null when neither is
+ * ready: a pick is never moved to another model, provider or payer.
+ */
+export function pickedModel(connections: unknown, choice: ApiModelChoice): SelectableModel | null {
+  const models = projectSelectableModels(connections)
+  const exact = models.find((model) => sameModelChoice(model.choice, choice))
+  if (exact) return exact
+  const listed = record(connections)?.connections
+  const old = (Array.isArray(listed) ? listed : [])
+    .map(record)
+    .find((entry) => entry?.connectionRef === choice.connectionRef)
+  if (old?.status !== 'revoked') return null
+  const same = models.filter(
+    (model) =>
+      model.choice.providerModel === choice.providerModel &&
+      model.provider === old.provider &&
+      model.fundingSource === old.fundingSource
+  )
+  return same.length === 1 ? same[0]! : null
+}
+
+/** Why a picked model that is not ready here cannot run, for its row in a model menu. */
+export function pickedModelProblem(
+  connections: Pick<ApiModelConnectionsResponse, 'connections'> | undefined,
+  choice: ApiModelChoice
+): string {
+  if (!connections) return 'Checking models'
+  const connection = connections.connections.find(
+    (item) => item.connectionRef === choice.connectionRef && item.status === 'active'
+  )
+  const model = connection?.models.find((item) => item.providerModel === choice.providerModel)
+  return (
+    (model && projectModelReadiness(model.readiness).remedy?.message) ??
+    'This model is no longer offered. Pick another model.'
   )
 }
 

@@ -160,6 +160,29 @@ describe('a Worktree session owns its worktree on the archive shelf', () => {
     }
   })
 
+  test('a changed submodule keeps the worktree, whatever its ignore setting; an unchanged one goes', async () => {
+    const { f, environment, session, worktree } = await world()
+    try {
+      const root = worktree.canonicalRoot
+      const local = ['-c', 'protocol.file.allow=always', '-c', 'core.hooksPath=/dev/null']
+      git(root, [...local, 'submodule', '--quiet', 'add', f.repoPath, 'sub'])
+      git(root, ['config', '-f', '.gitmodules', 'submodule.sub.ignore', 'all'])
+      git(root, ['add', '.gitmodules'])
+      git(root, [...local, 'commit', '-qm', 'add a submodule'])
+      const file = join(root, 'sub', 'README.md')
+      const text = readFileSync(file, 'utf8')
+      writeFileSync(file, 'changed in the submodule\n')
+      expect(await environment.readWork(session)).toMatchObject({ uncommitted: 1, files: ['sub'] })
+      await expect(environment.remove(session)).rejects.toThrow('a submodule has changes')
+      expect(readFileSync(file, 'utf8')).toBe('changed in the submodule\n')
+      writeFileSync(file, text)
+      expect(await environment.remove(session)).toBeDefined()
+      expect(existsSync(root)).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('the status count tells tracked changes from untracked files', () => {
     expect(countWorktreeStatus(' M a\nA  b\n?? c d\nR  e -> f\n?? "g\\"h"\n')).toEqual({
       uncommitted: 3,
@@ -185,6 +208,7 @@ describe('a Worktree session owns its worktree on the archive shelf', () => {
       ahead: null,
       behind: null,
       unpushedCommits: null,
+      detachedCommits: 0,
       isDefaultBranch: false,
       isProtectedBranch: false,
       hasLiveLeases: false,

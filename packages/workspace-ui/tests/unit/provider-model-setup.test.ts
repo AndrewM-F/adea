@@ -473,6 +473,19 @@ describe('migratedDefaults', () => {
     )
     expect(migratedDefaults(null, new Set(['old']), 'new')).toBe(undefined)
   })
+
+  test('keeps the reasoning effort a moved role was set to', () => {
+    expect(
+      migratedDefaults(
+        {
+          revision: 1,
+          lead: { connectionRef: 'old', providerModel: 'x', thinkingLevel: 'high' },
+        },
+        new Set(['old']),
+        'new'
+      )?.choices.lead
+    ).toEqual({ connectionRef: 'new', providerModel: 'x', thinkingLevel: 'high' })
+  })
 })
 
 const modelConnection = (

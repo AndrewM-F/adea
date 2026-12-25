@@ -185,6 +185,8 @@ export function BrowserViewport(props: {
   onStats?: (stats: StreamStats) => void
   /** The page moved to another address on its own (a link, a form, script, history). */
   onLocation?: (url: string) => void
+  /** The page started a download, which the lane refused. */
+  onDownload?: () => void
   /**
    * The element picker, while it is on: hovering the page outlines the element under the
    * pointer, a click picks it instead of clicking the page, and Escape stops.
@@ -335,6 +337,9 @@ export function BrowserViewport(props: {
       }
       case 'location':
         if (typeof message.url === 'string') props.onLocation?.(message.url)
+        return
+      case 'download':
+        props.onDownload?.()
         return
       case 'install':
         setInstall({

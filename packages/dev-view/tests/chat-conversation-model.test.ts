@@ -9,6 +9,7 @@ import {
 } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService, DevStreamTransportSocket } from '../src/platform'
 import {
+  CHAT_CLOSED_TRANSCRIPTS_KEPT,
   createChatConversationModel,
   deriveConversationStatus,
   deriveConversationTitle,
@@ -1343,6 +1344,87 @@ describe('ChatConversationModel', () => {
 
     transcript.close()
     expect(closed).toBe(true)
+  })
+
+  // Each conversation holds up to 1,000 events with their tool output. A day of moving between
+  // sessions kept every one of them until the app was restarted.
+  test('keeps the events of open and recently closed conversations only', async () => {
+    const sessions = Array.from({ length: CHAT_CLOSED_TRANSCRIPTS_KEPT + 12 }, (_, index) =>
+      session({ id: `00000000-0000-4000-8000-0000000001${String(index).padStart(2, '0')}` })
+    )
+    const service: DevRuntimeService = {
+      ...fakeService(async (command) => {
+        const hierarchy = hierarchyReply(command.operation)
+        if (hierarchy) return hierarchy
+        if (command.operation === 'dev.session.list')
+          return ok(command.operation, { items: sessions, observedAt: '2026-09-22T10:00:00Z' })
+        if (command.operation === 'dev.session.events')
+          return ok(command.operation, {
+            schemaVersion: 1,
+            grantId: 'grant-1',
+            protocol: 'runtime-events-v1',
+            channelId: 'channel-1',
+            scope: SCOPE,
+            resource: {
+              kind: 'runtime_session',
+              id: (command.body as { runtimeSessionId: string }).runtimeSessionId,
+              generation: 1,
+            },
+            direction: 'read',
+            fromSequence: '0',
+            expiresAt: '2026-09-22T10:01:00Z',
+            maxFrameBytes: 1_024,
+          })
+        throw new Error(`unexpected ${command.operation}`)
+      }),
+      streams: () => ({
+        connect: (grant, handlers) => {
+          const runtimeSessionId = (grant as { resource: { id: string } }).resource.id
+          handlers.onFrame({
+            type: 'opened',
+            protocol: 'runtime-events-v1',
+            generation: 1,
+            nextSequence: '0',
+          })
+          handlers.onFrame({
+            type: 'data',
+            sequence: '0',
+            bytes: encodeCbor(event({ seq: '0', runtimeSessionId })),
+          })
+          return { open: true, send: () => undefined, close: () => undefined }
+        },
+      }),
+    }
+    const model = createChatConversationModel(service, SCOPE)
+    const held = () =>
+      model
+        .project()
+        .conversations.filter((item) => item.events.length > 0)
+        .map((item) => item.runtimeSessionId)
+    const ids = sessions.map((item) => item.id)
+    // The first conversation stays on screen in another pane throughout.
+    await model.attach(ids[0]!)
+    const pinned = await model.openTranscript(ids[0]!)
+    let shown: Awaited<ReturnType<typeof model.openTranscript>> | undefined
+    for (const id of ids.slice(1)) {
+      // As the view does: the next conversation is read, then the one shown closes.
+      await model.attach(id)
+      shown?.close()
+      shown = await model.openTranscript(id)
+    }
+    expect(held()).toEqual([ids[0]!, ...ids.slice(-CHAT_CLOSED_TRANSCRIPTS_KEPT)])
+
+    // Going back to the oldest one kept finds its events, although closing the shown one comes first.
+    const back = ids.at(-CHAT_CLOSED_TRANSCRIPTS_KEPT)!
+    expect((await model.attach(back)).events).toHaveLength(1)
+    shown?.close()
+    expect(model.switchTo(back).events).toHaveLength(1)
+
+    pinned.close()
+    expect(held()).toHaveLength(CHAT_CLOSED_TRANSCRIPTS_KEPT)
+    // A dropped conversation is read again from the host.
+    const reopened = await model.openTranscript(ids[1]!)
+    expect(reopened.state().events).toHaveLength(1)
   })
 })
 

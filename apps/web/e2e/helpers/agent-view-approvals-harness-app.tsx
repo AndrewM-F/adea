@@ -134,6 +134,9 @@ const client = new AgentHqApiClient({
 })
 Object.assign(client, {
   listMessages: async () => ({ messages }),
+  listWorkspaceMembers: async () => ({
+    members: [{ userId: 'u-other', displayName: 'Ana Editor' }],
+  }),
   getChannelLeadTurn: async () => ({ leadTurn: turn }),
   getLeadTurnStatus: async () => ({ leadTurn: turn }),
   getLeadTurnProgress: async () => ({
@@ -183,8 +186,12 @@ Object.assign(client, {
 const nothing = () => undefined
 const settled = async () => undefined
 const payer = {
-  followUp: false,
-  task: { title: `Prepare the quarterly report and ${'reconcile every account '.repeat(6)}` },
+  workspaceId: W,
+  task: {
+    title: `Prepare the quarterly report and ${'reconcile every account '.repeat(6)}`,
+    objective: `${'Compare each account with its statement, line by line.\n'.repeat(20)}${LONG_PATH}`,
+    creator: { kind: 'user', userId: 'u-other' },
+  },
   funding,
 } as unknown as TaskPayerRequest
 
@@ -217,7 +224,12 @@ function Harness() {
           />
         </main>
       </LeadApprovalAuthorityProvider>
-      <TaskPayerDialog request={request()} onAnswer={() => setRequest(undefined)} />
+      <TaskPayerDialog
+        client={client}
+        currentUserId="u"
+        request={request()}
+        onAnswer={() => setRequest(undefined)}
+      />
     </QueryClientProvider>
   )
 }

@@ -23,6 +23,12 @@ test('profile failures give fixed remediation without provider content', () => {
   expect(agentProfileActionNotice({ status: 403 })).toContain('permitted')
 })
 
+test('a computer that keeps no more Agents says so', () => {
+  expect(agentProfileActionNotice({ code: 'agent_limit_reached', status: 409 })).toBe(
+    'You have the most agents allowed. Archive one and try again.'
+  )
+})
+
 test('a superseded Agent revision asks the editor to refresh without repeating server text', () => {
   const notice = agentProfileActionNotice({
     code: 'AGENT_REVISION_CONFLICT',
@@ -30,5 +36,7 @@ test('a superseded Agent revision asks the editor to refresh without repeating s
   })
   expect(notice).toContain('Agent changed')
   expect(notice).toContain('refresh')
+  // The agents of this computer's own workspace answer with their store's code.
+  expect(agentProfileActionNotice({ code: 'version_conflict', status: 409 })).toBe(notice)
   expect(notice).not.toContain('private-provider-canary')
 })

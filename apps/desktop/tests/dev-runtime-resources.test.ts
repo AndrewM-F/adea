@@ -557,6 +557,25 @@ describe('metric history', () => {
     expect(history.list()).toHaveLength(MAX_POINTS_PER_OWNER)
   })
 
+  test('processes that ended leave the listing once their history is a day old', () => {
+    let clock = 1_000
+    const history = createMetricsHistory({ now: () => clock })
+    // Ten days; every hour one process starts, is sampled ten times and ends.
+    for (let hour = 0; hour < 240; hour += 1) {
+      for (let sample = 0; sample < 10; sample += 1)
+        history.recordSample(
+          { ownerId: `p${hour}`, processRecordId: `p${hour}` },
+          { pid: hour, cpuSeconds: sample, residentBytes: 1024 }
+        )
+      clock += 60 * 60_000
+    }
+    const listed = history.list()
+    expect(listed).toHaveLength(25 * 10)
+    expect(listed[0]?.ownerId).toBe('p215')
+    expect(listed.at(-1)?.ownerId).toBe('p239')
+    expect(history.list({ processRecordId: 'p0' })).toEqual([])
+  })
+
   test('the full listing stays globally ordered and exact while owners are appended and evicted (#596)', () => {
     let clock = 1_000
     const history = createMetricsHistory({ now: () => clock, maxPointsPerOwner: 4 })

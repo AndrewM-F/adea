@@ -107,7 +107,13 @@ describe("an agent's memory review", () => {
       text: 'Design reviews are on Fridays',
       key: 'p1',
     })
-    await context.local.proposeAgentMemory({ intentId, text: 'Prefers tabs' })
+    // Two reads of the finished turn file its proposals at once.
+    const twice = await Promise.all(
+      [1, 2].map(() =>
+        context.local.proposeAgentMemory({ intentId, text: 'Prefers tabs', key: 'p2' })
+      )
+    )
+    expect(twice.map(({ status }) => status).toSorted()).toEqual([200, 201])
     const view = await memoryOf(context, octy.id)
     expect(view.memory).toEqual([])
     // Proposals can share a creation timestamp and then sort by ID.

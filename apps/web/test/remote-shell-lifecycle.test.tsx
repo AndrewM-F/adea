@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
+import { afterAll, afterEach, expect, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register({ url: 'http://localhost/machines' })
@@ -8,6 +8,7 @@ const { createEffect, createSignal } = await import('solid-js')
 const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } =
   await import('@tanstack/solid-router')
 const { RemoteShell } = await import('../src/components/remote/remote-shell')
+const { ApprovalsPage } = await import('../src/components/remote/approvals-page')
 const { MachinesPage } = await import('../src/components/remote/machines-page')
 const { useRemoteShell } = await import('../src/components/remote/shell/remote-shell-context')
 
@@ -90,3 +91,66 @@ test('the Machines page opens and stops its timers when it closes', async () => 
   expect(stopped.mock.calls.length - before).toBeGreaterThanOrEqual(2)
   stopped.mockRestore()
 })
+
+const approve = () =>
+  [...document.querySelectorAll('button')].filter(
+    (button) => button.textContent?.trim() === 'Approve'
+  )
+
+test.each([['Approvals', () => <ApprovalsPage />]] as const)(
+  'a decision under way on %s stays with its row when the list is read again',
+  async (_name, page) => {
+    const actual = { ...(await import('../src/lib/remote-approvals')) }
+    const waiting = new Set(['One', 'Two'])
+    const decisions: string[] = []
+    const first = Promise.withResolvers<void>()
+    let reads = 0
+    void mock.module('../src/lib/remote-approvals', () => ({
+      ...actual,
+      loadRemoteApprovals: async () => {
+        reads += 1
+        // Approval ids are only unique within their turn.
+        return {
+          approvals: [...waiting].map((prompt) => ({
+            workspaceId: 'wsp_1',
+            workspaceName: 'Personal',
+            channelId: 'chn_1',
+            channelTitle: 'Release',
+            dispatchId: `dispatch_${prompt}`,
+            approvalId: 'ap1',
+            prompt,
+            effectDigest: `sha256:${prompt}`,
+          })),
+          workspaces: [
+            {
+              workspaceId: 'wsp_1',
+              workspaceName: 'Personal',
+              isPersonal: true,
+              access: 'connected',
+            },
+          ],
+        }
+      },
+      decideRemoteApproval: ({ prompt }: { prompt: string }) => {
+        decisions.push(prompt)
+        return prompt === 'One' ? first.promise : new Promise<void>(() => undefined)
+      },
+    }))
+    try {
+      await open(page)
+      await waitFor(() => approve().length === 2, 'the two requests were not listed')
+      const [one, second] = approve()
+      one!.click()
+      second!.click()
+      await waitFor(() => second!.disabled, 'the second decision did not start')
+      waiting.delete('One')
+      first.resolve()
+      await waitFor(() => reads === 2 && approve().length === 1, 'the list was not read again')
+      expect(approve()[0]!.disabled).toBe(true)
+      approve()[0]!.click()
+      expect(decisions).toEqual(['One', 'Two'])
+    } finally {
+      void mock.module('../src/lib/remote-approvals', () => actual)
+    }
+  }
+)

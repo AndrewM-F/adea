@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import type { GitHubCheck, GitHubPullRequestSummary } from '@adea-ai/types/dev-runtime'
 
 import {
@@ -17,7 +17,12 @@ import {
 } from '../src/source-control-app/model/inbox'
 import { hasCheckLog, runTiming } from '../src/source-control-app/model/checks'
 import { failureLines, logLines } from '../src/source-control-app/model/log'
-import { parseInline, parseMarkdown, stripComments } from '../src/source-control-app/model/markdown'
+import {
+  parseInline,
+  parseMarkdown,
+  stripComments,
+  type Block,
+} from '../src/source-control-app/model/markdown'
 import {
   mergeDock,
   mergeWhenReadyCopy,
@@ -1055,6 +1060,28 @@ describe('format', () => {
   })
 })
 
+/** Reads Markdown, and throws rather than run on when it takes far more steps than its length. */
+function readInSteps(source: string): readonly Block[] {
+  const limit = 100 * (source.length + 10)
+  let steps = 0
+  const { trim } = String.prototype
+  // The reader trims a line at every step from one block to the next.
+  const spy = spyOn(String.prototype, 'trim').mockImplementation(function (this: string) {
+    steps += 1
+    if (steps > limit) throw new Error(`no end after ${limit} steps`)
+    return trim.call(this)
+  })
+  try {
+    return parseMarkdown(source)
+  } finally {
+    spy.mockRestore()
+  }
+}
+
+const headingOf = (text: string) => [
+  { kind: 'heading', level: 1, inlines: [{ kind: 'text', text }] },
+]
+
 describe('markdown reader', () => {
   test('comments cannot reassemble or run open', () => {
     expect(stripComments('a<!-- x -->b')).toBe('ab')
@@ -1131,5 +1158,98 @@ describe('markdown reader', () => {
     expect(parseInline('use snake_case_name here')).toEqual([
       { kind: 'text', text: 'use snake_case_name here' },
     ])
+  })
+  test('a span is read within a bounded length and stays text past it', () => {
+    const short = 'a'.repeat(1_500)
+    expect(parseInline(`**${short}**`)).toEqual([
+      { kind: 'strong', children: [{ kind: 'text', text: short }] },
+    ])
+    for (const [open, close] of [
+      ['**', '**'],
+      ['~~', '~~'],
+      ['`', '`'],
+      ['[', '](https://example.com)'],
+    ]) {
+      const long = `${open}${'a'.repeat(3_000)}${close}`
+      expect(parseInline(long)).toEqual([{ kind: 'text', text: long }])
+    }
+  })
+
+  test('a quote past the depth the reader follows shows its text', () => {
+    let blocks = readInSteps('> > > > > a\n> > > > > b\n\nend')
+    expect(blocks.at(-1)).toEqual({ kind: 'paragraph', inlines: [{ kind: 'text', text: 'end' }] })
+    for (let depth = 0; depth < 4; depth += 1) {
+      const quote = blocks[0]!
+      if (quote.kind !== 'quote') throw new Error('expected a quote')
+      blocks = quote.blocks
+    }
+    expect(blocks).toEqual([
+      { kind: 'paragraph', inlines: [{ kind: 'text', text: '> a' }] },
+      { kind: 'paragraph', inlines: [{ kind: 'text', text: '> b' }] },
+    ])
+  })
+
+  test('a heading may hold a line separator, a wide gap and closing marks', () => {
+    expect(readInSteps('# a\u2028b')).toEqual(headingOf('a\u2028b'))
+    expect(readInSteps('# a ##  ')).toEqual(headingOf('a'))
+    const wide = `a${' '.repeat(20_000)}b`
+    expect(readInSteps(`# ${wide}`)).toEqual(headingOf(wide))
+  })
+
+  test('the reader reaches the end of any text', () => {
+    const parts = [
+      '>',
+      '#',
+      '-',
+      '*',
+      '+',
+      '_',
+      '~~',
+      '~~~',
+      '`',
+      '```',
+      '|',
+      '|--|',
+      '[',
+      '](',
+      ')',
+      '1.',
+      '2)',
+      '[x]',
+      '!',
+      '"',
+      '<!--',
+      '-->',
+      '<!',
+      'a',
+      'b1',
+      '\\',
+      '> > > > >',
+      '##',
+      ' ',
+      '  ',
+      '    ',
+      '\t',
+      '\n',
+      '\n\n',
+      '\r',
+      '\v',
+      '\u00a0',
+      '\u2028',
+      '\u2029',
+      '\ufeff',
+    ]
+    let seed = 1
+    const next = (below: number) => {
+      seed = (seed * 48_271) % 2_147_483_647
+      return seed % below
+    }
+    for (const first of parts)
+      for (const second of parts) for (const third of parts) readInSteps(first + second + third)
+    for (let round = 0; round < 5_000; round += 1) {
+      let source = ''
+      for (let left = 4 + next(40); left > 0; left -= 1) source += parts[next(parts.length)]
+      readInSteps(source)
+    }
   })
 })

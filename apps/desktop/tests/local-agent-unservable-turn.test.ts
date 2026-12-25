@@ -50,7 +50,14 @@ function setup() {
   const store = openLocalAgentStore(join(dir, 'unservable.sqlite'))
   // What the host does with a turn's reads and commands; each test says.
   const host = {
+    prepare: undefined as (() => Promise<never>) | undefined,
     status: async (_dispatchId: string): Promise<never> => {
+      throw new Error('not set')
+    },
+    progress: async (): Promise<never> => {
+      throw new Error('not set')
+    },
+    cancel: async (_dispatchId: string): Promise<never> => {
       throw new Error('not set')
     },
     answerQuestion: async (_request: unknown): Promise<never> => {
@@ -61,18 +68,24 @@ function setup() {
     },
   }
   const logged: string[] = []
+  const clock = { now: Date.now() }
   const delivered: string[] = []
+  const prompts = new Map<string, any>()
   const lead = {
     device: async () => ({ features: { leadIntentConversationSession: true } }),
     collectPrepare: async () => null,
-    deliverIntent: async (intent: { intentId: string }) => {
+    deliverIntent: async (intent: { intentId: string; sealedPrompt: unknown }) => {
       delivered.push(intent.intentId)
+      prompts.set(intent.intentId, intent.sealedPrompt)
     },
     // Whether a follow-up prepares is all these tests read: it is handed over, then not answered.
     prepare: async () => {
+      if (host.prepare) return host.prepare()
       throw Object.assign(new Error('not in this test'), { code: 'RELAY_UNAVAILABLE' })
     },
     status: (dispatchId: string) => host.status(dispatchId),
+    progress: () => host.progress(),
+    cancel: (dispatchId: string) => host.cancel(dispatchId),
     answerQuestion: (request: unknown) => host.answerQuestion(request),
     leadTurnEvents: () => host.leadTurnEvents(),
   }
@@ -81,6 +94,7 @@ function setup() {
     scope: () => ({ identity, pairing }),
     host: () => undefined,
     log: (line) => logged.push(line),
+    now: () => new Date(clock.now),
     direct: {
       chosen: () => ({ kind: 'direct', id: 'this-mac' }),
       open: async () =>
@@ -101,7 +115,7 @@ function setup() {
     if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
     return result as { handled: true; status: number; body: any }
   }
-  return { local, store, call, host, delivered, logged }
+  return { local, store, call, host, delivered, prompts, logged, clock }
 }
 
 /**
@@ -212,6 +226,160 @@ describe('a turn its host can never serve again', () => {
     await pollFollowUp(context, second.intentId)
     expect(context.delivered).toEqual([second.intentId])
   })
+})
+
+describe('a turn that timed out', () => {
+  test('has ended: the follow-up behind it goes to the host at once', async () => {
+    const context = setup()
+    const { first, second } = await heldBehindQuestion(context)
+    // The host ended the turn at its deadline: it answers, and will say so for good.
+    context.host.status = async () =>
+      ({
+        data: { state: 'timed_out' },
+        answer: answerOf('pi-durable.lead.status', 200, { data: { state: 'timed_out' } }),
+      }) as never
+    await pollFollowUp(context, second.intentId)
+    expect(context.store.leadTurn(first.intentId)!.status.state).toBe('timed_out')
+    expect(context.delivered).toEqual([second.intentId])
+    expect(await context.local.invoke('turns', 'queued', [second.intentId])).toBe(false)
+  })
+
+  test('is not counted among the turns still running with an agent profile', async () => {
+    const context = setup()
+    const { channel, first, second } = await heldBehindQuestion(context)
+    context.store.saveLeadTurnStatus(first.intentId, {
+      ...context.store.leadTurn(first.intentId)!.status,
+      state: 'timed_out',
+    })
+    expect(context.store.openLeadTurns(channel.id).map((turn) => turn.intentId)).toEqual([
+      second.intentId,
+    ])
+  })
+})
+
+// A provider's error (a rate limit, a 500) leaves the run undecided until its deadline, five minutes
+// away, and the host takes no other turn in the conversation until it is settled: the person's next
+// message read "Queued. Sends after the current reply" behind a run that said nothing more would run.
+describe('a run left undecided', () => {
+  const undecided = async (causeCode: string) => {
+    const context = setup()
+    const held = await heldBehindQuestion(context)
+    let state = 'unknown'
+    const cancelled: string[] = []
+    const reply = (operation: string, data: unknown) =>
+      ({ answer: answerOf(operation, 200, { data }), data }) as never
+    context.host.status = async () => reply('pi-durable.lead.status', { state })
+    context.host.progress = async () =>
+      reply('pi-durable.lead.progress', {
+        events: [
+          {
+            sequence: 1,
+            occurredAt: '2026-12-25T00:00:00.000Z',
+            type: 'status',
+            data: { state: 'running' },
+          },
+          {
+            sequence: 2,
+            occurredAt: '2026-12-25T00:00:01.000Z',
+            type: 'status',
+            data: { state: 'unknown', causeCode },
+          },
+        ],
+      })
+    context.host.cancel = async (dispatchId) => {
+      cancelled.push(dispatchId)
+      state = 'cancelled'
+      return reply('pi-durable.lead.cancel', { dispatchId })
+    }
+    await pollFollowUp(context, held.second.intentId)
+    return { context, cancelled, ...held }
+  }
+
+  test('by its model provider is ended for the next message, which then goes', async () => {
+    const { context, cancelled, first, second } = await undecided('provider_error')
+    expect(cancelled).toEqual(['dsp-1'])
+    expect(context.store.leadTurn(first.intentId)!.status.state).toBe('cancelled')
+    expect(context.delivered).toEqual([second.intentId])
+  })
+
+  test('for any other cause is not ended, and the next message waits', async () => {
+    const { context, cancelled, second } = await undecided('sqlite_busy')
+    expect(cancelled).toEqual([])
+    expect(context.delivered).toEqual([])
+    expect(await context.local.invoke('turns', 'queued', [second.intentId])).toBe(true)
+  })
+})
+
+test('a turn refused by the spend cap goes once runs their provider stopped let go of theirs', async () => {
+  const context = setup()
+  const octy = (await context.call('GET', '/agents/lead')).body.lead
+  // A wrong key, tried in one chat after another: each run stopped, and still holds its budget.
+  const intents: string[] = []
+  for (const id of ['msg-1', 'msg-2', 'msg-3', 'msg-4']) {
+    const { channel } = (
+      await context.call('POST', '/channels', { kind: 'direct_agent', agentId: octy.id })
+    ).body
+    await context.call('POST', `/channels/${channel.id}/messages`, {
+      messageId: id,
+      bodySealed: await context.local.content.seal(id, 'prompt', `say ${id}`),
+      leadTurn: true,
+    })
+    intents.push(context.store.leadTurnForMessage(id)!.intentId)
+  }
+  const states = new Map([
+    ['dsp-1', 'unknown'],
+    ['dsp-2', 'unknown'],
+    ['dsp-3', 'running'],
+  ])
+  for (const [index, [dispatchId, state]] of [...states].entries()) {
+    const { intentId, status } = context.store.leadTurn(intents[index]!)!
+    context.store.saveLeadTurnStatus(intentId, { ...status, state, dispatchId })
+  }
+  const reply = (operation: string, data: unknown) =>
+    ({ answer: answerOf(operation, 200, { data }), data }) as never
+  context.host.status = async (dispatchId) =>
+    reply('pi-durable.lead.status', { state: states.get(dispatchId) })
+  context.host.progress = async () =>
+    reply('pi-durable.lead.progress', {
+      events: [
+        {
+          sequence: 1,
+          occurredAt: '2026-12-25T00:00:00.000Z',
+          type: 'status',
+          data: { state: 'unknown', causeCode: 'provider_error' },
+        },
+      ],
+    })
+  const cancelled: string[] = []
+  context.host.cancel = async (dispatchId) => {
+    cancelled.push(dispatchId)
+    states.set(dispatchId, 'cancelled')
+    return reply('pi-durable.lead.cancel', { dispatchId })
+  }
+  const prepared = {
+    executionId: 'exe',
+    attemptId: 'att',
+    selectionRef: 'sel',
+    selectionRevision: 1,
+    preparationRef: `prep_${'a'.repeat(32)}`,
+    funding: { fundingSource: 'byo_api' },
+    expiresAt: '2026-12-25T01:00:00.000Z',
+  }
+  context.host.prepare = async () => {
+    if ([...states.values()].includes('unknown'))
+      throw refusal('pi-durable.lead.prepare', 'PI_LEAD_SPEND_CAP_REACHED', 409)
+    return reply('pi-durable.lead.prepare', prepared)
+  }
+  const answer = (await context.local.invoke('turns', 'prepare', [intents[3]!])) as any
+  expect(answer.leadTurn.state).toBe('prepared')
+  expect(cancelled).toEqual(['dsp-1', 'dsp-2'])
+
+  // With nothing left to end, the cap is what stops the turn.
+  states.set('dsp-9', 'unknown')
+  const { intentId, status } = context.store.leadTurn(intents[3]!)!
+  context.store.saveLeadTurnStatus(intentId, { ...status, state: 'blocked' })
+  const refused = (await context.local.invoke('turns', 'prepare', [intentId])) as any
+  expect(refused.leadTurn).toMatchObject({ state: 'blocked', reasonCode: 'SPEND_CAP_REACHED' })
 })
 
 describe('a transient refusal', () => {
@@ -347,4 +515,216 @@ test('an events page that cannot be read is named in the log once, and still ref
   expect(context.logged.filter((line) => line.includes('could not be read'))).toEqual([
     `local agent: turn ${first.intentId} events could not be read (${reason})`,
   ])
+})
+
+test('a follow-up is not held behind a turn that timed out', async () => {
+  const context = setup()
+  const { first, second } = await heldBehindQuestion(context)
+  context.store.saveLeadTurnStatus(first.intentId, {
+    ...context.store.leadTurn(first.intentId)!.status,
+    state: 'timed_out',
+  })
+  await pollFollowUp(context, second.intentId)
+  expect(context.delivered).toEqual([second.intentId])
+  expect(await context.local.invoke('turns', 'queued', [second.intentId])).toBe(false)
+})
+
+describe('messages whose own turns never ran', () => {
+  const send = async (context: ReturnType<typeof setup>, channelId: string, id: string) =>
+    context.call('POST', `/channels/${channelId}/messages`, {
+      messageId: id,
+      bodySealed: await context.local.content.seal(id, 'prompt', `say ${id}`),
+      leadTurn: true,
+    })
+  /** What the host is given to read for a message's turn, once it is prepared. */
+  const promptOf = async (context: ReturnType<typeof setup>, id: string) => {
+    const { intentId } = context.store.leadTurnForMessage(id)!
+    await context.local.invoke('turns', 'prepare', [intentId]).catch(() => undefined)
+    return context.local.content.openField(id, 'prompt', context.prompts.get(intentId))
+  }
+
+  test('go with the next turn, once', async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { id } = (
+      await context.call('POST', '/channels', { kind: 'direct_agent', agentId: octy.id })
+    ).body.channel
+    // Sent quickly one after another: only the newest message's turn is there to start.
+    for (const message of ['msg-1', 'msg-2', 'msg-3']) await send(context, id, message)
+    expect(await promptOf(context, 'msg-3')).toBe('say msg-1\n\nsay msg-2\n\nsay msg-3')
+    const third = context.store.leadTurnForMessage('msg-3')!
+    context.store.saveLeadTurnStatus(third.intentId, {
+      ...third.status,
+      state: 'completed',
+      dispatchId: 'dsp-3',
+    })
+    await send(context, id, 'msg-4')
+    expect(await promptOf(context, 'msg-4')).toBe('say msg-4')
+  })
+
+  test('a follow-up replaced by a newer one while both waited is read with it', async () => {
+    const context = setup()
+    const { channel, first } = await heldBehindQuestion(context)
+    await send(context, channel.id, 'msg-3')
+    context.store.saveLeadTurnStatus(first.intentId, {
+      ...context.store.leadTurn(first.intentId)!.status,
+      state: 'completed',
+    })
+    expect(await promptOf(context, 'msg-3')).toBe('say msg-2\n\nsay msg-3')
+  })
+})
+
+test('a turn too old to hand over reads as expired', async () => {
+  const context = setup()
+  const { first, second } = await heldBehindQuestion(context)
+  context.store.saveLeadTurnStatus(first.intentId, { ...first.status, state: 'completed' })
+  context.clock.now += 31 * 60_000
+  const answer = (await context.local.invoke('turns', 'prepare', [second.intentId])) as any
+  expect(answer.machineQueue).toEqual({ state: 'expired' })
+  expect(answer.leadTurn.intentId).toBe(second.intentId)
+  expect(context.delivered).toEqual([])
+})
+
+test('two windows releasing one held follow-up never put back a turn that already started', async () => {
+  const context = setup()
+  const { first, second } = await heldBehindQuestion(context)
+  // One window's read of the earlier turn is still out while the other sees it finish and starts
+  // the follow-up.
+  let answerSlow!: () => void
+  const slow = new Promise<void>((resolve) => (answerSlow = resolve))
+  context.host.status = async () => {
+    await slow
+    throw refusal('pi-durable.lead.status', 'PI_LEAD_UNAVAILABLE')
+  }
+  const late = pollFollowUp(context, second.intentId)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  const started = { ...second.status, state: 'running', dispatchId: 'dsp-2' }
+  context.store.saveLeadTurnStatus(second.intentId, started)
+  answerSlow()
+  await late
+  expect(context.store.leadTurn(second.intentId)!.status).toMatchObject({
+    state: 'running',
+    dispatchId: 'dsp-2',
+  })
+  expect(first.intentId).not.toBe(second.intentId)
+})
+
+test('a stop that reaches the host after the turn finished leaves the turn as it finished', () => {
+  const completed = { intentId: 'i', state: 'completed', availability: 'available' } as never
+  for (const answer of [
+    answerOf('pi-durable.lead.cancel', 503, { error: { code: 'PI_LEAD_UNAVAILABLE' } }),
+    answerOf('pi-durable.lead.cancel', 200, { data: {} }),
+  ])
+    expect(
+      recordLeadStep('cancel', completed, [answer] as never, {
+        now: () => '2026-12-14T00:00:00.000Z',
+        publish: () => 'never',
+      })
+    ).toEqual(completed)
+})
+
+test('a follow-up is not held behind a turn whose own host was replaced by a sign-in', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'local-agent-replaced-'))
+  dirs.push(dir)
+  const seed = Buffer.alloc(32, 7)
+  const identity = derivePiDeviceIdentity(seed)
+  const signedOut = deriveLocalPiDevicePairing(seed, identity)
+  // The signed-in workspace's host: another workspace, node and store, on the same port.
+  const signedIn = {
+    ...deriveLocalPiDevicePairing(Buffer.alloc(32, 8), identity),
+    assertionIssuer: 'https://adea.example/',
+  }
+  let pairing = signedOut
+  const store = openLocalAgentStore(join(dir, 'replaced.sqlite'))
+  const local = createLocalAgent({
+    store,
+    scope: () => ({ identity, pairing: signedOut }),
+    host: () => ({ hostOrigin: 'http://127.0.0.1:3210', pairing, identity, ready: () => true }),
+    fetchImpl: (async (input: string | URL | Request) =>
+      new Response(null, {
+        status: String(input).endsWith('/envelopes') ? 503 : 200,
+      })) as unknown as typeof fetch,
+  })
+  const call = async (method: string, path: string, body?: unknown) =>
+    (await local.request({ method, path: `${base}${path}`, body })) as { body: any }
+  const octy = (await call('GET', '/agents/lead')).body.lead
+  const channel = (await call('POST', '/channels', { kind: 'direct_agent', agentId: octy.id })).body
+    .channel
+  for (const id of ['msg-1', 'msg-2'])
+    await call('POST', `/channels/${channel.id}/messages`, {
+      messageId: id,
+      bodySealed: await local.content.seal(id, 'prompt', `say ${id}`),
+      leadTurn: true,
+    })
+  const first = store.leadTurnForMessage('msg-1')!
+  const second = store.leadTurnForMessage('msg-2')!
+  store.saveLeadTurnStatus(first.intentId, {
+    ...first.status,
+    state: 'running',
+    dispatchId: 'dsp-1',
+    runtimeNodeRefId: signedOut.runtimeNodeRefId,
+  })
+  // While its own host serves, the follow-up waits for the turn.
+  await local.invoke('turns', 'prepare', [second.intentId]).catch(() => undefined)
+  expect(await local.invoke('turns', 'queued', [second.intentId])).toBe(true)
+  pairing = signedIn
+  await local
+    .invoke('turns', 'status', [second.intentId, store.leadTurn(second.intentId)!.status])
+    .catch(() => undefined)
+  expect(await local.invoke('turns', 'queued', [second.intentId])).toBe(false)
+  // What became of the first turn is not known here, so nothing is said of it.
+  expect(store.leadTurn(first.intentId)!.status).toMatchObject({ state: 'running' })
+})
+
+test("a turn is under way on this machine's own host until it ends or its time has passed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'local-agent-under-way-'))
+  dirs.push(dir)
+  const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+  const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+  const store = openLocalAgentStore(join(dir, 'under-way.sqlite'))
+  let now = Date.now()
+  const local = createLocalAgent({
+    store,
+    scope: () => ({ identity, pairing }),
+    host: () => undefined,
+    now: () => new Date(now),
+  })
+  const call = async (method: string, path: string, body?: unknown) =>
+    ((await local.request({ method, path: `${base}${path}`, body })) as { body: any }).body
+  const octy = (await call('GET', '/agents/lead')).lead
+  const { channel } = await call('POST', '/channels', { kind: 'direct_agent', agentId: octy.id })
+  await call('POST', `/channels/${channel.id}/messages`, {
+    messageId: 'msg-1',
+    bodySealed: await local.content.seal('msg-1', 'prompt', 'Hello'),
+    leadTurn: true,
+  })
+  const { intentId, status } = store.leadTurnForMessage('msg-1')!
+  const reads = (state: string) => {
+    store.saveLeadTurnStatus(intentId, { ...status, state, runtimeNodeRefId: 'node-1' })
+    return local.turnUnderWay('node-1')
+  }
+  for (const state of ['blocked', 'prepared', 'unknown', 'completed', 'cancelled'])
+    expect(reads(state)).toBe(false)
+  for (const state of ['starting', 'awaiting_input', 'running']) expect(reads(state)).toBe(true)
+  expect(local.turnUnderWay('node-2')).toBe(false)
+  now += 31 * 60_000
+  expect(local.turnUnderWay('node-1')).toBe(false)
+})
+
+test('a second window preparing a turn that already started leaves it running', () => {
+  const running = {
+    intentId: 'i',
+    state: 'running',
+    availability: 'available',
+    dispatchId: 'd',
+  } as never
+  const refused = answerOf('pi-durable.lead.prepare', 503, {
+    error: { code: 'PI_LEAD_UNAVAILABLE' },
+  })
+  expect(
+    recordLeadStep('prepare', running, [refused] as never, {
+      now: () => '2026-12-14T00:00:00.000Z',
+      publish: () => 'never',
+    })
+  ).toEqual(running)
 })

@@ -514,7 +514,14 @@ export function createRelayLeadTurn(options: {
      * machine is offline the prepare waits for it, queued; asking again collects that one.
      */
     async prepare(intentId: string): Promise<ApiLeadTurnResponse> {
-      const handover = await relayIntent(intentId)
+      let handover: RelayLeadHandover
+      try {
+        handover = await relayIntent(intentId)
+      } catch (error) {
+        // The record keeper already holds the intent to be too old to hand over.
+        if (isRelayIntentExpired(error)) return waiting(intentId, { state: 'expired' })
+        throw error
+      }
       onDevice(handover.intent)
       return (await collect(intentId)) ?? prepareOn(intentId, handover)
     },

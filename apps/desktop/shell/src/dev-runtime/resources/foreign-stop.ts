@@ -11,6 +11,7 @@
 // after the graceful window, and only after the same re-proof. Foreign stop
 // never participates in automatic cleanup, cleanup policies, or worktree
 // Complete-and-clean.
+import { ExpiringMap } from '../bounded-map'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type {
@@ -138,7 +139,7 @@ export function createForeignStopAuthority(input: ForeignStopAuthorityInput): Fo
   const selfUid = input.selfUid ?? process.getuid?.() ?? -1
   const gracefulWindowMs = input.gracefulWindowMs ?? FOREIGN_GRACEFUL_WINDOW_MS
   const killWindowMs = input.killWindowMs ?? FOREIGN_KILL_WINDOW_MS
-  const plans = new Map<string, PlanEntry>()
+  const plans = new ExpiringMap<PlanEntry>(now)
 
   function requireBinding(command: DevCommand, foreignProcessId: string): void {
     if (command.resource === undefined)

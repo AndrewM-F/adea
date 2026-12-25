@@ -12,7 +12,7 @@ import {
   resetTerminalAppearance,
   terminalAppearanceEnv,
 } from '../shell/src/dev-runtime/terminal/terminal-appearance'
-import { FileChooserMissingError } from '../shell/src/folder-picker'
+import { FileChooserMissingError, FilePickerBusyError } from '../shell/src/folder-picker'
 import { SETTINGS_PANES, createMacPermissionService } from '../shell/src/desktop-permissions'
 import { AutomationRefusal } from '../shell/src/pi-device/local-automations'
 import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
@@ -652,6 +652,16 @@ describe('desktop shell command surface', () => {
         value: { paths: [], chooserMissing: true },
       })
       expect(asked).toEqual([{ startingFolder: '/srv/app' }])
+      // Another dialog that cannot be shared is open: the window says so.
+      const busy = createCommandSurface(dataDir, {
+        pickFiles: async () => {
+          throw new FilePickerBusyError()
+        },
+      })
+      expect(await busy('desktop_file_pick', {})).toEqual({
+        ok: true,
+        value: { paths: [], chooserBusy: true },
+      })
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

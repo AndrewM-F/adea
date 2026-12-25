@@ -179,6 +179,21 @@ test('refuses an unindexed ciphertext and a symlinked parent before physical cle
     ).toThrow('ambiguous_data')
   }))
 
+test('refuses a linked parent and a sibling folder with Windows separators', () =>
+  fixture(({ dir }) => {
+    mkdirSync(join(dir, 'linked-target'))
+    symlinkSync(join(dir, 'linked-target'), join(dir, 'linked'))
+    mkdirSync(join(dir, 'real'))
+    expect(() => assertWorkspaceDataPath(dir, join(dir, 'linked', 'item'), 'win32')).toThrow(
+      'ambiguous_data'
+    )
+    expect(() => assertWorkspaceDataPath('C:\\data', 'C:\\data-2\\item', 'win32')).toThrow(
+      'ambiguous_data'
+    )
+    const inside = join(dir, 'real', 'item')
+    expect(assertWorkspaceDataPath(dir, inside, 'win32')).toBe(inside)
+  }))
+
 test('#1392 attachment bytes are included in the existing authenticated workspace purge', () =>
   fixture(({ dir, memory, cleanup }) => {
     const state = join(dir, 'desktop-state')

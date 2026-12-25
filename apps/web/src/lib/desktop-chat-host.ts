@@ -58,9 +58,12 @@ export type DesktopChatDraftSync = Readonly<{
   events: Readonly<{
     addEventListener(
       type: 'storage',
-      listener: (event: Readonly<{ key: string | null; newValue: string | null }>) => void
+      listener: (event: Readonly<{ key: string | null; newValue: string | null }>) => void,
+      options?: Readonly<{ signal?: AbortSignal | undefined }>
     ): void
   }>
+  /** Stops following the other windows: aborted when the workspace that owns the host closes. */
+  signal?: AbortSignal | undefined
 }>
 
 export function createDesktopChatDraftChangeHandler(
@@ -311,7 +314,7 @@ export function createDesktopChatModelHost(
 
   // Another window wrote a session's draft: this window's model takes it, and the mounted chat
   // for that session is told. Storage events reach only the other windows, so this never echoes.
-  sync?.events.addEventListener('storage', (event) => {
+  const followDraft = (event: Readonly<{ key: string | null; newValue: string | null }>) => {
     if (!model || !activeScope || event.key === null) return
     const prefix = draftScopePrefix(activeScope)
     if (!event.key.startsWith(prefix)) return
@@ -324,7 +327,8 @@ export function createDesktopChatModelHost(
     if (sameDraftValue({ text: current.draft, blocks: current.draftBlocks }, next)) return
     model.setDraft(runtimeSessionId, { text: next.text, blocks: next.blocks })
     for (const listener of draftListeners) listener(runtimeSessionId)
-  })
+  }
+  sync?.events.addEventListener('storage', followDraft, { signal: sync.signal })
 
   const activate = (scope: Scope): ChatConversationModel => {
     const key = scopeKey(scope)

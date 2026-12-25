@@ -138,7 +138,10 @@ export function wingetReceipt(plan: Pick<Plan, 'tag' | 'sourceSha' | 'winget'>, 
   }
 }
 
-/** Picks the newest unexpired artifact named exactly for tag from a GitHub artifacts listing. */
+/**
+ * Picks the newest unexpired artifact named exactly for tag from a GitHub artifacts listing. A run
+ * of a fork's pull request lists its artifacts here too, so only the mirror's own commits count.
+ */
 export function pickArtifact(
   listing: unknown,
   tag: string
@@ -154,12 +157,15 @@ export function pickArtifact(
           expired?: unknown
           archive_download_url?: unknown
           created_at?: unknown
+          workflow_run?: { repository_id?: unknown; head_repository_id?: unknown } | null
         }
     )
     .filter(
       (row) =>
         row.name === ARTIFACT_PREFIX + tag &&
         row.expired === false &&
+        typeof row.workflow_run?.repository_id === 'number' &&
+        row.workflow_run.head_repository_id === row.workflow_run.repository_id &&
         typeof row.id === 'number' &&
         typeof row.archive_download_url === 'string' &&
         row.archive_download_url.startsWith(
@@ -386,7 +392,7 @@ async function fetchReceipts(tag: string, dir: string): Promise<number> {
   }
   const auth = { Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' }
   const listing = await getJson(
-    `https://api.github.com/repos/${MIRROR}/actions/artifacts?name=${ARTIFACT_PREFIX}${tag}&per_page=10`,
+    `https://api.github.com/repos/${MIRROR}/actions/artifacts?name=${ARTIFACT_PREFIX}${tag}&per_page=100`,
     auth
   )
   const artifact = pickArtifact(listing, tag)

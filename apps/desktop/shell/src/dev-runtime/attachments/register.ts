@@ -34,6 +34,7 @@ export function registerChatAttachmentRuntime(input: {
     scope: input.scope,
     events: input.events,
     assertBinding,
+    sessionExists: (id) => input.resolveSession(id) !== undefined,
     ...(input.readKey ? { readKey: input.readKey } : {}),
   })
   const commands = [

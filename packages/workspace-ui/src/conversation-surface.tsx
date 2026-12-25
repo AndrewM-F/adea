@@ -7,15 +7,15 @@ import type {
 } from '@adea-ai/types'
 import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
-import { MutationObserver, useQueryClient } from '@tanstack/solid-query'
 import {
-  messageMutationOptions,
   settledConversationPage,
   useArtifactBackfill,
   useArtifactOlderPages,
+  useBoundMessageSend,
   useFetchMessagePage,
   useMessageListQuery,
   usePrefetchThreadMessages,
+  retryWorkspaceEventStream,
   workspaceEventStreamStatus,
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
@@ -62,15 +62,19 @@ import {
   type ComposerSubmission,
   type ComposerSubmissionOutcome,
 } from './message-composer'
-import { MessageRow } from './message-row'
+import { forgetPrivateBodies, MessageRow, scrollToSearchHit } from './message-row'
 import {
+  bodiesOpened,
   boundTranscriptCache,
   createTranscriptDayKey,
   createTranscriptDayProjection,
+  isUnopened,
   retainedHistory,
   sameShownMessage,
+  SEARCH_HIT_PAGES,
   type TranscriptHistory,
   withOlderPage,
+  withoutUnlisted,
   withTailPage,
 } from './transcript-history'
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
@@ -159,6 +163,8 @@ const transcriptCache = new Map<
   {
     workspaceId: string
     audienceEpoch: number
+    /** The account that read it: a later account in this window starts from its own reads. */
+    viewer: string | undefined
     messages: readonly OpenedMessage[]
     olderBefore?: number
     readingPosition: ConversationReadingPosition
@@ -167,6 +173,8 @@ const transcriptCache = new Map<
     shownRows: number
   }
 >()
+/** The account whose messages this window last showed. */
+let windowViewer: string | undefined
 const TRANSCRIPT_CACHE_LIMIT = 12
 /** The newest page, as the tail query reads it. */
 const TRANSCRIPT_PAGE_MESSAGES = 100
@@ -180,6 +188,7 @@ const TRANSCRIPT_REVEAL_ROWS = 20
 function rememberTranscript(
   workspaceId: string,
   audienceEpoch: number,
+  viewer: string | undefined,
   channelId: string,
   history: TranscriptHistory,
   oldestShownSequence: number | undefined,
@@ -202,6 +211,7 @@ function rememberTranscript(
   transcriptCache.set(key, {
     workspaceId,
     audienceEpoch,
+    viewer,
     messages,
     olderBefore,
     readingPosition,
@@ -214,9 +224,14 @@ function rememberTranscript(
   })
 }
 
-function cachedTranscript(workspaceId: string, audienceEpoch: number, channelId: string) {
+function cachedTranscript(
+  workspaceId: string,
+  audienceEpoch: number,
+  viewer: string | undefined,
+  channelId: string
+) {
   const cached = transcriptCache.get(`${workspaceId}:${channelId}`)
-  return cached?.audienceEpoch === audienceEpoch ? cached : undefined
+  return cached?.audienceEpoch === audienceEpoch && cached.viewer === viewer ? cached : undefined
 }
 
 const dayFormatter = new Intl.DateTimeFormat(undefined, {
@@ -225,20 +240,25 @@ const dayFormatter = new Intl.DateTimeFormat(undefined, {
   year: 'numeric',
 })
 
+/** How far this device's clock may run ahead of the server's when matching a message being sent. */
+const SEND_CLOCK_SKEW_MS = 60_000
+
 /** How long voice mode waits for an Agent's reply before it stops waiting. */
 const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
 
 /**
- * A message was taken after its composer moved to another conversation or closed: its draft (kept
- * under its channel id, or `thread:<root id>`) goes too, unless it was written over since. Left
- * there, it read as not sent, and sending it again posted the message twice.
+ * Clears a draft whose message was sent from it, once the person has moved on: only the text that
+ * was sent goes, anything written there since stays. Left there, it would be sent twice.
  */
-function clearSentDraft(draftKey: string, bodyText: string) {
+function clearSentDraft(draftKey: string, bodyText: string): void {
   const store = workspaceStore.getState()
-  if (store.drafts[draftKey]?.trim() === bodyText) store.setDraft(draftKey, '')
+  if ((store.drafts[draftKey] ?? '').trim() === bodyText) store.setDraft(draftKey, '')
 }
 
 export { LeadApprovalAuthorityProvider } from './lead-approval-authority'
+
+/** One notice for the read marks a person asks for: a later failure replaces the one shown. */
+const READ_MARK_NOTICE = 'read-mark-failed'
 
 export function ConversationSurface(props: {
   agents: readonly AgentSummary[]
@@ -342,7 +362,11 @@ export function ConversationSurface(props: {
   // sent before this composer existed, so the composer shows it until the person sends again.
   const [openingFailure, setOpeningFailure] =
     createSignal<Readonly<{ channelId: string; message: string }>>()
-  const [optimisticMessage, setOptimisticMessage] = createSignal<OpenedMessage | null>(null)
+  /** The message being sent, and the newest one loaded before it (none before the first page). */
+  const [optimisticMessage, setOptimisticMessage] = createSignal<Readonly<{
+    after?: number
+    message: OpenedMessage
+  }> | null>(null)
   // Messages whose lead turn this computer's agent host refused before anything ran: they read
   // "Not sent", and the one of the turn the lead controls show offers Retry (row 10 of the
   // 2026-11-27 Mac cert: a second send refused in 2 ms still read as sent).
@@ -434,6 +458,8 @@ export function ConversationSurface(props: {
   const [externalSent, setExternalSent] = createSignal(0)
   // The lead turn the controls show, so a follow-up typed while it runs joins its run (#386).
   const [shownLeadTurn, setShownLeadTurn] = createSignal<ApiLeadTurnStatus | null>(null)
+  // Follow-ups a run took that are not posted yet, by the idempotency key a resend repeats.
+  const steeredSends = new Set<string>()
   // Addressed turns exist only in an active group conversation. The controller that reads them loads
   // lazily and hands back one object; until it arrives the group reads like any other conversation.
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
@@ -478,6 +504,9 @@ export function ConversationSurface(props: {
   // Bumped whenever the shown history is replaced, so an older page in flight
   // for the previous history is dropped.
   let historyGeneration = 0
+  // Messages sent from here that do not follow the newest loaded one: the history before them was
+  // not read, or more arrived meanwhile. Each leaves once a page lists it.
+  const unlisted = new Set<string>()
   // Whether the loaded page belongs to this conversation. Solid Query keeps the
   // previous result while the next key is in flight, so a page that only holds
   // another channel's messages must not render as this conversation's history
@@ -503,7 +532,11 @@ export function ConversationSurface(props: {
     () => props.workspaceId,
     () => props.channel?.id
   )
-  const queryClient = useQueryClient()
+  const boundMessageSend = useBoundMessageSend(
+    () => props.client,
+    () => props.workspaceId,
+    () => props.channel?.id ?? ''
+  )
 
   // Channel bookkeeping and page application are deliberately one effect. Two
   // effects race: Solid applies a cached query's result to the store before the
@@ -516,12 +549,35 @@ export function ConversationSurface(props: {
   // Seeds for the bookkeeping: the effect compares against them, so they are read once.
   let loadedWorkspaceId = untrack(() => props.workspaceId)
   let loadedAudienceEpoch = untrack(audienceEpoch)
+  let loadedViewer = untrack(() => props.currentUserId)
   // Live scroll position of the loaded channel — captured into the cache
   // entry on switch instead of writing a map on every scroll event.
   let liveReadingPosition: ConversationReadingPosition = { top: 0, following: true }
   // Sizes of the loaded channel's rows, saved and restored with its position.
   const rowSizes = createRowSizeMemory()
   onCleanup(rowSizes.dispose)
+  /** Keeps the loaded conversation's history and the reader's place in it for the next visit. */
+  const rememberLoaded = (history: TranscriptHistory) => {
+    if (!loadedChannelId) return
+    // The outgoing view as it stands now, not a subscription to it.
+    const shownRows = untrack(transcriptWindow.shown)
+    rememberTranscript(
+      loadedWorkspaceId,
+      loadedAudienceEpoch,
+      loadedViewer,
+      loadedChannelId,
+      withoutUnlisted(history, unlisted),
+      shownRows[0]?.message.sequence,
+      liveReadingPosition,
+      rowSizes.snapshot(),
+      shownRows.length
+    )
+  }
+  // New conversation and the Agents page replace this view: without this the reader came back to
+  // the place saved at the last switch between conversations.
+  onCleanup(() =>
+    rememberLoaded(untrack(() => ({ messages: messages(), olderBefore: olderBefore() })))
+  )
   createEffect(
     () => {
       const epoch = audienceEpoch()
@@ -529,15 +585,27 @@ export function ConversationSurface(props: {
       // page admitted under this audience may refill history.
       return {
         epoch,
+        viewer: props.currentUserId,
         channel: props.channel,
         workspaceId: props.workspaceId,
         data: settledConversationPage(messageQuery, epoch),
       }
     },
-    ({ epoch, channel, workspaceId, data }) => {
+    ({ epoch, viewer, channel, workspaceId, data }) => {
       for (const [key, cached] of transcriptCache)
-        if (cached.workspaceId === workspaceId && cached.audienceEpoch !== epoch)
+        if (
+          (viewer !== undefined && cached.viewer !== viewer) ||
+          (cached.workspaceId === workspaceId && cached.audienceEpoch !== epoch)
+        )
           transcriptCache.delete(key)
+      if (viewer !== undefined && viewer !== windowViewer) {
+        if (windowViewer !== undefined) forgetPrivateBodies()
+        windowViewer = viewer
+      }
+      // Not known yet, or briefly not known, is not another account.
+      const viewerChanged =
+        viewer !== undefined && loadedViewer !== undefined && viewer !== loadedViewer
+      if (viewer !== undefined && loadedViewer === undefined) loadedViewer = viewer
       // The history the page merges into. Kept here rather than read back after the reset below:
       // a signal read after a write still returns the value before it until the next flush. A
       // snapshot (`untrack`), not an input: this effect writes the history itself, so following it
@@ -545,32 +613,23 @@ export function ConversationSurface(props: {
       let history = untrack(() => ({ messages: messages(), olderBefore: olderBefore() }))
       if (
         channel?.id !== loadedChannelId ||
+        viewerChanged ||
         epoch !== loadedAudienceEpoch ||
         workspaceId !== loadedWorkspaceId
       ) {
         setLeadReceipt(null)
         setShownLeadTurn(null)
-        if (loadedChannelId) {
-          // The outgoing view as it stands now, not a subscription to it.
-          const shownRows = untrack(transcriptWindow.shown)
-          rememberTranscript(
-            loadedWorkspaceId,
-            loadedAudienceEpoch,
-            loadedChannelId,
-            history,
-            shownRows[0]?.message.sequence,
-            liveReadingPosition,
-            rowSizes.snapshot(),
-            shownRows.length
-          )
-        }
+        if (!viewerChanged) rememberLoaded(history)
+        loadedViewer = viewer ?? loadedViewer
         loadedChannelId = channel?.id
         loadedWorkspaceId = workspaceId
         loadedAudienceEpoch = epoch
         // Restore the last-known transcript for the incoming channel. The merge
         // below reconciles it with the fresh page when the refetch lands, so the
         // stale copy is a render bridge, not a second source of truth.
-        const cached = channel ? cachedTranscript(workspaceId, epoch, channel.id) : undefined
+        const cached = channel
+          ? cachedTranscript(workspaceId, epoch, viewer, channel.id)
+          : undefined
         // Before the rows are rebuilt, so each reads its remembered size.
         rowSizes.adopt(cached?.rowSizes)
         // A reader following the newest message needs only the rows in view; a
@@ -584,6 +643,7 @@ export function ConversationSurface(props: {
         setOlderBefore(history.olderBefore)
         setLoadingOlder(false)
         historyGeneration++
+        unlisted.clear()
         liveReadingPosition = cached?.readingPosition ?? { top: 0, following: true }
         setOptimisticMessage(null)
         setPageBelongsToChannel(false)
@@ -594,14 +654,53 @@ export function ConversationSurface(props: {
       const belongs = page.length > 0 || all.length === 0
       setPageBelongsToChannel(belongs)
       if (!belongs) return
-      const next = withTailPage(history, {
-        messages: page,
-        nextBeforeSequence: data.nextBeforeSequence,
-      })
+      // Only a sent message was shown: the window opens at the newest rows, not at that message.
+      if (unlisted.size && !withoutUnlisted(history, unlisted).messages.length)
+        transcriptWindow.restart()
+      const next = withTailPage(
+        history,
+        { messages: page, nextBeforeSequence: data.nextBeforeSequence },
+        unlisted
+      )
+      for (const { id } of page) unlisted.delete(id)
       setMessages(next.messages)
       setOlderBefore(next.olderBefore)
+      if (bodiesOpened(history.messages, page))
+        untrack(() => void openOlder(next.messages, channel.id, epoch))
     }
   )
+
+  // The key that opens sealed bodies can arrive after older pages were read. Only the newest page is
+  // read again then, so the older messages still sealed are read here.
+  const openOlder = async (
+    loaded: readonly OpenedMessage[],
+    channelId: string,
+    epoch: number
+  ): Promise<void> => {
+    const generation = historyGeneration
+    let sealed = loaded.filter(isUnopened)
+    try {
+      while (sealed.length) {
+        const page = await fetchMessagePage({
+          beforeSequence: sealed.at(-1)!.sequence + 1,
+          limit: TRANSCRIPT_PAGE_MESSAGES,
+        })
+        if (generation !== historyGeneration || page.conversationAudienceEpoch !== epoch) return
+        const opened = new Map(
+          page.messages
+            .filter((message) => message.channelId === channelId && !isUnopened(message))
+            .map((message) => [message.id, message])
+        )
+        setMessages((current) =>
+          current.map((message) => (isUnopened(message) && opened.get(message.id)) || message)
+        )
+        const oldest = page.messages[0]?.sequence ?? 0
+        sealed = sealed.slice(0, -1).filter(({ sequence }) => sequence < oldest)
+      }
+    } catch {
+      // They keep saying they could not be opened; opening the conversation again reads them.
+    }
+  }
 
   // The page before the oldest loaded message. A page that lands after the
   // conversation or its audience changed belongs to history no longer shown.
@@ -634,36 +733,109 @@ export function ConversationSurface(props: {
       flush()
       // The page lands above the window, unmounted; one chunk of it is shown.
       transcriptWindow.reveal()
+    } catch {
+      // The control stays for another try; the scroller leaves a failure to its host.
+      if (current())
+        notifyError('Earlier messages could not be loaded. Try again.', {
+          key: 'conversation-older-messages',
+        })
     } finally {
       if (current()) setLoadingOlder(false)
     }
   }
 
+  // One object per pick, so picking the same result again goes back to it.
+  const searchTarget = createMemo(() => {
+    const id = props.searchTargetMessageId
+    return id ? { id } : undefined
+  })
+  type SearchTarget = ReturnType<typeof searchTarget>
+  // The hit the reader was already taken to: later messages leave them where they are.
+  let landedTarget: SearchTarget
+  let searchedPages: {
+    target?: SearchTarget
+    thread?: string | null
+    before?: number
+    count: number
+  } = { count: 0 }
   createEffect(
     () => {
-      const target = props.searchTargetMessageId
+      const target = searchTarget()
       if (!target) return
-      void messages()
-      void props.threadRootMessageId
-      return target
+      const loaded = messages()
+      // Rows restored from memory can still move when the fresh page lands.
+      const fresh = !messageQuery.isFetching && loaded[0]?.channelId === props.channel?.id
+      // A hit, or the thread it is in, can be older than the loaded history. The thread finds its
+      // own reply: a device workspace lists a conversation without them.
+      const thread = props.threadRootMessageId
+      const wanted = thread ?? target.id
+      const missing = !loaded.some((message) => message.id === wanted)
+      return {
+        target,
+        thread,
+        fresh,
+        older: fresh && missing && !loadingOlder() ? olderBefore() : undefined,
+      }
     },
-    (target) => {
-      if (!target) return
-      transcriptWindow.revealTo(target)
-      requestAnimationFrame(() =>
-        transcript()
-          ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
-          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      )
+    (search) => {
+      if (!search) return
+      const { target, thread, fresh, older } = search
+      if (target === landedTarget) return
+      if (target !== searchedPages.target) searchedPages = { target, thread, count: 0 }
+      // The thread the hit was opened in was left: it is not looked for among the conversation's rows.
+      if (searchedPages.thread && thread !== searchedPages.thread) {
+        landedTarget = target
+        return
+      }
+      // A cursor that did not move is a page that failed: it is not asked for again.
+      if (
+        older !== undefined &&
+        older !== searchedPages.before &&
+        searchedPages.count < SEARCH_HIT_PAGES
+      ) {
+        searchedPages = { ...searchedPages, before: older, count: searchedPages.count + 1 }
+        untrack(() => void loadOlder())
+      }
+      transcriptWindow.revealTo(target.id)
+      requestAnimationFrame(() => {
+        const row = transcript()?.querySelector<HTMLElement>(
+          `[data-message-id="${CSS.escape(target.id)}"]`
+        )
+        if (!row) return
+        // Leaving the newest rows for the hit: they are not trimmed back to on the way.
+        followPending = false
+        scrollToSearchHit(row)
+        if (fresh) landedTarget = target
+      })
     }
   )
 
   const rootMessages = createMemo(() =>
     messages().filter(({ threadRootMessageId }) => !threadRootMessageId)
   )
+  const newestUserMessageId = createMemo(
+    () => rootMessages().findLast(({ sender }) => sender.kind === 'user')?.id
+  )
   const latestRootSequence = createMemo(() =>
     rootMessages().reduce((latest, { sequence }) => Math.max(latest, sequence), 0)
   )
+  // The message being sent, until its stored copy is in the transcript: the event stream or a page
+  // read can bring that copy before the send itself is answered.
+  const shownOptimisticMessage = createMemo(() => {
+    const sending = optimisticMessage()
+    if (!sending) return null
+    const { after, message } = sending
+    const stored = rootMessages().some(
+      (candidate) =>
+        candidate.sender.kind === 'user' &&
+        candidate.bodyText === message.bodyText &&
+        // With no history loaded at the send, only its time tells this message from an older one.
+        (after === undefined
+          ? Date.parse(candidate.createdAt) >= Date.parse(message.createdAt) - SEND_CLOCK_SKEW_MS
+          : candidate.sequence > after)
+    )
+    return stored ? null : message
+  })
 
   // One stable marker: the effect re-evaluates it when the transcript changes,
   // and the focus/visibility listeners call the same closure for the life of
@@ -681,7 +853,8 @@ export function ConversationSurface(props: {
     if (!view.active) return
     const { channel, roots } = view
     if (!channel || view.pending) return
-    if (!roots.length) return
+    // On a switch the rows are still the outgoing conversation's until its history is replaced.
+    if (!roots.length || roots[0]!.channelId !== channel.id) return
     const lastReadSequence = Math.max(...roots.map(({ sequence }) => sequence))
     const key = `${channel.id}:${lastReadSequence}`
     if (document.visibilityState !== 'visible' || !document.hasFocus() || lastMarkedRead === key)
@@ -726,6 +899,10 @@ export function ConversationSurface(props: {
   )
   const taskById = createMemo(() => new Map(props.tasks.map((task) => [task.id, task])))
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
+  // Other members write in a shared workspace's conversations. One kept on this machine has only
+  // its owner, whose id there can predate the account.
+  const rowReader = () =>
+    props.client.hasLocalAgent?.(props.workspaceId) ? undefined : props.currentUserId
   const directAgent = createMemo(() =>
     props.channel?.agentId
       ? props.agents.find(({ id }) => id === props.channel?.agentId)
@@ -752,11 +929,11 @@ export function ConversationSurface(props: {
     left: ReturnType<typeof voiceScope>,
     right: ReturnType<typeof voiceScope>
   ) => left.every((value, index) => value === right[index])
-  // Pending reply waits, checked by one effect owned by this surface whenever the transcript or the
-  // scope changes. A wait that settles removes itself, which a Set allows mid-iteration.
+  // Pending reply waits, checked by one effect owned by this surface whenever the transcript, the
+  // lead turn or the scope changes. A wait that settles removes itself, which a Set allows mid-iteration.
   const voiceReplyWaits = new Set<() => void>()
   createEffect(
-    () => [rootMessages(), voiceScope(), shownLeadTurn()] as const,
+    () => [rootMessages(), voiceScope(), shownLeadTurn(), notSent()] as const,
     () => {
       for (const check of voiceReplyWaits) check()
     }
@@ -810,7 +987,20 @@ export function ConversationSurface(props: {
               !message.deleted &&
               message.bodyText?.trim()
           )?.bodyText
-          if (text) settle(text)
+          if (text) return settle(text)
+          // The turn this message asked for ended without an answer, so none is coming.
+          const turn = untrack(shownLeadTurn)
+          const unanswered =
+            turn &&
+            (['failed', 'cancelled', 'timed_out'].includes(turn.state) ||
+              untrack(notSent).has(turn.messageId))
+          if (
+            unanswered &&
+            untrack(rootMessages).some(
+              ({ id, sequence }) => id === turn.messageId && sequence > after
+            )
+          )
+            settle(undefined)
         }
         const timer = setTimeout(abandon, VOICE_REPLY_TIMEOUT_MS)
         signal.addEventListener('abort', abandon, { once: true })
@@ -853,6 +1043,13 @@ export function ConversationSurface(props: {
       previous.kind === next.kind &&
       previous.avatarRef === next.avatarRef
   )
+  // A hit among the conversation's own rows is not in the thread, which would read back for it.
+  const threadSearchTarget = createMemo(() => {
+    const target = props.searchTargetMessageId
+    return target !== props.threadRootMessageId && rootMessages().some(({ id }) => id === target)
+      ? null
+      : target
+  })
   // The thread column: the focused thread when its root is inside the loaded
   // page, the placeholder panel when a deep link names a root this window
   // cannot show, and nothing — no second column — when no thread is open.
@@ -885,17 +1082,19 @@ export function ConversationSurface(props: {
               agents={props.agents}
               artifacts={props.artifacts}
               channelId={props.channel?.id ?? ''}
+              conversationName={directAgent()?.name ?? props.channel?.title}
               client={props.client}
+              currentUserId={rowReader()}
               draft={props.threadDraft}
               onClose={() => props.onThreadChange(null)}
               onDraftChange={props.onThreadDraftChange}
-              onDraftSent={(bodyText) => clearSentDraft(`thread:${rootId}`, bodyText)}
+              onSentAway={(bodyText) => clearSentDraft(`thread:${rootId}`, bodyText)}
               onOpenTask={props.onOpenTask}
               onMarkRead={(sequence) => props.onMarkThreadRead(rootId, sequence)}
               onMarkUnread={() => props.onMarkThreadUnread(rootId)}
               privateContent={props.privateContent}
               root={rootMessage()}
-              searchTargetMessageId={props.searchTargetMessageId}
+              searchTargetMessageId={threadSearchTarget()}
               tasks={props.tasks}
               voice={props.voice}
               workspaceId={props.workspaceId}
@@ -911,12 +1110,17 @@ export function ConversationSurface(props: {
     props.threadRootMessageId && !threadHost() ? threadPanel() : undefined
   )
 
-  let closed = false
-  onCleanup(() => {
-    closed = true
-  })
-  /** The last message a running turn took, by its key (see `submit`). */
-  let steeredKey: string | undefined
+  /** Says a message was not sent, once the person has left its conversation. */
+  const notSentToast = () => {
+    const channelId = props.channel?.id
+    const conversationName = directAgent()?.name ?? props.channel?.title
+    return (error?: unknown) =>
+      notifyError(composerFailureMessage(error), {
+        key: `composer-not-sent:${channelId}`,
+        ...(conversationName ? { description: conversationName } : {}),
+      })
+  }
+
   /**
    * `pickedChoices` stands in for the requested choices when the caller has just set them: a signal read
    * right after its write still returns the earlier value until the next flush.
@@ -932,54 +1136,61 @@ export function ConversationSurface(props: {
     const submittedWorkspaceId = props.workspaceId
     const submittedChannelId = props.channel?.id
     const submittedAudienceEpoch = audienceEpoch()
+    const postMessage = boundMessageSend()
     // Who a group message addresses is chosen explicitly and resolved by identity, never by typed
     // name: the picker's Agents, then the group's Agents picked from the @ list.
-    const groupAddressing = isActiveGroup() ? addressing() : undefined
-    const activeGroup = isActiveGroup()
-    const addressedAgentIds = activeGroup
+    // Read now: another conversation may be shown by the time the message is ready to go.
+    const toGroup = isActiveGroup()
+    const submittedAgent = directAgent()
+    const useLead = isWorkspaceLeadConversation(props.channel, submittedAgent)
+    const composed: LeadRequestedChoices = choicesCleared
+      ? {}
+      : (pickedChoices ?? requestedChoices())
+    const groupAddressing = toGroup ? addressing() : undefined
+    const addressedAgentIds = toGroup
       ? groupAddressedAgentIds(
           props.channel,
           groupAddressing?.recipients() ?? [],
           submission.mentions
         )
       : []
-    const stillCurrent = () =>
+    // What the message is sent under. Opening another conversation meanwhile changes none of it: the
+    // message still goes, to the conversation it was written in.
+    const maySend = () =>
       props.client === submittedClient &&
       modelRequestClient === submittedClient &&
       modelRequestGeneration === submittedClientGeneration &&
       props.workspaceId === submittedWorkspaceId &&
-      props.channel?.id === submittedChannelId &&
       audienceEpoch() === submittedAudienceEpoch
+    const stillCurrent = () =>
+      !surfaceDisposed && maySend() && props.channel?.id === submittedChannelId
     // Names the conversation a send did not leave from, for a person who has moved on from it.
-    const conversationName = directAgent()?.name ?? props.channel?.title
-    const toastNotSent = (error?: unknown) =>
-      notifyError(composerFailureMessage(error), {
-        key: `composer-not-sent:${submittedChannelId}`,
-        ...(conversationName ? { description: conversationName } : {}),
-      })
+    const toastNotSent = notSentToast()
     const createdAt = new Date().toISOString()
     setOptimisticMessage({
-      artifactIds: submission.artifactIds,
-      bodyText: submission.bodyText,
-      channelId: props.channel?.id ?? '',
-      createdAt,
-      deleted: false,
-      id: 'optimistic-message',
-      mentions: submission.mentions,
-      sender: { kind: 'user', userId: 'current-user' },
-      sequence: Number.MAX_SAFE_INTEGER,
-      updatedAt: createdAt,
-      version: 0,
-      workspaceId: props.workspaceId,
+      ...(pageBelongsToChannel() ? { after: latestRootSequence() } : {}),
+      message: {
+        artifactIds: submission.artifactIds,
+        bodyText: submission.bodyText,
+        channelId: props.channel?.id ?? '',
+        createdAt,
+        deleted: false,
+        id: 'optimistic-message',
+        mentions: submission.mentions,
+        sender: { kind: 'user', userId: 'current-user' },
+        sequence: Number.MAX_SAFE_INTEGER,
+        updatedAt: createdAt,
+        version: 0,
+        workspaceId: props.workspaceId,
+      },
     })
     try {
-      const useLead = isWorkspaceLeadConversation(props.channel, directAgent())
       // A follow-up typed while the chat's lead turn runs joins that run, as in Pi: the run takes it
       // at its next step and answers both. The message is then only a transcript entry, never a
       // second turn. When the run does not take it, it goes as its own turn, which waits.
-      const running = useLead && !isActiveGroup() ? shownLeadTurn() : null
-      // A send being retried that a run already took stays that: only its post is repeated.
-      let steered = submission.idempotencyKey === steeredKey
+      const running = useLead && !toGroup ? shownLeadTurn() : null
+      // A send the run took before its post failed stays taken once that run has ended.
+      let steered = steeredSends.has(submission.idempotencyKey)
       if (!steered && running?.state === 'running' && running.dispatchId) {
         const module = await import('./lead-chat')
         steered = await module.steerLeadFollowUp(
@@ -988,16 +1199,12 @@ export function ConversationSurface(props: {
           running,
           submission
         )
-        if (steered) steeredKey = submission.idempotencyKey
+        if (steered) steeredSends.add(submission.idempotencyKey)
       }
       const newTurn = useLead && !steered
-      const composed: LeadRequestedChoices = choicesCleared
-        ? {}
-        : (pickedChoices ?? requestedChoices())
       // An Agent with a named model profile (#437) asks for its model unless one was picked here.
-      const submittedAgent = useLead && !isActiveGroup() ? directAgent() : undefined
       const picked: LeadRequestedChoices =
-        newTurn && submittedAgent?.modelProfileId && !composed.lead
+        newTurn && !toGroup && submittedAgent?.modelProfileId && !composed.lead
           ? await (
               await import('./agent-model-profile-choice')
             ).withAgentModelProfile(submittedClient, submittedWorkspaceId, submittedAgent, composed)
@@ -1011,7 +1218,7 @@ export function ConversationSurface(props: {
       // "Default" (lead-model-request.ts).
       if (newTurn && !modelRequests) {
         const module = await import('./lead-chat')
-        if (!stillCurrent()) {
+        if (!maySend()) {
           toastNotSent()
           return { clearDraft: false }
         }
@@ -1023,11 +1230,11 @@ export function ConversationSurface(props: {
             submittedWorkspaceId,
             submission.idempotencyKey,
             choices,
-            stillCurrent
+            maySend
           )
         : undefined
       // A follow-up the run took is posted whatever the view shows now: the agent has read it.
-      if (!steered && !stillCurrent()) {
+      if (!steered && !maySend()) {
         toastNotSent()
         return { clearDraft: false }
       }
@@ -1036,23 +1243,14 @@ export function ConversationSurface(props: {
       const requestedPayer = newTurn && choices.payer ? { fundingSource: choices.payer } : undefined
       const groupPayer =
         groupAddressing && choices.payer ? { fundingSource: choices.payer } : undefined
-      // Bound to the conversation it was typed in. A hook's mutation follows the view, so a send still
-      // under way after a switch would be posted to the conversation then shown.
-      const created = await new MutationObserver(
-        queryClient,
-        messageMutationOptions.create(
-          submittedClient,
-          queryClient,
-          submittedWorkspaceId,
-          submittedChannelId ?? ''
-        )
-      ).mutate({
+      const created = await postMessage({
         ...submission,
-        ...(activeGroup ? groupMessageFields(addressedAgentIds, groupPayer) : {}),
+        ...(toGroup ? groupMessageFields(addressedAgentIds, groupPayer) : {}),
         ...(newTurn ? { leadTurn: true as const } : {}),
         ...(requestedModelSelections ? { requestedModelSelections } : {}),
         ...(requestedPayer ? { requestedPayer } : {}),
       })
+      steeredSends.delete(submission.idempotencyKey)
       // The message is posted whether or not this view is still current, so its recipients are
       // addressed either way. Each request is keyed on (message, Agent, revision), so a repeat is safe.
       const receipt = created.groupAddressRequest
@@ -1077,8 +1275,17 @@ export function ConversationSurface(props: {
             .map((entry) => entry.agentId),
           groupPayer
         )
-      if (!stillCurrent()) return { clearDraft: false, sent: Boolean(created.message?.id) }
-      if (directAgent()?.external) setExternalSent((count) => count + 1)
+      const sentAway = () => {
+        // The controls that prepare a just-sent turn are not on screen for this one, and nothing
+        // else would: Octy would never answer. As there, this never starts the turn.
+        if (created.leadTurn && maySend())
+          void submittedClient
+            .prepareLeadTurn(submittedWorkspaceId, created.leadTurn.intentId)
+            .catch(() => undefined)
+        return { clearDraft: false, sent: Boolean(created.message?.id) }
+      }
+      if (!stillCurrent()) return sentAway()
+      if (submittedAgent?.external) setExternalSent((count) => count + 1)
       if (created.leadTurn)
         setLeadReceipt({
           schemaVersion: 'adea-lead-turn/v1',
@@ -1092,6 +1299,13 @@ export function ConversationSurface(props: {
       // follows refetches the page, but the transcript should not wait a round
       // trip (or drop the optimistic row first) to show what the server
       // already confirmed.
+      const shownMessages = messages()
+      const newest = shownMessages.at(-1)
+      const follows =
+        created.message.sequence === (newest?.sequence ?? 0) + 1 &&
+        !(newest && unlisted.has(newest.id))
+      if (!follows && !shownMessages.some(({ id }) => id === created.message.id))
+        unlisted.add(created.message.id)
       setMessages((current) => {
         if (current.some(({ id }) => id === created.message.id)) return current
         return [...current, created.message].toSorted(
@@ -1101,7 +1315,11 @@ export function ConversationSurface(props: {
       return messageSubmissionOutcome(created, stillCurrent())
     } catch (error) {
       // The composer says why while it still shows this conversation; elsewhere nothing would.
-      if (closed || props.channel?.id !== submittedChannelId) toastNotSent(error)
+      if (
+        !props.onSubmissionUnsent &&
+        (surfaceDisposed || props.channel?.id !== submittedChannelId)
+      )
+        toastNotSent(error)
       throw error
     } finally {
       if (stillCurrent()) setOptimisticMessage(null)
@@ -1110,11 +1328,16 @@ export function ConversationSurface(props: {
 
   const submitTyped = async (submission: ComposerSubmission) => {
     const choices = requestedChoices()
+    const { onSubmissionUnsent } = props
+    const channelId = props.channel?.id
+    const toastNotSent = notSentToast()
     try {
       return await submit(submission)
     } catch (error) {
-      if (await props.onSubmissionUnsent?.({ submission, requestedChoices: choices }, error))
+      if (await onSubmissionUnsent?.({ submission, requestedChoices: choices }, error))
         return { clearDraft: true }
+      if (onSubmissionUnsent && (surfaceDisposed || props.channel?.id !== channelId))
+        toastNotSent(error)
       throw error
     }
   }
@@ -1224,7 +1447,10 @@ export function ConversationSurface(props: {
                     refreshFailed: messageQuery.isError,
                     historyShown: messages().length > 0,
                   })}
-                  onRetry={() => void messageQuery.refetch()}
+                  onRetry={() => {
+                    retryWorkspaceEventStream(props.workspaceId)
+                    void messageQuery.refetch()
+                  }}
                 />
                 <Show
                   when={
@@ -1301,7 +1527,6 @@ export function ConversationSurface(props: {
                 channelId={openChannelId()}
                 draft={props.draft}
                 onDraftChange={props.onDraftChange}
-                onSentElsewhere={clearSentDraft}
                 onSubmit={submitTyped}
                 retained={props.retainedSubmission}
                 retainedFailure={
@@ -1310,6 +1535,7 @@ export function ConversationSurface(props: {
                     : undefined
                 }
                 onRetainedSettled={(channelId) => props.onSubmissionSettled?.(channelId)}
+                onSentAway={clearSentDraft}
                 submissionContext={submissionContext()}
                 voice={props.voice}
                 voiceReply={voiceReply()}
@@ -1480,7 +1706,13 @@ export function ConversationSurface(props: {
                       tooltipSide="top"
                       data-conversation-read-state={props.unread === false ? 'read' : 'unread'}
                       disabled={props.unread === false || latestRootSequence() === 0}
-                      onClick={() => void props.onMarkRead(latestRootSequence())}
+                      onClick={() =>
+                        void props.onMarkRead(latestRootSequence()).catch(() => {
+                          notifyError('The conversation could not be marked read.', {
+                            key: READ_MARK_NOTICE,
+                          })
+                        })
+                      }
                     >
                       <MailCheck aria-hidden="true" />
                     </ActionButton>
@@ -1557,7 +1789,12 @@ export function ConversationSurface(props: {
             loadingOlder={loadingOlder()}
             onLoadOlder={() => (transcriptWindow.reveal() ? undefined : loadOlder())}
             initialReadingPosition={
-              cachedTranscript(props.workspaceId, audienceEpoch(), openChannelId())?.readingPosition
+              cachedTranscript(
+                props.workspaceId,
+                audienceEpoch(),
+                props.currentUserId,
+                openChannelId()
+              )?.readingPosition
             }
             onReadingPositionChange={(position) => {
               // The engine's identity reset re-pins the outgoing transcript to
@@ -1571,9 +1808,16 @@ export function ConversationSurface(props: {
               liveReadingPosition = position
               if (followPending && position.following) {
                 // After the frame: the scroller is mid-pin while it reports.
-                followPending = false
                 requestAnimationFrame(() => {
-                  if (liveReadingPosition.following) followNewest()
+                  if (!followPending) return
+                  followPending = false
+                  if (!liveReadingPosition.following) return
+                  // A row that landed since the report is not pinned yet, so the view is short
+                  // of the end: a trim now reads as scrolling up. The next report trims.
+                  const view = transcript()
+                  if (view && view.scrollHeight - view.scrollTop - view.clientHeight > 2)
+                    followPending = true
+                  else followNewest()
                 })
               }
             }}
@@ -1586,7 +1830,13 @@ export function ConversationSurface(props: {
               }
             }}
           >
-            <Show when={(messageQuery.isPending || !pageBelongsToChannel()) && !messages().length}>
+            <Show
+              when={
+                (messageQuery.isPending || !pageBelongsToChannel()) &&
+                !messageQuery.isError &&
+                !messages().length
+              }
+            >
               <WorkspaceSkeleton label="Loading messages" />
             </Show>
             <Show when={messageQuery.isError && !messages().length}>
@@ -1600,7 +1850,9 @@ export function ConversationSurface(props: {
                 !messageQuery.isPending &&
                 !messageQuery.isError &&
                 pageBelongsToChannel() &&
-                !rootMessages().length
+                !messagesWithDividers().length &&
+                olderBefore() === undefined &&
+                !shownOptimisticMessage()
               }
               fallback={
                 <>
@@ -1613,6 +1865,7 @@ export function ConversationSurface(props: {
                         <MessageRow
                           agents={agentById()}
                           artifacts={artifactById()}
+                          currentUserId={rowReader()}
                           message={entry.item().message}
                           notSent={notSent().has(entry.item().message.id)}
                           retry={retryOf(entry.item().message.id)}
@@ -1645,7 +1898,7 @@ export function ConversationSurface(props: {
                       </>
                     )}
                   </For>
-                  <Show when={optimisticMessage()}>
+                  <Show when={shownOptimisticMessage()}>
                     {(message) => (
                       <MessageRow
                         agents={agentById()}
@@ -1692,6 +1945,7 @@ export function ConversationSurface(props: {
                         audienceEpoch={audienceEpoch()}
                         receipt={leadReceipt()}
                         sent={leadReceipt() !== null}
+                        newestUserMessageId={newestUserMessageId()}
                         sentAt={(messageId) =>
                           messages().find(({ id }) => id === messageId)?.createdAt
                         }

@@ -736,6 +736,109 @@ describe('authorized follow-up queue', () => {
     }
   })
 
+  test('opening ever more chats never uses up the queues; one with a message waiting stays', async () => {
+    const s = setup()
+    const open = (session: number) =>
+      s.execute({ runtimeSessionId: `chat-${session}`, expectedGeneration: 1, action: 'read' })
+    try {
+      await s.enqueue('waiting')
+      for (let session = 0; session < 200; session += 1)
+        expect((await open(session)).items).toEqual([])
+      expect((await s.read()).items.map((item) => item.id)).toEqual(['waiting'])
+      expect(
+        (JSON.parse(readFileSync(s.queue.storageFile, 'utf8')) as { records: unknown[] }).records
+      ).toHaveLength(128)
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  test('refuses another queue only while every one of them has a message waiting', async () => {
+    const s = setup()
+    const enqueue = (session: number) =>
+      s.execute({
+        runtimeSessionId: `chat-${session}`,
+        expectedGeneration: 1,
+        action: 'enqueue',
+        expectedVersion: 0,
+        messageId: 'waiting',
+        text: 'waiting',
+      })
+    try {
+      for (let session = 0; session < 128; session += 1) await enqueue(session)
+      await expect(enqueue(128)).rejects.toMatchObject({ code: 'limit_exceeded' })
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  test('a long session never runs out, and an old request still cannot run or deliver twice', async () => {
+    const s = setup()
+    const enqueue = (id: string, version: number) => ({
+      ...s.target,
+      action: 'enqueue' as const,
+      expectedVersion: version,
+      messageId: id,
+      text: id,
+    })
+    try {
+      // The one that waits through all of it, and the first one sent.
+      await s.execute(enqueue('waiting', 0), 'waiting')
+      await s.execute(enqueue('first', 1), 'first')
+      await s.execute({
+        ...s.target,
+        action: 'reorder',
+        expectedVersion: 2,
+        messageIds: ['first', 'waiting'],
+      })
+      s.setLive({ state: 'awaiting_input', runVersion: 2 })
+      const deliverFirst = { ...s.target, action: 'deliver' as const, expectedVersion: 3 }
+      let version = (await s.execute(deliverFirst, 'deliver-first')).version
+      expect(s.delivered).toEqual(['first'])
+      for (let i = 0; i < 520; i++) {
+        version = (await s.execute(enqueue(`m-${i}`, version), `add-${i}`)).version
+        version = (
+          await s.execute(
+            { ...s.target, action: 'remove', expectedVersion: version, messageId: `m-${i}` },
+            `remove-${i}`
+          )
+        ).version
+      }
+
+      // Forgotten receipts: the exact requests again change nothing and send nothing.
+      s.setLive({ runVersion: 3 })
+      for (const [request, key] of [
+        [enqueue('first', 1), 'first'],
+        [deliverFirst, 'deliver-first'],
+        [enqueue('m-0', 5), 'add-0'],
+      ] as const)
+        await expect(s.execute(request, key)).rejects.toMatchObject({ code: 'stale_version' })
+      expect(s.delivered).toEqual(['first'])
+
+      // Recent receipts still replay, recent ids and waiting ones are still taken.
+      const last = enqueue('m-519', version - 2)
+      expect((await s.execute(last, 'add-519')).version).toBe(version)
+      for (const id of ['m-519', 'm-300', 'waiting'])
+        await expect(s.execute(enqueue(id, version))).rejects.toMatchObject({
+          code: 'idempotency_conflict',
+        })
+      expect((await s.read()).items.map((item) => item.id)).toEqual(['waiting'])
+
+      // What is stored is bounded, and a restart opens it.
+      const reopened = createFollowUpQueue(s.options)
+      expect(
+        (
+          await reopened.execute(
+            { ...s.target, action: 'read' },
+            { idempotencyKey: 'reopen', authorize: s.authorize }
+          )
+        ).version
+      ).toBe(version)
+    } finally {
+      s.cleanup()
+    }
+  }, 60_000)
+
   test('bounds messages, aggregate bytes and exact reorder membership', async () => {
     const s = setup()
     try {

@@ -7,7 +7,7 @@
 // output budgets are enforced by the runner; the default child limits follow
 // the Dev Runtime limits registry (60 seconds and 10 MiB per git child).
 import { accessSync, constants, statSync } from 'node:fs'
-import { win32 } from 'node:path'
+import { posix, win32 } from 'node:path'
 import {
   childEnvPath,
   envHome,
@@ -117,7 +117,9 @@ export function resolveCliExecutable(
   isFile: (path: string) => boolean = (path) => isRunnableFile(path, platform)
 ): string | null {
   const home = envHome(env, platform)
-  const pathDirs = splitPathList(envPath(env, platform), platform)
+  // A relative PATH entry would be looked up in the child's folder, which may be a repository.
+  const { isAbsolute } = platform === 'win32' ? win32 : posix
+  const pathDirs = splitPathList(envPath(env, platform), platform).filter((dir) => isAbsolute(dir))
   const candidateDirs =
     platform === 'win32'
       ? pathDirs
@@ -176,7 +178,7 @@ export function resolveGitExecutable(
 /** The resolved git per PATH, so a busy status poll does not search the disk on every run. */
 let gitExecutableCache: Readonly<{ key: string; path: string }> | undefined
 
-function gitExecutable(): string {
+export function gitExecutable(): string {
   const key = `${envPath(process.env) ?? ''}\u0000${envHome(process.env) ?? ''}`
   if (gitExecutableCache?.key === key) return gitExecutableCache.path
   const path = resolveGitExecutable()
@@ -372,7 +374,9 @@ export async function runGitChecked(
 
 /** `rev-parse` style single-value output. */
 export async function gitRevParse(repoPath: string, ref: string): Promise<string> {
-  const result = await runGitChecked(['rev-parse', ref], { cwd: repoPath })
+  const result = await runGitChecked(['rev-parse', '--verify', '--end-of-options', ref], {
+    cwd: repoPath,
+  })
   return result.stdout.trim()
 }
 

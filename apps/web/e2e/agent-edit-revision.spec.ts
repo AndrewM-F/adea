@@ -283,6 +283,39 @@ test('a partial multi-step save keeps its completed step and reports the conflic
   expect(edits.some((request) => request.path.endsWith('/profile'))).toBe(false)
 })
 
+test('a save that failed halfway is retried from the step it reached', async ({
+  page,
+  consoleGuard,
+}) => {
+  consoleGuard.expect({
+    why: 'the server is set to answer the placement step once with an error',
+    status: 503,
+    url: /\/agents\/agent-research\//,
+  })
+  const fixture = await mountAgentEdits(page)
+  const placement = `**${agentPath(`${AGENT_ID}/project`)}`
+  await page.route(placement, (route) =>
+    route.fulfill({ contentType: 'application/json', json: { code: 'unavailable' }, status: 503 })
+  )
+  const form = await openCustomization(page)
+  await form.getByLabel('Name').fill('Renamed before placement')
+  await form.getByLabel('Project').selectOption('project-product')
+  await form.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Save unavailable.')).toBeVisible()
+  expect(fixture.server.agent).toMatchObject({ name: 'Renamed before placement', revision: 1 })
+  await page.unroute(placement)
+
+  await form.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('dialog', { name: /^Customize (?!Agents)/ })).toHaveCount(0)
+  // The name is not sent again, and the placement names the revision the first save reached.
+  const edits = editRequests(fixture)
+  expect(steps(edits)).toEqual([
+    ['PATCH', 'presentation'],
+    ['POST', 'project'],
+  ])
+  expect(edits[1]?.body).toMatchObject({ expectedRevision: 1, projectId: 'project-product' })
+})
+
 test('after a conflict a refetch resumes from the server revision and saves end to end', async ({
   page,
   consoleGuard,

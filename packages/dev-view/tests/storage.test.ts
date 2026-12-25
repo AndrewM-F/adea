@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createLayoutStorageController, type LayoutStorage } from '../src/layout/storage'
+import {
+  createLayoutStorageController,
+  MAX_KEPT_LAYOUTS,
+  type LayoutStorage,
+} from '../src/layout/storage'
 import type {
   DevLayoutPreferencesV2,
   DevUtilityPreference,
@@ -73,12 +77,16 @@ function memoryStorage(initial: Record<string, string> = {}) {
   return { data, store: store as LayoutStorage & typeof store }
 }
 
-function controller(storage: LayoutStorage, scopeValue: Scope = scope) {
+function controller(
+  storage: LayoutStorage,
+  scopeValue: Scope = scope,
+  runtimeSessionId = 'session-a'
+) {
   return createLayoutStorageController({
     storage,
     scope: scopeValue,
     projectId: 'project-a',
-    runtimeSessionId: 'session-a',
+    runtimeSessionId,
     debounceMs: 5,
   })
 }
@@ -99,6 +107,35 @@ describe('Dev layout storage controller', () => {
     expect(store.getItem(layout.key)).toContain('"schemaVersion":2')
     expect(store.getItem(layout.key)).toContain('"focusMode":true')
     expect(store.getItem(layout.legacyKey)).toBeNull()
+  })
+
+  test('keeps the layouts of the sessions used last, not of every session ever opened', () => {
+    const { data, store } = memoryStorage()
+    const save = (session: string) => {
+      const layout = controller(store, scope, session)
+      layout.schedule({ ...preferences(), runtimeSessionId: session })
+      layout.flush()
+      return layout.key
+    }
+    const first = save('first')
+    const waiting = save('waiting')
+    data.set(`${waiting}:pending-patch.v1:one`, '{}')
+    const second = save('second')
+    data.set(`${second}:unread`, '{bad')
+    for (let index = 0; index < MAX_KEPT_LAYOUTS - 3; index += 1) save(`session-${index}`)
+    // Opening a session again counts as using it.
+    expect(controller(store, scope, 'first').load()).toMatchObject({ state: 'ready' })
+    for (let index = 0; index < 10; index += 1) save(`later-${index}`)
+
+    const layouts = [...data.keys()].filter(
+      (key) => key.startsWith('adea.dev-layout.v2:') && key.split(':').length === 6
+    )
+    // An edit that is still waiting to be merged keeps its layout, on top of the ones used last.
+    expect(layouts).toHaveLength(MAX_KEPT_LAYOUTS + 1)
+    expect(data.has(first)).toBe(true)
+    expect(data.has(waiting)).toBe(true)
+    expect(data.has(second)).toBe(false)
+    expect(data.has(`${second}:unread`)).toBe(false)
   })
 
   test('rejects stored and scheduled preferences from another scope', () => {

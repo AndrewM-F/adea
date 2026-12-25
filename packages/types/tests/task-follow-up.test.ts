@@ -73,6 +73,20 @@ describe('applying a follow-up command', () => {
     })
   })
 
+  test('a scheduled check keeps who set it, which the request cannot name', () => {
+    const command = readTaskFollowUpCommand({
+      op: 'schedule',
+      title: 'Check R2',
+      dueAt: '2026-12-20T03:30:00.000Z',
+      scheduledByUserId: 'someone-else',
+    })!
+    const outcome = applyTaskFollowUp({ lifecycleState: 'in_review' }, command, {
+      ...context,
+      userId: 'u1',
+    })
+    expect(outcome.ok && outcome.followUps[0]!.scheduledByUserId).toBe('u1')
+  })
+
   test('a done task, a check beyond a year, or too many waiting checks are refused', () => {
     const schedule = { op: 'schedule', title: 'x', dueAt: NOW } as const
     expect(applyTaskFollowUp({ lifecycleState: 'completed' }, schedule, context)).toEqual({

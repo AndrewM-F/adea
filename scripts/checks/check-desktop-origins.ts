@@ -239,6 +239,18 @@ export const BASELINED_ORIGINS: readonly (AllowedOrigin & { files?: readonly str
     reason:
       'the release store the desktop build stages the sha256-pinned pi-host bundle from (build script, never the webview)',
   },
+  {
+    origin: 'https://docs.jj-vcs.dev',
+    reason:
+      'a schema name jj writes on the first line of its own settings file, which the prompt compares as text and never fetches',
+    files: ['apps/desktop/shell/src/dev-runtime/terminal/shell-integration.ts'],
+  },
+  {
+    origin: 'https://jj-vcs.github.io',
+    reason:
+      'a schema name jj writes on the first line of its own settings file, which the prompt compares as text and never fetches',
+    files: ['apps/desktop/shell/src/dev-runtime/terminal/shell-integration.ts'],
+  },
 ]
 
 // These opt-in balance reads use only the user's own provider key. No renderer,

@@ -3,9 +3,10 @@
 // outcome, plus a bounded, scrubbed detail map. Canonical roots, host paths,
 // and credential material of any kind are refused at write time so a leaked
 // log file can never carry them.
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { writeFileDurably } from '../durable-file'
 import { nowIso } from './authority'
 
 type AuthorityAuditOutcome = 'granted' | 'denied' | 'revoked' | 'failed' | 'recovered'
@@ -21,6 +22,8 @@ const FORBIDDEN_DETAIL_PATTERN =
   /secret|password|token|plaintext|cookie|authorization|credential|path|root\b|key$/i
 const DETAIL_KEY_MAX = 64
 const DETAIL_VALUE_MAX = 256
+/** Past this size the trail keeps its newest half. */
+const AUDIT_MAX_BYTES = 8 * 1024 * 1024
 
 function assertDetailIsScrubbed(detail: Readonly<Record<string, string>>): void {
   for (const [key, value] of Object.entries(detail)) {
@@ -33,8 +36,24 @@ function assertDetailIsScrubbed(detail: Readonly<Record<string, string>>): void 
   }
 }
 
-export function createAuthorityAudit(options: { file: string }) {
-  const { file } = options
+export function createAuthorityAudit(options: {
+  file: string
+  /** Tests inject a small bound; production keeps the default. */
+  maxBytes?: number
+}) {
+  const { file, maxBytes = AUDIT_MAX_BYTES } = options
+
+  /** Drops the oldest whole entries of a trail past its bound. The entry just written stays. */
+  function trim(): void {
+    try {
+      if (statSync(file).size <= maxBytes) return
+      const trail = readFileSync(file)
+      const start = trail.indexOf(10, trail.length - Math.floor(maxBytes / 2) - 1) + 1
+      if (start > 0 && start < trail.length) writeFileDurably(file, trail.subarray(start))
+    } catch {
+      // The entry is written; a trail that cannot be trimmed now is trimmed by a later one.
+    }
+  }
 
   function append(entry: AuthorityAuditEntry): void {
     if (entry.action.length < 1 || entry.action.length > 128) {
@@ -53,6 +72,7 @@ export function createAuthorityAudit(options: { file: string }) {
     })}\n`
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
     appendFileSync(file, line, { mode: 0o600 })
+    trim()
   }
 
   return Object.freeze({ append })

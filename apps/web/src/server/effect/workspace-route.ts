@@ -104,25 +104,18 @@ export const authorizeWorkspaceRoute = (
     if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
   })
 
-/**
- * The guard, then the path id (where the route checks one), then the principal, then the
- * workspace permission: the order every one of these routes always checked them in.
- */
-export const admitWorkspaceRoute = (
+/** The principal, with their membership of the workspace where the session read already answered it. */
+export const resolveWorkspaceRouteCaller = (
   request: Request,
-  permission: 'workspace.read' | 'workspace.update' | 'runtime.invoke',
   workspaceId: string,
-  pathIsValid = true
+  auditGrant?: 'runtime.invoke'
 ) =>
   Effect.gen(function* () {
-    yield* guardWorkspaceRoute(request)
-    if (!pathIsValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     // A desktop session is read in the same statement as the caller's membership of the workspace
     // (adea#292, adea#324): one round trip fewer on every desktop request to these routes, which run
     // close to the Workers Free CPU limit. Any other session reads it with its own lookup
     // (`workspace-access-read.ts`); a path id that is not a UUID reads it separately. A permission
     // whose grant is audited has it recorded by that same statement.
-    const auditGrant = permission === 'runtime.invoke' ? permission : undefined
     const companion = isUuidV1ToV8(workspaceId)
       ? desktopSessionCompanion((db, lookup, allowedEmails) =>
           resolveDesktopSessionWithMembershipAndScope(
@@ -139,13 +132,34 @@ export const admitWorkspaceRoute = (
       auditGrant
     )
     const read = companion?.for(resolution.principal)
+    return { auditedGrant: read?.auditedGrant, membership: read?.membership, resolution }
+  })
+
+/**
+ * The guard, then the path id (where the route checks one), then the principal, then the
+ * workspace permission: the order every one of these routes always checked them in.
+ */
+export const admitWorkspaceRoute = (
+  request: Request,
+  permission: 'workspace.read' | 'workspace.update' | 'runtime.invoke',
+  workspaceId: string,
+  pathIsValid = true
+) =>
+  Effect.gen(function* () {
+    yield* guardWorkspaceRoute(request)
+    if (!pathIsValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    const { auditedGrant, membership, resolution } = yield* resolveWorkspaceRouteCaller(
+      request,
+      workspaceId,
+      permission === 'runtime.invoke' ? permission : undefined
+    )
     yield* authorizeWorkspaceRoute(
       resolution,
       permission,
       workspaceId,
       true,
-      read?.membership,
-      read?.auditedGrant
+      membership,
+      auditedGrant
     )
     return resolution
   })

@@ -17,7 +17,10 @@ import {
 import { createSessionEventLog } from '../shell/src/dev-runtime/harness/events'
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 import { registerHarnessRuntime } from '../shell/src/dev-runtime/harness/register'
-import { createDurableJsonStore } from '../shell/src/dev-runtime/host-store'
+import {
+  createDurableJsonStore,
+  createDurableSqliteStore,
+} from '../shell/src/dev-runtime/host-store'
 import { registerProjectSessionRuntime } from '../shell/src/dev-runtime/project-session/register'
 
 const scope: Scope = {
@@ -945,6 +948,107 @@ describe('conversation checkpoint restore authority', () => {
     )
     expect(calls).toBe(1)
   })
+
+  test('a full journal makes room from finished restores, never from an unresolved one', async () => {
+    let calls = 0
+    const s = setup(
+      adapter(async (input) => {
+        calls++
+        return adapter().restore(input)
+      })
+    )
+    const request = command(s.checkpoint.eventId)
+    await s.runtime.restore(request)
+    const done = s.runtime.journal()
+    const directory = join(s.options.dataDir, 'dev-runtime', 'harness', 'checkpoint-restores')
+    const store = createDurableSqliteStore<(typeof done)[number]>({
+      file: join(
+        directory,
+        readdirSync(directory).find((name) => name.endsWith('.sqlite3'))!
+      ),
+      schemaVersion: 1,
+      label: 'conversation checkpoint restore audit',
+      scope,
+    })
+    const another = (index: number, phases: (typeof done)[number][]) => {
+      const restoreId = randomUUID()
+      return phases.map((entry) => ({
+        ...entry,
+        runtimeSessionId: `other-${index}`,
+        keyHash: index.toString(16).padStart(64, '0'),
+        request: { ...entry.request, restoreId },
+        ...(entry.outcome ? { outcome: { ...entry.outcome, restoreId } } : {}),
+      }))
+    }
+    const unresolved = done.filter((entry) =>
+      ['requested', 'published_requested', 'dispatching'].includes(entry.phase)
+    )
+    const attempts = () => s.runtime.journal().filter((entry) => entry.phase === 'requested').length
+
+    // The oldest of all is unresolved; the 999 after it are finished.
+    store.save([
+      ...another(1, unresolved),
+      ...done,
+      ...Array.from({ length: 998 }, (_, index) => another(index + 2, done)).flat(),
+    ])
+    const next = (key: string) =>
+      command(s.checkpoint.eventId, {
+        idempotencyKey: key,
+        resource: { kind: 'runtime_session', id: original.id, generation: s.current().generation },
+        body: { ...(request.body as object), expectedGeneration: s.current().generation },
+      })
+    expect(await s.runtime.restore(next('restore-key-2'))).toMatchObject({ status: 'resolved' })
+    expect(s.current().generation).toBe(3)
+    expect(attempts()).toBe(1000)
+    expect(() => s.runtime.assertInputAvailable('other-1')).toThrow()
+
+    // The dropped one cannot be run again, and a restart publishes nothing again.
+    await expect(s.runtime.restore({ ...request, requestId: randomUUID() })).rejects.toMatchObject({
+      code: 'stale_generation',
+    })
+    expect(calls).toBe(2)
+    const events = s.events.events().length
+    createConversationCheckpointRuntime(s.options)
+    expect(s.events.events()).toHaveLength(events)
+
+    // Nothing is dropped when no restore is finished.
+    store.save(Array.from({ length: 1000 }, (_, index) => another(index + 1, unresolved)).flat())
+    await expect(s.runtime.restore(next('restore-key-3'))).rejects.toMatchObject({
+      code: 'limit_exceeded',
+    })
+    expect(attempts()).toBe(1000)
+    expect(calls).toBe(2)
+  })
+
+  test('the session store keeps the newest restore commits past its limit', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-checkpoints-'))
+    dirs.push(dataDir)
+    const live = {
+      ...original,
+      id: '00000000-0000-4000-8000-000000000040',
+      projectId: '00000000-0000-4000-8000-000000000020',
+      repoId: '00000000-0000-4000-8000-000000000030',
+      worktreeId: '00000000-0000-4000-8000-000000000050',
+    }
+    const projectOptions = {
+      authority: createChannelAuthority({
+        shellHost: '127.0.0.1:4795',
+        shellOrigin: 'http://127.0.0.1:4795',
+        authorizeCommand: async () => {},
+      }),
+      dataDir,
+      scope,
+    }
+    const projects = registerProjectSessionRuntime(projectOptions)
+    const ids = Array.from({ length: 1002 }, () => randomUUID())
+    for (const [index, id] of ids.entries())
+      projects.upsertSession({ ...live, generation: index + 2, version: index + 2 }, id)
+    const reopened = registerProjectSessionRuntime(projectOptions)
+    expect(ids.map((id) => reopened.getCheckpointRestoreCommit(id) !== undefined)).toEqual(
+      ids.map((_, index) => index >= 2)
+    )
+    expect(reopened.getSession(live.id)).toMatchObject({ generation: 1003 })
+  }, 60_000)
 
   test('a pending restore fences input transfer and an external takeover is never mistaken for its commit', async () => {
     let calls = 0

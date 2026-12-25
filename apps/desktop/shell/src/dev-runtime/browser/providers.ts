@@ -34,6 +34,7 @@ import {
   type LaneCookieStore,
 } from './cookie-import'
 import { detectCookieSources, type KeychainSecretReader } from './cookie-sources'
+import { CappedMap } from '../bounded-map'
 import { createLaneDiagnostics, type LaneDiagnostics } from './diagnostics'
 import {
   BrowserLaneError,
@@ -335,8 +336,13 @@ function requireString(value: unknown, field: string): string {
   return value
 }
 
+/** Lanes whose console and network rings are kept at once. */
+const LANE_DIAGNOSTICS_MAX = 32
+
 export function createBrowserProviders(input: BrowserProvidersInput) {
-  const diagnostics = input.diagnostics ?? new Map<string, LaneDiagnostics>()
+  // A lane's ring goes when the lane closes. The cap covers the lanes nobody closes (an archived
+  // session's): the oldest ring goes, and its lane starts a new one, which readers tell apart.
+  const diagnostics = input.diagnostics ?? new CappedMap<LaneDiagnostics>(LANE_DIAGNOSTICS_MAX)
   const diagnosticsFor = (laneId: string): LaneDiagnostics => {
     const existing = diagnostics.get(laneId)
     if (existing) return existing
@@ -643,6 +649,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       assertGeneration(lane, expected)
       const closed = input.lanes.close(lane.id, expected)
       engine?.close?.(closed)
+      diagnostics.delete(lane.id)
       return closed
     },
     'dev.browser.navigate': async (command) => {
@@ -1003,7 +1010,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         String(req.planDigest ?? ''),
         seam.targetStore(lane),
         undefined,
-        { laneGeneration: lane.generation }
+        { browserLaneId: lane.id, laneGeneration: lane.generation }
       )
     },
   }

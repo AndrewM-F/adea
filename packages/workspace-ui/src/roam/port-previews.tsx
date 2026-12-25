@@ -17,16 +17,9 @@ import { ExternalLink, Globe, LockKeyhole, Radio, X } from '@lucide/solid'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 
 import { roamNotice } from './roam-notice'
+import { webAddress } from './web-address'
 
-/** Only web addresses open, whatever a carrier says. */
-export function previewUrl(preview: PortPreview): string | undefined {
-  try {
-    const url = new URL(preview.url ?? '')
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined
-  } catch {
-    return undefined
-  }
-}
+export const previewUrl = (preview: PortPreview): string | undefined => webAddress(preview.url)
 
 /** The machines after an event, in the order they first came. */
 export function portMachines(

@@ -1464,6 +1464,34 @@ test('keeps thread reply metadata separate from the project draft', async ({ pag
   await expect(projectComposer).toHaveValue('Project draft remains here.')
 })
 
+test('Escape in search or the attach menu leaves the thread under it open', async ({ page }) => {
+  await mockWorkspace(page)
+  await page.goto('/')
+  await openProjectConversation(page, 'Product')
+  await page.getByRole('button', { name: 'Thread', exact: true }).first().click()
+  const thread = page.locator('[data-conventional-thread]').first()
+  await expect(thread).toBeVisible()
+
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('dialog', { name: 'Search workspace' })
+  await expect(search).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveCount(0)
+  await expect(thread).toBeVisible()
+
+  await thread.getByRole('button', { name: 'Attach an Artifact' }).click()
+  const menu = page.getByRole('group', { name: 'Attach Artifact' })
+  await menu.getByRole('button', { name: 'launch-brief.md', exact: true }).focus()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(thread).toBeVisible()
+
+  // With nothing over it, Escape closes the thread.
+  await thread.getByRole('textbox', { name: 'Message' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(thread).toHaveCount(0)
+})
+
 test('renders empty and populated workspace states', async ({ page }) => {
   await page.clock.setFixedTime(snapshotTime)
   await mockWorkspace(page, true)
@@ -1598,6 +1626,59 @@ test('loads chat before secure-context-only authentication APIs are requested', 
   await page.goto('/')
 
   await expect(workspaceNav(page)).toBeVisible()
+})
+
+/** Serves the workspace list from `listed()` and holds the first event stream until `send`. */
+async function mockWorkspaceMembership(page: Page, listed: () => readonly unknown[]) {
+  await mockConnectedWorkspace(page)
+  await page.route('**/api/workspaces', (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: listed() }) : route.fallback()
+  )
+  const { promise: frame, resolve: send } = Promise.withResolvers<string>()
+  let streams = 0
+  await page.route(/\/api\/v1\/workspaces\/workspace-e2e\/events(?:\?.*)?$/, async (route) => {
+    streams += 1
+    if (streams > 1) return route.fulfill({ status: 403, json: { error: 'forbidden' } })
+    return route.fulfill({ contentType: 'text/event-stream', body: await frame })
+  })
+  return { send, streaming: () => streams > 0 }
+}
+
+test('leaves a workspace the person was removed from while it was open', async ({ page }) => {
+  let removed = false
+  const { send, streaming } = await mockWorkspaceMembership(page, () =>
+    removed ? [homeWorkspace] : [workspace, homeWorkspace]
+  )
+  await page.goto('/?view=agent')
+  await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
+  await expect.poll(streaming).toBe(true)
+
+  removed = true
+  send('event: stream_unavailable\ndata: {"reason":"membership-revoked"}\n\n')
+  await expect(workspaceSwitcher(page)).toHaveAccessibleName(workspaceSwitcherName('Home'))
+})
+
+test('opens a workspace that joined the list after the app started', async ({ page }) => {
+  const joined = { ...homeWorkspace, id: 'workspace-joined-e2e', name: 'Joined', sortOrder: 2 }
+  let member = false
+  const { send, streaming } = await mockWorkspaceMembership(page, () =>
+    member ? [workspace, homeWorkspace, joined] : [workspace, homeWorkspace]
+  )
+  await page.goto('/?view=agent')
+  await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
+  await expect.poll(streaming).toBe(true)
+
+  member = true
+  send(
+    `event: workspace.event\ndata: ${JSON.stringify({
+      workspaceSequence: 1,
+      eventType: 'workspace.updated',
+      payload: {},
+    })}\n\n`
+  )
+  await workspaceSwitcher(page, 'Work').click()
+  await page.getByRole('menuitemradio', { name: /^Joined/ }).click()
+  await expect(workspaceSwitcher(page)).toHaveAccessibleName(workspaceSwitcherName('Joined'))
 })
 
 test('inline workspace create keeps the name on failure and switches on success', async ({
@@ -1736,6 +1817,54 @@ test('opens a conversation and resolves an attachment older than the newest 200 
   }
 })
 
+test('an Artifact found in search that cannot be opened says so and stays closed', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  const old = { ...artifacts[0]!, id: 'artifact-archived', filename: 'archived-brief.md' }
+  let refused = true
+  await page.route(/\/api\/v1\/workspaces\/workspace-e2e\/search(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        results: [
+          {
+            id: old.id,
+            kind: 'artifact',
+            label: old.filename,
+            secondary: old.mediaType,
+            workspaceId: 'workspace-e2e',
+          },
+        ],
+      },
+    })
+  )
+  await page.route(/\/api\/v1\/workspaces\/workspace-e2e\/artifacts\?(?:.*&)?ids=/, (route) =>
+    refused
+      ? route.fulfill({ status: 503, json: { error: 'busy' } })
+      : route.fulfill({ json: { artifacts: [old] } })
+  )
+  await page.goto('/?view=agent')
+  await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
+  await expect(page.locator('textarea[id^="composer-"]')).toBeVisible()
+  const pick = async () => {
+    await page.keyboard.press('Control+k')
+    const search = page.getByRole('dialog', { name: 'Search workspace' })
+    await search.getByRole('combobox', { name: 'Search workspace' }).fill('archived')
+    await search.getByRole('option', { name: /archived-brief\.md/ }).click()
+  }
+  await pick()
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('The Artifact could not be opened. Try again.', { exact: true })
+  ).toBeVisible()
+  // The conversation is back, and the next pick opens it.
+  await expect(page.locator('textarea[id^="composer-"]')).toBeVisible()
+  refused = false
+  await pick()
+  await expect(page.locator('.conventional-artifact-detail')).toContainText(old.filename)
+})
+
 test('the artifact detail keeps the surface header composition', async ({ page }) => {
   await mockWorkspace(page)
   await page.goto('/?view=agent')
@@ -1832,6 +1961,63 @@ test('New conversation talks to the existing lead Agent and the first message cr
       .getByRole('button', { name: 'Workspace lead', exact: true })
   ).toHaveAttribute('data-active', '')
   expect(createdAgents).toEqual([])
+})
+
+test('attachments stay with their conversation and leave with the message they were sent in', async ({
+  page,
+}) => {
+  await mockConnectedWorkspace(page)
+  const submissions = await captureMessageSubmissions(page)
+  await page.route('**/api/v1/workspaces/workspace-e2e/agents', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ contentType: 'application/json', json: [workspaceLead, ...agents] })
+      : route.fallback()
+  )
+  await page.goto('/')
+  await openProjectConversation(page, 'Product')
+  const main = page.locator('#workspace-main')
+  const chips = main.getByLabel('Selected attachments')
+  const composer = main.getByRole('textbox', { name: 'Message' }).first()
+  const attach = async () => {
+    await main.getByRole('button', { name: 'Attach an Artifact' }).click()
+    await page
+      .getByRole('group', { name: 'Attach Artifact' })
+      .getByRole('button', { name: 'launch-brief.md', exact: true })
+      .click()
+    await page.keyboard.press('Escape')
+    await expect(chips).toContainText('launch-brief.md')
+  }
+  const openNew = async () => {
+    await page.getByRole('button', { name: 'New conversation', exact: true }).first().click()
+    await expect(main.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
+  }
+  await composer.fill('Product draft')
+  await attach()
+  await page.getByRole('button', { name: 'Launch group', exact: true }).click()
+  await expect(main.getByRole('heading', { name: 'Launch group', exact: true })).toBeVisible()
+  await expect(chips).toHaveCount(0)
+
+  // New conversation replaces the page; the draft comes back whole.
+  await openNew()
+  await expect(chips).toHaveCount(0)
+  await openProjectConversation(page, 'Product')
+  await expect(composer).toHaveValue('Product draft')
+  await expect(chips).toContainText('launch-brief.md')
+
+  // An opening message takes its attachments with it, out of both composers.
+  await openNew()
+  await attach()
+  await composer.fill('Opening with a file')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => submissions.length).toBe(1)
+  expect(submissions[0]).toMatchObject({
+    artifactIds: ['artifact-brief'],
+    bodyText: 'Opening with a file',
+  })
+  await expect(main.getByRole('heading', { name: 'Workspace lead', exact: true })).toBeVisible()
+  await expect(chips).toHaveCount(0)
+  await openNew()
+  await expect(chips).toHaveCount(0)
 })
 
 test('New conversation can start in a project chosen from the project pill', async ({ page }) => {
@@ -3069,6 +3255,85 @@ test('operates unread actions and deep-linked search entirely by keyboard', asyn
   )
   await page.keyboard.press(await markUnread(page))
   expect((await unreadRequest).postDataJSON()).toEqual({ action: 'unread' })
+})
+
+test('mark shortcuts say so when the server refuses them', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await mockWorkspace(page)
+  await page.route('**/api/v1/workspaces/workspace-e2e/read-state**', (route) =>
+    route.request().method() === 'GET'
+      ? route.fallback()
+      : route.fulfill({
+          contentType: 'application/json',
+          json: { error: 'temporary failure' },
+          status: 503,
+        })
+  )
+  await page.route('**/api/v1/workspaces/workspace-e2e/read-state/**', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: { error: 'temporary failure' },
+      status: 503,
+    })
+  )
+  await page.goto('/')
+  await openProjectConversation(page, 'Product')
+  const notices = page.getByRole('region', { name: /^Notifications/ })
+  // Opening the conversation marks it read on its own; that refusal is not the person's business.
+  await expect(page.locator('[data-message-id="message-root"]')).toBeVisible()
+  await expect(notices.getByText(/could not be marked/)).toHaveCount(0)
+  await page.keyboard.press(await markUnread(page))
+  await expect(
+    notices.getByText('The conversation could not be marked unread.', { exact: true })
+  ).toBeVisible()
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('dialog', { name: 'Search workspace' })
+  await search.getByRole('combobox', { name: 'Search workspace' }).fill('mark all')
+  await search.getByRole('option', { name: /Mark all/i }).click()
+  await expect(
+    notices.getByText('Unread conversations could not be marked as read.', { exact: true })
+  ).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('the same search hit can be opened again after scrolling away', async ({ page }) => {
+  await mockWorkspace(page)
+  await page.route('**/api/v1/workspaces/workspace-e2e/channels/*/messages**', async (route) => {
+    const channelId = new URL(route.request().url()).pathname.split('/').at(-2)
+    if (route.request().method() !== 'GET' || channelId !== 'channel-product')
+      return route.fallback()
+    const history = Array.from({ length: 60 }, (_, index) => ({
+      ...messages[0],
+      bodyText: `${index === 9 ? 'The needle.' : `Row ${index + 1}.`} ${'Readable content. '.repeat(8)}`,
+      channelId,
+      id: `scroll-history-${index + 1}`,
+      sequence: index + 1,
+    }))
+    return route.fulfill({
+      contentType: 'application/json',
+      json: {
+        messages: await Promise.all(history.map((message) => served(page, message))),
+        nextAfterSequence: null,
+      },
+    })
+  })
+  await page.goto('/')
+  await openProjectConversation(page, 'Product')
+  await expect(page.locator('[data-message-id="scroll-history-60"]')).toBeInViewport()
+  const hit = page.locator('[data-message-id="scroll-history-10"]')
+  const openHit = async () => {
+    await page.keyboard.press('Control+f')
+    const search = page.getByRole('dialog', { name: 'Search this conversation' })
+    await search.getByRole('combobox', { name: 'Search this conversation' }).fill('needle')
+    await search.getByRole('option', { name: /needle/ }).click()
+  }
+  await openHit()
+  await expect(hit).toBeInViewport()
+  await page.getByRole('button', { name: 'Jump to latest' }).click()
+  await expect(hit).not.toBeInViewport()
+  await openHit()
+  await expect(hit).toBeInViewport()
 })
 
 test('shared sidebar reports failed mark-all-read actions and preserves Virtual status', async ({

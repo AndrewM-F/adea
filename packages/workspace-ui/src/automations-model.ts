@@ -535,6 +535,8 @@ export function failureText(code: string, kind?: AutomationStep['kind']): string
     case 'STEP_LAUNCH_REFUSED':
     case 'STEP_DEV_UNAVAILABLE':
       return 'The agent could not start'
+    case 'STEP_PROMPT_NOT_SENT':
+      return 'The step may not have reached the agent'
     case 'STEP_AGENT_FAILED':
       return 'The agent failed'
     case 'STEP_AGENT_CANCELLED':

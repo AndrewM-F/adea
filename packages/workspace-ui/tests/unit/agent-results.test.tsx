@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { clearRecordedToasts } = await import('./toast-recorder')
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
@@ -585,4 +585,211 @@ test('the shelf shows what Octy published in the open conversation', async () =>
   expect(text()).toContain('Document · from your conversation with Octy')
   // A file on a machine has no address to open or download here.
   expect(document.querySelector('[data-result-download]')).toBeNull()
+})
+
+// ---- Refreshing what is shown -------------------------------------------------------------------
+
+/** The shelf over a port, refreshed as when its window is shown again. */
+function shelf(shelfPort: Port) {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentResults port={shelfPort} workspaceId={WORKSPACE} agent={OCTY} channelId={CHANNEL} />
+    ),
+    root
+  )
+  return {
+    refresh: async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await settle()
+    },
+  }
+}
+const olderButton = () => document.querySelector<HTMLButtonElement>('[data-agent-results-older]')!
+const chip = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('[aria-label="Kind"] button')].find(
+    (button) => button.textContent === label
+  )
+
+/** A workspace's artifacts read two at a time, newest first, as the server pages them. */
+function pagedPort(stored: ArtifactSummary[], before?: () => Promise<void>): Port {
+  return {
+    ...port({}),
+    listArtifactsPage: async (_workspaceId, options) => {
+      const rows = stored.toSorted((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      const start = options?.before ? rows.findIndex((entry) => entry.id === options.before) + 1 : 0
+      const page = rows.slice(start, start + 2)
+      if (options?.before) await before?.()
+      return {
+        artifacts: page,
+        ...(rows.length > start + 2 ? { next: page.at(-1)!.id } : {}),
+      }
+    },
+  }
+}
+const dated = (filename: string, day: number) =>
+  artifact({ filename, createdAt: `2026-12-${String(day).padStart(2, '0')}T11:00:00.000Z` })
+
+test('a refresh keeps the results a new one pushed out of the newest page', async () => {
+  const stored = [dated('a.md', 10), dated('b.md', 11), dated('c.md', 12)]
+  const view = shelf(pagedPort(stored))
+  await settle()
+  olderButton().click()
+  await settle()
+  expect(titles()).toEqual(['c.md', 'b.md', 'a.md'])
+  stored.push(dated('d.md', 13))
+  await view.refresh()
+  expect(titles()).toEqual(['d.md', 'c.md', 'b.md', 'a.md'])
+  // One deleted since is gone from its page, and stays gone.
+  stored.splice(
+    stored.findIndex((entry) => entry.filename === 'c.md'),
+    1
+  )
+  await view.refresh()
+  expect(titles()).toEqual(['d.md', 'b.md', 'a.md'])
+})
+
+test('a refresh that lands while older results load leaves no gap between them', async () => {
+  const stored = [dated('a.md', 10), dated('b.md', 11), dated('c.md', 12)]
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>()
+  const view = shelf(pagedPort(stored, () => gate))
+  await settle()
+  olderButton().click()
+  await settle()
+  stored.push(dated('d.md', 13))
+  await view.refresh()
+  release()
+  await settle()
+  expect(titles()).toEqual(['d.md', 'c.md', 'b.md', 'a.md'])
+})
+
+test('a kind chip whose last result went away no longer hides the others', async () => {
+  const data = {
+    artifacts: [
+      artifact({ filename: 'wireframes.png', mediaType: 'image/png' }),
+      artifact({ filename: 'notes.md' }),
+    ],
+  }
+  const view = shelf(port(data))
+  await settle()
+  chip('Designs')!.click()
+  await settle()
+  expect(titles()).toEqual(['wireframes.png'])
+  data.artifacts.shift()
+  await view.refresh()
+  // One kind left: there is no chip to press to get back to All.
+  expect(document.querySelector('[aria-label="Kind"]')).toBeNull()
+  expect(titles()).toEqual(['notes.md'])
+})
+
+const failures = () =>
+  recordedTitles().filter((title) => title.startsWith('Older results could not be loaded'))
+
+test('each failed Show older says so, and a later success takes the message down', async () => {
+  const stored = [dated('a.md', 10), dated('b.md', 11), dated('c.md', 12)]
+  let fails = true
+  shelf(
+    pagedPort(stored, async () => {
+      if (fails) throw new Error('offline')
+    })
+  )
+  await settle()
+  olderButton().click()
+  await settle()
+  expect(failures()).toHaveLength(1)
+  olderButton().click()
+  await settle()
+  expect(failures()).toHaveLength(2)
+  fails = false
+  olderButton().click()
+  await settle()
+  expect(titles()).toEqual(['c.md', 'b.md', 'a.md'])
+  expect(text()).not.toContain('Older results could not be loaded')
+})
+
+test('a link opens the address the Task listed, with the part after #', () => {
+  const sheet = 'https://docs.google.com/spreadsheets/d/1/edit#gid=42'
+  const results = build(
+    [],
+    [
+      task({
+        artifactRefs: [
+          sheet,
+          'https://reports.example.com/#/weekly/7',
+          'https://reports.example.com/#/weekly/8',
+        ],
+      }),
+    ]
+  )
+  expect(results.map((result) => result.href).toSorted()).toEqual([
+    sheet,
+    'https://reports.example.com/#/weekly/7',
+    'https://reports.example.com/#/weekly/8',
+  ])
+  // The same page listed twice is still one result.
+  expect(
+    build([], [task({ artifactRefs: ['https://example.com/a#one', 'https://example.com/a'] })])
+  ).toHaveLength(1)
+})
+
+test('an older read that answers last does not replace what a newer one showed', async () => {
+  const stored = [artifact({ filename: 'old.md' })]
+  const base = port({ artifacts: stored })
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>()
+  let reads = 0
+  const view = shelf({
+    ...base,
+    listArtifactsPage: async (workspaceId, options) => {
+      const read = (reads += 1)
+      const answer = await base.listArtifactsPage(workspaceId, options)
+      if (read === 2) await gate
+      return answer
+    },
+  })
+  await settle()
+  await view.refresh()
+  // The second read waits; the third sees the new result.
+  stored.push(artifact({ filename: 'new.md' }))
+  await view.refresh()
+  expect(titles().toSorted()).toEqual(['new.md', 'old.md'])
+  release()
+  await settle()
+  expect(reads).toBe(3)
+  expect(titles().toSorted()).toEqual(['new.md', 'old.md'])
+})
+
+test('Download never opens the file in place of the app', async () => {
+  shelf(
+    port({
+      artifacts: [
+        artifact({
+          filename: 'q4.pdf',
+          location: { type: 'object_store', reference: 'https://files.example.com/q4.pdf' },
+        }),
+      ],
+    })
+  )
+  await settle()
+  const download = document.querySelector('[data-result-download]')
+  // A browser ignores `download` for another site's file and navigates instead.
+  expect(download?.getAttribute('target')).toBe('_blank')
+})
+
+test('a result a Task names stays when a refresh cannot read it again', async () => {
+  const old = artifact({ filename: 'old report.md' })
+  let offline = false
+  const base = port({ tasks: [task({ artifactRefs: [old.id] })] })
+  const view = shelf({
+    ...base,
+    listArtifactsByIds: async () => {
+      if (offline) throw new Error('offline')
+      return [old]
+    },
+  })
+  await settle()
+  expect(titles()).toEqual(['old report.md'])
+  offline = true
+  await view.refresh()
+  expect(titles()).toEqual(['old report.md'])
 })

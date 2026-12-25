@@ -144,6 +144,9 @@ export function createConsentGate(input: {
     const freshThrough = freshUntil.get(record.consentId) ?? 0
     if (now() < freshThrough) return
     const snapshot = await input.permissions.snapshot({ force: true })
+    // A takeover or a close may have revoked the record while the permissions were read.
+    if (records.get(record.consentId) !== record)
+      throw refuse('permission_denied', 'the consent was revoked')
     const accessibility = snapshot.permissions.find((entry) => entry.id === 'accessibility')
     if (snapshot.hostPlatform !== 'macos' || !accessibility || accessibility.state !== 'granted')
       throw refuse('permission_denied', 'the accessibility grant behind this consent moved')

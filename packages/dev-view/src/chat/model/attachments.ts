@@ -266,7 +266,7 @@ const FAILURE_TEXT: Partial<Record<DevError['code'], string>> = {
   unsupported_capability: 'This host cannot store that file.',
   capability_unavailable: 'This host cannot store attachments right now.',
   capability_denied: 'You can’t attach files here.',
-  limit_exceeded: 'Attachment limit reached.',
+  limit_exceeded: 'Attachment limit reached. Delete old sessions that have files.',
   idempotency_conflict: 'File conflict. Attach it again.',
   recovery_required: 'Host is recovering. Try again shortly.',
 }

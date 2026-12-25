@@ -9,6 +9,7 @@
 // recoverable items into the user's Trash, and reports one typed outcome per
 // item — skipped or failed items never fail the whole run silently, and a
 // changed identity is never disposed.
+import { ExpiringMap } from '../bounded-map'
 import { closeSync, lstatSync, openSync, readdirSync, readSync, renameSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
@@ -119,7 +120,7 @@ export async function readJanitorIgnoredPaths(
  * absent, never as clean. */
 export async function readJanitorWorktreeFacts(path: string): Promise<JanitorWorktreeFacts> {
   const [status, ahead] = await Promise.all([
-    runGit(['status', '--porcelain=v1', '--untracked-files=normal'], {
+    runGit(['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none'], {
       cwd: path,
       timeoutMs: 4_000,
     }).catch(() => undefined),
@@ -1044,7 +1045,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     return base.startsWith(repo) ? base : `${repo}-${base}`
   }
 
-  const plans = new Map<string, PlanEntry>()
+  const plans = new ExpiringMap<PlanEntry>(now)
 
   return { scan, measure, plan, commit }
 }

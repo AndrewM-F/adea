@@ -100,18 +100,31 @@ export function artifactKind(
   return EXTENSIONS.find(([pattern]) => pattern.test(artifact.filename))?.[1] ?? KIND.file
 }
 
-/** An https address, normalized so the same link compares equal; undefined for anything else. */
-export function httpsAddress(value: string | undefined): string | undefined {
+function httpsUrl(value: string | undefined): URL | undefined {
   if (!value) return undefined
   try {
     const url = new URL(value.trim())
-    if (url.protocol !== 'https:' || url.username || url.password) return undefined
-    url.hash = ''
-    const text = url.toString()
-    return text.endsWith('/') && url.pathname !== '/' ? text.slice(0, -1) : text
+    return url.protocol !== 'https:' || url.username || url.password ? undefined : url
   } catch {
     return undefined
   }
+}
+
+/** An https address as given, to open; undefined for anything else. */
+function httpsHref(value: string | undefined): string | undefined {
+  return httpsUrl(value)?.toString()
+}
+
+/**
+ * An https address, normalized so the same link compares equal; undefined for anything else. A
+ * place within the page (`#section`, a sheet's `#gid=1`) is the same link; a route (`#/a`) is not.
+ */
+export function httpsAddress(value: string | undefined): string | undefined {
+  const url = httpsUrl(value)
+  if (!url) return undefined
+  if (!/^#!?\//.test(url.hash)) url.hash = ''
+  const text = url.toString()
+  return text.endsWith('/') && url.pathname !== '/' ? text.slice(0, -1) : text
 }
 
 /** A link's title and kind from its address alone: Adea never fetches it to find out. */
@@ -186,7 +199,7 @@ export function octyResultOf(
   const text = (key: string) =>
     typeof provenance[key] === 'string' ? (provenance[key] as string) : undefined
   const conversationRef = text('conversationRef')
-  const url = httpsAddress(text('url'))
+  const url = httpsHref(text('url'))
   const name = text('name')
   return {
     ...(conversationRef ? { conversationRef } : {}),
@@ -272,8 +285,9 @@ export function buildAgentResults(
     else if (channelId) source = { kind: 'conversation', channelId, title: agent.name }
     else continue
     // A published link opens itself; a file on a machine has no address here.
-    const href = octy ? octy.url : httpsAddress(artifact.location.reference)
-    if (href) claimedLinks.add(href)
+    const href = octy ? octy.url : httpsHref(artifact.location.reference)
+    const address = httpsAddress(href)
+    if (address) claimedLinks.add(address)
     results.set(`artifact:${artifact.id}`, {
       key: `artifact:${artifact.id}`,
       title: artifact.filename,
@@ -288,14 +302,14 @@ export function buildAgentResults(
   }
 
   // Links a Task lists, once each, from the newest Task that lists them.
-  const links = new Map<string, TaskSummary>()
+  const links = new Map<string, Readonly<{ task: TaskSummary; ref: string }>>()
   for (const [ref, task] of listedBy) {
     const address = httpsAddress(ref)
     if (!address || claimedLinks.has(address)) continue
     const shown = links.get(address)
-    if (!shown || newer(task.updatedAt, shown.updatedAt)) links.set(address, task)
+    if (!shown || newer(task.updatedAt, shown.task.updatedAt)) links.set(address, { task, ref })
   }
-  for (const [address, task] of links) {
+  for (const [address, { task, ref }] of links) {
     const { title, kind } = linkResult(address)
     results.set(`link:${address}`, {
       key: `link:${address}`,
@@ -304,7 +318,7 @@ export function buildAgentResults(
       source: { kind: 'task', taskId: task.id, title: task.title },
       ...(task.projectId ? { projectId: task.projectId } : {}),
       at: task.updatedAt,
-      href: address,
+      href: httpsHref(ref) ?? address,
     })
   }
 
@@ -366,6 +380,22 @@ export function unresolvedArtifactRefs(
     }
   }
   return [...wanted].slice(0, input.limit)
+}
+
+/**
+ * The rows of the newest page as last read that `page`, a fresh read of it, no longer reaches: newer
+ * artifacts pushed them past its end. Older pages read before start after them, so without these
+ * they would be in neither. A row missing from within the page was deleted and is not one of them.
+ */
+export function rowsPastPage(
+  last: readonly ArtifactSummary[],
+  page: readonly ArtifactSummary[]
+): readonly ArtifactSummary[] {
+  const end = page.at(-1)
+  if (!end) return []
+  return last.filter(
+    ({ createdAt, id }) => createdAt < end.createdAt || (createdAt === end.createdAt && id < end.id)
+  )
 }
 
 /** Artifact ids a Task lists that `artifacts` does not hold, to read by id. */

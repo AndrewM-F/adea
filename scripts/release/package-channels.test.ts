@@ -1,7 +1,15 @@
 import { afterEach, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -72,6 +80,52 @@ test('a live channel must pin the key its commands verify, and then shows it', a
     uninstall: 'sudo apt remove adea-desktop',
   })
   expect(JSON.stringify(live)).not.toContain('{fingerprint}')
+})
+
+test('setup trusts a downloaded key only when it is the pinned key alone', async () => {
+  const { rollout } = await loadPolicies()
+  const work = mkdtempSync(join(tmpdir(), 'adea-key-setup-'))
+  try {
+    const tools = join(work, 'tools')
+    const temporary = join(work, 'tmp')
+    mkdirSync(tools)
+    mkdirSync(temporary)
+    const stand = { curl: 'exit 0', gpg: `printf '%s\\n' "$LISTING"`, sudo: 'echo trusted' }
+    for (const [name, body] of Object.entries(stand))
+      writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    // People paste these into the shell they use; fish refuses a plain assignment.
+    const shells = ['sh', 'bash', 'zsh', 'fish'].filter((shell) => Bun.which(shell))
+    for (const id of ['apt', 'pacman', 'rpm']) {
+      const channel = rollout.channels.find((row) => row.id === id)!
+      const command = channel.setup
+        .find((line) => line.includes('--show-keys'))!
+        .replaceAll('{fingerprint}', channel.keyFingerprint!)
+      expect(command).toStartWith("sh -c '")
+      const pinned = `fpr:::::::::${channel.keyFingerprint}:`
+      const other = `fpr:::::::::${'B'.repeat(40)}:`
+      for (const shell of shells) {
+        const trusts = (...listing: string[]) => {
+          const run = Bun.spawnSync([shell, '-c', command], {
+            env: {
+              PATH: `${tools}:${process.env.PATH}`,
+              HOME: work,
+              TMPDIR: temporary,
+              LISTING: listing.join('\n'),
+            },
+          })
+          expect(readdirSync(temporary)).toEqual([])
+          return run.stdout.toString().includes('trusted')
+        }
+        expect(trusts('pub:u:', pinned, 'sub:u:', other)).toBe(true)
+        expect(trusts('pub:u:', other)).toBe(false)
+        expect(trusts('pub:u:', pinned, 'pub:u:', other)).toBe(false)
+        // The pinned fingerprint on a subkey of another key.
+        expect(trusts('pub:u:', other, 'sub:u:', pinned)).toBe(false)
+      }
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
 })
 
 test('the check rejects drift between the policies', async () => {

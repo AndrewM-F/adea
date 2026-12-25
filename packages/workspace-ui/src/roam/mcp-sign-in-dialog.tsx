@@ -1,5 +1,5 @@
 import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
-import type { RoamConnection } from '@adea-ai/types/roam/core'
+import { RoamError, type RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamMcpOps, RoamMcpSignIn } from '@adea-ai/types/roam/mcp'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -16,6 +16,7 @@ import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
 import { mcpErrorCopy } from './mcp-model'
+import { webAddress } from './web-address'
 
 type Working = Extract<RoamMcpSignIn, { state: 'working' }>
 
@@ -42,6 +43,13 @@ export function McpSignInDialog(props: {
 
   const cancel = (id: string) =>
     void roam.call('mcp.cancelSignIn', { attempt: id }).catch(() => undefined)
+  const fail = (error: unknown) => {
+    attempt = undefined
+    waiting = false
+    if (closed) return
+    setStep(undefined)
+    setProblem(mcpErrorCopy(error))
+  }
   const begin = () => {
     stop?.()
     attempt = undefined
@@ -61,6 +69,12 @@ export function McpSignInDialog(props: {
             return
           }
           if (event.state === 'working') {
+            if (event.url && !webAddress(event.url)) {
+              cancel(event.attempt)
+              fail(new RoamError('refused', 'sign_in_address'))
+              stop?.()
+              return
+            }
             attempt = event.attempt
             waiting = false
             setStep(event)
@@ -72,13 +86,7 @@ export function McpSignInDialog(props: {
           notifySuccess(`You are signed in to ${name}.`)
           props.onClose()
         },
-        onEnd: (error) => {
-          attempt = undefined
-          waiting = false
-          if (closed) return
-          setStep(undefined)
-          setProblem(mcpErrorCopy(error))
-        },
+        onEnd: fail,
       }
     )
   }

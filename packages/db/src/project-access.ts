@@ -148,6 +148,26 @@ export function canWriteProject(scope: ProjectAccessScope, projectId: string | n
 }
 
 /**
+ * Whether this person may change the project's tasks: owners and admins everywhere, anyone else
+ * only as an `editor` of that `members` project. A task outside any project needs the workspace role.
+ */
+export function canWriteProjectTasks(
+  scope: ProjectAccessScope,
+  projectId: string | null | undefined
+) {
+  return scope.privileged || isMembersProjectEditor(scope, projectId)
+}
+
+/** Holds the `editor` role on a members-only project. */
+function isMembersProjectEditor(scope: ProjectAccessScope, projectId: string | null | undefined) {
+  return Boolean(
+    projectId &&
+    scope.membersOnlyProjectIds.has(projectId) &&
+    scope.memberRoles.get(projectId) === 'editor'
+  )
+}
+
+/**
  * Throw when the project is hidden (indistinguishable from a missing project)
  * or read-only for this principal.
  */
@@ -221,11 +241,7 @@ export async function isMembersProjectEditorForConversation(
           .limit(1)
   if (!row?.projectId) return false
   const scope = await resolveProjectAccessScope(database, workspaceId, userId)
-  return Boolean(
-    scope &&
-    scope.membersOnlyProjectIds.has(row.projectId) &&
-    scope.memberRoles.get(row.projectId) === 'editor'
-  )
+  return Boolean(scope && isMembersProjectEditor(scope, row.projectId))
 }
 
 /**

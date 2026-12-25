@@ -7,7 +7,8 @@ import { createStandingToast } from './standing-toast'
 /**
  * What an open conversation says about its connection while it shows history it already loaded.
  * `reconnecting`: the workspace's live stream dropped, so new messages wait for it.
- * `refresh-failed`: the stream may be up, but re-reading the transcript failed.
+ * `refresh-failed`: re-reading the transcript failed, or the stream was refused and stays down
+ * until Retry or the person's return to the window.
  */
 export type ConversationConnection = 'reconnecting' | 'refresh-failed' | undefined
 
@@ -21,7 +22,7 @@ export function conversationConnection(
   // With nothing shown, the loading and error surfaces already say what is happening.
   if (!input.historyShown) return undefined
   if (input.stream === 'reconnecting') return 'reconnecting'
-  if (input.refreshFailed) return 'refresh-failed'
+  if (input.stream === 'stopped' || input.refreshFailed) return 'refresh-failed'
   return undefined
 }
 

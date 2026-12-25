@@ -67,6 +67,7 @@ declare global {
 
 const client = remoteClient()
 const realEvents = client.leadTurnEvents.bind(client)
+const realStatus = client.getLeadTurnStatus.bind(client)
 const realAnswer = client.answerLeadApproval.bind(client)
 client.leadTurnEvents = (workspaceId, turn) => {
   const machine = window.remoteMachine
@@ -80,6 +81,13 @@ client.leadTurnEvents = (workspaceId, turn) => {
     },
   }
 }
+// The simulated machine's turns wait on the person for as long as it holds events for them.
+client.getLeadTurnStatus = async (workspaceId, intentId) =>
+  window.remoteMachine && Object.keys(window.remoteMachine.events).length > 0
+    ? ({ leadTurn: { intentId, state: 'awaiting_input' } } as unknown as Awaited<
+        ReturnType<typeof realStatus>
+      >)
+    : realStatus(workspaceId, intentId)
 client.answerLeadApproval = async (workspaceId, request) => {
   const machine = window.remoteMachine
   if (!machine) return realAnswer(workspaceId, request)

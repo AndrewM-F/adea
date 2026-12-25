@@ -311,6 +311,11 @@ export function createPiDeviceManager(
     /** The first wait before a failed hosted pairing is tried again; tests shorten it. */
     hostedPairingRetryMs?: number
     /**
+     * Whether a turn is under way on the host with this node id. A hosted pairing retried for an
+     * unchanged session waits for it: the device-local host it replaces would take the turn along.
+     */
+    turnUnderWay?: (runtimeNodeRefId: string) => boolean
+    /**
      * A hosted pairing failed and the machine serves on its device-local pairing until the retry
      * pairs it: `code` says why (unreachable, refused, malformed), never a credential.
      */
@@ -611,11 +616,11 @@ export function createPiDeviceManager(
     if (hostedRetry) clearTimeout(hostedRetry)
     hostedRetry = undefined
   }
-  const scheduleHostedRetry = () => {
+  const scheduleHostedRetry = (failed = true) => {
     if (managerStopped || hostedRetry) return
     const first = options.hostedPairingRetryMs ?? HOSTED_PAIRING_RETRY_MS
-    const wait = Math.min(first * 2 ** hostedFailures, HOSTED_PAIRING_RETRY_MAX_MS)
-    hostedFailures += 1
+    const wait = failed ? Math.min(first * 2 ** hostedFailures, HOSTED_PAIRING_RETRY_MAX_MS) : first
+    if (failed) hostedFailures += 1
     hostedRetry = setTimeout(() => {
       hostedRetry = undefined
       void reconcile().catch(() => undefined)
@@ -784,6 +789,14 @@ export function createPiDeviceManager(
       if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     }
     if (!options.cloudOrigin.startsWith('https://')) return 'insecure_cloud'
+    if (
+      running &&
+      !STOPPED_HOST_STATES.has(running.state) &&
+      options.turnUnderWay?.(running.local.pairing.runtimeNodeRefId)
+    ) {
+      scheduleHostedRetry(false)
+      return hostStatus(running)
+    }
     if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
     let identity
     try {

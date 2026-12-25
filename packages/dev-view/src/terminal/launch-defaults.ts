@@ -44,9 +44,11 @@ export async function readLaunchDefaults(options: {
   }
 }
 
-/** A word as the shell reads it back: bare when safe, single-quoted otherwise. */
+/** A word as bash, zsh and fish read it back: bare when safe, quoted otherwise. */
 function quoteWord(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`
+  return /^[\w@%+=:,./-]+$/.test(word)
+    ? word
+    : `'${word.replace(/'|\\(?=[\\']|$)/g, (char) => `'\\${char}'`)}'`
 }
 
 /** Splits additions into groups: a flag with the value that follows it, or a lone word. */

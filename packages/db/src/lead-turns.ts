@@ -12,6 +12,7 @@ import {
   isNotNull,
   isNull,
   notExists,
+  or,
   sql,
   type SQL,
 } from 'drizzle-orm'
@@ -1662,7 +1663,9 @@ export async function recentDirectLeadTurnsAtOnce(
   limit: number,
   allowOwnDirectWithoutLead: boolean,
   /** What the reader may see, when the caller read it in the same transaction. */
-  known?: ProjectAccessScope
+  known?: ProjectAccessScope,
+  /** Also the latest turn that reached a machine, which may be older than the listed ones. */
+  withDispatched = false
 ) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RECENT_LEAD_TURNS)
     throw new Error('LEAD_TURN_LIMIT_INVALID')
@@ -1681,6 +1684,27 @@ export async function recentDirectLeadTurnsAtOnce(
     )
     .orderBy(desc(recentMessage.sequence))
     .limit(limit)
+  const reached = alias(leadTurnIntents, 'reached_lead_turn')
+  const reachedMessage = alias(messages, 'reached_lead_turn_message')
+  const reachedRuntime = alias(leadTurnRuntime, 'reached_lead_turn_runtime')
+  const reachedIds = database
+    .select({ id: reached.id })
+    .from(reached)
+    .innerJoin(reachedMessage, eq(reachedMessage.id, reached.messageId))
+    .innerJoin(reachedRuntime, eq(reachedRuntime.intentId, reached.id))
+    .where(
+      and(
+        eq(reached.workspaceId, workspaceId),
+        eq(reached.channelId, channels.id),
+        isNull(reachedMessage.deletedAt),
+        isNotNull(reachedRuntime.dispatchId)
+      )
+    )
+    .orderBy(desc(reachedMessage.sequence))
+    .limit(1)
+  const listedIds = withDispatched
+    ? sql`array(${recentIds}) || array(${reachedIds})`
+    : sql`array(${recentIds})`
   const rows = channelIds.length
     ? await database
         .select({
@@ -1714,7 +1738,7 @@ export async function recentDirectLeadTurnsAtOnce(
           agents,
           and(eq(agents.id, channels.agentId), eq(agents.workspaceId, workspaces.id))
         )
-        .leftJoin(leadTurnIntents, sql`${leadTurnIntents.id} = any(array(${recentIds}))`)
+        .leftJoin(leadTurnIntents, sql`${leadTurnIntents.id} = any(${listedIds})`)
         .leftJoin(
           messages,
           and(
@@ -1796,6 +1820,8 @@ export async function recentDirectLeadTurnsAtOnce(
       }
     }
     if (!readable()) {
+      // Told apart from the turn it waits behind, which is proven on its own.
+      if (withDispatched && intent && !wasDispatched(runtime)) continue
       // One refused turn refuses its conversation's list, as the full proof does.
       left.add(channelId)
       proven.delete(channelId)
@@ -1811,9 +1837,25 @@ export async function recentDirectLeadTurnsAtOnce(
   return proven
 }
 
+const UNDER_WAY = ['dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling']
+
 /**
- * Each conversation's latest lead turn as the conversation's own list read has it, a refused
- * conversation left out. What one statement cannot prove is proven in full, one by one.
+ * The turn a conversation is at, of its turns newest first: the newest, unless that is a message
+ * not yet on its machine, waiting behind a turn still under way. Then it is the turn under way.
+ */
+function followedTurn<T extends { runtime?: { dispatchId: string | null; state: string } | null }>(
+  turns: readonly T[]
+): T | undefined {
+  const [newest] = turns
+  if (!newest || newest.runtime?.dispatchId) return newest
+  return (
+    turns.find(({ runtime }) => runtime?.dispatchId && UNDER_WAY.includes(runtime.state)) ?? newest
+  )
+}
+
+/**
+ * The turn each conversation is at (`followedTurn`), as the conversation's own list read has it, a
+ * refused conversation left out. What one statement cannot prove is proven in full, one by one.
  */
 async function latestLeadTurns(
   tx: AgentHqTransaction,
@@ -1824,9 +1866,18 @@ async function latestLeadTurns(
 ): Promise<Map<string, LatestLeadTurn>> {
   const ids = [...new Set(channelIds)]
   const found = new Map<string, LatestLeadTurn>()
-  const direct = await recentDirectLeadTurnsAtOnce(tx, workspaceId, ids, principal, 1, true, scope)
+  const direct = await recentDirectLeadTurnsAtOnce(
+    tx,
+    workspaceId,
+    ids,
+    principal,
+    1,
+    true,
+    scope,
+    true
+  )
   for (const [channelId, { turns }] of direct) {
-    const [latest] = turns
+    const latest = followedTurn(turns)
     const turn = latest
       ? { intentId: latest.intent.id, state: latest.runtime?.state ?? 'blocked' }
       : null
@@ -1848,14 +1899,39 @@ async function latestLeadTurns(
         found.set(channelId, { channelId, turn: null })
         continue
       }
-      const [runtime] = await tx
-        .select({ state: leadTurnRuntime.state })
-        .from(leadTurnRuntime)
-        .where(eq(leadTurnRuntime.intentId, latest.intentId))
-      found.set(channelId, {
-        channelId,
-        turn: { intentId: latest.intentId, state: runtime?.state ?? 'blocked' },
-      })
+      // The newest turn, and the newest that reached a machine: often the same one.
+      const turns = await tx
+        .select({ intentId: leadTurnIntents.id, runtime: leadTurnRuntime })
+        .from(leadTurnIntents)
+        .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
+        .leftJoin(leadTurnRuntime, eq(leadTurnRuntime.intentId, leadTurnIntents.id))
+        .where(
+          and(
+            eq(leadTurnIntents.workspaceId, workspaceId),
+            eq(leadTurnIntents.channelId, channelId),
+            isNull(messages.deletedAt),
+            or(eq(leadTurnIntents.id, latest.intentId), isNotNull(leadTurnRuntime.dispatchId))
+          )
+        )
+        .orderBy(desc(messages.sequence))
+        .limit(2)
+      const followed = followedTurn(turns)
+      const own = turns.find(({ intentId }) => intentId === latest.intentId)
+      const readable =
+        followed && followed !== own
+          ? await tx
+              .transaction((savepoint) =>
+                proveHistoricalLeadTurnReads(savepoint, workspaceId, channelId, principal, [
+                  followed.intentId,
+                ])
+              )
+              .then((outcomes) => outcomes.get(followed.intentId)?.ok === true)
+          : false
+      const { intentId, runtime } = (readable ? followed : own) ?? {
+        intentId: latest.intentId,
+        runtime: null,
+      }
+      found.set(channelId, { channelId, turn: { intentId, state: runtime?.state ?? 'blocked' } })
     } catch {
       // Refused for this reader.
     }
@@ -1870,13 +1946,14 @@ export const MAX_FOLLOWED_LEAD_CHANNELS = 24
 
 /**
  * The lead turns across a workspace that wait on the reader: in each active conversation, its
- * latest lead turn when that turn is dispatched and `awaiting_input`. One workspace-scoped query
+ * latest dispatched lead turn when that turn is `awaiting_input`. A later message still waiting for
+ * its machine (often queued behind this very turn) does not hide it. One workspace-scoped query
  * finds the candidates, so a workspace where nothing waits costs one transaction of a few
  * statements whatever the number of conversations (Home's lead sweep used to read twenty
  * conversations one by one). The candidates then pass the same proof each conversation's own
- * list read makes (`listRecentLeadTurnsForChannel` with limit 1), together where one statement can
- * prove them (`latestLeadTurns`): a conversation the reader may not read, or whose latest turn for this reader is
- * another one, is left out rather than refusing the rest. Most recently active conversations first.
+ * list read makes, together where one statement can prove them (`latestLeadTurns`): a conversation
+ * the reader may not read, or whose latest turn for this reader is another one, is left out rather
+ * than refusing the rest. Most recently active conversations first.
  */
 export function listAwaitingLeadTurnsForUser(
   database: AgentHqDatabase,
@@ -1894,7 +1971,7 @@ export function listAwaitingLeadTurnsForUser(
 }
 
 /**
- * The conversations whose latest turn is running or waits on the reader, the same way: the turns
+ * The conversations whose latest dispatched turn is running or waits on the reader, the same way: the turns
  * whose jobs are live, so the Tasks view can observe them (and Adea record each job as a Task)
  * without opening every conversation.
  */
@@ -1927,6 +2004,7 @@ function latestLeadTurnsInStates(
 ) {
   const newer = alias(leadTurnIntents, 'newer_lead_turn')
   const newerMessage = alias(messages, 'newer_lead_turn_message')
+  const newerRuntime = alias(leadTurnRuntime, 'newer_lead_turn_runtime')
   // The live turns are found first and alone: `offset 0` keeps the planner from asking for a later
   // turn of every turn the workspace ever had before it knows which few are live. A cached plan,
   // which cannot see how large this workspace is, does exactly that without it.
@@ -1982,12 +2060,17 @@ function latestLeadTurnsInStates(
     })
     .from(live)
     .where(
-      // The conversation's latest turn: no later live turn in the same channel.
+      // The conversation's latest dispatched turn: no later one in the same channel. A message still
+      // waiting for its machine does not hide the turn it waits behind.
       notExists(
         database
           .select({ id: newer.id })
           .from(later)
           .innerJoin(newer, and(eq(newer.messageId, later.id), eq(newer.workspaceId, workspaceId)))
+          .innerJoin(
+            newerRuntime,
+            and(eq(newerRuntime.intentId, newer.id), isNotNull(newerRuntime.dispatchId))
+          )
       )
     )
   return { query, order: [desc(live.channelUpdatedAt), asc(live.channelId)] }

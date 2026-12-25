@@ -6,6 +6,7 @@ import { mintControlPlaneIdentifier } from './control-plane-identifiers'
 import { provisionPrimaryProjectChannelInTransaction } from './conversations'
 import {
   canReadProject,
+  canWriteProjectTasks,
   requireProjectAccessScope,
   requireProjectWrite,
   resolveProjectAccessScope,
@@ -155,7 +156,11 @@ export async function listProjectsForUser(
       )
     )
     .orderBy(asc(projects.sortOrder), asc(projects.id))
-  return rows.map(projectSummary)
+  return rows.map((row) =>
+    canWriteProjectTasks(scope, row.id)
+      ? projectSummary(row)
+      : Object.freeze({ ...projectSummary(row), tasksReadOnly: true as const })
+  )
 }
 
 export async function getProjectForUser(

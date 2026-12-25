@@ -7,7 +7,12 @@ import { RelaySessionPanel } from '@adea-ai/workspace-ui/relay-session-panel'
 
 import { previousRemotePage } from '../../lib/remote-back'
 import { remoteClient } from '../../lib/remote-client'
-import { ApprovalRow, ApprovalsState, useRemoteApprovals } from './remote-approvals-view'
+import {
+  ApprovalRow,
+  ApprovalsState,
+  remoteApprovalKey,
+  useRemoteApprovals,
+} from './remote-approvals-view'
 import { RefreshButton } from './remote-machines-view'
 import { RemotePage, RemoteSection } from './shell/remote-page'
 import { useRemoteShell } from './shell/remote-shell-context'
@@ -45,10 +50,7 @@ export function ApprovalsPage() {
               <Show when={read().approvals.length > 0}>
                 <RemoteSection title="Waiting" count={read().approvals.length}>
                   <ItemGroup listLabel="Waiting for approval">
-                    <For
-                      each={read().approvals}
-                      keyed={({ dispatchId, approvalId }) => `${dispatchId}:${approvalId}`}
-                    >
+                    <For each={read().approvals} keyed={remoteApprovalKey}>
                       {(approval) => (
                         <ApprovalRow approval={approval()} onDecided={() => void refetch()} />
                       )}

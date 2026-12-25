@@ -15,6 +15,8 @@ import { HarnessMark } from './harness-mark'
 import { modelCostLatencyHint, rankSelectableModels } from './lead-model-ranking'
 import {
   leadEffortLevel,
+  pickedModel,
+  pickedModelProblem,
   projectModelReadiness,
   projectRoleModel,
   projectSelectableModels,
@@ -154,8 +156,26 @@ function LeadTurnModelChoicesForClient(props: {
   /** The model the next lead turn asks for: the pick, else the workspace default. */
   const effective = (role: Role): SelectableModel | null => {
     const chosen = props.choices[role]
-    if (chosen) return models().find((item) => choiceId(item.choice) === choiceId(chosen)) ?? null
-    return defaultModel(role)
+    return chosen ? pickedModel(currentInventory(), chosen) : defaultModel(role)
+  }
+  /** The menu row the pill names: the pick, on the connection that serves it now. */
+  const pickedId = (role: Role) => {
+    const chosen = props.choices[role]
+    return chosen ? choiceId(effective(role)?.choice ?? chosen) : DEFAULT
+  }
+  /** A pick that cannot run now keeps its name in the pill and says why in its row. */
+  const lostRow = (role: Role): ModelOption[] => {
+    const chosen = props.choices[role]
+    return chosen && !effective(role)
+      ? [
+          {
+            id: choiceId(chosen),
+            label: chosen.providerModel,
+            provider: 'Not ready',
+            disabledReason: pickedModelProblem(currentInventory(), chosen),
+          },
+        ]
+      : []
   }
   /**
    * The role's menu as the shared ModelSelector (the chat composer's picker): one searchable,
@@ -174,12 +194,15 @@ function LeadTurnModelChoicesForClient(props: {
       provider: providerName(model.provider),
       description: modelCostLatencyHint(model.costLatency) ?? model.accountRef,
     })),
-    ...unready().map((model) => ({
-      id: `unready:${model.id}`,
-      label: model.name,
-      provider: 'Not ready',
-      disabledReason: model.reason,
-    })),
+    ...lostRow(role),
+    ...unready()
+      .filter((model) => model.id !== pickedId(role))
+      .map((model) => ({
+        id: `unready:${model.id}`,
+        label: model.name,
+        provider: 'Not ready',
+        disabledReason: model.reason,
+      })),
     ...setupRow(),
   ]
   /** The menu's own line for a workspace with no model to run: why, as a row that cannot be picked. */
@@ -237,7 +260,7 @@ function LeadTurnModelChoicesForClient(props: {
         label="Lead model"
         providerIcon={providerIcon}
         models={modelOptions('lead')}
-        value={props.choices.lead ? choiceId(props.choices.lead) : DEFAULT}
+        value={pickedId('lead')}
         searchThreshold={0}
         footer={setupFooter()}
         onChange={(id) => pick('lead', id)}

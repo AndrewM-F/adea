@@ -128,6 +128,11 @@ export function createPreparedWorktreePool(options: {
     return join(baseDir, PREPARED_DIR_NAME)
   }
 
+  /** Whether the folder is a real one: a base directory inside a checkout may hold a link here. */
+  function realFolder(path: string): boolean {
+    return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true
+  }
+
   function readText(path: string): string | undefined {
     try {
       return readFileSync(path, 'utf8')
@@ -166,6 +171,7 @@ export function createPreparedWorktreePool(options: {
     orphans: string[]
   } {
     const root = preparedRoot(baseDir)
+    if (!realFolder(root)) return { entries: [], orphans: [] }
     let names: string[] = []
     try {
       names = readdirSync(root)
@@ -237,6 +243,7 @@ export function createPreparedWorktreePool(options: {
   async function fill(repo: PoolRepo, baseDir: string, baseSha: string): Promise<void> {
     const root = preparedRoot(baseDir)
     mkdirSync(root, { recursive: true, mode: 0o700 })
+    if (!realFolder(root)) throw new Error('the prepared folder is not a real folder')
     const path = join(root, randomBytes(6).toString('hex'))
     busy.add(path)
     try {

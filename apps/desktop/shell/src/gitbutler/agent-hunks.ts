@@ -6,9 +6,18 @@
 // at the end. That change, replayed line by line on the committed file, is what the
 // session's branch gets; the person's lines stay uncommitted.
 import { execFile } from 'node:child_process'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  closeSync,
+  constants,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
+import { isAbsolute, join, sep } from 'node:path'
 
+import { gitExecutable } from '../dev-runtime/worktrees/git-run'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
 
 /** Larger files are not snapshotted: their turn's change cannot be told apart, so they wait. */
@@ -17,8 +26,11 @@ const SNAPSHOT_MAX_BYTES = 1024 * 1024
 export const SNAPSHOT_MAX_FILES = 256
 
 export type SessionFiles = Readonly<{
-  /** The file's text now; undefined when it is missing, too large or not text. */
-  read(repoRoot: string, path: string): Promise<string | undefined>
+  /**
+   * The file's text now; undefined when it is missing, too large or not text, null when the path
+   * is there but is not a regular file of the repository (a link, or below a linked folder).
+   */
+  read(repoRoot: string, path: string): Promise<string | null | undefined>
   /** The file's committed text (`HEAD:<path>`); undefined when HEAD has no such file. */
   committed(repoRoot: string, path: string): Promise<string | undefined>
   write(repoRoot: string, path: string, content: string): Promise<void>
@@ -142,7 +154,7 @@ const isText = (text: string) => !text.includes('\0')
 function gitShow(repoRoot: string, path: string): Promise<string | undefined> {
   return new Promise((resolve) => {
     execFile(
-      'git',
+      gitExecutable(),
       ['show', `HEAD:${path}`],
       {
         cwd: repoRoot,
@@ -156,20 +168,42 @@ function gitShow(repoRoot: string, path: string): Promise<string | undefined> {
   })
 }
 
+class NotOwnFileError extends Error {}
+
+/** The path of a regular file of the repository; throws when it, or a folder above it, is a link. */
+function ownFile(repoRoot: string, path: string): string {
+  const refuse = () => new NotOwnFileError(`${path} is not a regular file of the repository`)
+  const parts = path.split(sep === '/' ? '/' : /[\\/]/)
+  if (isAbsolute(path) || parts.includes('..')) throw refuse()
+  let full = realpathSync(repoRoot)
+  for (const part of parts) {
+    full = join(full, part)
+    if (lstatSync(full).isSymbolicLink()) throw refuse()
+  }
+  if (!lstatSync(full).isFile()) throw refuse()
+  return full
+}
+
 export const nodeSessionFiles: SessionFiles = {
   async read(repoRoot, path) {
     try {
-      const full = join(repoRoot, path)
-      if (statSync(full).size > SNAPSHOT_MAX_BYTES) return undefined
+      const full = ownFile(repoRoot, path)
+      if (lstatSync(full).size > SNAPSHOT_MAX_BYTES) return undefined
       const text = readFileSync(full, 'utf8')
       return isText(text) ? text : undefined
-    } catch {
-      return undefined
+    } catch (error) {
+      return error instanceof NotOwnFileError ? null : undefined
     }
   },
   committed: gitShow,
   async write(repoRoot, path, content) {
-    writeFileSync(join(repoRoot, path), content)
+    const flags = constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0)
+    const file = openSync(ownFile(repoRoot, path), flags)
+    try {
+      writeFileSync(file, content)
+    } finally {
+      closeSync(file)
+    }
   },
 }
 
@@ -181,7 +215,8 @@ export type TurnShare =
 /**
  * What the session's branch gets of a file that had changes before the turn: `split`, the
  * committed text with the turn's change replayed on it; `none` when the turn's change cannot be
- * told from the person's (a file HEAD lacks, a hunk over the person's lines); `whole` when the
+ * told from the person's (a file HEAD lacks, a hunk over the person's lines, a path that is or was
+ * not a regular file of the repository); `whole` when the
  * starting text shows nothing to tell apart: it was not read, the file is gone, or the turn's
  * write came before the starting state was read (a harness log that arrives in one flush, as
  * Pi's does), as before.
@@ -190,11 +225,11 @@ export async function turnShare(
   files: SessionFiles,
   repoRoot: string,
   path: string,
-  before: string | undefined
+  before: string | null | undefined
 ): Promise<TurnShare> {
-  if (before === undefined) return { kind: 'whole' }
   const after = await files.read(repoRoot, path)
-  if (after === undefined || after === before) return { kind: 'whole' }
+  if (before === null || after === null) return { kind: 'none' }
+  if (before === undefined || after === undefined || after === before) return { kind: 'whole' }
   const committed = await files.committed(repoRoot, path)
   if (committed === undefined) return { kind: 'none' }
   const agentOnly = replayChange(before, after, committed)

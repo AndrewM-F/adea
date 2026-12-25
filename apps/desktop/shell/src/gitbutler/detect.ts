@@ -5,7 +5,7 @@
 import { envPath } from '../env-path'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join, sep } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, sep } from 'node:path'
 
 import compat from './compat.json'
 import { compareVersions, createButCli, type ButRun } from './cli'
@@ -46,7 +46,7 @@ export function gitButlerCandidates(input: DetectInput = {}): string[] {
   const home = input.home ?? homedir()
   const fromPath = (envPath(env) ?? '')
     .split(delimiter)
-    .filter((dir) => dir.length > 0)
+    .filter((dir) => isAbsolute(dir))
     .map((dir) => join(dir, 'but'))
   const known = [
     join(home, '.local', 'bin', 'but'),

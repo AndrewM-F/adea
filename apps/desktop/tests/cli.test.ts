@@ -18,7 +18,7 @@ import {
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import { RelayLeadError } from '@adea-ai/api-client/relay-lead'
 import {
@@ -1580,6 +1580,27 @@ describe('adea commands', () => {
     expect(running.stdout.at(-1)).toContain('Revoked ABCD-EFGH')
     expect(await runCli(['sessions'], running)).toBe(0)
     expect(running.stdout.at(-1)).toBe('No session is waiting for approval.')
+  })
+
+  test('serve leaves the folder it was started in before it starts anything', async () => {
+    const dataDir = scratch()
+    const order: string[] = []
+    const terminal = io(relative(process.cwd(), dataDir), {
+      leaveStartFolder: () => order.push('left'),
+      serve: (options) => {
+        order.push('serve')
+        // A relative data directory still names the same folder afterwards.
+        expect(options.dataDir).toBe(dataDir)
+        return {
+          reconcile: async () => 'idle',
+          refreshSession: async () => 'signed_out',
+          stop: async () => true,
+        }
+      },
+      waitForStop: async () => {},
+    })
+    expect(await runCli(['serve'], terminal)).toBe(0)
+    expect(order).toEqual(['left', 'serve'])
   })
 
   test('serve hands the composed options to the Pi device and stops on signal', async () => {

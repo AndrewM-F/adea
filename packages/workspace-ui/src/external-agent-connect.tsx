@@ -18,7 +18,7 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 
-import { EXTERNAL_PROVIDER_LABELS } from './external-agent-labels'
+import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
 
 /** What the Agents view hands the sheet: this machine's link routes. */
 export type ExternalAgentService = Readonly<{
@@ -31,7 +31,8 @@ export type ExternalAgentService = Readonly<{
   ) => Promise<ApiExternalAgentLink>
   link: (agentId: string) => Promise<ApiExternalAgentLink>
   ping: (agentId: string) => Promise<ApiExternalAgentLink>
-  unlink: (agentId: string) => Promise<ApiExternalAgentLink>
+  /** Takes back a link whose setup was not finished, with the agent it made. */
+  remove: (agentId: string) => Promise<unknown>
 }>
 
 const PING_POLL_MS = 3_000
@@ -78,6 +79,23 @@ function connectNotice(cause: unknown): string {
   return 'The agent could not be connected. Try again.'
 }
 
+/** What a link still being checked waits for, or why it waits for nothing. */
+const waiting = (link: ApiExternalAgentLink) => {
+  if (link.state === 'revoked') return 'This agent was unlinked. Connect it again.'
+  if (link.checkFailure)
+    return externalDeliveryText({
+      messageId: null,
+      state: 'failed',
+      failureCode: link.checkFailure,
+      late: false,
+    })
+  if (link.provider !== 'openai_dot')
+    return 'Waiting for the Bot to answer a check. If Grok asks to approve the reply tool, approve it.'
+  return link.webhookSet
+    ? 'Waiting for the dot to answer a check. If ChatGPT asks to approve the reply tool, approve it.'
+    : 'Waiting for the dot to subscribe to Adea messages.'
+}
+
 export function ExternalAgentConnectDialog(props: {
   open: boolean
   service: ExternalAgentService
@@ -91,19 +109,36 @@ export function ExternalAgentConnectDialog(props: {
   type Step =
     | Readonly<{ kind: 'connecting' }>
     | Readonly<{ kind: 'setup'; connected: ApiExternalAgentConnected }>
-    | Readonly<{ kind: 'checking'; agentId: string; link: ApiExternalAgentLink }>
+    | Readonly<{
+        kind: 'checking'
+        connected: ApiExternalAgentConnected
+        link: ApiExternalAgentLink
+      }>
   const [step, setStep] = createSignal<Step>({ kind: 'connecting' })
+  const checking = () => {
+    const current = step()
+    return current.kind === 'checking' ? current : undefined
+  }
+  // The links of the workspace the sheet was opened in, whatever the window shows later.
+  const service = untrack(() => props.service)
   const provider = untrack(() => props.provider)
   const name = EXTERNAL_PROVIDER_LABELS[provider]
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   createNoticeToast(error, { key: 'external-agent-connect-error' })
-  let timer: ReturnType<typeof setInterval> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let closed = false
+  /** Counts what is looked at: an answer to an earlier look says nothing. */
+  let looking = 0
   const stopPolling = () => {
-    if (timer) clearInterval(timer)
+    looking += 1
+    if (timer) clearTimeout(timer)
     timer = undefined
   }
-  onCleanup(stopPolling)
+  onCleanup(() => {
+    closed = true
+    stopPolling()
+  })
 
   // The link Connect made while its setup is not done: closing the sheet then removes it, so a
   // card's Connect never leaves a half-made agent behind. Once the setup is handed over (Check
@@ -112,7 +147,7 @@ export function ExternalAgentConnectDialog(props: {
   const close = () => {
     stopPolling()
     setError(null)
-    if (unfinished) void props.service.unlink(unfinished).catch(() => undefined)
+    if (unfinished) void service.remove(unfinished).catch(() => undefined)
     unfinished = undefined
     props.onClose()
   }
@@ -124,12 +159,12 @@ export function ExternalAgentConnectDialog(props: {
   // Customize) and go straight to its setup. A failure is a toast and the sheet closes.
   onSettled(() => {
     let live = true
-    void props.service
+    void service
       .connect({ provider, label: name })
       .then((connected) => {
         if (!live) {
           // The sheet closed while the link was being made: take it back.
-          void props.service.unlink(connected.agent.id).catch(() => undefined)
+          void service.remove(connected.agent.id).catch(() => undefined)
           return
         }
         unfinished = connected.agent.id
@@ -146,17 +181,34 @@ export function ExternalAgentConnectDialog(props: {
     }
   })
 
-  const watch = (agentId: string) => {
+  /** Shows the link as it is, and looks at it again until the agent answered. */
+  const watch = (connected: ApiExternalAgentConnected, link: ApiExternalAgentLink) => {
     stopPolling()
-    timer = setInterval(() => {
-      void props.service
-        .link(agentId)
-        .then((link) => {
-          setStep({ kind: 'checking', agentId, link })
-          if (link.state !== 'pending') stopPolling()
+    if (closed) return
+    setStep({ kind: 'checking', connected, link })
+    if (link.state !== 'pending') return
+    const mine = looking
+    timer = setTimeout(() => {
+      void service
+        .link(connected.agent.id)
+        .catch(() => link)
+        .then((next) => {
+          if (mine === looking) watch(connected, next)
         })
-        .catch(() => undefined)
     }, PING_POLL_MS)
+  }
+
+  const checkAgain = async (connected: ApiExternalAgentConnected) => {
+    if (busy()) return
+    setBusy(true)
+    setError(null)
+    try {
+      watch(connected, await service.ping(connected.agent.id))
+    } catch {
+      setError('The check could not be sent. Try again.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -207,12 +259,7 @@ export function ExternalAgentConnectDialog(props: {
                         type="button"
                         onClick={() => {
                           setupDone()
-                          setStep({
-                            kind: 'checking',
-                            agentId: connected.agent.id,
-                            link: connected.link,
-                          })
-                          watch(connected.agent.id)
+                          watch(connected, connected.link)
                         }}
                       >
                         Check connection
@@ -232,13 +279,12 @@ export function ExternalAgentConnectDialog(props: {
                     setBusy(true)
                     setError(null)
                     try {
-                      const link = await props.service.saveWebhook(connected.agent.id, {
+                      const link = await service.saveWebhook(connected.agent.id, {
                         url,
                         key,
                       })
                       setupDone()
-                      setStep({ kind: 'checking', agentId: connected.agent.id, link })
-                      watch(connected.agent.id)
+                      watch(connected, link)
                     } catch {
                       setError('Check the webhook URL (https) and key, then try again.')
                     } finally {
@@ -287,58 +333,69 @@ export function ExternalAgentConnectDialog(props: {
               )
             }}
           </Match>
-          <Match when={step().kind === 'checking' && step()} keyed>
-            {(current) => {
-              const checking = current as Extract<Step, { kind: 'checking' }>
-              return (
-                <div class="flex flex-col gap-4">
-                  <Show
-                    when={checking.link.state === 'ready'}
-                    fallback={
-                      <p class="flex items-center gap-2 text-sm" role="status">
+          {/* Not keyed: each look at the link updates the words, and the buttons stay. */}
+          <Match when={checking()}>
+            {(current) => (
+              <div class="flex flex-col gap-4">
+                <Show
+                  when={current().link.state === 'ready'}
+                  fallback={
+                    <p class="flex items-center gap-2 text-sm" role="status">
+                      <Show
+                        when={current().link.state === 'pending' && !current().link.checkFailure}
+                      >
                         <Spinner size="inline" label={false} />
-                        {checking.link.provider === 'openai_dot'
-                          ? checking.link.webhookSet
-                            ? 'Waiting for the dot to answer a check. If ChatGPT asks to approve the reply tool, approve it.'
-                            : 'Waiting for the dot to subscribe to Adea messages.'
-                          : 'Waiting for the Bot to answer a check. If Grok asks to approve the reply tool, approve it.'}
-                      </p>
+                      </Show>
+                      {waiting(current().link)}
+                    </p>
+                  }
+                >
+                  <p class="text-sm" role="status">
+                    Connected. The {current().link.provider === 'openai_dot' ? 'dot' : 'Bot'}{' '}
+                    answered through Adea.
+                  </p>
+                </Show>
+                <div class="flex justify-end gap-2">
+                  <Show
+                    when={
+                      current().link.state === 'pending' &&
+                      current().link.checkFailure &&
+                      current().link.provider === 'grok_bot'
                     }
                   >
-                    <p class="text-sm" role="status">
-                      Connected. The {checking.link.provider === 'openai_dot' ? 'dot' : 'Bot'}{' '}
-                      answered through Adea.
-                    </p>
-                  </Show>
-                  <div class="flex justify-end gap-2">
-                    <Show when={checking.link.state === 'pending' && checking.link.webhookSet}>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() =>
-                          void props.service
-                            .ping(checking.agentId)
-                            .then(() => watch(checking.agentId))
-                            .catch(() => setError('The check could not be sent. Try again.'))
-                        }
-                      >
-                        Check again
-                      </Button>
-                    </Show>
                     <Button
                       type="button"
+                      variant="ghost"
                       onClick={() => {
-                        const agentId = checking.agentId
-                        close()
-                        props.onOpenChat(agentId)
+                        stopPolling()
+                        setStep({ kind: 'setup', connected: current().connected })
                       }}
                     >
-                      Open chat
+                      Change webhook
                     </Button>
-                  </div>
+                  </Show>
+                  <Show when={current().link.state === 'pending' && current().link.webhookSet}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void checkAgain(current().connected)}
+                    >
+                      Check again
+                    </Button>
+                  </Show>
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      const agentId = current().connected.agent.id
+                      close()
+                      props.onOpenChat(agentId)
+                    }}
+                  >
+                    Open chat
+                  </Button>
                 </div>
-              )
-            }}
+              </div>
+            )}
           </Match>
         </Switch>
       </div>

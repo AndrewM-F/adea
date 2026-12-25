@@ -112,6 +112,8 @@ type GridBlock = {
   durationMs?: number
   exitCode?: number
   decoration?: IDecoration
+  /** What `decoration` was drawn for (decorateBlock). */
+  frame?: string
 }
 
 export type BlockSnapshot = Readonly<{
@@ -160,6 +162,22 @@ const MAX_BLOCKS = 500
 
 function lineOf(marker: IMarker | undefined): number {
   return marker && !marker.isDisposed ? marker.line : -1
+}
+
+/**
+ * xterm finds the decoration to remove by its marker's line, among all of them in line order, but
+ * sets a marker's line to -1 before it lets the decoration go. Any frame that was not the topmost
+ * was then never found, so each screen clear left the frames it erased behind for good. The marker
+ * keeps the line it had instead; `isDisposed` still says that it is gone (`lineOf`).
+ */
+function keepLastLine(marker: IMarker): void {
+  let line = marker.line
+  Object.defineProperty(marker, 'line', {
+    get: () => line,
+    set(next: number) {
+      if (!marker.isDisposed) line = next
+    },
+  })
 }
 
 export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
@@ -226,11 +244,12 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
   }
 
   function decorateBlock(block: GridBlock, index: number): void {
-    block.decoration?.dispose()
-    block.decoration = undefined
-    if (!framesVisible) return
+    const drop = () => {
+      block.decoration?.dispose()
+      block.decoration = undefined
+    }
     const top = lineOf(block.prompt)
-    if (top < 0) return
+    if (!framesVisible || top < 0) return drop()
     // ADEA view's wrapper leaves one blank row after each finished block. Each frame takes half of
     // the row above it and half of the row below it, so the space over the command equals the space
     // under the output, and two frames meet in the middle of the row between them.
@@ -238,6 +257,27 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
     const closed = adea && block.state === 'done' && lineOf(block.end) >= 0
     const bottom = bottomOf(block, index) + (closed ? 1 : 0)
     const height = Math.max(1, Math.min(bottom - top, 1000))
+    // Every shell event passes over every block: a frame that would come out the same is kept, or
+    // each command costs more than the one before it. One that scrolled out of view is made again,
+    // which takes its hidden element off the page.
+    const frame = [
+      terminal.cols,
+      height,
+      adea,
+      block.state,
+      block.exitCode,
+      block.id === selected,
+    ].join()
+    const drawn = block.decoration
+    if (
+      drawn &&
+      block.frame === frame &&
+      !drawn.isDisposed &&
+      drawn.element?.style.display !== 'none'
+    )
+      return
+    drop()
+    block.frame = frame
     const decoration = terminal.registerDecoration({
       marker: block.prompt,
       width: terminal.cols,
@@ -317,6 +357,7 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
           }
           const marker = terminal.registerMarker(0)
           if (!marker) return false
+          keepLastLine(marker)
           blocks.push({
             id: nextId++,
             state: 'prompt',

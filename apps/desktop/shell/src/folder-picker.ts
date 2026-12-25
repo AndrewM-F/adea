@@ -355,6 +355,56 @@ export function pickedFiles(stdout: string): readonly string[] {
     .slice(0, 64)
 }
 
+/** Another file dialog is open and this ask may not share it: the window says to close it first. */
+export class FilePickerBusyError extends Error {
+  constructor() {
+    super('file_picker_busy')
+    this.name = 'FilePickerBusyError'
+  }
+}
+
+/** Published when a page asked while another file dialog was open, so the window can say why. */
+export const FILE_PICKER_BUSY_EVENT = 'desktop-file-picker-busy'
+
+export type FilePickRequest = FolderPickRequest &
+  Readonly<{
+    /** A web page asks: its dialog is never shared, so it gets only files picked for it. */
+    forPage?: boolean
+  }>
+
+/**
+ * ADEA's own asks share one open dialog. A page's ask shares with nothing: it is refused while any
+ * dialog is open, and so is an ask that comes while the page's is open.
+ */
+function apartFromPages(
+  pick: (request: FolderPickRequest) => Promise<readonly string[]>
+): (request: FilePickRequest) => Promise<readonly string[]> {
+  let open = 0
+  let openForPage = false
+  return async ({ forPage = false, ...request }) => {
+    if (open > 0 && (forPage || openForPage)) throw new FilePickerBusyError()
+    open += 1
+    openForPage = forPage
+    try {
+      return await pick(request)
+    } finally {
+      open -= 1
+    }
+  }
+}
+
+/** The picker a page's file input gets: its own dialog, or `busy` when another one is open. */
+export function filePickerForPages(
+  pick: (request: FilePickRequest) => Promise<readonly string[]>,
+  busy: () => void
+): () => Promise<readonly string[]> {
+  return () =>
+    pick({ forPage: true }).catch((error: unknown) => {
+      if (error instanceof FilePickerBusyError) busy()
+      throw error
+    })
+}
+
 export function createFilePicker(options: {
   platform: NodeJS.Platform
   native: (request: FolderPickRequest) => Promise<readonly string[]>
@@ -362,13 +412,14 @@ export function createFilePicker(options: {
   find?: ExecutableFinder
   home?: string
   timeoutMs?: number
-}): (request: FolderPickRequest) => Promise<readonly string[]> {
-  if (options.platform === 'linux') return linuxPicker('files', options)
+}): (request: FilePickRequest) => Promise<readonly string[]> {
+  if (options.platform === 'linux') return apartFromPages(linuxPicker('files', options))
+  // The native dialog is never shared: each ask opens its own.
   if (options.platform !== 'darwin') return nativeFor(options)
   const run = options.run ?? spawnRunner
   const timeoutMs = options.timeoutMs ?? FOLDER_PICK_TIMEOUT_MS
   let open: Promise<readonly string[]> | undefined
-  return (request) => {
+  return apartFromPages((request) => {
     if (open) return open
     const home = options.home ?? homedir()
     const start = expandHome(request.startingFolder ?? '~', home)
@@ -380,5 +431,5 @@ export function createFilePicker(options: {
         open = undefined
       })
     return open
-  }
+  })
 }

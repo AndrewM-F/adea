@@ -535,6 +535,36 @@ describe('device workspace scope selection', () => {
 })
 
 describe('cloud membership verifier', () => {
+  test('refuses a redirect instead of sending the session on or trusting its answer', async () => {
+    const reached: string[] = []
+    const other = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(request) {
+        reached.push(new URL(request.url).pathname)
+        return Response.json([{ id: WORKSPACE_A }])
+      },
+    })
+    const cloud = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => Response.redirect(`http://127.0.0.1:${other.port}/api/workspaces`, 307),
+    })
+    try {
+      const verifier = createCloudIdentityVerifier({
+        cloudOrigin: `http://127.0.0.1:${cloud.port}`,
+        shellOrigin: 'http://127.0.0.1:4789',
+      })
+      await expect(verifier.verifySession({ session: SESSION })).rejects.toMatchObject({
+        code: 'runtime_node_unavailable',
+      })
+      expect(reached).toEqual([])
+    } finally {
+      await cloud.stop(true)
+      await other.stop(true)
+    }
+  })
+
   test('presents the guest credential or the desktop session to the workspace listing', async () => {
     const seen: Array<Record<string, string>> = []
     let status = 200

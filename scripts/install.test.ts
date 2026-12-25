@@ -286,6 +286,52 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     expect(() => readFileSync(opened)).toThrow()
   })
 
+  for (const step of ['ditto', 'mv'])
+    test(`a failed ${step} keeps the macOS app that is already installed`, async () => {
+      const tools = join(root, `mac-tools-failing-${step}`)
+      mkdirSync(tools, { recursive: true })
+      const copies = step === 'ditto' ? 1 : 0
+      writeFileSync(join(tools, 'hdiutil'), '#!/bin/sh\nexit 0\n')
+      writeFileSync(join(tools, 'ditto'), `#!/bin/sh\nmkdir -p "$2"\nexit ${copies}\n`)
+      // Only the new copy cannot be moved into place.
+      writeFileSync(
+        join(tools, 'mv'),
+        '#!/bin/sh\ncase "$1" in *.Adea.app.new) exit 1 ;; esac\nexec /bin/mv "$@"\n'
+      )
+      for (const tool of ['hdiutil', 'ditto', 'mv']) chmodSync(join(tools, tool), 0o755)
+      releases = [
+        {
+          ...release('v0.144.1'),
+          assets: [{ name: 'Adea-v0.144.1-macos-arm64.dmg', size: archive.length, sha256: digest }],
+        },
+      ]
+      const target = join(root, `apps-kept-${step}`)
+      mkdirSync(join(target, 'Adea.app'), { recursive: true })
+      writeFileSync(join(target, 'Adea.app', 'kept'), '')
+      const { code, output } = await install(
+        { ADEA_VERSION: 'v0.144.1', ADEA_INSTALL_DIR: target },
+        'arm64',
+        `${tools}:`,
+        'Darwin'
+      )
+      expect(code).toBe(1)
+      expect(output).toContain(`Adea.app ${step === 'ditto' ? 'to' : 'in'} ${target}`)
+      expect(readdirSync(target)).toEqual(['Adea.app'])
+      expect(readdirSync(join(target, 'Adea.app'))).toEqual(['kept'])
+    })
+
+  test('an https release may only be redirected to https', async () => {
+    const tools = join(root, 'curl-tools')
+    const calls = join(root, 'curl-calls')
+    mkdirSync(tools, { recursive: true })
+    writeFileSync(join(tools, 'curl'), `#!/bin/sh\necho "$*" >> "${calls}"\nprintf 404\n`)
+    chmodSync(join(tools, 'curl'), 0o755)
+    await install({ ADEA_RELEASE_URL: 'https://releases.invalid' }, 'x86_64', `${tools}:`)
+    const lines = readFileSync(calls, 'utf8').trim().split('\n')
+    expect(lines.length).toBeGreaterThan(0)
+    for (const line of lines) expect(line).toContain('--proto-redir =https ')
+  })
+
   test('refuses a profile the app would refuse, or off macOS', async () => {
     releases = [release('v0.111.0')]
     for (const [profile, message] of [

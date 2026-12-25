@@ -95,3 +95,33 @@ test('picking a mention rewrites the field', async () => {
   expect(view.field.value).toBe('Ask @Research Agent ')
   expect(view.draft()).toBe('Ask @Research Agent ')
 })
+
+test('a second mention on the same line is offered, and picking it keeps the first', async () => {
+  const view = mount()
+  view.type('@Research Agent and @Res')
+  await until(() => suggestion() !== undefined, 'the menu for the second mention')
+  suggestion()!.click()
+  await until(() => view.draft() === '@Research Agent and @Research Agent ', 'both mentions')
+})
+
+test('Escape closes the mention menu, and only that, until another mention is started', async () => {
+  const view = mount()
+  const escape = () => {
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    view.field.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  view.type('@Res')
+  await until(() => suggestion() !== undefined, 'the mention menu')
+  // Taken here, so the thread behind the composer does not close as well.
+  expect(escape()).toBe(true)
+  await until(() => suggestion() === undefined, 'the menu to close')
+  expect(view.draft()).toBe('@Res')
+  view.type('e')
+  await promisesSettled()
+  expect(suggestion()).toBeUndefined()
+  // With no menu to close the key is left to whatever is behind.
+  expect(escape()).toBe(false)
+  view.type('x @Res')
+  await until(() => suggestion() !== undefined, 'the menu for the next mention')
+})

@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { ChannelSummary, TaskSummary } from '@adea-ai/types'
 import {
+  keptData,
   settledData,
   settledConversationPage,
   useAgentListQuery,
@@ -41,7 +42,11 @@ import {
 } from '@adea-ai/data'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
-import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from './workspace-model'
+import {
+  projectWorkspaceNavigation,
+  reconcileWorkspaceChannelSelection,
+  writeAtCurrentVersion,
+} from './workspace-model'
 import { useWorkspacePersistence } from './use-workspace-persistence'
 import { createClientRequestId } from './request-id'
 import {
@@ -52,12 +57,12 @@ import {
 
 const taskInput = (task: TaskSummary, prefix: string) => command(prefix, task.version)
 
-function command(prefix: string, expectedVersion?: number) {
+function command(prefix: string, expectedVersion?: number, key?: string) {
   const id = createClientRequestId()
   return {
     correlationId: `ui:${prefix}:${id}`,
     expectedVersion,
-    idempotencyKey: `${prefix}:${id}`,
+    idempotencyKey: `${prefix}:${key ?? id}`,
     requestId: id,
   }
 }
@@ -72,7 +77,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   const bootstrap = useWorkspaceBootstrapQuery(client())
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
-  const bootstrapData = () => settledData(bootstrap)
+  const bootstrapData = () => keptData(bootstrap)
   const activeWorkspace = () =>
     bootstrapData()?.workspaces.find(({ id }) => id === selectedWorkspaceId()) ??
     bootstrapData()?.activeWorkspace ??
@@ -95,7 +100,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   const currentSelectionAuthority = (authority: ReturnType<typeof selectionAuthority>) =>
     isWorkspaceSelectionAuthorityCurrent(authority, workspaceId())
   const navigation = createMemo(() =>
-    projectWorkspaceNavigation(settledData(projects) ?? [], channelData() ?? [])
+    projectWorkspaceNavigation(keptData(projects) ?? [], channelData() ?? [])
   )
   const createProject = useCreateProjectMutation(client(), () => workspaceId() ?? '')
   const createDirect = useCreateDirectChannelMutation(client(), () => workspaceId() ?? '')
@@ -210,15 +215,24 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     workspaceStore.getState().setSelectedChannelId(channelId)
   }
 
+  const currentChannel = (channel: ChannelSummary) => () =>
+    client()
+      .getChannel(channel.workspaceId, channel.id)
+      .then((current) => current.channel)
+
   return {
     get activeWorkspace() {
       return activeWorkspace()
     },
     get agents() {
-      return settledData(agents) ?? []
+      return keptData(agents) ?? []
+    },
+    /** The first read of the Agents has not answered yet, retries included. */
+    get agentsLoading() {
+      return agents.isPending
     },
     get artifacts() {
-      return settledData(artifacts) ?? []
+      return keptData(artifacts) ?? []
     },
     agentActions: {
       archive: (agentId: string) => archiveAgent.mutateAsync(agentId).then(() => undefined),
@@ -229,7 +243,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       profile: (
         agentId: string,
         profile: Parameters<typeof changeAgentProfile.mutateAsync>[0]['profile']
-      ) => changeAgentProfile.mutateAsync({ agentId, profile }).then(() => undefined),
+      ) => changeAgentProfile.mutateAsync({ agentId, profile }).then((result) => result.agent),
       presentation: (
         agentId: string,
         presentation: Parameters<typeof updateAgentPresentation.mutateAsync>[0]['presentation']
@@ -244,12 +258,31 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       )
     },
     bootstrap,
+    /** The workspace cannot be shown: its bootstrap failed and no earlier answer is kept. */
+    get bootstrapFailed() {
+      return bootstrap.isError && bootstrapData() === undefined
+    },
     get channels() {
       return channelData() ?? []
     },
     /** Whether the conversation list has loaded for this workspace. */
     get channelsLoaded() {
       return channelData() !== undefined
+    },
+    /** Whether the conversation list is on its first read for this workspace. */
+    get channelsLoading() {
+      return channels.isPending
+    },
+    /**
+     * The conversation list once it has loaded: the shown one, or the read in flight. Nothing when
+     * that read failed or the workspace changed meanwhile.
+     */
+    loadedChannels: async (): Promise<readonly ChannelSummary[] | undefined> => {
+      const shown = channelData()
+      if (shown) return shown
+      const authority = selectionAuthority()
+      const read = await channels.refetch({ cancelRefetch: false })
+      return currentSelectionAuthority(authority) ? settledData(read) : undefined
     },
     client: client(),
     createAgent: (input: Parameters<typeof createAgent.mutateAsync>[0]) =>
@@ -300,34 +333,27 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       return updateProject.isPending
     },
     channelActions: {
-      // A conversation whose row holds an older version (a lead turn moved it on, as a blocked
-      // Octy setup does) is read again and deleted at its current version, instead of failing on
-      // every try until the list happens to refresh.
-      archive: async (channel: ChannelSummary) => {
-        try {
-          await archiveChannel.mutateAsync({
-            channelId: channel.id,
-            expectedVersion: channel.version,
-          })
-        } catch (error) {
-          const id = workspaceId()
-          if (!id || !isVersionConflict(error)) throw error
-          const current = await client().getChannel(id, channel.id)
-          if (current.channel.lifecycleState === 'archived') return
-          await archiveChannel.mutateAsync({
-            channelId: channel.id,
-            expectedVersion: current.channel.version,
-          })
-        }
-      },
+      archive: (channel: ChannelSummary) =>
+        writeAtCurrentVersion(
+          channel,
+          currentChannel(channel),
+          (expectedVersion) =>
+            // Its Undo window can end after a switch: the delete still belongs to its own workspace.
+            channel.workspaceId === workspaceId()
+              ? archiveChannel.mutateAsync({ channelId: channel.id, expectedVersion })
+              : client().archiveChannel(channel.workspaceId, channel.id, expectedVersion),
+          ({ lifecycleState }) => lifecycleState === 'archived'
+        ),
       rename: (channel: ChannelSummary, title: string) =>
-        updateChannel
-          .mutateAsync({
-            channelId: channel.id,
-            expectedVersion: channel.version,
-            update: { title },
-          })
-          .then(() => undefined),
+        writeAtCurrentVersion(channel, currentChannel(channel), (expectedVersion) =>
+          channel.workspaceId === workspaceId()
+            ? updateChannel.mutateAsync({
+                channelId: channel.id,
+                expectedVersion,
+                update: { title },
+              })
+            : client().updateChannel(channel.workspaceId, channel.id, { title }, expectedVersion)
+        ),
     },
     get channelBusy() {
       return updateChannel.isPending || archiveChannel.isPending
@@ -339,7 +365,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       return opened && opened.workspaceId === workspaceId() ? opened.channelId : null
     },
     get readState() {
-      return settledData(readState)?.readState ?? []
+      return keptData(readState)?.readState ?? []
     },
     readStateActions: {
       markAllRead: () => markAllRead.mutateAsync().then(() => undefined),
@@ -356,12 +382,14 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     /**
      * A fresh topic with the same Agent. Each call commits a distinct
      * conversation; only a retry of this call (same request id) deduplicates.
-     * Resolves with the selected conversation, or nothing when the workspace
-     * changed while it was created.
+     * Resolves with the conversation, or nothing when the workspace changed while
+     * it was created. It is selected unless `open`, read once it exists, says the
+     * person has gone elsewhere meanwhile.
      */
     startAgentTopic: async (
       agentId: string,
-      topic: Readonly<{ requestId: string; title: string; projectId?: string }>
+      topic: Readonly<{ requestId: string; title: string; projectId?: string }>,
+      open: () => boolean = () => true
     ) => {
       const authority = selectionAuthority()
       const result = await createDirectTopic.mutateAsync({
@@ -371,7 +399,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
         title: topic.title,
       })
       if (!currentSelectionAuthority(authority)) return undefined
-      selectChannel(result.channel.id)
+      if (open()) selectChannel(result.channel.id)
       return result.channel
     },
     /**
@@ -401,7 +429,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       return persistenceReady()
     },
     get projects() {
-      return settledData(projects) ?? []
+      return keptData(projects) ?? []
     },
     selectChannel,
     selectWorkspace,
@@ -420,9 +448,15 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
           kind?: TaskSummary['kind']
           objective: string
           priority: TaskSummary['priority']
+          projectId?: string
           title: string
-        }>
-      ) => taskMutation(createTask, { command: command('create-task'), task }),
+        }>,
+        requestKey: string
+      ) =>
+        taskMutation(createTask, {
+          command: command('create-task', undefined, requestKey),
+          task,
+        }),
       update: (
         task: TaskSummary,
         update: Readonly<{
@@ -491,22 +525,16 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       ].some(({ isPending }) => isPending)
     },
     get tasks() {
-      return settledData(tasks) ?? []
+      return keptData(tasks) ?? []
     },
     get tasksLoaded() {
       return tasks.isSuccess
     },
     refreshTasks: () => void tasks.refetch(),
+    refreshChannels: () => void channels.refetch(),
     get workspaceId() {
       return workspaceId()
     },
     workspaceQueries: [projects, channels, agents, tasks, artifacts, readState],
   }
-}
-
-/** A write refused because the record changed since it was read (409 or 412). */
-function isVersionConflict(error: unknown): boolean {
-  const status =
-    typeof error === 'object' && error !== null ? (error as { status?: unknown }).status : undefined
-  return status === 409 || status === 412
 }

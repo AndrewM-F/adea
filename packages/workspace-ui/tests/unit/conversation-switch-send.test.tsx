@@ -131,8 +131,11 @@ function mount(
     ...overrides,
   }
   const [shown, setShown] = createSignal(channels[0]!)
-  const { setDraft } = workspaceStore.getState()
-  for (const { id } of channels) setDraft(id, '')
+  const { changeDraftAttachments, setDraft } = workspaceStore.getState()
+  for (const { id } of channels) {
+    setDraft(id, '')
+    changeDraftAttachments(id, () => [])
+  }
   const draftOf = (channelId: string) => workspaceStore.getState().drafts[channelId] ?? ''
   const Surface = () => {
     const drafts = useWorkspaceState((state) => state.drafts)
@@ -398,9 +401,13 @@ test('a follow-up the run took is never also a turn of its own when only its pos
   }
   let reads = 0
   let steers = 0
+  let endRead = false
   const host = mount([channelOf('c-lead', lead.id)], {
     getChannelLeadTurn: async () => ({ leadTurn: turn }),
-    getLeadTurnStatus: async () => ({ leadTurn: turn }),
+    getLeadTurnStatus: async () => {
+      if (turn.state === 'completed') endRead = true
+      return { leadTurn: turn }
+    },
     getLeadTurnProgress: async () => {
       reads += 1
       return { events: [], nextSequence: 0, leadTurn: turn }
@@ -423,7 +430,7 @@ test('a follow-up the run took is never also a turn of its own when only its pos
   // The run ends, with the follow-up answered, before the person sends again.
   turn = { ...turn, state: 'completed' }
   button('Refresh status')!.click()
-  await until(() => reads === 2)
+  await until(() => endRead)
   await settle()
   enter()
   await until(() => host.posts.length === 2)
@@ -432,6 +439,10 @@ test('a follow-up the run took is never also a turn of its own when only its pos
   expect(host.posts[1]!.body).not.toHaveProperty('leadTurn')
 })
 
+const reply = () =>
+  document
+    .querySelector('[data-conventional-thread] form')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
 const errors = () => recordedToasts.filter(({ tone }) => tone === 'error')
 
 test('a send that fails after its conversation was left says so, and names it', async () => {
@@ -447,6 +458,31 @@ test('a send that fails after its conversation was left says so, and names it', 
     { tone: 'error', title: 'Not sent. Your draft is kept.', description: 'c-one' },
   ])
   expect(host.draftOf('c-one')).toBe('For the first')
+})
+
+test('a reply that fails after its thread closed says so, and names the conversation', async () => {
+  const host = mount([channelOf('c-one')])
+  await until(() => document.querySelector('[data-message-id="m-c-one"]') !== null)
+  await host.openThread('m-c-one')
+  await host.type('thread:m-c-one', 'Agreed')
+  reply()
+  await until(() => host.posts.length === 1)
+  await host.openThread(null)
+  host.answers[0]!.lose()
+  await settle()
+  expect(errors()).toEqual([
+    { tone: 'error', title: 'Not sent. Your draft is kept.', description: 'c-one' },
+  ])
+  expect(host.draftOf('thread:m-c-one')).toBe('Agreed')
+
+  // In the thread still open, the composer says it, once.
+  clearRecordedToasts()
+  await host.openThread('m-c-one')
+  reply()
+  await until(() => host.posts.length === 2)
+  host.answers[1]!.lose()
+  await settle()
+  expect(errors()).toEqual([{ tone: 'error', title: 'Not sent. Your draft is kept.' }])
 })
 
 test('a send that fails after the view closed says so', async () => {
@@ -473,7 +509,7 @@ test('a send that fails in the conversation still shown says so once', async () 
   expect(errors()).toEqual([{ tone: 'error', title: 'Not sent. Your draft is kept.' }])
 })
 
-test('a send left before its model was settled is not sent, and says so', async () => {
+test('a send left before its model was settled still goes, to its own conversation', async () => {
   const defaults = Promise.withResolvers<unknown>()
   const host = mount([channelOf('c-lead', lead.id), channelOf('c-two')], {
     listModelConnections: async () => ({ connections: [] }),
@@ -484,12 +520,12 @@ test('a send left before its model was settled is not sent, and says so', async 
   enter()
   await settle()
   await host.open(1)
-  expect(errors()).toEqual([])
-  defaults.resolve({ availability: 'unavailable' })
-  await until(() => errors().length > 0)
   expect(host.posts).toEqual([])
-  expect(errors()).toEqual([
-    { tone: 'error', title: 'Not sent. Your draft is kept.', description: 'Octy' },
-  ])
-  expect(host.draftOf('c-lead')).toBe('Plan the launch')
+  defaults.resolve({ availability: 'unavailable' })
+  await until(() => host.posts.length === 1)
+  expect(host.posts[0]).toMatchObject({ channelId: 'c-lead', body: { leadTurn: true } })
+  host.answers[0]!.ack()
+  await settle()
+  expect(errors()).toEqual([])
+  expect(host.draftOf('c-lead')).toBe('')
 })

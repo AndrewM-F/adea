@@ -10,7 +10,7 @@ import {
   WorkspaceRouteUnavailable,
 } from './effect/error-catalogue'
 import type { RequestServices } from './effect/services'
-import { invalidTaskRequest, isUuid, readTaskCommand } from './task-request'
+import { admitTaskWriteRoute, invalidTaskRequest, isUuid, readTaskCommand } from './task-request'
 import { admitWorkspaceRoute, workspaceRouteCommandStep } from './effect/workspace-route'
 import { workspaceJsonResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
@@ -28,7 +28,8 @@ export function taskDetailProgram(
       if (!isUuid(taskId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const database = yield* RequestDatabase
       const task = yield* database.use((db) =>
-        getTaskForUser(db, workspaceId, taskId, resolution.principal)
+        // An archived task still answers, so a board that had it open can say what happened.
+        getTaskForUser(db, workspaceId, taskId, resolution.principal, { includeArchived: true })
       )
       if (!task) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       return workspaceJsonResponse({ task }, resolution, request, {
@@ -46,8 +47,8 @@ export function taskUpdateProgram(
     Effect.gen(function* () {
       const { taskId, workspaceId } = yield* Effect.promise(async () => params)
       const database = yield* RequestDatabase
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const command = readTaskCommand(request, true)
+      const { projectEditorOnly, resolution } = yield* admitTaskWriteRoute(request, workspaceId)
+      const command = readTaskCommand(request, true, projectEditorOnly)
       const body = yield* Effect.tryPromise({
         try: () => readJsonRequest(request),
         catch: () => new WorkspaceRouteInvalidRequest(),

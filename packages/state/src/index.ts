@@ -44,6 +44,11 @@ export type WorkspaceState = {
   sidebarGroupBy: Readonly<Record<string, SidebarGroupBy>>
   devFocusMode: boolean
   drafts: Readonly<Record<string, string>>
+  /**
+   * What is attached to each conversation's draft, by artifact id. It leaves with the drafts when
+   * the workspace or the person changes, but is never persisted.
+   */
+  draftAttachments: Readonly<Record<string, readonly string[]>>
   /** Transient invalidation markers; never persisted or interpreted as authorization. */
   conversationAudienceEpochs: Readonly<Record<string, number>>
   invalidateConversationAudience: (workspaceId: string) => void
@@ -67,6 +72,10 @@ export type WorkspaceState = {
   setActiveSurface: (surface: WorkspaceState['activeSurface']) => void
   setNewConversationOpen: (open: boolean) => void
   setDraft: (channelId: string, value: string) => void
+  changeDraftAttachments: (
+    channelId: string,
+    change: (artifactIds: readonly string[]) => readonly string[]
+  ) => void
   setMobileSidebarOpen: (open: boolean) => void
   setGlobalPanel: (panel: WorkspaceState['globalPanel']) => void
   toggleProjectCollapsed: (projectId: string) => void
@@ -130,6 +139,7 @@ function initialState(): WorkspaceState {
     sidebarGroupBy: {},
     devFocusMode: false,
     drafts: {},
+    draftAttachments: {},
     conversationAudienceEpochs: {},
     invalidateConversationAudience: (workspaceId) =>
       // One write, so a reader never sees the new epoch beside the replaced
@@ -158,6 +168,7 @@ function initialState(): WorkspaceState {
         collapsedProjectIds: [],
         devFocusMode: false,
         drafts: {},
+        draftAttachments: {},
         globalPanel: null,
         selectedAgentId: null,
         selectedChannelId: null,
@@ -204,6 +215,11 @@ function initialState(): WorkspaceState {
     setDraft: (channelId, value) =>
       setStore((draft) => {
         ;(draft.drafts as Record<string, string>)[channelId] = value
+      }),
+    changeDraftAttachments: (channelId, change) =>
+      setStore((draft) => {
+        const attachments = draft.draftAttachments as Record<string, readonly string[]>
+        attachments[channelId] = change([...(attachments[channelId] ?? [])])
       }),
     setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
     setGlobalPanel: (globalPanel) => set({ globalPanel }),
@@ -303,7 +319,10 @@ export const workspaceStore = {
   ): void {
     const { drafts, sidebarGroupBy, ...rest } = next
     setStore((draft) => {
-      if (drafts !== undefined) reconcile(drafts, null)(draft.drafts)
+      if (drafts !== undefined) {
+        reconcile(drafts, null)(draft.drafts)
+        draft.draftAttachments = {}
+      }
       if (sidebarGroupBy !== undefined) reconcile(sidebarGroupBy, null)(draft.sidebarGroupBy)
       Object.assign(draft, rest)
     })

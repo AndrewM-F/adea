@@ -1620,6 +1620,38 @@ describe('Pi device manager', () => {
     }
   })
 
+  test('the pairing retried on its own waits for a turn that runs on the device-local host', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    let online = false
+    let turnRuns = true
+    const { instance, relayInputs, stopped } = manager({
+      credentialStore: store,
+      hostedPairingRetryMs: 5,
+      turnUnderWay: (runtimeNodeRefId) =>
+        turnRuns && runtimeNodeRefId === instance.localHost()?.pairing.runtimeNodeRefId,
+      fetchImpl: (async (url: string) => {
+        if (!online) throw new TypeError('offline')
+        return pairingFetch(url)
+      }) as unknown as typeof fetch,
+    })
+    try {
+      expect(await instance.reconcile()).toBe('running')
+      online = true
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      // Replacing the host now would end the turn, and nothing asked for that.
+      expect(stopped).toEqual([])
+      expect(relayInputs).toHaveLength(0)
+      turnRuns = false
+      for (let wait = 0; wait < 100 && relayInputs.length === 0; wait += 1)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(relayInputs).toHaveLength(1)
+      expect(instance.relayAdmission()).toBe('paired')
+    } finally {
+      await instance.stop()
+    }
+  })
+
   test('says why it serves locally, and when it joined the signed-in workspace', async () => {
     // The shell writes these to its log: a relaunch that kept the sign-in but never joined the
     // workspace left nothing there to tell "no workspace selected" from "never tried".

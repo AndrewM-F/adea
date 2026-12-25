@@ -91,3 +91,20 @@ test('disposed composer cannot clear another topic or overwrite its retained dra
   await page.getByRole('button', { name: 'Switch topic', exact: true }).click()
   await expect(composer).toHaveValue('Pending first draft')
 })
+
+test('the next message can be typed straight after a send, without clicking the field again', async ({
+  page,
+}) => {
+  await page.goto(url)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.fill('First message')
+  await composer.press('Enter')
+  await expect(composer).toBeDisabled()
+  // Answers the send without a click, so the focus is only ever the composer's own doing.
+  await page
+    .getByRole('button', { name: 'Resolve send', exact: true })
+    .evaluate((button: HTMLButtonElement) => button.click())
+  await expect(composer).toBeFocused()
+  await page.keyboard.type('Second message')
+  await expect(composer).toHaveValue('Second message')
+})

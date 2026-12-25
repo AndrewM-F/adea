@@ -7,9 +7,11 @@ import { isServer } from '@solidjs/web'
 type Subscription = { workspaceId: string; stops: number }
 const storages: unknown[] = []
 const selves: Array<string | undefined> = []
-type Diagnose = (diagnostic: { event: string }) => void
+type Diagnose = (diagnostic: { event: string; reason?: string }) => void
 const diagnose = new Map<string, Diagnose>()
 const subscriptions: Subscription[] = []
+const refreshed: string[] = []
+const reconnects: string[] = []
 mock.module('@adea-ai/state', () => ({ workspaceStore: {} }))
 mock.module('@tanstack/solid-query', () => ({
   QueryClient: () => ({}),
@@ -17,6 +19,9 @@ mock.module('@tanstack/solid-query', () => ({
   useQueryClient: () => ({}),
 }))
 mock.module('../../src/events', () => ({
+  refreshLocalConversation: async (_client: unknown, workspaceId: string, channelId: string) => {
+    refreshed.push(`${workspaceId}/${channelId}`)
+  },
   createWorkspaceEventSubscription: (options: {
     workspaceId: string
     onDiagnostic?: Diagnose
@@ -28,11 +33,16 @@ mock.module('../../src/events', () => ({
     selves.push(options.selfUserId?.())
     const subscription = { workspaceId: options.workspaceId, stops: 0 }
     subscriptions.push(subscription)
-    return { stop: () => subscription.stops++ }
+    return {
+      reconnect: () => void reconnects.push(options.workspaceId),
+      stop: () => subscription.stops++,
+    }
   },
 }))
 
-const { useWorkspaceEventStream, workspaceEventStreamStatus } = await import('../../src/provider')
+const { useLocalConversationChanges, useWorkspaceEventStream, workspaceEventStreamStatus } =
+  await import('../../src/provider')
+const { retryWorkspaceEventStream } = await import('../../src/event-stream-status')
 beforeEach(() => {
   expect(isServer).toBe(false)
   subscriptions.length = 0
@@ -221,4 +231,95 @@ test('the stream status follows connect and drop, and clears when the stream sto
   flush()
   expect(workspaceEventStreamStatus('status')).toBeUndefined()
   expect(workspaceEventStreamStatus(undefined)).toBeUndefined()
+})
+
+test('a stream that stopped for good says so, and a retry connects it again', () => {
+  const cleanup = createRoot((dispose) => {
+    useWorkspaceEventStream({ workspaceId: 'refused', url: '/events' })
+    return dispose
+  })
+  flush()
+  const report = diagnose.get('refused')!
+  try {
+    report({ event: 'connected' })
+    // A live stream is left alone.
+    retryWorkspaceEventStream('refused')
+    expect(reconnects).toEqual([])
+    report({ event: 'stopped', reason: 'session-revoked' })
+    report({ event: 'disconnected', reason: 'stopped' })
+    flush()
+    expect(workspaceEventStreamStatus('refused')).toBe('stopped')
+    retryWorkspaceEventStream('refused')
+    expect(reconnects).toEqual(['refused'])
+    report({ event: 'connected' })
+    flush()
+    expect(workspaceEventStreamStatus('refused')).toBe('live')
+  } finally {
+    cleanup()
+    flush()
+  }
+  retryWorkspaceEventStream('refused')
+  expect(reconnects).toEqual(['refused'])
+})
+
+test('a stream paused because nobody is there does not read as reconnecting', () => {
+  const cleanup = createRoot((dispose) => {
+    useWorkspaceEventStream({ workspaceId: 'paused', url: '/events' })
+    return dispose
+  })
+  flush()
+  const report = diagnose.get('paused')!
+  try {
+    report({ event: 'connected' })
+    report({ event: 'disconnected', reason: 'paused' })
+    flush()
+    expect(workspaceEventStreamStatus('paused')).toBe('live')
+    // Back at the window, a connection that then fails is a real drop.
+    report({ event: 'disconnected' })
+    flush()
+    expect(workspaceEventStreamStatus('paused')).toBe('reconnecting')
+  } finally {
+    cleanup()
+    flush()
+  }
+})
+
+const changePort = () => {
+  const listeners = new Set<(channelId: string) => void>()
+  return {
+    listeners,
+    onConversationChanged: (listener: (channelId: string) => void) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  }
+}
+
+test("this machine's conversations refresh when an agent's message lands, on its current port only", () => {
+  const routes: ((workspaceId: string) => void)[] = []
+  const first = changePort()
+  const second = changePort()
+  let current: ReturnType<typeof changePort> | undefined = first
+  const client = {
+    localAgentPort: () => current,
+    onLocalAgentChange: (listener: (workspaceId: string) => void) => {
+      routes.push(listener)
+      return () => {}
+    },
+  }
+  const cleanup = createRoot((dispose) => {
+    useLocalConversationChanges(client as never, () => 'home')
+    return dispose
+  })
+  flush()
+  for (const listener of first.listeners) listener('c1')
+  expect(refreshed).toEqual(['home/c1'])
+  current = second
+  for (const route of routes) route('home')
+  expect(first.listeners.size).toBe(0)
+  for (const listener of second.listeners) listener('c2')
+  expect(refreshed).toEqual(['home/c1', 'home/c2'])
+  cleanup()
+  flush()
+  expect(second.listeners.size).toBe(0)
 })

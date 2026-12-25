@@ -20,6 +20,7 @@ import type {
   SkillPreviewSkill,
 } from '../../../../../../packages/types/src/dev-runtime'
 
+import { gitExecutable } from '../worktrees/git-run'
 import type { SkillFile } from './digest'
 import { skillDigest } from './digest'
 import { SkillError } from './errors'
@@ -89,7 +90,7 @@ export function gitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv 
 const runGit: RunGit = (args, signal, options) =>
   new Promise((resolve, reject) => {
     execFile(
-      'git',
+      gitExecutable(),
       [...args],
       {
         timeout: options?.timeoutMs ?? GIT_TIMEOUT_MS,

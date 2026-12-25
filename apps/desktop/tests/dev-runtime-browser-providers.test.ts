@@ -167,6 +167,24 @@ describe('browser providers', () => {
     })
   })
 
+  test('closing a lane lets go of its diagnostics', async () => {
+    const { providers, diagnosticsMap, diagnosticsFor } = harness()
+    for (let opened = 0; opened < 5; opened += 1) {
+      const lane = (await providers['dev.browser.laneCreate']!(
+        command('dev.browser.laneCreate', { runtimeSessionId: sessionId, kind: 'task_owned' })
+      )) as { id: string; generation: number }
+      diagnosticsFor(lane.id).console('info', 'page output')
+      expect(diagnosticsMap.size).toBe(1)
+      await providers['dev.browser.laneClose']!(
+        command('dev.browser.laneClose', {
+          browserLaneId: lane.id,
+          expectedGeneration: lane.generation,
+        })
+      )
+      expect(diagnosticsMap.size).toBe(0)
+    }
+  })
+
   test('navigation runs the SSRF policy and records refusals as policy diagnostics', async () => {
     const { providers, lanes, diagnosticsMap } = harness()
     const lane = (await providers['dev.browser.laneCreate']!(

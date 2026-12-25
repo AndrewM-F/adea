@@ -382,6 +382,43 @@ describe('approved bootstrap', () => {
 })
 
 describe('lease lifecycle', () => {
+  test('leases that ended over a week ago make way for new ones', () => {
+    const dir = scratch()
+    let now = Date.now()
+    const store = createLeaseStore({ dataDir: dir, clock: () => new Date(now) })
+    const acquire = (worktreeId: string, ttlSeconds?: number) =>
+      store.acquire({
+        scope,
+        worktreeId,
+        worktreeGeneration: 1,
+        ownerKind: 'terminal',
+        ownerId: 'terminal:startup',
+        ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
+      })
+    const released = acquire('wt-released')
+    store.release({ scope, worktreeId: 'wt-released', leaseId: released.id })
+    const stored = () =>
+      JSON.parse(readFileSync(join(dir, 'dev-runtime', 'worktrees', 'leases.json'), 'utf8'))
+        .records as { worktreeId: string }[]
+    // One new worktree a day.
+    for (let day = 1; day <= 60; day += 1) {
+      now += 24 * 60 * 60_000
+      acquire(`wt-${day}`)
+    }
+    expect(stored().length).toBeLessThanOrEqual(9)
+    expect(stored().some((lease) => lease.worktreeId === 'wt-released')).toBe(false)
+    expect(store.list('wt-59')[0]!.effectiveState).toBe('expired')
+    // A lease that has not ended is never dropped, however quiet its owner.
+    const held = acquire('wt-held', 86_400)
+    now += 23 * 60 * 60_000
+    acquire('wt-other')
+    expect(store.list('wt-held')[0]).toMatchObject({
+      effectiveState: 'suspect',
+      lease: { id: held.id },
+    })
+    expect(store.hasLiveLeases('wt-held')).toBe(true)
+  })
+
   test('heartbeat, suspect, expiry, release, and the destructive gate', () => {
     const dir = scratch()
     try {

@@ -12,6 +12,7 @@ import { harnessEffortLevels } from '../../../packages/types/src/harness-launch-
 import { createClaudeStreamDriver } from '../shell/src/dev-runtime/harness/claude-stream-driver'
 import {
   checkLaunchOptions,
+  harnessInitialPromptArgs,
   harnessLaunchArgs,
   harnessTerminalFullscreenDefaults,
 } from '../shell/src/dev-runtime/harness/launch-options'
@@ -69,6 +70,34 @@ describe('harness launch flags', () => {
       expect(checkLaunchOptions('claude-code', { modelId })).toMatchObject({ ok: false })
     for (const modelId of ['sonnet', 'claude-opus-4-1', 'openai/gpt-5', 'sonnet:high', 'gpt-5.1@x'])
       expect(checkLaunchOptions('claude-code', { modelId })).toEqual({ ok: true })
+  })
+})
+
+describe('the first prompt on the command line', () => {
+  test('a prompt stays one argument that is no flag, file or command', () => {
+    for (const family of ['claude-code', 'codex', 'pi'])
+      expect(harnessInitialPromptArgs(family, '- one\n- two')).toEqual([' - one\n- two'])
+    expect(harnessInitialPromptArgs('pi', '@notes.md please')).toEqual([' @notes.md please'])
+    expect(harnessInitialPromptArgs('codex', 'resume')).toEqual([' resume'])
+    // A slash command, and an ordinary message, stay as they are.
+    expect(harnessInitialPromptArgs('claude-code', '/init')).toEqual(['/init'])
+    expect(harnessInitialPromptArgs('codex', 'resume the work')).toEqual(['resume the work'])
+    expect(harnessInitialPromptArgs('gemini', '- one')).toEqual(['--prompt-interactive=- one'])
+    expect(harnessInitialPromptArgs('opencode', '- one')).toEqual(['--prompt=- one'])
+    // OpenCode's parser takes off quotes that open and close the value.
+    expect(harnessInitialPromptArgs('opencode', '"one" and\n"two"')).toEqual([
+      '--prompt= "one" and\n"two"',
+    ])
+    expect(harnessInitialPromptArgs('opencode', '"one" and two')).toEqual([
+      '--prompt="one" and two',
+    ])
+  })
+
+  test('a NUL is left out, and a harness that takes no prompt there gets none', () => {
+    expect(harnessInitialPromptArgs('pi', 'one\0 two')).toEqual(['one two'])
+    expect(harnessInitialPromptArgs('pi', '\0')).toBeUndefined()
+    expect(harnessInitialPromptArgs('antigravity', 'one')).toBeUndefined()
+    expect(harnessInitialPromptArgs(undefined, 'one')).toBeUndefined()
   })
 })
 

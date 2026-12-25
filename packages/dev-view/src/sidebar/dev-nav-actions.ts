@@ -106,6 +106,13 @@ export function baseNotUpdatedNote(created: unknown): string | undefined {
     : undefined
 }
 
+/** The one-line note for a worktree kept out of a project whose `.adea` folder is a link. */
+export function projectFolderLinkedNote(created: unknown): string | undefined {
+  return (created as { projectFolderLinked?: unknown } | undefined)?.projectFolderLinked === true
+    ? "This project's .adea folder is a link, so the worktree is in ADEA's own folder."
+    : undefined
+}
+
 /** Best effort: the runtime readies a checkout for this repository's next New session. */
 export function prepareWorktree(
   runtime: Execute,

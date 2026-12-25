@@ -128,6 +128,21 @@ type Attempt = {
 function error(code: DevErrorCode, message: string): never {
   throw { code, retryable: false, message }
 }
+const SEEN_IDS_MAX = 256
+const OPERATIONS_MAX = 1024
+/**
+ * Makes room for one more used message id and one more receipt, oldest first; an id still in the
+ * queue stays. Forgetting a receipt cannot run its request twice: the request names the queue
+ * version it was made for, and the version only rises, so its replay is refused as stale.
+ */
+function forgetOldest(state: State): void {
+  if (state.operations.length >= OPERATIONS_MAX)
+    state.operations = state.operations.slice(1 - OPERATIONS_MAX)
+  while (state.seenIds.length >= SEEN_IDS_MAX) {
+    const oldest = state.seenIds.findIndex((id) => !state.items.some((item) => item.id === id))
+    state.seenIds.splice(oldest, 1)
+  }
+}
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export function createFollowUpQueue(input: {
@@ -240,14 +255,14 @@ export function createFollowUpQueue(input: {
       })
       if (
         !Array.isArray(state.seenIds) ||
-        state.seenIds.length > 256 ||
+        state.seenIds.length > SEEN_IDS_MAX ||
         new Set(state.seenIds).size !== state.seenIds.length ||
         state.seenIds.some((id) => typeof id !== 'string' || id.length < 1 || id.length > 128)
       )
         throw new Error()
       if (
         !Array.isArray(state.operations) ||
-        state.operations.length > 1024 ||
+        state.operations.length > OPERATIONS_MAX ||
         new Set(state.operations.map((op) => op.key)).size !== state.operations.length ||
         state.operations.some(
           (op) =>
@@ -378,8 +393,6 @@ export function createFollowUpQueue(input: {
       }
       if (state.version !== request.expectedVersion)
         error('stale_version', 'follow-up queue version changed')
-      if (state.operations.length >= 1024)
-        error('limit_exceeded', 'follow-up mutation limit reached for this generation')
       if (request.action === 'enqueue') {
         if (!live.runId) error('invalid_state', 'follow-ups require a live harness run')
         if (state.seenIds.includes(request.messageId))
@@ -387,7 +400,6 @@ export function createFollowUpQueue(input: {
         const bytes = new TextEncoder().encode(request.text).byteLength
         if (
           state.items.length >= FOLLOW_UP_QUEUE_MAX_ITEMS ||
-          state.seenIds.length >= 256 ||
           state.items.reduce((sum, item) => sum + item.bytes, 0) + bytes > FOLLOW_UP_QUEUE_MAX_BYTES
         )
           error('limit_exceeded', 'follow-up queue limit reached')
@@ -418,6 +430,7 @@ export function createFollowUpQueue(input: {
           state: 'queued',
           ...(ids ? { attachmentIds: [...ids] } : {}),
         })
+        forgetOldest(state)
         state.seenIds.push(request.messageId)
       } else if (request.action === 'remove') {
         const removed = state.items.find((item) => item.id === request.messageId)
@@ -469,6 +482,7 @@ export function createFollowUpQueue(input: {
         liveFor(request)
         state.items[0] = { ...item, state: 'dispatching' }
         state.lastWindow = { runId: live.runId, version: live.runVersion }
+        forgetOldest(state)
         state.operations.push({ key, digest })
         // Persist the claim before handing text to any transport. A crash here
         // is intentionally ambiguous and never causes a blind retry.
@@ -477,6 +491,7 @@ export function createFollowUpQueue(input: {
       }
       fence()
       liveFor(request)
+      forgetOldest(state)
       state.operations.push({ key, digest })
       publish(state, request.action)
       return view(state, live)

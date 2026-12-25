@@ -116,3 +116,45 @@ test('a refusal that is not auth or network is shown at once', async () => {
   expect(query.refetch).not.toHaveBeenCalled()
   dispose()
 })
+
+test('a refusal of every read at once recovers all of them, not only the first', async () => {
+  const queries = [fakeQuery(), fakeQuery(), fakeQuery()]
+  const { recovering, dispose } = createRoot((disposeRoot) => ({
+    recovering: createWorkspaceReadRecovery(() => queries.map(({ read }) => read), [5, 5]),
+    dispose: disposeRoot,
+  }))
+  for (const query of queries) query.fail(new ApiClientError('expired', 401))
+  flush()
+  expect(recovering()).toBe(true)
+  await wait(20)
+  // The session is back: each re-read loads.
+  for (const query of queries) if (query.refetch.mock.calls.length > 0) query.succeed()
+  flush()
+  await wait(20)
+  for (const query of queries) expect(query.refetch).toHaveBeenCalledTimes(1)
+  for (const query of queries) query.succeed()
+  flush()
+  expect(recovering()).toBe(false)
+  dispose()
+})
+
+test('a lasting refusal of every read is shown once the budget is spent', async () => {
+  const queries = [fakeQuery(), fakeQuery(), fakeQuery()]
+  const { recovering, dispose } = createRoot((disposeRoot) => ({
+    recovering: createWorkspaceReadRecovery(() => queries.map(({ read }) => read), [5, 5]),
+    dispose: disposeRoot,
+  }))
+  for (const query of queries) query.fail(new ApiClientError('forbidden', 403))
+  flush()
+  expect(recovering()).toBe(true)
+  // Every re-read is refused again, as it is once the person has lost the workspace.
+  for (let round = 0; round < 12; round += 1) {
+    await wait(10)
+    for (const query of queries)
+      if (!query.read.isLoadingError) query.fail(new ApiClientError('forbidden', 403))
+    flush()
+  }
+  expect(recovering()).toBe(false)
+  for (const query of queries) expect(query.refetch).toHaveBeenCalledTimes(2)
+  dispose()
+})

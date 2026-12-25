@@ -53,7 +53,13 @@ export const workspaceSummary = obj(
     updatedAt: str,
     version: num,
   },
-  { canDelete: bool, canArchive: bool, isPersonal: bool, deletionPending: bool }
+  {
+    canDelete: bool,
+    canArchive: bool,
+    tasksReadOnly: bool,
+    isPersonal: bool,
+    deletionPending: bool,
+  }
 )
 
 // packages/types: principal refs
@@ -106,20 +112,23 @@ export const agentSummary = obj(
 )
 
 // packages/types: ProjectSummary
-export const projectSummary = obj({
-  accent: nullable(accent),
-  createdAt: str,
-  iconKey: str,
-  id: str,
-  lifecycleState: oneOf(['active', 'archived']),
-  name: str,
-  sortOrder: num,
-  sourceKind: oneOf(['none', 'repository']),
-  updatedAt: str,
-  version: num,
-  visibility: oneOf(['workspace', 'members']),
-  workspaceId: str,
-})
+export const projectSummary = obj(
+  {
+    accent: nullable(accent),
+    createdAt: str,
+    iconKey: str,
+    id: str,
+    lifecycleState: oneOf(['active', 'archived']),
+    name: str,
+    sortOrder: num,
+    sourceKind: oneOf(['none', 'repository']),
+    updatedAt: str,
+    version: num,
+    visibility: oneOf(['workspace', 'members']),
+    workspaceId: str,
+  },
+  { tasksReadOnly: bool }
+)
 
 // packages/types: WorkspaceMemberSummary (other members' view; no email, no credentials)
 export const workspaceMemberSummary = obj({
@@ -172,6 +181,7 @@ export const taskSummary = obj(
     objective: str,
     objectiveContentRefId: str,
     projectId: str,
+    readOnly: bool,
   }
 )
 

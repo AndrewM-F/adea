@@ -178,3 +178,132 @@ test('the running count reads in the singular for one turn', () => {
     'Next turn in 3 chats. 2 running turns keep their settings.'
   )
 })
+
+/** A service over one saved view whose reads, previews and saves a test can hold or refuse. */
+function profileService(patch: Partial<Parameters<typeof AgentProfileSection>[0]['service']> = {}) {
+  let current = viewAt(1, null)
+  return {
+    read: async () => current,
+    preview: async (_agentId: string, draft: ApiAgentProfileDraft) => ({
+      revision: current.revision,
+      settings: { ...current.settings, instructions: draft.instructions },
+      effective: { ...current.effective, instructions: draft.instructions },
+      affected: current.affected,
+      previewDigest: `digest-${draft.instructions}`,
+    }),
+    save: async (_agentId: string, input: ApiAgentProfileSaveInput) =>
+      (current = viewAt(current.revision + 1, input.draft.instructions)),
+    ...patch,
+  }
+}
+function mountSection(service: ReturnType<typeof profileService>) {
+  const host = document.createElement('div')
+  document.body.append(host)
+  mounted.push(render(() => <AgentProfileSection agent={agent} service={service} />, host))
+  const field = () => host.querySelector<HTMLTextAreaElement>('textarea:not([aria-hidden])')
+  const type = (text: string) => {
+    field()!.value = text
+    field()!.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  return { host, field, type }
+}
+
+test('instructions typed while a save is in flight are kept', async () => {
+  const inner = profileService()
+  let answer!: () => void
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  let saves = 0
+  const view = mountSection({
+    ...inner,
+    save: async (agentId, input) => {
+      if (++saves === 1) await held
+      return inner.save(agentId, input)
+    },
+  })
+  await until(() => view.field() !== null, 'loaded')
+  view.type('Cite')
+  await until(() => button('Save profile')?.disabled === false, 'previewed')
+  button('Save profile')!.click()
+  await until(() => saves === 1, 'saving')
+  view.type('Cite sources.')
+  answer()
+  await until(() => recordedTitles().includes("Ada's profile was saved"), 'saved')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(view.field()!.value).toBe('Cite sources.')
+  // What was typed since is unsaved, and saves next over the new revision.
+  await until(() => button('Save profile')?.disabled === false, 'previewed again')
+  button('Save profile')!.click()
+  await until(() => button('Save profile') === undefined, 'saved again')
+  expect(view.field()!.value).toBe('Cite sources.')
+})
+
+test('a profile that could not be read offers another try', async () => {
+  let refuse = true
+  const inner = profileService()
+  const view = mountSection({
+    ...inner,
+    read: async () => {
+      if (refuse) throw new Error('offline')
+      return inner.read()
+    },
+  })
+  await until(() => button('Try again') !== undefined, 'the retry')
+  expect(view.host.querySelector('[aria-label="Loading profile"]')).toBeNull()
+  refuse = false
+  button('Try again')!.click()
+  await until(() => view.field() !== null, 'loaded')
+})
+
+test('a preview that failed can be run again, so the draft can still be saved', async () => {
+  let refuse = true
+  const inner = profileService()
+  const view = mountSection({
+    ...inner,
+    preview: async (agentId, draft) => {
+      if (refuse) throw new Error('offline')
+      return inner.preview(agentId, draft)
+    },
+  })
+  await until(() => view.field() !== null, 'loaded')
+  view.type('Cite sources.')
+  await until(() => button('Try again') !== undefined, 'the retry')
+  expect(view.host.querySelector('[aria-label="Checking these settings"]')).toBeNull()
+  refuse = false
+  button('Try again')!.click()
+  await until(() => button('Save profile')?.disabled === false, 'previewed')
+  expect(view.field()!.value).toBe('Cite sources.')
+})
+
+test('a skill that was uninstalled can still be turned off', async () => {
+  const view = viewAt(3, null)
+  const removed = { id: 's-old', name: 'Old skill', digest: 'digest-old' }
+  const drafts: ApiAgentProfileDraft[] = []
+  const service = {
+    read: async () => ({
+      ...view,
+      settings: { ...view.settings, skills: [...view.settings.skills, removed] },
+      effective: {
+        ...view.effective,
+        skills: [...view.effective.skills, { ...removed, state: 'missing' as const }],
+      },
+    }),
+    preview: async (_agentId: string, draft: ApiAgentProfileDraft) => {
+      drafts.push(draft)
+      throw new Error('not needed')
+    },
+    save: async () => view,
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  mounted.push(render(() => <AgentProfileSection agent={agent} service={service} />, host))
+  await until(() => button('Manage') !== undefined, 'the skills')
+  button('Manage')!.click()
+  const toggle = () => host.querySelector<HTMLInputElement>('[aria-label="Old skill on for Ada"]')
+  await until(() => toggle() !== null, 'its switch')
+  expect(host.textContent).toContain('Not installed')
+  toggle()!.click()
+  await until(() => drafts.length === 1, 'the preview')
+  expect(drafts[0]!.skillIds).toEqual(['s-review'])
+  // Still listed, so it can be put back before the save.
+  expect(toggle()).not.toBeNull()
+})

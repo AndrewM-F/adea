@@ -28,7 +28,10 @@ const channel = (id: string): ChannelSummary => ({
   isPrimaryProjectChannel: false,
 })
 
-function mount(initialChannels: readonly ChannelSummary[]) {
+function mount(
+  initialChannels: readonly ChannelSummary[],
+  overrides: Partial<Record<keyof AgentHqApiClient, unknown>> = {}
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: Infinity } },
   })
@@ -54,6 +57,7 @@ function mount(initialChannels: readonly ChannelSummary[]) {
       new Promise((resolve) => {
         complete = resolve
       }),
+    ...overrides,
   } as unknown as AgentHqApiClient
   const workspace = { id: workspaceId }
   client.setQueryData(workspaceQueryKeys.bootstrap, {
@@ -271,6 +275,108 @@ if (isServer) {
       await pending
       await tick()
       expect(workspaceStore.getState().selectedChannelId).toBeNull()
+    } finally {
+      mounted.close()
+    }
+  })
+
+  test('a delete or rename sent after a workspace switch goes to the conversation’s own workspace', async () => {
+    const sent: string[] = []
+    const record = (verb: string) => async (workspace: string, id: string) => {
+      sent.push(`${verb} ${workspace}/${id}`)
+      return { channel: channel(id) }
+    }
+    const mounted = mount([channel('topic')], {
+      archiveChannel: record('archive'),
+      updateChannel: record('rename'),
+    })
+    try {
+      await tick()
+      await tick()
+      const topic = mounted.controller.channels[0]!
+      mounted.controller.selectWorkspace('other')
+      await tick()
+      await mounted.controller.channelActions.archive(topic)
+      await mounted.controller.channelActions.rename(topic, 'New name')
+      expect(sent).toEqual([`archive ${workspaceId}/topic`, `rename ${workspaceId}/topic`])
+    } finally {
+      mounted.close()
+    }
+  })
+
+  test('a rename from a row that is behind is saved at the conversation’s current version', async () => {
+    const current = { ...channel('topic'), version: 4 }
+    const mounted = mount([channel('topic')], {
+      getChannel: async () => ({ channel: current }),
+      updateChannel: async (
+        _workspace: string,
+        _id: string,
+        update: Readonly<{ title: string }>,
+        version: number
+      ) => {
+        if (version !== current.version)
+          throw Object.assign(new Error('Channel version conflict'), { status: 409 })
+        return { channel: { ...current, title: update.title, version: 5 } }
+      },
+    })
+    try {
+      await tick()
+      await tick()
+      await mounted.controller.channelActions.rename(mounted.controller.channels[0]!, 'New name')
+    } finally {
+      mounted.close()
+    }
+  })
+
+  test('a started conversation is listed even when the list read after it fails', async () => {
+    const mounted = mount([channel('older')], {
+      createDirectAgentTopic: async () => ({ channel: channel('started') }),
+    })
+    try {
+      await tick()
+      await tick()
+      mounted.deny()
+      const started = await mounted.controller.startAgentTopic('agent', {
+        requestId: 'topic:1',
+        title: 'started',
+      })
+      await tick()
+      expect(started?.id).toBe('started')
+      expect(mounted.controller.selectedChannel?.id).toBe('started')
+      expect(mounted.controller.channels.map(({ id }) => id)).toEqual(['older', 'started'])
+    } finally {
+      mounted.close()
+    }
+  })
+
+  test('a background refresh that fails keeps the conversations, Agents and unread marks on screen', async () => {
+    let failing = false
+    const read =
+      <T>(value: T) =>
+      async () => {
+        if (failing) throw new Error('Temporarily unavailable')
+        return value
+      }
+    const mounted = mount([channel('open')], {
+      listAgents: read([{ id: 'agent', name: 'Octy' }]),
+      getReadState: read({ readState: [{ channelId: 'open', unread: true }] }),
+    })
+    try {
+      await tick()
+      await tick()
+      const shown = () => ({
+        channels: mounted.controller.channels.map(({ id }) => id),
+        selected: mounted.controller.selectedChannel?.id,
+        agents: mounted.controller.agents.map(({ id }) => id),
+        unread: mounted.controller.readState.map(({ channelId }) => channelId),
+      })
+      const loaded = { channels: ['open'], selected: 'open', agents: ['agent'], unread: ['open'] }
+      expect(shown()).toEqual(loaded)
+      failing = true
+      mounted.deny()
+      await mounted.client.refetchQueries({ queryKey: ['workspaces', workspaceId] })
+      await tick()
+      expect(shown()).toEqual(loaded)
     } finally {
       mounted.close()
     }

@@ -36,9 +36,12 @@ function fixture() {
   let ready = true
   let invalid = false
   let refSuffix = ''
+  let revoked: object[] = []
   const client = {
     listModelConnections: async () => {
       calls.push('list')
+      if (revoked.length)
+        return { ...inventory, connections: [...revoked, ...inventory.connections] }
       return ready ? inventory : { ...inventory, connections: [] }
     },
     resolveWorkspaceModelSelection: async (
@@ -68,6 +71,10 @@ function fixture() {
     },
     setInvalid: () => {
       invalid = true
+    },
+    /** An earlier connection of the provider, revoked when its key was replaced. */
+    setRevoked: (over: object) => {
+      revoked = [{ ...inventory.connections[0], status: 'revoked', revision: 2, ...over }]
     },
     setRefSuffix: (value: string) => {
       refSuffix = value
@@ -151,6 +158,28 @@ test('unready choice, invalid accepted response and changed audience fail withou
   await expect(
     f.resolver.resolve('workspace', 'invalid', { lead: f.choice }, () => true)
   ).rejects.toThrow('response invalid')
+})
+
+test('a pick whose provider key was replaced runs the same model on the new connection', async () => {
+  const f = fixture()
+  const oldRef = `mconn_${'0'.repeat(32)}`
+  const picked = { connectionRef: oldRef, providerModel: f.choice.providerModel }
+  f.setRevoked({ connectionRef: oldRef })
+  const refs = await f.resolver.resolve('workspace', 'replaced', { lead: picked }, () => true)
+  expect(refs?.lead?.selectionRef).toMatch(/^msel_a/)
+  expect(f.calls.at(-1)).toEqual({ role: 'lead', override: f.choice })
+  // Another provider's model of the same name, or one paid another way, is never swapped in.
+  for (const over of [{ provider: 'other' }, { fundingSource: 'external_subscription' }]) {
+    f.setRevoked({ connectionRef: oldRef, ...over })
+    await expect(
+      f.resolver.resolve(
+        'workspace',
+        `refused-${JSON.stringify(over)}`,
+        { lead: picked },
+        () => true
+      )
+    ).rejects.toThrow('Requested model unavailable')
+  }
 })
 
 /** A machine whose model runs at low and high only, with the workspace's lead default on it. */

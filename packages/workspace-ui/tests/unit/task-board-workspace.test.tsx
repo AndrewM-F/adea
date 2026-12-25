@@ -62,7 +62,9 @@ async function mountSurface(initial: readonly TaskSummary[]) {
           onAssign={noop}
           onCancel={noop}
           onComplete={noop}
-          onCreate={noop}
+          onCreate={async (input) => {
+            setTasks((current) => [...current, task(input.title, input)])
+          }}
           onDependencies={noop}
           onMoveProject={noop}
           onOpenConversation={() => undefined}
@@ -131,4 +133,32 @@ test('a task just archived leaves the count with its card', async () => {
   expect(board.root.querySelector('.conventional-kanban__filter-result')!.textContent).toBe(
     '1 of 1'
   )
+})
+
+const press = (root: ParentNode, name: string) =>
+  [...root.querySelectorAll('button')]
+    .find((button) => button.textContent?.trim() === name)!
+    .click()
+
+test('a filter is cleared only when it would hide the task just made', async () => {
+  const board = await mountSurface([task('a')])
+  const create = async (title: string) => {
+    press(board.root, 'New task')
+    await until(createPanel)
+    const panel = document.querySelector('[role="dialog"]')!
+    const field = panel.querySelector('input')!
+    field.value = title
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    press(panel, 'Create task')
+    await until(() => !createPanel())
+  }
+  board.type('task')
+  await create('Second task')
+  expect(board.filter().value).toBe('task')
+  expect(board.titles()).toEqual(['Task a', 'Second task'])
+
+  await create('Third')
+  expect(board.filter().value).toBe('')
+  expect(board.titles()).toEqual(['Task a', 'Second task', 'Third'])
 })

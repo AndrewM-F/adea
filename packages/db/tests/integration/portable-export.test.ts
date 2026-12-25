@@ -1278,6 +1278,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       createdAt: at,
       dueAt: '2027-01-01T03:30:00.000Z',
       id: randomUUID(),
+      scheduledByUserId: fixture.outsider.principal.userId,
       state: 'scheduled' as const,
       title: 'Look at the first backup',
     }

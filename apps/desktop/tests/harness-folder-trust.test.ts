@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -117,10 +118,61 @@ describe('Codex', () => {
     mkdirSync(join(repo, '.git', 'worktrees', 'feature'), { recursive: true })
     mkdirSync(worktree, { recursive: true })
     writeFileSync(join(worktree, '.git'), `gitdir: ${join(repo, '.git', 'worktrees', 'feature')}\n`)
+    writeFileSync(
+      join(repo, '.git', 'worktrees', 'feature', 'gitdir'),
+      `${join(worktree, '.git')}\n`
+    )
     trustHarnessFolder({ family: 'codex', folder: worktree, env })
     const text = readFileSync(join(home, '.codex', 'config.toml'), 'utf8')
     expect(text).toContain(`[projects."${worktree}"]\ntrust_level = "trusted"`)
     expect(text).toContain(`[projects."${repo}"]\ntrust_level = "trusted"`)
+  })
+
+  test('a folder counts as a worktree only of a repository that names it back', () => {
+    const { root, home, env } = fixture()
+    const repo = join(root, 'repo')
+    const folder = join(root, 'folder')
+    const entry = join(repo, '.git', 'worktrees', 'feature')
+    mkdirSync(entry, { recursive: true })
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, '.git'), `gitdir: ${entry}\n`)
+    const claude = join(home, '.claude.json')
+    writeFileSync(
+      claude,
+      JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } })
+    )
+    const check = (linked: boolean) => {
+      rmSync(join(home, '.codex'), { recursive: true, force: true })
+      trustHarnessFolder({ family: 'codex', folder, env })
+      const text = readFileSync(join(home, '.codex', 'config.toml'), 'utf8')
+      expect(text).toContain(`[projects."${folder}"]`)
+      expect(text.includes(`[projects."${repo}"]`)).toBe(linked)
+      expect(claudeWorkspaceTrusted(folder, env)).toBe(linked)
+    }
+    check(false)
+    // The entry names another worktree.
+    writeFileSync(join(entry, 'gitdir'), `${join(root, 'other', '.git')}\n`)
+    check(false)
+    // Git can also write the link relative to the entry.
+    writeFileSync(join(entry, 'gitdir'), '../../../../folder/.git\n')
+    check(true)
+  })
+
+  test.each([
+    ['a bare repository', ['code', 'repo.git', 'worktrees', 'feature']],
+    ['a submodule', ['code', '.git', 'modules', 'sub', 'worktrees', 'feature']],
+    ['the folder itself', ['code', 'feature', 'worktrees', 'feature']],
+  ])('a worktree entry kept in %s trusts the folder alone', (_name, parts) => {
+    const { root, home, env } = fixture()
+    const folder = join(root, 'code', 'feature')
+    const entry = join(root, ...parts)
+    mkdirSync(entry, { recursive: true })
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, '.git'), `gitdir: ${entry}\n`)
+    writeFileSync(join(entry, 'gitdir'), `${join(folder, '.git')}\n`)
+    trustHarnessFolder({ family: 'codex', folder, env })
+    const text = readFileSync(join(home, '.codex', 'config.toml'), 'utf8')
+    expect(text.match(/^\[projects\..*\]$/gm)).toEqual([`[projects."${folder}"]`])
   })
 
   test('a folder the person chose not to trust, or an inline projects table, is left alone', () => {

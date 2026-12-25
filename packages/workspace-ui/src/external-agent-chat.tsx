@@ -3,11 +3,13 @@
 // never shown as answered: the provider's acceptance only means a run started.
 import type { AgentHqApiClient, ApiExternalAgentDeliveryStatus } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
 
 import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
 
 const POLL_MS = 3_000
+/** Reads that may fail, or find a new message not handed over yet, before the wait is given up. */
+const PATIENCE = 10
 
 export function ExternalAgentChatStatus(props: {
   client: AgentHqApiClient
@@ -20,33 +22,75 @@ export function ExternalAgentChatStatus(props: {
 }) {
   const [latest, setLatest] = createSignal<ApiExternalAgentDeliveryStatus>()
   let timer: ReturnType<typeof setTimeout> | undefined
-  let stopped = false
-  let answered = -1
+  /** Counts what is followed: a read for an earlier chat or send, or after closing, says nothing. */
+  let following = 0
+  /** The answered messages the timeline was last read with; undefined until this chat's first read. */
+  let answered: string | undefined
+  /** The newest message handed over, as last read. */
+  let newest: ApiExternalAgentDeliveryStatus | undefined
   onCleanup(() => {
-    stopped = true
+    following += 1
     if (timer) clearTimeout(timer)
   })
 
-  const read = async () => {
+  const follow = (
+    {
+      client,
+      workspaceId,
+      channelId,
+    }: { client: AgentHqApiClient } & Record<'workspaceId' | 'channelId', string>,
+    // The newest message handed over before the one just sent, whose state is not the new one's.
+    sentAfter: string | null | undefined
+  ) => {
     if (timer) clearTimeout(timer)
-    const channelId = props.channelId
-    const answer = await props.client
-      .channelExternalDeliveries(props.workspaceId, channelId)
-      .catch(() => undefined)
-    if (stopped || channelId !== props.channelId) return
-    const deliveries = answer?.deliveries ?? []
-    setLatest(deliveries[0])
-    const count = deliveries.filter((delivery) => delivery.state === 'answered').length
-    if (answered >= 0 && count !== answered) props.onTimelineChange()
-    answered = count
-    if (deliveries.some((delivery) => delivery.state === 'queued' || delivery.state === 'sent'))
-      timer = setTimeout(() => void read(), POLL_MS)
+    const mine = (following += 1)
+    let patience = PATIENCE
+    let open = false
+    const read = async () => {
+      const answer = await client
+        .channelExternalDeliveries(workspaceId, channelId)
+        .catch(() => undefined)
+      if (mine !== following) return
+      // A read that failed changes nothing on show; the next one answers.
+      if (answer) {
+        newest = answer.deliveries[0]
+        const seen = answer.deliveries
+          .flatMap((delivery) => (delivery.state === 'answered' ? [delivery.messageId] : []))
+          .join()
+        // The first read of a chat counts an answer too: it may have landed while another chat was
+        // open, after the timeline on show was read.
+        if (seen !== (answered ?? '')) untrack(() => props.onTimelineChange())
+        answered = seen
+      }
+      // A signed-in workspace hands a message over a moment after it is posted.
+      const awaited = sentAfter !== undefined && (newest?.messageId ?? null) === sentAfter
+      setLatest(awaited ? undefined : newest)
+      if (answer)
+        open = answer.deliveries.some(({ state }) => state === 'queued' || state === 'sent')
+      if (open || ((!answer || awaited) && patience-- > 0))
+        timer = setTimeout(() => void read(), POLL_MS)
+    }
+    void read()
   }
   createEffect(
-    () => [props.channelId, props.sentKey] as const,
-    () => {
-      answered = -1
-      void read()
+    () => ({
+      client: props.client,
+      workspaceId: props.workspaceId,
+      channelId: props.channelId,
+      sentKey: props.sentKey,
+    }),
+    (next, previous) => {
+      const sameChat =
+        previous?.channelId === next.channelId && previous.workspaceId === next.workspaceId
+      if (!sameChat) {
+        answered = undefined
+        newest = undefined
+        setLatest(undefined)
+      }
+      // The agent was read again, and nothing this follows changed.
+      if (sameChat && previous.sentKey === next.sentKey && previous.client === next.client) return
+      const sent = sameChat && previous.sentKey !== next.sentKey
+      follow(next, sent ? (newest?.messageId ?? null) : undefined)
     }
   )
 

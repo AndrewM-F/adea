@@ -23,6 +23,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { isolatedBunArgs } from './isolated-bun'
 import { OPEN_URL_MAX_LENGTH, OPEN_URL_PREFIX } from './single-instance'
 
 /** A source of URLs the OS opened, shaped like Electrobun's `open-url` event. */
@@ -79,13 +80,15 @@ export function urlHandlerDesktopEntry(input: {
   bunPath: string
   handlerPath: string
 }): string {
+  // The desktop runs this in the folder of whatever opened the URL.
+  const flags = isolatedBunArgs('/dev/null').join(' ')
   return [
     '[Desktop Entry]',
     'Type=Application',
     `Name=${input.name}`,
     'NoDisplay=true',
     'Terminal=false',
-    `Exec=${execArg(input.bunPath)} ${execArg(input.handlerPath)} %u`,
+    `Exec=${execArg(input.bunPath)} ${flags} ${execArg(input.handlerPath)} %u`,
     `MimeType=x-scheme-handler/${input.scheme};`,
     '',
   ].join('\n')
@@ -217,8 +220,14 @@ function runReg(args: readonly string[]): string | undefined {
 }
 
 /** The `shell\open\command` default value the handler key must hold. */
-function windowsUrlHandlerCommand(input: { bunPath: string; handlerPath: string }): string {
-  return `"${input.bunPath}" "${input.handlerPath}" "%1"`
+function windowsUrlHandlerCommand(input: {
+  bunPath: string
+  configPath: string
+  handlerPath: string
+}): string {
+  // Windows runs this in the folder of whatever opened the URL.
+  const flags = isolatedBunArgs(input.configPath).map((flag) => `"${flag}"`)
+  return `"${input.bunPath}" ${flags.join(' ')} "${input.handlerPath}" "%1"`
 }
 
 /**
@@ -246,8 +255,10 @@ export function registerWindowsUrlScheme(input: {
     }),
     0o600
   )
+  const configPath = join(input.dataDir, 'open-url-handler.bunfig.toml')
+  changed = writeIfChanged(configPath, '', 0o600) || changed
   const key = `HKCU\\Software\\Classes\\${input.scheme}`
-  const command = windowsUrlHandlerCommand({ bunPath: input.bunPath, handlerPath })
+  const command = windowsUrlHandlerCommand({ bunPath: input.bunPath, configPath, handlerPath })
   const current = reg(['query', `${key}\\shell\\open\\command`, '/ve'])
   if (current?.includes(command) && reg(['query', key, '/v', 'URL Protocol']) !== undefined) {
     return { changed }

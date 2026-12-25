@@ -726,6 +726,15 @@ export type SandboxExecutionProvider = ExecutionProvider &
       liveTerminalIds: readonly string[],
       wrapper?: GuestShellWrapper
     ): Promise<SandboxPaneLaunch>
+    /**
+     * Writes `line` as an owner-only script in the guest that removes itself when sourced, and
+     * answers its path there. The line goes over stdin, never as shell text of the write itself.
+     */
+    writeLaunchScript(
+      context: SessionExecutionContext,
+      terminalId: string,
+      line: string
+    ): Promise<string>
     /** Why Sandbox can or cannot start on this machine now. */
     readiness(): Promise<Readonly<{ state: SandboxCapabilityState; hint: string }>>
     /** Whether a locked review (adea#452) can start on this machine now, with its reason. */
@@ -1439,7 +1448,12 @@ export function createSandboxExecutionProvider(
    */
   async function hostWorktree(record: SandboxRecord): Promise<SandboxRecord> {
     if (record.worktreePath) return record
-    const base = input.worktreeBaseDir?.(record.basePath)
+    let base: string | undefined
+    try {
+      base = input.worktreeBaseDir?.(record.basePath)
+    } catch (error) {
+      throw failure('sbx_failed', (error as { message?: string } | undefined)?.message)
+    }
     if (!base) throw failure('sbx_failed', 'this computer has no folder for new worktrees')
     const path = join(base, record.name)
     const made = await input.git(
@@ -2251,6 +2265,45 @@ export function createSandboxExecutionProvider(
           installed ? { ...installed, promptMode: wrapper!.promptMode } : undefined
         ),
       }
+    },
+
+    async writeLaunchScript(context, terminalId, line) {
+      const record = await runningGuest(context, false)
+      const result = await input.sbx(
+        [
+          'exec',
+          '--no-progress',
+          '-i',
+          record.name,
+          'sh',
+          '-c',
+          [
+            'set -e',
+            'umask 077',
+            'dir="$HOME/.adea/shell/launch"',
+            'mkdir -p "$dir"',
+            // One never sourced (its terminal went first) goes with a later launch.
+            'find "$dir" -type f -mmin +60 -exec rm -f {} + 2>/dev/null || :',
+            'file="$dir/$1"',
+            '{ printf \'rm -f -- "%s"\\n\' "$file"; cat; } > "$file"',
+            // A line cut on the way is never sourced.
+            'if [ "$(tail -n +2 "$file" | wc -c)" -ne "$2" ]; then rm -f "$file"; exit 1; fi',
+            'printf \'%s\\n\' "$file"',
+          ].join('\n'),
+          'sh',
+          `${createHash('sha256').update(terminalId).digest('hex').slice(0, 24)}.sh`,
+          String(Buffer.byteLength(`${line}\n`)),
+        ],
+        { stdin: `${line}\n`, timeoutMs: 60_000 }
+      )
+      const path = result.exitCode === 0 ? lastLine(result.stdout) : ''
+      if (!path.startsWith('/'))
+        throw new ProviderExecutionError(
+          'context_unavailable',
+          'the sandbox did not take the agent launch line',
+          'launch_line_refused'
+        )
+      return path
     },
 
     async readiness() {

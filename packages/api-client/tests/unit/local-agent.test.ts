@@ -95,6 +95,36 @@ test('proxies the machine drivers to the shell', async () => {
   ])
 })
 
+const seal = (messageId: string, ciphertext: string, nonce = messageId) =>
+  ({ workspaceId: 'wrk', messageId, field: 'body', ckv: 1, nonce, ciphertext }) as const
+
+test('asks the shell to open a listed body once, and again when its seal changed or failed', async () => {
+  const opens: string[] = []
+  let fail = true
+  const { content } = localAgentDrivers({
+    ...port({ handled: false }).value,
+    content: async (_op, [body]) => {
+      const { ciphertext } = body as { ciphertext: string }
+      opens.push(ciphertext)
+      if (ciphertext === 'c-fails' && fail) throw new Error('unavailable')
+      return `text of ${ciphertext}`
+    },
+  })
+  const page = Array.from({ length: 100 }, (_, index) => seal(`m${index}`, `c${index}`))
+  for (let refresh = 0; refresh < 3; refresh += 1) {
+    const texts = await Promise.all(page.map((body) => content.open({ ...body })))
+    expect(texts[99]).toBe('text of c99')
+  }
+  expect(opens).toHaveLength(100)
+  expect(await content.open(seal('m1', 'c-edited', 'n-edited'))).toBe('text of c-edited')
+  // The same ciphertext presented for another message goes to the shell to be refused.
+  await content.open(seal('m2', 'c1', 'm1'))
+  expect(opens.slice(100)).toEqual(['c-edited', 'c1'])
+  await expect(content.open(seal('m3', 'c-fails', 'n3'))).rejects.toThrow('unavailable')
+  fail = false
+  expect(await content.open(seal('m3', 'c-fails', 'n3'))).toBe('text of c-fails')
+})
+
 test('local summary routing does not capture account settings or another workspace', async () => {
   expect(localAgentWorkspace('/workspaces/wrk')).toBe('wrk')
   expect(localAgentWorkspace('/workspaces/wrk?read=1')).toBe('wrk')

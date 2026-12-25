@@ -10,6 +10,7 @@ import {
   parsePromptLinkRef,
   PROMPT_LINK_HASH_PREFIX,
   PROMPT_LINK_MAX_PROMPT,
+  promptHasHiddenCharacters,
   promptLinkHashFromDesktopUrl,
   promptLinkRefLabel,
   promptLinkWebUrl,
@@ -178,6 +179,74 @@ describe('refusals', () => {
         ok: false,
         reason: 'hidden_characters',
       })
+  })
+
+  test('joiners where a script or an emoji is written with them', () => {
+    for (const shown of [
+      '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', // Persian
+      '\u06f5\u200c\u0634\u0646\u0628\u0647',
+      'PDF\u200c\u0647\u0627',
+      '\u0647\u200d.',
+      '\u0915\u094d\u200d\u0937 \u0915\u094d\u200c\u0937', // Hindi
+      '\u09b0\u200d\u09cd\u09af', // Bengali
+      '\u0b95\u0bcd\u200c\u0bb7', // Tamil
+      '\u0dc1\u0dca\u200d\u0dbb\u0dd3', // Sinhala
+      '\u{1f469}\u200d\u{1f4bb}',
+      '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}\u200d\u{1f466}',
+      '\u{1f469}\u{1f3fd}\u200d\u{1f9b0}',
+      '\u{1f3f3}\ufe0f\u200d\u{1f308}',
+      '\u{1f575}\ufe0f\u200d\u2642\ufe0f',
+      '\u{1f9d1}\u{1f3fb}\u200d\u2764\ufe0f\u200d\u{1f48b}\u200d\u{1f9d1}\u{1f3fc}',
+    ])
+      expect(decodePromptLinkPayload(payloadOf({ p: `see ${shown} now` })).ok).toBe(true)
+  })
+
+  test('joiners anywhere else', () => {
+    for (const hidden of [
+      'th\u200cis',
+      'th\u200dis',
+      'e\u0308\u200cx',
+      '\u0438\u200d\u0438',
+      '1\u200d2',
+      '\u200c\u0645',
+      'PDF\u200d\u0647\u0627',
+      '\u0645\u200c\u200c\u0645',
+      '\u0645\u200c\u200d\u0645',
+      '\u0915\u094d\u200d\u200d\u0937',
+      '\u0645\u200b\u0645',
+      '\u0645\u034f\u200c\u0645',
+      '\u0645\ufe0f\u200c\u0645',
+      '\u0645\u202e\u0645',
+      '\u{1f469}\u200d',
+      '\u{1f469}\u200d now',
+      '\u{1f469}\u200d\u200d\u{1f4bb}',
+      '\u{1f469}\u200c\u{1f4bb}',
+      '\u{1f469}\u200dx',
+      'x\u200d\u{1f4bb}',
+      '\u{1f469}\ufe0f\ufe0f\u200d\u{1f4bb}',
+    ])
+      expect(decodePromptLinkPayload(payloadOf({ p: `see ${hidden} now` }))).toEqual({
+        ok: false,
+        reason: 'hidden_characters',
+      })
+  })
+
+  test('a long text is read in one pass', () => {
+    for (const unit of [
+      '\u064b',
+      '\u0645',
+      '\u0645\u200c',
+      '\u200c\u064b',
+      '\u{1f469}\u200d',
+      '\u{1f469}\ufe0f',
+      'a',
+    ]) {
+      const text = `\u0645${unit.repeat(200_000)}`
+      const start = performance.now()
+      promptHasHiddenCharacters(text)
+      // Milliseconds in one pass; a pass per character would take minutes.
+      expect(performance.now() - start).toBeLessThan(2_000)
+    }
   })
 
   test('size bounds', () => {

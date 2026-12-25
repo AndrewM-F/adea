@@ -40,6 +40,9 @@ import { createRelayModelConnections } from '@adea-ai/api-client/relay-model-con
 import {
   LeadQuestionAnswerError,
   LeadTurnEventsError,
+  type LeadTurnEventsPage,
+  type LeadTurnEventsRequest,
+  RelayLeadError,
   type RelayLeadAnswer,
   type RelayLeadIntent,
 } from '@adea-ai/api-client/relay-lead'
@@ -151,6 +154,7 @@ import {
   composeAgentInstructions,
   composeGroupContext,
   composeTurnPrompt,
+  TURN_HISTORY_MAX_CHARS,
   type TurnPromptGroup,
   type TurnPromptMessage,
 } from './turn-prompt'
@@ -247,6 +251,8 @@ export type LocalAgentOptions = Readonly<{
    * notifies or only stays in history. The message in the conversation is the in-app record.
    */
   activity?: (event: ActivityEvent) => void
+  /** An agent's message joined this conversation, which the window may not have open. */
+  conversationChanged?: (channelId: string) => void
   /**
    * The shell's on-disk log: a refused model call (Settings › Providers' model setup) is written
    * there with the call and its code, so a setup that failed can be traced after the fact.
@@ -447,6 +453,20 @@ function isRunningTurn(status: unknown): boolean {
   )
 }
 
+/** A turn that goes on by itself, without the person: one worth following to its end. */
+function isFollowed(turn: Pick<StoredLeadTurn, 'restored' | 'status'>): boolean {
+  return (
+    !turn.restored &&
+    ['dispatch_pending', 'starting', 'running', 'cancelling'].includes(String(turn.status.state))
+  )
+}
+
+/** How long the host may hold one read of a followed turn's events (the contract's bound is 8 s). */
+const TURN_FOLLOW_WAIT_MS = 7_000
+/** The least time between two of those reads, while events stream or the host is away (doubling). */
+const TURN_FOLLOW_INTERVAL_MS = 1_000
+const TURN_FOLLOW_RETRIES = 6
+
 /** A lead turn state that no later status read changes. */
 function isSettledTurnState(state: unknown): boolean {
   return (
@@ -645,6 +665,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             updatedAt: stamp,
             idempotencyKey: key,
           })
+          options.conversationChanged?.(delivery.channelId)
         },
       })
     : undefined
@@ -1039,6 +1060,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   function saveTurnStatus(intentId: string, status: Record<string, unknown>) {
     const before = store.leadTurn(intentId)
     store.saveLeadTurnStatus(intentId, status)
+    if (before && isFollowed({ ...before, status })) followTurn(intentId)
     if (!before || before.restored || before.status.state === status.state) return
     const kind: ActivityKind | undefined =
       status.state === 'awaiting_input'
@@ -1056,6 +1078,64 @@ export function createLocalAgent(options: LocalAgentOptions) {
           ? status.dispatchId
           : 'none'
     announce(before, `lead:${intentId}:${attempt}:${kind}`, kind, true)
+  }
+
+  /** An archived conversation never comes back: nothing more of its turns is shown or announced. */
+  const isOpen = (turn: StoredLeadTurn) =>
+    store.channel(turn.channelId)?.lifecycleState === 'active'
+
+  /** The turns being followed to their end, by intent. */
+  const followed = new Set<string>()
+
+  /**
+   * Follows a running turn to its end on the host's own held event reads, so its answer joins the
+   * conversation, unread, when it is ready. Only an open conversation reads its turn: without this
+   * an answer waited on the host until the person came back to look for it.
+   */
+  function followTurn(intentId: string) {
+    if (followed.has(intentId)) return
+    followed.add(intentId)
+    void (async () => {
+      let afterSeq = 0
+      let failures = 0
+      for (;;) {
+        const turn = store.leadTurn(intentId)
+        if (!turn || !isFollowed(turn) || !isOpen(turn)) return
+        const { dispatchId } = turn.status as { dispatchId?: unknown }
+        const startedAt = Date.now()
+        try {
+          let complete = false
+          let changed = typeof dispatchId !== 'string'
+          if (typeof dispatchId === 'string') {
+            const request: LeadTurnEventsRequest = {
+              dispatchId,
+              messageId: turn.messageId,
+              afterSeq,
+              waitMs: TURN_FOLLOW_WAIT_MS,
+            }
+            // As the open conversation reads it: a refusal for good also fails the turn.
+            const page = (await invoke('events', 'leadTurnEvents', [request])) as LeadTurnEventsPage
+            afterSeq = page.nextSeq
+            complete = page.complete
+            changed =
+              complete || page.events.some(({ kind }) => /^(?:approval|question)\./.test(kind))
+          }
+          if (!isOpen(turn)) return
+          if (changed) await invoke('turns', 'status', [intentId, turn.status])
+          if (complete) return
+          failures = 0
+        } catch {
+          // The host is away. An open conversation, or the next list of them, picks the turn up.
+          failures += 1
+          if (failures > TURN_FOLLOW_RETRIES) return
+        }
+        const pause = TURN_FOLLOW_INTERVAL_MS * 2 ** failures - (Date.now() - startedAt)
+        if (pause > 0)
+          await new Promise<void>((resolve) => void setTimeout(resolve, pause).unref?.())
+      }
+    })()
+      .catch(() => undefined)
+      .finally(() => followed.delete(intentId))
   }
 
   /** Who said a message, by display name: the owner reads "Person", an agent its own name. */
@@ -1230,12 +1310,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
   function readStateSummary(workspaceId: string, channel: StoredChannel): ChannelReadStateSummary {
     const state = store.readState(channel.id)
     const latest = store.latestSequence(channel.id)
+    const latestActivityAt = store.latestActivityAt(channel.id)
     // The first 100 top-level messages after the read mark, counted without decoding them.
     const unread = store.unreadCount(channel.id, state.lastReadSequence, 100)
     return {
       channelId: channel.id,
       lastReadSequence: state.lastReadSequence,
-      ...(latest > 0 ? { latestActivityAt: channel.updatedAt } : {}),
+      ...(latestActivityAt ? { latestActivityAt } : {}),
       latestTopLevelSequence: latest,
       manuallyUnread: state.manuallyUnread,
       ...(state.readAt ? { readAt: state.readAt } : {}),
@@ -1358,6 +1439,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
       )
     let kept: StoredLeadTurn | undefined
     if (keepsSessions) {
+      const unread =
+        group || messagingChannel(channel) ? [] : await unreadBefore(turn, channel, message, text)
+      const given = unread.length
+        ? await content.seal(promptId, 'prompt', [...unread, text].join('\n\n'))
+        : asked
       const instructions =
         [
           composeAgentInstructions({ agent, memory }),
@@ -1383,8 +1469,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const conversationRef = messagingChannel(channel)
         ? `conv_e4087e10609a4c22${digest.slice(16)}`
         : `conv_${digest.startsWith('e4087e10609a4c22') ? '0' + digest.slice(1) : digest}`
-      kept = store.keepLeadTurnPrompt(turn.intentId, asked, {
-        ...(await hostPrompt(asked, host)),
+      kept = store.keepLeadTurnPrompt(turn.intentId, given, {
+        ...(await hostPrompt(given, host)),
         conversationRef,
         ...(sealedContext
           ? {
@@ -1442,6 +1528,36 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
     if (!kept?.promptSealed) return refuse(404, 'not_found')
     return { promptSealed: kept.promptSealed, delivery: kept.delivery ?? {} }
+  }
+
+  /**
+   * The person's messages since the last turn that ran whose own turns never did, oldest first: sent
+   * quickly one after another, or replaced by a newer one while they waited. Only the newest turn of
+   * a conversation can be started, so the host's session never read them. A message sent again as
+   * it was is given once.
+   */
+  async function unreadBefore(
+    turn: StoredLeadTurn,
+    channel: StoredChannel,
+    message: StoredMessage,
+    newest: string
+  ): Promise<string[]> {
+    const texts: string[] = []
+    let chars = 0
+    for (const earlier of store.channelLeadTurns(channel.id, TURN_HISTORY_MESSAGES)) {
+      if (earlier.intentId === turn.intentId) continue
+      const said = store.message(earlier.messageId)
+      if (said && said.sequence > message.sequence) continue
+      const { state, dispatchId } = earlier.status
+      if (earlier.restored || dispatchId || (state !== 'blocked' && state !== 'prepared')) break
+      if (!said || said.deleted || !said.bodySealed) continue
+      const text = await openedText(said.bodySealed)
+      if (!text?.trim() || text === newest || texts.includes(text)) continue
+      chars += text.length
+      if (chars > TURN_HISTORY_MAX_CHARS) break
+      texts.unshift(text)
+    }
+    return texts
   }
 
   /**
@@ -1611,6 +1727,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
         text
       )
       bodySealed = { workspaceId: localWorkspace(), messageId: promptId, field, ...sealed }
+      // Another read of the same turn can have stored it while this one was opening it.
+      const stored = store.messageByKey(turn.channelId, idempotencyKey)
+      if (stored) return stored.id
     }
     return appendAgentMessage(turn, { bodySealed, bodyStatus: null }, idempotencyKey)
   }
@@ -1622,7 +1741,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   ): string {
     const stamp = iso()
     const channel = store.channel(turn.channelId)
-    return store.appendMessage({
+    const { id } = store.appendMessage({
       id: crypto.randomUUID(),
       channelId: turn.channelId,
       // The answer is the turn's agent's: a named agent's chat is answered as that agent, and in a
@@ -1636,7 +1755,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
       createdAt: stamp,
       updatedAt: stamp,
       idempotencyKey,
-    }).id
+    })
+    options.conversationChanged?.(turn.channelId)
+    return id
   }
 
   /** Delivers the turn's finished children to the timeline, once each. */
@@ -1890,6 +2011,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
             },
             true
           )
+          if (answer.handled && answer.status === 410)
+            throw new RelayLeadError('RELAY_INTENT_EXPIRED', 410)
           if (!answer.handled || answer.status >= 400) throw new Error('LOCAL_TURN_RECORD_FAILED')
           return answer.body as T
         },
@@ -1937,7 +2060,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
   }
 
-  /** A new row of an agent's memory, keyed so a retry writes it once. */
+  /** A new row of an agent's memory, keyed so a retry writes it once: false when it was there. */
   async function insertMemory(
     agentId: string,
     text: string,
@@ -1946,19 +2069,23 @@ export function createLocalAgent(options: LocalAgentOptions) {
       StoredAgentMemory,
       'status' | 'sourceKind' | 'sourceMessageId' | 'sourceChannelId' | 'sourceTaskId'
     >
-  ) {
+  ): Promise<boolean> {
     const id = crypto.randomUUID()
+    const textSealed = await sealedMemoryText(id, text)
+    // Another read of the same turn can have filed it while this one was sealing it.
+    if (key && store.agentMemoryByKey(agentId, key)) return false
     const stamp = iso()
     store.insertAgentMemory({
       id,
       agentId,
-      textSealed: await sealedMemoryText(id, text),
+      textSealed,
       createdAt: stamp,
       updatedAt: stamp,
       idempotencyKey: key ?? null,
       revision: 1,
       ...source,
     })
+    return true
   }
 
   /** The answer for a proposal that is already filed or has no room; nothing when it may be filed. */
@@ -1996,14 +2123,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const settled = memoryRoom(agentId, key)
     if (settled) return settled
     const task = store.taskOfChannel(channel.id)
-    await insertMemory(agentId, text, key, {
+    const filed = await insertMemory(agentId, text, key, {
       status: 'pending',
       sourceKind: task ? 'task' : 'conversation',
       sourceMessageId: null,
       sourceChannelId: channel.id,
       sourceTaskId: task?.id ?? null,
     })
-    return { status: 201 }
+    return { status: filed ? 201 : 200 }
   }
 
   /**
@@ -2023,14 +2150,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const key = `proposal:roam:${input.key}`
       const refusal = memoryRoom(agentId, key)
       if (refusal) return refusal
-      await insertMemory(agentId, text, key, {
+      const filed = await insertMemory(agentId, text, key, {
         status: 'pending',
         sourceKind: 'conversation',
         sourceMessageId: null,
         sourceChannelId: input.chatId,
         sourceTaskId: null,
       })
-      return { status: 201 }
+      return { status: filed ? 201 : 200 }
     },
   }
 
@@ -2875,6 +3002,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (head === 'channels') {
         if (segments.length === 1 && method === 'GET') {
           if (projectAccess) projectConversations.ensurePrimary(projectAccess, iso())
+          // Turns left running when the app last closed go on without their conversations open.
+          for (const intentId of store.runningLeadTurns()) followTurn(intentId)
           return ok(
             200,
             channels().map((channel) => channelSummary(workspaceId, channel))
@@ -3163,20 +3292,22 @@ export function createLocalAgent(options: LocalAgentOptions) {
             input.action === 'unread'
               ? {
                   channelId: channel.id,
-                  lastReadSequence: Math.min(
-                    typeof input.lastReadSequence === 'number'
-                      ? input.lastReadSequence
-                      : Math.max(latest - 1, 0),
-                    latest
-                  ),
+                  // As Adea does: what was read stays read, and the flag alone says unread.
+                  lastReadSequence: latest,
                   manuallyUnread: true,
-                  readAt: null,
+                  readAt: store.readState(channel.id).readAt,
                   updatedAt: stamp,
                 }
               : {
                   channelId: channel.id,
+                  // Never backwards: a view reports what it has loaded, which can be behind.
                   lastReadSequence: Math.min(
-                    typeof input.lastReadSequence === 'number' ? input.lastReadSequence : latest,
+                    typeof input.lastReadSequence === 'number'
+                      ? Math.max(
+                          input.lastReadSequence,
+                          store.readState(channel.id).lastReadSequence
+                        )
+                      : latest,
                     latest
                   ),
                   manuallyUnread: false,
@@ -3186,11 +3317,22 @@ export function createLocalAgent(options: LocalAgentOptions) {
           )
           return ok(200, readStates(workspaceId, visible))
         }
+        // Only the person replies in a thread here, so a thread never has anything unread and no
+        // mark is kept for one. Still this machine's to answer: Adea has no such conversation.
+        if (second === 'threads' && third && method === 'POST') {
+          const root = store.message(third)
+          const channel = root ? store.channel(root.channelId) : undefined
+          if (!channel || !visible(channel)) return ok(404, { code: 'not_found' })
+          return isRecord(body) && body.action === 'read'
+            ? ok(200, readStates(workspaceId, visible))
+            : ok(501, { code: 'local_operation_unavailable' })
+        }
         return { handled: false }
       }
 
       // lead turns
-      // The turns across the workspace that wait on the reader: each active conversation's latest.
+      // The turns across the workspace that wait on the reader: each active conversation's
+      // latest to reach a machine. A message held behind it (`CONVERSATION_BUSY`) does not hide it.
       if (head === 'lead-turns' && segments.length === 1 && method === 'GET') {
         const wanted = url.searchParams.get('state')
         if (wanted !== 'awaiting_input' && wanted !== 'active')
@@ -3201,9 +3343,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
           .filter((channel) => channel.lifecycleState === 'active')
           .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
           .flatMap((channel) => {
-            const [latest] = store.channelLeadTurns(channel.id, 1)
+            const latest = store
+              .channelLeadTurns(channel.id, 20)
+              .find(({ status }) => typeof status.dispatchId === 'string')
             const dispatchId = latest?.status.dispatchId
-            return live(latest?.status.state) && typeof dispatchId === 'string'
+            return latest && live(latest.status.state) && typeof dispatchId === 'string'
               ? [
                   {
                     channelId: channel.id,
@@ -3217,14 +3361,21 @@ export function createLocalAgent(options: LocalAgentOptions) {
           })
           .slice(0, 20)
         // `&channelIds=a,b`: an open Tasks view follows these conversations' latest turns too.
-        const followed = url.searchParams.get('channelIds')
-        if (followed === null || wanted !== 'active') return ok(200, { leadTurns })
+        const channelIds = url.searchParams.get('channelIds')
+        if (channelIds === null || wanted !== 'active') return ok(200, { leadTurns })
         return ok(200, {
           leadTurns,
-          latest: (followed ? followed.split(',').slice(0, 24) : []).flatMap((channelId) => {
+          latest: (channelIds ? channelIds.split(',').slice(0, 24) : []).flatMap((channelId) => {
             const channel = store.channel(channelId)
             if (!channel || !visible(channel)) return []
-            const [latest] = store.channelLeadTurns(channelId, 1)
+            const turns = store.channelLeadTurns(channelId, 20)
+            // A message not yet on its machine waits behind a turn still under way: that one is what
+            // the agent is doing.
+            const latest =
+              typeof turns[0]?.status.dispatchId === 'string'
+                ? turns[0]
+                : (turns.find(({ status }) => status.dispatchId && isRunningTurn(status)) ??
+                  turns[0])
             const turn = latest ? { intentId: latest.intentId, state: latest.status.state } : null
             return [{ channelId, turn }]
           }),
@@ -3495,35 +3646,38 @@ export function createLocalAgent(options: LocalAgentOptions) {
     // The admission waited on the machine: a retry or a twin that got here first wins.
     if (store.message(messageId)) return [409, { code: 'conversation_conflict' }]
     const stamp = iso()
-    const message = store.appendMessage({
-      id: messageId,
-      channelId: channel.id,
-      sender: { kind: 'user', userId: userId() },
-      bodySealed: input.bodySealed,
-      bodyStatus: null,
-      mentions: [],
-      replyToMessageId: typeof input.replyToMessageId === 'string' ? input.replyToMessageId : null,
-      threadRootMessageId:
-        typeof input.threadRootMessageId === 'string' ? input.threadRootMessageId : null,
-      createdAt: stamp,
-      updatedAt: stamp,
-      idempotencyKey: key,
-    })
-    if (!leadTurn) reopenLocalTasksForMessage(store, workspaceId, channel.id, stamp)
-    let turn: ReturnType<LocalAgentStore['leadTurn']>
-    if (leadTurn) {
+    // One commit: a message kept without its turn would never run, and a retry of it would answer
+    // with that message.
+    const { bodySealed } = input
+    const { message, turn } = store.transaction(() => {
+      const sent = store.appendMessage({
+        id: messageId,
+        channelId: channel.id,
+        sender: { kind: 'user', userId: userId() },
+        bodySealed,
+        bodyStatus: null,
+        mentions: [],
+        replyToMessageId:
+          typeof input.replyToMessageId === 'string' ? input.replyToMessageId : null,
+        threadRootMessageId:
+          typeof input.threadRootMessageId === 'string' ? input.threadRootMessageId : null,
+        createdAt: stamp,
+        updatedAt: stamp,
+        idempotencyKey: key,
+      })
+      if (!leadTurn) return { message: sent, turn: undefined }
       const taskWorkspace = bindTaskWorkspace(workspaceId)
       const status = {
         schemaVersion: 'adea-lead-turn/v1',
-        intentId: message.id,
-        messageId: message.id,
+        intentId: sent.id,
+        messageId: sent.id,
         state: 'blocked',
         availability: 'available',
       }
-      turn = store.insertLeadTurn({
-        intentId: message.id,
+      const admission = store.insertLeadTurn({
+        intentId: sent.id,
         channelId: channel.id,
-        messageId: message.id,
+        messageId: sent.id,
         host: choice.kind === 'direct' ? choice.id : null,
         status,
         requested:
@@ -3542,7 +3696,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
             : null,
         admittedAt: stamp,
       })
-    }
+      return { message: sent, turn: admission }
+    })
+    if (!leadTurn) reopenLocalTasksForMessage(store, workspaceId, channel.id, stamp)
     return [201, { message: messageSummary(workspaceId, message), ...leadAdmission(turn) }]
   }
 
@@ -3724,6 +3880,58 @@ export function createLocalAgent(options: LocalAgentOptions) {
   }
 
   /**
+   * Ends a run its model provider stopped. The host leaves such a run undecided until its deadline,
+   * minutes away, and refuses the conversation's next turn (PI_CONVERSATION_BUSY) until then, while
+   * nothing more will run. The person's next message is their word to go on, so the run is
+   * cancelled, which settles it at once.
+   */
+  async function endProviderStopped(driver: Awaited<ReturnType<typeof turnsOf>>, intentId: string) {
+    const status = () => store.leadTurn(intentId)!.status as ApiLeadTurnStatus
+    if (status().state !== 'unknown') return
+    const { events } = await driver.progress(intentId, status(), 0)
+    const last = events.findLast((event) => event.type === 'status' && event.state)
+    if (last?.state !== 'unknown' || last.causeCode !== 'provider_error') return
+    await driver.cancel(intentId, status())
+    await driver.status(intentId, status())
+  }
+
+  /**
+   * Prepares a turn. A run its model provider stopped keeps its budget until its deadline, so a few
+   * of them (a wrong key tried in several chats) reach the spend cap with nothing spent: when the
+   * cap refuses the turn they are ended, as for a next message in their own chat, and it is
+   * prepared once more.
+   */
+  async function prepareTurn(turn: StoredLeadTurn, driver: Awaited<ReturnType<typeof turnsOf>>) {
+    const answer = await unanswered(turn, () => driver.prepare(turn.intentId))
+    if (answer.leadTurn.reasonCode !== 'SPEND_CAP_REACHED') return answer
+    let ended = false
+    const since = new Date(now().getTime() - INTENT_LIFETIME_MS).toISOString()
+    for (const { intentId, status } of store.undecidedLeadTurns(turn.host ?? null, since)) {
+      try {
+        await driver.status(intentId, status as never)
+        await endProviderStopped(driver, intentId)
+      } catch {
+        // Its host does not answer for it: it stays as it is.
+      }
+      ended ||= store.leadTurn(intentId)?.status.state === 'cancelled'
+    }
+    return ended ? unanswered(turn, () => driver.prepare(turn.intentId)) : answer
+  }
+
+  /**
+   * Whether this machine's own host changed since the turn went to it: a sign-in or sign-out stops
+   * one host and starts another with its own store. The turn no longer runs, and the host here now
+   * never heard of it, so no read of it can say how it ended.
+   */
+  function ranOnReplacedHost(turn: StoredLeadTurn): boolean {
+    const host = turn.host ? undefined : options.host()
+    const ranOn = turn.status.runtimeNodeRefId
+    return Boolean(
+      host?.ready() && typeof ranOn === 'string' && ranOn !== host.pairing.runtimeNodeRefId
+    )
+  }
+
+  /**
    * Holds a follow-up while an earlier turn of the same conversation is running, so the two never
    * run at once and the follow-up's prompt carries the earlier answer. The earlier turn is read from
    * its host first, so a finished one releases the follow-up at once. A hold ends when the
@@ -3736,16 +3944,20 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const open = store.openLeadTurns(turn.channelId, turn.agentId ?? undefined)
     const index = open.findIndex((entry) => entry.intentId === turn.intentId)
     for (const earlier of index < 0 ? [] : open.slice(0, index)) {
-      if (!isRunningTurn(earlier.status)) continue
+      if (!isRunningTurn(earlier.status) || ranOnReplacedHost(earlier)) continue
       try {
         const driver = await turnsOf(earlier)
         await driver.status(earlier.intentId, earlier.status as never)
+        await endProviderStopped(driver, earlier.intentId)
       } catch {
         // An unanswered read leaves the recorded state, which still says it runs.
       }
       const latest = store.leadTurn(earlier.intentId)
       if (!latest || !isRunningTurn(latest.status)) continue
-      const status = { ...(turn.status as Record<string, unknown>), reasonCode: TURN_HELD }
+      // Another window may have released and started this turn while the earlier one was read.
+      const own = store.leadTurn(turn.intentId)
+      if (!own || own.status.state !== 'blocked' || own.status.dispatchId) return undefined
+      const status = { ...(own.status as Record<string, unknown>), reasonCode: TURN_HELD }
       saveTurnStatus(turn.intentId, status)
       return {
         leadTurn: status,
@@ -3792,12 +4004,16 @@ export function createLocalAgent(options: LocalAgentOptions) {
       ) {
         const waiting = await holdBehindEarlierTurn(turn)
         if (waiting) return waiting
-        if (isHeld(turn)) {
+        const own = store.leadTurn(turn.intentId) ?? turn
+        // Another window released it meanwhile: its record stands.
+        if (isHeld(turn) && !isHeld(own) && (method === 'status' || own.status.state !== 'blocked'))
+          return { leadTurn: own.status }
+        if (isHeld(own)) {
           // Released: the earlier answer is in the conversation now, so this turn's prompt has it.
-          const { reasonCode: _held, ...status } = turn.status as Record<string, unknown>
+          const { reasonCode: _held, ...status } = own.status as Record<string, unknown>
           saveTurnStatus(turn.intentId, status)
           const driver = await turnsOf(turn)
-          return await unanswered(turn, () => driver.prepare(turn.intentId))
+          return await prepareTurn(turn, driver)
         }
       }
       const driver = (await turnsOf(turn)) as unknown as Record<
@@ -3805,6 +4021,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         (...input: unknown[]) => unknown
       >
       if (typeof driver[method] !== 'function') throw new Refusal(400, 'invalid_request')
+      if (turn && method === 'prepare') return await prepareTurn(turn, await turnsOf(turn))
       // A child that finished joins the conversation before the lead's own answer where it can (the
       // answer is what makes the Agent view reload the timeline), and otherwise right after it.
       const deliver = () =>
@@ -4147,6 +4364,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
             ? await driver.status(intentId, status)
             : await driver.prepare(intentId)
       signal.throwIfAborted()
+      // Too old to hand over: it gives way, so the messages after it are answered.
+      if (result.machineQueue?.state === 'expired')
+        return modelNeeded ? { state: 'model_needed', expired: true } : { state: 'expired' }
       status = result.leadTurn
     }
     if (status.state === 'completed') {
@@ -4325,6 +4545,18 @@ export function createLocalAgent(options: LocalAgentOptions) {
     content,
     invoke,
     available,
+    /**
+     * Whether a turn runs on this machine's own host with that node id. A record older than a
+     * turn may last is not one: its host went before it said how the turn ended.
+     */
+    turnUnderWay(runtimeNodeRefId: string): boolean {
+      const since = new Date(now().getTime() - INTENT_LIFETIME_MS).toISOString()
+      try {
+        return store.leadTurnUnderWay(runtimeNodeRefId, since)
+      } catch {
+        return false
+      }
+    },
     localWorkspaceId: localWorkspace,
     /** Agents that live with a provider (#387); absent when nothing reaches Adea's relay. */
     externalAgents: external,

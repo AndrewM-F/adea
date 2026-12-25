@@ -8,6 +8,13 @@ import {
 /** Supplied only by the owning structured adapter, using its permission fact. */
 export type VerifyCallPermissionEligibility = (event: RuntimeCallEvent) => boolean
 
+/**
+ * The events `snapshotCallEvent` returned: decoded and frozen, so they stay valid. The event log
+ * retains these, and every append checks its session's calls: decoding each one again made an append
+ * cost more with every call the session had made.
+ */
+const snapshots = new WeakSet<RuntimeEvent>()
+
 /** Detach the bounded JSON so verifier/subscriber code cannot alter admitted facts. */
 export function snapshotCallEvent(candidate: RuntimeEvent): RuntimeCallEvent {
   decodeRuntimeCallEvent(candidate, { source: candidate.source })
@@ -20,6 +27,7 @@ export function snapshotCallEvent(candidate: RuntimeEvent): RuntimeCallEvent {
     Object.freeze(value)
   }
   freeze(snapshot)
+  snapshots.add(snapshot)
   return snapshot
 }
 
@@ -52,7 +60,9 @@ export function validateCallEventAdmission(
       !Object.hasOwn(previous.payload, 'schemaVersion')
     )
       continue
-    const prior = decodeRuntimeCallEvent(previous, { source: previous.source })
+    const prior = snapshots.has(previous)
+      ? (previous as RuntimeCallEvent)
+      : decodeRuntimeCallEvent(previous, { source: previous.source })
     if (prior.payload.callId === event.payload.callId) {
       if ((prior.kind === 'subagent.observed') !== (event.kind === 'subagent.observed'))
         throw new TypeError('event.kind: call identity reused across tool and subagent families')

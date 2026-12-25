@@ -103,6 +103,7 @@ test('only the newest unexpired artifact for exactly this tag on the mirror is f
     expired,
     created_at: created,
     archive_download_url: url(id),
+    workflow_run: { id, repository_id: 7, head_repository_id: 7 },
   })
   const listing = {
     artifacts: [
@@ -114,6 +115,11 @@ test('only the newest unexpired artifact for exactly this tag on the mirror is f
         ...row(5, ARTIFACT_PREFIX + tag, '2026-12-24T01:00:00Z'),
         archive_download_url: 'https://example.com/x',
       },
+      {
+        ...row(6, ARTIFACT_PREFIX + tag, '2026-12-25T01:00:00Z'),
+        workflow_run: { id: 6, repository_id: 7, head_repository_id: 8 },
+      },
+      { ...row(7, ARTIFACT_PREFIX + tag, '2026-12-26T01:00:00Z'), workflow_run: undefined },
     ],
   }
   expect(pickArtifact(listing, tag)).toEqual({ id: 2, url: url(2) })

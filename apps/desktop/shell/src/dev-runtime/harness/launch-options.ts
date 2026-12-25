@@ -156,31 +156,35 @@ export function harnessConversationArgs(
 // - Claude Code: `claude [prompt]`. Codex: `codex [PROMPT]`. Pi: `pi [messages...]`. Each starts its
 //   TUI with that prompt sent.
 // - Gemini CLI: `--prompt-interactive <prompt>` (`-i`). OpenCode: `--prompt <prompt>` on its TUI.
-// A positional prompt that starts with `-` would read as a flag, so it is not passed (the caller
-// types it instead); the flag forms take it with `=`, which no option parser splits.
-const INITIAL_PROMPT_ARGS: Readonly<Record<string, (prompt: string) => string[] | undefined>> = {
+// A positional prompt that starts with `-` would read as a flag, one that starts with `@` as a file
+// (Pi), and a lone word as a command of the CLI's own (`resume`), so a space leads each: no CLI's
+// help above names `--`. The flag forms take it with `=`, which no option parser splits.
+const INITIAL_PROMPT_ARGS: Readonly<Record<string, (prompt: string) => string[]>> = {
   'claude-code': positionalPrompt,
   codex: positionalPrompt,
   pi: positionalPrompt,
   gemini: (prompt) => [`--prompt-interactive=${prompt}`],
-  opencode: (prompt) => [`--prompt=${prompt}`],
+  // OpenCode drops a pair of quotes around the whole value, so a space leads one.
+  opencode: (prompt) => [`--prompt=${/^(['"])[^]*\1$/.test(prompt) ? ' ' : ''}${prompt}`],
 }
 
-function positionalPrompt(prompt: string): string[] | undefined {
-  return prompt.startsWith('-') ? undefined : [prompt]
+function positionalPrompt(prompt: string): string[] {
+  return [/^[-@]|^[\w:.-]+\s*$/.test(prompt) ? ` ${prompt}` : prompt]
 }
 
 /**
  * The arguments that start a terminal harness with `prompt` as its first message, last on its
- * command line. Undefined when the family's CLI takes no prompt there, or not this one.
+ * command line, without the NUL no argument can hold. Undefined when the family's CLI takes no
+ * prompt there, or the prompt is blank.
  */
 export function harnessInitialPromptArgs(
   family: string | undefined,
   prompt: string
 ): string[] | undefined {
   const build = family === undefined ? undefined : INITIAL_PROMPT_ARGS[family]
-  if (!build || prompt.trim() === '' || prompt.includes('\0')) return undefined
-  return build(prompt)
+  const text = prompt.replaceAll('\0', '')
+  if (!build || text.trim() === '') return undefined
+  return build(text)
 }
 
 export type HarnessTerminalLaunchDefaults = Readonly<{

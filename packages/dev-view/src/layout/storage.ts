@@ -219,6 +219,40 @@ export function readPendingLayoutPatchJournals(
   return entries.toSorted((left, right) => left.key.localeCompare(right.key))
 }
 
+/** Layouts kept on this device: the sessions used last. An older one opens in the default layout. */
+export const MAX_KEPT_LAYOUTS = 500
+const RECENT_LAYOUTS_KEY = 'adea.dev-layout-recent.v1'
+
+/** Marks a session's layout as used and drops the oldest ones past {@link MAX_KEPT_LAYOUTS}. */
+function keepRecentLayouts(storage: LayoutStorage, runtimeSessionId: string) {
+  try {
+    const saved: unknown = JSON.parse(storage.getItem(RECENT_LAYOUTS_KEY) ?? '[]')
+    const recent = Array.isArray(saved) ? saved : []
+    if (recent[0] === runtimeSessionId) return
+    const next = [runtimeSessionId, ...recent.filter((id) => id !== runtimeSessionId)]
+    storage.setItem(RECENT_LAYOUTS_KEY, JSON.stringify(next.slice(0, MAX_KEPT_LAYOUTS)))
+    const kept = new Set(next.slice(0, MAX_KEPT_LAYOUTS).map(encodeURIComponent))
+    const keys: string[] = []
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      if (key?.startsWith('adea.dev-layout.v2:')) keys.push(key)
+    }
+    // `prefix:account:workspace:machine:project:session`; longer keys belong to one of these.
+    const layouts = keys.filter((key) => key.split(':').length === 6)
+    const older = layouts.filter(
+      (key) =>
+        !kept.has(key.slice(key.lastIndexOf(':') + 1)) &&
+        !keys.some((other) => other.startsWith(`${key}:pending-patch.`))
+    )
+    for (const key of older.slice(0, Math.max(0, layouts.length - MAX_KEPT_LAYOUTS))) {
+      storage.removeItem(key)
+      storage.removeItem(`${key}:unread`)
+    }
+  } catch {
+    // Storage refused: nothing is dropped, and the next session used tries again.
+  }
+}
+
 export type LayoutLoadResult =
   | Readonly<{ state: 'empty' }>
   | Readonly<{ state: 'ready'; value: DevLayoutPreferencesV2; migrated: boolean }>
@@ -314,6 +348,7 @@ export function createLayoutStorageController(options: {
       return { state: 'corrupt', raw }
     }
     if (result.state !== 'ready') rememberUnread(raw)
+    else keepRecentLayouts(options.storage, options.runtimeSessionId)
     return result
   }
 
@@ -344,6 +379,7 @@ export function createLayoutStorageController(options: {
       options.storage.setItem(key, serializeLayoutPreferencesV2(pending))
       options.storage.removeItem(legacyKey)
       pending = undefined
+      keepRecentLayouts(options.storage, options.runtimeSessionId)
       if (options.onCommit?.(committed) === false) {
         committedForCleanup = committed
         reportWriteFailure()

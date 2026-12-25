@@ -24,8 +24,10 @@ import { requireChannelAccess } from './conversations/channels'
 import { filterVisibleMessageRows } from './message-visibility'
 import {
   canReadProject,
+  canWriteProjectTasks,
   requireProjectAccessScope,
   requireProjectWrite,
+  type ProjectAccessScope,
   visibleProjectCondition,
   visibleTaskCondition,
 } from './project-access'
@@ -55,6 +57,11 @@ export type TaskCommand = Readonly<{
   correlationId?: string
   expectedVersion?: number
   idempotencyKey: string
+  /**
+   * The caller holds no workspace-wide write role, so this command is allowed only in a project
+   * they edit (ADR 0012). It is checked with the write, against the project the task is in then.
+   */
+  projectEditorOnly?: boolean
   requestId: string
 }>
 
@@ -293,6 +300,23 @@ function requireUpdated(row: TaskRow | undefined): TaskRow {
   return row
 }
 
+/** A stored answer is given only to someone who can see the task where it is now. */
+async function requireTaskRead(
+  database: Database,
+  workspaceId: string,
+  taskId: string,
+  principal: UserPrincipalRef
+) {
+  const scope = await requireProjectAccessScope(
+    database,
+    workspaceId,
+    principal,
+    'Task unavailable'
+  )
+  const task = await requireTask(database, workspaceId, taskId)
+  if (!canReadProject(scope, task.projectId)) throw new Error('Task unavailable')
+}
+
 async function runMutation(
   transaction: AgentHqTransaction,
   workspaceId: string,
@@ -336,6 +360,7 @@ async function runMutation(
       !existing.resultSnapshot
     )
       throw new Error('Task idempotency conflict')
+    await requireTaskRead(transaction, workspaceId, existing.resultSnapshot.id, principal)
     return Object.freeze(existing.resultSnapshot)
   }
   const result = await mutate()
@@ -361,6 +386,17 @@ async function runMutation(
     workspaceId,
   })
   return result
+}
+
+function requireTaskWrite(
+  scope: ProjectAccessScope,
+  projectId: string | null | undefined,
+  command: TaskCommand,
+  unavailable: string
+) {
+  requireProjectWrite(scope, projectId, unavailable)
+  if (command.projectEditorOnly && !canWriteProjectTasks(scope, projectId))
+    throw new Error(unavailable)
 }
 
 const ARTIFACT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -525,8 +561,8 @@ export async function createTask(
         if (Boolean(input.objective?.trim()) === Boolean(input.objectiveContentRefId))
           throw new Error('Task objective invalid')
         if (input.agentId) await requireActiveAgent(transaction, workspaceId, input.agentId)
-        if (input.projectId) {
-          requireProjectWrite(
+        if (input.projectId || command.projectEditorOnly)
+          requireTaskWrite(
             await requireProjectAccessScope(
               transaction,
               workspaceId,
@@ -534,8 +570,10 @@ export async function createTask(
               'Task unavailable'
             ),
             input.projectId,
+            command,
             'Project unavailable'
           )
+        if (input.projectId) {
           await requireActiveProject(transaction, workspaceId, input.projectId)
         }
         const artifactRefs = [...new Set(input.artifactRefs?.map((value) => value.trim()) ?? [])]
@@ -602,6 +640,13 @@ export async function createTask(
 }
 
 /** Default page for a task list read, matching the other list surfaces. */
+/** Marks a task its reader cannot change, so no surface offers them a control that is refused. */
+function forReader(scope: ProjectAccessScope, task: TaskSummary): TaskSummary {
+  return canWriteProjectTasks(scope, task.projectId)
+    ? task
+    : Object.freeze({ ...task, readOnly: true as const })
+}
+
 const TASK_LIST_MAX = 200
 
 export async function listTasksForUser(
@@ -650,7 +695,7 @@ export async function listTasksForUser(
     rows.map((row) => row.id)
   )
   return rows.map((row) =>
-    summarizeRow(row, reads.get(row.id) ?? { dependencies: [], executions: [] })
+    forReader(scope, summarizeRow(row, reads.get(row.id) ?? { dependencies: [], executions: [] }))
   )
 }
 
@@ -680,7 +725,7 @@ export async function getTaskForUser(
     )
     .limit(1)
   if (!row || !canReadProject(scope, row.task.projectId)) return null
-  return summarize(database, row.task)
+  return forReader(scope, await summarize(database, row.task))
 }
 
 async function mutateExisting(
@@ -708,9 +753,10 @@ async function mutateExisting(
         const row = await requireTask(transaction, workspaceId, taskId)
         // A hidden project's task is answered like a missing one; a viewer of a
         // members-only project cannot change its tasks.
-        requireProjectWrite(
+        requireTaskWrite(
           await requireProjectAccessScope(transaction, workspaceId, principal, 'Task unavailable'),
           row.projectId,
+          command,
           'Task unavailable'
         )
         requireExpectedVersion(row, command)
@@ -838,12 +884,14 @@ export async function moveTaskToProject(
     { projectId },
     command,
     async (transaction, row) => {
-      if (projectId) {
-        requireProjectWrite(
+      if (projectId || command.projectEditorOnly)
+        requireTaskWrite(
           await requireProjectAccessScope(transaction, workspaceId, principal, 'Task unavailable'),
           projectId,
+          command,
           'Project unavailable'
         )
+      if (projectId) {
         await requireActiveProject(transaction, workspaceId, projectId)
       }
       const [updated] = await transaction
@@ -1141,6 +1189,7 @@ export async function setTaskFollowUp(
       const outcome = applyTaskFollowUp(row, followUp, {
         id: randomUUID(),
         now: now.toISOString(),
+        userId: principal.userId,
       })
       if (!outcome.ok)
         throw new Error(

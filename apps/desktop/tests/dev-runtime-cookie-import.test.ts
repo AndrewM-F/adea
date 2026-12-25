@@ -472,7 +472,7 @@ describe('cookie import through the service (#610)', () => {
     }
   }, 120_000)
 
-  test('a plan staged against another generation is refused at commit', async () => {
+  test('a plan previewed for another lane or generation is refused at commit', async () => {
     const { root, cleanup } = scratch()
     try {
       const source = join(root, 'source-Cookies')
@@ -487,6 +487,12 @@ describe('cookie import through the service (#610)', () => {
         readSource: readSource(source),
         targetStore: target,
       })
+      await expect(
+        service.commit(plan.id, plan.digest, laneStore(join(root, 'other-profile')), undefined, {
+          browserLaneId: 'lane-2',
+          laneGeneration: 1,
+        })
+      ).rejects.toMatchObject({ code: 'plan_stale' })
       // The wire commit body carries no generation, so the caller passes the
       // live one: a lane that has since moved must not accept a plan computed
       // against the profile it used to have.

@@ -83,6 +83,9 @@ const lifecycleByEvent: Readonly<Record<string, ChatConversationStatus>> = {
 /** Matches the host's durable session-create result replay window. */
 export const CHAT_CREATE_REPLAY_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000
 
+/** Conversations no longer on screen whose events stay in memory, so going back to one is instant. */
+export const CHAT_CLOSED_TRANSCRIPTS_KEPT = 8
+
 // Parsed once per event: every projection compares each retained event a few
 // times, and parsing the decimal string was most of a draft keystroke's cost.
 const parsedSequences = new WeakMap<RuntimeEvent, bigint>()
@@ -369,6 +372,22 @@ export function createChatConversationModel(
 ): ChatConversationModel {
   const sessions = new Map<string, RuntimeSession>()
   const events = new Map<string, RuntimeEvent[]>()
+  // How many open transcripts read each session, least recently used first. An older closed
+  // session's events are dropped: opening it again replays them from the host's log.
+  const transcripts = new Map<string, number>()
+  const touchTranscript = (runtimeSessionId: string, change = 0) => {
+    const open = (transcripts.get(runtimeSessionId) ?? 0) + change
+    transcripts.delete(runtimeSessionId)
+    transcripts.set(runtimeSessionId, open)
+  }
+  const dropClosedEvents = () => {
+    let kept = 0
+    for (const [id, open] of [...transcripts].toReversed()) {
+      if (open > 0 || ++kept <= CHAT_CLOSED_TRANSCRIPTS_KEPT) continue
+      transcripts.delete(id)
+      events.delete(id)
+    }
+  }
   const drafts = new Map<string, ChatDraftValue>()
   const draftRevisions = new Map<string, number>()
   const projects: Project[] = []
@@ -689,6 +708,8 @@ export function createChatConversationModel(
         retryable: false,
         message: `Runtime session ${runtimeSessionId} was not found.`,
       })
+    // The view that asked reads this window next, just after it closes the one it shows.
+    touchTranscript(runtimeSessionId)
     return remember(session)
   }
   const mutateSession = async (
@@ -897,7 +918,7 @@ export function createChatConversationModel(
     const current = sessions.get(runtimeSessionId)
       ? requireConversation(runtimeSessionId)
       : await attach(runtimeSessionId)
-    return openRuntimeEventStream({
+    const stream = await openRuntimeEventStream({
       service,
       scope,
       runtimeSessionId,
@@ -920,6 +941,18 @@ export function createChatConversationModel(
         )
       },
     })
+    touchTranscript(runtimeSessionId, 1)
+    let closed = false
+    return {
+      ...stream,
+      close: () => {
+        stream.close()
+        if (closed) return
+        closed = true
+        touchTranscript(runtimeSessionId, -1)
+        dropClosedEvents()
+      },
+    }
   }
 
   const setDraft = (runtimeSessionId: string, draft: string | ChatDraftValue): ChatConversation => {
@@ -1033,6 +1066,7 @@ export function createChatConversationModel(
           if (currentIds.has(id)) continue
           sessions.delete(id)
           events.delete(id)
+          transcripts.delete(id)
           drafts.delete(id)
           draftRevisions.delete(id)
         }

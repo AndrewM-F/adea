@@ -52,7 +52,8 @@ function workspaceLogo(row: typeof workspaces.$inferSelect): WorkspaceLogo {
 function workspaceSummary(
   row: typeof workspaces.$inferSelect,
   sortOrder: number,
-  userId: string
+  userId: string,
+  role?: WorkspaceRole
 ): WorkspaceSummary {
   const owned = row.ownerUserId === userId
   // An archived workspace keeps its history, links, jobs and artifacts, but it
@@ -72,6 +73,7 @@ function workspaceSummary(
     name: row.name,
     scene: row.scene as WorkspaceSceneId,
     sortOrder,
+    ...(role === 'member' ? { tasksReadOnly: true as const } : {}),
     updatedAt: row.updatedAt.toISOString(),
     version: row.version,
   })
@@ -307,7 +309,11 @@ async function workspacesForUser(
   owner: UserPrincipalRef
 ) {
   return transaction
-    .select({ sortOrder: workspaceMemberships.sortOrder, workspace: workspaces })
+    .select({
+      role: workspaceMemberships.role,
+      sortOrder: workspaceMemberships.sortOrder,
+      workspace: workspaces,
+    })
     .from(workspaceMemberships)
     .innerJoin(workspaces, eq(workspaceMemberships.workspaceId, workspaces.id))
     .where(and(eq(workspaceMemberships.userId, owner.userId), isNull(workspaces.deletedAt)))
@@ -338,8 +344,8 @@ export async function ensureBootstrapWorkspaces(
   // the owner lock, the promotion check and the membership upsert below would
   // all be no-ops. Anything else (no root yet, a legacy root to promote, a
   // missing membership) takes the locked path.
-  const existing = (await workspacesForUser(database, owner)).map(({ sortOrder, workspace }) =>
-    workspaceSummary(workspace, sortOrder, owner.userId)
+  const existing = (await workspacesForUser(database, owner)).map(
+    ({ role, sortOrder, workspace }) => workspaceSummary(workspace, sortOrder, owner.userId, role)
   )
   if (existing.filter((summary) => summary.isPersonal).length === 1) return existing
   return database.transaction(async (transaction) => {
@@ -378,8 +384,8 @@ export async function ensureBootstrapWorkspaces(
         target: [workspaceMemberships.workspaceId, workspaceMemberships.userId],
       })
     const rows = await workspacesForUser(transaction, owner)
-    const summaries = rows.map(({ sortOrder, workspace }) =>
-      workspaceSummary(workspace, sortOrder, owner.userId)
+    const summaries = rows.map(({ role, sortOrder, workspace }) =>
+      workspaceSummary(workspace, sortOrder, owner.userId, role)
     )
     // Fail closed: a bootstrap that cannot show exactly one protected personal
     // root has not provisioned Home, and must not pass a list that omits it.
@@ -654,8 +660,8 @@ export async function reorderWorkspaces(
             inArray(workspaceMemberships.workspaceId, [...orderedIds])
           )
         )
-    return (await workspacesForUser(transaction, principal)).map(({ sortOrder, workspace }) =>
-      workspaceSummary(workspace, sortOrder, principal.userId)
+    return (await workspacesForUser(transaction, principal)).map(({ role, sortOrder, workspace }) =>
+      workspaceSummary(workspace, sortOrder, principal.userId, role)
     )
   })
 }
@@ -666,7 +672,11 @@ export async function getWorkspaceForUser(
   principal: UserPrincipalRef
 ): Promise<WorkspaceSummary | null> {
   const [row] = await database
-    .select({ sortOrder: workspaceMemberships.sortOrder, workspace: workspaces })
+    .select({
+      role: workspaceMemberships.role,
+      sortOrder: workspaceMemberships.sortOrder,
+      workspace: workspaces,
+    })
     .from(workspaceMemberships)
     .innerJoin(workspaces, eq(workspaceMemberships.workspaceId, workspaces.id))
     .where(
@@ -677,7 +687,7 @@ export async function getWorkspaceForUser(
       )
     )
     .limit(1)
-  return row ? workspaceSummary(row.workspace, row.sortOrder, principal.userId) : null
+  return row ? workspaceSummary(row.workspace, row.sortOrder, principal.userId, row.role) : null
 }
 
 export class WorkspaceCleanupRequiredError extends Error {

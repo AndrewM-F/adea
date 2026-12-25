@@ -227,6 +227,37 @@ describe('createDebouncedRefresh', () => {
     dispose()
   })
 
+  test('a slow run is never joined by another, and what it missed is one more run', async () => {
+    let schedule!: () => void
+    let runs = 0
+    let out = 0
+    let mostOut = 0
+    const dispose = createRoot((stop) => {
+      schedule = createDebouncedRefresh(async () => {
+        runs += 1
+        out += 1
+        mostOut = Math.max(mostOut, out)
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        out -= 1
+      }, 5)
+      return stop
+    })
+    // Pushes for as long as five runs take, far closer together than one run is long.
+    for (let push = 0; push < 25; push += 1) {
+      schedule()
+      await sleep(20)
+    }
+    expect(mostOut).toBe(1)
+    expect(runs).toBeGreaterThanOrEqual(4)
+    expect(runs).toBeLessThanOrEqual(6)
+    await waitFor(() => out === 0)
+    const settled = runs
+    await sleep(300)
+    expect(runs).toBeLessThanOrEqual(settled + 1)
+    expect(out).toBe(0)
+    dispose()
+  })
+
   test('while hidden, any number of pushes owe one run on return', async () => {
     let runs = 0
     let schedule!: () => void

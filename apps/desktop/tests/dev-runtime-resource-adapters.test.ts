@@ -280,6 +280,8 @@ function scriptedGit(rows: Record<string, { exitCode: number; stdout: string }>)
   }
 }
 
+const STATUS = 'status --porcelain --untracked-files=normal --ignore-submodules=none'
+
 describe('cleanup worktree facts', () => {
   test('unknown worktrees and unreadable stores return undefined (fail closed)', async () => {
     const git = scriptedGit({})
@@ -299,7 +301,7 @@ describe('cleanup worktree facts', () => {
 
   test('maps clean, pushed, lease, and archive facts onto the policy contract', async () => {
     const git = scriptedGit({
-      'status --porcelain': { exitCode: 0, stdout: '' },
+      [STATUS]: { exitCode: 0, stdout: '' },
       'rev-parse --verify --quiet feature@{upstream}': { exitCode: 0, stdout: 'sha' },
       'rev-list --left-right --count feature...feature@{upstream}': {
         exitCode: 0,
@@ -324,7 +326,7 @@ describe('cleanup worktree facts', () => {
       active_leases: '1',
       archived_seconds: '0',
     })
-    expect(git.calls[0]).toEqual(['status', '--porcelain'])
+    expect(git.calls[0]).toEqual(STATUS.split(' '))
     // The matched policy contract: clean and pushed are satisfied; the one
     // live lease keeps `no_active_leases` blocked (truthful, not fabricated).
     const evaluation = evaluatePredicates([{ kind: 'clean' }, { kind: 'pushed' }], observed ?? {})
@@ -336,9 +338,9 @@ describe('cleanup worktree facts', () => {
 
   test('a dirty tree, unpushed branch, and archived-at timestamp are observed truthfully', async () => {
     const git = scriptedGit({
-      'status --porcelain': { exitCode: 0, stdout: ' M file\n' },
+      [STATUS]: { exitCode: 0, stdout: ' M file\n' },
       'rev-parse --verify --quiet feature@{upstream}': { exitCode: 1, stdout: '' },
-      'rev-list --count feature --not --remotes': { exitCode: 0, stdout: '2' },
+      'rev-list --count refs/heads/feature --not --remotes': { exitCode: 0, stdout: '2' },
     })
     const facts = createCleanupWorktreeFacts({
       worktrees: fakeSource({
@@ -369,7 +371,7 @@ describe('cleanup worktree facts', () => {
   test('a failed git command or missing branch leaves the fact absent, never false-positive', async () => {
     const git = scriptedGit({
       // status fails outright.
-      'status --porcelain': { exitCode: 128, stdout: '' },
+      [STATUS]: { exitCode: 128, stdout: '' },
     })
     const facts = createCleanupWorktreeFacts({
       worktrees: fakeSource({ record: structuredClone(RECORD), leaseStates: [] }),
@@ -438,7 +440,7 @@ describe('cleanup worktree facts: merge journal and the production git runner', 
         })
       )
       const git = scriptedGit({
-        'status --porcelain': { exitCode: 0, stdout: '' },
+        [STATUS]: { exitCode: 0, stdout: '' },
         'merge-base --is-ancestor new refs/heads/main': { exitCode: 0, stdout: '' },
       })
       const facts = createCleanupWorktreeFacts({

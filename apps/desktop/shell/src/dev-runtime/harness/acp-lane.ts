@@ -463,7 +463,10 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
   }
 
   function upsert(record: StoredAcpConnection): void {
-    save([...load().filter((entry) => entry.id !== record.id), record])
+    const others = load().filter((entry) => entry.id !== record.id)
+    // Oldest first: past the limit the ended ones go, a live one never does.
+    let surplus = others.length + 1 - limit
+    save([...others.filter((entry) => isLive(entry) || surplus-- <= 0), record])
   }
 
   async function connect(connectInput: AcpLaneConnectInput): Promise<AcpConnection> {

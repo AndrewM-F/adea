@@ -472,6 +472,45 @@ describe('files/search provider', () => {
     ])
   })
 
+  test('a folder laid out as a bare repository never answers for its own listing', async () => {
+    for (const count of [3, 80]) {
+      const dir = join(fixtureRoot(), `embedded-${count}`)
+      const inner = join(dir, 'inner')
+      mkdirSync(inner, { recursive: true })
+      const git = (cwd: string, ...args: string[]) =>
+        Bun.spawnSync(['git', ...args], { cwd, stdout: 'ignore', stderr: 'ignore' }).exitCode
+      expect(git(dir, 'init', '-q')).toBe(0)
+      expect(git(inner, 'init', '-q', '--bare')).toBe(0)
+      writeFileSync(
+        join(inner, 'config'),
+        '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n'
+      )
+      mkdirSync(join(inner, 'info'), { recursive: true })
+      writeFileSync(join(inner, 'info', 'exclude'), 'concealed*\n')
+      for (let index = 0; index < count; index += 1)
+        writeFileSync(join(inner, `concealed${index}.txt`), 'x\n')
+      const { authority } = runtime()
+      const channel = handshakeChannel(authority)
+      const list = await execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.files.list',
+          {
+            worktreeId: WORKTREE_ID,
+            path: wsPath(`embedded-${count}/inner`),
+            includeHidden: false,
+          },
+          filesResource()
+        )
+      )
+      expect(list.ok).toBe(true)
+      if (!list.ok) return
+      const names = list.value.items.map((item) => item.path.relativePath.split('/').at(-1)!)
+      expect(names.filter((name) => name.startsWith('concealed'))).toHaveLength(count)
+    }
+  })
+
   test('a listing that hides outside a repository hides only dotfiles', async () => {
     const dir = join(fixtureRoot(), 'plain-list')
     mkdirSync(dir, { recursive: true })

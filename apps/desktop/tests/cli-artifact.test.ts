@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -72,6 +73,7 @@ describe('adea CLI artifact', () => {
         'lib/adea-desktop-target.json',
         'lib/adea.js',
         'lib/bun',
+        'lib/bunfig.toml',
         'lib/herdr-core/LICENSE',
         'lib/herdr-core/THIRD-PARTY-NOTICES',
         'lib/herdr-core/herdr-core',
@@ -109,6 +111,33 @@ describe('adea CLI artifact', () => {
     const status = JSON.parse(linked.stdout) as Record<string, unknown>
     expect(status.secretStore).toBe('file')
     expect(status.unavailable).toContain('native updater')
+  })
+
+  test('reads no Bun config or .env from the folder it runs in', () => {
+    const folder = join(scratch, 'project')
+    const marker = join(folder, 'preloaded')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'bunfig.toml'), 'preload = ["./preload.ts"]\n')
+    writeFileSync(
+      join(folder, 'preload.ts'),
+      `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')\n`
+    )
+    const other = join(folder, 'other-data')
+    // The folder's own .env must not choose where the CLI keeps its state.
+    writeFileSync(join(folder, '.env'), `ADEA_DATA_DIR=${other}\n`)
+    const status = spawnSync(
+      join(root, 'bin', 'adea'),
+      ['status', '--json', '--secret-store', 'file'],
+      {
+        cwd: folder,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '', HOME: join(scratch, 'home') },
+      }
+    )
+    expect(status.status).toBe(0)
+    expect(existsSync(marker)).toBe(false)
+    expect((JSON.parse(status.stdout) as { dataDir: string }).dataDir).not.toBe(other)
+    expect(cliLauncher('win32')).toContain('--no-env-file "--config=%adeaBin%..\\lib\\bunfig.toml"')
   })
 
   test('a release build refuses to ship without the pinned Pi host', async () => {

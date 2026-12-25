@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { createButCli, decodeButStatus, type ButCli } from '../shell/src/gitbutler/cli'
 import { detectGitButler } from '../shell/src/gitbutler/detect'
@@ -566,6 +566,61 @@ describe('the turn’s own hunks in a real checkout', () => {
     expect(await turnShare(nodeSessionFiles, repo, 'new.js', 'y\n')).toEqual({ kind: 'none' })
     // A turn whose write came before its starting state was read commits as before.
     expect(await turnShare(nodeSessionFiles, repo, 'new.js', 'x\n')).toEqual({ kind: 'whole' })
+  })
+})
+
+describe('the files a turn’s hunks are read from and written to', () => {
+  test('a link, or a file below a linked folder, is neither read nor written', async () => {
+    const outside = tempDir()
+    const repo = tempDir()
+    writeFileSync(join(outside, 'note.txt'), 'outside\n')
+    symlinkSync(join(outside, 'note.txt'), join(repo, 'link.txt'))
+    symlinkSync(outside, join(repo, 'folder'))
+    const above = `../${basename(outside)}/note.txt`
+    for (const path of ['link.txt', 'folder/note.txt', above]) {
+      expect(await nodeSessionFiles.read(repo, path)).toBeNull()
+      await expect(nodeSessionFiles.write(repo, path, 'changed\n')).rejects.toThrow()
+    }
+    expect(readFileSync(join(outside, 'note.txt'), 'utf8')).toBe('outside\n')
+    writeFileSync(join(repo, 'own.txt'), 'a longer first text\n')
+    await nodeSessionFiles.write(repo, 'own.txt', 'short\n')
+    expect(await nodeSessionFiles.read(repo, 'own.txt')).toBe('short\n')
+    expect(await nodeSessionFiles.read(repo, 'gone.txt')).toBeUndefined()
+  })
+
+  test('the committed text is read with the resolved git, not one of the repository', async () => {
+    const repo = tempDir()
+    mkdirSync(join(repo, 'tools'))
+    writeFileSync(join(repo, 'tools', 'git'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    writeFileSync(join(repo, 'a.md'), 'committed\n')
+    git(repo, 'init', '-q')
+    git(repo, 'add', 'a.md')
+    git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'init')
+    const savedPath = process.env.PATH
+    process.env.PATH = `tools:${savedPath}`
+    try {
+      expect(await nodeSessionFiles.committed(repo, 'a.md')).toBe('committed\n')
+    } finally {
+      process.env.PATH = savedPath
+    }
+  })
+
+  test('a link the person had changed before the turn stays uncommitted', async () => {
+    const repo = tempDir()
+    for (const name of ['a.md', 'b.md']) writeFileSync(join(repo, name), `${name}\n`)
+    symlinkSync('a.md', join(repo, 'LINK.md'))
+    git(repo, 'init', '-q')
+    git(repo, 'add', '-A')
+    git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'init')
+    rmSync(join(repo, 'LINK.md'))
+    symlinkSync('b.md', join(repo, 'LINK.md'))
+    const before = await nodeSessionFiles.read(repo, 'LINK.md')
+    writeFileSync(join(repo, 'LINK.md'), 'changed by the turn\n')
+    for (const start of [before, undefined, 'text\n'])
+      expect(await turnShare(nodeSessionFiles, repo, 'LINK.md', start)).toEqual({ kind: 'none' })
+    // A file that is gone, or was not read in time, is committed as before.
+    expect(await turnShare(nodeSessionFiles, repo, 'gone.md', 'text\n')).toEqual({ kind: 'whole' })
+    expect(await turnShare(nodeSessionFiles, repo, 'a.md', undefined)).toEqual({ kind: 'whole' })
   })
 })
 

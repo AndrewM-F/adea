@@ -65,6 +65,8 @@ export async function approveOwnRelaySession(input: {
   /** Waits between checks; replaced in tests. */
   wait?: (ms: number) => Promise<void>
   attempts?: number
+  /** False once the surface that asked is gone: the wait for the approval then ends. */
+  current?: () => boolean
 }): Promise<boolean> {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   if (await session.pinned()) {
@@ -91,6 +93,7 @@ export async function approveOwnRelaySession(input: {
       // Only the workspace key the desktop this window runs on vouches for is ever pinned.
       if (primaryFingerprint === null) {
         await wait(2_000)
+        if (input.current?.() === false) return false
         continue
       }
       if (primaryFingerprint !== state.primaryFingerprint) return false
@@ -99,6 +102,7 @@ export async function approveOwnRelaySession(input: {
     }
     if (state.state !== 'pending') return false
     await wait(2_000)
+    if (input.current?.() === false) return false
   }
   return false
 }

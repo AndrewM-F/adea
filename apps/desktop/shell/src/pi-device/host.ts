@@ -1061,6 +1061,12 @@ export function startPiHost(
     timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
   }
 
+  const retryLaunch = () => {
+    const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!
+    attempt += 1
+    timer = setTimer(launch, delay)
+  }
+
   const spawnHost = () => {
     if (stopped) return
     // Re-verified before every launch: a bundle changed on disk never runs.
@@ -1182,9 +1188,15 @@ export function startPiHost(
         hostErrorLine
       )
     } catch (error) {
-      // Nothing started, so the reservation is released for the next attempt.
+      // Nothing started, so the reservation is released and the start is tried again: a machine
+      // out of processes, or an app being replaced by its update, is one for a moment only.
       clearPiHostOwner(input.dataDir, instanceId)
-      throw error
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      notReadyReason = 'PI_HOST_START_FAILED'
+      errorLog(`${notReadyReason}: ${typeof code === 'string' ? code : 'unknown'}; retrying`)
+      report('exited')
+      retryLaunch()
+      return
     }
     child = current
     if (input.bundle.storeOwnershipProtocol !== 1) {
@@ -1231,9 +1243,7 @@ export function startPiHost(
         if (stopped) return
         // A host that ran for a minute starts the backoff over.
         if (Date.now() - started > 60_000) attempt = 0
-        const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!
-        attempt += 1
-        timer = setTimer(launch, delay)
+        retryLaunch()
       },
       () => {
         // An unobserved process-exit error cannot prove its store is free or safe to restart on.

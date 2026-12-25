@@ -2,6 +2,9 @@
 // launch argv, the pipe view against a scripted Chrome, the pane's input batches as CDP calls,
 // the page agent's reports and the screencast frame checks.
 import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   createCdpConnection,
@@ -298,6 +301,54 @@ describe('pipe web view', () => {
     ])
     expect(chrome.calls.find((call) => call.method === 'Page.navigate')?.sessionId).toBe('S1')
   })
+
+  test('documents of windows the page opens are paused for the lane; its own page goes on', async () => {
+    const chrome = scriptedChrome()
+    const view = createPipeWebView(viewOptions('/chrome'), { spawn: chrome.spawn, env: {} })
+    const gated: unknown[] = []
+    await view.windows?.gateDocuments((event) => gated.push(event.data))
+    // Asked of the browser itself (no session), before any window exists.
+    expect(chrome.calls.at(-1)).toEqual({
+      method: 'Fetch.enable',
+      params: { patterns: [{ requestStage: 'Request', resourceType: 'Document' }] },
+    })
+    const paused = (frameId: string, requestId: string, sessionId?: string) =>
+      chrome.emit({
+        method: 'Fetch.requestPaused',
+        params: { requestId, frameId, resourceType: 'Document' },
+        ...(sessionId ? { sessionId } : {}),
+      })
+    const before = chrome.calls.length
+    paused('T1', 'own')
+    paused('T2', 'window')
+    paused('T1', 'in-page-session', 'S1')
+    await view.evaluate('1')
+    expect(chrome.calls.slice(before, -1)).toEqual([
+      { method: 'Fetch.continueRequest', params: { requestId: 'own' } },
+    ])
+    expect(gated).toEqual([{ requestId: 'window', frameId: 'T2', resourceType: 'Document' }])
+  })
+
+  test.skipIf(process.platform === 'win32')(
+    'a closed browser gives back both ends of its debugging pipe',
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'adea-lane-pipe-'))
+      const openFiles = () => readdirSync('/dev/fd').length
+      try {
+        // Stands in for Chrome: it holds the pipe until it is stopped.
+        const browser = join(directory, 'browser')
+        writeFileSync(browser, '#!/bin/sh\nexec cat <&3 >/dev/null\n', { mode: 0o700 })
+        const before = openFiles()
+        for (let launch = 0; launch < 5; launch += 1)
+          createPipeWebView(viewOptions(browser), { env: {} }).close()
+        const deadline = Date.now() + 4_000
+        while (openFiles() > before && Date.now() < deadline) await Bun.sleep(5)
+        expect(openFiles()).toBeLessThanOrEqual(before)
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
+    }
+  )
 
   test('page events reach listeners; other sessions are ignored', async () => {
     const chrome = scriptedChrome()

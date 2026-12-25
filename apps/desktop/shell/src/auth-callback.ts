@@ -84,6 +84,8 @@ export type DesktopAuthCallbackRejection =
 export type DesktopAuthCallbackReceipt =
   | Readonly<{ status: 'delivered'; callback: string }>
   | Readonly<{ status: 'ignored'; reason: 'foreign-target' | 'other-attempt' }>
+  /** Refused, and not known to be the waiting sign-in's: logged, and the wait goes on. */
+  | Readonly<{ status: 'ignored'; reason: 'unmatched'; refusal: DesktopAuthCallbackRejection }>
   | Readonly<{ status: 'rejected'; reason: DesktopAuthCallbackRejection; detail?: string }>
 
 /**
@@ -234,8 +236,13 @@ export function desktopAuthCallbackReceiptLine(
   receipt: DesktopAuthCallbackReceipt
 ): string | undefined {
   if (receipt.status === 'delivered') return `desktop shell: queued the ${callbackUrl} handoff`
-  if (receipt.status === 'rejected')
-    return `desktop shell: refused an ${callbackUrl} (${receipt.reason})`
+  const refusal =
+    receipt.status === 'rejected'
+      ? receipt.reason
+      : receipt.reason === 'unmatched'
+        ? receipt.refusal
+        : undefined
+  if (refusal) return `desktop shell: refused an ${callbackUrl} (${refusal})`
   return undefined
 }
 
@@ -331,6 +338,17 @@ export function createDesktopAuthCallbackReceiver({
     return receipt
   }
 
+  /** Whether a URL carries the waiting attempt's `state`; undefined with no attempt to compare. */
+  async function isForWaitingAttempt(rawUrl: string): Promise<boolean | undefined> {
+    try {
+      const attempt = await loadAttempt()
+      if (!attempt) return undefined
+      return new URL(rawUrl).searchParams.getAll('state').includes(attempt.state)
+    } catch {
+      return undefined
+    }
+  }
+
   async function route({
     rawUrl,
     targetInstanceId,
@@ -338,6 +356,9 @@ export function createDesktopAuthCallbackReceiver({
     const parsed = parseDesktopAuthCallback(rawUrl, callbackUrl)
     if (parsed.kind === 'foreign') return { reason: 'foreign-target', status: 'ignored' }
     if (parsed.kind === 'rejected') {
+      // Any page can open this scheme, so only a URL with the attempt's own `state` ends its wait.
+      if (!(await isForWaitingAttempt(rawUrl)))
+        return { reason: 'unmatched', refusal: parsed.reason, status: 'ignored' }
       return {
         ...(parsed.detail ? { detail: parsed.detail } : {}),
         reason: parsed.reason,
@@ -350,6 +371,9 @@ export function createDesktopAuthCallbackReceiver({
     // can yield, so a concurrent delivery that reaches here after this point
     // must observe the claim rather than race it to the handoff.
     if (claimedBindings.has(parsed.bindingKey)) {
+      // Another sign-in's link opened twice leaves the one that waits now alone.
+      if ((await isForWaitingAttempt(rawUrl)) === false)
+        return { reason: 'other-attempt', status: 'ignored' }
       return { reason: 'replay', status: 'rejected' }
     }
     claimedBindings.add(parsed.bindingKey)

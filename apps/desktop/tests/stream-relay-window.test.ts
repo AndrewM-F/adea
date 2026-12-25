@@ -70,6 +70,16 @@ function harness(options: { listening?: () => boolean }) {
 const WRITE = '00000000-0000-4000-8000-0000000000d1'
 const OTHER = '00000000-0000-4000-8000-0000000000d2'
 
+test('an attach from a page whose event connection is down is refused, and taken once it is back', async () => {
+  // Its opened frame would go nowhere, and the pane would wait for it.
+  let listening = false
+  const state = harness({ listening: () => listening })
+  expect(await state.open(WRITE, 'write')).toMatchObject({ status: 'refused', code: 'timeout' })
+  expect(state.input(WRITE)).toMatchObject({ status: 'refused', code: 'not_found' })
+  listening = true
+  expect((await state.open(OTHER, 'write')).status).toBe('granted')
+})
+
 test('a stream whose page still listens outlives its window, and its first late input is taken', async () => {
   const state = harness({ listening: () => true })
   expect((await state.open(WRITE, 'write')).status).toBe('granted')

@@ -60,6 +60,8 @@ test('a task opens its conversation from the Agents page, a new chat and Virtual
 
   await page.getByRole('button', { name: 'New conversation', exact: true }).first().click()
   await expect(shown).toBeHidden()
+  // The new conversation takes the keyboard to its composer, which closes a menu opened before that.
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused()
   await openConversation()
 
   await page.getByRole('button', { name: 'Virtual view', exact: true }).click()

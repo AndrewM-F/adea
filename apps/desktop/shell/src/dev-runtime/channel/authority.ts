@@ -337,6 +337,8 @@ export function createChannelAuthority(options?: {
     sweepNonces(key, now())
     let bucket = nonces.get(key)
     if (!bucket) {
+      // A closed or reloaded page never uses its key again, so a new key clears the spent ones.
+      for (const held of nonces.keys()) sweepNonces(held, now())
       bucket = new Map()
       nonces.set(key, bucket)
     }
@@ -1209,6 +1211,11 @@ export function createChannelAuthority(options?: {
   function mintStreamGrant(input: StreamGrantRequest): DevStreamGrant {
     const { credential } = channelFor(input.identity)
     const at = now()
+    // Every grant lives equally long, so the expired ones are the oldest.
+    for (const [grantId, held] of grants) {
+      if (held.expiresAt >= at) break
+      grants.delete(grantId)
+    }
     const grant: DevStreamGrant = {
       schemaVersion: 1,
       grantId: randomUUID(),
@@ -1356,6 +1363,13 @@ export function createChannelAuthority(options?: {
     return [...channels.keys()]
   }
 
+  /** Test/ops introspection: how many stream grants and spent request nonces are held. */
+  function heldCredentials(): Readonly<{ grants: number; nonces: number }> {
+    let held = 0
+    for (const bucket of nonces.values()) held += bucket.size
+    return { grants: grants.size, nonces: held }
+  }
+
   /** Composition introspection: which operations have a registered provider. */
   function registeredOperations(): readonly DevOperation[] {
     return [...commandProviders.keys()]
@@ -1406,6 +1420,7 @@ export function createChannelAuthority(options?: {
     auditSnapshot,
     countersSnapshot,
     activeChannelIds,
+    heldCredentials,
     isTrustedRequest,
     revokeAllChannels,
     registeredOperations,

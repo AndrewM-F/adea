@@ -575,6 +575,60 @@ describe('attachment transaction and recovery hardening', () => {
       expect(ctx.store.validateWorkspacePurge()).toBe(testQuota.maxRecordsPerScope)
     }, testQuota))
 
+  test('a full scope makes room from removed files and deleted conversations, never from live ones', () =>
+    fixture((ctx) => {
+      let at = Date.parse('2026-12-01T00:00:00.000Z')
+      const existing = new Set(['session-1', 'session-2'])
+      const store = createChatAttachmentStore({
+        dataDir: ctx.dataDir,
+        scope,
+        events: ctx.events,
+        readKey: () => ctx.secret,
+        assertBinding: (value) => {
+          if (!existing.has(value.runtimeSessionId)) throw new AttachmentError('not_found')
+        },
+        sessionExists: (id) => existing.has(id),
+        now: () => new Date(at).toISOString(),
+        limits: testQuota,
+      })
+      const other = { runtimeSessionId: 'session-2', generation: 1 }
+      const kept = store.upload(binding, upload('kept'), 'kept')
+      const others = [0, 1].map((index) => store.upload(other, upload('x'), `other-${index}`))
+
+      // Far more uploads over time than the scope may hold, each removed again.
+      for (let index = 0; index < 40; index += 1) {
+        const file = store.upload(binding, upload('x'), `daily-${index}`)
+        store.remove(binding, file.attachmentId)
+        at += 11 * 60_000
+      }
+
+      // A file just removed still answers a repeated upload or removal of it.
+      const live = [0, 1, 2, 3].map((index) => store.upload(binding, upload('x'), `live-${index}`))
+      const recent = store.upload(binding, upload('x'), 'recent')
+      const tombstone = store.remove(binding, recent.attachmentId)
+      code(() => store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
+      expect(store.remove(binding, recent.attachmentId)).toEqual(tombstone)
+      code(() => store.upload(binding, upload('x'), 'recent'), 'invalid_state')
+      at += 11 * 60_000
+      live.push(store.upload(binding, upload('x'), 'live-4'))
+      code(() => store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
+
+      // The person deletes the other chat: its files go, everything still in a chat stays.
+      existing.delete('session-2')
+      live.push(
+        store.upload(binding, upload('x'), 'live-5'),
+        store.upload(binding, upload('x'), 'live-6')
+      )
+      code(() => store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
+      for (const file of [kept, ...live])
+        expect(store.open(binding, file.attachmentId).attachment).toEqual(file)
+      expect(store.validateWorkspacePurge()).toBe(testQuota.maxRecordsPerScope)
+      const db = new Database(ctx.dbPath())
+      for (const { attachmentId } of others)
+        expect(db.query('SELECT id FROM attachments WHERE id=?').get(attachmentId)).toBeNull()
+      db.close(true)
+    }, testQuota))
+
   test('byte quota is checked transactionally and removal frees live byte budget', () =>
     fixture((ctx) => {
       const payload = upload('x'.repeat(chatAttachmentLimits.maxBytes))

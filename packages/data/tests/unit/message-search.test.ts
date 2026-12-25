@@ -68,6 +68,17 @@ test('searches the opened history newest first, using only the newest version of
   expect(searchOpenedMessages(client, workspaceId, 'l')).toEqual([])
 })
 
+test('a snippet never cuts an emoji in half', () => {
+  const client = new QueryClient()
+  client.setQueryData(messageQueryKeys.list(workspaceId, 'channel-a'), {
+    // The 60 characters before the match and the 100 after it both end inside an emoji.
+    messages: [message('m1', `${'🎉'.repeat(40)}!lumen!${'🎉'.repeat(80)}`)],
+  })
+  const [match] = searchOpenedMessages(client, workspaceId, 'lumen')
+  expect(match!.snippet).toContain('🎉!lumen!🎉')
+  expect(match!.snippet.isWellFormed()).toBe(true)
+})
+
 describe('messageKeyChannel', () => {
   test('names the channel of every message query key and nothing else', () => {
     expect(messageKeyChannel(messageQueryKeys.all('w', 'c'))).toBe('c')
@@ -78,4 +89,22 @@ describe('messageKeyChannel', () => {
     expect(messageKeyChannel(channelQueryKeys.list('w'))).toBeUndefined()
     expect(messageKeyChannel(readStateQueryKeys.detail('w'))).toBeUndefined()
   })
+})
+
+test('matches text however its accents are stored, and keeps the excerpt on the match', () => {
+  const client = new QueryClient()
+  const search = (bodyText: string, query: string) => {
+    client.setQueryData(messageQueryKeys.list(workspaceId, 'channel-a'), {
+      messages: [message('m1', bodyText)],
+    })
+    return searchOpenedMessages(client, workspaceId, query)[0]?.snippet
+  }
+  // A pasted macOS filename spells é as two code points; a typed one is a single code point.
+  expect(search('the re\u0301sume\u0301 draft', 'r\u00e9sum\u00e9')).toBe(
+    'the r\u00e9sum\u00e9 draft'
+  )
+  // Lower-casing İ makes it longer, which moved the excerpt off the match.
+  expect(search(`${'İ'.repeat(80)} lumen${' z'.repeat(80)}`, 'lumen')).toBe(
+    `…${'İ'.repeat(59)} lumen${' z'.repeat(50)}…`
+  )
 })

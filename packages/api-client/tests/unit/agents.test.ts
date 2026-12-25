@@ -91,6 +91,25 @@ describe('Agent API client', () => {
       ['DELETE', '/api/v1/workspaces/workspace-1/agents/agent-1'],
     ])
   })
+  test('archiving an agent this machine linked unlinks it too, so the link never lives on', async () => {
+    const calls: string[] = []
+    const client = createApiClient({
+      baseUrl: 'https://example.test/api',
+      fetchImpl: async () => {
+        calls.push('archive')
+        return Response.json({ archived: true })
+      },
+    })
+    client.useSignedInExternalAgents({
+      call: async (method, args) => {
+        calls.push(`${method} ${args.join(' ')}`)
+        // An agent that was never linked here is refused: archiving it is still done.
+        return { ok: false, status: 404, code: 'not_found' }
+      },
+    })
+    await client.archiveAgent('workspace-1', 'agent-1')
+    expect(calls).toEqual(['archive', 'unlink workspace-1 agent-1'])
+  })
   test('sends the opening revision with every presentation and placement edit', async () => {
     const requests: Request[] = []
     const client = createApiClient({

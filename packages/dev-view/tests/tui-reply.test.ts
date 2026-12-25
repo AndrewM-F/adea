@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test'
 
 import {
   cleanTuiReply,
+  pasteText,
   tuiInputBytes,
   tuiReply,
   tuiReplyLines,
@@ -85,6 +86,12 @@ test('a message goes in as one paste where the CLI asked for that, and Enter aft
   })
   // Without bracketed paste a newline would submit early: the lines go in as one.
   expect(tuiInputBytes('one\ntwo', false)).toEqual({ body: 'one two', submit: '\r' })
+})
+
+test('a message keeps its line breaks and tabs, and no other control character', () => {
+  const text = 'a\x03b\x1b[201~c\r\nd\te\x9bf\x7f'
+  expect(tuiInputBytes(text, true).body).toBe('\x1b[200~ab[201~c\nd\tef\x1b[201~')
+  expect(tuiInputBytes(text, false).body).toBe('ab[201~c d ef')
 })
 
 test('the screen is read as logical lines, with the screen top found among them', () => {
@@ -248,6 +255,10 @@ test('a typed message shows once a line holds its start, or the CLI folded it as
   expect(
     tuiShowsTyped(before, screen(['Welcome', '> [Pasted text #1 +40 lines]'], 0), 'a\nb')
   ).toBe(true)
+  // The control characters left out of the typed text are not looked for either.
+  const typed = screen(['Welcome', '> [31mred text'], 0)
+  expect(tuiShowsTyped(before, typed, '\x1b[31mred\x07 text')).toBe(true)
+  expect(tuiShowsTyped(before, screen(['Welcome', '> one'], 0), 'one\rtwo')).toBe(true)
 })
 
 test("a CLI's own question shows as its screen does: marker, options and key hints kept", () => {
@@ -267,4 +278,10 @@ test("a CLI's own question shows as its screen does: marker, options and key hin
   expect(tuiScreenText(asking)).toBe(
     '```text\nTrust this folder?\n/tmp/work\n> 1. Trust and continue\n  2. Back\n  enter continue · esc back · ^c quit\n```'
   )
+})
+
+test('text for a terminal keeps line breaks and tabs only, and is one line where a paste is not one block', () => {
+  const text = 'a\x03b\x1b[201~c\r\nd\te\x9bf\x7f\n'
+  expect(pasteText(text)).toBe('ab[201~c\nd\tef\n')
+  expect(pasteText(text, false)).toBe('ab[201~c d ef ')
 })

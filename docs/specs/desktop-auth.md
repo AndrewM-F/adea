@@ -398,14 +398,17 @@ parameters: `client=desktop`, `code_challenge_method=S256`,
 `refresh_token`, `session_token`, or `token` is rejected outright. A URL that
 carries a credential never reaches the browser.
 
-JSON API requests reject upstream HTML/XHTML responses, including a followed
+JSON API requests reject upstream HTML/XHTML responses, including a
 Cloudflare Access login redirect, as a stable 502 diagnostic instead of passing
 an apparent HTTP 200 to workspace bootstrap. The desktop distinguishes an
 unexpected access sign-in wall from a network outage; it asks for service
 configuration repair and retry, not registration or an access login. Redirect
 URLs, challenge bodies and cookies are never included in this diagnostic.
-Legitimate redirects that produce API JSON and explicitly requested HTML,
-event streams and binary responses retain their existing behavior. This
+The proxy follows a redirect only while it stays on the configured cloud origin
+(at most five), so a forwarded request's headers and body never reach another
+host; a redirect elsewhere becomes the same 502 diagnostic whatever the request
+accepts. Same-origin redirects that produce API JSON and explicitly requested
+HTML, event streams and binary responses retain their existing behavior. This
 diagnostic does not bypass or change the edge access policy.
 
 ## The callback
@@ -436,7 +439,8 @@ single-instance handoff in `main.rs`.
 > wrong-instance, consumed, or expired callback is refused. A callback whose `state` is not the
 > pending attempt's belongs to another sign-in (for example one `adea login --begin` started on an
 > SSH machine and finished in this computer's browser): it is ignored, so a sign-in waiting here is
-> not abandoned and no refusal is announced. A delivery reserves
+> not abandoned and no refusal is announced. The same holds for a malformed callback that does not
+> carry the pending attempt's `state`: its reason is logged and the wait goes on. A delivery reserves
 > the attempt's state/nonce binding synchronously, before any await, so two
 > concurrent deliveries cannot both claim the one pending attempt; the claim is
 > released only for a proven no-write, and a possibly-written handoff is never
@@ -453,7 +457,8 @@ shell therefore registers itself at boot, per user and without root
 `<XDG_DATA_HOME>/applications/dev.adea.desktop.<scheme>-<data dir hash>.url-handler.desktop` with
 `MimeType=x-scheme-handler/<scheme>`, the `[Default Applications]` line for that scheme in
 `<XDG_CONFIG_HOME>/mimeapps.list`, and a forwarder `<data dir>/open-url-handler.mjs` run by the
-app's own Bun. The forwarder hands the URL to the running shell over its owner-only instance
+app's own Bun, which is told to read no Bun config or `.env` from the folder the URL was opened in.
+The forwarder hands the URL to the running shell over its owner-only instance
 socket (`single-instance.ts`, request `adea-open-url <url>`), which feeds it to the same channel
 and receiver as `open-url`; with no running shell it starts the app's launcher with the URL as
 an argument, which the boot reads. Files are rewritten only when their bytes change.

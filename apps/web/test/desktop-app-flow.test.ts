@@ -31,8 +31,10 @@ import {
 import { registerBuiltInApps } from '@adea-ai/apps/registry'
 
 import {
+  FILE_CHOOSER_BUSY,
   FILE_CHOOSER_MISSING,
   isDesktopRuntime,
+  listenFileChooserBusy,
   pickDesktopFiles,
   pickDesktopFolder,
   type DesktopShell,
@@ -104,6 +106,25 @@ describe('desktop file pick for the terminal agent toolbar', () => {
     )
     expect(asked).toEqual([{ startingFolder: '/srv/app' }])
     expect(FILE_CHOOSER_MISSING).toContain('zenity')
+  })
+
+  test('another open file dialog is named, for the toolbar and for a page that asked', async () => {
+    installShell(async () => ({ paths: [], chooserBusy: true }))
+    await expect(pickDesktopFiles()).rejects.toThrow(FILE_CHOOSER_BUSY)
+
+    let announce: ((payload: unknown) => void) | undefined
+    const bridge = {
+      invoke: async () => null,
+      listen: async (event: string, handler: (payload: unknown) => void) => {
+        if (event === 'desktop-file-picker-busy') announce = handler
+        return () => undefined
+      },
+    } as unknown as DesktopShell
+    ;(globalThis as { window?: unknown }).window = { __adeaDesktop: bridge }
+    const said: string[] = []
+    await listenFileChooserBusy((message) => said.push(message))
+    announce?.({ payload: null })
+    expect(said).toEqual([FILE_CHOOSER_BUSY])
   })
 })
 

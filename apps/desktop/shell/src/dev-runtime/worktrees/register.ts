@@ -7,6 +7,7 @@
 // present (files/git inspection, retained-data jobs) stay typed-unavailable
 // in the composition root instead of being fabricated here.
 
+import { ExpiringMap } from '../bounded-map'
 import { lstatSync } from 'node:fs'
 
 import type {
@@ -32,7 +33,7 @@ import type { CleanupPlan as ServiceCleanupPlan, CleanupStepKind } from './clean
 import { buildCleanupPreview } from './cleanup-preview'
 import type { MergePlan as ServiceMergePlan } from './merge'
 import { ensureManagedWorktreeBase } from '../repos/managed'
-import { ensureWorktreeBaseDir } from './base-dir'
+import { ensureWorktreeBaseDir, projectWorktreesLinked } from './base-dir'
 import type { WorktreeLocationPreference } from './location'
 import { browseFolders } from '../projects/browse'
 import { page, paginate } from '../listing-page'
@@ -66,6 +67,8 @@ type WorktreeOperationDto = Readonly<{
   nextRetryAt?: string
   /** The remote the base could not be updated from: the worktree may be behind it. */
   baseNotUpdatedFrom?: string
+  /** The project's `.adea` is a link, so the worktree went to ADEA's own folder instead. */
+  projectFolderLinked?: true
 }>
 
 type RegistrarInput = {
@@ -225,15 +228,17 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
     })
   // Plan/commit pairs: the host holds the immutable unexpired plan between
   // the two calls; the commit rechecks the digest and the live generation.
-  const mergePlans = new Map<
-    string,
-    { plan: ServiceMergePlan; boundGeneration: number; expiresAt: number }
-  >()
-  const cleanupPlans = new Map<
-    string,
-    { plan: ServiceCleanupPlan; boundGeneration: number; expiresAt: number }
-  >()
   const now = input.now ?? Date.now
+  const mergePlans = new ExpiringMap<{
+    plan: ServiceMergePlan
+    boundGeneration: number
+    expiresAt: number
+  }>(now)
+  const cleanupPlans = new ExpiringMap<{
+    plan: ServiceCleanupPlan
+    boundGeneration: number
+    expiresAt: number
+  }>(now)
 
   function livePlan<T>(
     store: Map<string, { plan: T; boundGeneration?: number; expiresAt: number }>,
@@ -268,7 +273,9 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
       // A repository added on its own has no authorized folder above it for `adea-worktrees`:
       // its worktrees go to Adea's own owner-only folder instead of New session falling back to
       // the main checkout (Mac check R11, Nov 28).
-      if ((error as { code?: unknown } | undefined)?.code !== 'unauthorized_root') throw error
+      // Without a registered id (a sandbox's host worktree) there is no such folder: say why.
+      if ((error as { code?: unknown } | undefined)?.code !== 'unauthorized_root' || !repo.id)
+        throw error
       return ensureManagedWorktreeBase(input.dataDir, repo.id)
     }
   }
@@ -356,6 +363,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
         .find((entry) => entry.id === (body.repoId as string))
       if (!repo) throw devError('not_found', 'repository is not registered on this runtime node')
       input.gitButlerGuard?.('checkout', repo.canonicalRoot)
+      const baseDir = createBaseDir(repo)
       const result = await service.createWorktree({
         scope: input.scope,
         repoId: body.repoId as string,
@@ -365,11 +373,17 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
         ...(body.destinationName !== undefined
           ? { destinationName: body.destinationName as string }
           : {}),
-        worktreeBaseDir: createBaseDir(repo),
+        worktreeBaseDir: baseDir,
         idempotencyKey: command.idempotencyKey,
         ...(input.copyEnvFiles?.() ? { copyEnvFiles: true } : {}),
       })
-      return worktreeOperation(result, 'ready')
+      const linked =
+        baseDir === ensureManagedWorktreeBase(input.dataDir, repo.id) &&
+        projectWorktreesLinked(repo.canonicalRoot)
+      return {
+        ...worktreeOperation(result, 'ready'),
+        ...(linked ? { projectFolderLinked: true as const } : {}),
+      }
     },
 
     // Fire and forget from the sidebar when a project is selected or added:

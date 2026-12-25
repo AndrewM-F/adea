@@ -49,7 +49,10 @@ function setup() {
   const store = openLocalAgentStore(join(dir, 'activity.sqlite'))
   // What the host does with a turn's reads and commands; each test says.
   const host = {
-    status: async (_dispatchId: string): Promise<never> => {
+    status: async (_dispatchId: string): Promise<unknown> => {
+      throw new Error('not set')
+    },
+    events: async (_request: unknown): Promise<unknown> => {
       throw new Error('not set')
     },
     answerQuestion: async (_request: unknown): Promise<never> => {
@@ -69,11 +72,14 @@ function setup() {
     },
     status: (dispatchId: string) => host.status(dispatchId),
     answerQuestion: (request: unknown) => host.answerQuestion(request),
+    leadTurnEvents: (request: unknown) => host.events(request),
   }
+  const changed: string[] = []
   const events: ActivityEvent[] = []
   const local = createLocalAgent({
     store,
     activity: (event) => events.push(event),
+    conversationChanged: (channelId) => changed.push(channelId),
     scope: () => ({ identity, pairing }),
     host: () => undefined,
     direct: {
@@ -96,7 +102,27 @@ function setup() {
     if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
     return result as { handled: true; status: number; body: any }
   }
-  return { local, store, call, host, delivered, events, pairing }
+  return { local, store, call, host, delivered, events, changed, pairing }
+}
+
+/** A chat with Octy whose turn the store says is running on its host. */
+async function runningTurn(context: ReturnType<typeof setup>) {
+  const octy = (await context.call('GET', '/agents/lead')).body.lead
+  const channel = (
+    await context.call('POST', '/channels', { kind: 'direct_agent', agentId: octy.id })
+  ).body.channel
+  await context.call('POST', `/channels/${channel.id}/messages`, {
+    messageId: 'msg-1',
+    bodySealed: await context.local.content.seal('msg-1', 'prompt', 'go'),
+    leadTurn: true,
+  })
+  const turn = context.store.leadTurnForMessage('msg-1')!
+  context.store.saveLeadTurnStatus(turn.intentId, {
+    ...turn.status,
+    state: 'running',
+    dispatchId: 'dsp-1',
+  })
+  return { channel, turn }
 }
 
 describe('Octy turn updates', () => {
@@ -143,5 +169,86 @@ describe('Octy turn updates', () => {
       },
     ])
     expect(JSON.stringify(context.events)).not.toContain('secret')
+  })
+
+  test('a turn finishes, unread and announced, while its conversation is not open', async () => {
+    const context = setup()
+    const { channel } = await runningTurn(context)
+    const sealed = await context.local.content.sealField('msg-1', 'answer', 'All done.')
+    let finish = () => {}
+    const finished = new Promise<void>((resolve) => (finish = resolve))
+    let done = false
+    context.host.events = async () => {
+      await finished
+      return { events: [], nextSeq: 0, complete: true }
+    }
+    context.host.status = async () => {
+      const status = done
+        ? { state: 'completed', result: { output: { sealed } } }
+        : { state: 'running' }
+      return {
+        data: status,
+        answer: answerOf('pi-durable.lead.status', 200, { data: { status } }),
+      }
+    }
+    // The window lists its conversations, as it does when it opens, and reads nothing more.
+    await context.call('GET', '/channels')
+    done = true
+    finish()
+    const deadline = Date.now() + 2_000
+    while (!context.changed.length && Date.now() < deadline) await Bun.sleep(5)
+    expect(context.changed).toEqual([channel.id])
+    expect(context.events.map(({ kind }) => kind)).toEqual(['completed'])
+    expect((await context.call('GET', '/read-state')).body.readState).toContainEqual(
+      expect.objectContaining({ channelId: channel.id, topLevelUnreadCount: 1, unread: true })
+    )
+  })
+
+  test('a turn left running at the last quit fails when its host can no longer serve it', async () => {
+    const context = setup()
+    const { channel, turn } = await runningTurn(context)
+    context.host.events = async () => {
+      throw refusal('pi-durable.lead.events', 'PI_PRODUCTION_PRODUCT_CHANGED')
+    }
+    await context.call('GET', '/channels')
+    const state = () => context.store.leadTurn(turn.intentId)!.status.state
+    const deadline = Date.now() + 2_000
+    while (state() === 'running' && Date.now() < deadline) await Bun.sleep(5)
+    expect(state()).toBe('failed')
+    expect(context.events.map(({ kind, link }) => [kind, link?.channelId])).toEqual([
+      ['failed', channel.id],
+    ])
+  })
+
+  test('a conversation archived while its turn runs announces nothing', async () => {
+    const context = setup()
+    const { channel } = await runningTurn(context)
+    let finish = () => {}
+    let ask = () => {}
+    const asked = new Promise<void>((resolve) => (ask = resolve))
+    const finished = new Promise<void>((resolve) => (finish = resolve))
+    context.host.events = async () => {
+      ask()
+      await finished
+      return { events: [], nextSeq: 0, complete: true }
+    }
+    let reads = 0
+    context.host.status = async () => {
+      reads += 1
+      const status = { state: 'failed' }
+      return { data: status, answer: answerOf('pi-durable.lead.status', 200, { data: { status } }) }
+    }
+    const [listed] = (await context.call('GET', '/channels')).body
+    await asked
+    const archived = await context.local.request({
+      method: 'DELETE',
+      path: `${base}/channels/${channel.id}`,
+      headers: { 'if-match': String(listed.version) },
+    })
+    expect(archived).toMatchObject({ status: 200 })
+    finish()
+    await Bun.sleep(30)
+    expect(reads).toBe(0)
+    expect(context.events).toEqual([])
   })
 })

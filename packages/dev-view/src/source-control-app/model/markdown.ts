@@ -28,6 +28,8 @@ export type Block =
   | Readonly<{ kind: 'table'; text: string }>
 
 const MAX_DEPTH = 4
+/** A longer span stays literal text, so a long line of unclosed marks still reads in good time. */
+const MAX_SPAN = 2_000
 
 export function parseInline(text: string, depth = 0): readonly Inline[] {
   const out: Inline[] = []
@@ -38,7 +40,7 @@ export function parseInline(text: string, depth = 0): readonly Inline[] {
   }
   let index = 0
   while (index < text.length) {
-    const rest = text.slice(index)
+    const rest = text.slice(index, index + MAX_SPAN)
     const code = rest.match(/^(`+)([\s\S]*?[^`])\1(?!`)/)
     if (code) {
       flush()
@@ -96,10 +98,19 @@ export function stripComments(text: string): string {
   let previous: string
   do {
     previous = current
-    current = current.replace(/<!--[\s\S]*?-->/g, '')
+    // Nothing past the last end mark can be a whole comment, so the search stops there.
+    const end = current.lastIndexOf('-->') + 3
+    current = current.slice(0, end).replace(/<!--[\s\S]*?-->/g, '') + current.slice(end)
   } while (current !== previous)
   const open = current.indexOf('<!--')
   return open === -1 ? current : current.slice(0, open)
+}
+
+/** A heading's text without the `#` marks that may close it. */
+function withoutClosingHashes(text: string): string {
+  let end = text.trimEnd().length
+  while (text[end - 1] === '#') end -= 1
+  return text.slice(0, end).trimEnd()
 }
 
 export function parseMarkdown(source: string, depth = 0): readonly Block[] {
@@ -126,9 +137,13 @@ export function parseMarkdown(source: string, depth = 0): readonly Block[] {
       blocks.push({ kind: 'code', text: body.join('\n') })
       continue
     }
-    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/)
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/s)
     if (heading) {
-      blocks.push({ kind: 'heading', level: heading[1]!.length, inlines: parseInline(heading[2]!) })
+      blocks.push({
+        kind: 'heading',
+        level: heading[1]!.length,
+        inlines: parseInline(withoutClosingHashes(heading[2]!)),
+      })
       index += 1
       continue
     }
@@ -161,15 +176,15 @@ export function parseMarkdown(source: string, depth = 0): readonly Block[] {
     const item = line.match(LIST_ITEM)
     if (item) {
       const ordered = /\d/.test(item[2]!)
-      const items: { inlines: readonly Inline[]; checked?: boolean }[] = []
+      const items: { inlines: Inline[]; checked?: boolean }[] = []
       while (index < lines.length) {
         const current = lines[index]!.match(LIST_ITEM)
         if (current && /\d/.test(current[2]!) === ordered) {
           const task = current[3]!.match(TASK)
           items.push(
             task
-              ? { inlines: parseInline(task[2]!), checked: task[1] !== ' ' }
-              : { inlines: parseInline(current[3]!) }
+              ? { inlines: [...parseInline(task[2]!)], checked: task[1] !== ' ' }
+              : { inlines: [...parseInline(current[3]!)] }
           )
           index += 1
           continue
@@ -183,16 +198,14 @@ export function parseMarkdown(source: string, depth = 0): readonly Block[] {
           !LIST_ITEM.test(next)
         ) {
           const last = items[items.length - 1]!
-          items[items.length - 1] = {
-            ...last,
-            inlines: [...last.inlines, { kind: 'text', text: ' ' }, ...parseInline(next.trim())],
-          }
+          last.inlines.push({ kind: 'text', text: ' ' })
+          for (const inline of parseInline(next.trim())) last.inlines.push(inline)
           index += 1
           continue
         }
         if (current) {
           // A nested or differently-ordered list item: keep it as its own text.
-          items.push({ inlines: parseInline(current[3]!) })
+          items.push({ inlines: [...parseInline(current[3]!)] })
           index += 1
           continue
         }
@@ -201,7 +214,9 @@ export function parseMarkdown(source: string, depth = 0): readonly Block[] {
       blocks.push({ kind: 'list', ordered, items })
       continue
     }
-    const paragraph: string[] = []
+    // Whatever no branch above took is text, so the reader moves on from every line.
+    const paragraph = [line.trim()]
+    index += 1
     while (
       index < lines.length &&
       lines[index]!.trim() !== '' &&

@@ -379,6 +379,12 @@ export function createComputerUseProviders(input: ComputerUseProvidersInput) {
       const lane = input.lanes.get(frame.laneId)
       input.lanes.admit(lane, { principal: 'agent', action: 'input', generation: frame.generation })
       if (lane.consent) await input.gate.verifyFresh(lane.consent.consentId)
+      // The lane as it is after that wait: it may have closed or its consent expired meanwhile.
+      input.lanes.admit(input.lanes.get(frame.laneId), {
+        principal: 'agent',
+        action: 'input',
+        generation: frame.generation,
+      })
       let decoded: { value: unknown }
       try {
         decoded = decodeCbor(frame.bytes)

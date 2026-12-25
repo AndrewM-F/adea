@@ -12,12 +12,13 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Scope } from '../../../../packages/types/src/dev-runtime'
 import type { MemoryStore } from './memory/store'
 import { assertMemoryWorkspaceId } from './memory/store'
 import { createDurableJsonStore } from './dev-runtime/host-store'
+import { pathApi, relativeInside, type PathPlatform } from './path-contains'
 import { detachWorkspaceConnections } from './dev-runtime/connections/store'
 import {
   createFollowUpStorage,
@@ -54,11 +55,15 @@ function atomicJson(path: string, value: unknown) {
     closeSync(handle)
   }
   renameSync(temp, path)
-  const directory = openSync(dirname(path), 'r')
   try {
-    fsyncSync(directory)
-  } finally {
-    closeSync(directory)
+    const directory = openSync(dirname(path), 'r')
+    try {
+      fsyncSync(directory)
+    } finally {
+      closeSync(directory)
+    }
+  } catch {
+    // Directory fsync is unsupported on some platforms; the file is already synced.
   }
 }
 
@@ -69,9 +74,14 @@ export type WorkspaceLocalDataPlan = Readonly<{
   registryRecords: number
 }>
 
-export function assertWorkspaceDataPath(dataDir: string, path: string) {
-  const parts = relative(dataDir, path).split('/')
-  if (parts.includes('..')) throw new Error('workspace_cleanup_ambiguous_data')
+export function assertWorkspaceDataPath(
+  dataDir: string,
+  path: string,
+  platform: PathPlatform = process.platform
+) {
+  const inside = relativeInside(dataDir, path, platform)
+  if (inside === undefined) throw new Error('workspace_cleanup_ambiguous_data')
+  const parts = inside.split(pathApi(platform).sep)
   let candidate = dataDir
   for (const part of parts.slice(0, -1)) {
     candidate = join(candidate, part)
@@ -140,24 +150,24 @@ export function workspaceLocalData(input: { dataDir: string; scope: Scope; memor
         if (candidate.workspaceId === scope.workspaceId && !sameScope(candidate, scope))
           throw new Error('workspace_cleanup_additional_scope')
       }
-      return [{ path, store, records }]
+      return [{ name: `${dir}/${file}`, store, records }]
     })
   }
   let related: { repoIds: Set<string>; worktreeIds: Set<string> } | undefined
   function relatedRecords() {
     const files = registries()
     related ??= { repoIds: new Set(), worktreeIds: new Set() }
-    for (const { path, records } of files) {
+    for (const { name, records } of files) {
       for (const record of records.filter((candidate) => sameScope(candidate.scope, scope))) {
         const item = record as typeof record & { id?: string; layout?: string; lifecycle?: string }
-        if (path.endsWith('/repos/registry.json')) {
+        if (name === 'repos/registry.json') {
           if (item.id) related.repoIds.add(item.id)
           // A failed physical managed-clone removal retains its recovery
           // record. Never erase that evidence to make the retry look complete.
           if (item.layout === 'bare_managed' && item.lifecycle === 'unavailable')
             throw new Error('workspace_cleanup_managed_repositories_pending')
         }
-        if (path.endsWith('/worktrees/worktrees.json') && item.id) related.worktreeIds.add(item.id)
+        if (name === 'worktrees/worktrees.json' && item.id) related.worktreeIds.add(item.id)
       }
     }
     const linked = [
@@ -198,7 +208,7 @@ export function workspaceLocalData(input: { dataDir: string; scope: Scope; memor
       return [{ file, store, records, owned }]
     })
     const templates = files
-      .filter(({ path }) => path.endsWith('/worktrees/templates/records.json'))
+      .filter(({ name }) => name === 'worktrees/templates/records.json')
       .flatMap(({ records }) => records.filter((candidate) => sameScope(candidate.scope, scope)))
     const templatePaths = templates.map((record) => {
       const item = record as typeof record & { projectId?: string; state?: string }

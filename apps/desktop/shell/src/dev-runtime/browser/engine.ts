@@ -88,6 +88,16 @@ export type BrowserWebView = Readonly<{
    * them (the pipe client). Without it only the page's in-process frames get the page agent.
    */
   frames?: LaneFrameSessions
+  /** Windows the page opens, which are pages of their own. */
+  windows?: LaneWindows
+}>
+
+type LaneWindows = Readonly<{
+  /** Pauses each document request outside the lane's own top frame until it is answered. */
+  gateDocuments(listener: (event: WebViewEvent) => void): Promise<void>
+  /** Calls and events of the whole browser rather than of one page. */
+  cdp<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>
+  addEventListener(type: string, listener: (event: WebViewEvent) => void): void
 }>
 
 type LaneFrameSessions = Readonly<{
@@ -288,6 +298,9 @@ type AgentContext = Readonly<{
   main: boolean
 }>
 
+/** Names the gate of the windows a page opens where a session id is expected. */
+const WINDOWS_SESSION = 'windows'
+
 const MAX_AGENT_CONTEXTS = 256
 const MAX_FRAME_DEPTH = 8
 
@@ -460,6 +473,13 @@ async function prepareBrowserView(view: BrowserWebView, metrics: () => LaneMetri
   await view.cdp('Network.enable')
   await view.cdp('Fetch.enable', {
     patterns: [{ requestStage: 'Request', resourceType: 'Document' }],
+  })
+  // Downloads are default denied for a lane. Full Chrome would save them to the person's own
+  // Downloads folder, with nothing shown in the pane. The events let the pane say so.
+  // Asked of the whole browser, a download that starts in a new window is announced too.
+  await (view.windows ?? view).cdp('Browser.setDownloadBehavior', {
+    behavior: 'deny',
+    eventsEnabled: true,
   })
   // The page agent and the headless gaps it covers. Each is best effort: a Chrome without one
   // still streams and takes input.
@@ -1465,7 +1485,7 @@ export function createBunWebViewLaneEngine(
       )
   }
 
-  /** A CDP call in the page's own session, or in an out-of-process frame's. */
+  /** A CDP call in the page's own session, an out-of-process frame's, or the windows' gate. */
   function cdpIn<T = unknown>(
     state: LaneState,
     session: string | undefined,
@@ -1473,6 +1493,10 @@ export function createBunWebViewLaneEngine(
     params?: Record<string, unknown>
   ): Promise<T> {
     if (session === undefined) return state.view.cdp<T>(method, params)
+    if (session === WINDOWS_SESSION) {
+      if (!state.view.windows) return Promise.reject(new Error('this host has no window gate'))
+      return state.view.windows.cdp<T>(method, params)
+    }
     if (!state.view.frames) return Promise.reject(new Error('this host has no frame sessions'))
     return state.view.frames.cdp<T>(session, method, params)
   }
@@ -1676,6 +1700,9 @@ export function createBunWebViewLaneEngine(
       handleAgentReport(state, event.data)
     })
     wireFrameSessions(state)
+    ;(state.view.windows ?? state.view).addEventListener('Browser.downloadWillBegin', () => {
+      sendControl(state, { kind: 'download' })
+    })
     state.view.addEventListener('Page.fileChooserOpened', (event) => {
       void handleFileChooser(state, event.data)
     })
@@ -1822,7 +1849,7 @@ export function createBunWebViewLaneEngine(
     // fresh gate. Folding those into the explicit chain made Cloudflare's challenge hops on
     // claude.ai count as one redirect loop, and the third refused hop showed "claude.ai is blocked".
     const explicit = subframe ? undefined : ownedBy(state.navigation, requestId, record)
-    const navigation = explicit ?? pageNavigationFor(state, requestId, record)
+    const navigation = explicit ?? pageNavigationFor(state, requestId, record, session)
     if (!navigation) {
       try {
         await cdpIn(state, session, 'Fetch.failRequest', {
@@ -1909,16 +1936,21 @@ export function createBunWebViewLaneEngine(
   function pageNavigationFor(
     state: LaneState,
     requestId: string,
-    record: Record<string, unknown>
+    record: Record<string, unknown>,
+    session?: string
   ): NavigationState | undefined {
+    // Request ids are only unique within the session that paused them.
+    const key = (id: string) => `${session ?? ''}#${id}`
     const redirectedFrom = record.redirectedRequestId
     const previous =
-      typeof redirectedFrom === 'string' ? state.pageNavigations.get(redirectedFrom) : undefined
-    if (previous) state.pageNavigations.delete(redirectedFrom as string)
+      typeof redirectedFrom === 'string'
+        ? state.pageNavigations.get(key(redirectedFrom))
+        : undefined
+    if (previous) state.pageNavigations.delete(key(redirectedFrom as string))
     const gate = state.pageNavigationGate
     const navigation = previous ?? (gate ? { hooks: gate(), hops: [] } : undefined)
     if (!navigation) return undefined
-    state.pageNavigations.set(requestId, navigation)
+    state.pageNavigations.set(key(requestId), navigation)
     // Only the latest hop of each live navigation is kept, and only a bounded number of them.
     while (state.pageNavigations.size > MAX_PAGE_NAVIGATIONS) {
       const oldest = state.pageNavigations.keys().next().value
@@ -2191,7 +2223,11 @@ export function createBunWebViewLaneEngine(
     wireEvents(created)
     // Preparation reads the lane's metrics as they are when it applies them, so a viewport fit that
     // lands meanwhile is not undone by the preparation's own first resize.
-    created.ready = prepareBrowserView(created.view, () => created.metrics)
+    created.ready = prepareBrowserView(created.view, () => created.metrics).then(() =>
+      created.view.windows?.gateDocuments((event) => {
+        void handlePausedRequest(created, event.data, WINDOWS_SESSION)
+      })
+    )
     try {
       await created.ready
       // Prepared: later callers (and a stream attach) take the lane at once.

@@ -8,6 +8,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { createHmac, randomUUID } from 'node:crypto'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -95,10 +96,16 @@ async function makeHarness(
     now?: () => number
     scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
     onSessionInput?: (runtimeSessionId: string, terminalId: string) => void
+    /** The login shell's file name, which says its kind. */
+    shellName?: string
+    /** How long a harness shell may stay silent before its line is typed. */
+    harnessShellReadyTimeoutMs?: number
     /** The shell wrapper; none by default, so terminals run the script bare. */
     shellIntegration?: Parameters<typeof registerTerminalRuntime>[0]['shellIntegration']
     /** Which runtime sessions are Dev sessions; none unless given. */
     resolveSessionGeneration?: (runtimeSessionId: string) => number | undefined
+    /** The sandbox sessions' panes and launch files. */
+    sandbox?: Parameters<typeof registerTerminalRuntime>[0]['sandbox']
   } = {}
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-terminal-channel-'))
@@ -110,7 +117,7 @@ async function makeHarness(
   const log = join(dataDir, 'log')
   const shellPath = writeShell(
     dataDir,
-    'shell.sh',
+    options.shellName ?? 'shell.sh',
     options.shell?.({ dir: dataDir, flag, log }) ?? 'exec cat'
   )
   const core = await startTestCore({ shell: shellPath })
@@ -143,6 +150,10 @@ async function makeHarness(
     scheduleHeartbeat: options.scheduleHeartbeat,
     shellDetection: shellsFor(shellPath),
     shellIntegration: options.shellIntegration ?? null,
+    ...(options.sandbox ? { sandbox: options.sandbox } : {}),
+    ...(options.harnessShellReadyTimeoutMs !== undefined
+      ? { harnessShellReadyTimeoutMs: options.harnessShellReadyTimeoutMs }
+      : {}),
     ...(options.onSessionInput ? { onSessionInput: options.onSessionInput } : {}),
     ...(options.resolveSessionGeneration
       ? { resolveSessionGeneration: options.resolveSessionGeneration }
@@ -448,6 +459,68 @@ function shellsFor(loginShell: string) {
 const RECORD_INPUT = (paths: { log: string }) => `stty raw -echo\nexec cat > '${paths.log}'`
 
 describe('terminal runtime over the m10 gate', () => {
+  test('a message for an agent is refused while another shell is in front of the terminal', async () => {
+    const harness = await makeHarness({ shell: () => 'bash --norc --noprofile -i; exit 0' })
+    const sessionId = randomUUID()
+    const created = await harness.execute('dev.terminal.create', {
+      runtimeSessionId: sessionId,
+      worktreeId,
+      cols: 80,
+      rows: 24,
+    })
+    expect(created.ok).toBe(true)
+    const inFront = () =>
+      [...harness.core.host.terminals().values()].some((entry) => entry.foreground?.name === 'bash')
+    for (let tries = 0; tries < 200 && !inFront(); tries += 1)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(inFront()).toBe(true)
+    expect(
+      await harness.registration.deliverPrompt({
+        runtimeSessionId: sessionId,
+        prompt: 'first message',
+      })
+    ).toMatchObject({ ok: false, code: 'invalid_state' })
+  })
+
+  test('a sandbox harness gets a first message through a script in the guest, never as typed text', async () => {
+    const written: string[] = []
+    const directory = mkdtempSync(join(tmpdir(), 'adea-sandbox-pane-'))
+    dataDirs.push(directory)
+    const log = join(directory, 'typed')
+    const harness = await makeHarness({
+      sandbox: {
+        isSandboxSession: () => true,
+        launch: async () => ({
+          argv: ['/bin/sh', '-c', `stty raw -echo; exec cat > '${log}'`],
+          env: {},
+          wrapped: false,
+        }),
+        writeLaunchScript: async (_session, _terminal, line) => {
+          written.push(line)
+          return '/home/agent/launch.sh'
+        },
+      },
+    })
+    const spawned = await harness.registration.spawnHarnessTerminal({
+      runtimeSessionId: randomUUID(),
+      worktreeId,
+      shell: '/opt/claude/versions/2.1.346',
+      family: 'claude-code',
+      args: ['first line\nsecond line'],
+    })
+    expect(spawned.ok).toBe(true)
+    if (!spawned.ok) return
+    const typed = '. /home/agent/launch.sh\r'
+    for (let tries = 0; tries < 200; tries += 1) {
+      if (existsSync(log) && readFileSync(log, 'utf8').length >= typed.length) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(readFileSync(log, 'utf8').replace('\n', '\r')).toBe(typed)
+    expect(written).toEqual(["claude 'first line\nsecond line'"])
+    // A sandbox's plain shell does not say whether the harness has the terminal.
+    expect(harness.registration.harnessInFront(spawned.terminalId, 1)).toBe(false)
+  })
+
   test('shell profiles advertise the installed login shells', async () => {
     const harness = await makeHarness()
     const reply = await harness.execute('dev.terminal.shellProfiles', {})
@@ -792,6 +865,88 @@ describe('terminal runtime over the m10 gate', () => {
     const replayed = first.type === 'data' ? text.decode(first.bytes) : ''
     expect(replayed).toContain('\x1b]6974;S;other;adea\x07')
     expect(replayed).toContain(`\x1b]6974;P;${WORKTREE_ROOT}\x07\x1b]6974;W;.\x07`)
+  })
+
+  test('a harness shell still in its start-up shows a new viewer neither a prompt nor a command', async () => {
+    const launched = new Set<string>()
+    const harness = await makeHarness({
+      shellName: 'zsh-login',
+      // The start-up files run a program in front, and the wrapper has said nothing yet.
+      shell: () => 'bash --norc --noprofile -i; exit 0',
+      shellIntegration: {
+        launch: ({ terminalId, shellPath }: { terminalId: string; shellPath: string }) => {
+          launched.add(terminalId)
+          return { argv: [shellPath], env: {} }
+        },
+        keyFor: () => 'k'.repeat(32),
+        forget: () => undefined,
+        launched: (terminalId: string) => launched.has(terminalId),
+      } as never,
+    })
+    const spawned = await harness.registration.spawnHarnessTerminal({
+      runtimeSessionId,
+      worktreeId,
+      shell: '/bin/sh',
+    })
+    expect(spawned.ok).toBe(true)
+    if (!spawned.ok) return
+    await until(
+      () =>
+        [...harness.core.host.terminals().values()].some(
+          (entry) => entry.foreground?.name === 'bash'
+        ) || undefined,
+      'the program in front'
+    )
+    const stream = harness.openStream(await readGrant(harness, spawned.terminalId))
+    const first = await until(
+      () => stream.frames.find((frame) => frame.type === 'data'),
+      'the replayed state'
+    )
+    const replayed = first.type === 'data' ? text.decode(first.bytes) : ''
+    expect(replayed).toContain('\x1b]6974;S;zsh;adea\x07')
+    expect(replayed).not.toContain('\x1b]6974;A')
+    expect(replayed).not.toContain('\x1b]6974;C')
+    expect(
+      harness.registration.harnessInFront(spawned.terminalId, spawned.terminalGeneration)
+    ).toBe(false)
+  })
+
+  test('a harness counts as in front in a shell whose start-up files replaced the wrapped one', async () => {
+    const launched = new Set<string>()
+    const directory = mkdtempSync(join(tmpdir(), 'adea-replaced-shell-'))
+    dataDirs.push(directory)
+    const executable = join(directory, 'claude')
+    copyFileSync(Bun.which('sleep')!, executable)
+    chmodSync(executable, 0o755)
+    const harness = await makeHarness({
+      shellName: 'zsh-login',
+      shell: () => 'sleep 0.6\nexec bash --norc --noprofile -i',
+      harnessShellReadyTimeoutMs: 1_200,
+      shellIntegration: {
+        launch: ({ terminalId, shellPath }: { terminalId: string; shellPath: string }) => {
+          launched.add(terminalId)
+          return { argv: [shellPath], env: {} }
+        },
+        keyFor: () => 'k'.repeat(32),
+        forget: () => undefined,
+        launched: (terminalId: string) => launched.has(terminalId),
+      } as never,
+    })
+    const spawned = await harness.registration.spawnHarnessTerminal({
+      runtimeSessionId,
+      worktreeId,
+      shell: executable,
+      args: ['2'],
+    })
+    expect(spawned.ok).toBe(true)
+    if (!spawned.ok) return
+    const inFront = () =>
+      harness.registration.harnessInFront(spawned.terminalId, spawned.terminalGeneration)
+    // The start-up files' own program is not the harness.
+    expect(inFront()).toBe(false)
+    await until(() => inFront() || undefined, 'the harness in front')
+    // The harness ended: the shell has the terminal again.
+    await until(() => !inFront() || undefined, 'the shell in front')
   })
 
   // Live Dev View 2026-12-04: after the app's host restarted, four idle terminals had no command

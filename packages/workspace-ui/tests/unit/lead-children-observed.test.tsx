@@ -90,3 +90,55 @@ test('counts the child observations in the lead progress, and nothing else', () 
     ])
   ).toBe('2')
 })
+
+for (const surface of ['the inline block', 'the Tasks panel'] as const)
+  test(`what a cancel answered stays with the turn it was asked on (${surface})`, async () => {
+    const { LeadChildJobs } = await import('../../src/lead-child-jobs')
+    const job = {
+      delegationId: 'dlg_leak',
+      childExecutionId: 'exe_leak',
+      role: 'researcher',
+      state: 'running',
+      awaitingInput: false,
+      stopRequested: false,
+      revision: 1,
+    }
+    let refuse: (() => void) | undefined
+    const client = {
+      cancelLeadTurnChild: () =>
+        new Promise<never>((_resolve, reject) => (refuse = () => reject(new Error('offline')))),
+      getLeadTurnChildren: async (_workspaceId: string, intentId: string) => {
+        const children = intentId.endsWith('-first') ? [job] : []
+        return {
+          childObservations: {
+            availability: 'available',
+            children,
+            totalChildren: children.length,
+            complete: true,
+          },
+        }
+      },
+    } as unknown as LeadChildJobsPort
+    const [intentId, setIntentId] = createSignal(`${surface}-first`)
+    let hook: ReturnType<typeof useLeadChildren> | undefined
+    dispose = render(() => {
+      if (surface === 'the inline block')
+        return <LeadChildJobs client={client} workspaceId="w" intentId={intentId()} live={false} />
+      hook = useLeadChildren({ client, workspaceId: () => 'w', intentId, live: () => false })
+      return <p>{hook.notice()}</p>
+    }, document.body)
+    await settle()
+    if (hook) void hook.cancel('dlg_leak', 'researcher')
+    else
+      document
+        .querySelector<HTMLButtonElement>('button[aria-label="Cancel job: researcher"]')!
+        .click()
+    await settle()
+    expect(refuse).toBeDefined()
+    // The person sends another message (or picks another task) before the machine answers.
+    setIntentId(`${surface}-second`)
+    await settle()
+    refuse!()
+    await settle()
+    expect(document.body.textContent).not.toContain('researcher')
+  })

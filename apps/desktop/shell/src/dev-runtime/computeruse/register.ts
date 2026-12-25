@@ -121,10 +121,12 @@ export function registerComputerUseRuntime(input: ComputerUseRuntimeInput) {
       return record
     },
     closeForSession: (runtimeSessionId) => {
-      const victims = baseLanes.list({ runtimeSessionId }).items.map((record) => record.id)
-      baseLanes.closeForSession(runtimeSessionId)
-      for (const id of victims)
+      const closed = baseLanes.closeForSession(runtimeSessionId)
+      for (const id of closed) {
+        gate.revokeForLane(id)
         frameStreams?.stopForLane(id, 'revoked', 'computer-use lane is closed')
+      }
+      return closed
     },
   }
   const macPermissions = input.macPermissions ?? createMacPermissionService({})

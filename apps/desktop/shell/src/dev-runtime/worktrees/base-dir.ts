@@ -4,9 +4,9 @@
 // worktree service only accepts a base directory that already exists as a real directory, so
 // without this the first session on any project failed with "worktree base directory must be a
 // real directory".
-import { mkdirSync } from 'node:fs'
+import { lstatSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { isPathInside } from '../../path-contains'
 import {
@@ -18,6 +18,18 @@ import {
 
 import type { DevError, Scope } from '../../../../../../packages/types/src/dev-runtime'
 import type { RootBookmarkAuthority } from '../roots'
+
+/**
+ * Whether a checkout's `.adea` or `.adea/worktrees` is there but is not a real folder: a checkout
+ * can bring one as a link, into this project or into another one the person authorized.
+ */
+export function projectWorktreesLinked(repoCanonicalRoot: string): boolean {
+  const base = projectWorktreesBase(resolve(repoCanonicalRoot))
+  return [dirname(base), base].some((folder) => {
+    const stat = lstatSync(folder, { throwIfNoEntry: false })
+    return stat !== undefined && !stat.isDirectory()
+  })
+}
 
 export function ensureWorktreeBaseDir(
   input: Readonly<{
@@ -62,6 +74,16 @@ export function ensureWorktreeBaseDir(
     throw error
   }
   const base = projectWorktreesBase(repo)
+  // Nothing is made through a link. The caller uses ADEA's own folder, or says why it cannot.
+  if (projectWorktreesLinked(repo)) {
+    const error: DevError = {
+      code: 'unauthorized_root',
+      message:
+        "This project's .adea folder is a link, so no worktree is made in it. Make it a real folder, or choose another worktree location in Settings.",
+      retryable: false,
+    }
+    throw error
+  }
   mkdirSync(base, { recursive: true, mode: 0o700 })
   excludeProjectWorktrees(repo)
   return base

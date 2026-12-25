@@ -493,6 +493,35 @@ const messageOf = (row: Row): StoredMessage => ({
   idempotencyKey: (row.idempotency_key as string | null) ?? null,
 })
 
+/** A stored part of a message, or `fallback` when what is stored there is damaged. */
+function partOf<T>(json: unknown, fallback: T): T {
+  if (!json) return fallback
+  try {
+    return JSON.parse(json as string) as T
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * A message as its conversation shows it. One damaged row reads as a message whose text does not
+ * open, as a damaged seal does, so the rest of the conversation still opens. A backup and an
+ * archive export read rows with `messageOf`, which refuses it, rather than keep a copy without it.
+ */
+const shownMessageOf = (row: Row): StoredMessage => {
+  try {
+    return messageOf(row)
+  } catch {
+    return messageOf({
+      ...row,
+      sender: JSON.stringify(partOf(row.sender, { kind: 'system', systemId: 'unreadable' })),
+      body_sealed: JSON.stringify(partOf(row.body_sealed, null)),
+      body_status: JSON.stringify(partOf(row.body_status, null)),
+      mentions: JSON.stringify(partOf(row.mentions, [])),
+    })
+  }
+}
+
 const agentOf = (row: Row): StoredAgent => ({
   id: row.id as string,
   name: row.name as string,
@@ -747,6 +776,15 @@ function externalAgentTables(
         for (const replyId of replyIds) remove.run(connectionId, replyId)
       })()
     },
+    /** The last check sent over a link. */
+    latestExternalPing(agentId: string): StoredExternalDelivery | undefined {
+      const [row] = all(
+        `SELECT * FROM ${deliveries} WHERE agent_id = ? AND purpose = 'ping'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+        agentId
+      )
+      return row ? externalDeliveryOf(row) : undefined
+    },
     /** A chat's deliveries, newest first. */
     channelExternalDeliveries(channelId: string, limit: number): StoredExternalDelivery[] {
       return all(
@@ -819,6 +857,12 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     // Stores from before group turns: every turn was its channel's agent's.
     if (!columns.some((column) => column.name === 'agent_id'))
       db.exec('ALTER TABLE lead_turns ADD COLUMN agent_id TEXT')
+    // Only the few turns still open are in the first; both match their query's own expressions.
+    db.exec(`CREATE INDEX IF NOT EXISTS lead_turns_open ON lead_turns (channel_id, created_seq)
+      WHERE restored = 0 AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled')`)
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS lead_turns_by_dispatch ON lead_turns (json_extract(status, '$.dispatchId'))"
+    )
     // Stores from before memory was reviewed: every fact was active and the person's own.
     const memoryColumns = db.query('PRAGMA table_info(agent_memory)').all() as Row[]
     const memoryColumn = (name: string, definition: string) => {
@@ -1261,7 +1305,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     },
     message(id: string): StoredMessage | undefined {
       const row = one('SELECT * FROM messages WHERE id = ?', id)
-      return row ? messageOf(row) : undefined
+      return row ? shownMessageOf(row) : undefined
     },
     latestSequence(channelId: string): number {
       return (
@@ -1342,14 +1386,27 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
              SELECT deleted, sender FROM messages
              WHERE channel_id = ? AND thread_root_message_id IS NULL AND sequence > ?
              ORDER BY sequence ASC LIMIT ?
-           ) WHERE deleted = 0 AND json_extract(sender, '$.kind') IS NOT 'user'`,
+           ) WHERE deleted = 0
+             AND CASE WHEN json_valid(sender) THEN json_extract(sender, '$.kind') END IS NOT 'user'`,
           channelId,
           afterSequence,
           limit
         )?.n as number | null) ?? 0
       )
     },
-    /** A page of a channel's messages, ascending: forward, backward from a sequence, or the tail. */
+    /** When the newest top-level message still there was sent; undefined for an empty channel. */
+    latestActivityAt(channelId: string): string | undefined {
+      return one(
+        `SELECT created_at FROM messages
+         WHERE channel_id = ? AND thread_root_message_id IS NULL AND deleted = 0
+         ORDER BY sequence DESC LIMIT 1`,
+        channelId
+      )?.created_at as string | undefined
+    },
+    /**
+     * A page of a channel's messages, ascending: forward, backward from a sequence, or the tail. A
+     * thread's page holds its replies, not the message the thread is about, as on Adea.
+     */
     listMessages(
       channelId: string,
       page: Readonly<{
@@ -1362,9 +1419,9 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     ): Readonly<{ messages: StoredMessage[]; more: boolean }> {
       const thread = page.threadRootMessageId
       const threadSql = thread
-        ? 'AND (thread_root_message_id = ? OR id = ?)'
+        ? 'AND thread_root_message_id = ?'
         : 'AND thread_root_message_id IS NULL'
-      const threadParams = thread ? [thread, thread] : []
+      const threadParams = thread ? [thread] : []
       const take = page.limit + 1
       let rows: Row[]
       if (page.beforeSequence !== undefined || page.tail) {
@@ -1378,7 +1435,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
           take
         )
         const more = rows.length > page.limit
-        return { messages: rows.slice(0, page.limit).toReversed().map(messageOf), more }
+        return { messages: rows.slice(0, page.limit).toReversed().map(shownMessageOf), more }
       }
       rows = all(
         `SELECT * FROM messages WHERE channel_id = ? ${threadSql} AND sequence > ?
@@ -1388,7 +1445,10 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         page.afterSequence ?? 0,
         take
       )
-      return { messages: rows.slice(0, page.limit).map(messageOf), more: rows.length > page.limit }
+      return {
+        messages: rows.slice(0, page.limit).map(shownMessageOf),
+        more: rows.length > page.limit,
+      }
     },
     /** An agent's first answer to one message, as the message it replied to records it. */
     agentReply(channelId: string, replyToMessageId: string, agentId: string) {
@@ -1538,11 +1598,47 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     openLeadTurns(channelId: string, agentId?: string): StoredLeadTurn[] {
       return all(
         `SELECT * FROM lead_turns WHERE channel_id = ? AND restored = 0
-           AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled')
+           AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled', 'timed_out')
            ${agentId === undefined ? '' : 'AND agent_id = ?'}
            ORDER BY created_seq`,
         ...(agentId === undefined ? [channelId] : [channelId, agentId])
       ).map(turnOf)
+    },
+    /** The turns under way in conversations of this machine's own, by intent. */
+    runningLeadTurns(): string[] {
+      return all(
+        `SELECT t.intent_id FROM lead_turns t JOIN channels c ON c.id = t.channel_id
+         WHERE t.restored = 0 AND c.lifecycle_state = 'active'
+           AND (c.idempotency_key IS NULL OR c.idempotency_key NOT GLOB 'messaging:*')
+           AND json_extract(t.status, '$.state') IN ('dispatch_pending', 'starting', 'running', 'cancelling')`
+      ).map((row) => String(row.intent_id))
+    },
+    /** The turns a host (null: this machine's own) was given since then that may still hold budget. */
+    undecidedLeadTurns(host: string | null, since: string): StoredLeadTurn[] {
+      return all(
+        `SELECT * FROM lead_turns
+         WHERE restored = 0 AND host IS ? AND admitted_at > ?
+           AND json_extract(status, '$.dispatchId') IS NOT NULL
+           AND json_extract(status, '$.state') IN ('starting', 'running', 'unknown')
+         ORDER BY created_seq`,
+        host,
+        since
+      ).map(turnOf)
+    },
+    /** Whether a turn admitted since then is under way, or waits on the person, on this host. */
+    leadTurnUnderWay(runtimeNodeRefId: string, since: string): boolean {
+      return Boolean(
+        one(
+          `SELECT 1 AS found FROM lead_turns
+           WHERE restored = 0 AND host IS NULL AND admitted_at > ?
+             AND json_extract(status, '$.runtimeNodeRefId') = ?
+             AND json_extract(status, '$.state')
+               IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling')
+           LIMIT 1`,
+          since,
+          runtimeNodeRefId
+        )
+      )
     },
     saveLeadTurnStatus(intentId: string, status: Record<string, unknown>): void {
       db.query('UPDATE lead_turns SET status = ? WHERE intent_id = ?').run(

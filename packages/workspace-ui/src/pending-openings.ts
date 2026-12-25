@@ -1,6 +1,10 @@
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import { createSignal } from 'solid-js'
+import { isWorkspaceLeadConversation } from './lead-conversation-model'
 import type { LeadRequestedChoices } from './lead-model-request'
 import type { ComposerSubmission } from './message-composer'
+import { octyDefaultPayer } from './octy-payer'
 
 /** The first message of a conversation started from New conversation. */
 export type PendingOpening = Readonly<{
@@ -80,4 +84,55 @@ export function createPendingOpenings() {
  */
 export function openingRetryDraft(currentDraft: string, opening: ComposerSubmission) {
   return currentDraft.trim() ? undefined : opening.bodyText
+}
+
+/**
+ * Sends the opening message of a direct conversation the person left before it existed, as its own
+ * view would have (conversation-surface `submit`): a lead turn names its model and payer, and is
+ * prepared but never started.
+ */
+export async function sendOpeningAway(
+  input: Readonly<{
+    agent: AgentSummary | undefined
+    channel: ChannelSummary
+    client: AgentHqApiClient
+    /** Whether the workspace the message is for is still the open one. */
+    current: () => boolean
+    opening: PendingOpening
+    post: (
+      message: Parameters<AgentHqApiClient['createMessage']>[2]
+    ) => ReturnType<AgentHqApiClient['createMessage']>
+  }>
+): Promise<void> {
+  const { agent, channel, client, current, opening, post } = input
+  const { submission } = opening
+  const { workspaceId } = channel
+  if (!isWorkspaceLeadConversation(channel, agent)) {
+    await post(submission)
+    return
+  }
+  const composed = opening.requestedChoices ?? {}
+  const picked =
+    agent?.modelProfileId && !composed.lead
+      ? await (
+          await import('./agent-model-profile-choice')
+        ).withAgentModelProfile(client, workspaceId, agent, composed)
+      : composed
+  const payer = picked.payer ?? octyDefaultPayer(workspaceId)
+  const { createLeadModelRequestResolver } = await import('./lead-chat')
+  const requestedModelSelections = await createLeadModelRequestResolver(client).resolve(
+    workspaceId,
+    submission.idempotencyKey,
+    payer ? { ...picked, payer } : picked,
+    current
+  )
+  if (!current()) throw new Error('The workspace changed before the message was sent.')
+  const created = await post({
+    ...submission,
+    leadTurn: true,
+    ...(requestedModelSelections ? { requestedModelSelections } : {}),
+    ...(payer ? { requestedPayer: { fundingSource: payer } } : {}),
+  })
+  if (created.leadTurn && current())
+    void client.prepareLeadTurn(workspaceId, created.leadTurn.intentId).catch(() => undefined)
 }

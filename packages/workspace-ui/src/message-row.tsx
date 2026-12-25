@@ -41,6 +41,7 @@ import { ConversationAvatar } from './conversation-avatar'
 import { settleReplyFigures } from './reply-figures'
 import { OctyBriefCard } from './octy-brief-card'
 import type { RowSizeMemory } from './row-size-memory'
+import { machineSelection } from './machine-selection'
 import { staticIcon } from './static-icon'
 
 // Every row with a thread action draws this icon; it is built once and copied.
@@ -57,8 +58,12 @@ function proactiveKind(message: OpenedMessage) {
 const leadOf = (agents: ReadonlyMap<string, AgentSummary>) =>
   [...agents.values()].find((agent) => agent.isWorkspaceLead)
 
-function senderLabel(message: OpenedMessage, agents: ReadonlyMap<string, AgentSummary>) {
-  if (message.sender.kind === 'user') return 'You'
+function senderLabel(
+  message: OpenedMessage,
+  agents: ReadonlyMap<string, AgentSummary>,
+  own: boolean
+) {
+  if (message.sender.kind === 'user') return own ? 'You' : 'Teammate'
   if (proactiveKind(message)) return leadOf(agents)?.name ?? 'Octy'
   if (message.sender.kind === 'system') return 'ADEA'
   const agentId = message.sender.agentId
@@ -85,9 +90,38 @@ function samePrivateContentIdentity(left: PrivateContentIdentity, right: Private
 // Opened private bodies, per resolver, so a remounted row (a channel switch
 // back, a transcript re-render) shows its text at once instead of flashing the
 // lock placeholder and making another IPC round trip. Bounded, oldest first;
-// a new resolver (sign-out, authority change) starts an empty cache.
+// a new resolver starts an empty cache, and so does another account: the desktop's
+// resolver lives as long as the window (`forgetPrivateBodies`).
 const PRIVATE_BODY_CACHE_LIMIT = 500
-const openedPrivateBodies = new WeakMap<PrivateContentResolver, Map<string, string>>()
+let openedPrivateBodies = new WeakMap<PrivateContentResolver, Map<string, string>>()
+
+/**
+ * Travels to a search hit. Rows that were never drawn have a guessed height, so the place the
+ * smooth scroll aimed for can be off once the rows around the hit are drawn: it is corrected where
+ * the scroll ends, unless the reader has taken over by then.
+ */
+export function scrollToSearchHit(row: HTMLElement) {
+  const travel = new AbortController()
+  const { signal } = travel
+  const stop = () => travel.abort()
+  for (const input of ['wheel', 'touchstart', 'pointerdown', 'keydown'])
+    document.addEventListener(input, stop, { capture: true, passive: true, signal })
+  setTimeout(stop, 5_000)
+  document.addEventListener(
+    'scrollend',
+    ({ target }) => {
+      if (target instanceof Element && target.contains(row))
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    },
+    { capture: true, signal }
+  )
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+/** Drops every opened private body, when another account takes over the window. */
+export function forgetPrivateBodies() {
+  openedPrivateBodies = new WeakMap()
+}
 
 function privateBodyKey(identity: PrivateContentIdentity) {
   return `${identity.workspaceId}\u0000${identity.contentRefId}`
@@ -105,6 +139,10 @@ function rememberPrivateBody(identity: PrivateContentIdentity, plaintext: string
   bodies.set(key, plaintext)
   if (bodies.size > PRIVATE_BODY_CACHE_LIMIT) bodies.delete(bodies.keys().next().value!)
 }
+
+/** How long a sealed body may still open: until the machine answers, then for the page read after. */
+const SEALED_CONNECT_MS = 10_000
+const SEALED_REREAD_MS = 1_000
 
 function PrivateMessageBody(props: {
   message: OpenedMessage
@@ -135,7 +173,27 @@ function PrivateMessageBody(props: {
     const value = currentResolution()
     return value?.status === 'resolved' ? value.plaintext : null
   }
+  // A sealed body this device has not opened: the page is read again once its key arrives.
+  const sealed = () =>
+    props.message.bodySealed !== undefined && props.message.bodyText === undefined
+  const [sealedWaited, setSealedWaited] = createSignal(false)
+  createEffect(
+    () =>
+      sealed()
+        ? machineSelection(props.message.workspaceId)
+          ? SEALED_REREAD_MS
+          : SEALED_CONNECT_MS
+        : undefined,
+    (wait) => {
+      if (wait === undefined) return
+      const timer = setTimeout(() => setSealedWaited(true), wait)
+      return () => clearTimeout(timer)
+    }
+  )
+  const empty = () =>
+    (props.message.bodyText ?? resolvedBody())?.trim() === '' && !props.message.artifactIds.length
   const resolutionState = () => {
+    if (sealed()) return 'loading'
     if (!props.privateContent) return 'unavailable'
     return currentResolution()?.status === 'unavailable' ? 'unavailable' : 'loading'
   }
@@ -168,49 +226,53 @@ function PrivateMessageBody(props: {
     return stop
   })
 
-  /** Sealed for the workspace's devices, and this one holds no key: said, never an empty bubble. */
-  const locked = () => Boolean(props.message.bodySealed) && !props.message.bodyText
-
   return (
     <Show
-      when={!(props.message.bodyContentRefId && !props.message.bodyText && !resolvedBody())}
+      when={!(sealed() && sealedWaited())}
       fallback={
-        <div
-          class="border-border bg-background mt-2 flex items-center gap-2.5 rounded-lg border p-2.5"
-          role="status"
-        >
-          <LockKeyhole aria-hidden="true" />
-          <div class="grid min-w-0 gap-0.5">
-            <strong>
-              <Show
-                when={resolutionState() === 'loading'}
-                fallback={<>Private content unavailable</>}
-              >
-                <Spinner size="inline" label="Opening private content" />
-              </Show>
-            </strong>
-            <span class="text-muted-foreground text-xs">
-              {props.privateContent
-                ? 'This device is not currently authorized for this content.'
-                : 'Open this conversation on its authorized desktop device.'}
-            </span>
-          </div>
-        </div>
+        <span class="text-muted-foreground flex items-center gap-1.5 text-sm">
+          <LockKeyhole aria-hidden="true" class="size-3.5 shrink-0" />
+          Can’t be read on this device
+        </span>
       }
     >
       <Show
-        when={!locked()}
+        when={
+          !sealed() &&
+          !(props.message.bodyContentRefId && !props.message.bodyText && !resolvedBody())
+        }
         fallback={
-          <span class="text-muted-foreground flex items-center gap-1.5 text-sm">
-            <LockKeyhole aria-hidden="true" class="size-3.5 shrink-0" />
-            Can’t be read on this device
-          </span>
+          <div
+            class="border-border bg-background mt-2 flex items-center gap-2.5 rounded-lg border p-2.5"
+            role="status"
+          >
+            <LockKeyhole aria-hidden="true" />
+            <div class="grid min-w-0 gap-0.5">
+              <strong>
+                <Show
+                  when={resolutionState() === 'loading'}
+                  fallback={<>Private content unavailable</>}
+                >
+                  <Spinner size="inline" label="Opening private content" />
+                </Show>
+              </strong>
+              <Show when={resolutionState() === 'unavailable'}>
+                <span class="text-muted-foreground text-xs">
+                  {props.privateContent
+                    ? 'This device is not currently authorized for this content.'
+                    : 'Open this conversation on its authorized desktop device.'}
+                </span>
+              </Show>
+            </div>
+          </div>
         }
       >
-        <SharedMessageBody
-          text={replyText(props.message.bodyText ?? resolvedBody() ?? '', props.format)}
-          format={props.format}
-        />
+        <Show when={!empty()} fallback={<p class="text-muted-foreground italic">Empty message</p>}>
+          <SharedMessageBody
+            text={replyText(props.message.bodyText ?? resolvedBody() ?? '', props.format)}
+            format={props.format}
+          />
+        </Show>
       </Show>
     </Show>
   )
@@ -233,6 +295,9 @@ function ArtifactAttachments(props: {
   )
 }
 
+/** The body as text, when it has any to read. */
+const readableText = ({ bodyText }: OpenedMessage) => (bodyText?.trim() ? bodyText : undefined)
+
 /** An agent's reply, with any figure value that only says "checking..." shown as not checked. */
 const replyText = (text: string, format: 'plain' | 'markdown' | undefined) =>
   format === 'markdown' ? settleReplyFigures(text) : text
@@ -248,7 +313,7 @@ function RowBody(props: { message: OpenedMessage; privateContent?: PrivateConten
   const format = untrack(() => (props.message.sender.kind === 'user' ? 'plain' : 'markdown'))
   return (
     <Show
-      when={props.message.bodyText}
+      when={readableText(props.message)}
       fallback={
         <PrivateMessageBody
           message={props.message}
@@ -282,6 +347,8 @@ export function MessageRow(props: {
   /** Memoized id-keyed lookup — one map per surface, shared across all rows. */
   agents: ReadonlyMap<string, AgentSummary>
   artifacts: ReadonlyMap<string, ArtifactSummary>
+  /** The reader, where other people write too; without it every person's message is the reader's. */
+  currentUserId?: string
   highlighted?: boolean
   message: OpenedMessage
   onDelete?: () => void
@@ -311,9 +378,15 @@ export function MessageRow(props: {
   /** Read aloud on agent replies; omitted, the action is not offered. */
   voice?: VoiceClient
 }) {
-  const own = () => props.message.sender.kind === 'user'
+  const own = () => {
+    const { sender } = props.message
+    return (
+      sender.kind === 'user' &&
+      (!props.currentUserId || props.pending === true || sender.userId === props.currentUserId)
+    )
+  }
   const failed = () => Boolean(props.retry) || props.notSent === true
-  const label = () => senderLabel(props.message, props.agents)
+  const label = () => senderLabel(props.message, props.agents, own())
   const senderAgent = () => {
     if (proactiveKind(props.message)) return leadOf(props.agents)
     const agentId = props.message.sender.kind === 'agent' ? props.message.sender.agentId : undefined
@@ -473,17 +546,16 @@ export function MessageRow(props: {
             <Spinner size="inline" label="Sending" />
           </Show>
           <MessageActions>
-            <Show when={!props.message.deleted && props.message.bodyText}>
+            <Show when={!props.message.deleted && readableText(props.message)}>
               {(text) => <MessageCopyAction text={text()} />}
             </Show>
             <Show
               when={
                 props.voice &&
-                !own() &&
-                props.message.sender.kind !== 'system' &&
+                props.message.sender.kind === 'agent' &&
                 !props.message.deleted &&
                 !props.pending &&
-                props.message.bodyText
+                readableText(props.message)
               }
             >
               {(text) => <ReadAloudButton client={props.voice} text={() => text()} />}

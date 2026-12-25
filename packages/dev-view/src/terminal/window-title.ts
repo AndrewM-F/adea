@@ -10,6 +10,10 @@ const SEPARATOR = String.raw`\s*[-–—:|·•»]\s*`
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
 
+/** A title without the spinner or status glyph in front (`✳ Fixing the login`, `⠋ Working`). */
+export const withoutTitleSpinner = (title: string): string =>
+  title.replace(/^[^\p{L}\p{N}~/.([{"'@#$_\\]+\s*/u, '')
+
 /**
  * The part of a window title worth showing beside the app's name, or undefined when the title says
  * nothing more (it is empty, the app's own name, or the shell's default).
@@ -26,8 +30,7 @@ export function windowTitleDetail(
   // oxlint-disable-next-line no-control-regex
   let text = title.replace(/[\x00-\x1f\x7f-\x9f​-‏‪-‮⁦-⁩]/g, ' ')
   text = text.replace(/\s+/g, ' ').trim()
-  // A spinner or status glyph in front (`✳ Fixing the login`, `⠋ Working`, `● main.ts`).
-  text = text.replace(/^[^\p{L}\p{N}~/.([{"'@#$_\\]+\s*/u, '')
+  text = withoutTitleSpinner(text)
   if (!text) return undefined
   // The shell's default: `user@host: ~/src`, `user@host ~`, `MINGW64:/c/work`.
   if (/^[\w.-]+@[\w.-]+(?::|\s|$)/.test(text) || /^MINGW(?:32|64):/.test(text)) return undefined

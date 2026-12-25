@@ -5,7 +5,7 @@ import { createTask, listTasksForUser } from '@adea-ai/db'
 import { Effect } from 'effect'
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
-import { invalidTaskRequest, isUuid, readTaskCommand } from './task-request'
+import { admitTaskWriteRoute, invalidTaskRequest, isUuid, readTaskCommand } from './task-request'
 import { admitWorkspaceRoute, workspaceRouteCommandStep } from './effect/workspace-route'
 import { workspaceJsonResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
@@ -40,8 +40,8 @@ export function taskCreateProgram(
     Effect.gen(function* () {
       const { workspaceId } = yield* Effect.promise(async () => params)
       const database = yield* RequestDatabase
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const command = readTaskCommand(request, false)
+      const { projectEditorOnly, resolution } = yield* admitTaskWriteRoute(request, workspaceId)
+      const command = readTaskCommand(request, false, projectEditorOnly)
       const body = yield* Effect.tryPromise({
         try: () => readJsonRequest(request),
         catch: () => new WorkspaceRouteInvalidRequest(),

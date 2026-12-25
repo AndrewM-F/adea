@@ -64,6 +64,30 @@ export function posixIntegratedShell(kind: ShellKind): kind is 'zsh' | 'bash' | 
 // ── Wrapper scripts ─────────────────────────────────────────────────────────
 // Leading spaces keep every line out of interactive history.
 
+/**
+ * Whether the settings file $1 of a jj repository holds only what jj writes there itself, run as
+ * `sh -c` by all three shells. jj before 0.38 saves the remote's main branch there when it makes a
+ * repository; later versions move the file into the person's settings and leave a link, which counts
+ * only when it names that place. Neither script holds a single quote.
+ */
+const JJ_OWN_FILE = sh`LC_ALL=C; export LC_ALL
+if [ -L "$1" ]; then
+ case "\${XDG_CONFIG_HOME:-}" in /*) c="$XDG_CONFIG_HOME" ;; *) c="$HOME/.config" ;; esac
+ t="$(readlink "$1")"; i="\${t#"$c/jj/repos/"}"; [ "$i" != "$t" ] || exit 1
+ t="$i"; i="\${t%/config.toml}"; [ "$i" != "$t" ] || exit 1
+ case "$i" in *[!0-9a-f]*) exit 1 ;; esac
+ [ "\${#i}" -eq 20 ] || exit 1
+fi
+[ -f "$1" ] && head -c 1024 "$1" | awk "$2"`
+/** Exactly the lines jj writes, in full: a file as long as the part that was read is refused. */
+const JJ_OWN_LINES = sh`{ size += length($0) + 1 }
+NR == 1 && ($0 == "#:schema https://docs.jj-vcs.dev/latest/config-schema.json" || $0 == "#:schema https://jj-vcs.github.io/jj/latest/config-schema.json") { schema = 1; next }
+NR == 2 && schema && $0 == "" { next }
+NR == 1 + 2 * schema && $0 == "[revset-aliases]" { table = 1; next }
+NR == 2 + 2 * schema && table && $0 ~ "^\"trunk[(][)]\" = \"[A-Za-z0-9._/-]+@[A-Za-z0-9._/-]+\"$" { trunk = 1; next }
+{ other = 1; exit }
+END { exit !(trunk && !other && size < 1024) }`
+
 const ZSH_HOOKS = sh`
  _adea_key="$(<"$ADEA_SHELL_KEY_FILE")" 2>/dev/null
  typeset -g _adea_helpers="$ADEA_SHELL_HELPERS" _adea_cache="$ADEA_SHELL_CACHE"
@@ -79,6 +103,22 @@ const ZSH_HOOKS = sh`
    _adea_node_path="$PATH"
    if (( $+commands[node] )); then _adea_emit N "$(command node --version 2>/dev/null)"; else _adea_emit N ""; fi
   }
+  # jj reads settings stored inside a repository and has no option to ignore them, so it runs only
+  # where there are none but the ones jj wrote itself; otherwise the chip says "jj". .jj/repo is a
+  # folder or, in a second workspace, a file holding the path of one. jj starts in the folder that
+  # was checked.
+  _adea_jj() {
+   local repo="$1/.jj/repo" to="" file
+   if [[ -f "$repo" ]]; then
+    { IFS= read -r to < "$repo"; } 2>/dev/null && to=""
+    case "$to" in '') repo="" ;; /*) repo="$to" ;; *) repo="$1/.jj/$to" ;; esac
+   fi
+   file="$1/.jj/workspace-config.toml"
+   if [[ ! -d "$repo" || -e "$file" || -L "$file" ]]; then builtin printf jj; return 0; fi
+   file="$repo/config.toml"
+   if [[ -e "$file" || -L "$file" ]] && ! command sh -c '${JJ_OWN_FILE}' sh "$file" '${JJ_OWN_LINES}' 2>/dev/null; then builtin printf jj; return 0; fi
+   ( builtin cd -qP -- "$1" >/dev/null 2>&1 && command jj log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null )
+  }
   # Prompt context for the toolbar chips (X events), each sent only when it changes.
   _adea_x() { local v="_adea_x_$1"; [[ "\${(P)v-}" == "$2" ]] && return; typeset -g "$v"="$2"; _adea_emit X "$1=$2"; }
   _adea_context() {
@@ -92,7 +132,7 @@ const ZSH_HOOKS = sh`
    [[ -z "$kc" ]] && kc="$HOME/.kube/config"
    if [[ -r "$kc" ]]; then _adea_x k8s "$(command sed -n 's/^current-context:[[:space:]]*//p' "$kc" 2>/dev/null | command head -n 1)"; else _adea_x k8s ""; fi
    while [[ -n "$d" ]]; do
-    if [[ -d "$d/.jj" ]]; then vcs="jj:$(command jj log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null)"; break
+    if [[ -d "$d/.jj" ]]; then vcs="jj:$(_adea_jj "$d")"; break
     elif [[ -e "$d/.git" ]]; then break
     elif [[ -d "$d/.hg" ]]; then line=default; [[ -r "$d/.hg/branch" ]] && line="$(<"$d/.hg/branch")"; vcs="hg:$line"; break
     elif [[ -d "$d/.svn" ]]; then vcs="svn:$(command svn info --show-item relative-url 2>/dev/null)"; break
@@ -101,14 +141,15 @@ const ZSH_HOOKS = sh`
    done
    _adea_x vcs "$vcs"
    if [[ -z "$b" ]]; then _adea_x gitstatus ""; _adea_x gitdiff ""; _adea_x pr ""; return; fi
-   st="$(GIT_OPTIONAL_LOCKS=0 command git status --porcelain=v2 --branch 2>/dev/null)"
+   st="$(GIT_OPTIONAL_LOCKS=0 command git -c safe.bareRepository=explicit status --porcelain=v2 --branch 2>/dev/null)"
    for line in "\${(@f)st}"; do
     case "$line" in '# branch.ab '*) ab="\${line:12}" ;; '#'*) ;; ?*) n+=1 ;; esac
    done
    _adea_x gitstatus "$ab $n"
-   _adea_x gitdiff "$(GIT_OPTIONAL_LOCKS=0 command git diff --shortstat HEAD 2>/dev/null)"
+   _adea_x gitdiff "$(GIT_OPTIONAL_LOCKS=0 command git -c safe.bareRepository=explicit diff --shortstat HEAD 2>/dev/null)"
    [[ -n "$_adea_cache" ]] || return
-   if [[ "$PWD" != "$_adea_top_pwd" ]]; then _adea_top_pwd="$PWD"; _adea_top="$(command git rev-parse --show-toplevel 2>/dev/null)"; fi
+   if [[ "$PWD" != "$_adea_top_pwd" ]]; then _adea_top_pwd="$PWD"; _adea_top="$(command git -c safe.bareRepository=explicit rev-parse --show-toplevel 2>/dev/null)"; fi
+   if [[ -z "$_adea_top" ]]; then _adea_x pr ""; return; fi
    f="$_adea_cache/\${_adea_top//\//%}@\${b//\//%}"
    now="\${EPOCHSECONDS:-$(command date +%s)}"
    [[ -r "$f" ]] && { IFS= read -r t; IFS= read -r url; IFS= read -r num; } < "$f"
@@ -214,6 +255,22 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
    _adea_context "$b"
    return $s
   }
+  # jj reads settings stored inside a repository and has no option to ignore them, so it runs only
+  # where there are none but the ones jj wrote itself; otherwise the chip says "jj". .jj/repo is a
+  # folder or, in a second workspace, a file holding the path of one. jj starts in the folder that
+  # was checked.
+  _adea_jj() {
+   local repo="$1/.jj/repo" to="" file
+   if [[ -f "$repo" ]]; then
+    { IFS= read -r to < "$repo"; } 2>/dev/null && to=""
+    case "$to" in '') repo="" ;; /*) repo="$to" ;; *) repo="$1/.jj/$to" ;; esac
+   fi
+   file="$1/.jj/workspace-config.toml"
+   if [[ ! -d "$repo" || -e "$file" || -L "$file" ]]; then builtin printf jj; return 0; fi
+   file="$repo/config.toml"
+   if [[ -e "$file" || -L "$file" ]] && ! command sh -c '${JJ_OWN_FILE}' sh "$file" '${JJ_OWN_LINES}' 2>/dev/null; then builtin printf jj; return 0; fi
+   ( builtin cd -P -- "$1" >/dev/null 2>&1 && command jj log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null )
+  }
   # Prompt context for the toolbar chips (X events), each sent only when it changes.
   _adea_x() { local v="_adea_x_$1"; [[ "\${!v-}" == "$2" ]] && return 0; builtin printf -v "$v" '%s' "$2"; _adea_emit X "$1=$2"; }
   _adea_context() {
@@ -226,7 +283,7 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
    [[ -z "$kc" ]] && kc="$HOME/.kube/config"
    if [[ -r "$kc" ]]; then _adea_x k8s "$(command sed -n 's/^current-context:[[:space:]]*//p' "$kc" 2>/dev/null | command head -n 1)"; else _adea_x k8s ""; fi
    while [[ -n "$d" ]]; do
-    if [[ -d "$d/.jj" ]]; then vcs="jj:$(command jj log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null)"; break
+    if [[ -d "$d/.jj" ]]; then vcs="jj:$(_adea_jj "$d")"; break
     elif [[ -e "$d/.git" ]]; then break
     elif [[ -d "$d/.hg" ]]; then line=default; [[ -r "$d/.hg/branch" ]] && line="$(< "$d/.hg/branch")"; vcs="hg:$line"; break
     elif [[ -d "$d/.svn" ]]; then vcs="svn:$(command svn info --show-item relative-url 2>/dev/null)"; break
@@ -235,14 +292,15 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
    done
    _adea_x vcs "$vcs"
    if [[ -z "$b" ]]; then _adea_x gitstatus ""; _adea_x gitdiff ""; _adea_x pr ""; return 0; fi
-   st="$(GIT_OPTIONAL_LOCKS=0 command git status --porcelain=v2 --branch 2>/dev/null)"
+   st="$(GIT_OPTIONAL_LOCKS=0 command git -c safe.bareRepository=explicit status --porcelain=v2 --branch 2>/dev/null)"
    while IFS= read -r line; do
     case "$line" in '# branch.ab '*) ab="\${line:12}" ;; '#'*) ;; ?*) n=$((n + 1)) ;; esac
    done <<< "$st"
    _adea_x gitstatus "$ab $n"
-   _adea_x gitdiff "$(GIT_OPTIONAL_LOCKS=0 command git diff --shortstat HEAD 2>/dev/null)"
+   _adea_x gitdiff "$(GIT_OPTIONAL_LOCKS=0 command git -c safe.bareRepository=explicit diff --shortstat HEAD 2>/dev/null)"
    [[ -n "$_adea_cache" ]] || return 0
-   if [[ "$PWD" != "$_adea_top_pwd" ]]; then _adea_top_pwd="$PWD"; _adea_top="$(command git rev-parse --show-toplevel 2>/dev/null)"; fi
+   if [[ "$PWD" != "$_adea_top_pwd" ]]; then _adea_top_pwd="$PWD"; _adea_top="$(command git -c safe.bareRepository=explicit rev-parse --show-toplevel 2>/dev/null)"; fi
+   if [[ -z "$_adea_top" ]]; then _adea_x pr ""; return 0; fi
    f="$_adea_cache/\${_adea_top//\//%}@\${b//\//%}"
    now="\${EPOCHSECONDS:-$(command date +%s)}"
    [[ -r "$f" ]] && { IFS= read -r t; IFS= read -r url; IFS= read -r num; } < "$f"
@@ -350,6 +408,34 @@ if test -n "$__adea_key"
         set -g $v "$argv[2]"
         __adea_emit X "$argv[1]=$argv[2]"
     end
+    # As in zsh and bash: jj runs only where the repository stores no settings but jj's own.
+    function __adea_jj
+        set -l repo "$argv[1]/.jj/repo"
+        if test -f "$repo"
+            set -l to ""
+            test -r "$repo"; and set to (string collect --no-trim-newlines < "$repo")
+            if test -z "$to"; or string match -qr '\n' -- "$to"
+                set repo ""
+            else if string match -q '/*' -- "$to"
+                set repo "$to"
+            else
+                set repo "$argv[1]/.jj/$to"
+            end
+        end
+        set -l file "$argv[1]/.jj/workspace-config.toml"
+        if not test -d "$repo"; or test -e "$file"; or test -L "$file"
+            echo jj
+            return
+        end
+        set file "$repo/config.toml"
+        if test -e "$file"; or test -L "$file"
+            if not command sh -c '${JJ_OWN_FILE}' sh "$file" '${JJ_OWN_LINES}' 2>/dev/null
+                echo jj
+                return
+            end
+        end
+        command sh -c 'cd -P -- "$1" && shift && exec jj "$@"' sh "$argv[1]" log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null
+    end
     function __adea_context
         set -l b "$argv[1]"
         __adea_x conda "$CONDA_DEFAULT_ENV"
@@ -370,7 +456,7 @@ if test -n "$__adea_key"
         set -l vcs ""
         while test -n "$d"
             if test -d "$d/.jj"
-                set -l out (command jj log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null | string collect)
+                set -l out (__adea_jj "$d" | string collect)
                 set vcs "jj:$out"
                 break
             else if test -e "$d/.git"
@@ -394,15 +480,19 @@ if test -n "$__adea_key"
             __adea_x pr ""
             return
         end
-        set -l st (GIT_OPTIONAL_LOCKS=0 command git status --porcelain=v2 --branch 2>/dev/null)
+        set -l st (GIT_OPTIONAL_LOCKS=0 command git -c safe.bareRepository=explicit status --porcelain=v2 --branch 2>/dev/null)
         set -l ab (string replace -rf '^# branch\.ab ' '' -- $st)
         set -l n (string match -v -- '#*' $st | count)
         __adea_x gitstatus "$ab $n"
-        __adea_x gitdiff (GIT_OPTIONAL_LOCKS=0 command git diff --shortstat HEAD 2>/dev/null | string trim | string collect)
+        __adea_x gitdiff (GIT_OPTIONAL_LOCKS=0 command git -c safe.bareRepository=explicit diff --shortstat HEAD 2>/dev/null | string trim | string collect)
         test -n "$__adea_cache"; or return
         if test "$PWD" != "$__adea_top_pwd"
             set -g __adea_top_pwd "$PWD"
-            set -g __adea_top (command git rev-parse --show-toplevel 2>/dev/null | string collect)
+            set -g __adea_top (command git -c safe.bareRepository=explicit rev-parse --show-toplevel 2>/dev/null | string collect)
+        end
+        if test -z "$__adea_top"
+            __adea_x pr ""
+            return
         end
         set -l f "$__adea_cache/"(string replace -a / % -- "$__adea_top" | string collect)"@"(string replace -a / % -- "$b" | string collect)
         set -l now (command date +%s)
@@ -544,14 +634,14 @@ if ($global:__adea_key) {
   try {
    $ab = ''
    $n = 0
-   foreach ($line in @(& git status --porcelain=v2 --branch 2>$null)) {
+   foreach ($line in @(& git -c safe.bareRepository=explicit status --porcelain=v2 --branch 2>$null)) {
     $text = [string]$line
     if ($text.StartsWith('# branch.ab ')) { $ab = $text.Substring(12) }
     elseif ($text.StartsWith('#')) { }
     elseif ($text) { $n += 1 }
    }
    __adea_x gitstatus ($ab + ' ' + $n)
-   $diff = (@(& git diff --shortstat HEAD 2>$null) -join ' ').Trim()
+   $diff = (@(& git -c safe.bareRepository=explicit diff --shortstat HEAD 2>$null) -join ' ').Trim()
    __adea_x gitdiff $diff
   } catch { } finally { $env:GIT_OPTIONAL_LOCKS = $locks }
  }
@@ -650,7 +740,7 @@ number=""
 case "$url" in
  *github.com[:/]*)
   if command -v gh >/dev/null 2>&1; then
-   number="$(cd "$root" && GH_PROMPT_DISABLED=1 command gh pr view "$branch" --json number,state --jq 'select(.state == "OPEN") | .number' 2>/dev/null)"
+   number="$(cd "$root" && GH_PROMPT_DISABLED=1 command gh pr view --json number,state --jq 'select(.state == "OPEN") | .number' -- "$branch" 2>/dev/null)"
   fi ;;
  *gitlab*)
   if command -v glab >/dev/null 2>&1; then
@@ -1044,6 +1134,11 @@ export const FOREGROUND_STATE_KEY = 'F'
 
 /** Where the state map keeps the command running now, from its start (C) to its end (D or A). */
 const RUNNING_COMMAND_KEY = 'C'
+
+/** Whether a command runs in the shell now, as its verified events say. */
+export function shellRunsCommand(state: ReadonlyMap<string, string> | undefined): boolean {
+  return state?.has(RUNNING_COMMAND_KEY) === true
+}
 
 /** Set once the shell has drawn a prompt (A) and cleared when a command starts (C) or finishes (D). */
 const PROMPT_READY_KEY = 'A'

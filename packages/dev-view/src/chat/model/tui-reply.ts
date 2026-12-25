@@ -145,7 +145,8 @@ export function tuiScreenWorking(before: TuiScreen, after: TuiScreen): boolean {
  * is still starting can drop typed input, and then nothing shows.
  */
 export function tuiShowsTyped(before: TuiScreen, after: TuiScreen, typed: string): boolean {
-  const first = typed
+  // What was typed is the cleaned text, not the message as written.
+  const first = pasteText(typed)
     .split('\n')
     .find((line) => line.trim() !== '')
     ?.trim()
@@ -202,14 +203,30 @@ export function tuiReply(before: TuiScreen, after: TuiScreen, sent: string): str
   return cleanTuiReply(tuiReplyLines(before, after, sent))
 }
 
+/**
+ * `text` as one bracketed paste for a CLI. Control characters are keys to it, and an escape could
+ * end the paste early, so only line breaks and tabs are kept.
+ */
+export function cliPaste(text: string): string {
+  return `\x1b[200~${pasteText(text)}\x1b[201~`
+}
+
+/**
+ * `text` for a terminal, with only its line breaks and tabs kept of all control characters. Where a
+ * paste is not one block (`block` false) a line break would be Enter, so the lines go in as one.
+ */
+export function pasteText(text: string, block = true): string {
+  const kept = text.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]/gu, '')
+  return block ? kept : kept.replace(/[\n\t]/g, ' ')
+}
+
 /** The bytes that type `text` into a CLI and submit it. */
 export function tuiInputBytes(
   text: string,
   bracketedPaste: boolean
 ): Readonly<{ body: string; submit: string }> {
-  // A CLI that asked for bracketed paste takes a many-line message as one block; one without it
-  // would read each newline as Enter, so its lines go in as one line.
-  const body = bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, ' ')
+  // A CLI that asked for bracketed paste takes a many-line message as one block.
+  const body = bracketedPaste ? cliPaste(text) : pasteText(text, false)
   return { body, submit: '\r' }
 }
 

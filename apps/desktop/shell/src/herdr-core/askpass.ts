@@ -31,6 +31,8 @@ import { chmodSync, lstatSync, mkdirSync, renameSync, writeFileSync } from 'node
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { isolatedBunArgs } from '../isolated-bun'
+
 /** What ssh asked for, as Adea can tell from its question. */
 export type AskpassKind = 'password' | 'passphrase' | 'code'
 
@@ -129,8 +131,12 @@ try {
 `
 }
 
-/** Windows' dial command: starts the one ssh with the helper's variables, and nothing else. */
-function launcherScript(runtime: string, helper: string): string {
+/**
+ * Windows' dial command: starts the one ssh with the helper's variables, and nothing else.
+ * @public The tests import this.
+ */
+export function launcherScript(runtime: string, helper: string, config: string): string {
+  const options = [...isolatedBunArgs(config), helper].join(' ').replaceAll('\\', '/')
   return `// Written by Adea for Herdr Core's ssh dial on Windows. Holds no secret.
 const [machine = '', ...command] = process.argv.slice(2)
 if (command.length === 0) process.exit(2)
@@ -140,7 +146,7 @@ const child = Bun.spawn(command, {
     ...process.env,
     SSH_ASKPASS: ${JSON.stringify(runtime)},
     SSH_ASKPASS_REQUIRE: 'force',
-    BUN_OPTIONS: ${JSON.stringify(helper.replaceAll('\\', '/'))},
+    BUN_OPTIONS: ${JSON.stringify(options)},
     ADEA_ASKPASS_MACHINE: machine,
   },
 })
@@ -214,6 +220,7 @@ export function createSshAskpass(input: {
   const windows = platform === 'win32'
   const helper = join(input.dir, `askpass-${input.session}`)
   const launch = `${helper}-launch.mjs`
+  const config = `${helper}.bunfig.toml`
   const usable =
     SESSION.test(input.session) &&
     (windows
@@ -316,11 +323,13 @@ export function createSshAskpass(input: {
       })
       mkdirSync(input.dir, { recursive: true, mode: 0o700 })
       writePrivate(`${helper}.mjs`, helperScript(server.port!, token.toString()), 0o600)
-      if (windows) writePrivate(launch, launcherScript(input.runtime, `${helper}.mjs`), 0o600)
-      else
+      if (windows) {
+        writePrivate(config, '', 0o600)
+        writePrivate(launch, launcherScript(input.runtime, `${helper}.mjs`, config), 0o600)
+      } else
         writePrivate(
           helper,
-          `#!/bin/sh\nexec ${shellQuoted(input.runtime)} ${shellQuoted(`${helper}.mjs`)} "$@"\n`,
+          `#!/bin/sh\nexec ${shellQuoted(input.runtime)} ${isolatedBunArgs('/dev/null').join(' ')} ${shellQuoted(`${helper}.mjs`)} "$@"\n`,
           0o700
         )
       ready = true
@@ -339,7 +348,7 @@ export function createSshAskpass(input: {
   return {
     launcher(machine) {
       if (!ready || !MACHINE.test(machine)) return []
-      if (windows) return [input.runtime, launch, machine]
+      if (windows) return [input.runtime, ...isolatedBunArgs(config), launch, machine]
       return [
         '/usr/bin/env',
         `SSH_ASKPASS=${helper}`,

@@ -34,6 +34,8 @@ set -eu
 
 release_url="${ADEA_RELEASE_URL:-https://adea.dev/releases/adea}"
 release_url="${release_url%/}"
+# A release served over https is never fetched over plain http, even when redirected there.
+case "$release_url" in https://*) redirects='=https' ;; *) redirects='=http,https' ;; esac
 
 fail() {
   printf '\nadea install: %s\n' "$1" >&2
@@ -66,7 +68,7 @@ step "Finding your release..."
 # Exit 44 on a 404 so callers can tell "no such release" from a network failure.
 fetch() {
   if command -v curl >/dev/null 2>&1; then
-    status="$(curl -sSL -H "Accept: ${3:-*/*}" -H 'User-Agent: adea-install' -w '%{http_code}' "$1" -o "$2")" || return 1
+    status="$(curl -sSL --proto-redir "$redirects" -H "Accept: ${3:-*/*}" -H 'User-Agent: adea-install' -w '%{http_code}' "$1" -o "$2")" || return 1
     case "$status" in
       2??) return 0 ;;
       404) return 44 ;;
@@ -89,7 +91,7 @@ mb() {
 download() {
   if ! "$interactive"; then fetch "$1" "$2"; return; fi
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -D "$2.headers" "$1" -o "$2" 2>"$2.errors" &
+    curl -fsSL --proto-redir "$redirects" -D "$2.headers" "$1" -o "$2" 2>"$2.errors" &
   else
     wget -q --server-response "$1" -O "$2" 2>"$2.headers" &
   fi
@@ -314,8 +316,20 @@ case "$build" in
     mount="${staging}/mount"
     mkdir "$mount"
     hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "${staging}/${asset}" || fail "could not open the disk image"
-    rm -rf "${target}/Adea.app"
-    ditto "${mount}/Adea.app" "${target}/Adea.app" || fail "could not copy Adea.app to ${target}"
+    # Copy beside the installed app first, so a failed copy leaves that one in place.
+    rm -rf "${target}/.Adea.app.new"
+    if ! ditto "${mount}/Adea.app" "${target}/.Adea.app.new"; then
+      rm -rf "${target}/.Adea.app.new"
+      fail "could not copy Adea.app to ${target}"
+    fi
+    rm -rf "${target}/.Adea.app.old"
+    if [ -e "${target}/Adea.app" ]; then mv "${target}/Adea.app" "${target}/.Adea.app.old"; fi
+    if ! mv "${target}/.Adea.app.new" "${target}/Adea.app"; then
+      if [ -e "${target}/.Adea.app.old" ]; then mv "${target}/.Adea.app.old" "${target}/Adea.app"; fi
+      rm -rf "${target}/.Adea.app.new"
+      fail "could not put Adea.app in ${target}"
+    fi
+    rm -rf "${target}/.Adea.app.old"
     hdiutil detach -quiet "$mount" || true
     mount=
     if "$interactive"; then printf '\r\033[2K' >&2; fi

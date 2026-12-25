@@ -698,7 +698,7 @@ type FieldSpec =
   | Readonly<{ kind: 'sha256' }>
   | Readonly<{ kind: 'text'; max: number; nonEmpty?: true; nullable?: true }>
   | Readonly<{ kind: 'timestamp'; nullable?: true; optional?: true }>
-  | Readonly<{ kind: 'uuid'; nullable?: true }>
+  | Readonly<{ kind: 'uuid'; nullable?: true; optional?: true }>
   | Readonly<{ kind: 'variant'; tag: string; variants: Readonly<Record<string, RecordSpec>> }>
 
 type RecordSpec = Readonly<Record<string, FieldSpec>>
@@ -950,6 +950,7 @@ const recordSpecsV2 = {
           dueAt: timestamp,
           firedAt: { kind: 'timestamp', optional: true },
           id: uuid,
+          scheduledByUserId: { kind: 'uuid', optional: true },
           state: { kind: 'enum', values: ['cancelled', 'fired', 'scheduled'] },
           title: { kind: 'text', max: TASK_FOLLOW_UP_TITLE_LIMIT, nonEmpty: true },
         },
@@ -1402,6 +1403,13 @@ function checkContent(
     const base = `content.tasks[${index}]`
     requireRef(userIds, task.creatorUserId, `${base}.creatorUserId`, 'user')
     requireRef(agentIds, task.agentId, `${base}.agentId`, 'agent')
+    for (const [at, followUp] of recordsOf(task.followUps).entries())
+      requireRef(
+        userIds,
+        followUp.scheduledByUserId,
+        `${base}.followUps[${at}].scheduledByUserId`,
+        'user'
+      )
     requireRef(projectIds, task.projectId, `${base}.projectId`, 'project')
     requireRef(channelIds, task.channelId, `${base}.channelId`, 'channel')
     requireRef(messageIds, task.messageId, `${base}.messageId`, 'message')

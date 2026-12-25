@@ -10,6 +10,7 @@ import {
   addProjectFolder,
   archiveWorktree,
   baseNotUpdatedNote,
+  projectFolderLinkedNote,
   commitWorktreeCleanup,
   createSessionOn,
   createWorktree,
@@ -718,4 +719,12 @@ test('a worktree whose base could not be updated says it may be behind', () => {
   )
   expect(baseNotUpdatedNote({ worktree: { id: 'w' } })).toBeUndefined()
   expect(baseNotUpdatedNote(undefined)).toBeUndefined()
+})
+
+test('a worktree kept out of a linked .adea folder says where it went', () => {
+  expect(projectFolderLinkedNote({ worktree: { id: 'w' }, projectFolderLinked: true })).toBe(
+    "This project's .adea folder is a link, so the worktree is in ADEA's own folder."
+  )
+  expect(projectFolderLinkedNote({ worktree: { id: 'w' } })).toBeUndefined()
+  expect(projectFolderLinkedNote(undefined)).toBeUndefined()
 })

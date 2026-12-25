@@ -84,8 +84,11 @@ const turn = (messageId: string, state: string, publishedMessageId?: string) => 
   ...(publishedMessageId ? { publishedMessageId } : {}),
 })
 
+let chats = 0
 /** A conversation whose typed first message is still being answered when the person speaks. */
 async function speakDuringAnswer(agent: AgentSummary, steer: 'delivered' | 'refused') {
+  // A conversation of its own: the app keeps the last page of each one it showed.
+  channel.id = `c-lead-${++chats}`
   const messages: MessageSummary[] = [message('m-typed', 1, 'Plan the launch')]
   let latest = turn('m-typed', 'running')
   const client = {

@@ -16,6 +16,7 @@
 // record journal) through a narrow structural view; when no engine is bound
 // the listing surfaces truthful emptiness and stop fails closed with
 // `capability_unavailable`.
+import { ExpiringMap } from '../bounded-map'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type {
@@ -248,8 +249,8 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
   const now = input.now ?? Date.now
   const randomId = input.randomId ?? randomUUID
   const metrics = input.metrics ?? createMetricsHistory({ now })
-  const stopPlans = new Map<string, StopPlanEntry>()
-  const restartPlans = new Map<string, RestartPlanEntry>()
+  const stopPlans = new ExpiringMap<StopPlanEntry>(now)
+  const restartPlans = new ExpiringMap<RestartPlanEntry>(now)
   /** Read-only defaults when no durable store is bound (updates refuse). */
   const defaultPreferences = createMemoryResourcePreferenceStore({ now })
   /** Stop attempts per component: the second plan for the same component

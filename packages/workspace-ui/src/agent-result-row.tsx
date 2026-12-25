@@ -113,6 +113,8 @@ export function ResultRow(props: {
             as="a"
             href={href()}
             download={props.result.download}
+            // Another site's file ignores `download` and navigates: never in place of the app.
+            target="_blank"
             rel="noreferrer noopener"
             variant="ghost"
             size="icon-xs"

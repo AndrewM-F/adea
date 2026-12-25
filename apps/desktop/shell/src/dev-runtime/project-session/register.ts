@@ -1965,8 +1965,6 @@ export function registerProjectSessionRuntime(input: {
           'invalid_state',
           'invalid or already committed checkpoint restore'
         )
-      if (checkpointRestoreId !== undefined && commits.length >= 1000)
-        throw new DevAuthorityError('limit_exceeded', 'checkpoint session commit capacity reached')
       // Activity is one-way: a sibling authority writing back a copy it read before the session
       // had any never clears it.
       const stored = record.sessions.find((entry) => entry.id === session.id)
@@ -1980,7 +1978,8 @@ export function registerProjectSessionRuntime(input: {
         ...(checkpointRestoreId !== undefined
           ? {
               checkpointRestoreCommits: [
-                ...commits,
+                // The restore journal has marked the oldest by the time there are this many.
+                ...commits.slice(-999),
                 {
                   restoreId: checkpointRestoreId,
                   runtimeSessionId: session.id,

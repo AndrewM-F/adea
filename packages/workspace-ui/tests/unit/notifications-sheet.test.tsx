@@ -221,3 +221,37 @@ test('an answer that failed brings its item back', async () => {
   await settle()
   expect(button('Approve: Run the migration')).toBeDefined()
 })
+
+const titleOf = (id: string) =>
+  document.querySelector<HTMLElement>(`[data-notification="${id}"] [data-slot="item-title"]`)!
+
+test('a request answered in place shows its whole text; other items keep one line', async () => {
+  const title = `Run ${'a-long-argument '.repeat(60)}last-word`
+  dispose = render(
+    () => (
+      <NotificationsSheet
+        open
+        onOpenChange={() => undefined}
+        now={NOW}
+        items={[
+          {
+            id: 'a1',
+            who: 'Pi',
+            title,
+            need: 'Approval',
+            choices: [{ id: 'approve', label: 'Approve', primary: true }],
+          },
+          { id: 's1', who: 'Terminal', title: 'Usage store refactor', choices: [] },
+        ]}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(titleOf('a1').textContent).toBe(title)
+  expect([...titleOf('a1').classList]).toEqual(
+    expect.arrayContaining(['whitespace-normal', 'wrap-anywhere', 'overflow-y-auto'])
+  )
+  expect(titleOf('a1').tabIndex).toBe(0)
+  expect([...titleOf('s1').classList]).not.toContain('whitespace-normal')
+})

@@ -16,6 +16,8 @@
  * (`previewAgentSetup`), under that place's own authority. Pure: no I/O.
  */
 
+import { promptHasHiddenCharacters } from './prompt-link'
+
 export const AGENT_SETUP_FORMAT = 'adea.agent-setup' as const
 export const AGENT_SETUP_FORMAT_VERSION = 1 as const
 /** The largest bundle read or written, in UTF-8 bytes. */
@@ -134,8 +136,8 @@ export type AgentSetupParse =
 // ---- content rules -------------------------------------------------------------------------------
 
 /**
- * Text a setup never carries: credentials and tokens, private keys, paths on a machine, and
- * executable code. A match refuses the field; nothing is redacted in place, so nothing half-cleaned
+ * Text a setup never carries: credentials and tokens, private keys, paths on a machine,
+ * executable code, and the hidden characters a prompt link refuses. A match refuses the field; nothing is redacted in place, so nothing half-cleaned
  * travels.
  */
 const DISALLOWED: readonly RegExp[] = [
@@ -161,7 +163,10 @@ const DISALLOWED: readonly RegExp[] = [
 
 /** Whether text holds something a setup never carries. */
 export function agentSetupTextDisallowed(text: string): boolean {
-  return DISALLOWED.some((pattern) => pattern.test(text))
+  return (
+    promptHasHiddenCharacters(text.replace(/\r\n?/g, '\n')) ||
+    DISALLOWED.some((pattern) => pattern.test(text))
+  )
 }
 
 const encoder = /* @__PURE__ */ new TextEncoder()

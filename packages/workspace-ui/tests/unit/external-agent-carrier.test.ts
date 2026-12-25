@@ -1,6 +1,6 @@
 // The window's side of a signed-in workspace's external agents (#387): which messages this desktop
 // still hands to its agent, and that the answers it opened are posted.
-import { describe, expect, jest, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { ApiClientError } from '@adea-ai/api-client'
 import type { OpenedMessage } from '@adea-ai/types'
 
@@ -8,6 +8,7 @@ import {
   historyBefore,
   messagesToDeliver,
   startExternalAgentCarrier,
+  watchWaitingLinks,
 } from '../../src/external-agent-carrier'
 
 const NOW = Date.parse('2026-12-17T20:00:00Z')
@@ -73,6 +74,14 @@ const groupReply = (relayReplyId: string, extra: object) => ({
   replyId: relayReplyId,
   text: 'Hello',
   ...extra,
+})
+
+const chat = (id: string) => ({
+  agentId: 'agt',
+  id,
+  kind: 'direct_agent',
+  lifecycleState: 'active',
+  workspaceId: 'wrk',
 })
 
 describe('messages a signed-in desktop hands to its external agent', () => {
@@ -326,6 +335,83 @@ describe('messages a signed-in desktop hands to its external agent', () => {
     expect(posted).toEqual(['fine'])
   })
 
+  /** A carrier over an agent's chats, whose messages and newest sequences the test sets. */
+  function carry(chats: ReturnType<typeof chat>[]) {
+    const started = Date.now()
+    const state = {
+      chats,
+      delivered: [] as string[],
+      latest: {} as Record<string, number>,
+      messages: {} as Record<string, OpenedMessage[]>,
+      reads: [] as string[],
+    }
+    const stop = startExternalAgentCarrier({
+      channels: () => state.chats as never,
+      client: groupClient({
+        channelExternalDeliveries: async () => ({
+          deliveries: state.delivered.map((entry) => ({
+            messageId: entry.split(':')[1]!,
+            state: 'sent',
+          })),
+        }),
+        deliverExternalAgentMessage: async (
+          _: string,
+          input: { channelId: string; messageId: string }
+        ) => void state.delivered.push(`${input.channelId}:${input.messageId}`),
+        listChannels: async () => chats,
+        listMessages: async (_: string, channelId: string) => {
+          state.reads.push(channelId)
+          return { messages: state.messages[channelId] ?? [] }
+        },
+      }),
+      latestSequence: (channelId) => state.latest[channelId],
+      now: () => NOW + (Date.now() - started),
+      workspaceId: 'wrk',
+    })
+    return { state, stop }
+  }
+
+  describe('an agent with several chats', () => {
+    beforeEach(() => {
+      jest.useFakeTimers()
+    })
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+    test('each chat’s messages are handed over, a chat started a moment ago included', async () => {
+      const { state, stop } = carry([chat('one'), chat('two')])
+      state.messages.two = [message(2, person, 'In the second chat')]
+      await jest.advanceTimersByTimeAsync(0)
+      expect(state.delivered).toEqual(['two:msg-2'])
+      state.chats = [...state.chats, chat('three')]
+      state.messages.three = [message(3, person, 'In a new chat')]
+      state.latest.three = 3
+      await jest.advanceTimersByTimeAsync(3_000)
+      stop()
+      expect(state.delivered).toEqual(['two:msg-2', 'three:msg-3'])
+    })
+
+    test('a chat with nothing new waits its turn instead of being read on every pass', async () => {
+      const chats = Array.from({ length: 10 }, (_, index) => chat(`chat-${index}`))
+      const { state, stop } = carry(chats)
+      await jest.advanceTimersByTimeAsync(0)
+      expect(state.reads).toHaveLength(10)
+      state.reads.length = 0
+      state.latest['chat-7'] = 4
+      state.messages['chat-7'] = [message(4, person, 'New')]
+      await jest.advanceTimersByTimeAsync(3_000)
+      expect(state.delivered).toEqual(['chat-7:msg-4'])
+      expect(state.reads.length).toBeLessThanOrEqual(2)
+      // Even a message the window never heard of is found once each chat had its turn, one a minute.
+      state.reads.length = 0
+      state.messages['chat-5'] = [message(5, person, 'Unheard of')]
+      await jest.advanceTimersByTimeAsync(11 * 60_000)
+      stop()
+      expect(state.delivered).toContain('chat-5:msg-5')
+      expect(state.reads.length).toBeLessThanOrEqual(12)
+    })
+  })
+
   describe('how often Adea is asked', () => {
     const direct = {
       id: 'chn',
@@ -406,5 +492,45 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       expect(asked.messages).toBe(0)
       expect(reads).toBe(2)
     })
+  })
+})
+
+describe('links waiting for their first answer', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  test('the roster is read again once the agent answered, and then nothing is looked at', async () => {
+    const states: Record<string, string> = { bot: 'pending', dot: 'pending' }
+    const looked: string[] = []
+    let refreshed = 0
+    const stop = watchWaitingLinks({
+      agentIds: ['bot', 'dot', 'elsewhere'],
+      client: {
+        externalAgentLink: async (_: string, agentId: string) => {
+          looked.push(agentId)
+          // Linked from another machine: this one holds nothing of it.
+          if (agentId === 'elsewhere') throw new ApiClientError('not_found', 404, 'not_found')
+          return { link: { agentId, state: states[agentId] } }
+        },
+      } as never,
+      onAnswered: () => (refreshed += 1),
+      workspaceId: 'wrk',
+    })
+    await jest.advanceTimersByTimeAsync(5_000)
+    expect(looked).toEqual(['bot', 'dot', 'elsewhere'])
+    expect(refreshed).toBe(0)
+    states.bot = 'ready'
+    await jest.advanceTimersByTimeAsync(5_000)
+    expect(refreshed).toBe(1)
+    looked.length = 0
+    await jest.advanceTimersByTimeAsync(5_000)
+    expect(looked).toEqual(['dot'])
+    stop()
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(looked).toEqual(['dot'])
   })
 })

@@ -15,6 +15,8 @@ export type TaskFollowUp = Readonly<{
   state: TaskFollowUpState
   /** Who scheduled it: the person, or the agent working the task. */
   author: 'person' | 'agent'
+  /** The member who scheduled it, as Adea recorded them; absent on older ones and signed out. */
+  scheduledByUserId?: string
   createdAt: string
   /** When it fired, once it has. */
   firedAt?: string
@@ -102,7 +104,7 @@ export type TaskFollowUpOutcome =
 export function applyTaskFollowUp(
   task: Readonly<{ lifecycleState: TaskLifecycleState; followUps?: readonly TaskFollowUp[] }>,
   command: TaskFollowUpCommand,
-  context: Readonly<{ now: string; id: string }>
+  context: Readonly<{ now: string; id: string; userId?: string }>
 ): TaskFollowUpOutcome {
   const current = task.followUps ?? []
   if (SETTLED.has(task.lifecycleState)) return { ok: false, reason: 'conflict' }
@@ -120,6 +122,7 @@ export function applyTaskFollowUp(
       dueAt: command.dueAt,
       state: 'scheduled',
       author: command.author ?? 'person',
+      ...(context.userId ? { scheduledByUserId: context.userId } : {}),
       createdAt: context.now,
     }
     return {

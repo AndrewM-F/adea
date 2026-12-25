@@ -133,6 +133,8 @@ done
 const GIT_SAFE = [
   '--no-pager',
   '--no-optional-locks',
+  // A path names one file, also when its name holds wildcard characters.
+  '--literal-pathspecs',
   '-c',
   'core.fsmonitor=false',
   '-c',
@@ -143,6 +145,9 @@ const GIT_SAFE = [
   'diff.external=',
   '-c',
   'protocol.allow=never',
+  // A folder below a root may itself look like a bare repository; only its checkout's own is read.
+  '-c',
+  'safe.bareRepository=explicit',
 ]
 
 // eslint-disable-next-line no-control-regex

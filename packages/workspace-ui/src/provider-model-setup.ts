@@ -119,7 +119,7 @@ export function migratedDefaults(
     const choice = saved[role]
     if (!choice) continue
     if (from.has(choice.connectionRef)) {
-      choices[role] = { connectionRef: to, providerModel: choice.providerModel }
+      choices[role] = { ...choice, connectionRef: to }
       moved.push(role)
     } else choices[role] = choice
   }

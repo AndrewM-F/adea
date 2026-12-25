@@ -30,7 +30,8 @@ function browserStorage(): AvatarStorage | undefined {
 export function normalizeAgentAvatars(value: unknown): AgentAvatars {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const avatars: Record<string, string> = {}
-  for (const [agentId, photo] of Object.entries(value).slice(0, AGENT_AVATARS_MAX))
+  // The newest are last (`setAgentAvatar`), and they are the ones kept.
+  for (const [agentId, photo] of Object.entries(value).slice(-AGENT_AVATARS_MAX))
     if (AGENT_ID_PATTERN.test(agentId) && isProfilePhoto(photo)) avatars[agentId] = photo
   return avatars
 }
@@ -78,14 +79,17 @@ export function uploadedAgentAvatar(agentId: string): string {
   return signal()[0]()[agentId] ?? ''
 }
 
-/** Stores an Agent's uploaded image; an empty `photo` removes it. */
+/**
+ * Stores an Agent's uploaded image; an empty `photo` removes it. False when the device refused to
+ * keep the change, which then shows only until the app restarts.
+ */
 export function setAgentAvatar(agentId: string, photo: string): boolean {
   // The updater sees an earlier change not flushed yet; a read of the signal would not.
   let normalized: AgentAvatars = {}
   signal()[1]((current) => {
     const next: Record<string, string> = { ...current }
+    delete next[agentId]
     if (photo) next[agentId] = photo
-    else delete next[agentId]
     return (normalized = normalizeAgentAvatars(next))
   })
   return writeAgentAvatars(normalized)

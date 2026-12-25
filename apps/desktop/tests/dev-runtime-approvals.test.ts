@@ -3,7 +3,7 @@
 // authoritative issuance record (scope, action, validity window), and every
 // record is single-use. A caller-supplied non-empty string is not approval.
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -168,6 +168,44 @@ describe('owner approval fail-closed remediation', () => {
         expiresAt: new Date(now + 11 * 60_000).toISOString(),
       }
       expectCode(() => verifier.recordIssuance(longWindow, scope, ROOT_ACTION), 'unauthorized')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('approvals that expired over a day ago leave the record, and stay unusable', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-approval-retention-'))
+    try {
+      const start = Date.now()
+      let now = start
+      const verifier = createOwnerApprovalVerifier({ dataDir, now: () => new Date(now) })
+      const issue = (reference: string) =>
+        issuedApproval(verifier, {
+          reference,
+          issuedAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + 60_000).toISOString(),
+        })
+      const recorded = () =>
+        JSON.parse(readFileSync(join(dataDir, 'dev-runtime', 'approvals', 'consumed.json'), 'utf8'))
+          .records as { reference: string }[]
+      const first = issue('first')
+      verifier.consume(first, scope, ROOT_ACTION)
+
+      // A consumed approval holds its reference well past its own expiry.
+      now = start + 23 * 60 * 60_000
+      expectCode(() => issue('first'), 'unauthorized')
+      expectCode(() => verifier.consume(first, scope, ROOT_ACTION), 'unauthorized')
+
+      for (let day = 2; day < 40; day += 1) {
+        now = start + day * 24 * 60 * 60_000
+        verifier.consume(issue(`day-${day}`), scope, ROOT_ACTION)
+      }
+      expect(recorded().length).toBeLessThanOrEqual(2)
+      expectCode(() => verifier.consume(first, scope, ROOT_ACTION), 'unauthorized')
+      expectCode(() => verifier.consumeByReference('first', scope, ROOT_ACTION), 'unauthorized')
+      // Nor with the clock set back into its window.
+      now = start + 1_000
+      expectCode(() => verifier.consume(first, scope, ROOT_ACTION), 'unauthorized')
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

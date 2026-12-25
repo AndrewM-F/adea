@@ -16,6 +16,11 @@ export type TuiBridge = Readonly<{
   /** Whether the program asked for bracketed paste (then pasted text arrives as one block). */
   bracketedPaste: () => boolean
   screen: () => TuiScreen
+  /**
+   * Whether a program runs in the terminal's shell, by the shell's verified reports: false while
+   * the shell starts or waits at its prompt. Undefined when no shell reports here.
+   */
+  programRunning?: () => boolean | undefined
   /** Calls `listener` after each chunk of output is drawn; returns the unsubscribe. */
   onChange: (listener: () => void) => () => void
 }>

@@ -36,6 +36,7 @@ const READ_AGAIN_MS = 10_000
 /** The longest an answer Adea keeps refusing waits before it is posted again. */
 const POST_AGAIN_MAX_MS = 600_000
 const PAGE = 20
+const WAITING_LINK_MS = 5_000
 /** A message older than this was never this machine's to deliver (it predates the link). */
 const DELIVER_WITHIN_MS = 24 * 60 * 60 * 1000
 /** A group's turns are read on every this many passes: an answer takes far longer than that. */
@@ -128,6 +129,8 @@ export function startExternalAgentCarrier(
     channels?: () => readonly ChannelSummary[]
     /** The workspace's agents, to name them to a provider in a group. */
     agents?: () => readonly AgentSummary[]
+    /** A conversation's newest message as the window last heard, so one with news is read next. */
+    latestSequence?: (channelId: string) => number | undefined
     /** Changes with every message in the workspace the window hears of; without it each pass reads. */
     activity?: () => unknown
     now?: () => number
@@ -140,81 +143,111 @@ export function startExternalAgentCarrier(
   let channels: readonly ChannelSummary[] = []
   let channelsReadAt = 0
 
-  // When each chat was last read, what `activity` said then, and how many reads in a row left something to do.
-  const reads = new Map<string, { at: number; activity: unknown; left: number }>()
-  const due = (channelId: string) => {
+  // When each chat was last read, what was heard of it then, and how many reads in a row left something to do.
+  const reads = new Map<string, { at: number; heard: unknown; left: number }>()
+  const due = (channelId: string, heard: unknown, readAnyway: boolean) => {
     const last = reads.get(channelId)
-    if (!last || !options.activity) return true
+    if (!last || !(options.activity || options.latestSequence)) return true
     const age = now() - last.at
     return (
-      last.activity !== options.activity() ||
-      age >= READ_ANYWAY_MS ||
+      last.heard !== heard ||
+      (readAnyway && age >= READ_ANYWAY_MS) ||
       (last.left > 0 && age >= READ_AGAIN_MS * 2 ** (last.left - 1))
     )
   }
   /** Reads a chat if it is due; `read` answers whether something in it is left for a later pass. */
-  const readWhenDue = async (channelId: string, read: () => Promise<boolean>) => {
-    if (!due(channelId)) return
+  const readWhenDue = async (
+    channelId: string,
+    read: () => Promise<boolean>,
+    heard: unknown = options.activity?.(),
+    readAnyway = true
+  ) => {
+    if (!due(channelId, heard, readAnyway)) return
     // Taken before the read, so a message that arrives during it is read on the next pass.
     const left = (reads.get(channelId)?.left ?? 0) + 1
-    const state = { at: now(), activity: options.activity?.(), left }
+    const state = { at: now(), heard, left }
     reads.set(channelId, state)
     if (!(await read())) state.left = 0
   }
 
-  const directChannel = async (agentId: string) => {
-    const find = () =>
-      [
-        ...(options.channels?.() ?? []).filter((channel) => channel.workspaceId === workspaceId),
-        ...channels,
-      ].find(
+  const readAt = ({ id }: ChannelSummary) => reads.get(id)?.at ?? -Infinity
+
+  /** Every chat of an agent: it can have several, each with a topic of its own. */
+  const directChannels = async (agentId: string) => {
+    const find = () => {
+      const known = new Map(
+        [...channels, ...(options.channels?.() ?? [])].map((channel) => [channel.id, channel])
+      )
+      return [...known.values()].filter(
         (channel) =>
           channel.kind === 'direct_agent' &&
           channel.agentId === agentId &&
-          channel.lifecycleState === 'active'
+          channel.lifecycleState === 'active' &&
+          (channel.workspaceId ?? workspaceId) === workspaceId
       )
+    }
     // The window's own list follows the workspace's events; Adea is asked only for a chat it lacks.
-    if (!find() && now() - channelsReadAt > CHANNELS_REFRESH_MS) {
+    if (!find().length && now() - channelsReadAt > CHANNELS_REFRESH_MS) {
       channels = await client.listChannels(workspaceId)
       channelsReadAt = now()
     }
     return find()
   }
 
+  /**
+   * Reads the agent's chats with something new, and once a minute one other in turn: a message the
+   * window did not hear of is found that way without every quiet chat being read all the time.
+   */
   const deliverNew = async (link: ApiExternalAgentLink) => {
-    const channel = await directChannel(link.agentId)
-    if (!channel) return
-    await readWhenDue(channel.id, async () => {
-      const [page, delivered] = await Promise.all([
-        client.listMessages(workspaceId, channel.id, { tail: true, limit: PAGE }),
-        client.channelExternalDeliveries(workspaceId, channel.id),
-      ])
-      const handedOut = new Map(
-        delivered.deliveries.flatMap((delivery) =>
-          delivery.messageId ? [[delivery.messageId, delivery.state] as const] : []
-        )
+    const chats = await directChannels(link.agentId)
+    // Of the chats nothing was heard of, one is read each time: the one read longest ago.
+    const looked = Math.max(...chats.map(readAt))
+    const longest = chats.toSorted((one, two) => readAt(one) - readAt(two))[0]
+    for (const channel of chats) {
+      if (stopped) return
+      const heard = options.latestSequence
+        ? options.latestSequence(channel.id)
+        : options.activity?.()
+      const readAnyway = channel === longest && now() - looked >= READ_ANYWAY_MS
+      await readWhenDue(channel.id, () => deliverChat(link, channel), heard, readAnyway).catch(
+        () => {
+          // A chat that cannot be read now is read again on a later pass, and does not hold up the rest.
+        }
       )
-      for (const message of messagesToDeliver(page.messages, handedOut, now())) {
-        if (stopped) return true
-        await client.deliverExternalAgentMessage(workspaceId, {
-          agentId: link.agentId,
-          channelId: channel.id,
-          messageId: message.id,
-          text: message.bodyText!,
-          history: historyBefore(page.messages, message),
-        })
-      }
-      // Not opened yet (the content key is on its way).
-      return page.messages.some(
-        (message) =>
-          message.sender.kind === 'user' &&
-          !message.deleted &&
-          !message.threadRootMessageId &&
-          message.bodyText === undefined &&
-          !handedOut.has(message.id) &&
-          now() - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS
+    }
+  }
+
+  /** Hands over one chat's new messages; true while one of them cannot be read yet. */
+  const deliverChat = async (link: ApiExternalAgentLink, channel: ChannelSummary) => {
+    const [page, delivered] = await Promise.all([
+      client.listMessages(workspaceId, channel.id, { tail: true, limit: PAGE }),
+      client.channelExternalDeliveries(workspaceId, channel.id),
+    ])
+    const handedOut = new Map(
+      delivered.deliveries.flatMap((delivery) =>
+        delivery.messageId ? [[delivery.messageId, delivery.state] as const] : []
       )
-    })
+    )
+    for (const message of messagesToDeliver(page.messages, handedOut, now())) {
+      if (stopped) return true
+      await client.deliverExternalAgentMessage(workspaceId, {
+        agentId: link.agentId,
+        channelId: channel.id,
+        messageId: message.id,
+        text: message.bodyText!,
+        history: historyBefore(page.messages, message),
+      })
+    }
+    // Not opened yet (the content key is on its way).
+    return page.messages.some(
+      (message) =>
+        message.sender.kind === 'user' &&
+        !message.deleted &&
+        !message.threadRootMessageId &&
+        message.bodyText === undefined &&
+        !handedOut.has(message.id) &&
+        now() - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS
+    )
   }
 
   const names = (): Names => new Map((options.agents?.() ?? []).map((agent) => [agent.id, agent]))
@@ -383,6 +416,49 @@ export function startExternalAgentCarrier(
       })
   }
   loop()
+  return () => {
+    stopped = true
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
+ * Looks at links whose agent has yet to answer its first check, until each did. The answer comes
+ * back to this machine alone, often after the Connect sheet was closed, and nothing else tells the
+ * window: the agent would read "Waiting for its first answer" until the app was restarted.
+ */
+export function watchWaitingLinks(
+  options: Readonly<{
+    client: Pick<AgentHqApiClient, 'externalAgentLink'>
+    workspaceId: string
+    agentIds: readonly string[]
+    /** An agent answered, or was unlinked: the roster should be read again. */
+    onAnswered: () => void
+  }>
+): () => void {
+  let waiting = options.agentIds
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const look = async () => {
+    const still: string[] = []
+    for (const agentId of waiting) {
+      const state = await options.client.externalAgentLink(options.workspaceId, agentId).then(
+        ({ link }) => link.state,
+        // A link another machine made is not this one's to look at.
+        (error: unknown) =>
+          error instanceof ApiClientError && error.status === 404 ? undefined : 'pending'
+      )
+      if (stopped) return
+      if (state === 'pending') still.push(agentId)
+      else if (state) options.onAnswered()
+    }
+    waiting = still
+    schedule()
+  }
+  const schedule = () => {
+    if (waiting.length) timer = setTimeout(() => void look(), WAITING_LINK_MS)
+  }
+  schedule()
   return () => {
     stopped = true
     if (timer) clearTimeout(timer)

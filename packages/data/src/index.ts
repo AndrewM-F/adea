@@ -2,8 +2,13 @@ import type { AgentHqApiClient, ApiArtifactPage } from '@adea-ai/api-client'
 import type { AccountDirectoryApiClient } from '@adea-ai/api-client/account-directory'
 import type { AccountDirectoryPageInput } from '@adea-ai/types/account-directory'
 import type { AgentSummary, ArtifactSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
+import {
+  MutationObserver,
+  type QueryClient,
+  type QueryFunctionContext,
+  useQueryClient,
+} from '@tanstack/solid-query'
 import { pageIdle } from '@adea-ai/state/visible-interval'
-import { type QueryClient, type QueryFunctionContext, useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { useMutation, useQueries, useQuery } from './use-query'
 import {
@@ -34,6 +39,7 @@ import {
 } from './query-keys'
 import { type MaybeAccessor, resolveAccessor } from './accessor'
 import {
+  invalidateChanged,
   querySnapshot,
   sameData,
   sameRecords,
@@ -54,9 +60,13 @@ export {
   type WorkspaceQueryOptions,
   type WorkspaceQueryResult,
 } from './use-query'
-export { workspaceEventStreamStatus, type WorkspaceEventStreamStatus } from './event-stream-status'
+export {
+  retryWorkspaceEventStream,
+  workspaceEventStreamStatus,
+  type WorkspaceEventStreamStatus,
+} from './event-stream-status'
 export * from './dev-runtime'
-export { settledConversationPage } from './conversation-audience'
+export { keptData, settledConversationPage } from './conversation-audience'
 export * from './sharing'
 
 export type { MaybeAccessor } from './accessor'
@@ -126,12 +136,20 @@ export const readStateQueryOptions = {
   }),
 }
 
+/** The longest name search the server answers. */
+const WORKSPACE_SEARCH_QUERY_LIMIT = 120
+
 export const workspaceSearchQueryOptions = {
   search: (client: AgentHqApiClient, workspaceId?: string, query = '', enabled = true) => ({
     queryKey: workspaceSearchQueryKeys.search(workspaceId ?? '', query),
     queryFn: ({ signal }: { signal: AbortSignal }) =>
       client.searchWorkspace(workspaceId!, query, { limit: 30, signal }),
-    enabled: enabled && Boolean(workspaceId && query.trim().length >= 2),
+    // The server refuses anything longer: a pasted passage is looked for on this device only.
+    enabled:
+      enabled &&
+      Boolean(workspaceId) &&
+      query.trim().length >= 2 &&
+      query.trim().length <= WORKSPACE_SEARCH_QUERY_LIMIT,
   }),
 }
 
@@ -145,28 +163,61 @@ function currentConversationMutation(workspaceId: string, context?: Conversation
   return context !== undefined && context.audienceEpoch === audienceEpochNow(workspaceId)
 }
 
-function readStateMutationSuccess(queryClient: QueryClient, workspaceId: string) {
-  return (
-    result: Awaited<ReturnType<AgentHqApiClient['getReadState']>>,
-    _variables?: unknown,
-    context?: ConversationMutationContext
-  ) => {
-    if (!currentConversationMutation(workspaceId, context)) return
-    queryClient.setQueryData<ReadStateResponse>(
-      readStateQueryKeys.detail(workspaceId),
-      (previous) => sharedReadState(previous, result)
+/** The read marks one workspace is waiting on, and whether their answers can be taken as they are. */
+type ReadMarks = { started: number; applied: number; pending: number; overlapped: boolean }
+type ReadMarkContext = ConversationMutationContext & Readonly<{ order?: number }>
+const readMarks = new WeakMap<QueryClient, Map<string, ReadMarks>>()
+
+/**
+ * How a read mark lands in the cached read state. Each answer is the whole workspace's read state,
+ * so an answer that left the server before another mark, or a refresh that did, would make a
+ * conversation already read unread again. An older mark's answer never replaces a newer one's, and
+ * when marks or a refresh overlapped the read state is read once more after the last of them.
+ */
+function readMarkLifecycle(queryClient: QueryClient, workspaceId: string) {
+  const queryKey = readStateQueryKeys.detail(workspaceId)
+  let byWorkspace = readMarks.get(queryClient)
+  if (!byWorkspace) readMarks.set(queryClient, (byWorkspace = new Map()))
+  let marks = byWorkspace.get(workspaceId)
+  if (!marks)
+    byWorkspace.set(
+      workspaceId,
+      (marks = { started: 0, applied: 0, pending: 0, overlapped: false })
     )
-    // The account summary and inbox project this workspace's unread state.
-    void invalidateAccountInbox(queryClient)
-    void queryClient.invalidateQueries({ queryKey: accountQueryKeys.summary })
+  const state = marks
+  return {
+    onMutate: (): ReadMarkContext => {
+      state.pending += 1
+      if (state.pending > 1) state.overlapped = true
+      return { ...conversationMutationContext(workspaceId), order: (state.started += 1) }
+    },
+    onSuccess: (result: ReadStateResponse, _variables?: unknown, context?: ReadMarkContext) => {
+      if (!currentConversationMutation(workspaceId, context)) return
+      if (queryClient.getQueryState(queryKey)?.fetchStatus === 'fetching') state.overlapped = true
+      const order = context?.order ?? state.started
+      if (order >= state.applied) {
+        state.applied = order
+        queryClient.setQueryData<ReadStateResponse>(queryKey, (previous) =>
+          sharedReadState(previous, result)
+        )
+      }
+      // The account summary and inbox project this workspace's unread state.
+      void invalidateAccountInbox(queryClient)
+      void queryClient.invalidateQueries({ queryKey: accountQueryKeys.summary })
+    },
+    onSettled: () => {
+      state.pending -= 1
+      if (state.pending > 0 || !state.overlapped) return
+      state.overlapped = false
+      void invalidateChanged(queryClient, { queryKey })
+    },
   }
 }
 
 export const readStateMutationOptions = {
   all: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: () => client.markAllRead(workspaceId),
-    onMutate: () => conversationMutationContext(workspaceId),
-    onSuccess: readStateMutationSuccess(queryClient, workspaceId),
+    ...readMarkLifecycle(queryClient, workspaceId),
   }),
   channel: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (
@@ -182,8 +233,7 @@ export const readStateMutationOptions = {
           ? {}
           : { lastReadSequence: input.lastReadSequence }),
       }),
-    onMutate: () => conversationMutationContext(workspaceId),
-    onSuccess: readStateMutationSuccess(queryClient, workspaceId),
+    ...readMarkLifecycle(queryClient, workspaceId),
   }),
   thread: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (
@@ -200,8 +250,7 @@ export const readStateMutationOptions = {
           ? {}
           : { lastReadSequence: input.lastReadSequence }),
       }),
-    onMutate: () => conversationMutationContext(workspaceId),
-    onSuccess: readStateMutationSuccess(queryClient, workspaceId),
+    ...readMarkLifecycle(queryClient, workspaceId),
   }),
 }
 
@@ -220,10 +269,20 @@ export const artifactQueryOptions = {
   list: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: artifactQueryKeys.list(workspaceId ?? ''),
     // Keep the server's cursor separate from any named rows resolved for transcript attachments.
-    queryFn: async (): Promise<ArtifactListCache> => ({
-      workspace: workspaceId!,
-      first: await client.listArtifactsPage(workspaceId!, { limit: ARTIFACT_PAGE_LIMIT }),
-    }),
+    queryFn: async (context: { client: QueryClient }): Promise<ArtifactListCache> => {
+      const workspace = workspaceId!
+      const first = await client.listArtifactsPage(workspace, { limit: ARTIFACT_PAGE_LIMIT })
+      // Those rows are read again before the new page is shown: without them every refresh showed an
+      // attachment older than the page as "Unavailable Artifact" until the backfill asked again.
+      const held = context.client.getQueryData<ArtifactListCache>(artifactQueryKeys.list(workspace))
+      const ids = missingArtifactIds(
+        (held?.workspace === workspace ? (held.named ?? []) : []).map(({ id }) => id),
+        first.artifacts
+      ).slice(-ARTIFACT_PAGE_LIMIT)
+      if (ids.length === 0) return { workspace, first }
+      const named = await client.listArtifactsByIds(workspace, ids).catch(() => undefined)
+      return named ? { workspace, first, named } : { workspace, first }
+    },
     enabled: Boolean(workspaceId),
   }),
 }
@@ -257,11 +316,11 @@ async function listAllChannels(
     if (!page.nextAfter || page.nextAfter === after) break
     after = page.nextAfter
   }
-  return channels.toSorted(
-    (left, right) =>
-      left.sortOrder - right.sortOrder || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
-  )
+  return channels.toSorted(channelListOrder)
 }
+
+const channelListOrder = (left: ChannelSummary, right: ChannelSummary) =>
+  left.sortOrder - right.sortOrder || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
 
 export const channelQueryOptions = {
   /**
@@ -347,6 +406,25 @@ export const messageQueryOptions = {
   }),
 }
 
+/**
+ * The cached channel list with a changed conversation's answer in it. The list is read again after
+ * every change, but that read can fail or be slow, and a conversation just started must be listed
+ * meanwhile: without its row the shell takes it for a deleted one and never sends its first message.
+ */
+function listWithChannel(list: ChannelList | undefined, channel: ChannelSummary, epoch: number) {
+  if (!list || list.conversationAudienceEpoch !== epoch) return list
+  const known = list.find(({ id }) => id === channel.id)
+  if (known ? known.version >= channel.version : channel.lifecycleState !== 'active') return list
+  const changed = querySnapshot(channel)
+  const channels = known
+    ? list.map((entry) => (entry === known ? changed : entry))
+    : [...list, changed].toSorted(channelListOrder)
+  return Object.assign(channels, {
+    conversationAudienceEpoch: list.conversationAudienceEpoch,
+    conversationWorkspaceId: list.conversationWorkspaceId,
+  })
+}
+
 function channelMutationSuccess(queryClient: QueryClient, workspaceId: string) {
   return async (
     result: Awaited<ReturnType<AgentHqApiClient['getChannel']>>,
@@ -355,8 +433,11 @@ function channelMutationSuccess(queryClient: QueryClient, workspaceId: string) {
   ) => {
     if (!currentConversationMutation(workspaceId, context)) return
     queryClient.setQueryData(channelQueryKeys.detail(workspaceId, result.channel.id), result)
+    queryClient.setQueryData<ChannelList>(channelQueryKeys.list(workspaceId), (list) =>
+      listWithChannel(list, result.channel, audienceEpochNow(workspaceId))
+    )
     void invalidateAccountInbox(queryClient)
-    await queryClient.invalidateQueries({ queryKey: channelQueryKeys.list(workspaceId) })
+    await invalidateChanged(queryClient, { queryKey: channelQueryKeys.list(workspaceId) })
   }
 }
 export const channelMutationOptions = {
@@ -432,7 +513,7 @@ export const channelMutationOptions = {
 }
 
 function messageMutationSuccess(queryClient: QueryClient, workspaceId: string, channelId?: string) {
-  return async (
+  return (
     result: Awaited<ReturnType<AgentHqApiClient['getMessage']>>,
     _variables?: unknown,
     context?: ConversationMutationContext
@@ -441,7 +522,9 @@ function messageMutationSuccess(queryClient: QueryClient, workspaceId: string, c
     queryClient.setQueryData(messageQueryKeys.detail(workspaceId, result.message.id), result)
     const targetChannelId = channelId ?? result.message.channelId
     void invalidateAccountInbox(queryClient)
-    await queryClient.invalidateQueries({
+    // Not awaited: the send is done. Waiting for this read kept the composer disabled for as long
+    // as the read took, with its retries.
+    void invalidateChanged(queryClient, {
       queryKey: messageQueryKeys.all(workspaceId, targetChannelId),
     })
   }
@@ -971,10 +1054,15 @@ export const agentMutationOptions = {
       queryClient.setQueryData(agentQueryKeys.detail(workspaceId, result.agent.id), result)
       await invalidateAgentDirectory(queryClient, workspaceId)
     },
+    onError: () => refreshRefusedAgent(queryClient, workspaceId),
   }),
   create: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (input: Parameters<AgentHqApiClient['createAgent']>[1]) =>
-      client.createAgent(workspaceId, input),
+    // The same key answers the Agent it already made, so a retry never makes a second one.
+    mutationFn: ({
+      idempotencyKey,
+      ...input
+    }: Parameters<AgentHqApiClient['createAgent']>[1] & Readonly<{ idempotencyKey?: string }>) =>
+      client.createAgent(workspaceId, input, idempotencyKey),
     onSuccess: async (result: Awaited<ReturnType<AgentHqApiClient['createAgent']>>) => {
       queryClient.setQueryData(agentQueryKeys.detail(workspaceId, result.agent.id), result)
       await invalidateAgentDirectory(queryClient, workspaceId)
@@ -986,6 +1074,7 @@ export const agentMutationOptions = {
       queryClient.removeQueries({ queryKey: agentQueryKeys.detail(workspaceId, agentId) })
       await invalidateAgentDirectory(queryClient, workspaceId)
     },
+    onError: () => refreshRefusedAgent(queryClient, workspaceId),
   }),
   profile: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (
@@ -998,6 +1087,7 @@ export const agentMutationOptions = {
       queryClient.setQueryData(agentQueryKeys.detail(workspaceId, result.agent.id), result)
       await invalidateAgentDirectory(queryClient, workspaceId)
     },
+    onError: () => refreshRefusedAgent(queryClient, workspaceId),
   }),
   presentation: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (
@@ -1010,6 +1100,7 @@ export const agentMutationOptions = {
       queryClient.setQueryData(agentQueryKeys.detail(workspaceId, result.agent.id), result)
       await invalidateAgentDirectory(queryClient, workspaceId)
     },
+    onError: () => refreshRefusedAgent(queryClient, workspaceId),
   }),
 }
 
@@ -1021,6 +1112,14 @@ export const agentMutationOptions = {
 async function invalidateAgentDirectory(queryClient: QueryClient, workspaceId: string) {
   void queryClient.invalidateQueries({ queryKey: accountQueryKeys.directoryAll })
   await queryClient.invalidateQueries({ queryKey: agentQueryKeys.all(workspaceId) })
+}
+
+/**
+ * A refused Agent write usually means it changed or went away elsewhere: the list is read again, so
+ * opening the Agent once more starts from what it is now instead of being refused the same way.
+ */
+function refreshRefusedAgent(queryClient: QueryClient, workspaceId: string) {
+  void invalidateAgentDirectory(queryClient, workspaceId)
 }
 
 /** Fire and forget for the same reason: supplemental account rows never gate a write. */
@@ -1116,6 +1215,29 @@ export const projectMutationOptions = {
   }),
 }
 
+type WorkspaceBootstrap = Awaited<ReturnType<AgentHqApiClient['bootstrapWorkspace']>>
+
+/**
+ * Adds a workspace to the bootstrap, which the open workspace is resolved from and which is never
+ * read again in a session. One created, joined, restored or reopened since then is missing from it.
+ */
+export function addBootstrapWorkspace(
+  queryClient: QueryClient,
+  workspace: WorkspaceBootstrap['workspaces'][number]
+): void {
+  queryClient.setQueryData(
+    workspaceQueryKeys.bootstrap,
+    (current: WorkspaceBootstrap | undefined) =>
+      current && !current.workspaces.some(({ id }) => id === workspace.id)
+        ? {
+            ...current,
+            activeWorkspace: current.activeWorkspace ?? workspace,
+            workspaces: [...current.workspaces, workspace],
+          }
+        : current
+  )
+}
+
 export const workspaceMutationOptions = {
   claim: (client: AgentHqApiClient, queryClient: QueryClient) => ({
     mutationFn: (temporaryCredential: string) =>
@@ -1128,17 +1250,7 @@ export const workspaceMutationOptions = {
     mutationFn: (input: Parameters<AgentHqApiClient['createWorkspace']>[0]) =>
       client.createWorkspace(input),
     onSuccess: async (result: Awaited<ReturnType<AgentHqApiClient['createWorkspace']>>) => {
-      queryClient.setQueryData(
-        workspaceQueryKeys.bootstrap,
-        (current: Awaited<ReturnType<AgentHqApiClient['bootstrapWorkspace']>> | undefined) =>
-          current && !current.workspaces.some(({ id }) => id === result.workspace.id)
-            ? {
-                ...current,
-                activeWorkspace: current.activeWorkspace ?? result.workspace,
-                workspaces: [...current.workspaces, result.workspace],
-              }
-            : current
-      )
+      addBootstrapWorkspace(queryClient, result.workspace)
       await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.list })
       queryClient.setQueryData(workspaceQueryKeys.detail(result.workspace.id), {
         workspace: result.workspace,
@@ -2107,6 +2219,7 @@ export function usePrefetchThreadMessages(
     void queryClient.prefetchQuery(
       messageQueryOptions.list(client, workspace, channel, {
         limit: 100,
+        tail: true,
         threadRootMessageId: rootMessageId,
       })
     )
@@ -2125,6 +2238,29 @@ export function useCreateMessageMutation(
       resolveAccessor(channelId)
     )
   )
+}
+
+/**
+ * A message send bound to the conversation it is written in. Call it when the person sends: the
+ * returned function posts there and refreshes that transcript however long the send takes to
+ * prepare, and whichever conversation is shown by then.
+ */
+export function useBoundMessageSend(
+  client: MaybeAccessor<AgentHqApiClient>,
+  workspaceId: MaybeAccessor<string>,
+  channelId: MaybeAccessor<string>
+) {
+  const queryClient = useQueryClient()
+  return () => {
+    const options = messageMutationOptions.create(
+      resolveAccessor(client),
+      queryClient,
+      resolveAccessor(workspaceId),
+      resolveAccessor(channelId)
+    )
+    return (input: Parameters<AgentHqApiClient['createMessage']>[2]) =>
+      new MutationObserver(queryClient, options).mutate(input)
+  }
 }
 /**
  * Unread counts for every workspace the user belongs to, for the sidebar's

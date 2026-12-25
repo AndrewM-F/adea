@@ -517,6 +517,41 @@ describe('Pi host store ownership', () => {
     host.stop()
   })
 
+  test('a restart that cannot start its process is tried again', async () => {
+    let attempts = 0
+    const { host, dataDir, launches, timers, states } = harness({
+      // The holder listing is a child process on a real machine, so the launch ends off its call.
+      legacyHosts: () => Promise.resolve({ status: 'clear' }),
+      onSpawn: () => {
+        attempts += 1
+        if (attempts === 2) throw new Error('spawn EAGAIN')
+      },
+    })
+    const unhandled: unknown[] = []
+    const seen = (error: unknown) => void unhandled.push(error)
+    process.on('unhandledRejection', seen)
+    try {
+      await settle()
+      expect(launches).toHaveLength(1)
+      launches[0]!.exit()
+      await settle()
+      timers.at(-1)!.callback()
+      await settle()
+      expect(attempts).toBe(2)
+      expect(states.at(-1)).toBe('exited')
+      expect(readPiHostOwner(dataDir)).toBeUndefined()
+      // The failed start scheduled another.
+      timers.at(-1)!.callback()
+      await settle()
+      expect(launches).toHaveLength(2)
+      expect(states.at(-1)).toBe('running')
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', seen)
+      await host.stop()
+    }
+  })
+
   test('stop is idempotent and resolves only after the host exits', async () => {
     const { host, launches, dataDir, timers, killAttempts } = harness({ killDoesNotExit: true })
     const stopping = host.stop()

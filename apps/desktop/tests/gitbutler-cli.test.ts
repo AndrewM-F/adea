@@ -286,7 +286,7 @@ describe('detectGitButler', () => {
   })
 
   test('candidates cover PATH, ~/.local/bin, brew, the app and /usr/bin', () => {
-    const list = gitButlerCandidates({ env: { PATH: '/x' }, home: '/h' })
+    const list = gitButlerCandidates({ env: { PATH: '.:tools:/x' }, home: '/h' })
     expect(list).toEqual([
       '/x/but',
       '/h/.local/bin/but',

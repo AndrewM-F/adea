@@ -1,4 +1,10 @@
-import type { ApiExternalAgentDeliveryStatus, ApiExternalAgentLink } from '@adea-ai/api-client'
+import type {
+  AgentHqApiClient,
+  ApiExternalAgentDeliveryStatus,
+  ApiExternalAgentLink,
+} from '@adea-ai/api-client'
+
+import type { ExternalAgentService } from './external-agent-connect'
 
 /** The provider an external agent lives with, as the person knows it (#387). */
 export const EXTERNAL_PROVIDER_LABELS: Readonly<Record<ApiExternalAgentLink['provider'], string>> =
@@ -67,5 +73,32 @@ export function externalDeliveryText(delivery: ApiExternalAgentDeliveryStatus | 
       return 'Not sent: this agent was unlinked'
     case 'failed':
       return `Not delivered: ${FAILURES[delivery.failureCode ?? ''] ?? 'it could not be sent'}`
+  }
+}
+
+/** One workspace's link routes, for the Connect sheet; `onRemoved` reads the roster again. */
+export function externalAgentService(
+  client: Pick<
+    AgentHqApiClient,
+    | 'archiveAgent'
+    | 'connectExternalAgent'
+    | 'externalAgentLink'
+    | 'pingExternalAgent'
+    | 'saveExternalAgentWebhook'
+  >,
+  workspaceId: string,
+  onRemoved: () => void
+): ExternalAgentService {
+  return {
+    connect: (input) => client.connectExternalAgent(workspaceId, input),
+    saveWebhook: async (agentId, webhook) =>
+      (await client.saveExternalAgentWebhook(workspaceId, agentId, webhook)).link,
+    link: async (agentId) => (await client.externalAgentLink(workspaceId, agentId)).link,
+    ping: async (agentId) => (await client.pingExternalAgent(workspaceId, agentId)).link,
+    // Archiving unlinks it too. Only unlinking would leave an "Unlinked" agent in the roster.
+    remove: async (agentId) => {
+      await client.archiveAgent(workspaceId, agentId)
+      onRemoved()
+    },
   }
 }

@@ -272,3 +272,160 @@ test('Reset memory asks first, states its scope, and confirms with a toast', asy
   expect(memory.calls).toEqual(['reset:agent-ada'])
   expect(host.textContent).not.toContain('Prefers short replies')
 })
+
+const fact = (text: string, revision = 1): ApiAgentMemoryEntry => ({
+  id: 'm1',
+  agentId: 'agent-ada',
+  text,
+  createdAt: '2026-12-14',
+  revision,
+  status: 'active',
+  source: { kind: 'user', available: true },
+})
+const type = (field: HTMLTextAreaElement, text: string) => {
+  field.value = text
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+test('memory that could not be read offers another try', async () => {
+  let refuse = true
+  const inner = service({ memory: [fact('Prefers short replies')], proposals: [] })
+  const host = mount({
+    ...inner,
+    list: async () => {
+      if (refuse) throw new Error('offline')
+      return inner.list()
+    },
+  })
+  await until(() => button('Try again') !== undefined, 'the retry')
+  expect(host.querySelector('[aria-label="Loading memory"]')).toBeNull()
+  refuse = false
+  button('Try again')!.click()
+  await until(() => host.textContent?.includes('Prefers short replies') ?? false, 'the fact')
+})
+
+test('an edit refused because the fact changed elsewhere can be saved on the next try', async () => {
+  const state = { memory: [fact('Launch on Friday')], proposals: [] as ApiAgentMemoryEntry[] }
+  const inner = service(state)
+  const host = mount({
+    ...inner,
+    edit: async (agentId, entryId, text, revision) => {
+      if (state.memory[0]!.revision !== revision)
+        throw Object.assign(new Error('stale'), { code: 'memory_stale_revision', status: 409 })
+      return inner.edit(agentId, entryId, text, revision)
+    },
+  })
+  await until(() => button('Edit') !== undefined, 'the fact')
+  // Another window edits it.
+  state.memory = [fact('Launch on Monday', 2)]
+  button('Edit')!.click()
+  const field = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Fact"]')
+  await until(() => field() !== null, 'editor')
+  type(field()!, 'Launch on Tuesday')
+  await until(() => button('Save')?.disabled === false, 'Save enabled')
+  button('Save')!.click()
+  await until(() => recordedTitles().length > 0, 'refused')
+  expect(recordedTitles()).toEqual(['This fact changed. Check the newer text, then save again.'])
+  // The newer text shows beside what was typed, so a second Save never replaces it unseen.
+  await until(() => host.textContent?.includes('Now: Launch on Monday') ?? false, 'newer text')
+  await until(() => button('Save')?.disabled === false, 'Save enabled again')
+  expect(field()!.value).toBe('Launch on Tuesday')
+  button('Save')!.click()
+  await until(() => field() === null, 'saved')
+  expect(state.memory[0]!.text).toBe('Launch on Tuesday')
+})
+
+test('a fact typed while another is being saved is kept', async () => {
+  const state = { memory: [] as ApiAgentMemoryEntry[], proposals: [] as ApiAgentMemoryEntry[] }
+  const inner = service(state)
+  let answer!: () => void
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  const host = mount({
+    ...inner,
+    save: async (agentId: string, text: string) => {
+      await held
+      return inner.save(agentId, text)
+    },
+  })
+  await until(() => button('Remember something')?.disabled === false, 'loaded')
+  button('Remember something')!.click()
+  await until(() => host.querySelector('textarea') !== null, 'draft field')
+  type(host.querySelector('textarea')!, 'Prefers tea')
+  await until(() => button('Remember')?.disabled === false, 'Remember enabled')
+  button('Remember')!.click()
+  await until(() => button('Remember')?.disabled === true, 'saving')
+  type(host.querySelector('textarea')!, 'Lives in Lisbon')
+  answer()
+  await until(() => host.textContent?.includes('Prefers tea') ?? false, 'saved')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(host.querySelector('textarea')?.value).toBe('Lives in Lisbon')
+})
+
+const proposed = (id: string, text: string, channelId: string): ApiAgentMemoryEntry =>
+  ({
+    id,
+    agentId: 'agent-ada',
+    text,
+    createdAt: '2026-12-14T00:00:00.000Z',
+    status: 'pending',
+    revision: 1,
+    source: { kind: 'conversation', channelId, available: true },
+  }) as unknown as ApiAgentMemoryEntry
+
+const mountCard = async (list: () => Promise<ReturnType<typeof view>>, channel = () => 'c1') => {
+  const { AgentMemoryReviewCard } = await import('../../src/agent-memory-review-card')
+  const reviewed: string[] = []
+  const root = document.createElement('div')
+  document.body.append(root)
+  mounted.push(
+    render(
+      () => (
+        <AgentMemoryReviewCard
+          service={
+            {
+              list,
+              review: async (_agentId: string, entryId: string) => {
+                reviewed.push(entryId)
+                throw new Error('AGENT_MEMORY_REVISION_CONFLICT')
+              },
+            } as never
+          }
+          agentId="agent-ada"
+          agentName="Ada"
+          channelId={channel()}
+          refreshKey=""
+        />
+      ),
+      root
+    )
+  )
+  return reviewed
+}
+
+test('a proposal already reviewed on another device leaves the chat when its answer is refused', async () => {
+  let proposals = [proposed('p1', 'Likes tea', 'c1')]
+  const reviewed = await mountCard(async () => view([], proposals))
+  await until(() => button('Save') !== undefined, 'the proposal')
+  proposals = []
+  button('Save')!.click()
+  await until(() => button('Save') === undefined, 'the reviewed proposal to go')
+  expect(reviewed).toEqual(['p1'])
+})
+
+test('another chat with the same Agent never shows this chat’s proposals', async () => {
+  const { createSignal } = await import('solid-js')
+  const [channel, setChannel] = createSignal('c1')
+  let reads = 0
+  await mountCard(
+    () =>
+      ++reads === 1
+        ? Promise.resolve(view([], [proposed('p1', 'Likes tea', 'c1')]))
+        : Promise.reject(new Error('offline')),
+    channel
+  )
+  await until(() => document.body.textContent?.includes('Likes tea') === true, 'the proposal')
+  setChannel('c2')
+  await until(() => reads === 2, 'the read for the other chat')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(document.body.textContent).not.toContain('Likes tea')
+})

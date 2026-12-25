@@ -14,7 +14,8 @@ const { render } = await import('@solidjs/web')
 // Solid 2 applies writes on its next flush; a person's input and their next click are separate
 // tasks, so the tests flush between them.
 const { flush: applyWrites } = await import('solid-js')
-const { LeadTurnTranscript } = await import('../../src/lead-turn-transcript')
+const { answerLeadTurnQuestion, LeadTurnTranscript } =
+  await import('../../src/lead-turn-transcript')
 const { fixtureEvent } = await import('../../../dev-view/src/chat/visual-fixture-data')
 const { DEFAULT_CHAT_PREFERENCES, setChatPreferences } =
   await import('@adea-ai/dev-view/chat-preferences')
@@ -161,6 +162,19 @@ describe('LeadTurnTranscript', () => {
     const empty = mount({ events: [], state: 'live' })
     await drawn(empty)
     expect(working(empty)).toBe(true)
+  })
+
+  test('in place under its message, the answer shows only when no message will', async () => {
+    const host = mount({ events: replyEvents, state: 'complete', inline: true })
+    expect((await drawn(host)).textContent).not.toContain('The plan is ready.')
+    dispose?.()
+    const stopped = mount({
+      events: replyEvents.slice(0, 2),
+      state: 'complete',
+      inline: true,
+      showAnswer: true,
+    })
+    expect((await drawn(stopped)).textContent).toContain('The plan is ready.')
   })
 
   test('at the Agent view default, the finished turn folds its calls into one line', async () => {
@@ -419,4 +433,25 @@ test("Dev's chat stays off Agent view's static graph", () => {
   expect(readFileSync(join(source, 'lead-turn-transcript.tsx'), 'utf8')).toContain(
     "import('@adea-ai/dev-view/chat/lead-turn-transcript')"
   )
+})
+
+test.each([
+  ['PI_QUESTION_NOT_PENDING', 'This question was already answered or closed.'],
+  ['PI_LEAD_DEADLINE_EXPIRED', 'This turn ran out of time before it could take your answer.'],
+  ['toString', 'Your answer could not be sent. Try again.'],
+])('this computer’s own host refuses an answer with the code alone: %s', async (code, words) => {
+  const answer = answerLeadTurnQuestion(
+    {
+      // The desktop bridge keeps an error's message and nothing else.
+      answerLeadQuestion: async () => {
+        throw new Error(code)
+      },
+    },
+    'w1',
+    { dispatchId: DISPATCH, messageId: 'message-1' },
+    REQUEST,
+    [{ questionId: 'branch', text: 'main' }],
+    textQuestion().payload as never
+  )
+  await expect(answer).rejects.toThrow(words)
 })

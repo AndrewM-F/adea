@@ -35,6 +35,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
+import { cloudFetch } from '../../cloud-fetch'
 import { createDurableJsonStore } from '../host-store'
 import { ChannelRejection } from './rejection'
 import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
@@ -338,7 +339,7 @@ export function createCloudIdentityVerifier(options: {
   shellOrigin: string
   fetchImpl?: typeof fetch
 }): DesktopIdentityVerifier {
-  const doFetch = options.fetchImpl ?? ((input: string, init?: RequestInit) => fetch(input, init))
+  const doFetch = cloudFetch(options.fetchImpl)
   async function cloudJson(path: string, proof: MembershipProof): Promise<unknown> {
     // A desktop session authorizes as `Desktop <credential>` with its session
     // id; a guest presents its temporary workspace credential, which the

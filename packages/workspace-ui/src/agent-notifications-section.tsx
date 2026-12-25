@@ -11,6 +11,7 @@ import {
 } from '@adea-ai/types/notification-preferences'
 import type { AgentSummary } from '@adea-ai/types'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import {
   Select,
@@ -86,34 +87,50 @@ export function AgentNotificationsSection(props: {
   settings: WorkspaceSettingsProvider
 }) {
   const [preferences, setPreferences] = createSignal<WorkspacePreferences>()
+  const [unread, setUnread] = createSignal(false)
   let alive = true
   onCleanup(() => (alive = false))
-  onSettled(() => {
+  // The newest answer from this computer, and which change it answered.
+  let kept: Readonly<{ value: WorkspacePreferences; change: number }> | undefined
+  let change = 0
+  let saving = 0
+  const load = () => {
+    setUnread(false)
     void props.settings
       .load()
       .then((loaded) => {
+        kept = { value: loaded, change }
         if (alive) setPreferences(loaded)
       })
       .catch(() => {
-        if (alive) notifyError(LOAD_FAILED, { key: 'agent-notifications' })
+        if (!alive) return
+        setUnread(true)
+        notifyError(LOAD_FAILED, { key: 'agent-notifications' })
       })
-  })
+  }
+  onSettled(load)
 
-  // Saves one change on top of what is shown; a failed save puts the shown value back.
+  // Saves one change on top of what is shown. What is shown stays until every save has answered,
+  // because an earlier answer does not hold a later change; then it is what was kept, which puts a
+  // failed change back.
   const save = (patch: Partial<WorkspacePreferences>) => {
     const previous = preferences()
     if (!previous) return
     const next = { ...previous, ...patch }
+    const mine = ++change
+    saving++
     setPreferences(next)
     const request = props.settings.update ? props.settings.update(patch) : props.settings.save(next)
     void request
       .then((saved) => {
-        if (alive) setPreferences(saved)
+        if (!kept || mine > kept.change) kept = { value: saved, change: mine }
       })
       .catch(() => {
-        if (!alive) return
-        setPreferences(previous)
-        notifyError(SAVE_FAILED, { key: 'agent-notifications' })
+        if (alive) notifyError(SAVE_FAILED, { key: 'agent-notifications' })
+      })
+      .finally(() => {
+        saving--
+        if (alive && !saving && kept) setPreferences(kept.value)
       })
   }
 
@@ -165,7 +182,18 @@ export function AgentNotificationsSection(props: {
     >
       <Show
         when={preferences()}
-        fallback={<LoadingSkeleton label="Loading notifications" shape="lines" count={2} />}
+        fallback={
+          <Show
+            when={unread()}
+            fallback={<LoadingSkeleton label="Loading notifications" shape="lines" count={2} />}
+          >
+            <div>
+              <Button type="button" variant="outline" size="sm" onClick={load}>
+                Try again
+              </Button>
+            </div>
+          </Show>
+        }
       >
         {(current) => (
           <>

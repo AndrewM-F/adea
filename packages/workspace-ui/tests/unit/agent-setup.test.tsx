@@ -13,7 +13,7 @@ const { AgentRoster } = await import('../../src/agent-roster')
 const { parseAgentSetup, exportAgentSetup, agentSetupComponents } =
   await import('@adea-ai/types/agent-setup')
 const { DEVICE_LEAD_PROFILE_PIN } = await import('@adea-ai/types')
-const { exportableAutomation } = await import('../../src/agent-setup-model')
+const { agentSetupIssueMessage, exportableAutomation } = await import('../../src/agent-setup-model')
 
 /** Waits for `find` to return something, and returns it. */
 async function waitFor<T>(find: () => T | null | undefined | false, withinMs = 2_000): Promise<T> {
@@ -114,7 +114,11 @@ function harness(options: { drafts?: boolean; automations?: boolean } = {}) {
   return { deps, created, saved, enabled, release: () => open?.() }
 }
 
-function mount(agents: readonly AgentSummary[], setup?: ReturnType<typeof harness>['deps']) {
+function mount(
+  agents: readonly AgentSummary[],
+  setup?: ReturnType<typeof harness>['deps'],
+  onSetupChanged?: () => void
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const root = document.createElement('div')
   document.body.append(root)
@@ -132,6 +136,7 @@ function mount(agents: readonly AgentSummary[], setup?: ReturnType<typeof harnes
             onUpdate={noop}
             projects={[]}
             {...(setup ? { setup } : {})}
+            {...(onSetupChanged ? { onSetupChanged } : {})}
           />
         </QueryClientProvider>
       ),
@@ -220,6 +225,41 @@ describe('Import setup', () => {
     expect(setup.saved).toEqual([automationSpec])
   })
 
+  test('a draft is listed even when its automation is refused or the dialog is closed', async () => {
+    // Refused: the draft exists, and the person gives up on the rest.
+    const refused = harness()
+    refused.release()
+    refused.deps.automations!.save = async () => {
+      throw new Error('offline')
+    }
+    let listed = 0
+    const root = mount([base], refused.deps, () => void listed++)
+    await waitFor(() => button(root, 'Import setup'))
+    button(root, 'Import setup')!.click()
+    await chooseFile(bundleText())
+    ;(await waitFor(() => button(document.body, 'Add as draft'))).click()
+    await waitFor(() => refused.created.length === 1)
+    await waitFor(() => button(document.body, 'Add as draft')?.disabled === false)
+    expect(listed).toBe(1)
+    button(document.body, 'Cancel')!.click()
+    await waitFor(() => !document.body.querySelector('[data-slot="agent-setup-import"]'))
+
+    // Closed while it was being added: it is still added whole, and listed.
+    const closed = harness()
+    listed = 0
+    const second = mount([base], closed.deps, () => void listed++)
+    await waitFor(() => button(second, 'Import setup'))
+    button(second, 'Import setup')!.click()
+    await chooseFile(bundleText())
+    ;(await waitFor(() => button(document.body, 'Add as draft'))).click()
+    await waitFor(() => closed.created.length === 1)
+    button(document.body, 'Cancel')!.click()
+    await waitFor(() => !document.body.querySelector('[data-slot="agent-setup-import"]'))
+    closed.release()
+    await waitFor(() => closed.saved.length === 1)
+    expect(listed).toBe(1)
+  })
+
   test('a person can leave parts out before adding', async () => {
     const setup = harness()
     setup.release()
@@ -270,6 +310,12 @@ describe('Import setup', () => {
   })
 })
 
+test('a refused setup says that hidden characters are one of the reasons', () => {
+  expect(agentSetupIssueMessage([{ code: 'disallowed_content', path: 'agent.name' }])).toBe(
+    'That setup holds a secret, a local path, code or hidden characters. Nothing was imported.'
+  )
+})
+
 describe('a draft agent', () => {
   test('its card offers Review draft instead of a chat, and Customize enables it', async () => {
     const setup = harness()
@@ -282,6 +328,9 @@ describe('a draft agent', () => {
     expect(button(card, 'Open chat')).toBeUndefined()
     button(card, 'Review draft')!.click()
     const enable = await waitFor(() => button(document.body, 'Enable'))
+    // happy-dom drops the value of an input that turns hidden; a browser keeps it.
+    document.body.querySelector<HTMLInputElement>('input[name="profile"]')!.value =
+      `${DEVICE_LEAD_PROFILE_PIN.profileId}|${DEVICE_LEAD_PROFILE_PIN.profileVersion}`
     expect(button(document.body, 'Discard draft')).toBeTruthy()
     enable.click()
     await waitFor(() => setup.enabled.length === 1)

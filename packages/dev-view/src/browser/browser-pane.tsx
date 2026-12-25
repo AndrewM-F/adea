@@ -132,7 +132,7 @@ import {
   createSendToChat,
   type CaptureMode,
 } from './send-to-chat'
-import { CHAT_IMAGE_BYTES } from './send-to-chat-model'
+import { CHAT_IMAGE_BYTES, capturedElementOf, elementTerminalText } from './send-to-chat-model'
 import { AnnotationSurface } from '@adea-ai/ui/components/ui/annotation-surface'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -223,6 +223,15 @@ async function copyPicked(text: string, what: string): Promise<void> {
   } catch {
     toast.error(`Could not copy the ${what}`)
   }
+}
+
+let refusedDownloadToast: number | undefined
+/** Says once per attempt that a pane saves no files; a page that keeps trying never stacks them. */
+function announceRefusedDownload(): void {
+  if (refusedDownloadToast !== undefined) toast.dismiss(refusedDownloadToast)
+  refusedDownloadToast = toast.info('Downloads are off in browser panes', {
+    description: 'To save files, choose Open in default browser from the More menu.',
+  })
 }
 
 type AppliedResponsiveViewport = Readonly<{
@@ -1205,13 +1214,9 @@ export function BrowserPane(props: BrowserPaneProps) {
     const center = document.getElementById('dev-center')
     const focused = center?.querySelector('[data-pane-id][data-focused]')
     const receiver = center ? findInsertTextReceiver(center, [focused]) : undefined
-    const page = currentUrl()
-    const text = [
-      `${page ? `${page} ` : ''}element \`${element.selector}\``,
-      element.html.length > 0 ? element.html.slice(0, 2000) : undefined,
-    ]
-      .filter(Boolean)
-      .join('\n')
+    const described = capturedElementOf(inspection, undefined)
+    if (!described) return
+    const text = elementTerminalText(currentUrl() ?? '', described)
     if (receiver && dispatchInsertText(receiver, `${text}\n`)) toast.success('Sent to the terminal')
     else toast.error('Open a terminal to send the element to')
   }
@@ -2387,6 +2392,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 refitKey={refitKey()}
                 onStats={setStreamStats}
                 onLocation={() => void refetchTargets()}
+                onDownload={announceRefusedDownload}
                 picker={
                   picking()
                     ? {

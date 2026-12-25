@@ -423,6 +423,7 @@ test('typed outputs, approval deadlines and reasons save and load back (control-
   ])
   expect(model.failureText('STEP_TIMED_OUT', 'approval')).toBe('No one decided in time')
   expect(model.failureText('STEP_TIMED_OUT', 'agent')).toBe('The agent ran out of time')
+  expect(model.failureText('STEP_PROMPT_NOT_SENT')).toBe('The step may not have reached the agent')
   expect(model.failureText('STEP_OUTPUT_INVALID')).toBe(
     "The agent's output does not match the step"
   )

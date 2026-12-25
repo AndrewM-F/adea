@@ -133,6 +133,8 @@ export type ExternalAgentLinkView = Readonly<{
   provider: ExternalAgentProvider
   state: StoredExternalLink['state']
   webhookSet: boolean
+  /** Why the last check could not be delivered, while the link still waits for an answer. */
+  checkFailure: string | null
   capabilities: ExternalAgentCapabilities
 }>
 
@@ -203,14 +205,6 @@ export function isExternalAgentWebhook(value: unknown): value is Webhook {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const view = (link: StoredExternalLink): ExternalAgentLinkView => ({
-  agentId: link.agentId,
-  provider: link.provider,
-  state: link.state,
-  webhookSet: link.webhookSet,
-  capabilities: EXTERNAL_AGENT_CAPABILITIES[link.provider],
-})
-
 export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   const { store, secrets } = options
   const now = () => options.now?.() ?? new Date()
@@ -225,6 +219,18 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   const collectedAt = new Map<string, number>()
   let ticking: Promise<void> | undefined
   let timer: ReturnType<typeof setInterval> | undefined
+
+  const view = (link: StoredExternalLink): ExternalAgentLinkView => {
+    const check = link.state === 'pending' ? store.latestExternalPing(link.agentId) : undefined
+    return {
+      agentId: link.agentId,
+      provider: link.provider,
+      state: link.state,
+      webhookSet: link.webhookSet,
+      checkFailure: check?.state === 'failed' ? check.failureCode : null,
+      capabilities: EXTERNAL_AGENT_CAPABILITIES[link.provider],
+    }
+  }
 
   const cloudOrRefuse = () => {
     const cloud = options.cloud()
@@ -282,7 +288,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         : delivery.messageId
           ? await options.messageText(delivery.messageId)
           : undefined
-    if (text === undefined) return undefined
+    if (text === undefined) return { failureCode: 'MESSAGE_UNAVAILABLE' }
     let history =
       delivery.purpose === 'message' && delivery.channelId && delivery.messageId
         ? (await options.history(delivery.channelId, delivery.messageId)).slice(-HISTORY_MAX)
@@ -305,7 +311,9 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       history = history.slice(1)
       body = JSON.stringify(compose())
     }
-    return new TextEncoder().encode(body).byteLength > PAYLOAD_MAX_BYTES ? undefined : body
+    return new TextEncoder().encode(body).byteLength > PAYLOAD_MAX_BYTES
+      ? { failureCode: 'MESSAGE_TOO_LARGE' }
+      : body
   }
 
   /** Records the delivery with the relay, then hands it to the provider. */
@@ -348,7 +356,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     if (recorded.status === 404) return fail(delivery, 'LINK_REVOKED')
     if (recorded.status !== 200) return later(delivery, 'RELAY_UNAVAILABLE')
     const payload = await payloadOf(delivery, conversationRef, group)
-    if (payload === undefined) return fail(delivery, 'MESSAGE_UNAVAILABLE')
+    if (typeof payload !== 'string') return fail(delivery, payload.failureCode)
     let request: Readonly<{ url: string; headers: Record<string, string>; body: string }>
     if (link.provider === 'openai_dot') {
       const subscription = await currentSubscription(link, cloud)
@@ -630,9 +638,17 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     return ticking
   }
 
-  function queue(
+  /**
+   * Sends now rather than at the next pass. A pass that fails (a locked keyring) is tried again
+   * then, and must not end the shell.
+   */
+  const sendNow = () =>
+    void tick().catch((error: unknown) => log(`external agent: sending failed: ${String(error)}`))
+
+  function record(
     link: StoredExternalLink,
-    input: Pick<StoredExternalDelivery, 'deliveryKey' | 'purpose' | 'channelId' | 'messageId'>
+    input: Pick<StoredExternalDelivery, 'deliveryKey' | 'purpose' | 'channelId' | 'messageId'>,
+    failureCode: string | null = null
   ) {
     const stamp = iso()
     const delivery = store.insertExternalDelivery({
@@ -640,15 +656,20 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       agentId: link.agentId,
       connectionId: link.connectionId,
       claim: newExternalAgentClaim(),
-      state: 'queued',
-      failureCode: null,
+      state: failureCode ? 'failed' : 'queued',
+      failureCode,
       late: false,
       attempts: 0,
       createdAt: stamp,
       updatedAt: stamp,
     })
     changed(delivery)
-    void tick()
+    return delivery
+  }
+
+  function queue(link: StoredExternalLink, input: Parameters<typeof record>[1]) {
+    const delivery = record(link, input)
+    sendNow()
     return delivery
   }
 
@@ -796,6 +817,17 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       return deliveryView(delivery)
     },
 
+    /** Records a message that cannot be handed out, with why, so the chat says so. */
+    refuse(
+      agentId: string,
+      channelId: string,
+      messageId: string,
+      failureCode: string
+    ): ExternalAgentDeliveryView {
+      const input = { deliveryKey: messageId, purpose: 'message' as const, channelId, messageId }
+      return deliveryView(record(linkOrRefuse(agentId), input, failureCode))
+    },
+
     /** Unlinks: Adea stops the token and every claim; the chat and its transcript stay. */
     async revoke(agentId: string) {
       const link = store.externalLink(agentId)
@@ -829,6 +861,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     },
 
     tick,
+    sendNow,
     start(intervalMs = 3_000) {
       // A failed pass is tried again at the next one. Without a keyring the sign-in cannot be read,
       // and that must not end the shell.

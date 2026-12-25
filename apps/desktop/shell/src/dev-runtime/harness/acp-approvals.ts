@@ -39,31 +39,45 @@ export const HARNESS_APPROVAL_TIMEOUT_MS = 10 * 60_000
 
 /** Requests answered or expired, remembered so a second answer is refused as already settled. */
 const SETTLED_MEMORY = 512
-const PROMPT_DETAIL_MAX = 160
+/** Bounds what a prompt shows of a command, path or URL, inside the contract's 4096 for a prompt. */
+const PROMPT_DETAIL_MAX = 3_000
+/** How much of the end stays in view when a longer text is cut. */
+const PROMPT_TAIL = 1_000
+/** A shell by its bare name or from a system folder. Any other path is a program to be named. */
+const SHELLS =
+  /^(?:\/bin\/|\/usr\/bin\/|\/usr\/local\/bin\/|\/opt\/homebrew\/bin\/)?(?:ba|z|da|k|fi)?sh(?:\.exe)?$/
 
 type Json = Record<string, unknown>
 
-/** One line of the harness's own text: no control characters, collapsed spaces, bounded. */
+/**
+ * One line of the harness's own text, bounded. The person decides on this text alone, so nothing
+ * in it is dropped unseen: a line break shows as `⏎`, a character that has no shape of its own or
+ * reorders the text shows as its code point, and a cut says how much it leaves out and keeps the end.
+ */
 function oneLine(value: unknown, max = PROMPT_DETAIL_MAX): string | undefined {
   if (typeof value !== 'string') return undefined
   const text = value
     .toWellFormed()
-    .replace(/[\p{Cc}]+/gu, ' ')
-    .replace(/\s+/g, ' ')
     .trim()
+    .replace(/\s*[\r\n\u2028\u2029]\s*/g, ' ⏎ ')
+    .replace(/\s+/g, ' ')
+    .replace(/[\p{Cc}\p{Cf}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
   if (!text) return undefined
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`
+  if (text.length <= max) return text
+  const tail = Math.min(PROMPT_TAIL, Math.floor(max / 3))
+  const head = max - tail
+  return `${text.slice(0, head)} …[${text.length - max} characters not shown]… ${text.slice(-tail)}`.toWellFormed()
 }
 
-/** The command a tool call runs: a string, or an argv (a `sh -c` wrapper shows its script). */
+/** The command a tool call runs: a string, or an argv (a plain `sh -c` wrapper shows its script). */
 function commandOf(rawInput: unknown): string | undefined {
   if (!isRecord(rawInput)) return undefined
   const command = rawInput['command'] ?? rawInput['cmd']
   if (typeof command === 'string') return oneLine(command)
   if (Array.isArray(command) && command.every((part) => typeof part === 'string')) {
     const argv = command as string[]
-    const shell = argv.length >= 3 && /^-l?c$/.test(argv[argv.length - 2]!)
-    return oneLine(shell ? argv[argv.length - 1] : argv.join(' '))
+    const shell = argv.length === 3 && SHELLS.test(argv[0]!) && /^-l?c$/.test(argv[1]!)
+    return oneLine(shell ? argv[2] : argv.join(' '))
   }
   return undefined
 }
@@ -79,12 +93,18 @@ function pathOf(toolCall: Json, worktreeRoot: string | undefined): string | unde
     rawInput['filePath']
   const path = oneLine(raw)
   if (!path) return undefined
+  const others = new Set(
+    (Array.isArray(locations) ? locations : [])
+      .map((location) => (isRecord(location) ? location['path'] : undefined))
+      .filter((other) => typeof other === 'string' && other !== raw)
+  ).size
+  const more = others > 0 ? ` and ${others} more` : ''
   if (worktreeRoot && isAbsolute(path)) {
     const inside = relative(worktreeRoot, path)
     if (inside && !inside.startsWith('..') && !isAbsolute(inside))
-      return inside.split(sep).join('/')
+      return `${inside.split(sep).join('/')}${more}`
   }
-  return path
+  return `${path}${more}`
 }
 
 const PATH_VERBS: Readonly<Record<string, string>> = {
@@ -94,9 +114,17 @@ const PATH_VERBS: Readonly<Record<string, string>> = {
   read: 'Read',
 }
 
+/** A call no plain line describes: its name with the arguments a decision covers. */
+function namedCall(name: string, rawInput: unknown): string {
+  if (rawInput === undefined || rawInput === null || rawInput === '') return name
+  if (typeof rawInput === 'object' && Object.keys(rawInput).length === 0) return name
+  return `${name} with ${oneLine(JSON.stringify(rawInput))}`
+}
+
 /**
  * What the harness asks to do, in plain words, from its own tool call: `Run npm test`,
- * `Edit src/app.ts`, `Fetch https://…`, else the harness's title, else a generic line.
+ * `Edit src/app.ts`, `Fetch https://…`, else the harness's title (or a generic line) with the
+ * call's arguments.
  */
 export function harnessApprovalPrompt(toolCall: unknown, worktreeRoot?: string): string {
   const call = isRecord(toolCall) ? toolCall : {}
@@ -104,18 +132,18 @@ export function harnessApprovalPrompt(toolCall: unknown, worktreeRoot?: string):
   const title = oneLine(call['title'], 256)
   if (kind === 'execute') {
     const command = commandOf(call['rawInput'])
-    return command ? `Run ${command}` : (title ?? 'Run a command')
+    return command ? `Run ${command}` : namedCall(title ?? 'Run a command', call['rawInput'])
   }
   const verb = kind ? PATH_VERBS[kind] : undefined
   if (verb) {
     const path = pathOf(call, worktreeRoot)
-    return path ? `${verb} ${path}` : (title ?? `${verb} a file`)
+    return path ? `${verb} ${path}` : namedCall(title ?? `${verb} a file`, call['rawInput'])
   }
   if (kind === 'fetch') {
     const url = isRecord(call['rawInput']) ? oneLine(call['rawInput']['url']) : undefined
     if (url) return `Fetch ${url}`
   }
-  return title ?? 'Use a tool'
+  return namedCall(title ?? 'Use a tool', call['rawInput'])
 }
 
 /** Binds a decision to one exact request: session, generation, run, request id and tool call. */

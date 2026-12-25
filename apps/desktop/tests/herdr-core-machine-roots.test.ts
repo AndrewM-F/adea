@@ -1,6 +1,6 @@
 // Approved roots on SSH machines, against a scripted machine: what a remote `git status` reports.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -59,6 +59,96 @@ describe('a remote git status', () => {
         { index: '?', worktree: '?', path: 'fresh.txt' },
       ],
     })
+  })
+})
+
+/** A machine whose commands run here, so the repository layout is real. */
+const localMachine = {
+  exec: async (_name: string, request: { argv: readonly string[] }) => {
+    const ran = Bun.spawnSync([...request.argv], { stdout: 'pipe', stderr: 'ignore' })
+    return outcome(ran.stdout.toString(), ran.exitCode)
+  },
+} as unknown as Machines
+
+const git = (cwd: string, ...args: string[]) =>
+  expect(
+    Bun.spawnSync(['git', '-c', 'user.name=A', '-c', 'user.email=a@b.c', ...args], {
+      cwd,
+      stdout: 'ignore',
+      stderr: 'ignore',
+    }).exitCode
+  ).toBe(0)
+
+describe('the repository a folder on a machine is read from', () => {
+  test('a folder laid out as a bare repository is not read as one', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'machine-roots-')))
+    dirs.push(dir)
+    const app = join(dir, 'app')
+    const inner = join(app, 'inner')
+    mkdirSync(inner, { recursive: true })
+    git(app, 'init', '-q', '-b', 'main')
+    git(inner, 'init', '-q', '--bare', '-b', 'main')
+    writeFileSync(
+      join(inner, 'config'),
+      '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n'
+    )
+    const roots = createMachineRoots({
+      machines: localMachine,
+      storePath: join(dir, 'roots.json'),
+    })
+    const root = await roots.add('box', app)
+    expect((await roots.gitStatus(root.id, '')).entries).toHaveLength(1)
+    await expect(roots.gitStatus(root.id, 'inner')).rejects.toMatchObject({ code: 'not_git_repo' })
+    await expect(roots.gitDiff(root.id, 'inner')).rejects.toMatchObject({ code: 'not_git_repo' })
+  })
+
+  test('a diff of a file whose name holds wildcards is that file’s only', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'machine-roots-')))
+    dirs.push(dir)
+    const app = join(dir, 'app')
+    mkdirSync(app)
+    git(app, 'init', '-q', '-b', 'main')
+    for (const text of ['base\n', 'changed\n']) {
+      for (const name of ['[A].txt', 'A.txt']) writeFileSync(join(app, name), text)
+      if (text === 'base\n') {
+        git(app, 'add', '-A')
+        git(app, 'commit', '-q', '-m', 'base')
+      }
+    }
+    const roots = createMachineRoots({
+      machines: localMachine,
+      storePath: join(dir, 'roots.json'),
+    })
+    const root = await roots.add('box', app)
+    const { diff } = await roots.gitDiff(root.id, '', { path: '[A].txt' })
+    expect(diff.match(/^diff --git .*$/gm)).toEqual(['diff --git a/[A].txt b/[A].txt'])
+  })
+
+  test('a worktree of a bare repository is still read', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'machine-roots-')))
+    dirs.push(dir)
+    const project = join(dir, 'project')
+    const seed = join(dir, 'seed')
+    mkdirSync(project)
+    mkdirSync(seed)
+    git(seed, 'init', '-q', '-b', 'main')
+    git(seed, 'commit', '-q', '--allow-empty', '-m', 'one')
+    git(project, 'clone', '-q', '--bare', seed, 'bare.git')
+    git(join(project, 'bare.git'), 'worktree', 'add', '-q', '-b', 'work', join(project, 'work'))
+    writeFileSync(join(project, 'work', 'new.txt'), 'x\n')
+    const roots = createMachineRoots({
+      machines: localMachine,
+      storePath: join(dir, 'roots.json'),
+    })
+    const root = await roots.add('box', project)
+    expect(await roots.gitStatus(root.id, 'work')).toEqual({
+      branch: 'work',
+      entries: [{ index: '?', worktree: '?', path: 'new.txt' }],
+    })
+    expect((await roots.gitDiff(root.id, 'work')).diff).toBe('')
+    // A root that is the worktree alone leaves its Git directory outside the approved folder.
+    const alone = await roots.add('box', join(project, 'work'))
+    await expect(roots.gitStatus(alone.id, '')).rejects.toMatchObject({ code: 'gitdir_unproven' })
   })
 })
 

@@ -76,17 +76,38 @@ describe('desktop external links', () => {
     expect(fake.opened).toEqual(['https://github.com/adea-ai/adea'])
   })
 
-  test('same-window, handled, download, secondary-button and loopback links stay in the app', () => {
+  test('a link with a user name in its address opens nothing and never moves the app window', () => {
     const fake = fakeWindow()
-    expect(fake.clickOn(anchor({ href: 'https://example.com/' }))).toBe(false)
+    expect(fake.clickOn(anchor({ href: 'https://user@example.com/' }))).toBe(true)
+    expect(fake.opened).toEqual([])
+  })
+
+  test('a same-window or download link to another origin never moves the app window', () => {
+    const fake = fakeWindow()
+    expect(fake.clickOn(anchor({ href: 'https://example.com/' }))).toBe(true)
+    expect(fake.clickOn(anchor({ href: 'https://example.com/a.zip', download: true }))).toBe(true)
+    expect(
+      fake.clickOn(anchor({ href: 'https://example.com/b.zip', target: '_blank', download: true }))
+    ).toBe(true)
+    expect(fake.opened).toEqual([
+      'https://example.com/',
+      'https://example.com/a.zip',
+      'https://example.com/b.zip',
+    ])
+  })
+
+  test('handled, secondary-button, same-origin and local download links stay in the app', () => {
+    const fake = fakeWindow()
+    expect(fake.clickOn(anchor({ href: '/settings' }))).toBe(false)
+    expect(fake.clickOn(anchor({ href: '/export.zip', download: true }))).toBe(false)
+    expect(fake.clickOn(anchor({ href: 'blob:http://127.0.0.1:4789/a', download: true }))).toBe(
+      false
+    )
     expect(
       fake.clickOn(anchor({ href: 'https://example.com/', target: '_blank' }), {
         defaultPrevented: true,
       })
     ).toBe(true)
-    expect(
-      fake.clickOn(anchor({ href: 'https://example.com/a.zip', target: '_blank', download: true }))
-    ).toBe(false)
     expect(
       fake.clickOn(anchor({ href: 'https://example.com/', target: '_blank' }), { button: 1 })
     ).toBe(false)

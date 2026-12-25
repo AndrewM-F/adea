@@ -23,6 +23,8 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -34,6 +36,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
+import { isolatedBunArgs } from '../isolated-bun'
 import type { AppPermissionGrant } from './manifest'
 
 /**
@@ -284,13 +287,31 @@ if (socket && Number.isInteger(port) && port > 0) {
 /**
  * What a harness runs for a sandboxed sidecar's MCP server: Adea's own relay, never the app's
  * code, carrying the session to `serveStdioLaunches`' socket (the server itself runs in the
- * sandbox). `relayStdioLaunch` in @adea-ai/app-sdk/sidecar is the same relay.
+ * sandbox). It connects from outside the sandbox, so the socket and the folders above it must be
+ * the sidecar's own, not links. `relayStdioLaunch` in @adea-ai/app-sdk/sidecar is the relay for a
+ * sidecar that runs without the sandbox.
+ * @public The app package tests run this.
  */
-const SIDECAR_LAUNCH_RELAY = `// Written by Adea: see apps/desktop/shell/src/app-packages/sidecar-sandbox.ts.
+export const SIDECAR_LAUNCH_RELAY = `// Written by Adea: see apps/desktop/shell/src/app-packages/sidecar-sandbox.ts.
+import { lstatSync, realpathSync } from 'node:fs'
 import { connect } from 'node:net'
+import { dirname, resolve } from 'node:path'
 const path = process.env.ADEA_APP_LAUNCH_SOCKET
 if (!path) {
   process.stderr.write('Adea app: ADEA_APP_LAUNCH_SOCKET is not set\\n')
+  process.exit(1)
+}
+const own = () => {
+  if (process.platform === 'win32') return true
+  try {
+    const folder = dirname(path)
+    return realpathSync(folder) === resolve(folder) && lstatSync(path).isSocket()
+  } catch {
+    return false
+  }
+}
+if (!own()) {
+  process.stderr.write("Adea app: the app's sidecar is not running (no socket of its own)\\n")
   process.exit(1)
 }
 const socket = connect(path)
@@ -311,14 +332,22 @@ const LAUNCH_SOCKET_ENV = 'ADEA_APP_LAUNCH_SOCKET'
 /**
  * A sandboxed sidecar's ready line as Adea keeps it: its `stdio` MCP server becomes Adea's relay
  * to the launch socket in its run folder, or goes when it has none (a server the harness would
- * run itself would run the app's code outside the sandbox).
+ * run itself would run the app's code outside the sandbox). With `port`, the one Adea bridges to
+ * the sidecar, a line that names any other port loses it: the window calls the port it names.
  * @public The test-suite sandbox tests import this.
  */
 export function confineReadyInfo(
   info: Readonly<Record<string, unknown>>,
-  input: Readonly<{ runDir: string; execPath: string; relay: string }>
+  input: Readonly<{
+    runDir: string
+    execPath: string
+    relay: string
+    bunConfig?: string
+    port?: number
+  }>
 ): Record<string, unknown> {
-  const { stdio, ...rest } = info
+  const { stdio, ...rest }: Record<string, unknown> = info
+  if (input.port !== undefined && rest.port !== input.port) delete rest.port
   if (stdio === undefined) return rest
   const env =
     stdio && typeof stdio === 'object' && !Array.isArray(stdio)
@@ -341,7 +370,8 @@ export function confineReadyInfo(
     ...rest,
     stdio: {
       command: input.execPath,
-      args: ['--no-install', input.relay],
+      // The harness starts the relay in its project's folder.
+      args: ['--no-install', ...isolatedBunArgs(input.bunConfig), input.relay],
       env: { [LAUNCH_SOCKET_ENV]: path },
     },
   }
@@ -352,15 +382,46 @@ type SocketBridge = Readonly<{ port: number; stop(): void }>
 
 type BridgeSide = { upstream?: import('bun').Socket<undefined>; queued: Uint8Array[] }
 
-function startSocketBridge(socketPath: string): SocketBridge {
+/**
+ * The path to connect to for the socket a sidecar listens on at `path`, or a throw when that isn't
+ * a socket of its own. The sidecar can change its run folder and Adea connects from outside the
+ * sandbox, so on Linux the checked socket is held by a hard link in `held`, a folder
+ * the sidecar can't write.
+ */
+function ownSocket(path: string, held: string, linked: boolean): string {
+  const own = lstatSync(path)
+  if (!own.isSocket()) throw new Error('not a socket')
+  if (!linked) return path
+  const name = join(held, randomBytes(4).toString('hex'))
+  linkSync(path, name)
+  if (lstatSync(name).isSocket()) return name
+  rmSync(name, { force: true })
+  throw new Error('not a socket')
+}
+
+/** @public The test-suite sandbox tests import this. */
+export function startSocketBridge(
+  socketPath: string,
+  platform: NodeJS.Platform = process.platform
+): SocketBridge {
+  const linked = platform === 'linux'
+  // Beside the run folder: a hard link needs the same filesystem, and a socket path is short.
+  const held = linked ? mkdtempSync(join(dirname(dirname(socketPath)), 'adea-')) : ''
   const listener = Bun.listen<BridgeSide>({
     hostname: '127.0.0.1',
     port: 0,
     socket: {
       open(client) {
         client.data = { queued: [] }
+        let unix: string
+        try {
+          unix = platform === 'win32' ? socketPath : ownSocket(socketPath, held, linked)
+        } catch {
+          client.end()
+          return
+        }
         Bun.connect({
-          unix: socketPath,
+          unix,
           socket: {
             open(upstream) {
               client.data.upstream = upstream
@@ -377,7 +438,11 @@ function startSocketBridge(socketPath: string): SocketBridge {
               client.end()
             },
           },
-        }).catch(() => client.end())
+        })
+          .catch(() => client.end())
+          .finally(() => {
+            if (linked) rmSync(unix, { force: true })
+          })
       },
       data(client, chunk) {
         if (client.data.upstream) client.data.upstream.write(chunk)
@@ -391,7 +456,13 @@ function startSocketBridge(socketPath: string): SocketBridge {
       },
     },
   })
-  return { port: listener.port, stop: () => listener.stop(true) }
+  return {
+    port: listener.port,
+    stop: () => {
+      listener.stop(true)
+      if (linked) rmSync(held, { recursive: true, force: true })
+    },
+  }
 }
 
 /** A sidecar ready to spawn inside the sandbox; `release` runs once it has exited. */
@@ -563,6 +634,7 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
   const runtimeDir = join(sandboxDir, 'runtime')
   const preload = join(runtimeDir, 'sidecar-preload.js')
   const relay = join(sandboxDir, 'launch-relay.js')
+  const bunConfig = join(sandboxDir, 'bunfig.toml')
   const dataRoot = join(options.appsRoot, 'data')
   const packagesRoot = join(options.appsRoot, 'packages')
   const execPath = options.execPath ?? process.execPath
@@ -642,6 +714,7 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
     for (const [path, source] of [
       [preload, SIDECAR_PRELOAD],
       [relay, SIDECAR_LAUNCH_RELAY],
+      [bunConfig, ''],
     ] as const) {
       rmSync(path, { force: true })
       writeFileSync(path, source)
@@ -839,7 +912,14 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
       env.ADEA_SIDECAR_SOCKET = socket
       env.ADEA_SIDECAR_PORT = String(bridge.port)
       const confine = (info: Readonly<Record<string, unknown>>) =>
-        confineReadyInfo(info, { runDir, execPath: runtimeBin!, relay })
+        confineReadyInfo(info, {
+          runDir,
+          execPath: runtimeBin!,
+          relay,
+          bunConfig,
+          // With `network:direct` the sidecar can listen on a port of its own.
+          ...(open ? {} : { port: bridge.port }),
+        })
       return { argv: wrapped.argv, env, confine, release }
     } catch (error) {
       release()
@@ -911,7 +991,13 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
         if (typeof value === 'string') env[name] = value
       }
       const confine = (info: Readonly<Record<string, unknown>>) =>
-        confineReadyInfo(info, { runDir, execPath: runtimeBin, relay })
+        confineReadyInfo(info, {
+          runDir,
+          execPath: runtimeBin,
+          relay,
+          bunConfig,
+          port: bridge.port,
+        })
       return { argv, env, confine, release }
     } catch (error) {
       release()

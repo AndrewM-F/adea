@@ -66,7 +66,8 @@ function orderedChrome() {
           })
           return reply({ sessionId: 'S1' })
         case 'Fetch.enable':
-          fetchEnabled = call.sessionId === 'S1'
+          // Each session has its own; the browser's is for the windows the page opens.
+          if (call.sessionId === 'S1') fetchEnabled = true
           return reply({})
         case 'Page.navigate': {
           const url = String(call.params?.url ?? '')

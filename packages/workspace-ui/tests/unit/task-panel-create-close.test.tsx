@@ -82,7 +82,9 @@ test('a create that fails after the panel is gone is reported by the board', asy
         tasks={[]}
         onClose={() => undefined}
         onCreate={() => new Promise((_resolve, reject) => (refuse = reject))}
-        onError={(message) => reported.push(message)}
+        onError={(message) => {
+          if (message) reported.push(message)
+        }}
       />
     ),
     root

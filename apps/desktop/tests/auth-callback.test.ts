@@ -184,9 +184,27 @@ describe('desktop auth callback parsing', () => {
     test(`refuses ${label}`, async () => {
       const attempt = await pendingAttempt()
       const { delivered, receiver } = createReceiver(attempt)
-      const receipt = await receive(receiver, url(callbackFor(attempt)))
-      expect(receipt).toMatchObject({ reason, status: 'rejected' })
+      const rawUrl = url(callbackFor(attempt))
+      const receipt = await receive(receiver, rawUrl)
+      // Only a URL that carries the waiting sign-in's own state ends its wait.
+      expect(receipt).toMatchObject(
+        rawUrl.includes(attempt.state)
+          ? { reason, status: 'rejected' }
+          : { reason: 'unmatched', refusal: reason, status: 'ignored' }
+      )
       expect(delivered).toHaveLength(0)
+    })
+
+    test(`leaves a waiting sign-in alone for ${label} of another one`, async () => {
+      const attempt = await pendingAttempt()
+      const other = await pendingAttempt()
+      const { receiver } = createReceiver(attempt)
+      expect(await receive(receiver, url(callbackFor(other)))).toEqual({
+        reason: 'unmatched',
+        refusal: reason,
+        status: 'ignored',
+      })
+      expect((await receive(receiver, callbackFor(attempt))).status).toBe('delivered')
     })
   }
 })
@@ -397,10 +415,10 @@ describe('desktop auth callback routing', () => {
 
     const first = receive(receiver, url)
     const second = receive(receiver, url)
+    load.resolve(attempt)
     // The reservation lands before the first call's attempt load yields, so the
     // second call is refused as replay instead of racing to the handoff.
     expect(await second).toEqual({ reason: 'replay', status: 'rejected' })
-    load.resolve(attempt)
     expect(await first).toEqual({ callback: url, status: 'delivered' })
     expect(deliveries).toEqual([url])
   })
@@ -529,6 +547,42 @@ describe('desktop auth callback routing', () => {
     expect((await receive(receiver, callbackFor(base))).status).toBe('delivered')
   })
 
+  test('ignores another sign-in delivered twice at once', async () => {
+    const base = await pendingAttempt()
+    const other = callbackFor(await pendingAttempt())
+    const load = deferred<DesktopAuthorizationAttempt | null>()
+    const receiver = createDesktopAuthCallbackReceiver({
+      deliver: () => {},
+      instanceId: INSTANCE,
+      loadAttempt: () => load.promise,
+      now: () => 2_000,
+    })
+    const both = Promise.all([receive(receiver, other), receive(receiver, other)])
+    load.resolve(base)
+    const ignored = { reason: 'other-attempt', status: 'ignored' } as const
+    expect(await both).toEqual([ignored, ignored])
+    expect((await receive(receiver, callbackFor(base))).status).toBe('delivered')
+  })
+
+  test('ignores an earlier sign-in opened again while a new one waits', async () => {
+    const earlier = await pendingAttempt()
+    const waiting = await pendingAttempt()
+    let attempt = earlier
+    const receiver = createDesktopAuthCallbackReceiver({
+      deliver: () => {},
+      instanceId: INSTANCE,
+      loadAttempt: () => attempt,
+      now: () => 2_000,
+    })
+    expect((await receive(receiver, callbackFor(earlier))).status).toBe('delivered')
+    attempt = waiting
+    expect(await receive(receiver, callbackFor(earlier))).toEqual({
+      reason: 'other-attempt',
+      status: 'ignored',
+    })
+    expect((await receive(receiver, callbackFor(waiting))).status).toBe('delivered')
+  })
+
   for (const { attempt: mutate, detail, label, now } of bindingFailures) {
     test(`refuses ${label}`, async () => {
       const base = await pendingAttempt()
@@ -635,8 +689,14 @@ describe('bound desktop authorization denial', () => {
   test('refuses unbound, malformed, expired, foreign-instance and nonce-mismatched denials', async () => {
     const attempt = await pendingAttempt()
     const valid = denialFor(attempt)
+    // With nothing of this attempt in it, it does not end the wait either.
+    const empty = createReceiver(attempt)
+    expect(await receive(empty.receiver, 'adea://auth/callback?error=early_access')).toMatchObject({
+      reason: 'unmatched',
+      status: 'ignored',
+    })
+    expect(empty.delivered).toEqual([])
     for (const url of [
-      'adea://auth/callback?error=early_access',
       valid.replace('early_access', 'unknown'),
       `${valid}&code=valid-code`,
       `${valid}&state=duplicate`,
@@ -694,6 +754,14 @@ describe('sign-in log lines', () => {
         status: 'ignored',
       })
     ).toBeUndefined()
+    // A refusal the window is not told of is still in the log.
+    expect(
+      desktopAuthCallbackReceiptLine('adea://auth/callback', {
+        reason: 'unmatched',
+        refusal: 'malformed',
+        status: 'ignored',
+      })
+    ).toBe('desktop shell: refused an adea://auth/callback (malformed)')
     const writeError = Object.assign(new Error('EACCES: /home/someone/secret'), { code: 'EACCES' })
     expect(desktopAuthCallbackQueueFailureLine('adea-dev://auth/callback', writeError)).toBe(
       'desktop shell: could not queue the adea-dev://auth/callback handoff (EACCES)'

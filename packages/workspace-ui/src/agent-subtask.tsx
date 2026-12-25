@@ -193,7 +193,8 @@ export function AgentSubtask(props: {
           )}
         </Show>
       </div>
-      <Show when={replyable()}>
+      {/* A reply being written when the job ends keeps its box: sending it says where to ask. */}
+      <Show when={replyable() || draft().trim()}>
         <ChatInput
           label={`Reply to ${role()}`}
           value={draft()}

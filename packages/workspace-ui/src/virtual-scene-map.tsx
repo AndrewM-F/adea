@@ -13,6 +13,7 @@ import {
 } from '@adea-ai/app-core/scene-graph'
 import {
   settledConversationPage,
+  keptData,
   settledData,
   useAgentListQuery,
   useChannelActivityQuery,
@@ -146,10 +147,10 @@ export function VirtualSceneMap(props: {
     const list = settledConversationPage(channels, audienceEpoch())
     return list?.conversationWorkspaceId === workspaceId() ? list : undefined
   }
-  const agents = whileActive(() => settledData(agentsQuery) ?? [])
+  const agents = whileActive(() => keptData(agentsQuery) ?? [])
   // The same read state the sidebar orders by, from the same cache entry.
   const readStateQuery = useReadStateQuery(props.client, workspaceId)
-  const readState = () => settledData(readStateQuery)?.readState ?? []
+  const readState = () => keptData(readStateQuery)?.readState ?? []
   const navigation = whileActive(() =>
     timed('conversation_list.project', () => projectWorkspaceNavigation([], channelData() ?? []))
   )

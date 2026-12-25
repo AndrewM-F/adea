@@ -37,7 +37,7 @@ import { installedServiceClis, type ServiceCli } from './service-clis'
 import { installedExternalTerminals, type ExternalTerminal } from './external-terminals'
 import type { VoiceHost } from '@adea-ai/app-framework/voice-host'
 import { runVoiceCommand } from './voice'
-import { FileChooserMissingError } from './folder-picker'
+import { FileChooserMissingError, FilePickerBusyError } from './folder-picker'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
@@ -1126,7 +1126,10 @@ export function createCommandSurface(
       // install (#336, omarchy).
       return options.pickFiles(request).then(
         (paths) => ({ paths }),
-        (error: unknown) => chooserMissing(error)
+        (error: unknown) =>
+          error instanceof FilePickerBusyError
+            ? { paths: [], chooserBusy: true }
+            : chooserMissing(error)
       )
     },
     // The Settings app-icon pick. Preferences are persisted separately; this

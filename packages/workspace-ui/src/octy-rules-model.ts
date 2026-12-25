@@ -121,16 +121,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
- * The button's words for a rule on a whole machine. The host says "type into a terminal here",
- * which reads as the one terminal being asked about, while the rule covers them all (adea#448).
+ * The button's words for the rule Always allow grants. The scope is what the grant covers, so the
+ * words say it whenever the host's own do not: a rule for any place, or for one they leave out.
+ * The host says "type into a terminal here" for a whole machine, which reads as the one terminal
+ * being asked about, while the rule covers them all (adea#448).
  */
-export const ruleButtonWords = ({
+export function ruleButtonWords({
   short,
   scope,
-}: Pick<OctyRuleProposal, 'short' | 'scope'>): string =>
-  scope.startsWith('machine:') && short.endsWith(' here')
-    ? `${short.slice(0, -' here'.length).replace(' a terminal', ' any terminal')} on this machine`
-    : short
+}: Pick<OctyRuleProposal, 'short' | 'scope'>): string {
+  if (scope === '*') return `${short} (anywhere)`
+  const colon = scope.indexOf(':')
+  const kind = scope.slice(0, colon)
+  const place = scope.slice(colon + 1)
+  if (place === '*') return `${short} (any ${kind})`
+  if (place.endsWith('*')) return `${short} (any ${kind} starting with ${place.slice(0, -1)})`
+  if (kind === 'machine' && short.endsWith(' here'))
+    return `${short.slice(0, -' here'.length).replace(' a terminal', ' any terminal')} on this machine`
+  const named = short.toLowerCase().endsWith(` in ${place.toLowerCase()}`)
+  return named ? short : `${short} (${scope})`
+}
 
 /** The rule an `approval.requested` payload proposes, if it carries a valid one. */
 export function ruleProposalOf(payload: unknown): OctyRuleProposal | undefined {

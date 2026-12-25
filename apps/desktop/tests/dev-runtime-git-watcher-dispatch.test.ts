@@ -207,4 +207,56 @@ describe('the watcher lane invalidates and never reads status itself', () => {
       rmSync(base, { recursive: true, force: true })
     }
   })
+
+  test('a removed worktree stops being watched though nothing reads it again', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-watcher-removed-'))
+    try {
+      const repoPath = initRepo(join(base, 'worktree'))
+      const rootIdentity = { ...directoryIdentity(repoPath).identity } as FileIdentity
+      const clock = manualClock()
+      const ready = new Set(['wt-a', 'wt-b', 'wt-c'])
+      let open = 0
+      const authority = createChannelAuthority({
+        now: clock.now,
+        shellHost: '127.0.0.1',
+        shellOrigin: 'https://127.0.0.1:4789',
+      })
+      const registered = registerGitRuntime({
+        authority,
+        scope,
+        now: clock.now,
+        resolveWorktree: (worktreeId) =>
+          ready.has(worktreeId)
+            ? { canonicalRoot: repoPath, rootIdentity, generation: 1, lifecycle: 'ready' }
+            : undefined,
+        watcher: {
+          openWatcher: () => {
+            open += 1
+            return { close: () => void (open -= 1) }
+          },
+          schedule: clock.schedule,
+        },
+      })
+      const read = async (worktreeId: string) => {
+        const command = makeStatusCommand(worktreeId, 1, clock.now())
+        expect((await authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command)).ok).toBe(true)
+      }
+      try {
+        await read('wt-a')
+        await read('wt-b')
+        expect(open).toBe(2)
+        ready.delete('wt-a')
+        registered.statusWatchers.prune()
+        expect(open).toBe(1)
+        ready.delete('wt-b')
+        await read('wt-c')
+        expect(open).toBe(1)
+        expect(registered.statusWatchers.snapshot('wt-c')?.mode).toBe('watching')
+      } finally {
+        registered.statusWatchers.stopAll()
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
 })

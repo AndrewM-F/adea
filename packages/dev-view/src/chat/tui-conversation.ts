@@ -33,7 +33,10 @@ export type TuiTurn = Readonly<{
    */
   unsent?: boolean
   sentAt: string
-  /** The screen as it stood when the message was sent: the reply is what changed since. */
+  /**
+   * The screen as it stood when the message was sent: the reply is what changed since. Empty once a
+   * newer message was sent.
+   */
   before: TuiScreen
 }>
 
@@ -49,6 +52,8 @@ export const TUI_READY_QUIET_MS = 1_500
 export const TUI_READY_SILENT_MS = 3_000
 /** The longest a first message waits for its CLI to start drawing. */
 export const TUI_READY_MAX_MS = 20_000
+/** The longest a first message waits for its CLI to be started in the terminal's shell. */
+export const TUI_START_MAX_MS = 90_000
 /** Between the message and its Enter, so a CLI does not read the Enter as part of a paste. */
 const SUBMIT_DELAY_MS = 40
 /**
@@ -59,6 +64,9 @@ export const TUI_ECHO_WAIT_MS = 1_500
 const ECHO_POLL_MS = 50
 const READ_COALESCE_MS = 80
 const TICK_MS = 250
+
+/** What an answered turn keeps of its screen: only the newest turn's reply is still read off one. */
+const NO_SCREEN: TuiScreen = { lines: [], top: 0, alternate: false }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -226,6 +234,25 @@ export function createTuiConversation(options: {
     hint = false
   }
 
+  /** Shows `text` as a message not sent, over the terminal's screen as it is. */
+  const keepUnsent = (key: string, bridge: TuiBridge, text: string) => {
+    const asked = bridge.screen()
+    updateTurns(key, (current) => [
+      ...current.map((turn) =>
+        turn.state === 'working' ? { ...turn, state: 'done' as const } : turn
+      ),
+      {
+        id: `tui-${randomId()}`,
+        text,
+        reply: tuiScreenText(asked),
+        state: 'done',
+        unsent: true,
+        sentAt: new Date(now()).toISOString(),
+        before: asked,
+      },
+    ])
+  }
+
   const send = async (text: string) => {
     const bridge = untrack(options.bridge)
     if (!bridge) throw new Error('The terminal this session runs in is not open.')
@@ -238,34 +265,18 @@ export function createTuiConversation(options: {
       return waitFor(() => tuiShowsTyped(before, bridge.screen(), text), TUI_ECHO_WAIT_MS)
     }
     const shown = (await typeIn()) || (await typeIn())
-    if (!shown) {
-      // Enter now would answer whatever the CLI is asking (Codex's folder trust menu picks
-      // "Trust and continue"). Show what it asks instead, for the person to answer.
-      const asked = bridge.screen()
-      updateTurns(key, (current) => [
-        ...current.map((turn) =>
-          turn.state === 'working' ? { ...turn, state: 'done' as const } : turn
-        ),
-        {
-          id: `tui-${randomId()}`,
-          text,
-          reply: tuiScreenText(asked),
-          state: 'done',
-          unsent: true,
-          sentAt: new Date(now()).toISOString(),
-          before: asked,
-        },
-      ])
-      return
-    }
+    // Enter now would answer whatever the CLI is asking (Codex's folder trust menu picks
+    // "Trust and continue"). Show what it asks instead, for the person to answer.
+    if (!shown) return keepUnsent(key, bridge, text)
     await delay(SUBMIT_DELAY_MS)
     // Before the Enter: a CLI can answer before the write returns.
     restartWatch()
     bridge.write(tuiInputBytes(text, false).submit)
     updateTurns(key, (current) => [
-      // A newer message ends the reply before it where it stands.
+      // A newer message ends the reply before it where it stands, and lets its screen go: that is
+      // the terminal's whole scrollback, once per message.
       ...current.map((turn) =>
-        turn.state === 'working' ? { ...turn, state: 'done' as const } : turn
+        turn.before === NO_SCREEN ? turn : { ...turn, state: 'done' as const, before: NO_SCREEN }
       ),
       {
         id: `tui-${randomId()}`,
@@ -295,14 +306,27 @@ export function createTuiConversation(options: {
     (runtimeSessionId) => {
       if (!runtimeSessionId || !pendingPrompts.has(runtimeSessionId)) return
       const waitingSince = now()
+      // When the CLI was first seen running; output before then is the shell's.
+      let startedAt: number | undefined
       const timer = setInterval(() => {
         const at = now()
+        const bridge = untrack(options.bridge)
+        // The terminal's shell has not started the CLI: typed now, the message would be the shell's.
+        if (bridge?.programRunning?.() === false) {
+          startedAt = undefined
+          if (at - waitingSince < TUI_START_MAX_MS) return
+          clearInterval(timer)
+          const text = takeTuiPrompt(runtimeSessionId)
+          if (text) keepUnsent(untrack(options.sessionKey), bridge, text)
+          return
+        }
+        startedAt ??= at
         // Drawn and still; a CLI seen drawing nothing yet gets a moment to start.
         const ready =
-          lastOutput !== undefined
+          lastOutput !== undefined && lastOutput >= startedAt
             ? at - lastOutput >= TUI_READY_QUIET_MS
-            : at - waitingSince >= TUI_READY_SILENT_MS
-        if (!ready && at - waitingSince < TUI_READY_MAX_MS) return
+            : at - startedAt >= TUI_READY_SILENT_MS
+        if (!ready && at - startedAt < TUI_READY_MAX_MS) return
         clearInterval(timer)
         const text = takeTuiPrompt(runtimeSessionId)
         if (text) void send(text).catch(() => queueTuiPrompt(runtimeSessionId, text))
@@ -315,7 +339,8 @@ export function createTuiConversation(options: {
   const resend = async (turnId: string) => {
     const key = untrack(options.sessionKey)
     const turn = untrack(turns).find((candidate) => candidate.id === turnId)
-    if (!turn?.unsent) return
+    // Not while the shell has the terminal: the message stays unsent.
+    if (!turn?.unsent || untrack(options.bridge)?.programRunning?.() === false) return
     updateTurns(key, (current) => current.filter((candidate) => candidate.id !== turnId))
     try {
       await send(turn.text)

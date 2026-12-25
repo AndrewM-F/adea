@@ -127,11 +127,15 @@ const URL_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'poster',
  */
 export function sanitizeElementHtml(html: string, max = CONTEXT_HTML_CHARS): string {
   let out = html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '<script></script>')
-    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript\s*>/gi, '<noscript></noscript>')
-    .replace(/<template\b[^>]*>[\s\S]*?<\/template\s*>/gi, '<template></template>')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi, '<script></script>')
+    .replace(/<noscript\b[^>]*>[\s\S]*?(?:<\/noscript\s*>|$)/gi, '<noscript></noscript>')
+    .replace(/<template\b[^>]*>[\s\S]*?(?:<\/template\s*>|$)/gi, '<template></template>')
+  // A page's markup arrives bounded, so its last tag may be unfinished: that is left out.
+  out = out.replace(/<[a-z][^\s<>/"']*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*(?:"[^"]*|'[^']*)?)?$/i, '')
+  // A quoted value may hold angle brackets.
   out = out.replace(
-    /<([a-z][a-z0-9-]*)(\s[^<>]*?)?(\/?)>/gi,
+    /<([a-z][^\s<>/"']*)(\s(?:[^<>"']|"[^"]*"|'[^']*')*?)?(\/?)>/gi,
     (_tag, name: string, attrs = '', slash: string) => {
       const tag = name.toLowerCase()
       const kept: string[] = []
