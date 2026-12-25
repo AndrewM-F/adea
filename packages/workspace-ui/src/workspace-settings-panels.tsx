@@ -316,6 +316,7 @@ export function MachineProvidersBody(props: {
           <Loading fallback={<LoadingSkeleton label="Loading providers" count={2} />}>
             <RoamProviderSettings
               connection={roam() as unknown as RoamConnection<RoamProviderOps & RoamSpendOps>}
+              host={props.services?.roamHost}
             />
           </Loading>
         )}
@@ -325,6 +326,7 @@ export function MachineProvidersBody(props: {
           client={client()}
           workspaceId={props.workspace.id}
           scope="machine"
+          besideRoam={props.services?.roam !== undefined}
           {...(props.services?.connections ? { connections: props.services.connections } : {})}
           {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
         />
@@ -400,6 +402,7 @@ export function MachineOctyBody(props: {
               {(roam) => (
                 <RoamModelToolsSettings
                   connection={roam() as unknown as RoamConnection<RoamModelToolsOps>}
+                  host={props.services?.roamHost}
                 />
               )}
             </Show>

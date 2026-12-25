@@ -1,5 +1,6 @@
 // The setup card on Home, while the workspace's chats run on Roam.
 import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import type { RoamSetupOps } from '@adea-ai/types/roam/setup'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import { createEffect, createSignal, lazy, Loading, Show } from 'solid-js'
@@ -14,6 +15,8 @@ export function RoamHomeSetup(props: {
   /** The workspace's Roam, undefined while its chats do not run there. */
   roam: RoamConnection<RoamSetupOps & RoamSpendOps> | undefined
   workspaceId: string
+  /** This computer's Pi Roam, to say so when it didn't start. */
+  host?: (action: RoamHostAction) => Promise<RoamHostStatus>
   onConnectProvider: () => void
   /** Shows Agent view, which opens the session asked for. */
   onShowAgent: () => void
@@ -38,6 +41,7 @@ export function RoamHomeSetup(props: {
           <RoamSetupCard
             connection={roam()}
             online={online()}
+            host={props.host}
             onConnectProvider={props.onConnectProvider}
             onOpenSession={(session) => {
               openRoamSession(props.workspaceId, { session })

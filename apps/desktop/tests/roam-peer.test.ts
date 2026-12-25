@@ -146,13 +146,14 @@ async function machine() {
   /** A phone or a browser, and what the server between them saw. */
   async function device(principalId = 'user:owner', access: PeerAccess = 'full') {
     const key = await generateRelaySigningKeyPair('session')
-    entries.push({
+    const entry: Record<string, unknown> = {
       senderKeyId: key.keyId,
       kind: 'session',
       principalId,
       signingPublicKey: key.publicKey,
       approvedAt,
-    })
+    }
+    entries.push(entry)
     const grant = grants.grant({
       peerId: `key:${key.keyId}`,
       peerLabel: 'Phone',
@@ -231,7 +232,10 @@ async function machine() {
         const answer = await send({ v: 1, operation: 'peer.hello', body: {} })
         return answer.kind === 'answered' ? parsePeerHello(answer.body) : undefined
       },
-      revoke: () => grants.revoke(grant.id),
+      /** Ends this machine's permission for the device. */
+      revoke: () => void grants.revoke(grant.id),
+      /** Removes the device's key from the workspace, as any manager device can. */
+      removeKey: () => void (entry.revokedAt = new Date().toISOString()),
       carried,
       setOnline: (value: boolean) => (online = value),
     }
@@ -295,30 +299,34 @@ test('a phone that lost its connection starts again with the whole value', async
   stop()
 }, 15_000)
 
-test('a revoked device is refused at its next request, and its watch ends', async () => {
-  const desk = await machine()
-  const phone = await desk.device()
-  const ended: string[] = []
-  const seen: string[] = []
-  phone.roam.watch(
-    'count',
-    {},
-    {
-      onEvent: (event) => seen.push(event),
-      onEnd: (error) => ended.push(`${error?.code}:${error?.reason}`),
-    }
-  )
-  await until(() => seen.length === 1)
-  // The machine is already waiting on the watch's behalf; what happens next is not handed over.
-  await Bun.sleep(50)
-  phone.revoke()
-  expect(await codeOf(phone.roam.call('echo', 1))).toBe('forbidden:revoked')
-  desk.emit('after')
-  await until(() => ended.length === 1)
-  expect(ended).toEqual(['forbidden:revoked'])
-  expect(seen).toEqual(['first'])
-  expect(desk.asked).toEqual([])
-}, 15_000)
+test.each(['revoke', 'removeKey'] as const)(
+  'a device after %s is refused at its next request, and its watch ends',
+  async (end) => {
+    const desk = await machine()
+    const phone = await desk.device()
+    const ended: string[] = []
+    const seen: string[] = []
+    phone.roam.watch(
+      'count',
+      {},
+      {
+        onEvent: (event) => seen.push(event),
+        onEnd: (error) => ended.push(`${error?.code}:${error?.reason}`),
+      }
+    )
+    await until(() => seen.length === 1)
+    // The machine is already waiting on the watch's behalf; what happens next is not handed over.
+    await Bun.sleep(50)
+    phone[end]()
+    expect(await codeOf(phone.roam.call('echo', 1))).toBe('forbidden:revoked')
+    desk.emit('after')
+    await until(() => ended.length === 1)
+    expect(ended).toEqual(['forbidden:revoked'])
+    expect(seen).toEqual(['first'])
+    expect(desk.asked).toEqual([])
+  },
+  15_000
+)
 
 test('another member, a view-only device and a machine with Roam off get nothing', async () => {
   const desk = await machine()

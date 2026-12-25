@@ -233,7 +233,9 @@ export function RoamMcpSettings(props: { roam: RoamConnection<RoamMcpOps> }) {
             open
             size="fit"
             title={`Tools of ${server().name}`}
-            description="What the server says about its tools. Turn the server off to keep agents from using them."
+            description={`What the server says about its tools. ${
+              server().from === null ? 'Remove the server' : 'Turn the server off'
+            } to keep agents from using them.`}
             onClose={() => setShowing(undefined)}
           >
             <ItemGroup listLabel="Tools">

@@ -49,6 +49,7 @@ export function McpServerDialog(props: {
   const [asking, setAsking] = createSignal<Extract<RoamMcpTransport, { kind: 'stdio' }>>()
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal<string>()
+  const [unnamed, setUnnamed] = createSignal(false)
 
   const typed = (): RoamMcpTransport => {
     if (kind() === 'http') return { kind: 'http', url: url().trim() }
@@ -89,7 +90,7 @@ export function McpServerDialog(props: {
     }
   }
   const submit = () => {
-    if (!start && !name().trim()) return setProblem('Give the server a name.')
+    if (!start && !name().trim()) return setUnnamed(true)
     const transport = typed()
     if (transport.kind === 'http') {
       if (!/^https?:\/\/\S+$/.test(transport.url))
@@ -124,13 +125,16 @@ export function McpServerDialog(props: {
                 }}
               >
                 <Show when={!start}>
-                  <FormField label="Name">
+                  <FormField label="Name" error={unnamed() ? 'Give the server a name.' : ''}>
                     <Input
                       value={name()}
                       maxlength={200}
                       placeholder="Records"
                       autocomplete="off"
-                      onInput={(event) => setName(event.currentTarget.value)}
+                      onInput={(event) => {
+                        setUnnamed(false)
+                        setName(event.currentTarget.value)
+                      }}
                     />
                   </FormField>
                 </Show>
@@ -141,9 +145,10 @@ export function McpServerDialog(props: {
                       { value: 'http', label: 'Web address' },
                       { value: 'stdio', label: 'Program on this computer' },
                     ]}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      setProblem(undefined)
                       setKind(event.currentTarget.value === 'stdio' ? 'stdio' : 'http')
-                    }
+                    }}
                   />
                 </FormField>
                 <Show
@@ -155,7 +160,10 @@ export function McpServerDialog(props: {
                         placeholder="https://example.com/mcp"
                         autocomplete="off"
                         spellcheck={false}
-                        onInput={(event) => setUrl(event.currentTarget.value)}
+                        onInput={(event) => {
+                          setProblem(undefined)
+                          setUrl(event.currentTarget.value)
+                        }}
                       />
                     </FormField>
                   }
@@ -166,7 +174,10 @@ export function McpServerDialog(props: {
                       placeholder="npx"
                       autocomplete="off"
                       spellcheck={false}
-                      onInput={(event) => setCommand(event.currentTarget.value)}
+                      onInput={(event) => {
+                        setProblem(undefined)
+                        setCommand(event.currentTarget.value)
+                      }}
                     />
                   </FormField>
                   <FormField

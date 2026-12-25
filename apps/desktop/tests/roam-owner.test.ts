@@ -298,6 +298,25 @@ test('a failed download says why, and trying again goes on', async () => {
   await reach('ready')
 })
 
+test('a failed reinstall is not asked for again: the copy that is here still works', async () => {
+  const { owner, asked, events, reach, instance } = setup()
+  writeFileSync(join(instance, 'refuse'), STEPS[0]!)
+  await owner.apply()
+  await reach('failed')
+  rmSync(join(instance, 'refuse'))
+  asked.offline = true
+  await owner.retry({ reinstall: true })
+  await reach('failed')
+  expect(owner.status().code).toBe('offline')
+  await owner.retry()
+  await reach('failed')
+  expect(events.filter((event) => event.endsWith('install'))).toEqual([
+    'install',
+    'reinstall',
+    'install',
+  ])
+})
+
 test('a slow first start is still starting, and gets ready when Roam answers', async () => {
   const { owner, asked, events, reach } = setup()
   asked.starts = false

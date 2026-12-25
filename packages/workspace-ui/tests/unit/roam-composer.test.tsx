@@ -167,7 +167,20 @@ const composer = (
   return { root, draft }
 }
 
+/** The composer's width, in rem, from which context use is drawn. */
+const roomAsked = (working: boolean) => {
+  const usage = { model: { providerId: 'p', modelId: 'm' }, used: 16, total: 100 }
+  const { root } = composer(async () => {}, { working, usage })
+  const shown = root.querySelector('[data-usage-model]')!.closest('.hidden')!
+  return Number(/@\[(\d+)rem\]/.exec(shown.className)![1])
+}
+
 describe('sending', () => {
+  test('context use gives way to the buttons sooner while a run has its own', () => {
+    expect(roomAsked(false)).toBeGreaterThanOrEqual(21)
+    expect(roomAsked(true)).toBeGreaterThanOrEqual(27)
+  })
+
   test('the same words keep their id until they are taken, so a retry cannot send twice', async () => {
     const ids: string[] = []
     let answer = false
@@ -255,6 +268,40 @@ test('sending and stopping follow the person’s role in the session, as it is n
   expect(root.innerHTML).not.toContain('Your role in this session')
   button(root, 'Stop')!.click()
   await until(() => made.some(({ op }) => op === 'conversation.stop'))
+})
+
+test('what a stop took out of the queue comes back in the order it was written', async () => {
+  // The answers come back in another order than they were asked for.
+  const { roam, live: watched } = fakeRoam<RoamAgentOps>({
+    'conversation.stop': () => ({}),
+    'conversation.take': ({ item }) => settle(item * 10).then(() => ({ taken: true })),
+  })
+  const [returned, setReturned] = createSignal<RoamReturned[]>([])
+  const root = show(() => (
+    <RoamSessionComposer
+      roam={roam}
+      target={{ session: 'order', conversation: '1' }}
+      state={{
+        status: 'live',
+        entries: [],
+        older: 'idle',
+        live: { working: true, parts: [], tools: [], compactions: [] },
+        returned: returned(),
+      }}
+      agent={undefined}
+      self="me"
+    />
+  ))
+  await until(() => watched('commands.scope').length === 1)
+  watched('commands.scope')[0]!.handlers.onEvent({ may: ['send', 'stop'], working: true })
+  await until(() => button(root, 'Stop') !== undefined)
+  type(root, 'typed since')
+  button(root, 'Stop')!.click()
+  await settle()
+  setReturned([1, 2, 3].map((item) => ({ item, text: `message ${item}`, mentions: [] })))
+  await until(() => field(root).value.includes('message 1'))
+  await settle(50)
+  expect(field(root).value).toBe('message 1\n\nmessage 2\n\nmessage 3\n\ntyped since')
 })
 
 const live = () => ({
@@ -361,6 +408,22 @@ describe('going from one conversation to another', () => {
     expect(view.root.innerHTML).not.toContain('private.md')
   })
 
+  test('files dropped on the field are added, and other drops are left alone', async () => {
+    const view = inSession({})
+    // What is added stays with its conversation, so this one is no other test's.
+    await view.go('dropped')
+    const drag = (kind: string, files: File[]) => {
+      const event = new Event(kind, { bubbles: true, cancelable: true })
+      Object.assign(event, { dataTransfer: { files, types: files.length ? ['Files'] : ['text'] } })
+      field(view.root).dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const files = [new File(['x'], 'dropped.md')]
+    expect([drag('dragover', files), drag('drop', files)]).toEqual([true, true])
+    await until(() => view.root.innerHTML.includes('dropped.md'))
+    expect([drag('dragover', []), drag('drop', [])]).toEqual([false, false])
+  })
+
   test('a file comes back only when its message was not taken', async () => {
     const answers: ((taken: boolean) => void)[] = []
     const view = inSession({
@@ -423,11 +486,29 @@ describe('a new session', () => {
         else handlers.onEvent(spend())
       }
     )
-    const root = show(() => (
-      <RoamNewSession roam={fake.roam} onMade={(made) => opened.push(made)} />
-    ))
-    return { ...fake, root, opened, leave: () => mounted.pop()!() }
+    const enter = () =>
+      show(() => <RoamNewSession roam={fake.roam} onMade={(made) => opened.push(made)} />)
+    return { ...fake, root: enter(), enter, opened, leave: () => mounted.pop()!() }
   }
+  test('it opens ready to type in', async () => {
+    const view = start()
+    await until(() => document.activeElement === field(view.root), 'the field to have focus')
+  })
+
+  test('what was typed is there again after a look at another conversation, until it is sent', async () => {
+    const view = start()
+    await settle()
+    type(view.root, 'half a thought')
+    view.leave()
+    const again = view.enter()
+    await settle()
+    expect(field(again).value).toBe('half a thought')
+    button(again, 'Send message')!.click()
+    await until(() => view.opened.length === 1)
+    view.leave()
+    expect(field(view.enter()).value).toBe('')
+  })
+
   test('at the spend cap it says so instead of asking for a model, and reads them again after', async () => {
     let offered: unknown = { complete: true, providers: [] }
     const view = start({ 'sessions.models': () => offered })

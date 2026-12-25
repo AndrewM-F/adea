@@ -135,6 +135,8 @@ describe('old conversations on this machine', () => {
       ['chat', 'active'],
       ['done', 'archived'],
     ])
+    // Its agent has no record, which is so for the lead alone.
+    expect(list.body.value[0].agentName).toBe('Octy')
     const first = await read(archive, '/channels/chat/messages?limit=2')
     expect(texts(first.body)).toEqual([
       ['ask', 'What is new?'],
@@ -283,6 +285,9 @@ describe('old conversations on this machine', () => {
     const on = machine()
     const { store } = await converse(on)
     store.close()
+    // SQLite finishes the file only once the last statement is collected. Later, that would count
+    // as a change of the store, and a new copy would replace the one changed below.
+    Bun.gc(true)
     const archive = archiveOf(on)
     await read(archive, '/channels')
     const folder = join(on.dataDir, 'local-agent', 'archive')

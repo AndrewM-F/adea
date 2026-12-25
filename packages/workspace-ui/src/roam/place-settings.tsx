@@ -13,7 +13,10 @@ import type {
   RoamPlaceTree,
   RoamUnavailable,
 } from '@adea-ai/types/roam/places'
+import type { RoamFilesOps } from '@adea-ai/types/roam/files'
 import type { RoamPins, RoamPreferenceOps } from '@adea-ai/types/roam/preferences'
+import type { RoamSessionOps } from '@adea-ai/types/roam/sessions'
+import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import {
   AlertDialog,
@@ -37,7 +40,6 @@ import {
   isRoamChat,
   isRoamRoot,
   otherRoamSettings,
-  roamModelText,
   roamMoveConsequences,
   roamMoveTargets,
   roamOriginText,
@@ -48,9 +50,13 @@ import {
   roamToolSetText,
   roamToolText,
 } from './place-model'
+import { modelOf, readRoamChoices, RoamModelControl } from './session-controls'
+import { followRoamOp } from './session-follow'
 import { createWatched } from './watched'
 
-type Roam = RoamConnection<RoamPlaceOps & RoamPreferenceOps>
+type Roam = RoamConnection<
+  RoamPlaceOps & RoamPreferenceOps & RoamSessionOps & RoamFilesOps & RoamSpendOps
+>
 /** Runs one change; true once Roam has taken it. A refusal is said in a toast. */
 type Change = (work: () => Promise<unknown>) => Promise<boolean>
 type Confirm = Readonly<{
@@ -373,6 +379,21 @@ function DefaultsSection(props: PageProps & { place: string; defaults: RoamPlace
     const { thing } = props.defaults
     return props.change(() => roam.call('places.setDefaults', { place, thing, change }))
   }
+  const choices = readRoamChoices(
+    () => props.roam,
+    () => undefined
+  )
+  const spend = followRoamOp<RoamSpendOps, 'spend.watch'>(
+    () => props.roam,
+    'spend.watch',
+    () => ({})
+  )
+  /** Its provider was removed or no longer has it. At the spend cap Roam hides providers. */
+  const modelGone = () =>
+    value().model !== null &&
+    choices.models()?.complete === true &&
+    spend.value()?.state === 'open' &&
+    !modelOf(choices.models(), value().model)
   const folder = () => {
     const { location } = value()
     return location?.kind === 'folder' ? location.location : undefined
@@ -385,18 +406,37 @@ function DefaultsSection(props: PageProps & { place: string; defaults: RoamPlace
         : {})}
       {...openOrigin(props.defaults, props.places)}
     >
-      <SettingsRow label="Model" description={roamModelText(value().model)}>
-        <Show when={value().model && props.defaults.can.edit}>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={locked()}
-            onClick={() => void set({ model: null })}
-          >
-            Choose in each chat
-          </Button>
-        </Show>
+      <SettingsRow
+        label="Model"
+        description={
+          modelGone()
+            ? 'It is no longer available. Choose another one.'
+            : value().model
+              ? undefined
+              : 'Chosen in each chat'
+        }
+      >
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <Show when={value().model || props.defaults.can.edit}>
+            <RoamModelControl
+              choices={choices}
+              value={value().model}
+              spend={spend.value()}
+              onChange={props.defaults.can.edit ? (model) => void set({ model }) : undefined}
+            />
+          </Show>
+          <Show when={value().model && props.defaults.can.edit}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={locked()}
+              onClick={() => void set({ model: null })}
+            >
+              Choose in each chat
+            </Button>
+          </Show>
+        </div>
       </SettingsRow>
       <Show
         when={folder()}

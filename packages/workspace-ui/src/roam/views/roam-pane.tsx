@@ -133,7 +133,7 @@ export function RoamPaneView(props: {
                 class="h-full"
                 headingLevel={2}
                 title="No view for this yet"
-                detail="ADEA cannot show this kind of item."
+                detail="Adea cannot show this kind of item."
               />
             )}
           </Show>

@@ -1,6 +1,5 @@
 import { RoamError } from '@adea-ai/types/roam/core'
 import type {
-  RoamModelChoice,
   RoamMovePreview,
   RoamPlace,
   RoamPlaceSetting,
@@ -60,18 +59,6 @@ export function roamMoveTargets(place: string, places: readonly RoamPlace[]): Ro
       (each.role === 'editor' || each.role === 'admin')
   )
 }
-
-const THINKING: Readonly<Record<RoamModelChoice['thinking'], string>> = {
-  off: 'no thinking',
-  minimal: 'minimal thinking',
-  low: 'low thinking',
-  medium: 'medium thinking',
-  high: 'high thinking',
-  xhigh: 'extra high thinking',
-  max: 'maximum thinking',
-}
-export const roamModelText = (model: RoamModelChoice | null) =>
-  model ? `${model.provider} ${model.model}, ${THINKING[model.thinking]}` : 'Chosen in each chat'
 
 export const roamToolSetText: Readonly<Record<RoamToolSetName, string>> = {
   coding: 'Coding tools',
@@ -145,6 +132,8 @@ export function roamRefusalText(error: unknown): string {
     return 'This workspace pays for its chats, so projects can’t be moved or restored here.'
   if (reason === 'spend_limit_reached')
     return 'Your spending limit is reached. Raise it in Settings to move or restore projects.'
+  if (reason === 'folderMissing') return 'That folder doesn’t exist.'
+  if (reason === 'notAFolder') return 'That is a file, not a folder.'
   // For a moment after connecting, and always for somebody who is not an owner of this Roam.
   if (reason === 'spend_not_counted')
     return 'What was spent isn’t known here, so projects can’t be moved or restored now.'
@@ -156,8 +145,9 @@ export function roamRefusalText(error: unknown): string {
     case 'conflict':
     case 'stale':
       return 'This just changed. Check it and try again.'
-    case 'refused':
     case 'invalid':
+      return 'Roam didn’t accept that. A folder needs its full path.'
+    case 'refused':
       return 'That change isn’t allowed here.'
     case 'unavailable':
       // The change may have arrived: what is on screen follows Roam, so it says which.

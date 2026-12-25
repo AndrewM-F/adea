@@ -101,6 +101,10 @@ function channelProjection(store: LocalAgentArchiveSnapshot, channel: StoredChan
   const binding = store.projectChannelBinding(channel.id)
   return {
     ...summary,
+    // The lead has no agent record of its own.
+    ...(channel.kind === 'direct_agent' && channel.agentId
+      ? { agentName: store.agentName(channel.agentId) ?? 'Octy' }
+      : {}),
     ...(channel.kind === 'project' && binding
       ? { projectId: binding.projectId, isPrimaryProjectChannel: binding.primary }
       : {}),

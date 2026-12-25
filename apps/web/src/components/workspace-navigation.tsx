@@ -259,6 +259,7 @@ import {
 import { ADEA_SOURCE_URL, adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
 import { homeOpensOnLaunch } from '@adea-ai/workspace-ui/home-settings'
+import { createRoamRequests, requestNeed } from '@adea-ai/workspace-ui/roam/waiting'
 import { workspaceSurface } from '../lib/workspace-surface'
 import {
   homeAnswer,
@@ -2219,8 +2220,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         return props.activeWorkspace?.id
       },
       answer: (approvalId, choiceId) => answerHome(approvalId, choiceId),
-      openApproval: (id) =>
-        openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead(), homeMemory())),
+      openApproval: (id) => {
+        const request = homeRequests().find((each) => requestNeed(each).id === id)
+        if (request?.from) void openRoamRequest(request.from)
+        else if (request) changeView('agent')
+        else openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead(), homeMemory()))
+      },
       openRow: (widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev())),
       open: (destination) => {
         if (destination === 'providers') {
@@ -2244,6 +2249,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                 | undefined
             }
             workspaceId={workspaceId}
+            host={props.services.roamHost}
             onConnectProvider={() => openSettings('machine-providers')}
             onShowAgent={() => changeApp('agent')}
           />
@@ -2571,6 +2577,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     openRoamSession(workspaceId, { session: from.session, conversation: from.conversation })
     changeView('agent')
   }
+  const homeRequests = createRoamRequests(() =>
+    homeOpen()
+      ? (props.services.roam as unknown as RoamConnection<RoamInboxOps> | undefined)
+      : undefined
+  )
   // Home's sessions (running, recent) have been read with Home open, and separately its pull
   // requests: each widget draws its rows as its own source lands, not when the slowest does.
   const [homeDevFull, setHomeDevFull] = createSignal(false)
@@ -2764,7 +2775,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const needsYouFirstSeen = new Map<string, string>()
   // Session requests answered here: off the list while the answer is on its way, back if it fails.
   const [homeRelayAnswering, setHomeRelayAnswering] = createSignal<readonly string[]>([])
-  const homeLiveData = createMemo(() => {
+  const homeShellData = createMemo(() => {
     const seen = devWaitSeen()
     const data = homeData({
       ...(seen ? { seen } : {}),
@@ -2781,6 +2792,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     })
     return { ...data, approvals: stampNeedsYou(data.approvals ?? [], needsYouFirstSeen) }
   })
+  // The notifications read Pi Roam's requests themselves, so only Home gets them here.
+  const homeLiveData = createMemo(() => {
+    const data = homeShellData()
+    return { ...data, approvals: [...homeRequests().map(requestNeed), ...data.approvals] }
+  })
   /** Which Home widgets still wait on their own first read; the rest draw at once. */
   const homePending = createMemo((): string[] => {
     const waiting: string[] = []
@@ -2792,7 +2808,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     return waiting
   })
   /** Home's Needs you and the top bar's notifications: one list. */
-  const needsYou = () => homeLiveData().approvals
+  const needsYou = () => homeShellData().approvals
   const openHomeTarget = (target: HomeOpen | undefined) => {
     if (!target) return
     if (target.kind === 'machines') openSettings('machines')

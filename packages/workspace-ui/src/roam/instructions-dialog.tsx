@@ -38,12 +38,13 @@ export function InstructionsDialog(props: {
   const [text, setText] = createSignal(start?.text ?? '')
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal<string>()
+  const [unnamed, setUnnamed] = createSignal(false)
 
   const save = async () => {
     if (busy() || readOnly) return
     const called = start?.name ?? name().trim()
     if (!called) {
-      setProblem('Give the instructions a name.')
+      setUnnamed(true)
       return
     }
     setBusy(true)
@@ -84,13 +85,16 @@ export function InstructionsDialog(props: {
           }}
         >
           <Show when={!start}>
-            <FormField label="Name">
+            <FormField label="Name" error={unnamed() ? 'Give the instructions a name.' : ''}>
               <Input
                 value={name()}
                 maxlength={200}
                 placeholder="Code style"
                 autocomplete="off"
-                onInput={(event) => setName(event.currentTarget.value)}
+                onInput={(event) => {
+                  setUnnamed(false)
+                  setName(event.currentTarget.value)
+                }}
               />
             </FormField>
           </Show>

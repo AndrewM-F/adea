@@ -41,6 +41,9 @@ type Working = Extract<RoamProviderSignIn, { state: 'working' }>
 const popular = (choice: RoamProviderChoice) =>
   apiKeyProvider(choice.type)?.popular ?? Number.MAX_SAFE_INTEGER
 
+const matches = (name: string, typed: string) =>
+  name.toLowerCase().includes(typed.trim().toLowerCase())
+
 export function RoamProviderDialog(props: {
   connection: RoamConnection<RoamProviderOps>
   target: RoamProviderTarget
@@ -80,6 +83,7 @@ export function RoamProviderDialog(props: {
       .filter(({ type }) => !present.has(type))
       .toSorted((a, b) => popular(a) - popular(b) || a.name.localeCompare(b.name, 'en'))
   })
+  const [search, setSearch] = createSignal('')
   const choice = () => choices()?.find(({ type }) => type === picked())
   const goal = (type: string): Target => ({
     type,
@@ -161,6 +165,12 @@ export function RoamProviderDialog(props: {
                     optionTextValue="name"
                     optionLabel="name"
                     value={choice() ?? null}
+                    defaultFilter={matches}
+                    onInputChange={(typed) => {
+                      setSearch(typed)
+                      // What is typed now is not the one that was picked before.
+                      if (choice() && typed !== choice()?.name) setPicked(undefined)
+                    }}
                     onChange={(option: RoamProviderChoice | null) => {
                       if (!option) return
                       setPicked(option.type)
@@ -174,7 +184,13 @@ export function RoamProviderDialog(props: {
                       <ComboboxInput id="roam-provider-picker" placeholder="Search providers" />
                       <ComboboxTrigger aria-label="Show providers" />
                     </ComboboxControl>
-                    <ComboboxContent />
+                    <ComboboxContent>
+                      <Show when={!options().some(({ name }) => matches(name, search()))}>
+                        <EmptyDescription role="status" class="m-3">
+                          No provider matches.
+                        </EmptyDescription>
+                      </Show>
+                    </ComboboxContent>
                   </Combobox>
                 </div>
               </Show>

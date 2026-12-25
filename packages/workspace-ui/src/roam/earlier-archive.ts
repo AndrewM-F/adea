@@ -1,6 +1,8 @@
 import { type AgentHqApiClient, messageStatusText } from '@adea-ai/api-client'
 import type { ChannelSummary, OpenedMessage } from '@adea-ai/types'
 
+import { conversationDisplayLabel } from '../workspace-model'
+
 export type EarlierConversationSummary = Readonly<
   Pick<ChannelSummary, 'id' | 'kind' | 'title' | 'updatedAt' | 'lifecycleState'> & {
     latestSequence: number
@@ -9,8 +11,10 @@ export type EarlierConversationSummary = Readonly<
 
 /** A message as it was, with its own ID, place and time. */
 export type EarlierMessage = OpenedMessage & Readonly<{ senderName?: string; replies: number }>
-type ServedMessage = Omit<EarlierMessage, 'bodyText' | 'artifactIds'> &
+/** What the machine kept. It has no attachments and leaves out the workspace, which was asked for. */
+type ServedMessage = Omit<EarlierMessage, 'bodyText' | 'artifactIds' | 'workspaceId'> &
   Readonly<{ text: string | null }>
+type ServedConversation = EarlierConversationSummary & Readonly<{ agentName?: string }>
 export type EarlierPage = Readonly<{ messages: readonly EarlierMessage[]; more: boolean }>
 
 export class EarlierConversationsError extends Error {
@@ -20,9 +24,19 @@ export class EarlierConversationsError extends Error {
   }
 }
 
-function opened({ text, ...served }: ServedMessage): EarlierMessage {
-  // The archive names no attachments; a message without the list cannot be drawn.
-  const message = { ...served, artifactIds: [] }
+/** Named as the view before Roam named it: after its agent. */
+function named({ agentName, ...conversation }: ServedConversation): EarlierConversationSummary {
+  if (!agentName) return conversation
+  const agent = new Map([['', { name: agentName }]])
+  return {
+    ...conversation,
+    title: conversationDisplayLabel({ ...conversation, agentId: '' }, agent),
+  }
+}
+
+function opened(workspaceId: string, { text, ...served }: ServedMessage): EarlierMessage {
+  // A message without the list of attachments cannot be drawn.
+  const message = { ...served, artifactIds: [], workspaceId }
   if (text !== null) return { ...message, bodyText: text }
   if (message.bodyStatus) return { ...message, bodyText: messageStatusText(message.bodyStatus) }
   // Sealed for another device: the row says so instead of showing an empty message.
@@ -47,22 +61,23 @@ export function createEarlierConversations(
     /** Newest first. Empty on a machine that never had any. */
     async list(): Promise<readonly EarlierConversationSummary[]> {
       try {
-        const all = await read<readonly EarlierConversationSummary[]>('/channels')
+        const all = await read<readonly ServedConversation[]>('/channels')
         return (
           all
             // Deleting an old conversation archived it.
             .filter((each) => each.latestSequence > 0 && each.lifecycleState === 'active')
             .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .map(named)
         )
       } catch (error) {
         if (error instanceof EarlierConversationsError && error.status === 404) return []
         throw error
       }
     },
-    conversation: (id: string) =>
-      read<EarlierConversationSummary>(`/channels/${encodeURIComponent(id)}`),
+    conversation: async (id: string) =>
+      named(await read<ServedConversation>(`/channels/${encodeURIComponent(id)}`)),
     message: async (id: string) =>
-      opened(await read<ServedMessage>(`/messages/${encodeURIComponent(id)}`)),
+      opened(workspaceId, await read<ServedMessage>(`/messages/${encodeURIComponent(id)}`)),
     async messages(
       id: string,
       page: Readonly<{ before?: number; after?: number; thread?: string }> = {}
@@ -75,7 +90,7 @@ export function createEarlierConversations(
       const { messages, more } = await read<{ messages: readonly ServedMessage[]; more: boolean }>(
         `/channels/${encodeURIComponent(id)}/messages?${query}`
       )
-      return { messages: messages.map(opened), more }
+      return { messages: messages.map((each) => opened(workspaceId, each)), more }
     },
   }
 }

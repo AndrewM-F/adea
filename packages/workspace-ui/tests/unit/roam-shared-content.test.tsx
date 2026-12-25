@@ -499,13 +499,18 @@ test('a machine that went away during a lost connection leaves the previews', as
   const fake = fakeRoam()
   await show(() => <PortPreviews roam={fake.roam as never} workspace="w" openPreview={() => {}} />)
   const may = { kind: 'access', live: true, ports: 'p', manage: true }
-  fake.push('ports.watchPorts', may)
+  fake.push('ports.watchPorts', { ...may, reset: true })
   fake.push('ports.watchPorts', machine())
   fake.push('ports.watchPorts', machine({ machine: 'n', name: 'Old box' }))
   await promisesSettled()
   expect(text()).toContain('Old box')
-  // The watch starts over with whole values: only what is there is told again.
+  // The same rights told again are no new start.
   fake.push('ports.watchPorts', may)
+  fake.push('ports.watchPorts', may)
+  await promisesSettled()
+  expect(text()).toContain('Old box')
+  // The watch starts over, with other rights by now: only what is there is told again.
+  fake.push('ports.watchPorts', { ...may, manage: false, reset: true })
   fake.push('ports.watchPorts', machine())
   await promisesSettled()
   expect(text()).toContain('Build box')

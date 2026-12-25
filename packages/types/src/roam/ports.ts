@@ -39,7 +39,8 @@ export type PortMachine = Readonly<{
 export type PortsEvent =
   | (Readonly<{ kind: 'machine' }> & PortMachine)
   | Readonly<{ kind: 'gone'; machine: string }>
-  | Readonly<{ kind: 'access'; live: boolean; ports: string; manage: boolean }>
+  /** `reset` starts over: machines told before no longer hold. A watch begins with it. */
+  | Readonly<{ kind: 'access'; live: boolean; ports: string; manage: boolean; reset?: true }>
 
 type Machine = { workspace: string; ports: string; machine: string }
 

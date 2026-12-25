@@ -93,6 +93,12 @@ const type = async (label: string, text: string) => {
 }
 const page = () => document.body.textContent ?? ''
 
+/** The fields that are marked wrong, by their placeholders. */
+const wrong = () =>
+  [...document.querySelectorAll('[aria-invalid="true"]')].map((one) =>
+    one.getAttribute('placeholder')
+  )
+
 const HTTP = { kind: 'http', url: 'https://records.test/mcp' } as const
 const PROGRAM = { kind: 'stdio', command: 'npx', args: ['records', 'my file'] } as const
 const CONNECTED = {
@@ -159,6 +165,8 @@ describe('MCP servers', () => {
     expect(document.querySelector('[aria-label="Use Records in this workspace"]')).toBeNull()
     await press('Show 1 tool of Records')
     expect(page()).toContain('Reads a record')
+    expect(page()).toContain('Remove the server to keep agents')
+    expect(page()).not.toContain('Turn the server off')
   })
   test('a lost watch drops the list and offers another try', async () => {
     const { roam, watches } = connection({}, { 'mcp.watch': { servers: [SERVER] } })
@@ -180,6 +188,24 @@ describe('adding a server', () => {
     await type('Address', HTTP.url)
     await press('Add')
     expect(sent).toEqual([['mcp.add', { name: 'Records', transport: HTTP }]])
+  })
+  test('what is wrong is said at its own field, and goes when that changes', async () => {
+    const { roam, sent } = connection()
+    await mount(() => <McpServerDialog roam={roam} onClose={() => {}} />)
+    await type('Address', 'records')
+    await press('Add')
+    expect(wrong()).toEqual(['Records'])
+    await type('Name', 'Records')
+    await press('Add')
+    expect(wrong()).toEqual(['https://example.com/mcp'])
+    await type('Connects through', 'stdio')
+    expect(wrong()).toEqual([])
+    expect(page()).not.toContain('Type a web address')
+    await press('Add')
+    expect(wrong()).toEqual(['npx'])
+    await type('Program', 'npx')
+    expect(wrong()).toEqual([])
+    expect(sent).toEqual([])
   })
   test('a program is only sent after its exact command was allowed', async () => {
     const { roam, sent } = connection()

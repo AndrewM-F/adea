@@ -1,9 +1,9 @@
 // Settings › Machines › Providers while chats run on Roam: the person's own keys and sign-ins in
 // Roam's store on this computer. A key is typed here once and never read back. One that ADEA keeps
 // already is copied only when the person asks, one at a time, and stays where it was too.
-import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { RoamError, type RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import type { RoamProvider, RoamProviderOps, RoamSavedKey } from '@adea-ai/types/roam/providers'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
@@ -37,14 +37,16 @@ import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
 import { keyName } from '../providers-model'
 import { RoamProviderDialog, type RoamProviderTarget } from './provider-dialog'
 import { roamProviderErrorText } from './provider-words'
+import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { SPEND_CAP, spendBlocked } from './session-words'
 import { isRoamOff } from './setup-state'
 import { hasUsableRoamKey } from './usable-key'
 
 function stateOf(provider: RoamProvider): { tone: StatusTone; label: string } {
-  if (provider.signInAgain) return { tone: 'warning', label: 'Sign in again' }
-  if (!provider.set) return { tone: 'warning', label: 'Needs a key' }
+  if (provider.signInAgain && provider.method === 'oauth')
+    return { tone: 'warning', label: 'Sign in again' }
+  if (provider.signInAgain || !provider.set) return { tone: 'warning', label: 'Needs a key' }
   return { tone: 'success', label: provider.method === 'oauth' ? 'Signed in' : 'Connected' }
 }
 
@@ -55,7 +57,7 @@ function aboutOf(provider: RoamProvider): string {
 
 function savedText({ type, connectorRef }: RoamSavedKey): string {
   const name = keyName({ provider: type, connectorRef })
-  const which = name === 'Main' ? 'Saved in ADEA' : `Saved in ADEA as ${name}`
+  const which = name === 'Main' ? 'Saved in Adea' : `Saved in Adea as ${name}`
   return `${which}. Copy it to use it in your Pi Roam chats too.`
 }
 
@@ -65,6 +67,8 @@ const notHere = (ended: RoamError | true | undefined) =>
 
 export function RoamProviderSettings(props: {
   connection: RoamConnection<RoamProviderOps & RoamSpendOps>
+  /** This computer's Pi Roam, to say so when it didn't start. */
+  host?: (action: RoamHostAction) => Promise<RoamHostStatus>
 }) {
   const spend = followRoamOp<RoamSpendOps, 'spend.watch'>(
     () => props.connection,
@@ -157,7 +161,7 @@ export function RoamProviderSettings(props: {
             when={list.value()}
             fallback={
               <div class="p-4">
-                <LoadingSkeleton label="Loading providers" count={2} />
+                <RoamLoading label="Loading providers" count={2} host={props.host} />
               </div>
             }
           >
@@ -252,8 +256,8 @@ export function RoamProviderSettings(props: {
                 </Show>
                 <Show when={!capped() && !hasUsableRoamKey(current().providers)}>
                   <EmptyDescription class="m-4">
-                    Your chats keep running without Pi Roam until you connect a provider here. If a
-                    key has no Copy button, enter it again.
+                    Your chats keep running without Pi Roam until you connect a provider here.
+                    {saved().length > 0 ? ' If a key has no Copy button, enter it again.' : ''}
                   </EmptyDescription>
                 </Show>
               </>
@@ -281,7 +285,7 @@ export function RoamProviderSettings(props: {
               <AlertDialogHeader>
                 <AlertDialogTitle>{`Remove ${provider().name}?`}</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Your Pi Roam chats can’t use its models any more. Keys saved elsewhere in ADEA
+                  Your Pi Roam chats can’t use its models any more. Keys saved elsewhere in Adea
                   stay.
                 </AlertDialogDescription>
               </AlertDialogHeader>

@@ -42,16 +42,20 @@ export function requestTitle({ detail, asker }: RoamRequest): string {
   return `${asker} ${ASKS[detail.kind]}`
 }
 
+/** What is to be made, in a word: `pi.canvas.board` is a board. Another plugin's keeps its name. */
+const makeWord = (make: string) => (make.startsWith('pi.') ? make.split('.').at(-1)! : make)
+
 export function requestSubject({ detail, place, description }: RoamRequest): string {
   switch (detail.kind) {
     case 'question':
       return detail.question
+    // What Roam gives for this request is always the whole of Admin.
     case 'access':
-      return place
+      return `Admin access to ${place}`
     case 'role':
       return `${detail.role} in ${place}`
     case 'make':
-      return `${detail.name || detail.make} in ${place}`
+      return `${detail.name ? `${detail.name} (${makeWord(detail.make)})` : makeWord(detail.make)} in ${place}`
     case 'other':
       return description
   }
@@ -104,6 +108,9 @@ export const ACCESS_HOURS = [
   { value: '0', label: 'Until it is taken back' },
 ] as const
 
+/** The longest written answer Roam takes. */
+const ANSWER_LENGTH = 4000
+
 export type RequestDraft = Readonly<{ choice: string; text: string; hours: string; name: string }>
 
 export function emptyDraft({ detail }: RoamRequest): RequestDraft {
@@ -114,8 +121,12 @@ export function emptyDraft({ detail }: RoamRequest): RequestDraft {
 export function replyFrom({ detail }: RoamRequest, draft: RequestDraft): RoamRequestReply | string {
   switch (detail.kind) {
     case 'question': {
-      const text = draft.text.trim() || draft.choice
-      return text ? { kind: 'question', text } : 'Write an answer first.'
+      const picks = detail.choices.length > 0
+      const text = picks ? draft.choice : draft.text.trim()
+      if (!text) return picks ? 'Pick an answer first.' : 'Write an answer first.'
+      if (text.length > ANSWER_LENGTH)
+        return 'This answer is too long. The most is 4,000 characters.'
+      return { kind: 'question', text }
     }
     case 'access':
       return { kind: 'access', hours: Number(draft.hours) }

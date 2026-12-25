@@ -50,6 +50,11 @@ export function roamFailure(error: unknown, doing: string): string {
   return `Couldn’t ${doing}. Try again.`
 }
 
+/** Whether the provider turned the key or sign-in down, by the start of what it answered. */
+export const keyRefused = (error: string | undefined): boolean => /^\s*401\b/.test(error ?? '')
+export const KEY_REFUSED =
+  'The provider didn’t accept your key or sign-in. Replace it in Settings, Providers.'
+
 /** Short codes Roam gives for a run that ended without an answer. */
 const FAILURES: Readonly<Record<string, string>> = {
   no_model: 'No model is chosen. Choose one below.',
@@ -61,5 +66,6 @@ export function runFailure(
 ): string | undefined {
   const words = FAILURES[failure.reason]
   if (words !== undefined) return words || undefined
+  if (keyRefused(failure.detail)) return KEY_REFUSED
   return failure.detail ? `The run failed: ${failure.detail}` : 'The run failed.'
 }

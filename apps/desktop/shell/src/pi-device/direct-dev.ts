@@ -271,6 +271,16 @@ export function createDirectDevHandler(
       if (left === 0) inFlight.delete(peerId)
       else inFlight.set(peerId, left)
     }
+    // The answer may have waited for seconds: a key removed meanwhile is not handed it.
+    try {
+      const current = (await input.keyring()).entries.find(
+        (entry) => entry.senderKeyId === senderKeyId
+      )
+      if (!current || (current.revokedAt && Date.parse(current.revokedAt) <= now().getTime()))
+        return refused(403, 'RELAY_SENDER_REVOKED')
+    } catch {
+      return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
+    }
     const own = keyring.entries.find((entry) => entry.senderKeyId === signing.keyId)
     if (!own) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
     const seal = (value: DirectDevAnswer) => {

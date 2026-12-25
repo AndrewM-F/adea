@@ -17,6 +17,7 @@ import type {
 
 import type { RoamConversationState } from './conversation-store'
 import { sentText } from './sent-text'
+import { KEY_REFUSED, keyRefused } from './session-words'
 
 /** The transcript draws this much of one text, and an event holds this many bytes. */
 const TEXT_MAX = 32_000
@@ -104,6 +105,7 @@ function inputOf(value: unknown): RuntimeCallJson {
 /** Why an answer has no text, in words. `error` is what the model provider said. */
 function failureText(stop: string, error: string | undefined): string | undefined {
   if (stop === 'aborted') return 'Stopped.'
+  if (stop === 'error' && keyRefused(error)) return KEY_REFUSED
   if (stop === 'error') return error ? `The model failed: ${error}` : 'The model failed.'
   if (stop === 'length') return 'The answer reached the model’s length limit.'
   return undefined
@@ -217,7 +219,7 @@ const entryEvents = (entry: RoamEntry, place: Place, calls: Map<string, string>)
           id,
           payload: {
             text:
-              wellFormed(fits(said) ? said : said.slice(0, 16_000)) ||
+              wellFormed(fits(said) ? said : cut(said, 16_000)) ||
               (entry.type === 'input' && entry.images.length ? 'Image' : 'Message'),
           },
         },

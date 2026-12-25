@@ -128,11 +128,11 @@ async function dialog(target: object, answers = {}) {
   return { ...on, closed: () => closed }
 }
 
-test('a key saved in ADEA is copied only by a press, one provider at a time', async () => {
+test('a key saved in Adea is copied only by a press, one provider at a time', async () => {
   const on = await settings([])
   expect(document.querySelectorAll('[data-roam-saved-key]')).toHaveLength(2)
   expect(on.asked('providers.copyKey')).toEqual([])
-  expect(text()).toContain('Saved in ADEA as work')
+  expect(text()).toContain('Saved in Adea as work')
 
   button('Copy the Groq key')!.click()
   button('Copy the OpenAI key')!.click()
@@ -146,9 +146,19 @@ test('a key saved in ADEA is copied only by a press, one provider at a time', as
   expect(document.querySelector('[data-roam-saved-key="groq"]')).toBeNull()
 })
 
+const notStarted = async () => ({ on: true, state: 'failed', code: 'offline' }) as const
+
+test('a Roam that did not start is said, not loaded without end', async () => {
+  const on = roam()
+  await mount(() => <RoamProviderSettings connection={on.connection} host={notStarted} />)
+  expect(text()).toContain('Pi Roam isn’t running')
+  expect(button('Open Machines')).toBeDefined()
+})
+
 test('a provider says when it needs the person, and a config file is left alone', async () => {
   await settings([
-    { ...groq, signInAgain: true },
+    { ...groq, method: 'oauth', signInAgain: true },
+    { ...groq, provider: 'p4', type: 'mistral', name: 'Mistral', signInAgain: true },
     { ...groq, provider: 'p2', type: 'xai', name: 'xAI', set: false },
     {
       ...groq,
@@ -162,7 +172,10 @@ test('a provider says when it needs the person, and a config file is left alone'
   expect(document.querySelector('[data-roam-provider="groq"]')?.textContent).toContain(
     'Sign in again'
   )
-  expect(document.querySelector('[data-roam-provider="xai"]')?.textContent).toContain('Needs a key')
+  for (const each of ['xai', 'mistral'])
+    expect(document.querySelector(`[data-roam-provider="${each}"]`)?.textContent).toContain(
+      'Needs a key'
+    )
   expect(document.querySelector('[data-roam-provider="meta"]')?.textContent).toContain(
     'config file'
   )
@@ -209,6 +222,21 @@ test('a typed key is sent once and dropped, also when it is refused', async () =
   await submit('Connect a provider')
   expect(on.closed()).toBe(1)
   expect(JSON.stringify(recordedToasts)).not.toContain(SECRET)
+})
+
+const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]:not([hidden])')]
+
+test('a search finds a provider by any part of its name, and drops the one picked before', async () => {
+  await dialog({})
+  await type('#roam-provider-picker', 'codex')
+  expect(options().map((each) => each.textContent?.trim())).toEqual(['OpenAI Codex'])
+  options()[0]!.click()
+  await settle()
+  expect(button('Sign in with browser')).toBeDefined()
+  await type('#roam-provider-picker', 'nobody')
+  expect(options()).toEqual([])
+  expect(text()).toContain('No provider matches.')
+  expect(button('Sign in with browser')).toBeUndefined()
 })
 
 test('a sign-in opens the page the person chose to open, and finishes by itself', async () => {
@@ -314,9 +342,16 @@ test('only a key that works now lets a chat run on Roam, and no answer counts as
 test('without a usable key Settings says that chats stay where they are', async () => {
   const on = await settings([{ ...groq, signInAgain: true }])
   expect(text()).toContain('Your chats keep running without Pi Roam')
+  expect(text()).toContain('no Copy button')
   on.watch('providers.watch').handlers.onEvent({ providers: [groq] })
   await settle()
   expect(text()).not.toContain('Your chats keep running without Pi Roam')
+})
+
+test('without a saved key nothing is said about copying one', async () => {
+  await settings([], { 'providers.saved': () => [] })
+  expect(text()).toContain('Your chats keep running without Pi Roam')
+  expect(text()).not.toContain('Copy')
 })
 
 const usableAt = async (state: string) => {
