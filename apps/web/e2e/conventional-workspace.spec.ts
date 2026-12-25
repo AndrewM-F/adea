@@ -3995,18 +3995,26 @@ test("a reload on an installed app's Settings page opens it once the app has loa
   page,
 }) => {
   await mockWorkspace(page)
-  let registryUrl = ''
+  // The module on the dev server, or its chunk in the e2e build (E2E_SERVER=build), where other
+  // modules named registry have chunks too.
+  const registryUrls: string[] = []
   page.on('request', (request) => {
-    if (/\/app-sdk\/(?:src|dist)\/registry\.[jt]s/.test(request.url())) registryUrl = request.url()
+    if (/\/app-sdk\/(?:src|dist)\/registry\.[jt]s|\/registry-[\w-]+\.js/.test(request.url()))
+      registryUrls.push(request.url())
   })
   await page.goto('/#settings/dev-example-late-settings')
   const settings = page.getByRole('dialog', { name: 'Settings' })
   const account = settings.getByRole('tab', { name: 'Account & app' })
   await expect(account).toHaveAttribute('aria-selected', 'true')
   // The app joins the page's own registry, as the desktop app adds an installed one after start.
-  await page.evaluate(async (url) => {
-    const registry = await import(/* @vite-ignore */ url)
-    registry.registerApps(
+  await page.evaluate(async (urls) => {
+    const modules = await Promise.all(urls.map((url) => import(/* @vite-ignore */ url)))
+    // The build shortens export names, so registerApps is known by the error only it throws.
+    const registerApps = modules
+      .flatMap((module) => Object.values(module))
+      .find((value) => typeof value === 'function' && /is already registered/.test(String(value)))
+    if (typeof registerApps !== 'function') throw new Error('the page loaded no app registry')
+    registerApps(
       [
         {
           id: 'dev.example.late',
@@ -4018,7 +4026,7 @@ test("a reload on an installed app's Settings page opens it once the app has loa
       ],
       'installed'
     )
-  }, registryUrl)
+  }, registryUrls)
   await expect(settings.getByRole('tab', { name: 'Late app' })).toHaveAttribute(
     'aria-selected',
     'true'

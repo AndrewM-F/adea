@@ -2,8 +2,8 @@
 // A route module left out lands in the entry chunk, which imports boot, so boot's route tree
 // reads the route before it exists and every page fails to hydrate.
 import { expect, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { join, posix } from 'node:path'
 
 import { BOOT_PAGE_ROUTE_MODULES, entryFoundationGroups } from '../start/client-bundle'
 
@@ -37,6 +37,7 @@ test('server routes and lazily split route components stay out of boot', () => {
   expect(BOOT_PAGE_ROUTE_MODULES.test(`${page}?tsr-split=component`)).toBe(false)
 })
 
+const themesModule = (name: string) => `/node_modules/@adea-ai/themes/dist/${name}`
 const uiLibModule = (name: string) => `/node_modules/@adea-ai/ui/src/lib/${name}.ts`
 
 // The theme chunk loads before the chunks that paint with it. A module its files import but no
@@ -66,4 +67,28 @@ test('a startup group names every ui module the theme chunk imports', () => {
       ]).toEqual([name, imported!, true])
     }
   }
+})
+
+// The themes package splits its own files too: 0.13.48 moved colour maths into render.js and
+// step-search.js, which left the theme chunk and stopped the app the same way.
+test('a startup group names every themes module the theme chunk imports', () => {
+  const ui = realpathSync(join(import.meta.dir, '../../../node_modules/@adea-ai/ui'))
+  const dist = join(ui, '..', 'themes', 'dist')
+  const patterns = entryFoundationGroups.flatMap(({ modules }) => [...modules])
+  const theme = entryFoundationGroups.find(({ name }) => name === 'theme')!
+  const names = [...new Bun.Glob('**/*.js').scanSync(dist)]
+    .map((name) => name.replaceAll('\\', '/'))
+    .filter((name) => theme.modules.some((pattern) => pattern.test(themesModule(name))))
+  expect(names).toContain('oklch.js')
+  const missing = names.flatMap((name) =>
+    [
+      ...readFileSync(join(dist, name), 'utf8').matchAll(
+        /^(?:import|export)[^'"]*?from '(\.[^']+)'/gm
+      ),
+    ]
+      .map(([, imported]) => posix.join(posix.dirname(name), imported!))
+      .filter((imported) => !patterns.some((pattern) => pattern.test(themesModule(imported))))
+      .map((imported) => `${name} imports ${imported}`)
+  )
+  expect(missing).toEqual([])
 })
