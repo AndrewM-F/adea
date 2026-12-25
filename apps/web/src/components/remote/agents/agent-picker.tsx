@@ -1,7 +1,7 @@
 import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { useNavigate } from '@tanstack/solid-router'
-import { Check, Plus, Search, Users } from '@lucide/solid'
+import { Check, Monitor, Plus, Search, Users } from '@lucide/solid'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Avatar, AvatarFallback, AvatarImage } from '@adea-ai/ui/components/ui/avatar'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -20,6 +20,8 @@ import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { loadRemoteAgents, type RemoteAgent } from '../../../lib/remote-chat'
 import { conversationKey } from '../../../lib/remote-conversation-list'
 import type { ConversationRef } from '../../../lib/remote-navigation'
+import { loadRoamPlaces } from '../../../lib/remote-roam'
+import { NEW_ROAM_SESSION, roamChannelId } from '../../../lib/remote-roam-conversations'
 import { useRemoteShell } from '../shell/remote-shell-context'
 
 /** What an agent's row says under its name: who it is here, or what still stops it. */
@@ -47,6 +49,8 @@ export function AgentPicker(props: {
 }) {
   // Read each time it opens: an agent added on another device is in the list.
   const [agents, { refetch }] = createAsyncResource(() => props.open, loadRemoteAgents)
+  // Asked beside the agents, which do not wait for a computer to answer.
+  const [roamPlaces] = createAsyncResource(() => props.open, loadRoamPlaces)
   const { conversations } = useRemoteShell()
   const navigate = useNavigate()
   const [query, setQuery] = createSignal('')
@@ -68,6 +72,8 @@ export function AgentPicker(props: {
           (entry) => entry.kind === 'group' && matches(entry.title, entry.workspaceName)
         )
   )
+  const places = () =>
+    (roamPlaces.latest ?? []).filter((place) => matches('Pi Roam', place.name, place.workspaceName))
   const close = () => {
     setQuery('')
     props.onClose()
@@ -172,10 +178,37 @@ export function AgentPicker(props: {
                     )}
                   </For>
                 </Section>
+                <Section title="New Pi Roam conversation" shown={places().length > 0}>
+                  <For each={places()} keyed={(place) => `${place.workspaceId}/${place.machineId}`}>
+                    {(place) => (
+                      <PickerRow
+                        media={
+                          <span class="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
+                            <Monitor class="size-4" aria-hidden="true" />
+                          </span>
+                        }
+                        title={`On ${place().name}`}
+                        detail={place().workspaceName}
+                        current={false}
+                        onChoose={() => {
+                          const { workspaceId, machineId } = place()
+                          close()
+                          void navigate({
+                            to: '/agents/$workspaceId/$channelId',
+                            params: {
+                              workspaceId,
+                              channelId: roamChannelId({ machineId, session: NEW_ROAM_SESSION }),
+                            },
+                          })
+                        }}
+                      />
+                    )}
+                  </For>
+                </Section>
                 <Section title="External" shown={external().length > 0}>
                   {agentRows(external())}
                 </Section>
-                <Show when={found().length + groups().length === 0}>
+                <Show when={found().length + groups().length + places().length === 0}>
                   <p class="text-muted-foreground py-6 text-center text-sm">
                     {query().trim() ? 'No matches' : 'No agents yet'}
                   </p>

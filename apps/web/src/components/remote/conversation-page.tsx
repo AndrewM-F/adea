@@ -32,6 +32,7 @@ import {
   readConversation,
 } from '../../lib/remote-conversation-copy'
 import { isSignedOut } from '../../lib/remote-machines'
+import { roamSessionAt } from '../../lib/remote-roam-conversations'
 import { remoteTaskPath, remoteTasksSignedOut } from '../../lib/remote-tasks'
 import { useViewerOwnsWorkspace } from '../../lib/workspace-owner'
 import { onReconnect } from '../../lib/offline/refetch'
@@ -41,6 +42,7 @@ import lazyComponent from '../lazy-component'
 import { AgentPicker } from './agents/agent-picker'
 import { useWorkspaceAccess } from './agents/workspace-access'
 import { UnsentMessages, useKeptDraft, useUnsentMessages } from './offline/unsent-messages'
+import { RoamConversationPage } from './roam/roam-conversation-page'
 import { SignedOut } from './signed-out'
 import { RemotePage } from './shell/remote-page'
 import { useRemoteShell } from './shell/remote-shell-context'
@@ -67,14 +69,21 @@ type ConversationProps = Readonly<{ workspaceId: string; channelId: string }>
  */
 export function ConversationPage(props: ConversationProps) {
   return (
-    <AgentHqQueryProvider worksOffline>
-      {/* Each conversation starts afresh, so a draft or an unsent message never crosses over. */}
-      <Show when={`${props.workspaceId}/${props.channelId}`} keyed>
-        {(_conversation) => (
-          <OwnerDecides workspaceId={props.workspaceId} channelId={props.channelId} />
-        )}
-      </Show>
-    </AgentHqQueryProvider>
+    <Show
+      when={roamSessionAt(props.channelId)}
+      fallback={
+        <AgentHqQueryProvider worksOffline>
+          {/* Each conversation starts afresh, so a draft or an unsent message never crosses over. */}
+          <Show when={`${props.workspaceId}/${props.channelId}`} keyed>
+            {(_conversation) => (
+              <OwnerDecides workspaceId={props.workspaceId} channelId={props.channelId} />
+            )}
+          </Show>
+        </AgentHqQueryProvider>
+      }
+    >
+      {(at) => <RoamConversationPage workspaceId={props.workspaceId} at={at()} />}
+    </Show>
   )
 }
 

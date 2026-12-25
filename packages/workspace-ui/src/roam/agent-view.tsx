@@ -92,6 +92,8 @@ export function RoamAgentView(props: {
   actions?: JSX.Element
   /** The views to offer; every area's when left out. */
   sideViews?: readonly RoamSideView[]
+  /** The computer it runs on stopped answering, as the way to it says. */
+  away?: boolean
   /** Another message field than the session's own. */
   composer?: (conversation: RoamSessionComposerProps) => JSX.Element
 }) {
@@ -250,7 +252,10 @@ export function RoamAgentView(props: {
       }))
   )
 
-  const status = () => roamStatus(state(), props.needsYou)
+  const status = (): Status =>
+    props.away
+      ? { tone: 'warning', label: 'Computer offline' }
+      : roamStatus(state(), props.needsYou)
   const component = (view: RoamSideView) => (
     // Made again for another session: a view may hold what it opened in the one before.
     <Show when={props.session} keyed>
